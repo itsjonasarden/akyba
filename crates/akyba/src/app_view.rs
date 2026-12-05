@@ -67,7 +67,14 @@ impl AppView {
             prompt: Some("Open Project".into()),
         });
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let paths = match paths.await {
+                Ok(Ok(Some(paths))) => paths,
+                Ok(Err(_)) => {
+                    let _ = this.update_in(cx, |_, window, cx| chrome::picker_failed(window, cx));
+                    return;
+                }
+                _ => return,
+            };
             let Some(project) = paths.into_iter().next() else { return };
             let _ = this.update_in(cx, |this, window, cx| this.open(&project, window, cx));
         })

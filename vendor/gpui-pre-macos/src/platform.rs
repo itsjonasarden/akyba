@@ -905,7 +905,16 @@ impl Platform for MacPlatform {
         let (done_tx, done_rx) = oneshot::channel();
         self.foreground_executor()
             .spawn(async move {
-                let panel = NSOpenPanel::openPanel(marker);
+                // Akyba's patch: macOS can fail to make the panel (its file dialog service hasn't
+                // started, or timed out) and return nil, which `openPanel` turns into a panic: an
+                // abort, since it's under a dispatch callback. Ask for it so nil is an answer.
+                let _ = marker;
+                let panel: Option<objc2::rc::Retained<NSOpenPanel>> =
+                    unsafe { objc2::msg_send![<NSOpenPanel as objc2::ClassType>::class(), openPanel] };
+                let Some(panel) = panel else {
+                    let _ = done_tx.send(Err(anyhow!("macOS couldn't open its folder picker")));
+                    return;
+                };
                 panel.setCanChooseDirectories(options.directories);
                 panel.setCanChooseFiles(options.files);
                 panel.setAllowsMultipleSelection(options.multiple);
@@ -956,7 +965,14 @@ impl Platform for MacPlatform {
         let marker = self.1;
         self.foreground_executor()
             .spawn(async move {
-                let panel = NSSavePanel::savePanel(marker);
+                // Akyba's patch: nil from macOS is an answer, not a panic (see `prompt_for_paths`).
+                let _ = marker;
+                let panel: Option<objc2::rc::Retained<NSSavePanel>> =
+                    unsafe { objc2::msg_send![<NSSavePanel as objc2::ClassType>::class(), savePanel] };
+                let Some(panel) = panel else {
+                    let _ = done_tx.send(Err(anyhow!("macOS couldn't open its save panel")));
+                    return;
+                };
                 panel.setDirectoryURL(url.as_deref());
 
                 if let Some(suggested_name) = suggested_name {

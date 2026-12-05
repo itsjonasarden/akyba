@@ -1016,3 +1016,11 @@ pub fn quiet_resize_handle() -> gpui_kit::base::ResizeHandleRenderer {
         })
     })
 }
+
+/// Says that macOS didn't show its folder picker (its file dialog service can fail to start,
+/// right after the Mac wakes), so picking a folder doesn't just do nothing.
+pub fn picker_failed(window: &mut Window, cx: &mut App) {
+    let detail = "macOS didn't show its folder picker. Try again in a moment.";
+    // Only an OK: what it answers changes nothing.
+    drop(window.prompt(gpui_kit::PromptLevel::Warning, "Couldn't open a folder", Some(detail), &["OK"], cx));
+}
