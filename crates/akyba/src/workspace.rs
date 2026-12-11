@@ -3967,6 +3967,25 @@ impl Workspace {
         )
     }
 
+    /// While a phone has the pane open in front, at its own size: a phone mark, so a narrow pane
+    /// never looks broken, saying why when pointed at. Not a button: the phone has the pane until
+    /// it lets go.
+    fn render_phone_size(&self, cell: &Cell, cx: &Context<Self>) -> Option<AnyElement> {
+        self.terminals.get(&cell.active)?.read(cx).pinned()?;
+        Some(
+            div()
+                .id(("phone-size", cell.id.key()))
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(len(TAB_HEIGHT))
+                .px(len(space::SPACE_2))
+                .child(chrome::icon("smartphone", icon::SM, theme::color(color::INK_MUTED)))
+                .tooltip(chrome::tip("Sized for a phone that has this pane open"))
+                .into_any_element(),
+        )
+    }
+
     /// Hands what reviewers left open to the agent working in the pane.
     fn send_review_notes(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(pr), Some(notes)) = (self.pull_request_of(tab), self.review_notes.get(&tab)) else { return };
@@ -4052,6 +4071,8 @@ impl Workspace {
         let chips = chips
             .children(self.servers.get(&cell.active).into_iter().flatten().map(|server| server_chip(cell_id, server)));
         let chips = if working { self.work_chips_after(chips, cell, cx) } else { chips };
+        // Whatever runs in it: a phone can size a plain shell too.
+        let chips = chips.children(self.render_phone_size(cell, cx));
         let buttons = div()
             .flex()
             .flex_none()

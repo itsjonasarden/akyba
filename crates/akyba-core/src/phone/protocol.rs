@@ -24,6 +24,12 @@ pub enum FromPhone {
     Detach { pane: String },
     /// Text pasted into a pane it has open, marked as a paste when the program asked for that.
     Paste { pane: String, text: String },
+    /// The phone's size changed (it turned, its keyboard showed), or it came back to the front;
+    /// the pane takes it.
+    Resize { pane: String, cols: u16, rows: u16 },
+    /// The phone stopped using a pane it still has open (it went to the background): the Mac's
+    /// size again.
+    Release { pane: String },
     /// Allows or refuses what the pane's agent asks permission for.
     Answer { pane: String, allow: bool },
     /// A new pane in a repo (by its id from `panes`), with an agent started in it or a plain shell.
@@ -36,10 +42,12 @@ pub enum FromPhone {
 pub enum ToPhone {
     /// Every repo open on the Mac and every pane in them; sent again whenever it changes.
     Panes { repos: Vec<Repo>, panes: Vec<Pane> },
-    /// The pane is the phone's to watch; its screen follows, drawn at this size.
-    Attached { pane: String, cols: u16, rows: u16 },
-    /// The pane's terminal changed size; what follows is drawn at the new one.
-    Resized { pane: String, cols: u16, rows: u16 },
+    /// The pane is the phone's to watch; its screen follows, drawn at this size. `yours` when the
+    /// size is this phone's (it set it), not the Mac's.
+    Attached { pane: String, cols: u16, rows: u16, yours: bool },
+    /// The pane's terminal changed size; what follows is drawn at the new one. `yours` as above:
+    /// false once the pane is the Mac's again, or another phone took it.
+    Resized { pane: String, cols: u16, rows: u16, yours: bool },
     /// The pane closed, or isn't there.
     Closed { pane: String },
     /// A pane the phone asked for opened.
@@ -155,6 +163,11 @@ mod tests {
             Some(FromPhone::Paste { pane: "1-2".into(), text: "fix it".into() })
         );
         assert_eq!(
+            read(r#"{"type":"resize","pane":"1-2","cols":60,"rows":20}"#),
+            Some(FromPhone::Resize { pane: "1-2".into(), cols: 60, rows: 20 })
+        );
+        assert_eq!(read(r#"{"type":"release","pane":"1-2"}"#), Some(FromPhone::Release { pane: "1-2".into() }));
+        assert_eq!(
             read(r#"{"type":"answer","pane":"1-2","allow":true}"#),
             Some(FromPhone::Answer { pane: "1-2".into(), allow: true })
         );
@@ -191,10 +204,10 @@ mod tests {
                 r#""waiting":{"kind":"permission","text":"Bash: pnpm db:migrate"}}]}"#
             )
         );
-        let attached = ToPhone::Attached { pane: "1-2".into(), cols: 80, rows: 24 };
+        let attached = ToPhone::Attached { pane: "1-2".into(), cols: 44, rows: 30, yours: true };
         assert_eq!(
             serde_json::to_string(&attached).expect("serialises"),
-            r#"{"type":"attached","pane":"1-2","cols":80,"rows":24}"#
+            r#"{"type":"attached","pane":"1-2","cols":44,"rows":30,"yours":true}"#
         );
     }
 

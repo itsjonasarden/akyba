@@ -233,6 +233,7 @@ const EVERY_ICON: &[&str] = &[
     "settings",
     "settings-2",
     "shield",
+    "smartphone",
     "sprout",
     "square",
     "square-arrow-right",

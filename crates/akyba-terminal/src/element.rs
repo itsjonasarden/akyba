@@ -14,9 +14,9 @@ use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::point_to_viewport;
 use alacritty_terminal::vte::ansi::{CursorShape, Rgb};
 use gpui_kit::{
-    App, BorderStyle, Bounds, Element, Entity, Font, FontStyle, FontWeight, GlobalElementId, Hsla, InspectorElementId,
-    IntoElement, LayoutId, Pixels, Point, Rgba, ShapedLine, SharedString, Style, TextAlign, TextRun, UnderlineStyle,
-    Window, fill, font, outline, point, px, relative, size,
+    App, BorderStyle, Bounds, ContentMask, Element, Entity, Font, FontStyle, FontWeight, GlobalElementId, Hsla,
+    InspectorElementId, IntoElement, LayoutId, Pixels, Point, Rgba, ShapedLine, SharedString, Style, TextAlign,
+    TextRun, UnderlineStyle, Window, fill, font, outline, point, px, relative, size,
 };
 
 use crate::palette;
@@ -198,13 +198,14 @@ impl Element for TerminalElement {
         &mut self,
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         _state: &mut (),
         frame: &mut Frame,
         window: &mut Window,
         cx: &mut App,
     ) {
-        paint_frame(frame, window, cx);
+        // A terminal sized for a phone can be taller than its pane.
+        window.with_content_mask(Some(ContentMask { bounds }), |window| paint_frame(frame, window, cx));
     }
 }
 
@@ -225,7 +226,13 @@ impl TerminalElement {
 
         let cols = (f32::from(bounds.size.width) / f32::from(cell_width)).floor().max(2.0) as u16;
         let rows = (f32::from(bounds.size.height) / f32::from(line_height)).floor().max(1.0) as u16;
-        let wanted = GridSize { cols, rows };
+        // While a phone uses the pane, the terminal keeps the phone's size and is drawn at the top
+        // left, cut off where the pane ends.
+        let fits = GridSize { cols, rows };
+        if self.view.read(cx).fits() != Some(fits) {
+            self.view.update(cx, |view, _| view.set_fits(fits));
+        }
+        let wanted = self.view.read(cx).pinned().unwrap_or(fits);
         self.geometry.set(Some(Geometry { origin: bounds.origin, cell_width, line_height }));
         if self.view.read(cx).terminal().size() != wanted {
             self.view.update(cx, |view, _| view.resize(wanted));

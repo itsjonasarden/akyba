@@ -7,7 +7,7 @@
 //! permission; and opens new panes (`akyba_core::phone::protocol`).
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
@@ -15,7 +15,8 @@ use std::time::Duration;
 use akyba_core::layout::TabId;
 use akyba_core::phone::protocol::{self, FromPhone, ToPhone};
 use akyba_phone::{ClientId, Event, Server};
-use akyba_terminal::view::Tap;
+use akyba_terminal::terminal::GridSize;
+use akyba_terminal::view::{Tap, TerminalView};
 use gpui_kit::{AnyWindowHandle, App, Entity};
 
 use crate::workspace::{self, PhonePane, Workspace};
@@ -38,6 +39,7 @@ pub fn start(cx: &mut App) {
             let phones = Rc::new(Phones {
                 server: Rc::new(server),
                 watching: Rc::default(),
+                owners: Rc::default(),
                 connected: RefCell::default(),
                 last_list: RefCell::default(),
             });
@@ -65,6 +67,8 @@ struct Phones {
     server: Rc<Server>,
     /// Which phone watches which pane. A pane's watcher stops once its pair is gone from here.
     watching: Rc<RefCell<HashSet<(ClientId, String)>>>,
+    /// Which phone a pane is sized for, while one is.
+    owners: Rc<RefCell<HashMap<String, ClientId>>>,
     connected: RefCell<HashSet<ClientId>>,
     /// The list as last sent, so phones hear only of changes.
     last_list: RefCell<Option<String>>,
@@ -93,6 +97,16 @@ impl Phones {
             Event::Closed(client) => {
                 self.connected.borrow_mut().remove(&client);
                 self.watching.borrow_mut().retain(|(phone, _)| *phone != client);
+                let sized: Vec<String> = self
+                    .owners
+                    .borrow()
+                    .iter()
+                    .filter(|(_, owner)| **owner == client)
+                    .map(|(pane, _)| pane.clone())
+                    .collect();
+                for pane in sized {
+                    self.release(client, &pane, cx);
+                }
             }
         }
     }
@@ -104,10 +118,17 @@ impl Phones {
                     self.server.send_text(client, json);
                 }
             }
-            FromPhone::Attach { pane, .. } => self.attach(client, pane, cx),
+            FromPhone::Attach { pane, cols, rows } => self.attach(client, pane, GridSize { cols, rows }, cx),
             FromPhone::Detach { pane } => {
+                self.release(client, &pane, cx);
                 self.watching.borrow_mut().remove(&(client, pane));
             }
+            FromPhone::Resize { pane, cols, rows } => {
+                if self.watching.borrow().contains(&(client, pane.clone())) {
+                    self.size_for(client, &pane, GridSize { cols, rows }, cx);
+                }
+            }
+            FromPhone::Release { pane } => self.release(client, &pane, cx),
             FromPhone::Paste { pane, text } => {
                 if self.watching.borrow().contains(&(client, pane.clone()))
                     && let Some((_, _, found)) = find(&pane, cx)
@@ -155,23 +176,53 @@ impl Phones {
         *self.last_list.borrow_mut() = Some(json);
     }
 
-    /// Sends the pane's screen and starts sending its output.
-    fn attach(&self, client: ClientId, pane: String, cx: &mut App) {
+    /// Sizes the pane for a phone: the program redraws for it, and the Mac shows it at that size.
+    fn size_for(&self, client: ClientId, pane: &str, size: GridSize, cx: &mut App) {
+        let Some((_, _, found)) = find(pane, cx) else { return };
+        self.owners.borrow_mut().insert(pane.to_owned(), client);
+        found.view.update(cx, |view, cx| view.pin(size, cx));
+    }
+
+    /// Gives a pane its Mac size again, when this phone had sized it.
+    fn release(&self, client: ClientId, pane: &str, cx: &mut App) {
+        if self.owners.borrow().get(pane) != Some(&client) {
+            return;
+        }
+        self.owners.borrow_mut().remove(pane);
+        if let Some((_, _, found)) = find(pane, cx) {
+            found.view.update(cx, TerminalView::unpin);
+        }
+    }
+
+    /// Sizes the pane for the phone, then sends its screen and starts sending its output.
+    fn attach(&self, client: ClientId, pane: String, size: GridSize, cx: &mut App) {
         let Some((_, _, found)) = find(&pane, cx) else {
             return self.send(client, &ToPhone::Closed { pane });
         };
         if !self.watching.borrow_mut().insert((client, pane.clone())) {
             return;
         }
-        let (server, watching, id) = (Rc::clone(&self.server), Rc::clone(&self.watching), pane.clone());
+        // Sized first, so the copy of the screen is already at the phone's width.
+        self.size_for(client, &pane, size, cx);
+        let (server, watching, owners, id) =
+            (Rc::clone(&self.server), Rc::clone(&self.watching), Rc::clone(&self.owners), pane.clone());
         let watcher = Box::new(move |tap: Tap<'_>| {
             if !watching.borrow().contains(&(client, id.clone())) {
                 return false;
             }
             let sent = match tap {
                 Tap::Output(bytes) => server.send_binary(client, protocol::frame(&id, bytes)),
-                Tap::Resized(size) => {
-                    send_json(&server, client, &ToPhone::Resized { pane: id.clone(), cols: size.cols, rows: size.rows })
+                Tap::Resized { size, pinned } => {
+                    // The Mac took it back: no phone sizes it now.
+                    if !pinned {
+                        owners.borrow_mut().remove(&id);
+                    }
+                    let yours = pinned && owners.borrow().get(&id) == Some(&client);
+                    send_json(
+                        &server,
+                        client,
+                        &ToPhone::Resized { pane: id.clone(), cols: size.cols, rows: size.rows, yours },
+                    )
                 }
                 Tap::Exited => {
                     send_json(&server, client, &ToPhone::Closed { pane: id.clone() });
@@ -184,7 +235,8 @@ impl Phones {
             sent
         });
         let (screen, size) = found.view.update(cx, |view, _| view.watch(watcher));
-        self.send(client, &ToPhone::Attached { pane: pane.clone(), cols: size.cols, rows: size.rows });
+        let yours = found.view.read(cx).pinned().is_some() && self.owners.borrow().get(&pane) == Some(&client);
+        self.send(client, &ToPhone::Attached { pane: pane.clone(), cols: size.cols, rows: size.rows, yours });
         self.server.send_binary(client, protocol::frame(&pane, &screen));
     }
 }

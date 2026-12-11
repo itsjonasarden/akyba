@@ -64,8 +64,8 @@ pub enum TerminalViewEvent {
 pub enum Tap<'a> {
     /// Bytes the screen took in, after the ones before them.
     Output(&'a [u8]),
-    /// The terminal changed size; output after this is drawn at it.
-    Resized(GridSize),
+    /// The terminal changed size; output after this is drawn at it. `pinned` when a phone set it.
+    Resized { size: GridSize, pinned: bool },
     /// The shell ended.
     Exited,
 }
@@ -116,6 +116,12 @@ pub struct TerminalView {
     link: Option<Link>,
     /// Who else follows the output: phones watching this pane.
     watchers: Vec<Watcher>,
+    /// The size a phone set while it has this pane open in front. The Mac draws the terminal at
+    /// that size, not the pane's, until the phone lets go (goes to the background, closes the pane
+    /// or leaves).
+    pinned: Option<GridSize>,
+    /// The size that fits the pane, as last drawn, to go back to when a phone lets go.
+    fits: Option<GridSize>,
 }
 
 impl EventEmitter<TerminalViewEvent> for TerminalView {}
@@ -172,6 +178,8 @@ impl TerminalView {
             pointer: None,
             link: None,
             watchers: Vec::new(),
+            pinned: None,
+            fits: None,
         }
     }
 
@@ -283,8 +291,44 @@ impl TerminalView {
         let before = self.terminal.size();
         self.terminal.resize(size);
         if self.terminal.size() != before {
-            self.tell(Tap::Resized(self.terminal.size()));
+            self.tell(Tap::Resized { size: self.terminal.size(), pinned: self.pinned.is_some() });
         }
+    }
+
+    /// Sizes the terminal for a phone, whatever the pane's size, until [`TerminalView::unpin`] or
+    /// someone at the Mac uses it.
+    pub fn pin(&mut self, size: GridSize, cx: &mut Context<Self>) {
+        if size.cols == 0 || size.rows == 0 {
+            return;
+        }
+        self.pinned = Some(size);
+        self.resize(size);
+        cx.notify();
+    }
+
+    /// Gives the terminal back the pane's size, at once: a window in the background may not draw
+    /// for a while, and the program should be at the Mac's size again before then.
+    pub fn unpin(&mut self, cx: &mut Context<Self>) {
+        if self.pinned.take().is_some() {
+            if let Some(fits) = self.fits {
+                self.resize(fits);
+            }
+            cx.notify();
+        }
+    }
+
+    /// The size that fits the pane, as last drawn.
+    pub fn fits(&self) -> Option<GridSize> {
+        self.fits
+    }
+
+    pub(crate) fn set_fits(&mut self, size: GridSize) {
+        self.fits = Some(size);
+    }
+
+    /// The size a phone set, while one has.
+    pub fn pinned(&self) -> Option<GridSize> {
+        self.pinned
     }
 
     /// Follows this terminal from now on: returns the bytes that draw its screen as it is and the
@@ -515,6 +559,7 @@ impl TerminalView {
         if let Some(bytes) = keys::encode(&press, self.terminal.mode().contains(TermMode::APP_CURSOR)) {
             self.terminal.clear_selection();
             self.write(bytes);
+            cx.emit(TerminalViewEvent::Used);
         }
         cx.notify();
     }
