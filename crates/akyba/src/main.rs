@@ -26,6 +26,7 @@ mod menu_bar;
 mod migrate;
 mod notify;
 mod palette;
+mod phone;
 mod pictures_view;
 mod pr_body_view;
 mod preview_view;
@@ -224,6 +225,7 @@ fn main() {
         agent_choice::start(cx);
         usage::start(cx);
         routines_view::start(cx);
+        phone::start(cx);
         workspace::apply_app_settings(&settings::load(), cx);
         if settings::load().notifications && !spike::is_automated() {
             notify::request_permission();

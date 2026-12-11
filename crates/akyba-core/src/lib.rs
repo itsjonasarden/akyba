@@ -29,6 +29,7 @@ pub mod lsp;
 pub mod multi_repo;
 pub mod overlap;
 pub mod past_sessions;
+pub mod phone;
 pub mod pictures;
 pub mod ports;
 pub mod pr_body;

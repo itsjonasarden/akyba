@@ -17,6 +17,7 @@ akyba-terminal.workspace = true
 gpui-kit.workspace = true
 serde.workspace = true
 akyba-bridge.workspace = true
+akyba-phone.workspace = true
 async-channel.workspace = true
 serde_json.workspace = true
 anyhow = "1"
