@@ -143,6 +143,24 @@ pub fn in_front(cx: &mut gpui_kit::App, act: impl FnOnce(&mut Workspace, &mut Wi
     }
 }
 
+/// Every open window and its workspace, for what spans windows (phones list every pane).
+pub fn all() -> Vec<(gpui_kit::AnyWindowHandle, Entity<Workspace>)> {
+    OPEN.with_borrow_mut(|open| {
+        open.retain(|(_, workspace)| workspace.upgrade().is_some());
+        open.iter().filter_map(|(window, workspace)| Some((*window, workspace.upgrade()?))).collect()
+    })
+}
+
+/// One pane, as a phone sees it.
+pub struct PhonePane {
+    pub tab: TabId,
+    /// The repo whose grid holds it.
+    pub repo: PathBuf,
+    pub name: String,
+    pub state: AgentState,
+    pub view: Entity<TerminalView>,
+}
+
 /// Runs `act` on the workspace of the window in front, else of the first window open, for what
 /// happens on its own (a routine due). Whether there was one.
 pub fn in_any(cx: &mut gpui_kit::App, act: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>)) -> bool {
@@ -3540,6 +3558,25 @@ impl Workspace {
         title.unwrap_or_else(|| {
             view.cwd.file_name().map_or_else(|| "zsh".to_owned(), |folder| folder.to_string_lossy().into_owned())
         })
+    }
+
+    /// Every pane in this window, repo by repo in the sidebar's order.
+    pub fn phone_panes(&self, cx: &gpui_kit::App) -> Vec<PhonePane> {
+        let mut panes = Vec::new();
+        for repo in &self.projects {
+            let layout = if *repo == self.page { Some(&self.layout) } else { self.pages.get(repo) };
+            for tab in layout.into_iter().flat_map(Layout::tabs) {
+                let Some(view) = self.terminals.get(&tab) else { continue };
+                panes.push(PhonePane {
+                    tab,
+                    repo: repo.clone(),
+                    name: self.tab_name(tab, cx),
+                    state: self.tab_state(tab, cx),
+                    view: view.clone(),
+                });
+            }
+        }
+        panes
     }
 
     fn tab_state(&self, tab: TabId, cx: &gpui_kit::App) -> AgentState {

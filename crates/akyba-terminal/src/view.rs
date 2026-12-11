@@ -59,6 +59,20 @@ pub enum TerminalViewEvent {
     Notified(String),
 }
 
+/// What a watcher of a terminal hears (see [`TerminalView::watch`]).
+#[derive(Debug, Clone, Copy)]
+pub enum Tap<'a> {
+    /// Bytes the screen took in, after the ones before them.
+    Output(&'a [u8]),
+    /// The terminal changed size; output after this is drawn at it.
+    Resized(GridSize),
+    /// The shell ended.
+    Exited,
+}
+
+/// Follows a terminal's output; returns false to stop.
+pub type Watcher = Box<dyn FnMut(Tap<'_>) -> bool>;
+
 /// Where the grid was last drawn: enough to turn a mouse position into a cell.
 #[derive(Debug, Clone, Copy)]
 pub struct Geometry {
@@ -100,6 +114,8 @@ pub struct TerminalView {
     pointer: Option<(Point<Pixels>, bool)>,
     /// The link under the mouse while Command is held: underlined, and opened on click.
     link: Option<Link>,
+    /// Who else follows the output: phones watching this pane.
+    watchers: Vec<Watcher>,
 }
 
 impl EventEmitter<TerminalViewEvent> for TerminalView {}
@@ -155,6 +171,7 @@ impl TerminalView {
             reported: None,
             pointer: None,
             link: None,
+            watchers: Vec::new(),
         }
     }
 
@@ -162,8 +179,12 @@ impl TerminalView {
         let mut events = Vec::new();
         for item in batch {
             match item {
-                PtyEvent::Output(bytes) => events.extend(self.terminal.advance(&bytes)),
+                PtyEvent::Output(bytes) => {
+                    events.extend(self.terminal.advance(&bytes));
+                    self.tell(Tap::Output(&bytes));
+                }
                 PtyEvent::Exited(_) => {
+                    self.tell(Tap::Exited);
                     cx.emit(TerminalViewEvent::Exited);
                     return;
                 }
@@ -259,7 +280,29 @@ impl TerminalView {
     }
 
     pub(crate) fn resize(&mut self, size: GridSize) {
+        let before = self.terminal.size();
         self.terminal.resize(size);
+        if self.terminal.size() != before {
+            self.tell(Tap::Resized(self.terminal.size()));
+        }
+    }
+
+    /// Follows this terminal from now on: returns the bytes that draw its screen as it is and the
+    /// size they're drawn at; `watcher` then hears every byte after them. Both in one step, so
+    /// nothing is missed or heard twice.
+    pub fn watch(&mut self, watcher: Watcher) -> (Vec<u8>, GridSize) {
+        // A synchronized update half-received is held by the parser, not on the screen, and its
+        // first half was told to no one: shown now, the copy has it and the rest follows.
+        if self.terminal.sync_deadline().is_some() {
+            self.terminal.flush_sync();
+        }
+        let screen = crate::replay::replay(self.terminal.term());
+        self.watchers.push(watcher);
+        (screen, self.terminal.size())
+    }
+
+    fn tell(&mut self, tap: Tap<'_>) {
+        self.watchers.retain_mut(|watcher| watcher(tap));
     }
 
     /// The program in the foreground, for "close this tab?" questions.
@@ -280,7 +323,9 @@ impl TerminalView {
     /// terminal, before its prompt draws.
     pub fn note(&mut self, text: &str, cx: &mut Context<Self>) {
         let text = text.replace('\n', "\r\n");
-        let _ = self.terminal.advance(format!("\x1b[2m{text}\x1b[0m\r\n").as_bytes());
+        let bytes = format!("\x1b[2m{text}\x1b[0m\r\n");
+        let _ = self.terminal.advance(bytes.as_bytes());
+        self.tell(Tap::Output(bytes.as_bytes()));
         cx.notify();
     }
 

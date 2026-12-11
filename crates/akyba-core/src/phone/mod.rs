@@ -1,8 +1,10 @@
-//! The Phone feature's logic that needs no network: which of the Mac's addresses is its Tailscale
-//! one. Phones reach Akyba only there, so the server never listens where a café's Wi-Fi could
+//! The Phone feature's logic that needs no network: what phones and Akyba say to each other
+//! ([`protocol`]), and which of the Mac's addresses is its Tailscale one. Phones reach Akyba only there, so the server never listens where a café's Wi-Fi could
 //! reach it.
 
 use std::net::IpAddr;
+
+pub mod protocol;
 
 /// Whether `ip` is one Tailscale gives devices: IPv4 from the shared address space `100.64.0.0/10`,
 /// IPv6 from Tailscale's own `fd7a:115c:a1e0::/48`.
