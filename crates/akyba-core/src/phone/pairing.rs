@@ -1,0 +1,129 @@
+//! Which phones may use Akyba. A phone asks once; the person at the Mac allows it; the phone gets
+//! a token of its own and shows it every time it connects. Akyba keeps only each token's hash, so
+//! the file of paired phones can't be used to connect if it's read.
+
+use std::fmt::Write as _;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
+
+/// The longest device name kept; a longer one is cut.
+const MAX_NAME: usize = 60;
+
+/// A phone allowed to use Akyba.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Device {
+    /// Akyba's own id for it, to remove it by.
+    pub id: String,
+    /// What the phone calls itself (`Jonas's iPhone`), as it said when it asked.
+    pub name: String,
+    /// When it was allowed, in Unix seconds.
+    pub paired_at: i64,
+    /// The SHA-256 of its token, in hex.
+    token_hash: String,
+}
+
+/// Every phone allowed, as kept in the data folder.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Devices {
+    pub devices: Vec<Device>,
+}
+
+impl Devices {
+    /// Allows a phone: returns the token to give it, which is shown nowhere else.
+    pub fn allow(&mut self, name: &str, now: i64) -> Option<String> {
+        let token = random_hex(32)?;
+        let id = random_hex(8)?;
+        self.devices.push(Device { id, name: clean_name(name), paired_at: now, token_hash: hash(&token) });
+        Some(token)
+    }
+
+    /// The phone a token belongs to.
+    pub fn with_token(&self, token: &str) -> Option<&Device> {
+        let hashed = hash(token);
+        self.devices.iter().find(|device| same(&device.token_hash, &hashed))
+    }
+
+    /// Forgets a phone; true if there was one. Its token works no more.
+    pub fn remove(&mut self, id: &str) -> bool {
+        let before = self.devices.len();
+        self.devices.retain(|device| device.id != id);
+        self.devices.len() != before
+    }
+}
+
+/// A name fit to show: one line, no control characters, not too long, never empty.
+pub fn clean_name(name: &str) -> String {
+    let cleaned: String = name.chars().filter(|c| !c.is_control()).take(MAX_NAME).collect();
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() { "A phone".to_owned() } else { cleaned.to_owned() }
+}
+
+fn hash(token: &str) -> String {
+    to_hex(&Sha256::digest(token.as_bytes()))
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut hex, byte| {
+        let _ = write!(hex, "{byte:02x}");
+        hex
+    })
+}
+
+/// Compares two hashes in the same time whatever they hold.
+fn same(left: &str, right: &str) -> bool {
+    left.len() == right.len() && left.bytes().zip(right.bytes()).fold(0, |diff, (a, b)| diff | (a ^ b)) == 0
+}
+
+/// `bytes` random bytes from the system's generator, in hex; `None` if it can't give any.
+fn random_hex(bytes: usize) -> Option<String> {
+    let mut buffer = vec![0; bytes];
+    getrandom::fill(&mut buffer).ok()?;
+    Some(to_hex(&buffer))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_allowed_phone_connects_with_its_token_until_removed() {
+        let mut devices = Devices::default();
+        let token = devices.allow("Jonas's iPhone", 1_700_000_000).expect("a token");
+        assert_eq!(token.len(), 64);
+        let device = devices.with_token(&token).expect("the phone").clone();
+        assert_eq!(device.name, "Jonas's iPhone");
+        assert_eq!(devices.with_token("not the token"), None);
+        assert_eq!(devices.with_token(""), None);
+        assert!(devices.remove(&device.id));
+        assert_eq!(devices.with_token(&token), None);
+        assert!(!devices.remove(&device.id));
+    }
+
+    #[test]
+    fn keeps_only_the_tokens_hash() {
+        let mut devices = Devices::default();
+        let token = devices.allow("phone", 0).expect("a token");
+        let saved = serde_json::to_string(&devices).expect("serialises");
+        assert!(!saved.contains(&token));
+        let loaded: Devices = serde_json::from_str(&saved).expect("loads");
+        assert!(loaded.with_token(&token).is_some());
+    }
+
+    #[test]
+    fn each_phone_gets_its_own_token() {
+        let mut devices = Devices::default();
+        let one = devices.allow("one", 0).expect("a token");
+        let two = devices.allow("two", 0).expect("a token");
+        assert_ne!(one, two);
+        assert_eq!(devices.with_token(&two).map(|device| device.name.as_str()), Some("two"));
+    }
+
+    #[test]
+    fn cleans_names_for_showing() {
+        assert_eq!(clean_name("  Jonas's iPhone \n"), "Jonas's iPhone");
+        assert_eq!(clean_name("evil\u{1b}[2Jname"), "evil[2Jname");
+        assert_eq!(clean_name(""), "A phone");
+        assert_eq!(clean_name(&"x".repeat(500)).len(), MAX_NAME);
+    }
+}

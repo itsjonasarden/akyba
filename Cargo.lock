@@ -198,9 +198,11 @@ dependencies = [
  "async-channel",
  "base64 0.22.1",
  "chrono",
+ "getrandom 0.4.3",
  "ignore",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tempfile",
  "toml_edit 0.25.17+spec-1.1.0",
 ]

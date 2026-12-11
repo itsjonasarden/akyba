@@ -16,6 +16,11 @@ use crate::waiting;
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FromPhone {
+    /// The first thing a paired phone says on connecting: its token. Nothing else is heard until
+    /// it has, except [`FromPhone::Pair`].
+    Hello { token: String },
+    /// Asks to be allowed, naming itself; the person at the Mac answers.
+    Pair { name: String },
     /// The panes open on the Mac.
     List,
     /// A pane's screen and output, with the phone's own size in cells.
@@ -40,6 +45,16 @@ pub enum FromPhone {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToPhone {
+    /// The token was good, or the phone was just allowed: everything else may follow. `mac` is
+    /// the Mac's name.
+    Welcome { mac: String },
+    /// The person at the Mac allowed the phone: its token, to keep and show every time.
+    Paired { token: String },
+    /// The person at the Mac said no, or no one answered in time.
+    Refused,
+    /// The phone isn't (or no longer) allowed: its token is unknown, or it said nothing first. It
+    /// may ask with [`FromPhone::Pair`].
+    Unpaired,
     /// Every repo open on the Mac and every pane in them; sent again whenever it changes.
     Panes { repos: Vec<Repo>, panes: Vec<Pane> },
     /// The pane is the phone's to watch; its screen follows, drawn at this size. `yours` when the
@@ -153,6 +168,11 @@ mod tests {
     fn reads_what_phones_send() {
         let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
         assert_eq!(read(r#"{"type":"list"}"#), Some(FromPhone::List));
+        assert_eq!(read(r#"{"type":"hello","token":"ab12"}"#), Some(FromPhone::Hello { token: "ab12".into() }));
+        assert_eq!(
+            read(r#"{"type":"pair","name":"Jonas's iPhone"}"#),
+            Some(FromPhone::Pair { name: "Jonas's iPhone".into() })
+        );
         assert_eq!(
             read(r#"{"type":"attach","pane":"1-2","cols":44,"rows":30}"#),
             Some(FromPhone::Attach { pane: "1-2".into(), cols: 44, rows: 30 })
@@ -203,6 +223,11 @@ mod tests {
                 r#""panes":[{"id":"1-2","repo":"/code/acme-web","name":"ABC-123","state":"needs_you","agent":"claude","#,
                 r#""waiting":{"kind":"permission","text":"Bash: pnpm db:migrate"}}]}"#
             )
+        );
+        assert_eq!(serde_json::to_string(&ToPhone::Unpaired).expect("serialises"), r#"{"type":"unpaired"}"#);
+        assert_eq!(
+            serde_json::to_string(&ToPhone::Welcome { mac: "Studio".into() }).expect("serialises"),
+            r#"{"type":"welcome","mac":"Studio"}"#
         );
         let attached = ToPhone::Attached { pane: "1-2".into(), cols: 44, rows: 30, yours: true };
         assert_eq!(

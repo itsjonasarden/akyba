@@ -1,8 +1,9 @@
 //! The Phone feature in the app: the server phones reach Akyba through, and what it answers them.
 //! For now it starts only with `AKYBA_PHONE=1` and prints the address to open; Settings → Phone
-//! comes with pairing.
+//! comes next.
 //!
-//! A phone sees the repos and panes of every window, kept up to date; opens a pane to get its
+//! A phone is heard only once it shows the token it got when the person at the Mac allowed it
+//! (`akyba_core::phone::pairing`); until then it can only ask. One asks at a time. Once allowed, it sees the repos and panes of every window, kept up to date; opens a pane to get its
 //! screen and then its output; types and pastes into the panes it has open; answers an agent's
 //! permission; and opens new panes (`akyba_core::phone::protocol`).
 
@@ -13,13 +14,20 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use akyba_core::layout::TabId;
+use akyba_core::phone::pairing::{self, Devices};
 use akyba_core::phone::protocol::{self, FromPhone, ToPhone};
 use akyba_phone::{ClientId, Event, Server};
 use akyba_terminal::terminal::GridSize;
 use akyba_terminal::view::{Tap, TerminalView};
-use gpui_kit::{AnyWindowHandle, App, Entity};
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, Entity, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+    div,
+};
 
+use crate::theme::TypeScale as _;
 use crate::workspace::{self, PhonePane, Workspace};
+use crate::{chrome, settings, theme};
 
 /// The phone's web app, built into Akyba so the two never disagree about the protocol.
 const PAGE: &str = include_str!("../../../web/index.html");
@@ -33,14 +41,27 @@ pub fn start(cx: &mut App) {
     if std::env::var_os("AKYBA_PHONE").is_none() {
         return;
     }
+    // The Mac's name and the paired phones come from a process and a file: off the main thread.
+    let read = cx.background_spawn(async { (mac_name(), load_devices()) });
+    cx.spawn(async move |cx| {
+        let (mac, devices) = read.await;
+        cx.update(|cx| serve(mac, devices, cx));
+    })
+    .detach();
+}
+
+fn serve(mac: String, devices: Devices, cx: &mut App) {
     match Server::on_tailscale(akyba_phone::DEFAULT_PORT, PAGE) {
         Ok((server, events)) => {
             eprintln!("Phone: open {} on your phone", akyba_phone::url(server.address()));
             let phones = Rc::new(Phones {
                 server: Rc::new(server),
+                mac,
+                devices: RefCell::new(devices),
+                trusted: RefCell::default(),
+                asking: RefCell::default(),
                 watching: Rc::default(),
                 owners: Rc::default(),
-                connected: RefCell::default(),
                 last_list: RefCell::default(),
             });
             let listening = Rc::clone(&phones);
@@ -65,29 +86,39 @@ pub fn start(cx: &mut App) {
 /// The server, the phones on it, and who watches what.
 struct Phones {
     server: Rc<Server>,
+    /// The Mac's name, which phones show.
+    mac: String,
+    /// The phones allowed, as kept in the data folder.
+    devices: RefCell<Devices>,
+    /// Connections that showed a good token, with the id of the phone it's theirs.
+    trusted: RefCell<HashMap<ClientId, String>>,
+    /// The connection asking to be allowed, and the name it gave, while the Mac asks the person.
+    asking: RefCell<Option<(ClientId, String)>>,
     /// Which phone watches which pane. A pane's watcher stops once its pair is gone from here.
     watching: Rc<RefCell<HashSet<(ClientId, String)>>>,
     /// Which phone a pane is sized for, while one is.
     owners: Rc<RefCell<HashMap<String, ClientId>>>,
-    connected: RefCell<HashSet<ClientId>>,
     /// The list as last sent, so phones hear only of changes.
     last_list: RefCell<Option<String>>,
 }
 
 impl Phones {
-    fn handle(&self, event: Event, cx: &mut App) {
+    fn handle(self: &Rc<Self>, event: Event, cx: &mut App) {
         match event {
-            Event::Connected(client) => {
-                self.connected.borrow_mut().insert(client);
-            }
+            Event::Connected(_) => {}
             Event::Text(client, text) => {
                 // A phone running a newer app than this Akyba: what it doesn't know is ignored.
-                if let Ok(message) = serde_json::from_str::<FromPhone>(&text) {
-                    self.answer(client, message, cx);
+                let Ok(message) = serde_json::from_str::<FromPhone>(&text) else { return };
+                match message {
+                    FromPhone::Hello { token } => self.hello(client, &token, cx),
+                    FromPhone::Pair { name } => self.pair(client, &name, cx),
+                    message if self.trusted.borrow().contains_key(&client) => self.answer(client, message, cx),
+                    _ => self.send(client, &ToPhone::Unpaired),
                 }
             }
             Event::Binary(client, frame) => {
-                if let Some((pane, bytes)) = protocol::unframe(&frame)
+                if self.trusted.borrow().contains_key(&client)
+                    && let Some((pane, bytes)) = protocol::unframe(&frame)
                     && self.watching.borrow().contains(&(client, pane.to_owned()))
                     && let Some((_, _, found)) = find(pane, cx)
                 {
@@ -95,7 +126,11 @@ impl Phones {
                 }
             }
             Event::Closed(client) => {
-                self.connected.borrow_mut().remove(&client);
+                self.trusted.borrow_mut().remove(&client);
+                if self.asking.borrow().as_ref().is_some_and(|(asker, _)| *asker == client) {
+                    self.asking.borrow_mut().take();
+                    close_question(cx);
+                }
                 self.watching.borrow_mut().retain(|(phone, _)| *phone != client);
                 let sized: Vec<String> = self
                     .owners
@@ -111,8 +146,71 @@ impl Phones {
         }
     }
 
+    /// A phone shows its token: welcomed, with the list, or told it isn't allowed.
+    fn hello(&self, client: ClientId, token: &str, cx: &App) {
+        let device = self.devices.borrow().with_token(token).map(|device| device.id.clone());
+        match device {
+            Some(id) => self.welcome(client, id, cx),
+            None => {
+                self.send(client, &ToPhone::Unpaired);
+            }
+        }
+    }
+
+    fn welcome(&self, client: ClientId, device: String, cx: &App) {
+        self.trusted.borrow_mut().insert(client, device);
+        self.send(client, &ToPhone::Welcome { mac: self.mac.clone() });
+        if let Some(json) = list_json(cx) {
+            self.server.send_text(client, json);
+        }
+    }
+
+    /// A phone asks to be allowed: the Mac asks the person, one phone at a time.
+    fn pair(self: &Rc<Self>, client: ClientId, name: &str, cx: &mut App) {
+        if self.trusted.borrow().contains_key(&client) {
+            return;
+        }
+        if self.asking.borrow().is_some() {
+            return self.send(
+                client,
+                &ToPhone::Failed { message: "Another device is asking to connect. Try again in a moment.".into() },
+            );
+        }
+        let name = pairing::clean_name(name);
+        let phones = Rc::clone(self);
+        if ask(&name, move |allowed, cx| phones.answered(client, allowed, cx), cx) {
+            *self.asking.borrow_mut() = Some((client, name));
+            spike_answer(self, client, cx);
+        } else {
+            self.send(client, &ToPhone::Failed { message: "Akyba has no window open to ask in.".into() });
+        }
+    }
+
+    /// The person at the Mac answered a phone's request.
+    fn answered(&self, client: ClientId, allowed: bool, cx: &mut App) {
+        let Some((asker, name)) = self.asking.borrow_mut().take() else { return };
+        if asker != client {
+            return;
+        }
+        if !allowed {
+            return self.send(client, &ToPhone::Refused);
+        }
+        let now = crate::worktrees_view::now();
+        let token = self.devices.borrow_mut().allow(&name, now);
+        let Some(token) = token else {
+            return self
+                .send(client, &ToPhone::Failed { message: "The Mac couldn't make a key for the phone.".into() });
+        };
+        let id = self.devices.borrow().with_token(&token).map(|device| device.id.clone()).unwrap_or_default();
+        save_devices(&self.devices.borrow(), cx);
+        self.send(client, &ToPhone::Paired { token });
+        self.welcome(client, id, cx);
+    }
+
     fn answer(&self, client: ClientId, message: FromPhone, cx: &mut App) {
         match message {
+            // Handled before a phone is trusted.
+            FromPhone::Hello { .. } | FromPhone::Pair { .. } => {}
             FromPhone::List => {
                 if let Some(json) = list_json(cx) {
                     self.server.send_text(client, json);
@@ -161,16 +259,16 @@ impl Phones {
         send_json(&self.server, client, message);
     }
 
-    /// Sends every phone the list when it changed since it was last sent.
+    /// Sends every allowed phone the list when it changed since it was last sent.
     fn send_list_if_changed(&self, cx: &App) {
-        if self.connected.borrow().is_empty() {
+        if self.trusted.borrow().is_empty() {
             return;
         }
         let Some(json) = list_json(cx) else { return };
         if self.last_list.borrow().as_ref() == Some(&json) {
             return;
         }
-        for client in self.connected.borrow().iter() {
+        for client in self.trusted.borrow().keys() {
             self.server.send_text(*client, json.clone());
         }
         *self.last_list.borrow_mut() = Some(json);
@@ -296,4 +394,137 @@ fn new_pane(repo: &Path, agent: Option<akyba_core::agents::Agent>, cx: &mut App)
         .ok()
         .flatten()?;
     Some(pane_id(window, tab))
+}
+
+/// The Mac's name as people know it (Settings → General → About), else its host name.
+fn mac_name() -> String {
+    let computer = std::process::Command::new("scutil").args(["--get", "ComputerName"]).output().ok();
+    computer
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "This Mac".to_owned())
+}
+
+/// Where the paired phones are kept.
+fn devices_file() -> Option<std::path::PathBuf> {
+    settings::data_dir().map(|dir| dir.join("phones.json"))
+}
+
+fn load_devices() -> Devices {
+    devices_file()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Saves the paired phones, readable only by this user, off the main thread.
+fn save_devices(devices: &Devices, cx: &App) {
+    let Some(path) = devices_file() else { return };
+    let Ok(json) = serde_json::to_string_pretty(devices) else { return };
+    cx.background_spawn(async move {
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path);
+        if let Ok(mut file) = file {
+            use std::io::Write as _;
+            let _ = file.write_all(json.as_bytes());
+            let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+        }
+    })
+    .detach();
+}
+
+/// The window to ask in: the one in front, else the first open.
+fn asking_window(cx: &App) -> Option<AnyWindowHandle> {
+    let open = workspace::all();
+    cx.active_window()
+        .filter(|front| open.iter().any(|(window, _)| window == front))
+        .or_else(|| open.first().map(|(window, _)| *window))
+}
+
+/// Asks the person at the Mac whether a phone may use Akyba; `answered` hears their answer once.
+/// False when there's no window to ask in.
+fn ask(name: &str, answered: impl Fn(bool, &mut App) + 'static, cx: &mut App) -> bool {
+    let Some(window) = asking_window(cx) else { return false };
+    // Akyba in the background: the dialog alone would go unseen.
+    if cx.active_window().is_none() && !crate::spike::is_automated() {
+        crate::notify::post("phone-pairing", &format!("{name} wants to connect"), "Allow it in Akyba.", true);
+    }
+    let answered = Rc::new(RefCell::new(Some(answered)));
+    let name = name.to_owned();
+    window
+        .update(cx, |_, window, cx| {
+            window.open_dialog(cx, move |dialog, _, _| {
+                let (allow, refuse) = (Rc::clone(&answered), Rc::clone(&answered));
+                let body = div()
+                    .flex()
+                    .flex_col()
+                    .gap(theme::len(akyba_design::space::SPACE_4))
+                    .child(
+                        div()
+                            .text_scale(akyba_design::text::BODY)
+                            .text_color(theme::color(akyba_design::color::INK_MUTED))
+                            .child(format!(
+                                "{name} wants to connect. It will see every terminal open in Akyba and can type in them. Allow only a phone that's yours."
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap(theme::len(akyba_design::space::SPACE_2))
+                            .child(chrome::button("phone-refuse", "Don't allow", None, false).on_click(
+                                move |_, window, cx| {
+                                    if let Some(answered) = refuse.borrow_mut().take() {
+                                        answered(false, cx);
+                                    }
+                                    window.close_dialog(cx);
+                                },
+                            ))
+                            .child(chrome::button("phone-allow", "Allow", None, true).on_click(move |_, window, cx| {
+                                if let Some(answered) = allow.borrow_mut().take() {
+                                    answered(true, cx);
+                                }
+                                window.close_dialog(cx);
+                            })),
+                    );
+                chrome::dialog(dialog, "Allow this phone?", akyba_design::size::DIALOG_MEDIUM, body)
+                    .on_close({
+                        let answered = Rc::clone(&answered);
+                        move |_, _, cx| {
+                            // Closed without an answer: a no.
+                            if let Some(answered) = answered.borrow_mut().take() {
+                                answered(false, cx);
+                            }
+                        }
+                    })
+            });
+        })
+        .is_ok()
+}
+
+/// Closes the question when the phone that asked went away.
+fn close_question(cx: &mut App) {
+    if let Some(window) = asking_window(cx) {
+        let _ = window.update(cx, |_, window, cx| window.close_dialog(cx));
+    }
+}
+
+/// `AKYBA_PHONE_ANSWER=allow|deny` answers a phone's request after `AKYBA_PHONE_ANSWER_AFTER` seconds
+/// (else 4), as the person would, for spikes.
+fn spike_answer(phones: &Rc<Phones>, client: ClientId, cx: &mut App) {
+    let Ok(answer) = std::env::var("AKYBA_PHONE_ANSWER") else { return };
+    let after = std::env::var("AKYBA_PHONE_ANSWER_AFTER").ok().and_then(|seconds| seconds.parse().ok()).unwrap_or(4);
+    let phones = Rc::clone(phones);
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_secs(after)).await;
+        cx.update(|cx| {
+            close_question(cx);
+            phones.answered(client, answer == "allow", cx);
+        });
+    })
+    .detach();
 }
