@@ -2,11 +2,15 @@
 //! `type`; binary frames are a pane's terminal bytes, with the pane named in front ([`frame`]).
 //!
 //! A phone asks for the panes (`list`), opens one (`attach`): Akyba answers `attached` with the
-//! terminal's size, then the bytes that draw its screen as it is, then its output as it comes.
+//! terminal's size, then the bytes that draw its screen as it is, then its output as it comes. What
+//! the phone types goes back as binary frames for a pane it has open. The list is sent again
+//! whenever it changes, for as long as the phone is connected.
 
 use serde::{Deserialize, Serialize};
 
 use crate::agent_state::AgentState;
+use crate::agents::Agent;
+use crate::waiting;
 
 /// What a phone asks.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -18,41 +22,89 @@ pub enum FromPhone {
     Attach { pane: String, cols: u16, rows: u16 },
     /// No more of a pane's output.
     Detach { pane: String },
+    /// Text pasted into a pane it has open, marked as a paste when the program asked for that.
+    Paste { pane: String, text: String },
+    /// Allows or refuses what the pane's agent asks permission for.
+    Answer { pane: String, allow: bool },
+    /// A new pane in a repo (by its id from `panes`), with an agent started in it or a plain shell.
+    NewPane { repo: String, agent: Option<String> },
 }
 
 /// What Akyba tells a phone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToPhone {
-    Panes {
-        panes: Vec<Pane>,
-    },
+    /// Every repo open on the Mac and every pane in them; sent again whenever it changes.
+    Panes { repos: Vec<Repo>, panes: Vec<Pane> },
     /// The pane is the phone's to watch; its screen follows, drawn at this size.
-    Attached {
-        pane: String,
-        cols: u16,
-        rows: u16,
-    },
+    Attached { pane: String, cols: u16, rows: u16 },
     /// The pane's terminal changed size; what follows is drawn at the new one.
-    Resized {
-        pane: String,
-        cols: u16,
-        rows: u16,
-    },
+    Resized { pane: String, cols: u16, rows: u16 },
     /// The pane closed, or isn't there.
-    Closed {
-        pane: String,
-    },
+    Closed { pane: String },
+    /// A pane the phone asked for opened.
+    Opened { pane: String },
+    /// What the phone asked for didn't happen, and why, in words for the person.
+    Failed { message: String },
+}
+
+/// A repo open on the Mac.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Repo {
+    /// Its folder's path, which names it when the phone opens a pane there.
+    pub id: String,
+    /// Its folder's name.
+    pub name: String,
 }
 
 /// One pane, as the phone lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Pane {
     pub id: String,
-    /// The repo's folder name, which the list groups by.
+    /// The id of the repo it's in.
     pub repo: String,
     pub name: String,
     pub state: &'static str,
+    /// The agent running in it (`claude`, `codex`), when one is.
+    pub agent: Option<&'static str>,
+    /// What its agent waits for, when it does.
+    pub waiting: Option<Waiting>,
+}
+
+/// What an agent waits for, as the phone shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Waiting {
+    /// `permission`, `question`, `done` or `failed`. Only a permission can be answered with
+    /// [`FromPhone::Answer`].
+    pub kind: &'static str,
+    /// In words: the tool and what it would do, the question, the end of the answer, the failure.
+    pub text: String,
+}
+
+impl Waiting {
+    pub fn of(waiting: &waiting::Waiting) -> Self {
+        match waiting {
+            waiting::Waiting::Permission { tool, detail } => Self {
+                kind: "permission",
+                text: if detail.is_empty() { tool.clone() } else { format!("{tool}: {detail}") },
+            },
+            waiting::Waiting::Question(text) => Self { kind: "question", text: text.clone() },
+            waiting::Waiting::Done(text) => Self { kind: "done", text: text.clone().unwrap_or_default() },
+            waiting::Waiting::Failed(text) => Self { kind: "failed", text: text.clone() },
+        }
+    }
+}
+
+/// An agent as the phone names it, and back.
+pub fn agent_name(agent: Agent) -> &'static str {
+    match agent {
+        Agent::Claude => "claude",
+        Agent::Codex => "codex",
+    }
+}
+
+pub fn agent_named(name: &str) -> Option<Agent> {
+    Agent::ALL.into_iter().find(|agent| agent_name(*agent) == name)
 }
 
 /// An agent's state as the phone names it.
@@ -98,6 +150,22 @@ mod tests {
             Some(FromPhone::Attach { pane: "1-2".into(), cols: 44, rows: 30 })
         );
         assert_eq!(read(r#"{"type":"detach","pane":"1-2"}"#), Some(FromPhone::Detach { pane: "1-2".into() }));
+        assert_eq!(
+            read(r#"{"type":"paste","pane":"1-2","text":"fix it"}"#),
+            Some(FromPhone::Paste { pane: "1-2".into(), text: "fix it".into() })
+        );
+        assert_eq!(
+            read(r#"{"type":"answer","pane":"1-2","allow":true}"#),
+            Some(FromPhone::Answer { pane: "1-2".into(), allow: true })
+        );
+        assert_eq!(
+            read(r#"{"type":"new_pane","repo":"/code/acme-web","agent":"codex"}"#),
+            Some(FromPhone::NewPane { repo: "/code/acme-web".into(), agent: Some("codex".into()) })
+        );
+        assert_eq!(
+            read(r#"{"type":"new_pane","repo":"/code/acme-web"}"#),
+            Some(FromPhone::NewPane { repo: "/code/acme-web".into(), agent: None })
+        );
         assert_eq!(read(r#"{"type":"rm -rf"}"#), None);
         assert_eq!(read("not json"), None);
     }
@@ -105,17 +173,46 @@ mod tests {
     #[test]
     fn writes_what_phones_read() {
         let panes = ToPhone::Panes {
-            panes: vec![Pane { id: "1-2".into(), repo: "acme-web".into(), name: "ABC-123".into(), state: "working" }],
+            repos: vec![Repo { id: "/code/acme-web".into(), name: "acme-web".into() }],
+            panes: vec![Pane {
+                id: "1-2".into(),
+                repo: "/code/acme-web".into(),
+                name: "ABC-123".into(),
+                state: "needs_you",
+                agent: Some("claude"),
+                waiting: Some(Waiting { kind: "permission", text: "Bash: pnpm db:migrate".into() }),
+            }],
         };
         assert_eq!(
             serde_json::to_string(&panes).expect("serialises"),
-            r#"{"type":"panes","panes":[{"id":"1-2","repo":"acme-web","name":"ABC-123","state":"working"}]}"#
+            concat!(
+                r#"{"type":"panes","repos":[{"id":"/code/acme-web","name":"acme-web"}],"#,
+                r#""panes":[{"id":"1-2","repo":"/code/acme-web","name":"ABC-123","state":"needs_you","agent":"claude","#,
+                r#""waiting":{"kind":"permission","text":"Bash: pnpm db:migrate"}}]}"#
+            )
         );
         let attached = ToPhone::Attached { pane: "1-2".into(), cols: 80, rows: 24 };
         assert_eq!(
             serde_json::to_string(&attached).expect("serialises"),
             r#"{"type":"attached","pane":"1-2","cols":80,"rows":24}"#
         );
+    }
+
+    #[test]
+    fn says_what_an_agent_waits_for_in_words() {
+        let permission = waiting::Waiting::Permission { tool: "Bash".into(), detail: "pnpm db:migrate".into() };
+        assert_eq!(Waiting::of(&permission), Waiting { kind: "permission", text: "Bash: pnpm db:migrate".into() });
+        let bare = waiting::Waiting::Permission { tool: "linear".into(), detail: String::new() };
+        assert_eq!(Waiting::of(&bare).text, "linear");
+        assert_eq!(Waiting::of(&waiting::Waiting::Done(None)), Waiting { kind: "done", text: String::new() });
+    }
+
+    #[test]
+    fn names_agents_both_ways() {
+        for agent in Agent::ALL {
+            assert_eq!(agent_named(agent_name(agent)), Some(agent));
+        }
+        assert_eq!(agent_named("vim"), None);
     }
 
     #[test]

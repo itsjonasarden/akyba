@@ -158,6 +158,8 @@ pub struct PhonePane {
     pub repo: PathBuf,
     pub name: String,
     pub state: AgentState,
+    pub agent: Option<Agent>,
+    pub waiting: Option<Waiting>,
     pub view: Entity<TerminalView>,
 }
 
@@ -3572,11 +3574,44 @@ impl Workspace {
                     repo: repo.clone(),
                     name: self.tab_name(tab, cx),
                     state: self.tab_state(tab, cx),
+                    agent: self.agent_in(tab),
+                    waiting: self.waits.get(&tab).cloned(),
                     view: view.clone(),
                 });
             }
         }
         panes
+    }
+
+    /// The repos this window holds, in the sidebar's order.
+    pub fn repos(&self) -> &[PathBuf] {
+        &self.projects
+    }
+
+    /// Opens a pane in `repo` for a phone, at the repo's top, with `agent` started in it or a plain
+    /// shell. Its tab goes into that repo's grid whether or not it's the one showing, so the
+    /// person at the Mac isn't moved.
+    pub fn new_pane_in(
+        &mut self,
+        repo: &Path,
+        agent: Option<Agent>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<TabId> {
+        if !self.projects.iter().any(|project| project == repo) {
+            return None;
+        }
+        let tab = self.spawn_terminal(repo, window, cx)?;
+        if repo == self.page {
+            self.layout.add_tab(tab, None);
+        } else {
+            self.pages.entry(repo.to_owned()).or_default().add_tab(tab, None);
+        }
+        if let Some(agent) = agent {
+            self.type_into(tab, &agent.start(None, settings::shell_quote), cx);
+        }
+        self.after_layout_change(window, cx);
+        Some(tab)
     }
 
     fn tab_state(&self, tab: TabId, cx: &gpui_kit::App) -> AgentState {

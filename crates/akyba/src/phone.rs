@@ -2,22 +2,30 @@
 //! For now it starts only with `AKYBA_PHONE=1` and prints the address to open; Settings → Phone
 //! comes with pairing.
 //!
-//! A phone lists the panes of every window, and attaches to one to get its screen and then its
-//! output (`akyba_core::phone::protocol`). Read only, for now.
+//! A phone sees the repos and panes of every window, kept up to date; opens a pane to get its
+//! screen and then its output; types and pastes into the panes it has open; answers an agent's
+//! permission; and opens new panes (`akyba_core::phone::protocol`).
 
 use std::cell::RefCell;
 use std::collections::HashSet;
+use std::path::Path;
 use std::rc::Rc;
+use std::time::Duration;
 
+use akyba_core::layout::TabId;
 use akyba_core::phone::protocol::{self, FromPhone, ToPhone};
 use akyba_phone::{ClientId, Event, Server};
 use akyba_terminal::view::Tap;
-use gpui_kit::App;
+use gpui_kit::{AnyWindowHandle, App, Entity};
 
-use crate::workspace;
+use crate::workspace::{self, PhonePane, Workspace};
 
 /// The phone's web app, built into Akyba so the two never disagree about the protocol.
 const PAGE: &str = include_str!("../../../web/index.html");
+
+/// How often the pane list is looked at for changes while a phone is connected: often enough that
+/// an agent asking for you shows on the phone at once, rarely enough to cost nothing.
+const LIST_EVERY: Duration = Duration::from_millis(500);
 
 /// Starts the server on the Mac's Tailscale address, when asked to.
 pub fn start(cx: &mut App) {
@@ -27,10 +35,23 @@ pub fn start(cx: &mut App) {
     match Server::on_tailscale(akyba_phone::DEFAULT_PORT, PAGE) {
         Ok((server, events)) => {
             eprintln!("Phone: open {} on your phone", akyba_phone::url(server.address()));
-            let phones = Phones { server: Rc::new(server), watching: Rc::default() };
+            let phones = Rc::new(Phones {
+                server: Rc::new(server),
+                watching: Rc::default(),
+                connected: RefCell::default(),
+                last_list: RefCell::default(),
+            });
+            let listening = Rc::clone(&phones);
             cx.spawn(async move |cx| {
                 while let Ok(event) = events.recv().await {
-                    cx.update(|cx| phones.handle(event, cx));
+                    cx.update(|cx| listening.handle(event, cx));
+                }
+            })
+            .detach();
+            cx.spawn(async move |cx| {
+                loop {
+                    cx.background_executor().timer(LIST_EVERY).await;
+                    cx.update(|cx| phones.send_list_if_changed(cx));
                 }
             })
             .detach();
@@ -39,39 +60,104 @@ pub fn start(cx: &mut App) {
     }
 }
 
-/// The server and who watches what; lives as long as the task reading the server's events.
+/// The server, the phones on it, and who watches what.
 struct Phones {
     server: Rc<Server>,
     /// Which phone watches which pane. A pane's watcher stops once its pair is gone from here.
     watching: Rc<RefCell<HashSet<(ClientId, String)>>>,
+    connected: RefCell<HashSet<ClientId>>,
+    /// The list as last sent, so phones hear only of changes.
+    last_list: RefCell<Option<String>>,
 }
 
 impl Phones {
     fn handle(&self, event: Event, cx: &mut App) {
         match event {
-            Event::Text(client, text) => match serde_json::from_str::<FromPhone>(&text) {
-                Ok(FromPhone::List) => self.send(client, &ToPhone::Panes { panes: panes(cx) }),
-                Ok(FromPhone::Attach { pane, .. }) => self.attach(client, pane, cx),
-                Ok(FromPhone::Detach { pane }) => {
-                    self.watching.borrow_mut().remove(&(client, pane));
+            Event::Connected(client) => {
+                self.connected.borrow_mut().insert(client);
+            }
+            Event::Text(client, text) => {
+                // A phone running a newer app than this Akyba: what it doesn't know is ignored.
+                if let Ok(message) = serde_json::from_str::<FromPhone>(&text) {
+                    self.answer(client, message, cx);
                 }
-                // A phone running a newer app than this Akyba: what it asks is ignored.
-                Err(_) => {}
-            },
-            Event::Closed(client) => self.watching.borrow_mut().retain(|(phone, _)| *phone != client),
-            Event::Connected(_) | Event::Binary(..) => {}
+            }
+            Event::Binary(client, frame) => {
+                if let Some((pane, bytes)) = protocol::unframe(&frame)
+                    && self.watching.borrow().contains(&(client, pane.to_owned()))
+                    && let Some((_, _, found)) = find(pane, cx)
+                {
+                    found.view.update(cx, |view, _| view.write(bytes.to_vec()));
+                }
+            }
+            Event::Closed(client) => {
+                self.connected.borrow_mut().remove(&client);
+                self.watching.borrow_mut().retain(|(phone, _)| *phone != client);
+            }
+        }
+    }
+
+    fn answer(&self, client: ClientId, message: FromPhone, cx: &mut App) {
+        match message {
+            FromPhone::List => {
+                if let Some(json) = list_json(cx) {
+                    self.server.send_text(client, json);
+                }
+            }
+            FromPhone::Attach { pane, .. } => self.attach(client, pane, cx),
+            FromPhone::Detach { pane } => {
+                self.watching.borrow_mut().remove(&(client, pane));
+            }
+            FromPhone::Paste { pane, text } => {
+                if self.watching.borrow().contains(&(client, pane.clone()))
+                    && let Some((_, _, found)) = find(&pane, cx)
+                {
+                    found.view.update(cx, |view, _| view.paste(&text));
+                }
+            }
+            FromPhone::Answer { pane, allow } => {
+                let answered = find(&pane, cx).is_some_and(|(_, workspace, found)| {
+                    workspace.update(cx, |workspace, cx| workspace.answer_permission(found.tab, allow, cx))
+                });
+                if !answered {
+                    self.send(client, &ToPhone::Failed { message: "It isn't asking for permission any more.".into() });
+                }
+            }
+            FromPhone::NewPane { repo, agent } => {
+                let agent = agent.as_deref().and_then(protocol::agent_named);
+                match new_pane(Path::new(&repo), agent, cx) {
+                    Some(pane) => {
+                        self.send(client, &ToPhone::Opened { pane });
+                        self.send_list_if_changed(cx);
+                    }
+                    None => self.send(client, &ToPhone::Failed { message: "That repo isn't open on the Mac.".into() }),
+                }
+            }
         }
     }
 
     fn send(&self, client: ClientId, message: &ToPhone) {
-        if let Ok(json) = serde_json::to_string(message) {
-            self.server.send_text(client, json);
+        send_json(&self.server, client, message);
+    }
+
+    /// Sends every phone the list when it changed since it was last sent.
+    fn send_list_if_changed(&self, cx: &App) {
+        if self.connected.borrow().is_empty() {
+            return;
         }
+        let Some(json) = list_json(cx) else { return };
+        if self.last_list.borrow().as_ref() == Some(&json) {
+            return;
+        }
+        for client in self.connected.borrow().iter() {
+            self.server.send_text(*client, json.clone());
+        }
+        *self.last_list.borrow_mut() = Some(json);
     }
 
     /// Sends the pane's screen and starts sending its output.
     fn attach(&self, client: ClientId, pane: String, cx: &mut App) {
-        let Some(view) = find(&pane, cx) else {
+        let Some((_, _, found)) = find(&pane, cx) else {
             return self.send(client, &ToPhone::Closed { pane });
         };
         if !self.watching.borrow_mut().insert((client, pane.clone())) {
@@ -97,7 +183,7 @@ impl Phones {
             }
             sent
         });
-        let (screen, size) = view.update(cx, |view, _| view.watch(watcher));
+        let (screen, size) = found.view.update(cx, |view, _| view.watch(watcher));
         self.send(client, &ToPhone::Attached { pane: pane.clone(), cols: size.cols, rows: size.rows });
         self.server.send_binary(client, protocol::frame(&pane, &screen));
     }
@@ -108,33 +194,54 @@ fn send_json(server: &Server, client: ClientId, message: &ToPhone) -> bool {
 }
 
 /// A pane's id for phones: its window and its tab, since tab numbers start again in each window.
-fn pane_id(window: gpui_kit::AnyWindowHandle, tab: akyba_core::layout::TabId) -> String {
+fn pane_id(window: AnyWindowHandle, tab: TabId) -> String {
     format!("{}-{}", window.window_id().as_u64(), tab.0)
 }
 
-/// Every pane of every window.
-fn panes(cx: &App) -> Vec<protocol::Pane> {
-    workspace::all()
-        .into_iter()
-        .flat_map(|(window, workspace)| {
-            workspace.read(cx).phone_panes(cx).into_iter().map(move |pane| protocol::Pane {
-                id: pane_id(window, pane.tab),
-                repo: pane.repo.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
-                name: pane.name,
-                state: protocol::state_name(pane.state),
-            })
-        })
-        .collect()
+/// The repos and panes of every window, as the message phones get.
+fn list_json(cx: &App) -> Option<String> {
+    let mut repos = Vec::new();
+    let mut panes = Vec::new();
+    for (window, workspace) in workspace::all() {
+        let workspace = workspace.read(cx);
+        for repo in workspace.repos() {
+            let id = repo.to_string_lossy().into_owned();
+            if !repos.iter().any(|known: &protocol::Repo| known.id == id) {
+                let name = repo.file_name().map_or_else(|| id.clone(), |name| name.to_string_lossy().into_owned());
+                repos.push(protocol::Repo { id, name });
+            }
+        }
+        panes.extend(workspace.phone_panes(cx).into_iter().map(|pane| protocol::Pane {
+            id: pane_id(window, pane.tab),
+            repo: pane.repo.to_string_lossy().into_owned(),
+            name: pane.name,
+            state: protocol::state_name(pane.state),
+            agent: pane.agent.map(protocol::agent_name),
+            waiting: pane.waiting.as_ref().map(protocol::Waiting::of),
+        }));
+    }
+    serde_json::to_string(&ToPhone::Panes { repos, panes }).ok()
 }
 
-/// The terminal of the pane a phone named.
-fn find(pane: &str, cx: &App) -> Option<gpui_kit::Entity<akyba_terminal::view::TerminalView>> {
+/// The pane a phone named: its window, its workspace and it.
+fn find(pane: &str, cx: &App) -> Option<(AnyWindowHandle, Entity<Workspace>, PhonePane)> {
     workspace::all().into_iter().find_map(|(window, workspace)| {
-        workspace
-            .read(cx)
-            .phone_panes(cx)
-            .into_iter()
-            .find(|candidate| pane_id(window, candidate.tab) == pane)
-            .map(|pane| pane.view)
+        let found =
+            workspace.read(cx).phone_panes(cx).into_iter().find(|candidate| pane_id(window, candidate.tab) == pane)?;
+        Some((window, workspace, found))
     })
+}
+
+/// Opens a pane in the first window that has `repo`; its id, or `None` when no window has it.
+fn new_pane(repo: &Path, agent: Option<akyba_core::agents::Agent>, cx: &mut App) -> Option<String> {
+    let (window, workspace) = workspace::all()
+        .into_iter()
+        .find(|(_, workspace)| workspace.read(cx).repos().iter().any(|known| known == repo))?;
+    let tab = window
+        .update(cx, |_, window, cx| {
+            workspace.update(cx, |workspace, cx| workspace.new_pane_in(repo, agent, window, cx))
+        })
+        .ok()
+        .flatten()?;
+    Some(pane_id(window, tab))
 }
