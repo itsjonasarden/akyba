@@ -4,6 +4,7 @@
 pub mod keys;
 pub mod palette;
 pub mod pty;
+pub mod replay;
 pub mod signals;
 pub mod terminal;
 
