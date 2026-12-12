@@ -487,7 +487,7 @@ impl Phones {
         for phone in self.absent_phones() {
             if let Some(handle) = &phone.push.device {
                 for alert in &alerts {
-                    if let Some(payload) = push::alert_payload(&phone.push.key, alert) {
+                    if let Some(payload) = push::alert_payload(&phone.push.key, alert, &self.mac) {
                         self.send_push(&relay, &phone.id, handle.clone(), &payload, cx);
                     }
                 }

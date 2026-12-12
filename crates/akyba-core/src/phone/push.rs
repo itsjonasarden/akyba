@@ -101,16 +101,19 @@ pub fn alerts<S: std::hash::BuildHasher>(before: &HashMap<String, AgentState, S>
 
 /// The notification Apple carries: a plain line, and the real one sealed for the phone. The phone
 /// opens it in its notification extension; if it can't, the plain line shows.
-pub fn alert_payload(key: &str, alert: &Alert) -> Option<Value> {
+pub fn alert_payload(key: &str, alert: &Alert, mac: &str) -> Option<Value> {
     let sealed = seal(key, &serde_json::to_vec(alert).ok()?)?;
     Some(json!({
         "aps": {
             "alert": { "title": "Akyba", "body": alert.plain() },
             "mutable-content": 1,
             "sound": "default",
-            "thread-id": "akyba-agents",
+            "thread-id": alert.pane,
+            // A pane that needs you gets Yes and No on the notification itself.
+            "category": if alert.kind == "needs_you" { "akyba.needs-you" } else { "akyba.agent" },
         },
         "pane": alert.pane,
+        "mac": mac,
         "kind": alert.kind,
         "sealed": sealed,
     }))
@@ -279,10 +282,12 @@ mod tests {
             title: "ABC-1 needs you".into(),
             body: "Bash: rm -rf build".into(),
         };
-        let payload = alert_payload(KEY, &alert).expect("a payload");
+        let payload = alert_payload(KEY, &alert, "Studio").expect("a payload");
         let text = payload.to_string();
         assert!(!text.contains("rm -rf"), "{text}");
         assert_eq!(payload["aps"]["mutable-content"], 1);
+        assert_eq!(payload["aps"]["category"], "akyba.needs-you");
+        assert_eq!(payload["mac"], "Studio");
         assert_eq!(payload["aps"]["alert"]["body"], "An agent needs you.");
         assert_eq!(payload["pane"], "1");
         let opened = open(KEY, payload["sealed"].as_str().expect("sealed")).expect("opens");
@@ -291,7 +296,7 @@ mod tests {
             open("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", payload["sealed"].as_str().expect("sealed")),
             None
         );
-        assert_eq!(alert_payload("not a key", &alert), None);
+        assert_eq!(alert_payload("not a key", &alert, "Studio"), None);
     }
 
     /// The same sealed words the iPhone app's tests open (`PushTests`): one format on both sides.
