@@ -43,6 +43,9 @@ pub struct PhoneState {
     devices: Rc<RefCell<Devices>>,
     /// The code Settings shows, shared with the server: a phone that has it is allowed at once.
     code: Rc<RefCell<pairing::PairingCode>>,
+    /// The dev servers each pane runs, by pane id: their ports, found every few seconds while the
+    /// tailnet runs.
+    servers: HashMap<String, Vec<u16>>,
     /// The Mac's name, which phones show.
     mac: String,
     pub status: Status,
@@ -117,6 +120,7 @@ pub fn start(on: bool, cx: &mut App) {
             cx.set_global(PhoneState {
                 devices: Rc::new(RefCell::new(devices)),
                 code: Rc::default(),
+                servers: HashMap::new(),
                 mac,
                 status: Status::Off,
                 tailscale: akyba_tailscale::State::Stopped,
@@ -241,6 +245,7 @@ fn serve(cx: &mut App) -> Status {
     } else {
         tailnet(&mac_for_node, phones.server.address(), &mut tasks, cx)
     };
+    tasks.push(watch_servers(node.clone(), cx));
     cx.global_mut::<PhoneState>().running = Some(Running { phones, _node: node, _tasks: tasks, _quit: quit });
     Status::Listening(address)
 }
@@ -857,14 +862,16 @@ fn list_json(cx: &App) -> Option<String> {
         }
         panes.extend(workspace.phone_panes(cx).into_iter().map(|pane| {
             let waiting = waiting_for(&pane, cx);
+            let id = pane_id(window, pane.tab);
             protocol::Pane {
-                id: pane_id(window, pane.tab),
+                id: id.clone(),
                 repo: pane.repo.to_string_lossy().into_owned(),
                 name: pane.name,
                 state: protocol::state_name(pane.state),
                 agent: pane.agent.map(protocol::agent_name),
                 waiting,
                 details: pane.details,
+                servers: servers_of(&id, cx),
             }
         }));
     }
@@ -885,6 +892,105 @@ fn waiting_for(pane: &PhonePane, cx: &App) -> Option<protocol::Waiting> {
         text: question,
         choices: choices.into_iter().map(|choice| protocol::Choice { key: choice.key, label: choice.label }).collect(),
     })
+}
+
+/// The dev servers a pane runs, where a phone opens them: only while the tailnet runs.
+fn servers_of(pane: &str, cx: &App) -> Vec<protocol::Server> {
+    let state = cx.global::<PhoneState>();
+    let akyba_tailscale::State::Running { name, .. } = &state.tailscale else { return Vec::new() };
+    state
+        .servers
+        .get(pane)
+        .into_iter()
+        .flatten()
+        .map(|&port| protocol::Server { port, url: akyba_core::phone::servers::url(name, port) })
+        .collect()
+}
+
+/// How often panes' dev servers are looked for.
+const SERVERS_EVERY: Duration = Duration::from_secs(3);
+
+/// Finds the dev servers panes run, every few seconds while the tailnet runs, and makes each
+/// reachable on the tailnet at the same port: a listener per port, for as long as the node runs,
+/// that passes connections on only while a pane still serves on it. Nothing while the tailnet
+/// doesn't run.
+fn watch_servers(node: Option<Arc<akyba_tailscale::Node>>, cx: &mut App) -> Task<()> {
+    let live: Arc<std::sync::Mutex<HashSet<u16>>> = Arc::default();
+    let mut forwarded: HashSet<u16> = HashSet::new();
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(SERVERS_EVERY).await;
+            let shells = cx.update(|cx| {
+                if !matches!(cx.global::<PhoneState>().tailscale, akyba_tailscale::State::Running { .. }) {
+                    return None;
+                }
+                Some(
+                    workspace::all()
+                        .into_iter()
+                        .flat_map(|(window, workspace)| {
+                            workspace
+                                .read(cx)
+                                .phone_panes(cx)
+                                .into_iter()
+                                .filter_map(|pane| Some((pane_id(window, pane.tab), pane.view.read(cx).shell_pid()?)))
+                                .collect::<Vec<_>>()
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            });
+            let found = match shells {
+                Some(shells) => cx.background_spawn(async move { pane_servers(&shells) }).await,
+                None => HashMap::new(),
+            };
+            let ports: HashSet<u16> = found.values().flatten().copied().collect();
+            live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone_from(&ports);
+            for &port in ports.difference(&forwarded.clone()) {
+                forwarded.insert(port);
+                let (Some(node), live) = (node.clone(), Arc::clone(&live)) else { continue };
+                cx.background_spawn(async move {
+                    let open = move || live.lock().is_ok_and(|live| live.contains(&port));
+                    let local = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+                    if let Err(error) =
+                        node.listen(port).and_then(|listener| akyba_tailscale::forward_while(listener, local, open))
+                    {
+                        eprintln!("Phone: the tailnet couldn't serve port {port}: {error}");
+                    }
+                })
+                .detach();
+            }
+            // Phones hear of it with the next list, which goes out when it changes.
+            cx.update(|cx| {
+                if cx.global::<PhoneState>().servers != found {
+                    cx.global_mut::<PhoneState>().servers = found;
+                }
+            });
+        }
+    })
+}
+
+/// Each pane's dev servers, from `lsof` and `ps`, given the panes' shells. Blocks.
+fn pane_servers(shells: &[(String, u32)]) -> HashMap<String, Vec<u16>> {
+    use akyba_core::phone::servers;
+    let run = |program: &str, args: &[&str]| {
+        std::process::Command::new(program)
+            .args(args)
+            .output()
+            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+            .unwrap_or_default()
+    };
+    let listening = servers::listening(&run("/usr/sbin/lsof", &["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pn"]));
+    if listening.is_empty() {
+        return HashMap::new();
+    }
+    let ps = run("/bin/ps", &["-Ao", "pid=,ppid="]);
+    shells
+        .iter()
+        .map(|(pane, shell)| {
+            let ports = servers::ports_of(&listening, &servers::descendants(&ps, *shell), akyba_phone::DEFAULT_PORT);
+            (pane.clone(), ports)
+        })
+        .filter(|(_, ports)| !ports.is_empty())
+        .collect()
 }
 
 /// The pane a phone named: its window, its workspace and it.

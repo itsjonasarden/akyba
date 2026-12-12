@@ -94,8 +94,21 @@ pub fn host_name(mac: &str) -> String {
 /// ways, on threads of its own until the listener closes. The server itself listens only on
 /// loopback: the node is its one way in from the tailnet.
 pub fn forward(listener: Listener, to: std::net::SocketAddr) -> std::io::Result<()> {
+    forward_while(listener, to, || true)
+}
+
+/// The same, but each connection only while `open` says so; the rest are closed at once. For a
+/// port that comes and goes: its listener stays, and stops passing anything on when it's gone.
+pub fn forward_while(
+    listener: Listener,
+    to: std::net::SocketAddr,
+    open: impl Fn() -> bool + Send + 'static,
+) -> std::io::Result<()> {
     std::thread::Builder::new().name("akyba-tailscale".into()).spawn(move || {
         while let Ok(phone) = listener.accept() {
+            if !open() {
+                continue;
+            }
             let Ok(server) = std::net::TcpStream::connect(to) else { continue };
             let (Ok(mut phone_reading), Ok(mut server_writing)) = (phone.try_clone(), server.try_clone()) else {
                 continue;

@@ -260,6 +260,22 @@ What a turn may also carry, besides `id`, `who`, `text` and `at`:
   Claude's old lines then its new ones, Codex's patch hunks with their context.
   Fields with nothing to say are left out.
 
+## Dev servers
+
+A pane in `panes` gains `servers` while it runs dev servers and Akyba's tailnet runs:
+
+```json
+"servers": [{ "port": 5173, "url": "http://akyba-sams-macbook.acme.ts.net:5173" }]
+```
+
+- A server is a TCP port listening on loopback or on every address, opened by a process under the
+  pane's shell, looked for every 3 seconds. One bound to a LAN address isn't offered, nor Akyba's
+  own port.
+- Akyba's tailnet node listens on the same port and passes each connection to `127.0.0.1:port`,
+  only while a pane still serves on it: when the port closes or the pane goes, it leaves `servers`
+  and connections to it are closed at once. Nothing while the phone server or the tailnet is off.
+- The phone rewrites `localhost:port` and `127.0.0.1:port` links in the conversation to `url`.
+
 ## Opening a file
 
 A file the conversation names (a step's `path`, a path in code, a link) opens with

@@ -203,6 +203,16 @@ pub struct Pane {
     pub waiting: Option<Waiting>,
     /// What the Mac shows beside it: ticket, pull request, preview, checks.
     pub details: Details,
+    /// The dev servers it runs, opened from the phone through the tailnet.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub servers: Vec<Server>,
+}
+
+/// A dev server a pane runs: its port on the Mac, and where the phone opens it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Server {
+    pub port: u16,
+    pub url: String,
 }
 
 /// What the Mac shows beside a pane, each part when there is one.
@@ -493,6 +503,7 @@ mod tests {
                     choices: Vec::new(),
                 }),
                 details: Details::default(),
+                servers: Vec::new(),
             }],
         };
         assert_eq!(
