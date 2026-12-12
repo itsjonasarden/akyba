@@ -1,0 +1,6 @@
+{
+  "name": "akyba-relay",
+  "private": true,
+  "type": "module",
+  "description": "Akyba's push relay (Cloudflare Workers): signs Macs' pushes for Apple. No dependencies."
+}
