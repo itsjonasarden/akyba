@@ -20,6 +20,12 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     case newPane(repo: String, agent: Agent?)
     case registerPush(device: String?, activity: String?, activityStart: String?, key: String?)
     case choose(pane: String, key: String)
+    /// A pane's changed files, uncommitted or since its branch left its base.
+    case changes(pane: String, scope: ChangeScope)
+    /// One file's diff.
+    case diff(pane: String, path: String, scope: ChangeScope)
+    /// A page of a pane's conversation: the newest with nil, else the page before `before`.
+    case conversation(pane: String, before: String?)
     case away
     case here
 }
@@ -27,7 +33,7 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
 nonisolated extension PhoneMessage: Encodable {
     private enum Keys: String, CodingKey {
         case type, token, name, pane, cols, rows, text, allow, check, repo, agent
-        case device, activity, key
+        case device, activity, key, scope, path, before
         case activityStart = "activity_start"
     }
 
@@ -90,6 +96,19 @@ nonisolated extension PhoneMessage: Encodable {
             try container.encode("choose", forKey: .type)
             try container.encode(pane, forKey: .pane)
             try container.encode(key, forKey: .key)
+        case .changes(let pane, let scope):
+            try container.encode("changes", forKey: .type)
+            try container.encode(pane, forKey: .pane)
+            try container.encode(scope, forKey: .scope)
+        case .diff(let pane, let path, let scope):
+            try container.encode("diff", forKey: .type)
+            try container.encode(pane, forKey: .pane)
+            try container.encode(path, forKey: .path)
+            try container.encode(scope, forKey: .scope)
+        case .conversation(let pane, let before):
+            try container.encode("conversation", forKey: .type)
+            try container.encode(pane, forKey: .pane)
+            try container.encode(before, forKey: .before)
         case .away:
             try container.encode("away", forKey: .type)
         case .here:
@@ -110,13 +129,18 @@ nonisolated enum MacMessage: Equatable, Sendable {
     case closed(pane: String)
     case opened(pane: String)
     case failed(message: String)
+    /// The agents' plan limits, as the Mac's status bar shows them.
+    case usage([UsageLimit])
+    case changes(Changes)
+    case diff(FileDiff)
+    case conversation(Conversation)
     /// A message this app doesn't know: a newer Akyba. Ignored.
     case unknown
 }
 
 nonisolated extension MacMessage: Decodable {
     private enum Keys: String, CodingKey {
-        case type, mac, token, repos, panes, pane, cols, rows, yours, message
+        case type, mac, token, repos, panes, pane, cols, rows, yours, message, limits
     }
 
     init(from decoder: Decoder) throws {
@@ -155,6 +179,14 @@ nonisolated extension MacMessage: Decodable {
             self = .opened(pane: try container.decode(String.self, forKey: .pane))
         case "failed":
             self = .failed(message: try container.decode(String.self, forKey: .message))
+        case "usage":
+            self = .usage(try container.decode([UsageLimit].self, forKey: .limits))
+        case "changes":
+            self = .changes(try Changes(from: decoder))
+        case "diff":
+            self = .diff(try FileDiff(from: decoder))
+        case "conversation":
+            self = .conversation(try Conversation(from: decoder))
         default:
             self = .unknown
         }
@@ -325,4 +357,183 @@ nonisolated enum CheckState: String, Decodable, Equatable, Sendable {
     case passed
     case running
     case failed
+}
+
+/// Uncommitted changes, or everything since the branch left its base: the Changes tab's two views.
+nonisolated enum ChangeScope: String, Codable, Equatable, Sendable {
+    case uncommitted
+    case branch
+}
+
+/// One limit of an agent's plan: its label as the Mac shows it ("Session", "Week"), how much is used,
+/// and when it resets.
+nonisolated struct UsageLimit: Decodable, Equatable, Sendable {
+    let agent: Agent?
+    let label: String
+    /// Percent, 0 to 100.
+    let used: Double
+    let resetsAt: Date?
+
+    private enum CodingKeys: String, CodingKey {
+        case agent, label, used
+        case resetsAt = "resets_at"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        agent = try? container.decodeIfPresent(Agent.self, forKey: .agent)
+        label = try container.decode(String.self, forKey: .label)
+        used = try container.decode(Double.self, forKey: .used)
+        resetsAt = try container.decodeIfPresent(Double.self, forKey: .resetsAt).map(Date.init(timeIntervalSince1970:))
+    }
+}
+
+/// A pane's changed files.
+nonisolated struct Changes: Decodable, Equatable, Sendable {
+    let pane: String
+    let scope: ChangeScope
+    let branch: String?
+    let files: [ChangedFile]
+    /// More files changed than were sent.
+    let truncated: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case pane, scope, branch, files, truncated
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        pane = try container.decode(String.self, forKey: .pane)
+        scope = try container.decodeIfPresent(ChangeScope.self, forKey: .scope) ?? .uncommitted
+        branch = try container.decodeIfPresent(String.self, forKey: .branch)
+        files = try container.decode([ChangedFile].self, forKey: .files)
+        truncated = try container.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
+    }
+}
+
+nonisolated struct ChangedFile: Decodable, Equatable, Sendable, Identifiable {
+    enum State: String, Decodable, Sendable {
+        case added, modified, deleted, renamed, untracked
+    }
+
+    let path: String
+    let state: State
+    let added: Int
+    let removed: Int
+    /// Where a renamed file was.
+    let from: String?
+    let binary: Bool
+
+    var id: String { path }
+
+    private enum CodingKeys: String, CodingKey {
+        case path, state, added, removed, from, binary
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        path = try container.decode(String.self, forKey: .path)
+        state = (try? container.decode(State.self, forKey: .state)) ?? .modified
+        added = try container.decodeIfPresent(Int.self, forKey: .added) ?? 0
+        removed = try container.decodeIfPresent(Int.self, forKey: .removed) ?? 0
+        from = try container.decodeIfPresent(String.self, forKey: .from)
+        binary = try container.decodeIfPresent(Bool.self, forKey: .binary) ?? false
+    }
+}
+
+/// One file's diff, in hunks.
+nonisolated struct FileDiff: Decodable, Equatable, Sendable {
+    let pane: String
+    let path: String
+    let scope: ChangeScope
+    let hunks: [Hunk]
+    let binary: Bool
+    /// Cut at a hunk: the file changed more than was sent.
+    let truncated: Bool
+
+    struct Hunk: Decodable, Equatable, Sendable {
+        let header: String
+        let lines: [Line]
+    }
+
+    struct Line: Decodable, Equatable, Sendable {
+        enum Kind: String, Decodable, Sendable {
+            case context, added, removed
+        }
+
+        let kind: Kind
+        let old: Int?
+        let new: Int?
+        let text: String
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case pane, path, scope, hunks, binary, truncated
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        pane = try container.decode(String.self, forKey: .pane)
+        path = try container.decode(String.self, forKey: .path)
+        scope = try container.decodeIfPresent(ChangeScope.self, forKey: .scope) ?? .uncommitted
+        hunks = try container.decodeIfPresent([Hunk].self, forKey: .hunks) ?? []
+        binary = try container.decodeIfPresent(Bool.self, forKey: .binary) ?? false
+        truncated = try container.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
+    }
+}
+
+/// A page of a pane's conversation, oldest first.
+nonisolated struct Conversation: Decodable, Equatable, Sendable {
+    let pane: String
+    let agent: Agent?
+    let turns: [Turn]
+    /// What to ask with for the page before this one; nil at the start.
+    let earlier: String?
+    /// Turns whose text was cut.
+    let truncatedTurns: [String]
+
+    struct Turn: Decodable, Equatable, Sendable, Identifiable {
+        enum Who: String, Decodable, Sendable {
+            case you, agent, tool
+        }
+
+        let id: String
+        let who: Who
+        let text: String
+        let at: Date?
+
+        private enum CodingKeys: String, CodingKey {
+            case id, who, text, at
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(String.self, forKey: .id)
+            who = (try? container.decode(Who.self, forKey: .who)) ?? .agent
+            text = try container.decode(String.self, forKey: .text)
+            at = try container.decodeIfPresent(Double.self, forKey: .at).map(Date.init(timeIntervalSince1970:))
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case pane, agent, turns, earlier
+        case truncatedTurns = "truncated_turns"
+    }
+
+    init(pane: String, agent: Agent?, turns: [Turn], earlier: String?, truncatedTurns: [String]) {
+        self.pane = pane
+        self.agent = agent
+        self.turns = turns
+        self.earlier = earlier
+        self.truncatedTurns = truncatedTurns
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        pane = try container.decode(String.self, forKey: .pane)
+        agent = try? container.decodeIfPresent(Agent.self, forKey: .agent)
+        turns = try container.decodeIfPresent([Turn].self, forKey: .turns) ?? []
+        earlier = try container.decodeIfPresent(String.self, forKey: .earlier)
+        truncatedTurns = try container.decodeIfPresent([String].self, forKey: .truncatedTurns) ?? []
+    }
 }

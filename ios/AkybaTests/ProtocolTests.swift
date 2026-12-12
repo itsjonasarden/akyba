@@ -79,6 +79,33 @@ struct ProtocolTests {
         #expect(object == ["type": "choose", "pane": "1-2", "key": "esc"])
     }
 
+    @Test func readsUsageChangesDiffsAndConversations() throws {
+        func read(_ json: String) throws -> MacMessage { try JSONDecoder().decode(MacMessage.self, from: Data(json.utf8)) }
+        guard case .usage(let limits) = try read(#"{"type":"usage","limits":[{"agent":"claude","label":"Session","used":42.5,"resets_at":1797724800},{"agent":"codex","label":"Week","used":7,"resets_at":null}]}"#) else {
+            Issue.record("not usage"); return
+        }
+        #expect(limits.map(\.label) == ["Session", "Week"])
+        #expect(limits[1].resetsAt == nil)
+        guard case .changes(let changes) = try read(#"{"type":"changes","pane":"1-2","scope":"uncommitted","branch":"abc-123-fix-login","files":[{"path":"src/new.ts","state":"renamed","from":"src/old.ts","added":1,"removed":1},{"path":"logo.png","state":"modified","added":0,"removed":0,"binary":true}],"truncated":false}"#) else {
+            Issue.record("not changes"); return
+        }
+        #expect(changes.files[0].from == "src/old.ts")
+        #expect(changes.files[1].binary)
+        guard case .diff(let diff) = try read(#"{"type":"diff","pane":"1-2","path":"a.ts","scope":"branch","hunks":[{"header":"@@ -1 +1 @@","lines":[{"kind":"removed","old":1,"new":null,"text":"a"},{"kind":"added","old":null,"new":1,"text":"b"}]}],"binary":false,"truncated":false}"#) else {
+            Issue.record("not a diff"); return
+        }
+        #expect(diff.scope == .branch)
+        #expect(diff.hunks[0].lines.map(\.kind) == [.removed, .added])
+        guard case .conversation(let conversation) = try read(#"{"type":"conversation","pane":"1-2","agent":"claude","turns":[{"id":"t-1","who":"you","text":"Fix the test","at":1797724700},{"id":"t-2","who":"tool","text":"Bash: pnpm test","at":null}],"earlier":null,"truncated_turns":[]}"#) else {
+            Issue.record("not a conversation"); return
+        }
+        #expect(conversation.turns.map(\.who) == [.you, .tool])
+        #expect(conversation.earlier == nil)
+        let asked = try JSONEncoder().encode(PhoneMessage.conversation(pane: "1-2", before: "t-1"))
+        let object = try #require(try JSONSerialization.jsonObject(with: asked) as? [String: String])
+        #expect(object == ["type": "conversation", "pane": "1-2", "before": "t-1"])
+    }
+
     @Test func framesAndReadsAPanesBytes() {
         let frame = Frame.make(pane: "12-3", bytes: Array("\u{1b}[1mhi".utf8))
         let read = Frame.read(frame)

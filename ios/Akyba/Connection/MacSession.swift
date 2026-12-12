@@ -37,11 +37,21 @@ final class MacSession {
     private(set) var repos: [Repo] = []
     private(set) var panes: [Pane] = []
     private(set) var sizes: [String: PaneSize] = [:]
+    /// The agents' plan limits, as the Mac last read them.
+    private(set) var usage: [UsageLimit] = []
+    /// Each pane's changed files, as last asked for.
+    private(set) var changes: [String: Changes] = [:]
+    /// The diff of the file last opened, by pane and path.
+    private(set) var diffs: [String: FileDiff] = [:]
+    /// Each pane's conversation so far, its pages joined, oldest first.
+    private(set) var conversations: [String: Conversation] = [:]
     /// The last thing the Mac couldn't do, in its words, until it's read.
     var notice: String?
     /// The pane opened last at this phone's request, to go to.
     var openedPane: String?
 
+    /// Panes whose next conversation page is an earlier one, to put before the rest.
+    @ObservationIgnored private var askedEarlier: Set<String> = []
     @ObservationIgnored private let tokens: TokenStoring
     @ObservationIgnored private let activity = ActivityController()
     /// Registers this phone for pushes; told when the Mac welcomes it.
@@ -155,9 +165,52 @@ final class MacSession {
             openedPane = pane
         case .failed(let message):
             notice = message
+        case .usage(let limits):
+            usage = limits
+        case .changes(let changes):
+            self.changes[changes.pane] = changes
+        case .diff(let diff):
+            diffs[diff.pane + "\u{0}" + diff.path] = diff
+        case .conversation(let page):
+            let earlier = askedEarlier.remove(page.pane) != nil
+            conversations[page.pane] = earlier ? MacSession.joined(conversations[page.pane], before: page) : page
         case .unknown:
             break
         }
+    }
+
+    /// An earlier page put before what's there, without the turns already here.
+    nonisolated static func joined(_ known: Conversation?, before page: Conversation) -> Conversation {
+        guard let known else { return page }
+        let have = Set(known.turns.map(\.id))
+        return Conversation(
+            pane: page.pane,
+            agent: page.agent ?? known.agent,
+            turns: page.turns.filter { !have.contains($0.id) } + known.turns,
+            earlier: page.earlier,
+            truncatedTurns: page.truncatedTurns + known.truncatedTurns
+        )
+    }
+
+    // MARK: Changes and conversation
+
+    func askChanges(_ pane: String, scope: ChangeScope = .uncommitted) {
+        send(.changes(pane: pane, scope: scope))
+    }
+
+    func askDiff(_ pane: String, path: String, scope: ChangeScope = .uncommitted) {
+        send(.diff(pane: pane, path: path, scope: scope))
+    }
+
+    func diff(_ pane: String, path: String) -> FileDiff? {
+        diffs[pane + "\u{0}" + path]
+    }
+
+    /// The newest turns, or with `earlier` the page before what's here.
+    func askConversation(_ pane: String, earlier: Bool = false) {
+        let before = earlier ? conversations[pane]?.earlier : nil
+        if before != nil { askedEarlier.insert(pane) }
+        send(.conversation(pane: pane, before: before))
     }
 
     private func send(_ message: PhoneMessage) {
