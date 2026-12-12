@@ -195,6 +195,7 @@ fn serve(cx: &mut App) -> Status {
         last_list: RefCell::default(),
         away: RefCell::default(),
         pushes: RefCell::default(),
+        follows: RefCell::default(),
     });
     let listening = Rc::clone(&phones);
     let listen = cx.spawn(async move |cx| {
@@ -318,6 +319,8 @@ struct Phones {
     away: RefCell<HashSet<ClientId>>,
     /// What pushes need to remember between looks.
     pushes: RefCell<Pushes>,
+    /// The conversations phones follow live, by phone and pane; dropping one stops it.
+    follows: RefCell<HashMap<(ClientId, String), Task<()>>>,
 }
 
 /// What pushes remember: each pane's state when last looked at, and each phone's Live Activity.
@@ -366,6 +369,7 @@ impl Phones {
             close_question(cx);
         }
         self.watching.borrow_mut().retain(|(phone, _)| *phone != client);
+        self.follows.borrow_mut().retain(|(phone, _), _| *phone != client);
         let sized: Vec<String> =
             self.owners.borrow().iter().filter(|(_, owner)| **owner == client).map(|(pane, _)| pane.clone()).collect();
         for pane in sized {
@@ -512,6 +516,7 @@ impl Phones {
             }
             FromPhone::Attach { pane, cols, rows } => self.attach(client, pane, GridSize { cols, rows }, cx),
             FromPhone::Detach { pane } => {
+                self.follows.borrow_mut().remove(&(client, pane.clone()));
                 self.release(client, &pane, cx);
                 self.watching.borrow_mut().remove(&(client, pane));
             }
@@ -571,12 +576,33 @@ impl Phones {
                 let (folder, _) = reading(&pane, cx);
                 crate::phone_data::diff(Rc::clone(&self.server), client, pane, folder, path, scope, cx);
             }
+            FromPhone::Chat { pane, follow } => self.follow_chat(client, pane, follow, cx),
             FromPhone::Conversation { pane, before } => {
                 let agent = find(&pane, cx).and_then(|(_, _, found)| found.agent);
                 let (_, session) = reading(&pane, cx);
                 crate::phone_data::conversation(Rc::clone(&self.server), client, pane, agent, session, before, cx);
             }
         }
+    }
+
+    /// Starts following a pane's conversation for a phone, or stops.
+    fn follow_chat(&self, client: ClientId, pane: String, follow: bool, cx: &mut App) {
+        let key = (client, pane.clone());
+        if !follow {
+            self.follows.borrow_mut().remove(&key);
+            return;
+        }
+        let agent = find(&pane, cx).and_then(|(_, _, found)| found.agent);
+        let looked_up = pane.clone();
+        let task = crate::phone_data::follow(
+            Rc::clone(&self.server),
+            client,
+            pane,
+            agent,
+            move |cx| reading(&looked_up, cx).1,
+            cx,
+        );
+        self.follows.borrow_mut().insert(key, task);
     }
 
     /// Keeps where a phone's pushes go. Each field given replaces the one kept; an empty one is

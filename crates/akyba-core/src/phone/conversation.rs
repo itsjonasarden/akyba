@@ -1,6 +1,8 @@
-//! A pane's conversation as a phone shows it: what you said, what the agent answered, and its
-//! tool calls folded to one line each, from Claude Code's transcript or Codex's rollout. Tool
-//! results and the agent's thinking are left out. Read in pages from the newest back.
+//! A pane's conversation as a phone shows it: what you said (and the pictures you gave), what the
+//! agent answered, and its tool calls, each with what it worked on, how it went and, for a command
+//! or a failure, the start of its output. From Claude Code's transcript or Codex's rollout; the
+//! agent's thinking is left out. Read in pages from the newest back, and followed live by
+//! [`upserts`].
 
 use serde::Serialize;
 use serde_json::Value;
@@ -11,18 +13,100 @@ use crate::session_usage::iso_to_unix;
 pub const PAGE: usize = 40;
 /// The most characters of one turn's text.
 pub const TURN_CHARS: usize = 4_000;
+/// The most characters of an agent's answer: kept whole for the phone to render, up to this.
+pub const AGENT_CHARS: usize = 32_768;
+/// The most lines of a command's output, or of a failure, shown under it.
+const OUTPUT_LINES: usize = 20;
+/// The most characters of a command shown in full.
+const COMMAND_CHARS: usize = 2_000;
 /// The most characters of a tool call's line.
 const TOOL_CHARS: usize = 200;
 
 /// One turn: `you`, `agent` or `tool`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Turn {
-    /// Stable for the transcript, so pages can be put together.
+    /// Stable for the transcript, so pages can be put together and live updates replace a turn.
     pub id: String,
     pub who: &'static str,
+    /// What you said, the agent's answer (Markdown), or a tool call on one line: what every phone
+    /// reads, the older ones only this.
     pub text: String,
     /// Unix seconds, when the transcript says.
     pub at: Option<i64>,
+    /// The pictures you gave with what you said.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<Image>,
+    /// A tool call's details.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub call: Option<Call>,
+}
+
+impl Turn {
+    fn said(id: String, who: &'static str, text: String, at: Option<i64>) -> Self {
+        Self { id, who, text, at, images: Vec::new(), call: None }
+    }
+
+    fn tool(id: String, at: Option<i64>, call: Call) -> Self {
+        Self { id, who: "tool", text: call.title.clone(), at, images: Vec::new(), call: Some(call) }
+    }
+}
+
+/// A picture given with a prompt, by the name the agent shows it under.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Image {
+    pub name: String,
+}
+
+/// A tool call: which tool, on one line, what it worked on and how it went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Call {
+    /// `Read`, `Edit`, `Write`, `Bash`, `Grep`, `WebFetch`, `Task`…: Codex's tools by the
+    /// same names where they do the same.
+    pub tool: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// For an edit: lines it adds and removes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removed: Option<usize>,
+    /// `running` until its result is in, then `ok` or `error`.
+    pub status: &'static str,
+    /// The start of a command's output, or of a failure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+}
+
+impl Call {
+    fn new(tool: &str, title: String) -> Self {
+        Self {
+            tool: tool.to_owned(),
+            title,
+            path: None,
+            command: None,
+            added: None,
+            removed: None,
+            status: "running",
+            output: None,
+        }
+    }
+
+    /// Takes in the call's result: how it went, and what of it to show.
+    fn finish(&mut self, failed: bool, text: &str) {
+        self.status = if failed { "error" } else { "ok" };
+        if failed || self.tool == "Bash" {
+            let lines: Vec<&str> = text.trim_end().lines().take(OUTPUT_LINES).collect();
+            self.output = Some(lines.join("\n")).filter(|output| !output.trim().is_empty());
+        }
+    }
+}
+
+/// How many lines `text` has, an edit's count: none for nothing.
+fn line_count(text: &str) -> usize {
+    if text.is_empty() { 0 } else { text.lines().count().max(1) }
 }
 
 /// A page of turns, oldest first, with the cursor for the page before it and the turns whose text
@@ -63,10 +147,52 @@ fn tool_line(name: &str, input: &Value) -> String {
     cut(&line, TOOL_CHARS).0
 }
 
+/// A Claude Code tool call with what it works on: the file, the command, an edit's lines.
+fn claude_call(name: &str, input: &Value) -> Call {
+    let field = |key: &str| input.get(key).and_then(Value::as_str);
+    let tool = if name == "Agent" { "Task" } else { name };
+    let mut call = Call::new(tool, tool_line(name, input));
+    call.path = field("file_path").or_else(|| field("notebook_path")).or_else(|| field("path")).map(str::to_owned);
+    if name == "Bash" {
+        call.command = field("command").map(|command| cut(command, COMMAND_CHARS).0);
+    }
+    let edits: Vec<&Value> = match name {
+        "Edit" => vec![input],
+        "MultiEdit" => {
+            input.get("edits").and_then(Value::as_array).map(|edits| edits.iter().collect()).unwrap_or_default()
+        }
+        _ => Vec::new(),
+    };
+    if !edits.is_empty() {
+        let count = |key: &str| {
+            edits.iter().map(|edit| line_count(edit.get(key).and_then(Value::as_str).unwrap_or_default())).sum()
+        };
+        call.removed = Some(count("old_string"));
+        call.added = Some(count("new_string"));
+    }
+    if name == "Write" {
+        call.added = Some(line_count(field("content").unwrap_or_default()));
+    }
+    call
+}
+
+/// A tool result's text: a string, or the text of its parts.
+fn result_text(content: &Value) -> String {
+    match content {
+        Value::String(text) => text.clone(),
+        Value::Array(parts) => {
+            parts.iter().filter_map(|part| part.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n")
+        }
+        _ => String::new(),
+    }
+}
+
 /// The turns of a Claude Code transcript (its JSON lines), in order. Subagents' own turns are left
 /// out, as are notes Claude Code adds itself.
 pub fn claude(lines: impl Iterator<Item = String>) -> Vec<Turn> {
-    let mut turns = Vec::new();
+    let mut turns: Vec<Turn> = Vec::new();
+    // Where each tool call is, by its id, for its result to find.
+    let mut calls: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for line in lines {
         let Ok(entry) = serde_json::from_str::<Value>(&line) else { continue };
         if entry.get("isSidechain").and_then(Value::as_bool) == Some(true) {
@@ -74,27 +200,49 @@ pub fn claude(lines: impl Iterator<Item = String>) -> Vec<Turn> {
         }
         let id = entry.get("uuid").and_then(Value::as_str).unwrap_or_default().to_owned();
         let at = entry.get("timestamp").and_then(Value::as_str).and_then(iso_to_unix);
+        let parts = entry.get("message").and_then(|message| message.get("content")).and_then(Value::as_array);
         match entry.get("type").and_then(Value::as_str) {
             Some("user") => {
-                if let Some(text) = crate::prompts::typed_prompt(&entry) {
-                    turns.push(Turn { id, who: "you", text, at });
+                for part in parts.into_iter().flatten() {
+                    if part.get("type").and_then(Value::as_str) == Some("tool_result")
+                        && let Some(&at) = part.get("tool_use_id").and_then(Value::as_str).and_then(|id| calls.get(id))
+                        && let Some(call) = turns[at].call.as_mut()
+                    {
+                        let failed = part.get("is_error").and_then(Value::as_bool) == Some(true);
+                        call.finish(failed, &result_text(part.get("content").unwrap_or(&Value::Null)));
+                    }
+                }
+                let images = parts
+                    .into_iter()
+                    .flatten()
+                    .filter(|part| part.get("type").and_then(Value::as_str) == Some("image"))
+                    .enumerate()
+                    .map(|(index, _)| Image { name: format!("Image #{}", index + 1) })
+                    .collect::<Vec<_>>();
+                let typed = crate::prompts::typed_prompt(&entry);
+                if typed.is_some() || !images.is_empty() {
+                    let mut turn = Turn::said(id, "you", typed.unwrap_or_default(), at);
+                    turn.images = images;
+                    turns.push(turn);
                 }
             }
             Some("assistant") => {
-                let parts = entry.get("message").and_then(|message| message.get("content")).and_then(Value::as_array);
                 for (index, part) in parts.into_iter().flatten().enumerate() {
                     let id = format!("{id}-{index}");
                     match part.get("type").and_then(Value::as_str) {
                         Some("text") => {
                             let text = part.get("text").and_then(Value::as_str).unwrap_or_default().trim();
                             if !text.is_empty() {
-                                turns.push(Turn { id, who: "agent", text: text.to_owned(), at });
+                                turns.push(Turn::said(id, "agent", text.to_owned(), at));
                             }
                         }
                         Some("tool_use") => {
                             let name = part.get("name").and_then(Value::as_str).unwrap_or("Tool");
-                            let input = part.get("input").unwrap_or(&Value::Null);
-                            turns.push(Turn { id, who: "tool", text: tool_line(name, input), at });
+                            let call = claude_call(name, part.get("input").unwrap_or(&Value::Null));
+                            if let Some(use_id) = part.get("id").and_then(Value::as_str) {
+                                calls.insert(use_id.to_owned(), turns.len());
+                            }
+                            turns.push(Turn::tool(id, at, call));
                         }
                         _ => {}
                     }
@@ -115,10 +263,78 @@ fn codex_command(command: &Value) -> Option<String> {
     }
 }
 
+/// What an `apply_patch` patch does: the first file it touches, whether it only adds files, and the
+/// lines it adds and removes.
+fn patch_counts(patch: &str) -> (Option<String>, bool, usize, usize) {
+    let (mut first, mut only_new, mut added, mut removed) = (None, true, 0, 0);
+    for line in patch.lines() {
+        for (marker, new) in [("*** Update File: ", false), ("*** Add File: ", true), ("*** Delete File: ", false)] {
+            if let Some(touched) = line.strip_prefix(marker) {
+                first.get_or_insert_with(|| touched.trim().to_owned());
+                only_new &= new;
+            }
+        }
+        if line.starts_with('+') && !line.starts_with("+++") {
+            added += 1;
+        } else if line.starts_with('-') && !line.starts_with("---") {
+            removed += 1;
+        }
+    }
+    let only_new = only_new && first.is_some();
+    (first, only_new, added, removed)
+}
+
+/// A Codex tool call as the same tools Claude names: a shell command is `Bash`, a patch an `Edit`
+/// (a `Write` when it only adds files).
+fn codex_call(name: &str, arguments: &Value, patch: Option<&str>) -> Call {
+    if let Some(patch) =
+        patch.or_else(|| (name == "apply_patch").then(|| arguments.get("input").and_then(Value::as_str)).flatten())
+    {
+        let (file, only_new, added, removed) = patch_counts(patch);
+        let tool = if only_new { "Write" } else { "Edit" };
+        let title = file.as_deref().map_or_else(|| tool.to_owned(), |file| format!("{tool}: {file}"));
+        let mut call = Call::new(tool, cut(&title, TOOL_CHARS).0);
+        (call.path, call.added, call.removed) = (file, Some(added), Some(removed));
+        return call;
+    }
+    let command = arguments
+        .get("command")
+        .and_then(codex_command)
+        .or_else(|| arguments.get("cmd").and_then(Value::as_str).map(str::to_owned));
+    match command {
+        Some(command) => {
+            let mut call =
+                Call::new("Bash", cut(&format!("Bash: {}", command.lines().next().unwrap_or_default()), TOOL_CHARS).0);
+            call.command = Some(cut(&command, COMMAND_CHARS).0);
+            call
+        }
+        None => Call::new(name, name.to_owned()),
+    }
+}
+
+/// A Codex tool result: whether it failed, and its output. Older rollouts give JSON with the exit
+/// code in `metadata`, newer ones text with "Exit code: N" and the output after "Output:".
+fn codex_result(output: &str) -> (bool, String) {
+    if let Ok(json) = serde_json::from_str::<Value>(output)
+        && let Some(text) = json.get("output").and_then(Value::as_str)
+    {
+        let code = json.get("metadata").and_then(|metadata| metadata.get("exit_code")).and_then(Value::as_i64);
+        return (code.is_some_and(|code| code != 0), text.to_owned());
+    }
+    let code = output.lines().find_map(|line| {
+        line.strip_prefix("Exit code: ")
+            .or_else(|| line.strip_prefix("Process exited with code "))
+            .and_then(|code| code.trim().parse::<i64>().ok())
+    });
+    let text = output.split_once("Output:\n").map_or(output, |(_, text)| text);
+    (code.is_some_and(|code| code != 0), text.to_owned())
+}
+
 /// The turns of a Codex rollout (its JSON lines), in order. Lines are numbered for ids, as Codex
 /// gives its items none.
 pub fn codex(lines: impl Iterator<Item = String>) -> Vec<Turn> {
-    let mut turns = Vec::new();
+    let mut turns: Vec<Turn> = Vec::new();
+    let mut calls: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for (number, line) in lines.enumerate() {
         let Ok(entry) = serde_json::from_str::<Value>(&line) else { continue };
         if entry.get("type").and_then(Value::as_str) != Some("response_item") {
@@ -127,58 +343,91 @@ pub fn codex(lines: impl Iterator<Item = String>) -> Vec<Turn> {
         let payload = entry.get("payload").unwrap_or(&Value::Null);
         let id = format!("c-{number}");
         let at = entry.get("timestamp").and_then(Value::as_str).and_then(iso_to_unix);
-        let text_of = |kind: &str| -> String {
-            payload
-                .get("content")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter(|part| part.get("type").and_then(Value::as_str) == Some(kind))
-                .filter_map(|part| part.get("text").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join("\n")
+        let field = |key: &str| payload.get(key).and_then(Value::as_str);
+        let mut push_call = |call: Call, turns: &mut Vec<Turn>| {
+            if let Some(call_id) = field("call_id") {
+                calls.insert(call_id.to_owned(), turns.len());
+            }
+            turns.push(Turn::tool(id.clone(), at, call));
         };
-        match payload.get("type").and_then(Value::as_str) {
-            Some("message") => match payload.get("role").and_then(Value::as_str) {
-                Some("user") => {
-                    if let Some(text) = crate::codex_sessions::typed(payload) {
-                        turns.push(Turn { id, who: "you", text, at });
+        match field("type") {
+            Some("message") => {
+                let text = payload
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter(|part| part.get("type").and_then(Value::as_str) == Some("output_text"))
+                    .filter_map(|part| part.get("text").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                match field("role") {
+                    Some("user") => {
+                        if let Some(text) = crate::codex_sessions::typed(payload) {
+                            turns.push(Turn::said(id, "you", text, at));
+                        }
                     }
-                }
-                Some("assistant") => {
-                    let text = text_of("output_text");
-                    if !text.trim().is_empty() {
-                        turns.push(Turn { id, who: "agent", text: text.trim().to_owned(), at });
+                    Some("assistant") if !text.trim().is_empty() => {
+                        turns.push(Turn::said(id, "agent", text.trim().to_owned(), at));
                     }
+                    _ => {}
                 }
-                _ => {}
-            },
+            }
             Some("function_call") => {
-                let name = payload.get("name").and_then(Value::as_str).unwrap_or("tool");
-                let arguments: Value = payload
-                    .get("arguments")
-                    .and_then(Value::as_str)
+                let name = field("name").unwrap_or("tool");
+                let arguments: Value = field("arguments")
                     .and_then(|arguments| serde_json::from_str(arguments).ok())
                     .unwrap_or(Value::Null);
-                let line = match arguments.get("command").and_then(codex_command) {
-                    Some(command) => format!("{name}: {}", command.lines().next().unwrap_or_default()),
-                    None => name.to_owned(),
-                };
-                turns.push(Turn { id, who: "tool", text: cut(&line, TOOL_CHARS).0, at });
-            }
-            Some("local_shell_call") => {
-                let command = payload.get("action").and_then(|action| action.get("command")).and_then(codex_command);
-                let line = command.map_or_else(|| "shell".to_owned(), |command| format!("shell: {command}"));
-                turns.push(Turn { id, who: "tool", text: cut(&line, TOOL_CHARS).0, at });
+                push_call(codex_call(name, &arguments, None), &mut turns);
             }
             Some("custom_tool_call") => {
-                let name = payload.get("name").and_then(Value::as_str).unwrap_or("tool");
-                turns.push(Turn { id, who: "tool", text: name.to_owned(), at });
+                let name = field("name").unwrap_or("tool");
+                let patch = (name == "apply_patch").then(|| field("input")).flatten();
+                push_call(codex_call(name, &Value::Null, patch), &mut turns);
+            }
+            Some("local_shell_call") => {
+                let arguments = payload.get("action").cloned().unwrap_or(Value::Null);
+                let mut call = codex_call("shell", &arguments, None);
+                if field("status") == Some("completed") {
+                    call.status = "ok";
+                }
+                push_call(call, &mut turns);
+            }
+            Some("function_call_output" | "custom_tool_call_output") => {
+                let output = match payload.get("output") {
+                    Some(Value::String(text)) => text.clone(),
+                    Some(other) => other.get("content").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                    None => String::new(),
+                };
+                if let Some(&at) = field("call_id").and_then(|call_id| calls.get(call_id))
+                    && let Some(call) = turns[at].call.as_mut()
+                {
+                    let (failed, text) = codex_result(&output);
+                    call.finish(failed, &text);
+                }
             }
             _ => {}
         }
     }
     turns
+}
+
+/// The turns that are new or changed since `before` (a tool call finishing changes it), in order:
+/// what a phone following a pane is sent.
+pub fn upserts<S: std::hash::BuildHasher>(
+    before: &std::collections::HashMap<String, Turn, S>,
+    now: &[Turn],
+) -> Vec<Turn> {
+    now.iter().filter(|turn| before.get(&turn.id) != Some(*turn)).cloned().collect()
+}
+
+/// A turn as sent: its text cut to what a phone is given (an agent's answer kept whole up to
+/// [`AGENT_CHARS`]), and whether it was.
+pub fn trimmed(mut turn: Turn) -> (Turn, bool) {
+    let most = if turn.who == "agent" { AGENT_CHARS } else { TURN_CHARS };
+    let (text, was_cut) = cut(&turn.text, most);
+    turn.text = text;
+    (turn, was_cut)
 }
 
 /// The page of `turns` that ends just before the turn `before` (the newest page without one),
@@ -192,12 +441,11 @@ pub fn page(turns: Vec<Turn>, before: Option<&str>) -> Page {
         .into_iter()
         .skip(start)
         .take(end - start)
-        .map(|mut turn| {
-            let (text, was_cut) = cut(&turn.text, TURN_CHARS);
+        .map(|turn| {
+            let (turn, was_cut) = trimmed(turn);
             if was_cut {
                 truncated_turns.push(turn.id.clone());
             }
-            turn.text = text;
             turn
         })
         .collect();
@@ -250,17 +498,92 @@ mod tests {
             short,
             [
                 ("c-2", "you", "Fix the login redirect"),
-                ("c-4", "tool", "shell: pnpm test login"),
-                ("c-5", "tool", "apply_patch"),
+                ("c-4", "tool", "Bash: pnpm test login"),
+                ("c-5", "tool", "Edit"),
                 ("c-6", "agent", "Done."),
             ]
         );
     }
 
+    const CLAUDE_TOOLS: &str = r#"{"type":"user","uuid":"u1","timestamp":"2026-12-12T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"Make the badge match this"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBOR"}}]}}
+{"type":"assistant","uuid":"a1","message":{"content":[{"type":"tool_use","id":"tu1","name":"Bash","input":{"command":"pnpm test badge"}}]}}
+{"type":"user","uuid":"r1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","is_error":true,"content":"FAIL src/badge.test.ts\n  expected blue\n  got grey"}]}}
+{"type":"assistant","uuid":"a2","message":{"content":[{"type":"tool_use","id":"tu2","name":"Edit","input":{"file_path":"src/badge.tsx","old_string":"color: grey","new_string":"color: blue\nweight: 500"}}]}}
+{"type":"user","uuid":"r2","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu2","content":[{"type":"text","text":"The file was updated."}]}]}}
+{"type":"assistant","uuid":"a3","message":{"content":[{"type":"tool_use","id":"tu3","name":"Write","input":{"file_path":"src/badge.css","content":"a\nb\nc"}}]}}
+{"type":"assistant","uuid":"a4","message":{"content":[{"type":"text","text":"**Done**\n\n- badge is *blue*"}]}}"#;
+
+    #[test]
+    fn claude_tool_calls_carry_what_they_worked_on_and_how_it_went() {
+        let turns = claude(CLAUDE_TOOLS.lines().map(str::to_owned));
+        assert_eq!(turns[0].images, [Image { name: "Image #1".into() }]);
+        assert_eq!(turns[0].text, "Make the badge match this");
+        let bash = turns[1].call.as_ref().expect("a call");
+        assert_eq!(
+            (bash.tool.as_str(), bash.command.as_deref(), bash.status),
+            ("Bash", Some("pnpm test badge"), "error")
+        );
+        assert_eq!(bash.output.as_deref(), Some("FAIL src/badge.test.ts\n  expected blue\n  got grey"));
+        let edit = turns[2].call.as_ref().expect("a call");
+        assert_eq!(
+            (edit.path.as_deref(), edit.added, edit.removed, edit.status, edit.output.as_deref()),
+            (Some("src/badge.tsx"), Some(2), Some(1), "ok", None),
+            "an edit that worked shows no output"
+        );
+        let write = turns[3].call.as_ref().expect("a call");
+        assert_eq!((write.added, write.status), (Some(3), "running"), "no result yet");
+        assert_eq!(turns[4].text, "**Done**\n\n- badge is *blue*");
+        // Older phones still read the line.
+        let json = serde_json::to_value(&turns[2]).expect("json");
+        assert_eq!(json["text"], "Edit: src/badge.tsx");
+        assert_eq!(json["tool"], "Edit");
+        assert!(json.get("command").is_none() && json.get("images").is_none());
+    }
+
+    const CODEX_TOOLS: &str = r#"{"timestamp":"2026-12-12T10:00:02Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Fix the login redirect"}]}}
+{"timestamp":"2026-12-12T10:00:04Z","type":"response_item","payload":{"type":"function_call","name":"shell","call_id":"k1","arguments":"{\"command\":[\"bash\",\"-lc\",\"pnpm test login\"]}"}}
+{"timestamp":"2026-12-12T10:00:05Z","type":"response_item","payload":{"type":"function_call_output","call_id":"k1","output":"{\"output\":\"1 failed\\nlogin.test.ts\",\"metadata\":{\"exit_code\":1}}"}}
+{"timestamp":"2026-12-12T10:00:06Z","type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","call_id":"k2","input":"*** Begin Patch\n*** Update File: src/login.ts\n@@\n-redirect('/')\n+redirect(next)\n+log(next)\n*** End Patch"}}
+{"timestamp":"2026-12-12T10:00:07Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"k2","output":"Exit code: 0\nOutput:\nSuccess."}}
+{"timestamp":"2026-12-12T10:00:08Z","type":"response_item","payload":{"type":"function_call","name":"shell","call_id":"k3","arguments":"{\"command\":[\"pnpm\",\"test\"]}"}}"#;
+
+    #[test]
+    fn codex_tool_calls_map_to_the_same_tools() {
+        let turns = codex(CODEX_TOOLS.lines().map(str::to_owned));
+        let shell = turns[1].call.as_ref().expect("a call");
+        assert_eq!(
+            (shell.tool.as_str(), shell.status, shell.output.as_deref()),
+            ("Bash", "error", Some("1 failed\nlogin.test.ts"))
+        );
+        let patch = turns[2].call.as_ref().expect("a call");
+        assert_eq!(
+            (patch.tool.as_str(), patch.path.as_deref(), patch.added, patch.removed, patch.status),
+            ("Edit", Some("src/login.ts"), Some(2), Some(1), "ok")
+        );
+        assert_eq!(turns[2].text, "Edit: src/login.ts");
+        assert_eq!(turns[3].call.as_ref().map(|call| call.status), Some("running"));
+    }
+
+    #[test]
+    fn following_sends_only_new_and_changed_turns() {
+        let lines: Vec<String> = CLAUDE_TOOLS.lines().map(str::to_owned).collect();
+        let before: std::collections::HashMap<String, Turn> =
+            claude(lines[..3].iter().cloned()).into_iter().map(|turn| (turn.id.clone(), turn)).collect();
+        assert_eq!(upserts(&before, &claude(lines[..3].iter().cloned())), Vec::<Turn>::new());
+        let now = claude(lines.iter().cloned());
+        let ids: Vec<String> = upserts(&before, &now).into_iter().map(|turn| turn.id).collect();
+        assert_eq!(ids, ["a2-0", "a3-0", "a4-0"]);
+        // A call finishing is a change.
+        let running: std::collections::HashMap<String, Turn> =
+            claude(lines[..2].iter().cloned()).into_iter().map(|turn| (turn.id.clone(), turn)).collect();
+        let finished = claude(lines[..3].iter().cloned());
+        assert_eq!(upserts(&running, &finished).iter().map(|turn| turn.id.as_str()).collect::<Vec<_>>(), ["a1-0"]);
+    }
+
     #[test]
     fn pages_go_back_from_the_newest() {
         let turns: Vec<Turn> =
-            (0..100).map(|index| Turn { id: format!("t{index}"), who: "you", text: "hi".into(), at: None }).collect();
+            (0..100).map(|index| Turn::said(format!("t{index}"), "you", "hi".into(), None)).collect();
         let newest = page(turns.clone(), None);
         assert_eq!((newest.turns.first().map(|turn| turn.id.as_str()), newest.turns.len()), (Some("t60"), PAGE));
         assert_eq!(newest.earlier.as_deref(), Some("t60"));
@@ -275,10 +598,12 @@ mod tests {
 
     #[test]
     fn long_turns_are_cut_and_said_so() {
-        let long = Turn { id: "t1".into(), who: "agent", text: "x".repeat(TURN_CHARS + 10), at: None };
-        let page = page(vec![long], None);
-        assert_eq!(page.truncated_turns, ["t1"]);
+        let long = Turn::said("t1".into(), "you", "x".repeat(TURN_CHARS + 10), None);
+        let answer = Turn::said("t2".into(), "agent", "y".repeat(TURN_CHARS + 10), None);
+        let page = page(vec![long, answer], None);
+        assert_eq!(page.truncated_turns, ["t1"], "an answer is kept whole up to 32 KB");
         assert_eq!(page.turns[0].text.chars().count(), TURN_CHARS + 1);
+        assert_eq!(page.turns[1].text.chars().count(), TURN_CHARS + 10);
         assert_eq!(super::page(Vec::new(), None).turns, Vec::<Turn>::new());
     }
 }

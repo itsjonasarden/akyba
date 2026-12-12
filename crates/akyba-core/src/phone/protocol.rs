@@ -90,6 +90,9 @@ pub enum FromPhone {
         #[serde(default)]
         before: Option<String>,
     },
+    /// Follows a pane's conversation live (`follow: true`): the newest page now, then each turn
+    /// that's new or changed. `false`, or detaching the pane, stops it.
+    Chat { pane: String, follow: bool },
 }
 
 /// Which changes a phone asks about, as the Changes tab's two views.
@@ -144,6 +147,17 @@ pub enum ToPhone {
         earlier: Option<String>,
         truncated_turns: Vec<String>,
     },
+    /// The newest page of a conversation a phone started following: the same as `conversation`.
+    Chat {
+        pane: String,
+        agent: Option<&'static str>,
+        turns: Vec<Turn>,
+        earlier: Option<String>,
+        truncated_turns: Vec<String>,
+    },
+    /// Turns new or changed in a followed conversation, oldest first: each replaces the turn with
+    /// its id, or comes after the rest.
+    ChatUpdate { pane: String, turns: Vec<Turn> },
 }
 
 /// A repo open on the Mac.
@@ -406,6 +420,10 @@ mod tests {
         );
         assert_eq!(read(r#"{"type":"detach","pane":"1-2"}"#), Some(FromPhone::Detach { pane: "1-2".into() }));
         assert_eq!(
+            read(r#"{"type":"chat","pane":"1-2","follow":true}"#),
+            Some(FromPhone::Chat { pane: "1-2".into(), follow: true })
+        );
+        assert_eq!(
             read(r#"{"type":"paste","pane":"1-2","text":"fix it"}"#),
             Some(FromPhone::Paste { pane: "1-2".into(), text: "fix it".into() })
         );
@@ -533,7 +551,14 @@ mod tests {
         let conversation = ToPhone::Conversation {
             pane: "1-2".into(),
             agent: Some("codex"),
-            turns: vec![Turn { id: "c-2".into(), who: "you", text: "Fix the login redirect".into(), at: None }],
+            turns: vec![Turn {
+                id: "c-2".into(),
+                who: "you",
+                text: "Fix the login redirect".into(),
+                at: None,
+                images: Vec::new(),
+                call: None,
+            }],
             earlier: None,
             truncated_turns: Vec::new(),
         };
@@ -541,6 +566,11 @@ mod tests {
             serde_json::to_value(conversation).expect("json"),
             serde_json::json!({"type": "conversation", "pane": "1-2", "agent": "codex", "earlier": null,
                 "truncated_turns": [], "turns": [{"id": "c-2", "who": "you", "text": "Fix the login redirect", "at": null}]})
+        );
+        let update = ToPhone::ChatUpdate { pane: "1-2".into(), turns: Vec::new() };
+        assert_eq!(
+            serde_json::to_value(update).expect("json"),
+            serde_json::json!({"type": "chat_update", "pane": "1-2", "turns": []})
         );
     }
 

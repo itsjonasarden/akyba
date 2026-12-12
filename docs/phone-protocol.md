@@ -227,9 +227,48 @@ the `earlier` of the last page to go back.
 }
 ```
 
-- `who`: `you`, `agent` or `tool`. A tool call is one line: its name and what it works on (the
-  command, the file). Tool results and the agent's thinking are left out.
-- 40 turns a page, oldest first. `id` is stable for the session, so pages can be joined. A turn's
-  text is at most 4,000 characters; the ones cut are in `truncated_turns`.
+- `who`: `you`, `agent` or `tool`. `text` is what every phone reads (an older one only this):
+  what you said, the agent's answer in Markdown, or a tool call on one line, its name and what it
+  works on. The agent's thinking is left out.
+- 40 turns a page, oldest first. `id` is stable for the session, so pages can be joined and live
+  updates replace a turn. An agent's answer is kept whole up to 32 KB; other texts are at most
+  4,000 characters. The ones cut are in `truncated_turns`.
 - Read from Claude Code's transcript or Codex's rollout. A pane with no agent session yet gets no
-  turns. Nothing is pushed: ask again when the pane's `state` changes in `panes`.
+  turns.
+
+What a turn may also carry, besides `id`, `who`, `text` and `at`:
+
+```json
+{ "id": "u1", "who": "you", "text": "Make the badge match this", "at": 1797724700,
+  "images": [{ "name": "Image #1" }] }
+{ "id": "a1-0", "who": "tool", "text": "Bash: pnpm test badge", "at": null,
+  "tool": "Bash", "title": "Bash: pnpm test badge", "command": "pnpm test badge",
+  "status": "error", "output": "FAIL src/badge.test.ts\n  expected blue" }
+{ "id": "a2-0", "who": "tool", "text": "Edit: src/badge.tsx", "at": null,
+  "tool": "Edit", "title": "Edit: src/badge.tsx", "path": "src/badge.tsx",
+  "added": 2, "removed": 1, "status": "ok" }
+```
+
+- `images` (you): the pictures given with the prompt, by the name the agent shows them under.
+- `tool` and the rest (a tool call): `tool` is `Read`, `Edit`, `Write`, `Bash`, `Grep`, `Glob`,
+  `WebFetch`, `WebSearch`, `Task` or another tool's own name. Codex's calls use the same names:
+  a shell command is `Bash`, a patch an `Edit` (a `Write` when it only adds files). `title` is
+  the one line; `path` the file it works on; `command` a command in full (up to 2,000
+  characters); `added` and `removed` an edit's lines; `status` `running` until its result is in,
+  then `ok` or `error`; `output` the first 20 lines of a command's output, or of a failure.
+  Fields with nothing to say are left out.
+
+## Following a conversation
+
+`{"type":"chat","pane","follow":true}` follows a pane's conversation live:
+
+1. At once, the newest page, as for `conversation` but with `"type":"chat"`.
+2. Then, whenever the session's file changes (it's looked at every half second), the turns that
+   are new or changed: `{"type":"chat_update","pane","turns":[…]}`, oldest first. A turn whose id
+   the phone has replaces it, a tool call going from `running` to `ok` for one; the rest come
+   after.
+
+`{"type":"chat","pane","follow":false}`, detaching the pane, or the connection closing stops it.
+Following a pane whose agent hasn't started yet works: the page is empty, and turns come once
+there's a session. Earlier pages are still asked for with `conversation` and `before`. Answering
+and writing stay as they are: `choose` and `answer` for what `waiting` offers, `paste` to write.

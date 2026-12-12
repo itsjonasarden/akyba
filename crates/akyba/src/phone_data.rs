@@ -85,6 +85,29 @@ pub fn diff(
     .detach();
 }
 
+/// Where a session's conversation is: Claude Code's transcript, or the Codex rollout with that id.
+/// Finding a rollout looks through Codex's folders: off the main thread.
+fn conversation_file(session: &SessionFile) -> Option<(PathBuf, bool)> {
+    match session {
+        SessionFile::Claude(path) => Some((path.clone(), false)),
+        SessionFile::Codex(id) => {
+            Agent::Codex.home().and_then(|home| akyba_core::codex_sessions::rollout(&home, id)).map(|path| (path, true))
+        }
+    }
+}
+
+/// A conversation's turns, read from its file. Blocks.
+fn read_turns(path: &std::path::Path, codex: bool) -> Vec<conversation::Turn> {
+    let lines: Vec<String> = std::fs::File::open(path)
+        .map(|file| std::io::BufRead::lines(std::io::BufReader::new(file)).map_while(Result::ok).collect())
+        .unwrap_or_default();
+    if codex { conversation::codex(lines.into_iter()) } else { conversation::claude(lines.into_iter()) }
+}
+
+fn agent_name(agent: Option<Agent>) -> Option<&'static str> {
+    agent.map(akyba_core::phone::protocol::agent_name)
+}
+
 /// Sends a page of a pane's conversation from its agent's session, read off the main thread. A
 /// pane with no session yet gets no turns.
 pub fn conversation(
@@ -97,34 +120,21 @@ pub fn conversation(
     cx: &mut App,
 ) {
     let read = cx.background_spawn(async move {
-        let lines = |path: PathBuf| -> Vec<String> {
-            std::fs::File::open(path)
-                .map(|file| std::io::BufRead::lines(std::io::BufReader::new(file)).map_while(Result::ok).collect())
-                .unwrap_or_default()
-        };
-        let turns = match session {
-            Some(SessionFile::Claude(path)) => conversation::claude(lines(path).into_iter()),
-            Some(SessionFile::Codex(id)) => Agent::Codex
-                .home()
-                .and_then(|home| akyba_core::codex_sessions::rollout(&home, &id))
-                .map(|path| conversation::codex(lines(path).into_iter()))
-                .unwrap_or_default(),
-            None => Vec::new(),
-        };
+        let turns = session
+            .as_ref()
+            .and_then(conversation_file)
+            .map(|(path, codex)| read_turns(&path, codex))
+            .unwrap_or_default();
         conversation::page(turns, before.as_deref())
     });
     cx.spawn(async move |_| {
         let found = read.await;
-        let agent = agent.map(|agent| match agent {
-            Agent::Claude => "claude",
-            Agent::Codex => "codex",
-        });
         send(
             &server,
             client,
             &ToPhone::Conversation {
                 pane,
-                agent,
+                agent: agent_name(agent),
                 turns: found.turns,
                 earlier: found.earlier,
                 truncated_turns: found.truncated_turns,
@@ -132,4 +142,81 @@ pub fn conversation(
         );
     })
     .detach();
+}
+
+/// How often a followed conversation's file is looked at.
+const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Follows a pane's conversation for a phone: the newest page now (as `chat`), then, whenever its
+/// file changes, the turns that are new or changed (`chat_update`). `session` says where the
+/// pane's conversation is now: asked again until it has one, so following a pane before its agent
+/// starts works. Dropping the task stops it.
+pub fn follow(
+    server: Rc<Server>,
+    client: ClientId,
+    pane: String,
+    agent: Option<Agent>,
+    session: impl Fn(&App) -> Option<SessionFile> + 'static,
+    cx: &mut App,
+) -> gpui_kit::Task<()> {
+    cx.spawn(async move |cx| {
+        let mut file: Option<(PathBuf, bool)> = None;
+        let mut seen: Option<std::time::SystemTime> = None;
+        let mut sent: Option<std::collections::HashMap<String, conversation::Turn>> = None;
+        loop {
+            if file.is_none()
+                && let Some(found) = cx.update(|cx| session(cx))
+            {
+                file = cx.background_spawn(async move { conversation_file(&found) }).await;
+            }
+            let path = file.clone();
+            let changed = cx
+                .background_spawn(async move {
+                    let (path, codex) = path?;
+                    let modified = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok();
+                    (modified != seen).then(|| (modified, read_turns(&path, codex)))
+                })
+                .await;
+            match (changed, &mut sent) {
+                (Some((modified, turns)), Some(sent)) => {
+                    seen = modified;
+                    let turns: Vec<conversation::Turn> =
+                        turns.into_iter().map(|turn| conversation::trimmed(turn).0).collect();
+                    let updates = conversation::upserts(sent, &turns);
+                    if !updates.is_empty() {
+                        for turn in &updates {
+                            sent.insert(turn.id.clone(), turn.clone());
+                        }
+                        send(&server, client, &ToPhone::ChatUpdate { pane: pane.clone(), turns: updates });
+                    }
+                }
+                (changed, sent @ None) => {
+                    // The first look: the newest page, whatever there is yet.
+                    let (modified, turns) = changed.unwrap_or_default();
+                    seen = modified;
+                    let all: std::collections::HashMap<String, conversation::Turn> = turns
+                        .iter()
+                        .cloned()
+                        .map(|turn| conversation::trimmed(turn).0)
+                        .map(|turn| (turn.id.clone(), turn))
+                        .collect();
+                    let newest = conversation::page(turns, None);
+                    *sent = Some(all);
+                    send(
+                        &server,
+                        client,
+                        &ToPhone::Chat {
+                            pane: pane.clone(),
+                            agent: agent_name(agent),
+                            turns: newest.turns,
+                            earlier: newest.earlier,
+                            truncated_turns: newest.truncated_turns,
+                        },
+                    );
+                }
+                (None, Some(_)) => {}
+            }
+            cx.background_executor().timer(FOLLOW_EVERY).await;
+        }
+    })
 }
