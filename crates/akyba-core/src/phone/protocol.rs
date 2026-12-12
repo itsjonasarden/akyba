@@ -23,6 +23,22 @@ pub enum FromPhone {
     Pair { name: String },
     /// The panes open on the Mac.
     List,
+    /// Where to push to while the app isn't open: the relay's handles, and the key that seals what
+    /// notifications say. A field left out stays as it was; an empty one is forgotten.
+    RegisterPush {
+        #[serde(default)]
+        device: Option<String>,
+        #[serde(default)]
+        activity: Option<String>,
+        #[serde(default)]
+        activity_start: Option<String>,
+        #[serde(default)]
+        key: Option<String>,
+    },
+    /// The app went to the background: push to it as if it weren't connected.
+    Away,
+    /// The app is in front again.
+    Here,
     /// A pane's screen and output, with the phone's own size in cells.
     Attach { pane: String, cols: u16, rows: u16 },
     /// No more of a pane's output.
@@ -284,6 +300,16 @@ mod tests {
     fn reads_what_phones_send() {
         let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
         assert_eq!(read(r#"{"type":"list"}"#), Some(FromPhone::List));
+        assert_eq!(read(r#"{"type":"away"}"#), Some(FromPhone::Away));
+        assert_eq!(
+            read(r#"{"type":"register_push","device":"h1","key":"k"}"#),
+            Some(FromPhone::RegisterPush {
+                device: Some("h1".into()),
+                activity: None,
+                activity_start: None,
+                key: Some("k".into())
+            })
+        );
         assert_eq!(read(r#"{"type":"hello","token":"ab12"}"#), Some(FromPhone::Hello { token: "ab12".into() }));
         assert_eq!(
             read(r#"{"type":"pair","name":"Jonas's iPhone"}"#),

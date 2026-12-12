@@ -21,6 +21,9 @@ pub struct Device {
     pub paired_at: i64,
     /// The SHA-256 of its token, in hex.
     token_hash: String,
+    /// Where its pushes go, once it registered for them.
+    #[serde(default)]
+    pub push: crate::phone::push::Targets,
 }
 
 /// Every phone allowed, as kept in the data folder.
@@ -34,7 +37,13 @@ impl Devices {
     pub fn allow(&mut self, name: &str, now: i64) -> Option<String> {
         let token = random_hex(32)?;
         let id = random_hex(8)?;
-        self.devices.push(Device { id, name: clean_name(name), paired_at: now, token_hash: hash(&token) });
+        self.devices.push(Device {
+            id,
+            name: clean_name(name),
+            paired_at: now,
+            token_hash: hash(&token),
+            push: crate::phone::push::Targets::default(),
+        });
         Some(token)
     }
 
@@ -42,6 +51,11 @@ impl Devices {
     pub fn with_token(&self, token: &str) -> Option<&Device> {
         let hashed = hash(token);
         self.devices.iter().find(|device| same(&device.token_hash, &hashed))
+    }
+
+    /// The phone with this id, to change.
+    pub fn device_mut(&mut self, id: &str) -> Option<&mut Device> {
+        self.devices.iter_mut().find(|device| device.id == id)
     }
 
     /// Forgets a phone; true if there was one. Its token works no more.

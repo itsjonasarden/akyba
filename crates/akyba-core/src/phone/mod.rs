@@ -6,6 +6,7 @@ use std::net::IpAddr;
 
 pub mod pairing;
 pub mod protocol;
+pub mod push;
 
 /// Whether `ip` is one Tailscale gives devices: IPv4 from the shared address space `100.64.0.0/10`,
 /// IPv6 from Tailscale's own `fd7a:115c:a1e0::/48`.

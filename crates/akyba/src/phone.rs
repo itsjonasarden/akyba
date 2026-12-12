@@ -15,6 +15,7 @@ use std::time::Duration;
 use akyba_core::layout::TabId;
 use akyba_core::phone::pairing::{self, Devices};
 use akyba_core::phone::protocol::{self, FromPhone, ToPhone};
+use akyba_core::phone::push;
 use akyba_phone::{ClientId, Event, Server};
 use akyba_terminal::terminal::GridSize;
 use akyba_terminal::view::{Tap, TerminalView};
@@ -163,6 +164,8 @@ fn serve(cx: &mut App) -> Status {
         watching: Rc::default(),
         owners: Rc::default(),
         last_list: RefCell::default(),
+        away: RefCell::default(),
+        pushes: RefCell::default(),
     });
     let listening = Rc::clone(&phones);
     let listen = cx.spawn(async move |cx| {
@@ -174,7 +177,10 @@ fn serve(cx: &mut App) -> Status {
     let list = cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(LIST_EVERY).await;
-            cx.update(|cx| listing.send_list_if_changed(cx));
+            cx.update(|cx| {
+                listing.send_list_if_changed(cx);
+                listing.push_tick(cx);
+            });
         }
     });
     cx.global_mut::<PhoneState>().running = Some(Running { phones, _tasks: vec![listen, list] });
@@ -198,6 +204,20 @@ struct Phones {
     owners: Rc<RefCell<HashMap<String, ClientId>>>,
     /// The list as last sent, so phones hear only of changes.
     last_list: RefCell<Option<String>>,
+    /// Connections whose app is in the background: pushed to as if they weren't connected.
+    away: RefCell<HashSet<ClientId>>,
+    /// What pushes need to remember between looks.
+    pushes: RefCell<Pushes>,
+}
+
+/// What pushes remember: each pane's state when last looked at, and each phone's Live Activity.
+#[derive(Default)]
+struct Pushes {
+    before: HashMap<String, akyba_core::agent_state::AgentState>,
+    pacers: HashMap<String, push::Pacer>,
+    /// Phones whose Live Activity this Mac started while the app was closed, until the app
+    /// registers the activity's own handle.
+    started: HashSet<String>,
 }
 
 impl Phones {
@@ -230,6 +250,7 @@ impl Phones {
     /// A phone went away: what it watched, sized or asked for goes with it.
     fn handle_closed(&self, client: ClientId, cx: &mut App) {
         self.trusted.borrow_mut().remove(&client);
+        self.away.borrow_mut().remove(&client);
         if self.asking.borrow().as_ref().is_some_and(|(asker, _)| *asker == client) {
             self.asking.borrow_mut().take();
             close_question(cx);
@@ -337,6 +358,15 @@ impl Phones {
         match message {
             // Handled before a phone is trusted.
             FromPhone::Hello { .. } | FromPhone::Pair { .. } => {}
+            FromPhone::RegisterPush { device, activity, activity_start, key } => {
+                self.register_push(client, device, activity, activity_start, key, cx);
+            }
+            FromPhone::Away => {
+                self.away.borrow_mut().insert(client);
+            }
+            FromPhone::Here => {
+                self.away.borrow_mut().remove(&client);
+            }
             FromPhone::List => {
                 if let Some(json) = list_json(cx) {
                     self.server.send_text(client, json);
@@ -388,6 +418,126 @@ impl Phones {
                 }
             }
         }
+    }
+
+    /// Keeps where a phone's pushes go. Each field given replaces the one kept; an empty one is
+    /// forgotten.
+    fn register_push(
+        &self,
+        client: ClientId,
+        device: Option<String>,
+        activity: Option<String>,
+        activity_start: Option<String>,
+        key: Option<String>,
+        cx: &App,
+    ) {
+        let Some(id) = self.trusted.borrow().get(&client).cloned() else { return };
+        let take = |value: Option<String>, kept: &mut Option<String>| {
+            if let Some(value) = value {
+                *kept = Some(value).filter(|value| !value.is_empty());
+            }
+        };
+        if activity.is_some() {
+            self.pushes.borrow_mut().started.remove(&id);
+        }
+        {
+            let mut devices = self.devices.borrow_mut();
+            let Some(phone) = devices.device_mut(&id) else { return };
+            take(device, &mut phone.push.device);
+            take(activity, &mut phone.push.activity);
+            take(activity_start, &mut phone.push.activity_start);
+            if let Some(key) = key {
+                phone.push.key = key;
+            }
+        }
+        save_devices(&self.devices.borrow(), cx);
+    }
+
+    /// Phones that should hear by push: allowed, registered, and not here with the app in front.
+    fn absent_phones(&self) -> Vec<pairing::Device> {
+        let trusted = self.trusted.borrow();
+        let away = self.away.borrow();
+        let here: HashSet<&String> =
+            trusted.iter().filter(|(client, _)| !away.contains(client)).map(|(_, device)| device).collect();
+        self.devices.borrow().devices.iter().filter(|device| !here.contains(&device.id)).cloned().collect()
+    }
+
+    /// Looks at the panes, and pushes what changed to phones that aren't here.
+    fn push_tick(self: &Rc<Self>, cx: &mut App) {
+        let Some(relay) = relay_url() else { return };
+        let views = pane_views(cx);
+        let now = std::time::Instant::now();
+        let alerts = {
+            let mut pushes = self.pushes.borrow_mut();
+            let alerts = push::alerts(&pushes.before, &views);
+            pushes.before = views.iter().map(|view| (view.id.clone(), view.state)).collect();
+            alerts
+        };
+        let state = push::activity_state(&views);
+        let seconds =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
+        for phone in self.absent_phones() {
+            if let Some(handle) = &phone.push.device {
+                for alert in &alerts {
+                    if let Some(payload) = push::alert_payload(&phone.push.key, alert) {
+                        self.send_push(&relay, &phone.id, handle.clone(), &payload, cx);
+                    }
+                }
+            }
+            let activity = if let Some(handle) = &phone.push.activity {
+                let mut pushes = self.pushes.borrow_mut();
+                let pacer = pushes.pacers.entry(phone.id.clone()).or_default();
+                pacer
+                    .offer(state.clone(), now)
+                    .or_else(|| pacer.due(now))
+                    .map(|state| (handle.clone(), push::activity_update(&state, seconds)))
+            } else if let Some(handle) = &phone.push.activity_start
+                && push::activity_is_busy(&state)
+                && self.pushes.borrow_mut().started.insert(phone.id.clone())
+            {
+                Some((handle.clone(), push::activity_start(&self.mac, &state, seconds)))
+            } else {
+                None
+            };
+            if let Some((handle, payload)) = activity {
+                self.send_push(&relay, &phone.id, handle, &payload, cx);
+            }
+        }
+    }
+
+    /// Sends one push through the relay, off the main thread; forgets the handle when the relay
+    /// says the phone is gone.
+    fn send_push(
+        self: &Rc<Self>,
+        relay: &str,
+        device: &str,
+        handle: String,
+        payload: &serde_json::Value,
+        cx: &mut App,
+    ) {
+        let body = serde_json::json!({ "handle": handle, "payload": payload }).to_string();
+        let url = format!("{relay}/push");
+        let sending = cx.background_spawn(async move { post(&url, &body) });
+        let (phones, device) = (Rc::clone(self), device.to_owned());
+        cx.spawn(async move |cx| {
+            if sending.await == Some(410) {
+                cx.update(|cx| phones.forget_push_handle(&device, &handle, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn forget_push_handle(&self, device: &str, handle: &str, cx: &App) {
+        {
+            let mut devices = self.devices.borrow_mut();
+            let Some(phone) = devices.device_mut(device) else { return };
+            for kept in [&mut phone.push.device, &mut phone.push.activity, &mut phone.push.activity_start] {
+                if kept.as_deref() == Some(handle) {
+                    *kept = None;
+                }
+            }
+        }
+        save_devices(&self.devices.borrow(), cx);
     }
 
     /// Does a pane's one-tap action in its window, or tells the phone why not.
@@ -696,4 +846,38 @@ fn spike_forget(cx: &mut App) {
         });
     })
     .detach();
+}
+
+/// Where pushes go: Akyba's relay (`relay/`), named by `AKYBA_RELAY_URL` until it has a home of
+/// its own. Without one, nothing is pushed.
+fn relay_url() -> Option<String> {
+    std::env::var("AKYBA_RELAY_URL").ok().map(|url| url.trim_end_matches('/').to_owned()).filter(|url| !url.is_empty())
+}
+
+/// Every pane of every window, as pushes see them.
+fn pane_views(cx: &App) -> Vec<push::PaneView> {
+    workspace::all()
+        .into_iter()
+        .flat_map(|(window, workspace)| {
+            workspace.read(cx).phone_panes(cx).into_iter().map(move |pane| push::PaneView {
+                id: pane_id(window, pane.tab),
+                name: pane.name,
+                state: pane.state,
+                waiting: pane.waiting.as_ref().map(|waiting| protocol::Waiting::of(waiting).text),
+            })
+        })
+        .collect()
+}
+
+/// POSTs JSON; the status, or `None` when the relay couldn't be reached.
+fn post(url: &str, body: &str) -> Option<u16> {
+    let tls = ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).build();
+    let agent = ureq::Agent::config_builder()
+        .tls_config(tls)
+        .timeout_global(Some(Duration::from_secs(15)))
+        .http_status_as_error(false)
+        .build()
+        .new_agent();
+    let response = agent.post(url).header("content-type", "application/json").send(body).ok()?;
+    Some(response.status().as_u16())
 }

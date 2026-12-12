@@ -1,0 +1,330 @@
+//! Pushes to phones that aren't open: a notification when an agent starts needing you, finishes or
+//! fails, and the Live Activity's state. They go through Akyba's relay (`relay/`) to Apple.
+//!
+//! A notification's words are sealed with a key the phone gave this Mac (AES-256-GCM), so the relay
+//! and Apple carry only "An agent needs you"; the phone opens the rest. The Live Activity's state
+//! can't be sealed (the system draws it, no app code runs), so it holds counts and the pane's name.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use aes_gcm::aead::Aead as _;
+use aes_gcm::{Aes256Gcm, KeyInit as _};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::agent_state::AgentState;
+
+/// Where a phone's pushes go, as it registered them: the relay's handles and its key.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Targets {
+    /// Notifications.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// Updates to the Live Activity running now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
+    /// Starting a Live Activity while the app is closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity_start: Option<String>,
+    /// The key notifications are sealed with, 32 bytes in base64.
+    #[serde(default)]
+    pub key: String,
+}
+
+/// A pane as pushes see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaneView {
+    pub id: String,
+    pub name: String,
+    pub state: AgentState,
+    /// What it waits for, in words.
+    pub waiting: Option<String>,
+}
+
+/// A notification to send.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Alert {
+    pub pane: String,
+    /// `needs_you`, `your_turn` or `failed`: the only thing the relay and Apple see.
+    pub kind: &'static str,
+    pub title: String,
+    pub body: String,
+}
+
+impl Alert {
+    /// What shows when the phone can't open the sealed words: what happened, not to what.
+    fn plain(&self) -> &'static str {
+        match self.kind {
+            "needs_you" => "An agent needs you.",
+            "your_turn" => "An agent is done.",
+            _ => "An agent's turn failed.",
+        }
+    }
+}
+
+/// The notifications what changed calls for: a pane that now needs you, has finished its turn, or
+/// failed. `before` is each pane's state when last looked at; a pane not in it is new and says
+/// nothing yet.
+pub fn alerts<S: std::hash::BuildHasher>(before: &HashMap<String, AgentState, S>, now: &[PaneView]) -> Vec<Alert> {
+    now.iter()
+        .filter_map(|pane| {
+            let was = *before.get(&pane.id)?;
+            if was == pane.state {
+                return None;
+            }
+            let waiting = pane.waiting.clone().filter(|text| !text.is_empty());
+            let (kind, title, body) = match pane.state {
+                AgentState::NeedsYou => (
+                    "needs_you",
+                    format!("{} needs you", pane.name),
+                    waiting.unwrap_or_else(|| "It's waiting for you.".to_owned()),
+                ),
+                AgentState::YourTurn => (
+                    "your_turn",
+                    format!("{} is done", pane.name),
+                    waiting.unwrap_or_else(|| "It's your turn.".to_owned()),
+                ),
+                AgentState::Error => (
+                    "failed",
+                    format!("{} failed", pane.name),
+                    waiting.unwrap_or_else(|| "The turn failed.".to_owned()),
+                ),
+                AgentState::Shell | AgentState::Idle | AgentState::Working => return None,
+            };
+            Some(Alert { pane: pane.id.clone(), kind, title, body })
+        })
+        .collect()
+}
+
+/// The notification Apple carries: a plain line, and the real one sealed for the phone. The phone
+/// opens it in its notification extension; if it can't, the plain line shows.
+pub fn alert_payload(key: &str, alert: &Alert) -> Option<Value> {
+    let sealed = seal(key, &serde_json::to_vec(alert).ok()?)?;
+    Some(json!({
+        "aps": {
+            "alert": { "title": "Akyba", "body": alert.plain() },
+            "mutable-content": 1,
+            "sound": "default",
+            "thread-id": "akyba-agents",
+        },
+        "pane": alert.pane,
+        "kind": alert.kind,
+        "sealed": sealed,
+    }))
+}
+
+/// The Live Activity's state, as the app's `AgentsActivity.ContentState` reads it.
+pub fn activity_state(panes: &[PaneView]) -> Value {
+    let needing: Vec<&PaneView> =
+        panes.iter().filter(|pane| matches!(pane.state, AgentState::NeedsYou | AgentState::Error)).collect();
+    let focus = needing.first().copied().or_else(|| panes.iter().find(|pane| pane.state == AgentState::YourTurn));
+    json!({
+        "needsYou": needing.len(),
+        "working": panes.iter().filter(|pane| pane.state == AgentState::Working).count(),
+        "yourTurn": panes.iter().filter(|pane| pane.state == AgentState::YourTurn).count(),
+        "focus": focus.map(|pane| json!({
+            "paneID": pane.id,
+            "name": pane.name,
+            "text": pane.waiting.clone().unwrap_or_default(),
+            "needsYou": matches!(pane.state, AgentState::NeedsYou | AgentState::Error),
+        })),
+    })
+}
+
+/// Whether the state shows anything to keep a Live Activity for.
+pub fn activity_is_busy(state: &Value) -> bool {
+    ["needsYou", "working", "yourTurn"].iter().any(|key| state[key].as_u64().unwrap_or(0) > 0)
+}
+
+/// An update to (or the end of) the Live Activity running on the phone.
+pub fn activity_update(state: &Value, now: u64) -> Value {
+    let event = if activity_is_busy(state) { "update" } else { "end" };
+    json!({ "aps": { "timestamp": now, "event": event, "content-state": state } })
+}
+
+/// Starts a Live Activity on a phone whose app is closed.
+pub fn activity_start(mac: &str, state: &Value, now: u64) -> Value {
+    json!({
+        "aps": {
+            "timestamp": now,
+            "event": "start",
+            "attributes-type": "AgentsActivity",
+            "attributes": { "mac": mac },
+            "content-state": state,
+            "alert": { "title": "Akyba", "body": "Your agents are at work." },
+        }
+    })
+}
+
+/// Paces Live Activity updates: Apple gives an app a budget of them. A change goes out at once
+/// when something newly needs you, else at most every `EVERY`, the latest state winning.
+#[derive(Debug, Default)]
+pub struct Pacer {
+    sent: Option<(Value, Instant)>,
+    waiting: Option<Value>,
+}
+
+impl Pacer {
+    pub const EVERY: Duration = Duration::from_secs(10);
+
+    /// Takes the state now; returns it when it should go out now.
+    pub fn offer(&mut self, state: Value, now: Instant) -> Option<Value> {
+        let Some((last, at)) = &self.sent else { return Some(self.send(state, now)) };
+        if *last == state {
+            self.waiting = None;
+            return None;
+        }
+        let more_need_you = state["needsYou"].as_u64() > last["needsYou"].as_u64();
+        if more_need_you || now.duration_since(*at) >= Self::EVERY {
+            return Some(self.send(state, now));
+        }
+        self.waiting = Some(state);
+        None
+    }
+
+    /// The state held back, once it may go.
+    pub fn due(&mut self, now: Instant) -> Option<Value> {
+        let at = self.sent.as_ref().map(|(_, at)| *at)?;
+        if now.duration_since(at) < Self::EVERY {
+            return None;
+        }
+        let state = self.waiting.take()?;
+        Some(self.send(state, now))
+    }
+
+    fn send(&mut self, state: Value, now: Instant) -> Value {
+        self.sent = Some((state.clone(), now));
+        self.waiting = None;
+        state
+    }
+}
+
+/// `plain` sealed with `key` (32 bytes, base64): the nonce, the ciphertext and its tag, in base64,
+/// as `CryptoKit`'s `AES.GCM.SealedBox(combined:)` reads it.
+pub fn seal(key: &str, plain: &[u8]) -> Option<String> {
+    let key = STANDARD.decode(key).ok()?;
+    let cipher = Aes256Gcm::new_from_slice(&key).ok()?;
+    let mut nonce = [0_u8; 12];
+    getrandom::fill(&mut nonce).ok()?;
+    let sealed = cipher.encrypt(&nonce.into(), plain).ok()?;
+    let mut combined = nonce.to_vec();
+    combined.extend(sealed);
+    Some(STANDARD.encode(combined))
+}
+
+/// Opens what [`seal`] sealed; for tests, and for anything that needs to check.
+pub fn open(key: &str, sealed: &str) -> Option<Vec<u8>> {
+    let key = STANDARD.decode(key).ok()?;
+    let combined = STANDARD.decode(sealed).ok()?;
+    let (nonce, rest) = combined.split_at_checked(12)?;
+    let nonce: [u8; 12] = nonce.try_into().ok()?;
+    Aes256Gcm::new_from_slice(&key).ok()?.decrypt(&nonce.into(), rest).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pane(id: &str, state: AgentState, waiting: Option<&str>) -> PaneView {
+        PaneView { id: id.into(), name: format!("ABC-{id}"), state, waiting: waiting.map(str::to_owned) }
+    }
+
+    const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+
+    #[test]
+    fn notifies_when_an_agent_needs_you_finishes_or_fails() {
+        let before: HashMap<String, AgentState> = [
+            ("1".to_owned(), AgentState::Working),
+            ("2".to_owned(), AgentState::Working),
+            ("3".to_owned(), AgentState::Working),
+            ("4".to_owned(), AgentState::NeedsYou),
+        ]
+        .into();
+        let now = [
+            pane("1", AgentState::NeedsYou, Some("Bash: pnpm db:migrate")),
+            pane("2", AgentState::YourTurn, None),
+            pane("3", AgentState::Working, None),
+            pane("4", AgentState::NeedsYou, Some("still asking")),
+            pane("5", AgentState::NeedsYou, None),
+        ];
+        let alerts = alerts(&before, &now);
+        assert_eq!(
+            alerts,
+            vec![
+                Alert {
+                    pane: "1".into(),
+                    kind: "needs_you",
+                    title: "ABC-1 needs you".into(),
+                    body: "Bash: pnpm db:migrate".into()
+                },
+                Alert {
+                    pane: "2".into(),
+                    kind: "your_turn",
+                    title: "ABC-2 is done".into(),
+                    body: "It's your turn.".into()
+                },
+            ],
+            "a pane that already needed you, or is new, says nothing"
+        );
+    }
+
+    #[test]
+    fn seals_the_words_so_only_the_phone_reads_them() {
+        let alert = Alert {
+            pane: "1".into(),
+            kind: "needs_you",
+            title: "ABC-1 needs you".into(),
+            body: "Bash: rm -rf build".into(),
+        };
+        let payload = alert_payload(KEY, &alert).expect("a payload");
+        let text = payload.to_string();
+        assert!(!text.contains("rm -rf"), "{text}");
+        assert_eq!(payload["aps"]["mutable-content"], 1);
+        assert_eq!(payload["aps"]["alert"]["body"], "An agent needs you.");
+        assert_eq!(payload["pane"], "1");
+        let opened = open(KEY, payload["sealed"].as_str().expect("sealed")).expect("opens");
+        assert_eq!(serde_json::from_slice::<Value>(&opened).expect("json")["body"], "Bash: rm -rf build");
+        assert_eq!(
+            open("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", payload["sealed"].as_str().expect("sealed")),
+            None
+        );
+        assert_eq!(alert_payload("not a key", &alert), None);
+    }
+
+    #[test]
+    fn describes_the_live_activity_as_the_app_reads_it() {
+        let panes = [
+            pane("1", AgentState::Working, None),
+            pane("2", AgentState::NeedsYou, Some("Bash: pnpm test")),
+            pane("3", AgentState::YourTurn, None),
+        ];
+        let state = activity_state(&panes);
+        assert_eq!(
+            state,
+            json!({"needsYou": 1, "working": 1, "yourTurn": 1,
+                   "focus": {"paneID": "2", "name": "ABC-2", "text": "Bash: pnpm test", "needsYou": true}})
+        );
+        assert_eq!(activity_update(&state, 7)["aps"]["event"], "update");
+        let idle = activity_state(&[pane("1", AgentState::Shell, None)]);
+        assert_eq!(activity_update(&idle, 7)["aps"]["event"], "end");
+        assert_eq!(activity_start("Studio", &state, 7)["aps"]["attributes"]["mac"], "Studio");
+    }
+
+    #[test]
+    fn paces_live_activity_updates() {
+        let start = Instant::now();
+        let mut pacer = Pacer::default();
+        let state = |needs: u64, working: u64| json!({"needsYou": needs, "working": working, "yourTurn": 0});
+        assert!(pacer.offer(state(0, 1), start).is_some(), "the first goes out");
+        assert!(pacer.offer(state(0, 1), start).is_none(), "the same state doesn't");
+        assert!(pacer.offer(state(0, 2), start + Duration::from_secs(1)).is_none(), "held back");
+        assert!(pacer.offer(state(1, 2), start + Duration::from_secs(2)).is_some(), "needing you goes at once");
+        assert!(pacer.offer(state(1, 3), start + Duration::from_secs(3)).is_none());
+        assert_eq!(pacer.due(start + Duration::from_secs(5)), None, "not yet");
+        assert_eq!(pacer.due(start + Duration::from_secs(13)), Some(state(1, 3)), "the latest, once it may");
+        assert_eq!(pacer.due(start + Duration::from_secs(30)), None, "nothing waiting");
+    }
+}
