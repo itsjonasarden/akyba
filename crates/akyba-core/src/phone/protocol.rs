@@ -125,9 +125,6 @@ pub enum ToPhone {
     Opened { pane: String },
     /// What the phone asked for didn't happen, and why, in words for the person.
     Failed { message: String },
-    /// The plan limits Akyba reads for Claude and Codex: after the first `panes`, and when they
-    /// change.
-    Usage { limits: Vec<UsageLimit> },
     /// A pane's changed files, at most `changes::MOST_FILES`; `truncated` when there were more.
     Changes { pane: String, scope: DiffScope, branch: Option<String>, files: Vec<ChangedFile>, truncated: bool },
     /// One file's diff, cut at a hunk when it's long (`truncated`).
@@ -141,29 +138,6 @@ pub enum ToPhone {
         earlier: Option<String>,
         truncated_turns: Vec<String>,
     },
-}
-
-/// One plan limit, as the Mac's status bar shows it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct UsageLimit {
-    /// `claude` or `codex`.
-    pub agent: &'static str,
-    /// Akyba's own label ("Session", "Week", or a model with its own weekly limit), shown as given.
-    pub label: String,
-    /// Percent used, 0–100.
-    pub used: f64,
-    /// When it starts again, in Unix seconds.
-    pub resets_at: Option<i64>,
-}
-
-impl UsageLimit {
-    /// `agent`'s limits as Akyba reads them.
-    pub fn of(agent: &'static str, limits: &[crate::usage::Limit]) -> Vec<Self> {
-        limits
-            .iter()
-            .map(|limit| Self { agent, label: limit.label.clone(), used: limit.percent, resets_at: limit.resets_at })
-            .collect()
-    }
 }
 
 /// A repo open on the Mac.
@@ -510,15 +484,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_usage_changes_diffs_and_conversations() {
-        let limits =
-            vec![crate::usage::Limit { label: "Session".into(), percent: 42.5, resets_at: Some(1_797_724_800) }];
-        let usage = serde_json::to_value(ToPhone::Usage { limits: UsageLimit::of("claude", &limits) }).expect("json");
-        assert_eq!(
-            usage,
-            serde_json::json!({"type": "usage", "limits": [
-                {"agent": "claude", "label": "Session", "used": 42.5, "resets_at": 1_797_724_800}]})
-        );
+    fn writes_changes_diffs_and_conversations() {
         let changes = ToPhone::Changes {
             pane: "1-2".into(),
             scope: DiffScope::Uncommitted,

@@ -1,46 +1,20 @@
-//! What a phone reads about a pane besides its terminal: the plan limits, the pane's changes and a
-//! file's diff, and its conversation. Each is read off the main thread from what the Mac already
+//! What a phone reads about a pane besides its terminal: its changes and a file's diff, and its
+//! conversation. Each is read off the main thread from what the Mac already
 //! reads (the Changes tab's git calls, the transcripts it reads tokens from) and sent as one
 //! message. Kept apart from `phone.rs`, which runs the connection.
 
-use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use akyba_core::agents::Agent;
 use akyba_core::git;
-use akyba_core::phone::protocol::{DiffScope, ToPhone, UsageLimit};
+use akyba_core::phone::protocol::{DiffScope, ToPhone};
 use akyba_core::phone::{changes, conversation};
 use akyba_phone::{ClientId, Server};
 use gpui_kit::{App, AppContext as _};
 
 use crate::workspace::SessionFile;
-
-thread_local! {
-    /// The limits as last sent, so phones hear only of changes.
-    static LAST_USAGE: RefCell<Option<String>> = const { RefCell::new(None) };
-}
-
-/// The plan limits as a message, from what the status bar shows.
-pub fn usage_json(cx: &App) -> Option<String> {
-    let usage = cx.try_global::<crate::usage::Usage>()?;
-    let mut limits = UsageLimit::of("claude", usage.limits.as_deref().unwrap_or_default());
-    limits.extend(UsageLimit::of("codex", usage.codex.as_deref().unwrap_or_default()));
-    serde_json::to_string(&ToPhone::Usage { limits }).ok()
-}
-
-/// The limits, when they changed since they were last sent; `None` otherwise.
-pub fn usage_if_changed(cx: &App) -> Option<String> {
-    let json = usage_json(cx)?;
-    LAST_USAGE.with(|last| {
-        let mut last = last.borrow_mut();
-        (last.as_ref() != Some(&json)).then(|| {
-            *last = Some(json.clone());
-            json
-        })
-    })
-}
 
 fn send(server: &Server, client: ClientId, message: &ToPhone) {
     if let Ok(json) = serde_json::to_string(message) {

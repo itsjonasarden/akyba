@@ -135,27 +135,6 @@ needsYou}}`, sent at once when something newly needs you, else at most every 10 
 Anything that can't be done gets `failed` `{message}`, in words to show the person ("It isn't
 asking for permission any more.").
 
-## Usage
-
-`usage` comes after the first `panes`, and again whenever a limit changes (the Mac reads them
-every minute):
-
-```json
-{
-  "type": "usage",
-  "limits": [
-    { "agent": "claude", "label": "Session", "used": 42.5, "resets_at": 1797724800 },
-    { "agent": "claude", "label": "Week", "used": 12.0, "resets_at": 1798000000 },
-    { "agent": "codex", "label": "Week", "used": 7.0, "resets_at": null }
-  ]
-}
-```
-
-- `label` is Akyba's own ("Session", "Week", or a model with its own weekly limit); show it as
-  given. `used` is a percent, 0–100. `resets_at` is Unix seconds, or `null` when the agent didn't
-  say.
-- An agent whose limits can't be read is left out; `limits: []` means none are known.
-
 ## A pane's changes
 
 | Phone sends                             | Akyba answers          |

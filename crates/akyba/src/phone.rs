@@ -179,7 +179,6 @@ fn serve(cx: &mut App) -> Status {
             cx.background_executor().timer(LIST_EVERY).await;
             cx.update(|cx| {
                 listing.send_list_if_changed(cx);
-                listing.send_usage_if_changed(cx);
                 listing.push_tick(cx);
             });
         }
@@ -306,20 +305,6 @@ impl Phones {
         self.send(client, &ToPhone::Welcome { mac: self.mac.clone() });
         if let Some(json) = list_json(cx) {
             self.server.send_text(client, json);
-        }
-        if let Some(json) = crate::phone_data::usage_json(cx) {
-            self.server.send_text(client, json);
-        }
-    }
-
-    /// Sends every allowed phone the plan limits when they changed since they were last sent.
-    fn send_usage_if_changed(&self, cx: &App) {
-        if self.trusted.borrow().is_empty() {
-            return;
-        }
-        let Some(json) = crate::phone_data::usage_if_changed(cx) else { return };
-        for client in self.trusted.borrow().keys() {
-            self.server.send_text(*client, json.clone());
         }
     }
 
