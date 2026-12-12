@@ -41,6 +41,8 @@ const LIST_EVERY: Duration = Duration::from_millis(500);
 pub struct PhoneState {
     /// The phones allowed, shared with the server while it runs.
     devices: Rc<RefCell<Devices>>,
+    /// The code Settings shows, shared with the server: a phone that has it is allowed at once.
+    code: Rc<RefCell<pairing::PairingCode>>,
     /// The Mac's name, which phones show.
     mac: String,
     pub status: Status,
@@ -97,6 +99,7 @@ pub fn start(on: bool, cx: &mut App) {
         cx.update(|cx| {
             cx.set_global(PhoneState {
                 devices: Rc::new(RefCell::new(devices)),
+                code: Rc::default(),
                 mac,
                 status: Status::Off,
                 tailscale: akyba_tailscale::State::Stopped,
@@ -143,9 +146,9 @@ pub fn remove(id: &str, cx: &mut App) {
 }
 
 fn serve(cx: &mut App) -> Status {
-    let (mac, devices) = {
+    let (mac, devices, code) = {
         let state = cx.global::<PhoneState>();
-        (state.mac.clone(), Rc::clone(&state.devices))
+        (state.mac.clone(), Rc::clone(&state.devices), Rc::clone(&state.code))
     };
     // Only on this Mac for now (the iPhone simulator reaches it there), never on the Mac's own
     // Tailscale: that may be an employer's network. Phones elsewhere reach Akyba once it runs a
@@ -166,6 +169,7 @@ fn serve(cx: &mut App) -> Status {
         server: Rc::new(server),
         mac,
         devices,
+        code,
         trusted: RefCell::default(),
         asking: RefCell::default(),
         watching: Rc::default(),
@@ -252,6 +256,8 @@ struct Phones {
     mac: String,
     /// The phones allowed, as kept in the data folder.
     devices: Rc<RefCell<Devices>>,
+    /// The code Settings shows; a phone pairing with it needs no Allow.
+    code: Rc<RefCell<pairing::PairingCode>>,
     /// Connections that showed a good token, with the id of the phone it's theirs.
     trusted: RefCell<HashMap<ClientId, String>>,
     /// The connection asking to be allowed, and the name it gave, while the Mac asks the person.
@@ -287,7 +293,7 @@ impl Phones {
                 let Ok(message) = serde_json::from_str::<FromPhone>(&text) else { return };
                 match message {
                     FromPhone::Hello { token } => self.hello(client, &token, cx),
-                    FromPhone::Pair { name } => self.pair(client, &name, cx),
+                    FromPhone::Pair { name, code } => self.pair(client, &name, code.as_deref(), cx),
                     message if self.trusted.borrow().contains_key(&client) => self.answer(client, message, cx),
                     _ => self.send(client, &ToPhone::Unpaired),
                 }
@@ -367,9 +373,14 @@ impl Phones {
     }
 
     /// A phone asks to be allowed: the Mac asks the person, one phone at a time.
-    fn pair(self: &Rc<Self>, client: ClientId, name: &str, cx: &mut App) {
+    fn pair(self: &Rc<Self>, client: ClientId, name: &str, code: Option<&str>, cx: &mut App) {
         if self.trusted.borrow().contains_key(&client) {
             return;
+        }
+        // The code from Settings' QR code is the person at the Mac saying yes ahead of time. A wrong
+        // or old one asks as usual, and the phone isn't told why.
+        if code.is_some_and(|code| self.code.borrow_mut().redeem(code, crate::worktrees_view::now())) {
+            return self.allow(client, &pairing::clean_name(name), cx);
         }
         if self.asking.borrow().is_some() {
             return self.send(
@@ -396,8 +407,13 @@ impl Phones {
         if !allowed {
             return self.send(client, &ToPhone::Refused);
         }
+        self.allow(client, &name, cx);
+    }
+
+    /// Allows a phone: its token, kept as a hash; Settings lists it; it's welcomed.
+    fn allow(&self, client: ClientId, name: &str, cx: &mut App) {
         let now = crate::worktrees_view::now();
-        let token = self.devices.borrow_mut().allow(&name, now);
+        let token = self.devices.borrow_mut().allow(name, now);
         let Some(token) = token else {
             return self
                 .send(client, &ToPhone::Failed { message: "The Mac couldn't make a key for the phone.".into() });

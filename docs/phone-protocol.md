@@ -22,11 +22,16 @@ Mac's loopback only, for the iPhone simulator.
 Until a phone shows a good token, Akyba hears only `hello` and `pair`, and answers anything else
 with `unpaired`. Binary frames are ignored.
 
-| Phone sends                | Akyba answers                                                                 |
-| -------------------------- | ----------------------------------------------------------------------------- |
-| `{"type":"hello","token"}` | `welcome` then `panes`, or `unpaired` when the token isn't known              |
-| `{"type":"pair","name"}`   | asks the person at the Mac; then `paired` + `welcome` + `panes`, or `refused` |
+| Phone sends                     | Akyba answers                                                                 |
+| ------------------------------- | ----------------------------------------------------------------------------- |
+| `{"type":"hello","token"}`      | `welcome` then `panes`, or `unpaired` when the token isn't known              |
+| `{"type":"pair","name"}`        | asks the person at the Mac; then `paired` + `welcome` + `panes`, or `refused` |
+| `{"type":"pair","name","code"}` | with the Mac's pairing code: `paired` + `welcome` + `panes` at once           |
 
+- `code` is optional: the pairing code Settings → Phone shows, in its QR code. It's 16 base32
+  characters, works for 10 minutes and for one phone, and lives only in the Mac's memory. A matching
+  code is the same as the person clicking Allow. A wrong or expired one is ignored and the Mac asks
+  as usual; the phone isn't told the code was wrong.
 - `paired` carries `token` (64 hex characters). Keep it in the Keychain and send it in `hello`
   every time. The Mac keeps only its hash.
 - `welcome` carries `mac`, the Mac's name.

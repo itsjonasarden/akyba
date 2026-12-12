@@ -90,6 +90,60 @@ fn same(left: &str, right: &str) -> bool {
 }
 
 /// `bytes` random bytes from the system's generator, in hex; `None` if it can't give any.
+/// How long a pairing code works, in seconds.
+pub const CODE_LIFETIME: i64 = 10 * 60;
+
+/// The code Settings → Phone shows (in its QR code), so a phone that has it is allowed without
+/// anyone clicking Allow. Kept in memory only, good for ten minutes and for one phone.
+#[derive(Debug, Default)]
+pub struct PairingCode {
+    current: Option<(String, i64)>,
+}
+
+impl PairingCode {
+    /// The code to show now: the one made earlier while it still works, else a new one.
+    pub fn current(&mut self, now: i64) -> Option<&str> {
+        if self.current.as_ref().is_none_or(|(_, made)| now - made >= CODE_LIFETIME) {
+            self.current = random_base32(10).map(|code| (code, now));
+        }
+        self.current.as_ref().map(|(code, _)| code.as_str())
+    }
+
+    /// Whether `given` is the code and still works. A match uses it up, so the next phone needs
+    /// the next one; a wrong code changes nothing.
+    pub fn redeem(&mut self, given: &str, now: i64) -> bool {
+        let good = self
+            .current
+            .as_ref()
+            .is_some_and(|(code, made)| now - made < CODE_LIFETIME && same(&hash(code), &hash(given.trim())));
+        if good {
+            self.current = None;
+        }
+        good
+    }
+}
+
+/// `bytes` random bytes in base32 (RFC 4648, no padding): 8 characters per 5 bytes, easy to
+/// read aloud and safe in a URL.
+fn random_base32(bytes: usize) -> Option<String> {
+    const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let mut buffer = vec![0; bytes];
+    getrandom::fill(&mut buffer).ok()?;
+    let (mut bits, mut held, mut out) = (0_u32, 0_u32, String::new());
+    for byte in buffer {
+        bits = (bits << 8) | u32::from(byte);
+        held += 8;
+        while held >= 5 {
+            held -= 5;
+            out.push(char::from(ALPHABET[((bits >> held) & 31) as usize]));
+        }
+    }
+    if held > 0 {
+        out.push(char::from(ALPHABET[((bits << (5 - held)) & 31) as usize]));
+    }
+    Some(out)
+}
+
 fn random_hex(bytes: usize) -> Option<String> {
     let mut buffer = vec![0; bytes];
     getrandom::fill(&mut buffer).ok()?;
@@ -99,6 +153,22 @@ fn random_hex(bytes: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pairing_code_works_once_and_for_ten_minutes() {
+        let mut codes = PairingCode::default();
+        let code = codes.current(1_000).expect("a code").to_owned();
+        assert_eq!(code.len(), 16);
+        assert!(code.chars().all(|c| c.is_ascii_uppercase() || ('2'..='7').contains(&c)));
+        assert_eq!(codes.current(1_100), Some(code.as_str()), "the same code while it works");
+        assert!(!codes.redeem("WRONGCODEWRONG22", 1_100));
+        assert!(codes.redeem(&code, 1_100), "a wrong guess doesn't spend it");
+        assert!(!codes.redeem(&code, 1_101), "used once");
+        let next = codes.current(1_101).expect("a new code").to_owned();
+        assert_ne!(next, code);
+        assert!(!codes.redeem(&next, 1_101 + CODE_LIFETIME), "expired");
+        assert_ne!(codes.current(1_101 + CODE_LIFETIME), Some(next.as_str()), "made again once expired");
+    }
 
     #[test]
     fn an_allowed_phone_connects_with_its_token_until_removed() {

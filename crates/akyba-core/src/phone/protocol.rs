@@ -21,8 +21,14 @@ pub enum FromPhone {
     /// The first thing a paired phone says on connecting: its token. Nothing else is heard until
     /// it has, except [`FromPhone::Pair`].
     Hello { token: String },
-    /// Asks to be allowed, naming itself; the person at the Mac answers.
-    Pair { name: String },
+    /// Asks to be allowed, naming itself; the person at the Mac answers. With the code Settings →
+    /// Phone shows (scanned from its QR code), it's allowed at once; a wrong or old code asks as
+    /// if there were none.
+    Pair {
+        name: String,
+        #[serde(default)]
+        code: Option<String>,
+    },
     /// The panes open on the Mac.
     List,
     /// Where to push to while the app isn't open: the relay's handles, and the key that seals what
@@ -388,7 +394,11 @@ mod tests {
         assert_eq!(read(r#"{"type":"hello","token":"ab12"}"#), Some(FromPhone::Hello { token: "ab12".into() }));
         assert_eq!(
             read(r#"{"type":"pair","name":"Sam's iPhone"}"#),
-            Some(FromPhone::Pair { name: "Sam's iPhone".into() })
+            Some(FromPhone::Pair { name: "Sam's iPhone".into(), code: None })
+        );
+        assert_eq!(
+            read(r#"{"type":"pair","name":"Sam's iPhone","code":"ABCDEFGHIJKLMNOP"}"#),
+            Some(FromPhone::Pair { name: "Sam's iPhone".into(), code: Some("ABCDEFGHIJKLMNOP".into()) })
         );
         assert_eq!(
             read(r#"{"type":"attach","pane":"1-2","cols":44,"rows":30}"#),
