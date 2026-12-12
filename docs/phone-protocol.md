@@ -323,6 +323,38 @@ into the pane:
 - Codex's are its built-ins, in the order its own list shows them.
 - A pane without an agent gets none, with `agent` `null`.
 
+## Simulators
+
+`{"type":"simulators"}` lists the iOS simulators booted on the Mac:
+
+```json
+{
+  "type": "simulators",
+  "control": false,
+  "simulators": [
+    {
+      "udid": "AAAA-1111",
+      "name": "iPhone 17 Pro",
+      "runtime": "iOS 26.3",
+      "width": 402,
+      "height": 874,
+      "scale": 3
+    }
+  ]
+}
+```
+
+- `width` and `height` are the screen in points; `scale` the pixels to a point. They come from the
+  simulator's device type in Xcode.
+- `control`: whether the phone can touch it, which needs AXe on the Mac
+  (`brew install cameroncooke/axe/axe`). Without it the simulator is to watch only.
+
+`{"type":"sim","udid","watch":true,"width":900}` sends its screen: binary frames whose id is
+`sim:<udid>` and whose bytes are a JPEG, `width` pixels wide at most. One at once, then each time the
+screen changes, at most 15 a second (about 4 a second as it reads them now). Read from the simulator
+itself with `xcrun simctl io`, never from the Mac's screen; nothing needs allowing. `watch:false`, or
+the connection closing, stops them. A simulator that isn't booted gets `failed`.
+
 ## Following a conversation
 
 `{"type":"chat","pane","follow":true}` follows a pane's conversation live:

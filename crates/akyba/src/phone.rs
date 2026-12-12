@@ -200,6 +200,7 @@ fn serve(cx: &mut App) -> Status {
         away: RefCell::default(),
         pushes: RefCell::default(),
         follows: RefCell::default(),
+        simulators: RefCell::default(),
     });
     let listening = Rc::clone(&phones);
     let listen = cx.spawn(async move |cx| {
@@ -326,6 +327,8 @@ struct Phones {
     pushes: RefCell<Pushes>,
     /// The conversations phones follow live, by phone and pane; dropping one stops it.
     follows: RefCell<HashMap<(ClientId, String), Task<()>>>,
+    /// The simulators phones watch, by phone and simulator; dropping one stops its frames.
+    simulators: RefCell<HashMap<(ClientId, String), Task<()>>>,
 }
 
 /// What pushes remember: each pane's state when last looked at, and each phone's Live Activity.
@@ -375,6 +378,7 @@ impl Phones {
         }
         self.watching.borrow_mut().retain(|(phone, _)| *phone != client);
         self.follows.borrow_mut().retain(|(phone, _), _| *phone != client);
+        self.simulators.borrow_mut().retain(|(phone, _), _| *phone != client);
         let sized: Vec<String> =
             self.owners.borrow().iter().filter(|(_, owner)| **owner == client).map(|(pane, _)| pane.clone()).collect();
         for pane in sized {
@@ -582,6 +586,8 @@ impl Phones {
                 crate::phone_data::diff(Rc::clone(&self.server), client, pane, folder, path, scope, cx);
             }
             FromPhone::Chat { pane, follow } => self.follow_chat(client, pane, follow, cx),
+            FromPhone::Simulators => crate::phone_sim::simulators(Rc::clone(&self.server), client, cx),
+            FromPhone::Sim { udid, watch, width } => self.watch_simulator(client, udid, watch, width, cx),
             FromPhone::Commands { pane } => {
                 let agent = find(&pane, cx).and_then(|(_, _, found)| found.agent);
                 let (folder, _) = reading(&pane, cx);
@@ -596,6 +602,17 @@ impl Phones {
                 let (_, session) = reading(&pane, cx);
                 crate::phone_data::conversation(Rc::clone(&self.server), client, pane, agent, session, before, cx);
             }
+        }
+    }
+
+    /// Starts sending a simulator's frames to a phone, or stops.
+    fn watch_simulator(&self, client: ClientId, udid: String, watch: bool, width: Option<u32>, cx: &mut App) {
+        let key = (client, udid.clone());
+        if watch {
+            let task = crate::phone_sim::watch(Rc::clone(&self.server), client, udid, width, cx);
+            self.simulators.borrow_mut().insert(key, task);
+        } else {
+            self.simulators.borrow_mut().remove(&key);
         }
     }
 

@@ -97,6 +97,15 @@ pub enum FromPhone {
     File { pane: String, path: String },
     /// The slash commands the pane's agent takes.
     Commands { pane: String },
+    /// The iOS simulators booted on the Mac.
+    Simulators,
+    /// Starts (`watch: true`) or stops a simulator's frames, `width` pixels wide at most.
+    Sim {
+        udid: String,
+        watch: bool,
+        #[serde(default)]
+        width: Option<u32>,
+    },
 }
 
 /// Which changes a phone asks about, as the Changes tab's two views.
@@ -162,6 +171,8 @@ pub enum ToPhone {
     /// Turns new or changed in a followed conversation, oldest first: each replaces the turn with
     /// its id, or comes after the rest.
     ChatUpdate { pane: String, turns: Vec<Turn> },
+    /// The simulators booted on the Mac, and whether the phone can touch them (`AXe` is installed).
+    Simulators { simulators: Vec<super::simulators::Simulator>, control: bool },
     /// The slash commands the pane's agent takes, for the phone to type in; none without an agent.
     Commands { pane: String, agent: Option<&'static str>, commands: Vec<super::commands::Command> },
     /// A file the phone asked for: its kind, size and bytes in base64; or why not (`not_found`,
@@ -450,6 +461,11 @@ mod tests {
         );
         assert_eq!(read(r#"{"type":"detach","pane":"1-2"}"#), Some(FromPhone::Detach { pane: "1-2".into() }));
         assert_eq!(read(r#"{"type":"commands","pane":"1-2"}"#), Some(FromPhone::Commands { pane: "1-2".into() }));
+        assert_eq!(read(r#"{"type":"simulators"}"#), Some(FromPhone::Simulators));
+        assert_eq!(
+            read(r#"{"type":"sim","udid":"AAAA-1111","watch":true,"width":900}"#),
+            Some(FromPhone::Sim { udid: "AAAA-1111".into(), watch: true, width: Some(900) })
+        );
         assert_eq!(
             read(r#"{"type":"file","pane":"1-2","path":"src/badge.tsx"}"#),
             Some(FromPhone::File { pane: "1-2".into(), path: "src/badge.tsx".into() })

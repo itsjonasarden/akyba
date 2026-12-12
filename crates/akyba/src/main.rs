@@ -31,6 +31,7 @@ mod notify;
 mod palette;
 mod phone;
 mod phone_data;
+mod phone_sim;
 mod pictures_view;
 mod pr_body_view;
 mod preview_view;
