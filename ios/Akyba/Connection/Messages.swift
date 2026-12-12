@@ -4,7 +4,7 @@ import Foundation
 // docs/phone-protocol.md, defined in crates/akyba-core/src/phone/protocol.rs; this mirrors it.
 
 /// What the phone asks of the Mac.
-enum PhoneMessage: Equatable, Sendable {
+nonisolated enum PhoneMessage: Equatable, Sendable {
     case hello(token: String)
     case pair(name: String)
     case list
@@ -19,11 +19,12 @@ enum PhoneMessage: Equatable, Sendable {
     case sendCheckFailure(pane: String, check: String)
     case newPane(repo: String, agent: Agent?)
     case registerPush(device: String?, activity: String?, activityStart: String?, key: String?)
+    case choose(pane: String, key: String)
     case away
     case here
 }
 
-extension PhoneMessage: Encodable {
+nonisolated extension PhoneMessage: Encodable {
     private enum Keys: String, CodingKey {
         case type, token, name, pane, cols, rows, text, allow, check, repo, agent
         case device, activity, key
@@ -85,6 +86,10 @@ extension PhoneMessage: Encodable {
             try container.encodeIfPresent(activity, forKey: .activity)
             try container.encodeIfPresent(activityStart, forKey: .activityStart)
             try container.encodeIfPresent(key, forKey: .key)
+        case .choose(let pane, let key):
+            try container.encode("choose", forKey: .type)
+            try container.encode(pane, forKey: .pane)
+            try container.encode(key, forKey: .key)
         case .away:
             try container.encode("away", forKey: .type)
         case .here:
@@ -94,7 +99,7 @@ extension PhoneMessage: Encodable {
 }
 
 /// What the Mac tells the phone.
-enum MacMessage: Equatable, Sendable {
+nonisolated enum MacMessage: Equatable, Sendable {
     case welcome(mac: String)
     case paired(token: String)
     case refused
@@ -109,7 +114,7 @@ enum MacMessage: Equatable, Sendable {
     case unknown
 }
 
-extension MacMessage: Decodable {
+nonisolated extension MacMessage: Decodable {
     private enum Keys: String, CodingKey {
         case type, mac, token, repos, panes, pane, cols, rows, yours, message
     }
@@ -157,7 +162,7 @@ extension MacMessage: Decodable {
 }
 
 /// An agent Akyba knows.
-enum Agent: String, Codable, Equatable, Sendable, CaseIterable {
+nonisolated enum Agent: String, Codable, Equatable, Sendable, CaseIterable {
     case claude
     case codex
 
@@ -170,13 +175,13 @@ enum Agent: String, Codable, Equatable, Sendable, CaseIterable {
 }
 
 /// A repo open on the Mac.
-struct Repo: Decodable, Equatable, Sendable, Identifiable {
+nonisolated struct Repo: Decodable, Equatable, Sendable, Identifiable {
     let id: String
     let name: String
 }
 
 /// One pane on the Mac.
-struct Pane: Decodable, Equatable, Sendable, Identifiable {
+nonisolated struct Pane: Decodable, Equatable, Sendable, Identifiable {
     let id: String
     let repo: String
     let name: String
@@ -187,7 +192,7 @@ struct Pane: Decodable, Equatable, Sendable, Identifiable {
 }
 
 /// What a pane's agent is doing.
-enum AgentState: String, Decodable, Equatable, Sendable {
+nonisolated enum AgentState: String, Decodable, Equatable, Sendable {
     case shell
     case idle
     case working
@@ -202,9 +207,33 @@ enum AgentState: String, Decodable, Equatable, Sendable {
 }
 
 /// What an agent waits for.
-struct Waiting: Decodable, Equatable, Sendable {
+nonisolated struct Waiting: Decodable, Equatable, Sendable {
     let kind: Kind
     let text: String
+    /// The answers the agent shows, in its words and order; picked by their key.
+    var choices: [Choice] = []
+
+    struct Choice: Decodable, Equatable, Sendable, Hashable {
+        let key: String
+        let label: String
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, text, choices
+    }
+
+    init(kind: Kind, text: String, choices: [Choice] = []) {
+        self.kind = kind
+        self.text = text
+        self.choices = choices
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try container.decode(Kind.self, forKey: .kind)
+        text = try container.decode(String.self, forKey: .text)
+        choices = try container.decodeIfPresent([Choice].self, forKey: .choices) ?? []
+    }
 
     enum Kind: String, Decodable, Equatable, Sendable {
         case permission
@@ -215,7 +244,7 @@ struct Waiting: Decodable, Equatable, Sendable {
 }
 
 /// What the Mac shows beside a pane.
-struct Details: Decodable, Equatable, Sendable {
+nonisolated struct Details: Decodable, Equatable, Sendable {
     var ticket: Ticket?
     var pullRequest: PullRequest?
     var checks: [CheckRun] = []
@@ -244,7 +273,7 @@ struct Details: Decodable, Equatable, Sendable {
     }
 }
 
-struct Ticket: Decodable, Equatable, Sendable {
+nonisolated struct Ticket: Decodable, Equatable, Sendable {
     let key: String
     let title: String
     let status: String
@@ -257,7 +286,7 @@ struct Ticket: Decodable, Equatable, Sendable {
     }
 }
 
-struct PullRequest: Decodable, Equatable, Sendable {
+nonisolated struct PullRequest: Decodable, Equatable, Sendable {
     let number: Int
     let title: String
     let url: URL
@@ -282,17 +311,17 @@ struct PullRequest: Decodable, Equatable, Sendable {
     }
 }
 
-struct Preview: Decodable, Equatable, Sendable {
+nonisolated struct Preview: Decodable, Equatable, Sendable {
     let name: String
     let url: URL?
 }
 
-struct CheckRun: Decodable, Equatable, Sendable {
+nonisolated struct CheckRun: Decodable, Equatable, Sendable {
     let name: String
     let state: CheckState
 }
 
-enum CheckState: String, Decodable, Equatable, Sendable {
+nonisolated enum CheckState: String, Decodable, Equatable, Sendable {
     case passed
     case running
     case failed

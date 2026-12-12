@@ -1,10 +1,14 @@
 import SwiftUI
 
-/// One pane, live: its terminal at this phone's size, what the Mac shows beside it, and what its
-/// agent waits for. A row at the bottom switches to the repo's other panes.
+/// One pane, live: its terminal at this phone's size, the work beside it (ticket, pull request,
+/// preview, comments), what its agent waits for, and a message box. Swipe left or right for the
+/// next or previous pane; the name lists them all.
 struct PaneScreen: View {
     @Environment(\.theme) private var theme
+    @Environment(\.openURL) private var openURL
+    @Environment(Menus.self) private var menus
     @State private var model: Model
+    @FocusState private var writing: Bool
     let session: MacSession
 
     init(session: MacSession, paneID: String) {
@@ -13,116 +17,397 @@ struct PaneScreen: View {
     }
 
     var body: some View {
+        let pane = session.pane(model.paneID)
         VStack(spacing: 0) {
-            if let pane = session.pane(model.paneID) {
-                DetailChips(details: pane.details)
-                    .padding(.vertical, Space.step2)
-
-                if ActionBar.shows(for: pane) {
-                    ActionBar(
-                        pane: pane,
-                        answer: { allow in session.answer(pane.id, allow: allow) },
-                        fixCI: { session.fixCI(pane.id) },
-                        sendReviewComments: { session.sendReviewComments(pane.id) }
-                    )
+            Header(title: pane?.name ?? "", subtitle: pane.map(subtitle), titleMenu: { switcher }) {
+                MenuButton(testName: "pane", accessibilityLabel: String(localized: "This pane")) { paneMenu(pane) } label: {
+                    AkybaIcon(name: "ellipsis", size: IconSize.control)
+                        .foregroundStyle(theme.palette.ink.color)
+                        .frame(width: Size.target, height: Size.target)
                 }
             }
-
+            if let pane {
+                DetailsRow(pane: pane, session: session)
+                    .padding(.horizontal, Spacing.edge - 6)
+                    .padding(.bottom, Spacing.between)
+            }
             TerminalSurface(pane: model.paneID, session: session, palette: theme.palette)
                 .id(model.paneID)
-                .padding(.horizontal, Space.step2)
-
-            PaneSwitcher(
-                panes: siblings,
-                current: model.paneID,
-                choose: { model.paneID = $0 }
+                .padding(Spacing.iconGap)
+                .panel(ring: ring(pane?.state))
+                .padding(.horizontal, Spacing.edge)
+                .padding(.bottom, Spacing.between)
+                .layoutPriority(-1)
+            // Under the terminal, where a thumb reaches, the answers just above the message box.
+            // They come first for VoiceOver: they're what the pane wants.
+            if let pane, let card = AnswerCard.kind(for: pane) {
+                AnswerCard(pane: pane, kind: card, session: session) { writing = true }
+                    .padding(.horizontal, Spacing.edge)
+                    .padding(.bottom, Spacing.between)
+                    .accessibilitySortPriority(2)
+            }
+            if let banner = model.banner ?? session.notice.map({ Model.Banner(icon: "circle-x", words: $0, tint: .red) }) {
+                BannerLine(banner: banner)
+                    .padding(.horizontal, Spacing.edge)
+                    .padding(.bottom, Spacing.between)
+            }
+            Composer(
+                text: $model.draft,
+                placeholder: pane?.agent == nil ? String(localized: "Run a command…") : String(localized: "Message \(pane?.name ?? "")…"),
+                working: pane?.state == .working,
+                writing: $writing,
+                send: send,
+                stop: { if model.mayStop { session.stop(model.paneID) } }
             )
+            .padding(.horizontal, Spacing.edge)
+            .padding(.bottom, Spacing.between)
         }
-        .background(theme.palette.surface.color)
-        .navigationTitle(session.pane(model.paneID)?.name ?? "")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button(String(localized: "Write a message"), systemImage: "square.and.pencil") { model.isComposing = true }
-            }
+        .akybaScreen()
+        .contentShape(Rectangle())
+        .gesture(swipe)
+        .sensoryFeedback(.selection, trigger: model.paneID)
+        .task {
+            // For screenshots driven by a script: `-akybaShowMenu pane|switch` opens that menu.
+            try? await Task.sleep(for: .seconds(2))
+            menus.openOnAppear = UserDefaults.standard.string(forKey: "akybaShowMenu")
         }
-        .sheet(isPresented: $model.isComposing) {
-            ComposeSheet { text in
-                session.paste(text, into: model.paneID)
-                session.type(Array("\r".utf8), into: model.paneID)
-                model.isComposing = false
-            }
+        .onChange(of: session.notice) { _, notice in
+            if notice != nil { Task { try? await Task.sleep(for: .seconds(4)); session.notice = nil } }
         }
     }
 
-    /// The other panes in this pane's repo.
-    private var siblings: [Pane] {
-        guard let repo = session.pane(model.paneID)?.repo else { return [] }
-        return session.panes.filter { $0.repo == repo }
+    private func subtitle(_ pane: Pane) -> String {
+        let repo = session.repos.first { $0.id == pane.repo }?.name ?? ""
+        return [repo, pane.agent?.displayName ?? String(localized: "Terminal")].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private func ring(_ state: AgentState?) -> Color? {
+        switch state {
+        case .needsYou, .yourTurn, .working, .error: state?.color(theme.palette)
+        default: nil
+        }
+    }
+
+    private func send() {
+        let text = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        session.message(text, to: model.paneID)
+        model.draft = ""
+        model.sent()
+    }
+
+    /// A swipe left goes to the next pane, right to the previous one, in the Mac's order: the same
+    /// as picking it from the name's menu. The screen's left edge stays iOS's back swipe.
+    private var swipe: some Gesture {
+        DragGesture(minimumDistance: 30)
+            .onEnded { drag in
+                guard abs(drag.translation.width) > 80, abs(drag.translation.width) > abs(drag.translation.height) * 2, drag.startLocation.x > 30 else { return }
+                let order = session.panes.map(\.id)
+                guard let index = order.firstIndex(of: model.paneID) else { return }
+                let next = drag.translation.width < 0 ? index + 1 : index - 1
+                if order.indices.contains(next) { model.paneID = order[next] }
+            }
+    }
+
+    /// The other panes, grouped by repo, the ones that need you first; the open one ticked.
+    private var switcher: [Menus.Entry] {
+        var entries: [Menus.Entry] = []
+        for repo in session.repos {
+            let panes = session.panes.filter { $0.repo == repo.id }.sorted { ($0.state == .needsYou ? 0 : 1) < ($1.state == .needsYou ? 0 : 1) }
+            guard !panes.isEmpty else { continue }
+            entries.append(.header(repo.name))
+            for (index, pane) in panes.enumerated() {
+                if index > 0 { entries.append(.rule()) }
+                entries.append(.pane(pane, current: pane.id == model.paneID, action: { model.paneID = pane.id }))
+            }
+        }
+        return entries
+    }
+
+    /// The pane's ⋯: the work in words, then what can be done.
+    private func paneMenu(_ pane: Pane?) -> [Menus.Entry] {
+        guard let pane else { return [] }
+        let details = pane.details
+        var entries: [Menus.Entry] = []
+        var work: [Menus.Entry] = []
+        if let ticket = details.ticket {
+            work.append(.item(.init(square: Color(hex: ticket.statusColor) ?? theme.palette.inkMuted.color, title: ticket.status, detail: ticket.key) { openURL(ticket.url) }))
+        }
+        if let pullRequest = details.pullRequest {
+            let checks: String? = switch pullRequest.checks {
+            case .failed: PullRequestMark.failedWords(pullRequest)
+            case .running: String(localized: "Checks running")
+            case .passed: String(localized: "Checks passed")
+            case nil: nil
+            }
+            let look = PullRequestMark.look(pullRequest, palette: theme.palette)
+            work.append(.item(.init(icon: look.icon, iconTint: look.tint, title: "#\(pullRequest.number)", detail: checks, detailTint: pullRequest.checks == .failed ? theme.palette.red.color : nil) { openURL(pullRequest.url) }))
+            if let preview = pullRequest.preview, let url = preview.url {
+                work.append(.item(.init(icon: "external-link", title: String(localized: "Preview")) { openURL(url) }))
+            }
+        }
+        if details.reviewComments > 0 {
+            work.append(.item(.init(icon: "message-square", title: String(localized: "\(details.reviewComments) review comments")) { session.sendReviewComments(pane.id) }))
+        }
+        for check in details.checks where check.state == .failed {
+            work.append(.item(.init(icon: "square-x", title: check.name, detail: String(localized: "failed"), detailTint: theme.palette.red.color) { session.sendCheckFailure(pane.id, check: check.name) }))
+        }
+        if !work.isEmpty {
+            entries.append(.header(String(localized: "This work")))
+            entries += work
+        }
+        if entries.isEmpty {
+            entries.append(.info(title: pane.name, words: String(localized: "Nothing else here yet.")))
+        }
+        return entries
     }
 }
 
-/// The repo's panes, one tap apart.
-private struct PaneSwitcher: View {
+/// The work beside the pane: the ticket on the left; the pull request, preview and comments on the
+/// right. Icons, the shortest words; tapping one that acts opens a menu first. Gone when empty.
+private struct DetailsRow: View {
     @Environment(\.theme) private var theme
-    let panes: [Pane]
-    let current: String
-    let choose: (String) -> Void
+    @Environment(\.openURL) private var openURL
+    @Environment(Menus.self) private var menus
+    let pane: Pane
+    let session: MacSession
 
     var body: some View {
-        if panes.count > 1 {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: Space.step2) {
-                    ForEach(panes) { pane in
-                        Button { choose(pane.id) } label: {
-                            HStack(spacing: Space.step2) {
-                                StatusDot(state: pane.state)
-
-                                Text(pane.name)
-                                    .textStyle(.meta)
-                                    .lineLimit(1)
-                            }
-                            .padding(.horizontal, Space.step3)
-                            .frame(height: 32)
-                            .foregroundStyle(theme.palette.ink.color)
-                            .background(
-                                pane.id == current ? theme.palette.controlPressed.color : theme.palette.control.color,
-                                in: RoundedRectangle(cornerRadius: theme.corner(Radius.sm))
-                            )
+        let details = pane.details
+        if details.ticket != nil || details.pullRequest != nil || details.reviewComments > 0 {
+            HStack(spacing: Spacing.chip) {
+                if let ticket = details.ticket {
+                    Button { openURL(ticket.url) } label: {
+                        HStack(spacing: Spacing.between) {
+                            Rectangle().fill(Color(hex: ticket.statusColor) ?? theme.palette.inkMuted.color).frame(width: Size.stateMark, height: Size.stateMark)
+                            Text(ticket.status).foregroundStyle(theme.palette.inkMuted.color)
+                        }
+                        .chip()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("\(ticket.key), \(ticket.status)"))
+                }
+                Spacer(minLength: 0)
+                if let pullRequest = details.pullRequest {
+                    if pullRequest.checks == .failed {
+                        MenuButton(accessibilityLabel: String(localized: "Pull request \(pullRequest.number), checks failed")) {
+                            [
+                                .info(title: "#\(pullRequest.number) · " + PullRequestMark.failedWords(pullRequest), words: pullRequest.failed.joined(separator: ", ")),
+                                .separator(),
+                                .item(.init(icon: "send", title: String(localized: "Send them to the agent")) { session.fixCI(pane.id) }),
+                                .item(.init(icon: "external-link", title: String(localized: "Open on GitHub")) { openURL(pullRequest.url) }),
+                            ]
+                        } label: { PullRequestMark(pullRequest: pullRequest).chip() }
+                    } else {
+                        Button { openURL(pullRequest.url) } label: { PullRequestMark(pullRequest: pullRequest).chip() }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(Text("Pull request \(pullRequest.number)"))
+                    }
+                    if let preview = pullRequest.preview {
+                        Button { if let url = preview.url { openURL(url) } } label: {
+                            AkybaIcon(name: "external-link", size: IconSize.inline)
+                                .foregroundStyle(preview.url == nil ? theme.palette.inkFaint.color : theme.palette.inkMuted.color)
+                                .chip()
                         }
                         .buttonStyle(.plain)
+                        .disabled(preview.url == nil)
+                        .accessibilityLabel(Text(preview.url == nil ? "Preview, deploying" : "Preview"))
                     }
                 }
-                .padding(Space.step3)
+                if details.reviewComments > 0 {
+                    MenuButton(accessibilityLabel: String(localized: "\(details.reviewComments) review comments")) {
+                        [
+                            .info(title: String(localized: "\(details.reviewComments) review comments"), words: details.pullRequest.map { "#\($0.number)" }),
+                            .separator(),
+                            .item(.init(icon: "send", title: String(localized: "Send them to the agent")) { session.sendReviewComments(pane.id) }),
+                        ] + (details.pullRequest.map { pullRequest in [Menus.Entry.item(.init(icon: "external-link", title: String(localized: "Open on GitHub")) { openURL(pullRequest.url) })] } ?? [])
+                    } label: {
+                        HStack(spacing: 6) {
+                            AkybaIcon(name: "message-square", size: IconSize.inline)
+                            Text("\(details.reviewComments)")
+                        }
+                        .foregroundStyle(theme.palette.inkMuted.color)
+                        .chip()
+                    }
+                }
             }
-            .background(theme.palette.surfaceRaised.color)
+            .textStyle(.body)
         }
     }
 }
 
-/// A longer message to the pane's agent, sent as a paste and Return.
-private struct ComposeSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var text = ""
-    let send: (String) -> Void
+extension View {
+    /// A chip's look: 30 points tall, a 44 point touch area.
+    func chip() -> some View {
+        padding(.horizontal, 6)
+            .frame(minHeight: Size.chip)
+            .contentShape(Rectangle().inset(by: -7))
+    }
+}
+
+/// What the pane's agent asks, with its answers in its own words: as many as it offers. "No" opens
+/// the message box, to say why.
+private struct AnswerCard: View {
+    enum Kind: Hashable {
+        case permission
+        case question
+        case error
+    }
+
+    @Environment(\.theme) private var theme
+    let pane: Pane
+    let kind: Kind
+    let session: MacSession
+    let write: () -> Void
+
+    static func kind(for pane: Pane) -> Kind? {
+        if pane.state == .error { return .error }
+        switch pane.waiting?.kind {
+        case .permission: return .permission
+        case .question: return .question
+        default: return nil
+        }
+    }
 
     var body: some View {
-        NavigationStack {
-            TextEditor(text: $text)
-                .padding(Space.step4)
-                .navigationTitle(String(localized: "Message"))
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(String(localized: "Cancel")) { dismiss() }
-                    }
+        let tint = kind == .error ? theme.palette.red.color : theme.palette.orange.color
+        VStack(alignment: .leading, spacing: Spacing.iconGap) {
+            switch kind {
+            case .permission:
+                choices(fallback: true)
+            case .question:
+                if pane.waiting?.choices.isEmpty ?? true {
+                    Text(pane.waiting?.text ?? "")
+                        .textStyle(.body, strong: true)
+                        .foregroundStyle(theme.palette.ink.color)
+                    Text("Answer in the message box below.")
+                        .textStyle(.secondary)
+                        .foregroundStyle(theme.palette.inkMuted.color)
+                } else {
+                    choices(fallback: false)
+                }
+            case .error:
+                Text(pane.waiting?.text.isEmpty == false ? pane.waiting?.text ?? "" : String(localized: "The turn failed."))
+                    .textStyle(.body, strong: true)
+                    .foregroundStyle(theme.palette.ink.color)
+                Button(String(localized: "Try again")) { session.message(String(localized: "Try again."), to: pane.id) }
+                    .buttonStyle(.akybaPrimary)
+            }
+        }
+        .padding(Spacing.iconGap)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .panel(ring: tint)
+    }
 
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(String(localized: "Send")) { send(text) }
-                            .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    /// The agent's answers as its own numbers, side by side: the question and what each number
+    /// means are on the terminal right above, in the agent's words. VoiceOver reads the words. When
+    /// no numbered list can be read off the screen, Yes and No. An answer that says no opens the
+    /// message box, to say why.
+    @ViewBuilder private func choices(fallback: Bool) -> some View {
+        let choices = pane.waiting?.choices ?? []
+        HStack(spacing: Spacing.between) {
+            if choices.isEmpty, fallback {
+                answer(String(localized: "Yes"), spoken: String(localized: "Yes")) { session.answer(pane.id, allow: true) }
+                answer(String(localized: "No"), spoken: String(localized: "No")) {
+                    session.answer(pane.id, allow: false)
+                    write()
+                }
+            } else {
+                ForEach(Array(choices.enumerated()), id: \.element) { index, choice in
+                    answer("\(index + 1)", spoken: choice.label) {
+                        session.choose(pane.id, key: choice.key)
+                        if choice.label.lowercased().hasPrefix("no") { write() }
                     }
                 }
+            }
         }
-        .presentationDetents([.medium, .large])
+    }
+
+    private func answer(_ title: String, spoken: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(verbatim: title).frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.akyba)
+        .accessibilityLabel(Text(spoken))
+    }
+}
+
+/// A line above the message box for what just happened: sent, couldn't send, reconnecting.
+private struct BannerLine: View {
+    @Environment(\.theme) private var theme
+    let banner: PaneScreen.Model.Banner
+
+    var body: some View {
+        HStack(spacing: Spacing.iconGap) {
+            AkybaIcon(name: banner.icon, size: IconSize.inline)
+                .foregroundStyle(banner.tint == .red ? theme.palette.red.color : theme.palette.inkMuted.color)
+            // A sentence a line, so a notice of two reads as two short lines, not one that wraps.
+            Text(banner.words.replacingOccurrences(of: ". ", with: ".\n"))
+                .textStyle(.secondary)
+                .foregroundStyle(banner.tint == .red ? theme.palette.ink.color : theme.palette.inkMuted.color)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        // The same insets as the message box under it, so the icon lines up with its text.
+        .padding(.horizontal, Spacing.edge)
+        .padding(.vertical, Spacing.between + 2)
+        .background(Color.tone(Tone.faint))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
+    }
+}
+
+/// The message box: one field, with send inside it (faint until there's something to send), or
+/// stop while the agent works.
+private struct Composer: View {
+    @Environment(\.theme) private var theme
+    @Binding var text: String
+    let placeholder: String
+    let working: Bool
+    var writing: FocusState<Bool>.Binding
+    let send: () -> Void
+    let stop: () -> Void
+
+    var body: some View {
+        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        HStack(alignment: .bottom, spacing: 0) {
+            TextField(text: $text, prompt: Text(placeholder).foregroundStyle(theme.palette.inkFaint.color), axis: .vertical) { Text(placeholder) }
+                .textStyle(.body)
+                .foregroundStyle(theme.palette.ink.color)
+                .lineLimit(1...5)
+                .focused(writing)
+                .submitLabel(.send)
+                .onSubmit(send)
+                .padding(.leading, Spacing.edge)
+                .padding(.vertical, 11)
+            if working && !hasText {
+                Button(action: stop) {
+                    AkybaIcon(name: "stop", size: IconSize.inline)
+                        .foregroundStyle(theme.palette.ink.color)
+                        .frame(width: Size.target, height: Size.target)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("Stop"))
+            } else {
+                Button(action: send) {
+                    AkybaIcon(name: "return", size: IconSize.control)
+                        .foregroundStyle(hasText ? theme.palette.blue.color : theme.palette.inkFaint.color)
+                        .frame(width: Size.target, height: Size.target)
+                }
+                .buttonStyle(.plain)
+                .disabled(!hasText)
+                .accessibilityLabel(Text("Send"))
+            }
+        }
+        .frame(minHeight: Size.button)
+        .panel(cut: theme.controlCut)
+    }
+}
+
+extension Color {
+    /// A colour from `#rrggbb`, as a ticket tracker gives its statuses.
+    init?(hex: String?) {
+        guard let hex, hex.hasPrefix("#"), hex.count == 7, let value = UInt32(hex.dropFirst(), radix: 16) else { return nil }
+        self.init(red: Double((value >> 16) & 0xff) / 255, green: Double((value >> 8) & 0xff) / 255, blue: Double(value & 0xff) / 255)
     }
 }

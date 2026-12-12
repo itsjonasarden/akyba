@@ -70,6 +70,15 @@ struct ProtocolTests {
         #expect(SealedAlert.open(sealed, key: Data(count: 32)) == nil)
     }
 
+    @Test func readsTheAgentsOwnAnswers() throws {
+        let json = #"{"kind":"permission","text":"Bash: pnpm db:migrate","choices":[{"key":"1","label":"Yes"},{"key":"esc","label":"No"}]}"#
+        let waiting = try JSONDecoder().decode(Waiting.self, from: Data(json.utf8))
+        #expect(waiting.choices.map(\.label) == ["Yes", "No"])
+        let data = try JSONEncoder().encode(PhoneMessage.choose(pane: "1-2", key: "esc"))
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: String])
+        #expect(object == ["type": "choose", "pane": "1-2", "key": "esc"])
+    }
+
     @Test func framesAndReadsAPanesBytes() {
         let frame = Frame.make(pane: "12-3", bytes: Array("\u{1b}[1mhi".utf8))
         let read = Frame.read(frame)

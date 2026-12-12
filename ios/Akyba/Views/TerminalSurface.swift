@@ -19,7 +19,7 @@ struct TerminalSurface: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> TerminalView {
-        let font = UIFont(name: "JetBrainsMono-Regular", size: Constants.fontSize)
+        let font = UIFont(name: "JetBrainsMonoRoman-Regular", size: Constants.fontSize)
             ?? .monospacedSystemFont(ofSize: Constants.fontSize, weight: .regular)
         let view = TerminalView(frame: .zero, font: font)
         view.terminalDelegate = context.coordinator

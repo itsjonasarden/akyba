@@ -144,7 +144,7 @@ final class MacSession {
             send(.pair(name: UIDevice.current.name))
         case .panes(let repos, let panes):
             self.repos = repos
-            self.panes = panes
+            self.panes = MacSession.dressedForTesting(panes)
             activity.update(mac: macName ?? mac.name, panes: panes)
         case .attached(let pane, let cols, let rows, let yours), .resized(let pane, let cols, let rows, let yours):
             sizes[pane] = PaneSize(cols: cols, rows: rows, yours: yours)
@@ -230,6 +230,23 @@ final class MacSession {
         send(.answer(pane: pane, allow: allow))
     }
 
+    /// Picks one of the answers the pane's agent shows.
+    func choose(_ pane: String, key: String) {
+        send(.choose(pane: pane, key: key))
+    }
+
+    /// Interrupts the pane: Esc for an agent (it stops its turn), Ctrl-C for a shell.
+    func stop(_ pane: String) {
+        let agent = self.pane(pane)?.agent
+        type(agent == nil ? [0x03] : [0x1b], into: pane)
+    }
+
+    /// Sends what was written as a message to the pane's agent (or a command to its shell).
+    func message(_ text: String, to pane: String) {
+        paste(text, into: pane)
+        type(Array("\r".utf8), into: pane)
+    }
+
     func fixCI(_ pane: String) {
         send(.fixCI(pane: pane))
     }
@@ -264,3 +281,30 @@ extension MacSession {
     }
 }
 #endif
+
+extension MacSession {
+    /// For scripted screenshots (`-akybaFakeWaiting YES`): the first pane asks a permission with
+    /// Claude Code's own answers, and the first two carry tickets, so every part of a pane shows.
+    static func dressedForTesting(_ panes: [Pane]) -> [Pane] {
+        guard UserDefaults.standard.bool(forKey: "akybaFakeWaiting"),
+              let link = URL(string: "https://example.com/ABC-123") else { return panes }
+        return panes.enumerated().map { index, pane in
+            var details = pane.details
+            var waiting = pane.waiting
+            switch index {
+            case 0:
+                waiting = Waiting(kind: .permission, text: "Bash: pnpm db:migrate", choices: [
+                    .init(key: "1", label: "Yes"),
+                    .init(key: "2", label: "Yes, and don't ask again for pnpm db:* commands"),
+                    .init(key: "esc", label: "No, and tell Claude what to do differently"),
+                ])
+                details.ticket = Ticket(key: "ABC-123", title: "Round VAT half up", status: "In progress", statusColor: "#3b82f6", url: link)
+            case 1:
+                details.ticket = Ticket(key: "ABC-124", title: "Invoice totals", status: "In review", statusColor: "#a855f7", url: link)
+            default:
+                break
+            }
+            return Pane(id: pane.id, repo: pane.repo, name: pane.name, state: pane.state, agent: pane.agent, waiting: waiting, details: details)
+        }
+    }
+}
