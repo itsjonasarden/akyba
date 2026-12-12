@@ -107,7 +107,7 @@ fn colours() -> impl IntoElement {
                     .size(px(32.))
                     .rounded(theme::corner(radius::RADIUS_XS))
                     .border_1()
-                    .border_color(theme::tone(tone::PRESSED))
+                    .border_color(chrome::line::inside())
                     .bg(theme::color(token)),
             )
             .child(div().text_scale(text::MICRO).text_color(theme::color(color::INK_FAINT)).child(name))

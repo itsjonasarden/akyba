@@ -289,7 +289,7 @@ impl CompareView {
             .p(len(space::SPACE_3))
             .rounded(theme::corner(radius::RADIUS_SM))
             .border_1()
-            .border_color(theme::separator())
+            .border_color(crate::chrome::line::inside())
             .child(
                 div()
                     .flex()

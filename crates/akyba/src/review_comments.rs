@@ -317,7 +317,7 @@ impl ReviewComments {
                 .rounded(theme::corner(radius::RADIUS_SM))
                 .bg(theme::color(color::SURFACE))
                 .border_1()
-                .border_color(theme::separator())
+                .border_color(crate::chrome::line::inside())
                 .text_scale(text::LABEL)
         };
         if annotation.id() == &gpui_kit::ElementId::from("review-writing") {
@@ -366,7 +366,7 @@ impl ReviewComments {
                 .px(len(space::SPACE_3))
                 .py(len(space::SPACE_1))
                 .border_b_1()
-                .border_color(theme::separator())
+                .border_color(crate::chrome::line::inside())
                 .text_scale(text::LABEL)
         };
         let mut rows = Vec::new();

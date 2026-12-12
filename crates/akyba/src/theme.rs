@@ -45,10 +45,6 @@ pub fn overlay(alpha: f32) -> Hsla {
 }
 
 /// A hairline between things: AppKit's separator colour (10%).
-pub fn separator() -> Hsla {
-    tone(akyba_design::tone::SEPARATOR)
-}
-
 /// Fills for controls on the ground or cards, from faint to strong (AppKit's system fills).
 pub fn fill_hover() -> Hsla {
     tone(akyba_design::tone::HOVER)
@@ -74,14 +70,17 @@ fn component_theme(appearance: Appearance) -> gpui_kit::component::ThemeConfig {
         let base = if appearance == Appearance::Dark { "ffffff" } else { "000000" };
         format!("#{base}{:02x}", (alpha * 255.).round() as u8)
     };
+    let tone_in = |tone: akyba_design::Tone| if appearance == Appearance::Dark { tone.dark } else { tone.light };
     let colors = serde_json::json!({
         // The root view paints this under the whole window; clear, so the theme's ground
         // shows. Dialogs, which also default to it, set
         // their own surface (chrome::dialog_surface).
         "background": "#00000000",
         "foreground": hex(c::INK),
-        "border": relative(0.1),
-        "input.border": relative(0.16),
+        // The three greys a line may be (chrome::line): gpui-kit's own hairlines are lines inside,
+        // its fields are controls.
+        "border": relative(tone_in(akyba_design::tone::SEPARATOR)),
+        "input.border": relative(tone_in(akyba_design::tone::OUTLINE)),
         // Cyberdeck is monochrome: focus is ink, as its selections are.
         "ring": hex(akyba_design::look().focus),
         "muted.background": hex(c::CONTROL),

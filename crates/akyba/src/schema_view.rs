@@ -170,7 +170,7 @@ impl SchemaView {
             .rounded(px(akyba_design::corner(radius::RADIUS_LG) * z.max(0.5)))
             .bg(theme::tone(tone::WASH))
             .border_1()
-            .border_color(theme::tone(tone::CONTROL))
+            .border_color(crate::chrome::line::card())
             .child(
                 div()
                     .h(px(FRAME_TITLE * z))
@@ -283,7 +283,7 @@ impl SchemaView {
             .rounded(px(akyba_design::corner(radius::RADIUS_SM) * z.max(0.5)))
             .bg(theme::color(color::SURFACE))
             .border_1()
-            .border_color(if focused { theme::color(color::BLUE) } else { theme::tone(tone::PRESSED) })
+            .border_color(if focused { theme::color(color::BLUE) } else { crate::chrome::line::card() })
             .when(dimmed, |table| table.opacity(0.3))
             .overflow_hidden()
             .cursor_pointer()
@@ -297,7 +297,7 @@ impl SchemaView {
                     .px(px(10. * z))
                     .bg(theme::fill_hover())
                     .border_b_1()
-                    .border_color(theme::separator())
+                    .border_color(crate::chrome::line::inside())
                     .child(chrome::icon("database", icon::SM * z, theme::color(color::BLUE)))
                     .child(
                         div()

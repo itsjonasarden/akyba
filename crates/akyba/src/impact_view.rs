@@ -374,7 +374,7 @@ impl ImpactView {
                     .px(len(space::SPACE_2))
                     .py(len(space::SPACE_2))
                     .border_b_1()
-                    .border_color(theme::separator())
+                    .border_color(crate::chrome::line::inside())
                     .child(
                         chrome::icon_button("impact-back", "arrow-left", true)
                             .tooltip(chrome::tip("Back"))
@@ -408,7 +408,7 @@ impl ImpactView {
                     .flex_1()
                     .min_h_0()
                     .child(column("Uses", &uses, "Imports nothing from this repository.", cx))
-                    .child(div().flex_none().w(px(1.)).h_full().bg(theme::separator()))
+                    .child(div().flex_none().w(px(1.)).h_full().bg(crate::chrome::line::inside()))
                     .child(column("Used by", &used_by, "Nothing imports it.", cx))
                     .into_any_element()
             } else {

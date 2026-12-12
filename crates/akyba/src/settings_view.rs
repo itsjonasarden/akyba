@@ -1121,7 +1121,7 @@ impl Render for SettingsView {
                     .child(search)
                     .child(self.render_nav(searching, cx)),
             )
-            .child(div().w(px(1.)).h_full().bg(theme::separator()))
+            .child(div().w(px(1.)).h_full().bg(crate::chrome::line::inside()))
             .child(content)
     }
 }

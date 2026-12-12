@@ -101,6 +101,16 @@ fn fills_and_strokes_come_in_the_tones() {
 }
 
 #[test]
+fn every_line_is_one_of_the_three_greys() {
+    // A stroke is `chrome::line::inside()`, `card()` or `control()` (or a state's colour): no
+    // line picks a tone of its own. chrome.rs names the three.
+    let strokes = ["border_color(theme::tone(", "cut_surface(theme::tone(", ".bg(theme::separator())"];
+    let found =
+        breaks(|file, line| file != "chrome.rs" && strokes.iter().any(|stroke| line.replace(' ', "").contains(stroke)));
+    assert!(found.is_empty(), "write `chrome::line::inside()`, `card()` or `control()`:\n{}", found.join("\n"));
+}
+
+#[test]
 fn colours_come_from_the_tokens() {
     // White, black or a colour written out: a view says which token it means instead.
     let raw = ["gpui_kit::white()", "gpui_kit::black()", "gpui_kit::hsla(", "gpui_kit::rgb(", "rgba(0x"];

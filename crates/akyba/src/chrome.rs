@@ -61,6 +61,33 @@ pub fn look() -> &'static Look {
     akyba_design::look()
 }
 
+/// The greys a line may be, and why: lighter the further it sits from the ground. A line is one
+/// of these, or a state's colour (blue, orange, green) where it replaces a card's edge; nothing
+/// picks a grey of its own.
+pub mod line {
+    use akyba_design::tone;
+    use gpui_kit::Hsla;
+
+    use crate::theme;
+
+    /// The hairline between rows or parts within a card.
+    pub fn inside() -> Hsla {
+        theme::tone(tone::SEPARATOR)
+    }
+
+    /// A card's own edge, where it meets the ground: panes, panels, the sidebar, settings groups,
+    /// a diagram's tables.
+    pub fn card() -> Hsla {
+        theme::tone(tone::EDGE)
+    }
+
+    /// The edge of what you press or what floats above the rest: buttons, fields, switches,
+    /// selectors, checkboxes, menus, dialogs.
+    pub fn control() -> Hsla {
+        theme::tone(tone::OUTLINE)
+    }
+}
+
 /// A dot, a badge or a handle: square, as the theme cuts corners rather than rounding them.
 pub fn pill<E: gpui_kit::Styled>(element: E) -> E {
     let Corners::Cut = look().corners;
@@ -214,7 +241,7 @@ pub fn card_cut(corner: Cut) -> gpui_kit::Div {
 fn lit_panel_cut(glow: Option<akyba_design::Shadows>, corner: Cut) -> gpui_kit::Div {
     let Corners::Cut = look().corners;
     let ring = glow.and_then(|glow| glow.get().first()).map(|layer| theme::layers(&[*layer])[0].color);
-    let edge = ring.unwrap_or_else(|| theme::tone(tone::EDGE));
+    let edge = ring.unwrap_or_else(line::card);
     div()
         .relative()
         .flex()
@@ -243,7 +270,7 @@ pub fn well() -> gpui_kit::Div {
         .mt(len(space::SPACE_1))
         .mx(len(-space::SPACE_1))
         .border_t_1()
-        .border_color(theme::separator())
+        .border_color(line::inside())
         .overflow_hidden()
 }
 
@@ -273,8 +300,7 @@ pub fn raised<E: gpui_kit::Styled>(item: E, pressed: bool) -> E {
 pub fn floating(element: gpui_kit::Div) -> gpui_kit::Div {
     let Corners::Cut = look().corners;
     // Square, its top right corner cut, with a stronger edge than a panel's since it floats.
-    let edge = theme::tone(tone::OUTLINE);
-    element.relative().child(cut_surface(edge, theme::color(color::SURFACE), 1., 10., Cut::TopRight))
+    element.relative().child(cut_surface(line::control(), theme::color(color::SURFACE), 1., 10., Cut::TopRight))
 }
 
 /// An item in a track: raised when pressed (see `raised`), else quiet until hovered.
@@ -312,9 +338,14 @@ pub fn selection() -> impl IntoElement {
 /// The hover, under a clickable line's children: a quieter `selection`, shown only while
 /// the pointer is over the hover group `group`.
 pub fn hover_outline(group: &'static str) -> impl IntoElement {
-    div().absolute().top_0().left_0().size_full().invisible().group_hover(group, gpui_kit::Styled::visible).child(
-        cut_surface(theme::tone(tone::OUTLINE_STRONG), theme::tone(tone::FAINT), 1., control_cut(), Cut::TopRight),
-    )
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .invisible()
+        .group_hover(group, gpui_kit::Styled::visible)
+        .child(cut_surface(line::control(), theme::tone(tone::FAINT), 1., control_cut(), Cut::TopRight))
 }
 
 /// A list line's hover fill where it sits `SPACE_1` inside a card's cut corner: the same fill,
@@ -353,7 +384,7 @@ pub fn tab(id: impl Into<ElementId>, selected: bool) -> gpui_kit::Stateful<gpui_
         .child(div().absolute().bottom_0().left_0().right_0().h(px(2.)).bg(if selected {
             theme::color(color::INK)
         } else {
-            theme::tone(tone::EDGE)
+            line::inside()
         }))
 }
 
@@ -426,7 +457,7 @@ pub fn selector(
         .text_scale(text::LABEL)
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::color(color::INK))
-        .child(cut_surface(theme::tone(tone::OUTLINE), theme::tone(tone::WASH), 1., control_cut(), Cut::TopRight))
+        .child(cut_surface(line::control(), theme::tone(tone::WASH), 1., control_cut(), Cut::TopRight))
         .child(step(labels.len(), true, current.checked_sub(1)))
         .child(
             div()
@@ -505,7 +536,7 @@ pub fn switch(id: &'static str, on: bool, toggle: impl Fn(&bool, &mut Window, &m
                 .relative()
                 .w(px(52.))
                 .h(px(22.))
-                .child(cut_surface(theme::tone(tone::OUTLINE), theme::color(color::SURFACE), 1., 6., Cut::TopRight))
+                .child(cut_surface(line::control(), theme::color(color::SURFACE), 1., 6., Cut::TopRight))
                 .child(block),
         )
         .on_click(move |_, window, cx| toggle(&!on, window, cx))
@@ -604,13 +635,7 @@ pub fn button(
                     .relative()
                     .group("outline-button")
                     .text_color(theme::color(color::INK))
-                    .child(cut_surface(
-                        theme::tone(tone::OUTLINE),
-                        theme::tone(tone::WASH),
-                        1.,
-                        control_cut(),
-                        Cut::TopRight,
-                    ))
+                    .child(cut_surface(line::control(), theme::tone(tone::WASH), 1., control_cut(), Cut::TopRight))
                     .child(hover_outline("outline-button"))
             }
         })
@@ -756,7 +781,7 @@ pub fn dialog(
         .flex_col()
         .gap(len(space::SPACE_3))
         .p(len(space::SPACE_5))
-        .child(cut_surface(theme::tone(tone::OUTLINE), dialog_surface(), 1., panel_cut(), Cut::TopRight))
+        .child(cut_surface(line::control(), dialog_surface(), 1., panel_cut(), Cut::TopRight))
         .child(
             div()
                 .flex()

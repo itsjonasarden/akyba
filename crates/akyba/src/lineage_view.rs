@@ -309,7 +309,7 @@ impl LineageView {
             .rounded(px(akyba_design::corner(radius::RADIUS_SM) * z.max(0.5)))
             .bg(theme::color(color::SURFACE))
             .border_1()
-            .border_color(if focused { theme::color(color::BLUE) } else { theme::tone(tone::PRESSED) })
+            .border_color(if focused { theme::color(color::BLUE) } else { crate::chrome::line::card() })
             .when(dimmed, |node| node.opacity(0.3))
             .overflow_hidden()
             .cursor_pointer()

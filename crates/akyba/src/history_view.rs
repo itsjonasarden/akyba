@@ -169,7 +169,7 @@ fn ref_chip(name: &str) -> impl IntoElement {
         .items_center()
         .rounded(theme::corner(radius::RADIUS_XS))
         .border_1()
-        .border_color(if head { theme::color(color::BLUE).opacity(0.5) } else { theme::separator() })
+        .border_color(if head { theme::color(color::BLUE).opacity(0.5) } else { crate::chrome::line::inside() })
         .bg(if head { theme::color(color::BLUE_VIVID).opacity(0.14) } else { theme::fill_hover() })
         .font_family(akyba_design::font::MONO)
         .text_scale(text::MICRO)

@@ -163,7 +163,7 @@ impl TicketsView {
             .px(len(space::SPACE_2))
             .py(len(space::SPACE_2))
             .border_b_1()
-            .border_color(theme::separator())
+            .border_color(crate::chrome::line::inside())
             .children(group("Status", chips("status", statuses, &filter.statuses, |filter| &mut filter.statuses)))
             .children(group(
                 "Priority",

@@ -333,7 +333,7 @@ impl ChangesView {
             .p(len(space::SPACE_1))
             .pl(len(space::SPACE_3))
             .border_t_1()
-            .border_color(theme::separator())
+            .border_color(crate::chrome::line::inside())
             .child(chrome::icon("git-branch", icon::MD, theme::color(color::INK_FAINT)))
             .child(
                 div()
@@ -392,8 +392,8 @@ pub fn checkbox(id: impl Into<ElementId>, staged: Staged) -> gpui_kit::Stateful<
         .when(!on, |box_| {
             box_.bg(theme::tone(tone::FAINT))
                 .border_1()
-                .border_color(theme::tone(tone::STRONG))
-                .hover(|s| s.border_color(theme::tone(tone::OUTLINE_STRONG)))
+                .border_color(crate::chrome::line::control())
+                .hover(|s| s.bg(theme::fill_hover()))
         })
         .children(match staged {
             Staged::Yes => Some(chrome::icon("check", icon::XS, theme::color(color::INK_ON_ACCENT))),

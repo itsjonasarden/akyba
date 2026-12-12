@@ -30,6 +30,18 @@ A value off a scale that a shape needs (a dot lined up with the first line of te
 
 **The gallery** shows every component in every state, in the appearance Settings has: `pnpm gallery`. With `AKYBA_GALLERY=1 AKYBA_SCREENSHOT=…` it is pictured offscreen like any spike, so a component's change can be seen in light and dark side by side before it ships.
 
+## Which grey a line is
+
+Every line has a stated reason for its grey: three greys, lighter the further a line sits from the ground.
+
+| Line    | Where                                                                                                          | Component               |
+| ------- | -------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| Inside  | The hairline between rows or parts within a card                                                               | `chrome::line::inside`  |
+| Card    | A card's own edge, where it meets the ground: panes, panels, the sidebar, settings groups                      | `chrome::line::card`    |
+| Control | The edge of what you press or what floats above the rest: buttons, fields, switches, selectors, menus, dialogs | `chrome::line::control` |
+
+A state's colour (blue working or focused, orange needs you, green your turn) replaces a card's edge. Nothing else picks its own grey; `design_rules.rs` checks that no view strokes with a tone of its own. The iPhone follows the same rule.
+
 ## What colour means
 
 | Colour | Means                                                  | Where                                              |

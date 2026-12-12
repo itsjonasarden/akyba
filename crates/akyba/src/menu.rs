@@ -188,11 +188,14 @@ pub fn lines_with(
         for (index, fact) in facts.into_iter().enumerate() {
             list = list.child(fact_line(index, fact, dismiss.clone()));
         }
-        list = list.child(div().h(px(1.)).mx(len(space::SPACE_2)).my(len(space::SPACE_1)).bg(theme::separator()));
+        list = list
+            .child(div().h(px(1.)).mx(len(space::SPACE_2)).my(len(space::SPACE_1)).bg(crate::chrome::line::inside()));
     }
     for (index, item) in items.into_iter().enumerate() {
         let Some((icon, label, action)) = item else {
-            list = list.child(div().h(px(1.)).mx(len(space::SPACE_2)).my(len(space::SPACE_1)).bg(theme::separator()));
+            list = list.child(
+                div().h(px(1.)).mx(len(space::SPACE_2)).my(len(space::SPACE_1)).bg(crate::chrome::line::inside()),
+            );
             continue;
         };
         let pick = pick.clone();
