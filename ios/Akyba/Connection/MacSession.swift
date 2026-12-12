@@ -52,6 +52,11 @@ final class MacSession {
     private(set) var images: [String: Data] = [:]
     /// The photo or video being sent, and how far along.
     private(set) var sending: Sending?
+    /// A big file coming in parts, and how far along.
+    private(set) var receiving: Sending?
+    /// A big file that has all come, to show.
+    var openedURL: URL?
+    @ObservationIgnored private var downloads: [String: URL] = [:]
 
     struct Sending: Equatable {
         let id: String
@@ -205,7 +210,7 @@ final class MacSession {
         case .chatUpdate(let pane, let turns):
             if let known = conversations[pane] { conversations[pane] = known.upserting(turns) }
         case .file(let file):
-            openedFile = file
+            received(file)
         case .commands(let list):
             commands[list.pane] = list
         case .image(let image):
@@ -255,6 +260,44 @@ final class MacSession {
     }
 
     func openFile(_ path: String, in pane: String) { send(.file(pane: pane, path: path)) }
+
+    /// A file too big for one message comes in parts of 4 MB, written to a file as they come.
+    private func received(_ file: PaneFile) {
+        let key = file.pane + "\u{0}" + file.path
+        if file.error == "too_big", file.offset == nil {
+            let url = FileManager.default.temporaryDirectory.appending(path: "opened", directoryHint: .isDirectory)
+            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            let target = url.appending(path: (file.path as NSString).lastPathComponent)
+            FileManager.default.createFile(atPath: target.path, contents: nil)
+            downloads[key] = target
+            receiving = Sending(id: key, name: (file.path as NSString).lastPathComponent, progress: 0)
+            send(.file(pane: file.pane, path: file.path, offset: 0, length: 4 << 20))
+            return
+        }
+        guard let offset = file.offset, let target = downloads[key] else {
+            openedFile = file
+            return
+        }
+        guard let data = file.data, file.error == nil, let handle = try? FileHandle(forWritingTo: target) else {
+            downloads[key] = nil
+            receiving = nil
+            notice = String(localized: "That file couldn't be opened.")
+            return
+        }
+        handle.seekToEndOfFile()
+        handle.write(data)
+        try? handle.close()
+        let next = offset + data.count
+        let size = file.size ?? next
+        receiving?.progress = Double(next) / Double(max(size, 1))
+        if next < size, !data.isEmpty {
+            send(.file(pane: file.pane, path: file.path, offset: next, length: 4 << 20))
+        } else {
+            downloads[key] = nil
+            receiving = nil
+            openedURL = target
+        }
+    }
 
     func askCommands(_ pane: String) {
         if UserDefaults.standard.bool(forKey: "akybaFakeChat") {

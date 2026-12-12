@@ -62,6 +62,13 @@ struct PaneScreen: View {
                     .padding(.bottom, Spacing.between)
                     .accessibilitySortPriority(2)
             }
+            if let receiving = session.receiving {
+                ProgressView(value: receiving.progress)
+                    .tint(theme.palette.blue.color)
+                    .padding(.horizontal, Spacing.edge)
+                    .padding(.bottom, Spacing.between)
+                    .accessibilityLabel(Text("Opening \(receiving.name)"))
+            }
             if let sending = session.sending {
                 HStack(spacing: Spacing.between) {
                     ProgressView(value: sending.progress).tint(theme.palette.blue.color)
@@ -107,6 +114,11 @@ struct PaneScreen: View {
             Task { await send(item) }
         }
         .fullScreenCover(item: $page) { PageView(url: $0.url) }
+        .onChange(of: session.openedURL) { _, url in
+            guard let url else { return }
+            session.openedURL = nil
+            preview = url
+        }
         .onChange(of: session.openedFile) { _, file in
             guard let file else { return }
             session.openedFile = nil

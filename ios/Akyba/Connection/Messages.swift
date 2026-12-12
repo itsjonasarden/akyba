@@ -30,7 +30,7 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     /// Follows a pane's conversation as it grows, or stops.
     case chat(pane: String, follow: Bool)
     /// One file the conversation names, to open.
-    case file(pane: String, path: String)
+    case file(pane: String, path: String, offset: Int? = nil, length: Int? = nil)
     /// The slash commands a pane's agent knows.
     case commands(pane: String)
     /// A picture from a turn, by its id.
@@ -52,7 +52,7 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
 nonisolated extension PhoneMessage: Encodable {
     private enum Keys: String, CodingKey {
         case type, token, name, pane, cols, rows, text, allow, check, repo, agent
-        case device, activity, key, scope, path, before, code, follow, udid, watch, width, id, upload, mime, size, insert, sha256
+        case device, activity, key, scope, path, before, code, follow, udid, watch, width, id, upload, mime, size, insert, sha256, offset, length
         case activityStart = "activity_start"
     }
 
@@ -133,10 +133,12 @@ nonisolated extension PhoneMessage: Encodable {
             try container.encode("chat", forKey: .type)
             try container.encode(pane, forKey: .pane)
             try container.encode(follow, forKey: .follow)
-        case .file(let pane, let path):
+        case .file(let pane, let path, let offset, let length):
             try container.encode("file", forKey: .type)
             try container.encode(pane, forKey: .pane)
             try container.encode(path, forKey: .path)
+            try container.encodeIfPresent(offset, forKey: .offset)
+            try container.encodeIfPresent(length, forKey: .length)
         case .commands(let pane):
             try container.encode("commands", forKey: .type)
             try container.encode(pane, forKey: .pane)
@@ -718,8 +720,11 @@ nonisolated struct PaneFile: Decodable, Equatable, Sendable {
     let mime: String?
     let data: Data?
     let error: String?
+    /// For a part of a big file: where it starts, and the whole file's size.
+    var offset: Int?
+    var size: Int?
 
-    private enum CodingKeys: String, CodingKey { case pane, path, mime, data, error }
+    private enum CodingKeys: String, CodingKey { case pane, path, mime, data, error, offset, size }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -728,6 +733,8 @@ nonisolated struct PaneFile: Decodable, Equatable, Sendable {
         mime = try container.decodeIfPresent(String.self, forKey: .mime)
         data = try container.decodeIfPresent(String.self, forKey: .data).flatMap { Data(base64Encoded: $0) }
         error = try container.decodeIfPresent(String.self, forKey: .error)
+        offset = try container.decodeIfPresent(Int.self, forKey: .offset)
+        size = try container.decodeIfPresent(Int.self, forKey: .size)
     }
 }
 
