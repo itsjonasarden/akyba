@@ -129,6 +129,26 @@ struct ProtocolTests {
         #expect(modes == TerminalModes())
     }
 
+    @Test func knowsAFileInTheAgentsWords() {
+        #expect(MarkdownText.looksLikePath("src/invoices/filter.ts"))
+        #expect(MarkdownText.looksLikePath("README.md"))
+        #expect(!MarkdownText.looksLikePath("keep()"))
+        #expect(!MarkdownText.looksLikePath("pnpm test"))
+        #expect(!MarkdownText.looksLikePath("https://example.com/a.ts"))
+        let link = try? #require(MarkdownText.fileURL("src/app.ts"))
+        #expect(link.flatMap(MarkdownText.filePath) == "src/app.ts")
+        #expect(MarkdownText.filePath(URL(string: "/Users/sam/acme-web/Player.swift")!) == "/Users/sam/acme-web/Player.swift")
+        #expect(MarkdownText.filePath(URL(string: "https://example.com")!) == nil)
+    }
+
+    @Test func opensALocalServerThroughTheTailnet() throws {
+        let json = #"{"id":"1-2","repo":"r","name":"acme-web","state":"working","details":{},"servers":[{"port":5173,"url":"http://sams-macbook.acme.ts.net:5173"}]}"#
+        let pane = try JSONDecoder().decode(Pane.self, from: Data(json.utf8))
+        #expect(pane.reachable(URL(string: "http://localhost:5173/invoices?tab=2")!)?.absoluteString == "http://sams-macbook.acme.ts.net:5173/invoices?tab=2")
+        #expect(pane.reachable(URL(string: "http://127.0.0.1:3000/")!) == nil)
+        #expect(pane.reachable(URL(string: "https://example.com:5173/")!) == nil)
+    }
+
     @Test func framesAndReadsAPanesBytes() {
         let frame = Frame.make(pane: "12-3", bytes: Array("\u{1b}[1mhi".utf8))
         let read = Frame.read(frame)

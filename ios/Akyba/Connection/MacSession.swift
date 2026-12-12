@@ -43,11 +43,17 @@ final class MacSession {
     private(set) var diffs: [String: FileDiff] = [:]
     /// Each pane's conversation so far, its pages joined, oldest first.
     private(set) var conversations: [String: Conversation] = [:]
+    /// The file last opened, waiting to be shown.
+    var openedFile: PaneFile?
+    /// Each pane's agent's slash commands.
+    private(set) var commands: [String: SlashCommands] = [:]
     /// The last thing the Mac couldn't do, in its words, until it's read.
     var notice: String?
     /// The pane opened last at this phone's request, to go to.
     var openedPane: String?
 
+    /// Panes whose conversation this phone follows, to follow again after a reconnect.
+    @ObservationIgnored private var following: Set<String> = []
     /// Panes whose next conversation page is an earlier one, to put before the rest.
     @ObservationIgnored private var askedEarlier: Set<String> = []
     /// The Mac's one-time code, sent when asking to be allowed: with it the Mac doesn't ask.
@@ -144,6 +150,7 @@ final class MacSession {
             for (pane, size) in open {
                 send(.attach(pane: pane, cols: size.cols, rows: size.rows))
             }
+            for pane in following { send(.chat(pane: pane, follow: true)) }
         case .paired(let token):
             tokens.save(token, for: mac.id)
         case .refused:
@@ -173,6 +180,14 @@ final class MacSession {
         case .conversation(let page):
             let earlier = askedEarlier.remove(page.pane) != nil
             conversations[page.pane] = earlier ? MacSession.joined(conversations[page.pane], before: page) : page
+        case .chat(let page):
+            conversations[page.pane] = page
+        case .chatUpdate(let pane, let turns):
+            if let known = conversations[pane] { conversations[pane] = known.upserting(turns) }
+        case .file(let file):
+            openedFile = file
+        case .commands(let list):
+            commands[list.pane] = list
         case .unknown:
             break
         }
@@ -189,6 +204,31 @@ final class MacSession {
             earlier: page.earlier,
             truncatedTurns: page.truncatedTurns + known.truncatedTurns
         )
+    }
+
+    // MARK: Chat, files and commands
+
+    /// Follows a pane's conversation: its newest turns now, then each new one as it comes.
+    func follow(_ pane: String) {
+        if UserDefaults.standard.bool(forKey: "akybaFakeChat") { conversations[pane] = MacSession.madeUpChat(pane) }
+        following.insert(pane)
+        send(.chat(pane: pane, follow: true))
+    }
+
+    func unfollow(_ pane: String) {
+        following.remove(pane)
+        send(.chat(pane: pane, follow: false))
+    }
+
+    func openFile(_ path: String, in pane: String) { send(.file(pane: pane, path: path)) }
+
+    func askCommands(_ pane: String) {
+        if UserDefaults.standard.bool(forKey: "akybaFakeChat") {
+            let json = #"{"pane":"\#(pane)","commands":[{"name":"/compact","description":"Clear the conversation but keep a summary in context","source":"builtin"},{"name":"/plan","description":"Plan before making changes","source":"builtin"},{"name":"/review","description":"Review a pull request","source":"builtin"},{"name":"/model","description":"Set the model","source":"builtin"},{"name":"/start","description":"Start work on a ticket","source":"project"},{"name":"/ship","description":"Commit, push and open a pull request","source":"user"},{"name":"/standup","description":"(team-notes) Write a standup update","source":"plugin"}]}"#
+            commands[pane] = try? JSONDecoder().decode(SlashCommands.self, from: Data(json.utf8))
+            return
+        }
+        send(.commands(pane: pane))
     }
 
     // MARK: Changes and conversation
@@ -356,7 +396,39 @@ extension MacSession {
             default:
                 break
             }
-            return Pane(id: pane.id, repo: pane.repo, name: pane.name, state: pane.state, agent: pane.agent, waiting: waiting, details: details)
+            let agent = UserDefaults.standard.bool(forKey: "akybaFakeChat") && index == 0 ? .claude : pane.agent
+            return Pane(id: pane.id, repo: pane.repo, name: pane.name, state: pane.state, agent: agent, waiting: waiting, details: details)
         }
+    }
+}
+
+extension MacSession {
+    /// For scripted screenshots (`-akybaFakeChat YES`): a conversation as an agent writes one.
+    static func madeUpChat(_ pane: String) -> Conversation {
+        func turn(_ id: String, _ who: Conversation.Turn.Who, _ text: String, tool: String? = nil, path: String? = nil, added: Int? = nil, removed: Int? = nil, status: Conversation.Turn.Status? = .ok, output: String? = nil) -> Conversation.Turn {
+            var turn = Conversation.Turn(id: id, who: who, text: text)
+            turn.tool = tool
+            turn.title = who == .tool ? text : nil
+            turn.path = path
+            turn.added = added
+            turn.removed = removed
+            turn.status = who == .tool ? status : nil
+            turn.output = output
+            return turn
+        }
+        let turns = [
+            turn("u1", .you, "The filter on the invoices page drops archived rows. Can you fix it and add a test?"),
+            turn("t1", .tool, "Read src/invoices/filter.ts", tool: "Read", path: "src/invoices/filter.ts"),
+            turn("t2", .tool, "Grep \"archived\" in src", tool: "Grep"),
+            turn("t3", .tool, "Read src/invoices/filter.test.ts", tool: "Read", path: "src/invoices/filter.test.ts"),
+            turn("a1", .agent, "Found it. `keep()` treats **archived** as hidden even when the toggle is on:\n\n```ts\nreturn rows.filter((row) => !row.archived)\n```\n\nThe plan:\n\n1. Respect `showArchived` in `keep()`.\n2. Add a test for both states.\n3. Run the suite."),
+            turn("t4", .tool, "Edit src/invoices/filter.ts", tool: "Edit", path: "src/invoices/filter.ts", added: 4, removed: 1),
+            turn("t5", .tool, "Edit src/invoices/filter.test.ts", tool: "Edit", path: "src/invoices/filter.test.ts", added: 18, removed: 0),
+            turn("t6", .tool, "pnpm test invoices", tool: "Bash", status: .error, output: "FAIL src/invoices/filter.test.ts\n  ✕ keeps archived rows when shown (4 ms)\n    Expected: 3\n    Received: 2"),
+            turn("t7", .tool, "Edit src/invoices/filter.ts", tool: "Edit", path: "src/invoices/filter.ts", added: 1, removed: 1),
+            turn("t8", .tool, "pnpm test invoices", tool: "Bash", status: .running),
+            turn("a2", .agent, "## Done\n\nArchived rows now stay when **Show archived** is on. The test covers both states, and the suite passes. See [the preview](http://localhost:5173/invoices)."),
+        ]
+        return Conversation(pane: pane, agent: .claude, turns: turns, earlier: nil, truncatedTurns: [])
     }
 }

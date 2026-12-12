@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftUI
 
 /// One pane, live: its terminal at this phone's size, the work beside it (ticket, pull request,
@@ -9,6 +10,10 @@ struct PaneScreen: View {
     @Environment(Menus.self) private var menus
     @State private var model: Model
     @FocusState private var writing: Bool
+    /// A file from the Mac, open in Quick Look.
+    @State private var preview: URL?
+    /// A page from one of the pane's servers, open in the app.
+    @State private var page: PageLink?
     let session: MacSession
 
     init(session: MacSession, paneID: String) {
@@ -31,13 +36,22 @@ struct PaneScreen: View {
                     .padding(.horizontal, Spacing.edge - 6)
                     .padding(.bottom, Spacing.between)
             }
-            TerminalSurface(pane: model.paneID, session: session, palette: theme.palette)
-                .id(model.paneID)
-                .padding(Spacing.iconGap)
-                .panel(ring: ring(pane?.state))
-                .padding(.horizontal, Spacing.edge)
-                .padding(.bottom, Spacing.between)
-                .layoutPriority(-1)
+            Group {
+                if pane?.agent != nil {
+                    ChatView(pane: model.paneID, session: session,
+                             openFile: { path in session.openFile(path, in: model.paneID) },
+                             openPage: { page = PageLink(url: $0) })
+                        .panel(ring: ring(pane?.state))
+                } else {
+                    TerminalSurface(pane: model.paneID, session: session, palette: theme.palette)
+                        .padding(Spacing.iconGap)
+                        .panel(ring: ring(pane?.state))
+                }
+            }
+            .id(model.paneID)
+            .padding(.horizontal, Spacing.edge)
+            .padding(.bottom, Spacing.between)
+            .layoutPriority(-1)
             // Under the terminal, where a thumb reaches, the answers just above the message box.
             // They come first for VoiceOver: they're what the pane wants.
             if let pane, let card = AnswerCard.kind(for: pane) {
@@ -57,7 +71,8 @@ struct PaneScreen: View {
                 working: pane?.state == .working,
                 writing: $writing,
                 send: send,
-                stop: { if model.mayStop { session.stop(model.paneID) } }
+                stop: { if model.mayStop { session.stop(model.paneID) } },
+                commands: pane?.agent == nil ? nil : { showCommands() }
             )
             .padding(.horizontal, Spacing.edge)
             .padding(.bottom, Spacing.between)
@@ -70,10 +85,46 @@ struct PaneScreen: View {
             // For screenshots driven by a script: `-akybaShowMenu pane|switch` opens that menu.
             try? await Task.sleep(for: .seconds(2))
             menus.openOnAppear = UserDefaults.standard.string(forKey: "akybaShowMenu")
+            if UserDefaults.standard.bool(forKey: "akybaShowCommands") { showCommands() }
+        }
+        .quickLookPreview($preview)
+        .fullScreenCover(item: $page) { PageView(url: $0.url) }
+        .onChange(of: session.openedFile) { _, file in
+            guard let file else { return }
+            session.openedFile = nil
+            if let url = OpenedFiles.write(file) {
+                preview = url
+            } else {
+                session.notice = switch file.error {
+                case "too_big": String(localized: "That file is too big to open here.")
+                case "not_found": String(localized: "That file isn't on your Mac anymore.")
+                case "not_allowed": String(localized: "Only files in this project or named in the conversation open here.")
+                default: String(localized: "That file couldn't be opened.")
+                }
+            }
+        }
+        .onChange(of: session.commands[model.paneID]) { _, list in
+            if list != nil, commandsWanted { commandsWanted = false; showsCommands = true }
+        }
+        .sheet(isPresented: $showsCommands) {
+            CommandsSheet(commands: session.commands[model.paneID]?.commands ?? []) { command in
+                model.draft = command.name + " "
+                writing = true
+            }
         }
         .onChange(of: session.notice) { _, notice in
             if notice != nil { Task { try? await Task.sleep(for: .seconds(4)); session.notice = nil } }
         }
+    }
+
+    @State private var commandsWanted = false
+    @State private var showsCommands = false
+
+    /// The agent's slash commands, from the bottom; one goes into the message box. Known ones show
+    /// at once while the Mac reads them again.
+    private func showCommands() {
+        if session.commands[model.paneID] != nil { showsCommands = true } else { commandsWanted = true }
+        session.askCommands(model.paneID)
     }
 
     private func subtitle(_ pane: Pane) -> String {
@@ -367,10 +418,22 @@ private struct Composer: View {
     var writing: FocusState<Bool>.Binding
     let send: () -> Void
     let stop: () -> Void
+    /// The agent's slash commands, for an agent's pane.
+    var commands: (() -> Void)?
 
     var body: some View {
         let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         HStack(alignment: .bottom, spacing: 0) {
+            if let commands {
+                Button(action: commands) {
+                    Text(verbatim: "/")
+                        .font(.custom("JetBrainsMonoRoman-Regular", size: 18, relativeTo: .body))
+                        .foregroundStyle(theme.palette.inkMuted.color)
+                        .frame(width: Size.target, height: Size.target)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("Commands"))
+            }
             TextField(text: $text, prompt: Text(placeholder).foregroundStyle(theme.palette.inkFaint.color), axis: .vertical) { Text(placeholder) }
                 .textStyle(.body)
                 .foregroundStyle(theme.palette.ink.color)
@@ -410,4 +473,9 @@ extension Color {
         guard let hex, hex.hasPrefix("#"), hex.count == 7, let value = UInt32(hex.dropFirst(), radix: 16) else { return nil }
         self.init(red: Double((value >> 16) & 0xff) / 255, green: Double((value >> 8) & 0xff) / 255, blue: Double(value & 0xff) / 255)
     }
+}
+
+struct PageLink: Identifiable {
+    let url: URL
+    var id: URL { url }
 }
