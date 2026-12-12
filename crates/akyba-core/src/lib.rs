@@ -27,6 +27,7 @@ pub mod imports;
 pub mod instructions;
 pub mod jira;
 pub mod layout;
+pub mod linear;
 pub mod links;
 pub mod lsp;
 pub mod multi_repo;

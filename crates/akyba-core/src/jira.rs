@@ -128,22 +128,6 @@ fn priority(name: &str) -> Option<String> {
     Some(ours.to_owned())
 }
 
-/// `2026-12-20` as milliseconds since 1970 (midnight UTC), when it is a date.
-fn due(date: &str) -> Option<i64> {
-    let mut parts = date.split('-').map(str::parse::<i64>);
-    let (year, month, day) = (parts.next()?.ok()?, parts.next()?.ok()?, parts.next()?.ok()?);
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    // Days from 1970-01-01 to a civil date (Howard Hinnant's algorithm).
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let year_of_era = year - era * 400;
-    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    Some((era * 146_097 + day_of_era - 719_468) * 86_400_000)
-}
-
 /// A page of what the search returned, with each issue's link under `site`
 /// (`https://acme.atlassian.net`).
 pub fn parse_search(json: &str, site: &str) -> Result<Page, serde_json::Error> {
@@ -174,7 +158,7 @@ pub fn parse_search(json: &str, site: &str) -> Result<Page, serde_json::Error> {
                 list: fields.issuetype.map(|kind| kind.name),
                 priority: fields.priority.and_then(|named| priority(&named.name)),
                 tags: fields.labels,
-                due: fields.duedate.as_deref().and_then(due),
+                due: fields.duedate.as_deref().and_then(crate::tracker::day_in_millis),
             }
         })
         .collect();
@@ -263,13 +247,6 @@ mod tests {
             parse_search(r#"{"issues": [], "nextPageToken": "x", "isLast": true}"#, "https://acme.atlassian.net")
                 .expect("parses");
         assert_eq!((page.tickets.len(), page.next), (0, None));
-    }
-
-    #[test]
-    fn dates_count_from_1970() {
-        assert_eq!(due("1970-01-01"), Some(0));
-        assert_eq!(due("2000-03-01"), Some(951_868_800_000));
-        assert_eq!(due("not a date"), None);
     }
 
     #[test]

@@ -85,6 +85,23 @@ pub enum Stage {
     Done,
 }
 
+/// A day (`2026-12-20`, as Jira and Linear write due dates) as milliseconds since 1970, midnight
+/// UTC, when it is one.
+pub fn day_in_millis(date: &str) -> Option<i64> {
+    let mut parts = date.split('-').map(str::parse::<i64>);
+    let (year, month, day) = (parts.next()?.ok()?, parts.next()?.ok()?, parts.next()?.ok()?);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    // Days from 1970-01-01 to a civil date (Howard Hinnant's algorithm).
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    Some((era * 146_097 + day_of_era - 719_468) * 86_400_000)
+}
+
 /// The priorities a tracker may give, most pressing first.
 pub const PRIORITIES: [&str; 4] = ["urgent", "high", "normal", "low"];
 
@@ -181,6 +198,13 @@ pub fn by_status(tickets: &[Ticket]) -> Vec<(&str, Vec<&Ticket>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn days_count_from_1970() {
+        assert_eq!(day_in_millis("1970-01-01"), Some(0));
+        assert_eq!(day_in_millis("2000-03-01"), Some(951_868_800_000));
+        assert_eq!(day_in_millis("not a date"), None);
+    }
 
     #[test]
     fn a_missing_scope_is_everything() {
