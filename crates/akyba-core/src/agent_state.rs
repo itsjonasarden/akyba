@@ -32,6 +32,14 @@ impl AgentState {
         }
     }
 
+    /// What the pane is, given what the agent last reported and whether its screen still shows it at
+    /// work: a turn Claude calls done while its subagents or background agents keep going is still
+    /// working, until the signs go.
+    #[must_use]
+    pub fn on_screen(self, working_on_screen: bool) -> Self {
+        if working_on_screen && matches!(self, Self::YourTurn | Self::Idle) { Self::Working } else { self }
+    }
+
     /// Maps Claude Code's OSC 7501 report to a tab state. Unknown future states read as working.
     pub fn from_program_status(status: &ProgramStatus) -> Self {
         match status.state.as_str() {
@@ -43,6 +51,33 @@ impl AgentState {
             _ => Self::Working,
         }
     }
+}
+
+/// Whether the bottom of an agent's screen shows it at work: the spinner line ("✻ Pondering… (12s ·
+/// esc to interrupt)") or agents still running in the footer ("← 2 agents", "1 background task").
+/// Claude reports its turn done when the main agent stops, though its subagents and background
+/// agents may keep going; these signs stay up until they finish.
+pub fn working_on_screen(screen: &[String]) -> bool {
+    crate::choices::bottom(screen, WORKING_LINES).iter().any(|line| {
+        let line = line.to_lowercase();
+        line.contains("esc to interrupt") || counts_agents(&line)
+    })
+}
+
+/// How far up from the bottom the working signs are looked for.
+const WORKING_LINES: usize = 8;
+
+/// Whether a footer line counts agents still running: "← 2 agents", "1 background task".
+fn counts_agents(line: &str) -> bool {
+    let after_arrow = line.split('←').skip(1).any(|rest| {
+        let rest = rest.trim_start();
+        let digits = rest.chars().take_while(char::is_ascii_digit).count();
+        digits > 0 && rest[digits..].trim_start().starts_with("agent")
+    });
+    let background = line.split_whitespace().collect::<Vec<_>>().windows(3).any(|words| {
+        words[0].chars().all(|c| c.is_ascii_digit()) && words[1] == "background" && words[2].starts_with("task")
+    });
+    after_arrow || background
 }
 
 /// What Codex's terminal title (its default one) says it's doing: `⠋ thread | project` with a
@@ -116,6 +151,45 @@ mod tests {
 
     fn state(name: &str) -> AgentState {
         AgentState::from_program_status(&ProgramStatus { state: name.into(), ..Default::default() })
+    }
+
+    fn lines(text: &str) -> Vec<String> {
+        text.lines().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn background_agents_keep_a_finished_turn_working() {
+        let spinner = lines(
+            "⏺ I've started two agents on the tests.\n\n✻ Waiting for agents… (1m 12s · ↓ 2.4k tokens · esc to interrupt)\n\n╭──────────╮\n│ > │\n╰──────────╯\n  ⏵⏵ accept edits on (shift+tab to cycle)",
+        );
+        let footer = lines(
+            "⏺ Started the review in the background.\n\n╭──────────╮\n│ > │\n╰──────────╯\n  ← 2 agents · ↓ to manage",
+        );
+        let tasks = lines("╭──────────╮\n│ > │\n╰──────────╯\n  1 background task · ↓ to view");
+        let finished =
+            lines("⏺ Done: the cart rounds VAT to cents.\n\n╭──────────╮\n│ > │\n╰──────────╯\n  ? for shortcuts");
+        for screen in [&spinner, &footer, &tasks] {
+            assert!(working_on_screen(screen));
+            assert_eq!(AgentState::YourTurn.on_screen(working_on_screen(screen)), AgentState::Working);
+        }
+        assert!(!working_on_screen(&finished));
+        assert_eq!(AgentState::YourTurn.on_screen(working_on_screen(&finished)), AgentState::YourTurn);
+        assert_eq!(AgentState::NeedsYou.on_screen(true), AgentState::NeedsYou, "a question still needs you");
+        assert_eq!(AgentState::Error.on_screen(true), AgentState::Error);
+    }
+
+    #[test]
+    fn the_blank_rows_under_an_inline_screen_dont_hide_the_spinner() {
+        let mut screen = lines("✻ Waiting for agents… (12s · esc to interrupt)\n> ");
+        screen.extend(std::iter::repeat_n(String::new(), 40));
+        assert!(working_on_screen(&screen));
+    }
+
+    #[test]
+    fn signs_far_up_the_screen_or_in_prose_dont_count() {
+        let old = lines("✻ Thinking… (esc to interrupt)\n1\n2\n3\n4\n5\n6\n7\n8\n> ");
+        assert!(!working_on_screen(&old), "only the bottom of the screen");
+        assert!(!working_on_screen(&lines("We could run 2 agents on this.\n> ")));
     }
 
     #[test]

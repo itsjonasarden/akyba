@@ -95,7 +95,13 @@ pub struct TerminalView {
     focus: FocusHandle,
     /// The terminal's own title as set by the program.
     pub title: Option<String>,
+    /// What the pane shows: what the agent last reported, unless its screen says it's still at work.
     pub state: AgentState,
+    /// What the agent last reported, by its status or its hooks.
+    reported_state: AgentState,
+    /// Whether the bottom of the screen shows the agent at work (its spinner, agents running in the
+    /// background), checked on every output.
+    working_on_screen: bool,
     /// Claude's current activity or question (OSC 7501 `msg`).
     pub message: Option<String>,
     /// How far Claude says it is, 0–100 (OSC 7501 `progress`), when it says.
@@ -166,6 +172,8 @@ impl TerminalView {
             focus: cx.focus_handle(),
             title: None,
             state: AgentState::Shell,
+            reported_state: AgentState::Shell,
+            working_on_screen: false,
             message: None,
             progress: None,
             cwd: cwd.to_owned(),
@@ -208,10 +216,10 @@ impl TerminalView {
                 TerminalEvent::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
                 TerminalEvent::Status(status) => {
                     self.has_program_status = true;
-                    self.state = AgentState::from_program_status(&status);
+                    self.reported_state = AgentState::from_program_status(&status);
                     self.message = status.msg;
                     self.progress = status.progress;
-                    cx.emit(TerminalViewEvent::StateChanged);
+                    self.settle(true, cx);
                 }
                 TerminalEvent::Cwd(path) => {
                     if path != self.cwd {
@@ -227,14 +235,21 @@ impl TerminalView {
                 }
                 TerminalEvent::PromptStart => {
                     // Back at the shell: an agent that reports no state of its own has ended.
-                    if !self.has_program_status && self.state != AgentState::Shell {
-                        self.state = AgentState::Shell;
-                        cx.emit(TerminalViewEvent::StateChanged);
+                    if !self.has_program_status && self.reported_state != AgentState::Shell {
+                        self.reported_state = AgentState::Shell;
+                        self.settle(false, cx);
                     }
                     cx.emit(TerminalViewEvent::PromptShown);
                 }
                 TerminalEvent::Notification(text) => cx.emit(TerminalViewEvent::Notified(text)),
             }
+        }
+        // A turn reported done while subagents or background agents work shows working until the
+        // screen's signs of it go.
+        let working = akyba_core::agent_state::working_on_screen(&self.terminal.screen_text());
+        if working != self.working_on_screen {
+            self.working_on_screen = working;
+            self.settle(false, cx);
         }
         self.schedule_sync_flush(cx);
         // New output can move the text under the mouse.
@@ -275,12 +290,28 @@ impl TerminalView {
     /// State reported by a Claude Code hook. Used only when Claude doesn't report its state to the
     /// terminal itself (OSC 7501 is the more precise of the two).
     pub fn hook_state(&mut self, state: AgentState, cx: &mut Context<Self>) {
-        if self.has_program_status || self.state == state {
+        if self.has_program_status || self.reported_state == state {
             return;
         }
-        self.state = state;
-        cx.emit(TerminalViewEvent::StateChanged);
+        self.reported_state = state;
+        self.settle(false, cx);
         cx.notify();
+    }
+
+    /// The state shown, from what was reported and the screen; listeners hear of a change, or of
+    /// every report when `always` (a status report also carries a new message and progress).
+    fn settle(&mut self, always: bool, cx: &mut Context<Self>) {
+        let state = self.reported_state.on_screen(self.working_on_screen);
+        if always || state != self.state {
+            self.state = state;
+            cx.emit(TerminalViewEvent::StateChanged);
+        }
+    }
+
+    /// Sets the state as made-up agents in a spike report it.
+    pub fn set_reported(&mut self, state: AgentState) {
+        self.reported_state = state;
+        self.state = state.on_screen(self.working_on_screen);
     }
 
     pub fn terminal(&self) -> &Terminal {

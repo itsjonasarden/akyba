@@ -3345,7 +3345,7 @@ impl Workspace {
             }
             if let Some(view) = self.terminals.get(&tab) {
                 view.update(cx, |view, _| {
-                    view.state = state;
+                    view.set_reported(state);
                     view.progress = progress;
                     view.message = Some(message.to_owned());
                 });
