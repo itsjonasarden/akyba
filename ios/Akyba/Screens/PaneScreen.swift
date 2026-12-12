@@ -330,20 +330,10 @@ private struct DetailsRow: View {
                 }
                 Spacer(minLength: 0)
                 if let pullRequest = details.pullRequest {
-                    if pullRequest.checks == .failed {
-                        MenuButton(accessibilityLabel: String(localized: "Pull request \(pullRequest.number), checks failed")) {
-                            [
-                                .info(title: "#\(pullRequest.number) · " + PullRequestMark.failedWords(pullRequest), words: pullRequest.failed.joined(separator: ", ")),
-                                .separator(),
-                                .item(.init(icon: "send", title: String(localized: "Send them to the agent")) { session.fixCI(pane.id) }),
-                                .item(.init(icon: "external-link", title: String(localized: "Open on GitHub")) { openURL(pullRequest.url) }),
-                            ]
-                        } label: { PullRequestMark(pullRequest: pullRequest).chip() }
-                    } else {
-                        Button { openURL(pullRequest.url) } label: { PullRequestMark(pullRequest: pullRequest).chip() }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(Text("Pull request \(pullRequest.number)"))
-                    }
+                    // One tap opens it, whatever its checks say: sending failed checks to the agent is in ⋯.
+                    Button { openURL(pullRequest.url) } label: { PullRequestMark(pullRequest: pullRequest).chip() }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text(pullRequest.checks == .failed ? "Pull request \(pullRequest.number), checks failed" : "Pull request \(pullRequest.number)"))
                     if let preview = pullRequest.preview {
                         Button { if let url = preview.url { openURL(url) } } label: {
                             AkybaIcon(name: "external-link", size: IconSize.inline)
