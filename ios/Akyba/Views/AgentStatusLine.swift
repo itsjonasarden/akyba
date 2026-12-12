@@ -13,7 +13,7 @@ struct AgentStatusLine: View {
         let model = conversation?.model ?? pane.model
         let context = conversation?.context ?? pane.context
         let running = agents.filter { $0.status == .running }.count
-        if model != nil || context != nil || !agents.isEmpty {
+        if model != nil || context != nil || running > 0 {
             HStack(spacing: Spacing.between) {
                 if let model {
                     Text(model)
@@ -25,18 +25,21 @@ struct AgentStatusLine: View {
                         .foregroundStyle(context >= 80 ? theme.palette.orange.color : theme.palette.inkFaint.color)
                 }
                 Spacer(minLength: 0)
-                if !agents.isEmpty {
+                // Only while some run: finished ones are in the conversation, as cards.
+                if running > 0 {
                     Button(action: openAgents) {
                         HStack(spacing: Spacing.chip) {
                             AkybaIcon(name: "bot", size: IconSize.inline)
-                            Text(verbatim: "\(running > 0 ? running : agents.count)")
+                            Text(verbatim: "\(running)")
                         }
-                        .foregroundStyle(running > 0 ? theme.palette.blue.color : theme.palette.inkFaint.color)
-                        .frame(minHeight: Size.target)
+                        .foregroundStyle(theme.palette.blue.color)
+                        .padding(.vertical, 6)
+                        .padding(.leading, Spacing.edge)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(Text(running > 0 ? "^[\(running) subagent](inflect: true) running" : "^[\(agents.count) subagent](inflect: true)"))
+                    .padding(.vertical, -6)
+                    .accessibilityLabel(Text("^[\(running) subagent](inflect: true) running"))
                 }
             }
             .font(.custom("JetBrainsMonoRoman-Regular", size: 13, relativeTo: .footnote))
