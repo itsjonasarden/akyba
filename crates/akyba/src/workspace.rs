@@ -759,24 +759,50 @@ fn ticket_chip(cell: CellId, ticket: &Ticket) -> impl IntoElement {
         })
 }
 
-/// A pane's pull request: its number in the colour of its state, opening it on GitHub.
-fn pull_request_chip(cell: CellId, pr: &PullRequest) -> impl IntoElement {
-    let (icon, state_color) = match pr.state {
+/// Opens `url` in the browser, from a menu line.
+fn open_url(url: String) -> impl Fn(&mut Window, &mut gpui_kit::App) + 'static {
+    move |_, _| {
+        let _ = std::process::Command::new("open").arg(&url).spawn();
+    }
+}
+
+/// A menu line's quiet mark: an icon in muted ink.
+fn faint(name: &'static str) -> impl IntoElement {
+    chrome::icon(name, icon::SM, theme::color(color::INK_MUTED))
+}
+
+/// A pull request's icon and its colour, wherever it shows (the header, the pane's ⋯): open green,
+/// or red once its checks failed; draft grey, merged purple, closed red with GitHub's crossed icon.
+fn pull_request_icon(pr: &PullRequest) -> (&'static str, akyba_design::Token) {
+    match pr.state {
+        PrState::Open if pr.checks.state() == Some(ChecksState::Failed) => ("git-pull-request", color::RED),
         PrState::Open => ("git-pull-request", color::TERM_GREEN),
         PrState::Draft => ("git-pull-request-draft", color::INK_FAINT),
         PrState::Merged => ("git-merge", color::TERM_MAGENTA),
         PrState::Closed => ("git-pull-request-closed", color::RED),
-    };
-    let url = pr.url.clone();
-    let checks = match pr.checks.state() {
-        Some(ChecksState::Passed) => format!("\nChecks passed ({})", pr.checks.passed),
-        Some(ChecksState::Running) => format!("\nChecks running: {}", pr.checks.running.join(", ")),
-        Some(ChecksState::Failed) => format!(
-            "\nChecks failed: {}",
+    }
+}
+
+/// A pull request's checks in words: how many passed, which run, which failed.
+fn checks_in_words(pr: &PullRequest) -> Option<String> {
+    let s = |count: usize| if count == 1 { "" } else { "s" };
+    Some(match pr.checks.state()? {
+        ChecksState::Passed => format!("{} check{} passed", pr.checks.passed, s(pr.checks.passed)),
+        ChecksState::Running => format!("Checks running: {}", pr.checks.running.join(", ")),
+        ChecksState::Failed => format!(
+            "{} check{} failed: {}",
+            pr.checks.failed.len(),
+            s(pr.checks.failed.len()),
             pr.checks.failed.iter().map(|check| check.name.as_str()).collect::<Vec<_>>().join(", ")
         ),
-        None => String::new(),
-    };
+    })
+}
+
+/// A pane's pull request: its number in the colour of its state, opening it on GitHub.
+fn pull_request_chip(cell: CellId, pr: &PullRequest) -> impl IntoElement {
+    let (icon, state_color) = pull_request_icon(pr);
+    let url = pr.url.clone();
+    let checks = checks_in_words(pr).map(|words| format!("\n{words}")).unwrap_or_default();
     let tip = format!("{} · {}{checks}", pr.state.label(), pr.title);
     let mark = pr.checks.state().map(|state| match state {
         ChecksState::Passed => chrome::icon("circle-check", icon::SM, theme::color(color::TERM_GREEN)),
@@ -2735,6 +2761,145 @@ impl Workspace {
         }
     }
 
+    /// What the pane's ⋯ menu says about its work before its actions, as the iPhone's does: the
+    /// ticket, the pull request with its checks in words, the preview, review comments, shared
+    /// files, the team, the attempt, the same work in other repos, the servers and the checks run
+    /// here. Each opens what it names.
+    fn work_facts(&self, cell: CellId, cx: &mut Context<Self>) -> Vec<menu::Fact> {
+        let mut facts = Vec::new();
+        let Some(tab) = self.layout.cell(cell).map(|cell| cell.active) else { return facts };
+        if let Some(ticket) = self.ticket_of(tab, cx) {
+            facts.push(
+                menu::Fact::new(ticket_picker::status_dot(ticket), format!("{} · {}", ticket.key(), ticket.status))
+                    .detail(ticket.title.clone())
+                    .open(open_url(ticket.url.clone())),
+            );
+        }
+        if let Some(pr) = self.pull_request_of(tab) {
+            let (name, tint) = pull_request_icon(pr);
+            let mut fact = menu::Fact::new(
+                chrome::icon(name, icon::SM, theme::color(tint)),
+                format!("#{} · {}", pr.number, pr.state.label()),
+            )
+            .open(open_url(pr.url.clone()));
+            fact = fact.detail(match checks_in_words(pr) {
+                Some(checks) => format!("{}\n{checks}", pr.title),
+                None => pr.title.clone(),
+            });
+            facts.push(fact);
+            if let Some(preview) = &pr.preview {
+                let fact = match &preview.url {
+                    Some(url) => menu::Fact::new(faint("external-link"), "Preview")
+                        .detail(format!("{} · {url}", preview.name))
+                        .open(open_url(url.clone())),
+                    None => menu::Fact::new(
+                        chrome::icon("external-link", icon::SM, theme::color(color::INK_FAINT)),
+                        "Deploying the preview…",
+                    )
+                    .detail(preview.name.clone()),
+                };
+                facts.push(fact);
+            }
+            if let Some(count) = self.review_notes.get(&tab).map(ReviewNotes::count).filter(|count| *count > 0) {
+                let s = if count == 1 { "" } else { "s" };
+                facts.push(
+                    menu::Fact::new(faint("message-square"), format!("{count} open review comment{s}"))
+                        .open(open_url(pr.url.clone())),
+                );
+            }
+        }
+        facts.extend(self.checkout_facts(tab, cx));
+        facts
+    }
+
+    /// The facts about where a pane works, after its ticket and pull request: shared files, the
+    /// team, the attempt, linked repos, servers and the checks run here.
+    fn checkout_facts(&self, tab: TabId, cx: &mut Context<Self>) -> Vec<menu::Fact> {
+        let mut facts = Vec::new();
+        let checkout = self.checkouts.get(&tab);
+        if let Some(others) = checkout.and_then(|checkout| self.overlaps.get(&checkout.root)) {
+            let count: usize = others.iter().map(|(_, files)| files.len()).sum();
+            let s = if count == 1 { "" } else { "s" };
+            let names: Vec<String> = others
+                .iter()
+                .map(|(other, _)| {
+                    other
+                        .file_name()
+                        .map_or_else(|| other.display().to_string(), |name| name.to_string_lossy().into_owned())
+                })
+                .collect();
+            facts.push(
+                menu::Fact::new(
+                    chrome::icon("triangle-alert", icon::SM, theme::color(color::AMBER_TEXT)),
+                    format!("{count} shared file{s}"),
+                )
+                .detail(format!("Also changed in {}: they'll meet at merge time", names.join(", "))),
+            );
+        }
+        if let Some(team) = self.teams.get(&tab) {
+            let (done, all) = team.progress();
+            let mut words = format!("Team of {}", team.members.len());
+            if all > 0 {
+                let _ = write!(words, " · {done}/{all} tasks");
+            }
+            let unread = team.unread();
+            if unread > 0 {
+                let _ = write!(words, " · {unread} unread");
+            }
+            let (workspace, title) = (cx.weak_entity(), team.name.clone());
+            facts.push(menu::Fact::new(faint("users"), words).open(move |window, cx| {
+                crate::team_view::open(workspace.clone(), tab, title.clone(), window, cx);
+            }));
+        }
+        if let Some((_, number)) = checkout.and_then(|checkout| best_of::attempt_of(&checkout.branch)) {
+            facts.push(
+                menu::Fact::new(faint("git-fork"), format!("Attempt {number}"))
+                    .detail("One of several agents on the same task")
+                    .open(|window, cx| window.dispatch_action(Box::new(CompareAttempts), cx)),
+            );
+        }
+        for (folder, repo) in self.links.get(&tab).into_iter().flatten() {
+            let (workspace, folder) = (cx.weak_entity(), folder.clone());
+            facts.push(menu::Fact::new(faint("link-2"), repo.clone()).detail("The same work in another repo").open(
+                move |window, cx| {
+                    let _ = workspace.update(cx, |this, cx| this.go_to_folder(&folder, window, cx));
+                },
+            ));
+        }
+        for server in self.servers.get(&tab).into_iter().flatten() {
+            let url = format!("http://localhost:{}", server.port);
+            facts.push(
+                menu::Fact::new(faint("globe"), format!("{} :{}", server.name, server.port))
+                    .detail(server.command.clone())
+                    .open(open_url(url)),
+            );
+        }
+        let runs = checkout.and_then(|checkout| self.check_runs.get(&checkout.root));
+        for run in runs.into_iter().flatten().rev().take(3) {
+            let (name, tint, words) = match &run.outcome {
+                None => ("circle-dot", color::BLUE, "running".to_owned()),
+                Some(outcome) if outcome.passed() => {
+                    ("circle-check", color::TERM_GREEN, format!("passed in {} s", outcome.seconds))
+                }
+                Some(outcome) if outcome.no_tests => ("circle-x", color::RED, "ran no tests".to_owned()),
+                Some(outcome) => ("circle-x", color::RED, format!("failed after {} s", outcome.seconds)),
+            };
+            let (workspace, log) = (cx.weak_entity(), run.log.clone());
+            facts.push(
+                menu::Fact::new(chrome::icon(name, icon::SM, theme::color(tint)), format!("{} {words}", run.name))
+                    .detail(run.command.clone())
+                    .open(move |window, cx| {
+                        let _ = workspace.update(cx, |this, cx| {
+                            if log.is_file() {
+                                this.open_file(&log, window, cx);
+                            }
+                        });
+                    }),
+            );
+        }
+        facts
+    }
+
     /// The menu of a pane, as it stands: maximised or not, with a pull request or not.
     fn menu_for_pane(&self, cell: CellId) -> Vec<menu::Item> {
         let tab = self.layout.cell(cell).map(|cell| cell.active);
@@ -4294,6 +4459,10 @@ impl Workspace {
                 OpenMenu::Pane(cell) => self.menu_for_pane(cell),
                 OpenMenu::Repo => repo_menu(),
             };
+            let facts = match which {
+                OpenMenu::Pane(cell) => self.work_facts(cell, cx),
+                OpenMenu::NewAgent | OpenMenu::Repo => Vec::new(),
+            };
             let workspace = cx.weak_entity();
             let pick = move |action: Box<dyn Action>, window: &mut Window, cx: &mut gpui_kit::App| {
                 let _ = workspace.update(cx, |this, cx| this.pick_from_menu(which, action, window, cx));
@@ -4306,7 +4475,7 @@ impl Workspace {
                     cx.notify();
                 });
             };
-            menu::render("menu", items, pick, dismiss, cx)
+            menu::render("menu", facts, items, pick, dismiss, cx)
         });
         div().relative().flex_none().child(button).children(menu)
     }

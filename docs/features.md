@@ -69,8 +69,11 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 ## Terminals
 
 - Every terminal is a pane of its own, with its session's name at the top; there are no tabs
-  inside panes. Each pane's ⋯ opens a new terminal or agent and holds what applies to the pane, with
-  ✕ beside it to close it; ⌘D and ⌘⇧D split right and down. Drag a
+  inside panes. Each pane's ⋯ starts with "This work": its ticket, its pull request with the checks in
+  words, the preview, review comments, files other worktrees also change, its team, its attempt, the
+  same work in other repos, its servers and the checks run there, each opening what it names. Then
+  it opens a new terminal or agent and holds what else applies to the pane, with ✕ beside it to
+  close it; ⌘D and ⌘⇧D split right and down. Drag a
   pane by its name onto another's edge to move it there, or onto its middle to swap the two.
   Maximise a pane over everything from its ⋯, or ⌘⇧↩. Panes share the space
   evenly whenever one opens or closes; drag a divider to change that, or double-click it to even
