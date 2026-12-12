@@ -43,6 +43,7 @@ pub fn parse_search(json: &str) -> Result<Vec<Ticket>, serde_json::Error> {
             title: issue.title,
             status: issue.state,
             status_color: None,
+            stage: None,
             url: issue.url,
             group: Some(issue.repository.name_with_owner),
             list: None,

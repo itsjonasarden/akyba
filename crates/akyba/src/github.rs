@@ -147,6 +147,7 @@ fn made_up_issues() -> Vec<Ticket> {
         title: title.to_owned(),
         status: "open".to_owned(),
         status_color: None,
+        stage: None,
         url: format!("https://github.com/acme/{repo}/issues/{number}"),
         group: Some(format!("acme/{repo}")),
         list: None,

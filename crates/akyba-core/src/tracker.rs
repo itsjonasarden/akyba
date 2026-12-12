@@ -19,6 +19,9 @@ pub struct Ticket {
     pub status: String,
     /// The status's colour in the tracker, `#rrggbb`, when it has one.
     pub status_color: Option<String>,
+    /// Where the status sits in the work, for trackers that say it rather than give a colour: the
+    /// square is then drawn in Akyba's own colours.
+    pub stage: Option<Stage>,
     pub url: String,
     /// The tracker's largest grouping it sits in (a space, a team, a project), and its list within.
     pub group: Option<String>,
@@ -42,6 +45,14 @@ impl Ticket {
         query.is_empty()
             || [self.key(), &self.title, &self.status].iter().any(|text| text.to_lowercase().contains(&query))
     }
+}
+
+/// Where a ticket's status sits in the work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    ToDo,
+    Doing,
+    Done,
 }
 
 /// The priorities a tracker may give, most pressing first.
@@ -148,6 +159,7 @@ mod tests {
             title: format!("Work on {key}"),
             status: status.to_owned(),
             status_color: None,
+            stage: None,
             url: String::new(),
             group: None,
             list: None,

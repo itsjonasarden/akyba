@@ -25,6 +25,7 @@ pub mod hunks;
 pub mod image_zoom;
 pub mod imports;
 pub mod instructions;
+pub mod jira;
 pub mod layout;
 pub mod links;
 pub mod lsp;

@@ -68,6 +68,7 @@ impl From<TaskJson> for Task {
                 title: task.name,
                 status: task.status.status,
                 status_color: task.status.color.filter(|color| color.starts_with('#')),
+                stage: None,
                 url: task.url,
                 group: None,
                 list: task.list.map(|list| list.name),

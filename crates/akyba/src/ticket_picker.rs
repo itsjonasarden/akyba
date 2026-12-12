@@ -4,7 +4,7 @@
 //! starts the agent here, with no task.
 
 use akyba_core::git;
-use akyba_core::tracker::{self, Ticket};
+use akyba_core::tracker::{self, Stage, Ticket};
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::InputState;
@@ -324,6 +324,17 @@ pub fn status_dot(ticket: &Ticket) -> impl IntoElement {
         .status_color
         .as_deref()
         .and_then(|hex| u32::from_str_radix(hex.trim_start_matches('#'), 16).ok())
-        .map_or_else(|| theme::color(color::INK_FAINT), |value| rgb(value).into());
+        .map_or_else(
+            || {
+                // A tracker that gives a stage, not a colour, is drawn in Akyba's own: blue while it's
+                // being worked on, neutral otherwise (green means your turn, so a done ticket
+                // doesn't borrow it).
+                theme::color(match ticket.stage {
+                    Some(Stage::Doing) => color::BLUE,
+                    Some(Stage::ToDo | Stage::Done) | None => color::INK_FAINT,
+                })
+            },
+            |value| rgb(value).into(),
+        );
     div().flex_none().size(px(akyba_design::size::DOT_LARGE)).map(crate::chrome::pill).bg(colour)
 }
