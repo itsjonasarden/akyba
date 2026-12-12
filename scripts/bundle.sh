@@ -91,15 +91,26 @@ disk_image() {
   echo "Built $dmg"
 }
 
+# Akyba's own Tailscale node, for phones, is built in when libtailscale is there for the
+# architecture, or Go is here to build it (scripts/libtailscale.sh). Without it Akyba builds the same,
+# and phones reach it only on this Mac.
+tailscale() {
+  if [ -f "target/libtailscale/$1/libtailscale.a" ] || { command -v go >/dev/null 2>&1 && sh scripts/libtailscale.sh "$1" >/dev/null; }; then
+    echo "--features tailscale"
+  fi
+}
+
 if [ "$mode" = "--dmg" ]; then
   for kind in apple-silicon intel; do
-    case $kind in apple-silicon) target=aarch64-apple-darwin ;; intel) target=x86_64-apple-darwin ;; esac
-    cargo build --release -p akyba --target "$target"
+    case $kind in apple-silicon) target=aarch64-apple-darwin arch=arm64 ;; intel) target=x86_64-apple-darwin arch=x86_64 ;; esac
+    # shellcheck disable=SC2046
+    cargo build --release -p akyba --target "$target" $(tailscale "$arch")
     bundle "$kind" "target/$target/release/akyba"
     disk_image "$kind"
   done
 else
-  cargo build --release -p akyba
+  # shellcheck disable=SC2046
+  cargo build --release -p akyba $(tailscale "$(uname -m)")
   case $(uname -m) in arm64) kind=apple-silicon ;; *) kind=intel ;; esac
   bundle "$kind" target/release/akyba
 fi
