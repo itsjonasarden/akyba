@@ -138,14 +138,22 @@ impl Server {
             }
         }
     }
+
+    /// Stops listening and lets every phone go. Done when dropped too; this is for when something
+    /// else still holds the server for a moment (a terminal's watcher).
+    pub fn stop(&self) {
+        if self.shared.stopped.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        self.shared.clients().clear();
+        // The accepting thread waits in accept(); a connection of our own wakes it to see it stopped.
+        let _ = TcpStream::connect_timeout(&self.address, Duration::from_millis(200));
+    }
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
-        self.shared.stopped.store(true, Ordering::Relaxed);
-        self.shared.clients().clear();
-        // The accepting thread waits in accept(); a connection of our own wakes it to see it stopped.
-        let _ = TcpStream::connect_timeout(&self.address, Duration::from_millis(200));
+        self.stop();
     }
 }
 

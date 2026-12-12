@@ -45,6 +45,8 @@ pub struct Settings {
     /// A worktree's env files are links to the main checkout's, so every worktree has the same
     /// values (`akyba_core::shared_env`).
     pub share_env_files: bool,
+    /// Phones on the person's Tailscale network may ask to use Akyba (Settings → Phone).
+    pub phone: bool,
     /// The panels showing when Akyba last quit or one was shown or hidden; new windows open
     /// with the same.
     pub panels: Panels,
@@ -254,6 +256,7 @@ impl Default for Settings {
             show_usage: true,
             ticket_filter: akyba_core::clickup::Filter::default(),
             share_env_files: true,
+            phone: false,
             panels: Panels::default(),
             agent: None,
             codex_status_line: false,

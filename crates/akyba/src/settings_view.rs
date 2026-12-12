@@ -23,19 +23,28 @@ use akyba_design::tone;
 use crate::workspace::Workspace;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Section {
+pub enum Section {
     General,
     Appearance,
     Editor,
     Terminal,
     Agents,
     Keymap,
+    Phone,
     ClickUp,
 }
 
 impl Section {
-    const ALL: [Self; 7] =
-        [Self::General, Self::Appearance, Self::Editor, Self::Terminal, Self::Agents, Self::Keymap, Self::ClickUp];
+    const ALL: [Self; 8] = [
+        Self::General,
+        Self::Appearance,
+        Self::Editor,
+        Self::Terminal,
+        Self::Agents,
+        Self::Keymap,
+        Self::Phone,
+        Self::ClickUp,
+    ];
 
     fn name(self) -> &'static str {
         match self {
@@ -45,6 +54,7 @@ impl Section {
             Self::Terminal => "Terminal",
             Self::Agents => "Agents",
             Self::Keymap => "Keyboard shortcuts",
+            Self::Phone => "Phone",
             Self::ClickUp => "ClickUp",
         }
     }
@@ -57,6 +67,7 @@ impl Section {
             Self::Terminal => "square-terminal",
             Self::Agents => "bot",
             Self::Keymap => "keyboard",
+            Self::Phone => "smartphone",
             Self::ClickUp => "link-2",
         }
     }
@@ -211,6 +222,8 @@ impl SettingsView {
             }),
         ];
         let observed = workspace.upgrade().map(|workspace| cx.observe(&workspace, |_, _, cx| cx.notify()));
+        // Phones allowed or removed, the server started or stopped: Settings → Phone shows it.
+        let phone = cx.observe_global::<crate::phone::PhoneState>(|_, cx| cx.notify());
         // Spikes open a section by name (`AKYBA_SETTINGS_SECTION=keyboard`).
         let section = std::env::var("AKYBA_SETTINGS_SECTION")
             .ok()
@@ -229,7 +242,7 @@ impl SettingsView {
             note: None,
             status_line: crate::status_line::is_installed(),
             status_line_problem: None,
-            _subscriptions: subscriptions.into_iter().chain(observed).collect(),
+            _subscriptions: subscriptions.into_iter().chain(observed).chain([phone]).collect(),
         }
     }
 
@@ -785,7 +798,55 @@ impl SettingsView {
         rows.push(Self::found(Agent::Codex, cx));
         rows.extend(self.codex(&settings, cx).into_iter().map(|row| row.under(Agent::Codex.name())));
         rows.extend(SHORTCUTS.iter().map(|shortcut| self.shortcut_row(shortcut, &settings, cx)));
+        rows.extend(self.phone(&settings, cx));
         rows.extend(self.clickup(cx));
+        rows
+    }
+
+    /// Phone: on or off, whether phones can reach the Mac, and the phones allowed.
+    fn phone(&self, settings: &Settings, cx: &App) -> Vec<Row> {
+        let state = cx.try_global::<crate::phone::PhoneState>();
+        let status = match state.map(|state| &state.status) {
+            Some(crate::phone::Status::Listening(address)) => {
+                format!(" For now Akyba listens only on this Mac ({address}), for the iPhone simulator.")
+            }
+            Some(crate::phone::Status::Unreachable(why)) => format!(" Akyba couldn't start listening: {why}."),
+            _ => String::new(),
+        };
+        let mut rows = vec![Row::new(
+            Section::Phone,
+            "Use Akyba from your phone",
+            format!(
+                "Akyba on your phone shows every terminal open here and can type in them, start agents and answer them. Each phone asks once and you allow it here. Akyba reaches your phone through its own Tailscale, signed in to your account, apart from any Tailscale this Mac already runs.{status}"
+            ),
+            self.switch("phone", settings.phone, |settings, on| settings.phone = on),
+        )];
+        let allowed = state.map(crate::phone::PhoneState::allowed).unwrap_or_default();
+        if allowed.is_empty() {
+            rows.push(Row::new(
+                Section::Phone,
+                "No phones allowed yet",
+                "Open Akyba on your phone and pick this Mac. It asks here, and you choose whether to allow it.",
+                div(),
+            ));
+        }
+        let now = crate::worktrees_view::now();
+        for phone in allowed {
+            let id = phone.id.clone();
+            rows.push(
+                Row::new(
+                    Section::Phone,
+                    phone.name,
+                    format!(
+                        "Allowed {}. Removing it lets it go at once; it can ask again.",
+                        crate::worktrees_view::ago(now - phone.paired_at)
+                    ),
+                    chrome::button(SharedString::from(format!("phone-remove-{}", phone.id)), "Remove", None, false)
+                        .on_click(move |_, _, cx| crate::phone::remove(&id, cx)),
+                )
+                .under("Allowed phones"),
+            );
+        }
         rows
     }
 
@@ -1005,10 +1066,17 @@ pub fn open(
     workspace: WeakEntity<Workspace>,
     commands: (String, String),
     agent_commands: AgentCommands,
+    section: Option<Section>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let view = cx.new(|cx| SettingsView::new(workspace, commands, agent_commands, window, cx));
+    let view = cx.new(|cx| {
+        let mut view = SettingsView::new(workspace, commands, agent_commands, window, cx);
+        if let Some(section) = section {
+            view.section = section;
+        }
+        view
+    });
     window.open_dialog(cx, move |dialog, _, _| {
         chrome::dialog(dialog, "Settings", akyba_design::size::DIALOG_LARGE, view.clone())
     });

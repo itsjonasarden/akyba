@@ -25,6 +25,9 @@ panels (sidebar, editor, tickets) were showing, so Akyba opens with the same one
   would. Tickets mentioned in normal prompts never rename anything.
 - **Keyboard shortcuts**: click one and press the keys you want; a shortcut that had them gives them
   up.
+- **Phone** (off until you turn it on): Akyba on your phone, over Tailscale. Each phone asks once and
+  you allow it in a dialog; the phones allowed are listed here, and removing one lets it go at once.
+  Also in the menu bar: Akyba → Connect Phone….
 - **ClickUp** (optional): your API token, kept in a file only you can read, plus, for each project, the
   commands a ticket starts, one for each agent (`claude -n {ticket}` and `codex` by default;
   `claude -n {ticket} "/start {ticket}"` sends the agent a first message, so it starts working at

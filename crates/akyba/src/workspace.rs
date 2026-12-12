@@ -82,6 +82,7 @@ actions!(
         ToggleEditor,
         OpenProject,
         OpenSettings,
+        ConnectPhone,
         SaveFile,
         OpenTicketPicker,
         FocusPane1,
@@ -223,6 +224,7 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Save the file", "file-code", Box::new(SaveFile)),
         ("Add a repo", "folder", Box::new(OpenProject)),
         ("Settings", "settings", Box::new(OpenSettings)),
+        ("Connect a phone", "smartphone", Box::new(ConnectPhone)),
         ("Check for updates", "square-arrow-right", Box::new(crate::CheckForUpdates)),
     ]
 }
@@ -1417,11 +1419,26 @@ impl Workspace {
     }
 
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings_on(None, window, cx);
+    }
+
+    fn connect_phone(&mut self, _: &ConnectPhone, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings_on(Some(settings_view::Section::Phone), window, cx);
+    }
+
+    /// Opens Settings on one section (Connect phone opens it on Phone).
+    pub fn open_settings_on(
+        &mut self,
+        section: Option<settings_view::Section>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let project = self.settings.project(&self.project);
         settings_view::open(
             cx.weak_entity(),
             (project.ticket_command, project.codex_command),
             self.settings.agent_commands.clone(),
+            section,
             window,
             cx,
         );
@@ -3020,8 +3037,12 @@ impl Workspace {
         let (appearance, look, menu_bar) =
             (self.settings.appearance, self.settings.theme.clone(), self.settings.menu_bar);
         let codex_status_line = self.settings.codex_status_line;
+        let phone = self.settings.phone;
         change(&mut self.settings);
         settings::save(&self.settings);
+        if self.settings.phone != phone {
+            crate::phone::set_enabled(self.settings.phone, cx);
+        }
         // Codex's status line lives in Akyba's Codex profile; the next Codex session shows it.
         if self.settings.codex_status_line != codex_status_line {
             cx.background_spawn(async { crate::agent_choice::install_codex_profile() }).detach();
@@ -5093,6 +5114,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ToggleEditor, _, cx| this.toggle_editor(cx)))
             .on_action(cx.listener(|_, _: &OpenProject, window, cx| Self::open_project(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
+            .on_action(cx.listener(Self::connect_phone))
             .on_action(cx.listener(|this, _: &SaveFile, _, cx| this.save_file(cx)))
             .on_action(cx.listener(|this, _: &OpenTicketPicker, window, cx| {
                 ticket_picker::open(cx.weak_entity(), this.clickup.connected(), window, cx);

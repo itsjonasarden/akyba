@@ -1,6 +1,5 @@
 //! The Phone feature in the app: the server phones reach Akyba through, and what it answers them.
-//! For now it starts only with `AKYBA_PHONE=1` and prints the address to open; Settings → Phone
-//! comes next.
+//! It runs while Settings → Phone has it on (or `AKYBA_PHONE=1` in spikes).
 //!
 //! A phone is heard only once it shows the token it got when the person at the Mac allowed it
 //! (`akyba_core::phone::pairing`); until then it can only ask. One asks at a time. Once allowed, it sees the repos and panes of every window, kept up to date; opens a pane to get its
@@ -21,8 +20,8 @@ use akyba_terminal::terminal::GridSize;
 use akyba_terminal::view::{Tap, TerminalView};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Entity, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
-    div,
+    AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Entity, Global, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Task, div,
 };
 
 use crate::theme::TypeScale as _;
@@ -36,51 +35,150 @@ const PAGE: &str = include_str!("../../../web/index.html");
 /// an agent asking for you shows on the phone at once, rarely enough to cost nothing.
 const LIST_EVERY: Duration = Duration::from_millis(500);
 
-/// Starts the server on the Mac's Tailscale address, when asked to.
-pub fn start(cx: &mut App) {
-    if std::env::var_os("AKYBA_PHONE").is_none() {
-        return;
+/// What Settings → Phone shows, and the server while it runs.
+pub struct PhoneState {
+    /// The phones allowed, shared with the server while it runs.
+    devices: Rc<RefCell<Devices>>,
+    /// The Mac's name, which phones show.
+    mac: String,
+    pub status: Status,
+    running: Option<Running>,
+}
+
+impl Global for PhoneState {}
+
+/// Whether phones can reach Akyba, in words Settings shows.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Status {
+    Off,
+    /// Listening at this address.
+    Listening(String),
+    /// Turned on, but it couldn't listen: why.
+    Unreachable(String),
+}
+
+/// The server and the tasks serving it; dropping them stops it.
+struct Running {
+    phones: Rc<Phones>,
+    _tasks: Vec<Task<()>>,
+}
+
+/// A phone allowed to connect, for Settings.
+pub struct Allowed {
+    pub id: String,
+    pub name: String,
+    pub paired_at: i64,
+}
+
+impl PhoneState {
+    pub fn allowed(&self) -> Vec<Allowed> {
+        self.devices
+            .borrow()
+            .devices
+            .iter()
+            .map(|device| Allowed { id: device.id.clone(), name: device.name.clone(), paired_at: device.paired_at })
+            .collect()
     }
-    // The Mac's name and the paired phones come from a process and a file: off the main thread.
+}
+
+/// Reads the Mac's name and the allowed phones, then starts the server if Settings (or a spike,
+/// `AKYBA_PHONE=1`) has it on.
+pub fn start(on: bool, cx: &mut App) {
+    // A process and a file: off the main thread.
     let read = cx.background_spawn(async { (mac_name(), load_devices()) });
     cx.spawn(async move |cx| {
         let (mac, devices) = read.await;
-        cx.update(|cx| serve(mac, devices, cx));
+        cx.update(|cx| {
+            cx.set_global(PhoneState {
+                devices: Rc::new(RefCell::new(devices)),
+                mac,
+                status: Status::Off,
+                running: None,
+            });
+            set_enabled(on || std::env::var_os("AKYBA_PHONE").is_some(), cx);
+            spike_forget(cx);
+        });
     })
     .detach();
 }
 
-fn serve(mac: String, devices: Devices, cx: &mut App) {
-    match Server::on_tailscale(akyba_phone::DEFAULT_PORT, PAGE) {
-        Ok((server, events)) => {
-            eprintln!("Phone: open {} on your phone", akyba_phone::url(server.address()));
-            let phones = Rc::new(Phones {
-                server: Rc::new(server),
-                mac,
-                devices: RefCell::new(devices),
-                trusted: RefCell::default(),
-                asking: RefCell::default(),
-                watching: Rc::default(),
-                owners: Rc::default(),
-                last_list: RefCell::default(),
-            });
-            let listening = Rc::clone(&phones);
-            cx.spawn(async move |cx| {
-                while let Ok(event) = events.recv().await {
-                    cx.update(|cx| listening.handle(event, cx));
-                }
-            })
-            .detach();
-            cx.spawn(async move |cx| {
-                loop {
-                    cx.background_executor().timer(LIST_EVERY).await;
-                    cx.update(|cx| phones.send_list_if_changed(cx));
-                }
-            })
-            .detach();
-        }
-        Err(error) => eprintln!("Phone: not started: {error}"),
+/// Starts or stops the server. Stopping lets every phone go and gives their panes back.
+pub fn set_enabled(on: bool, cx: &mut App) {
+    if !cx.has_global::<PhoneState>() {
+        return;
     }
+    let running = cx.global_mut::<PhoneState>().running.take();
+    if let Some(running) = running {
+        running.phones.let_go(cx);
+    }
+    let status = if on { serve(cx) } else { Status::Off };
+    cx.update_global::<PhoneState, _>(|state, _| state.status = status);
+}
+
+/// Forgets an allowed phone; a phone connected with its token is let go at once.
+pub fn remove(id: &str, cx: &mut App) {
+    if !cx.has_global::<PhoneState>() {
+        return;
+    }
+    let removed = cx.global::<PhoneState>().devices.borrow_mut().remove(id);
+    if !removed {
+        return;
+    }
+    let (devices, phones) = {
+        let state = cx.global::<PhoneState>();
+        (state.devices.borrow().clone(), state.running.as_ref().map(|running| Rc::clone(&running.phones)))
+    };
+    save_devices(&devices, cx);
+    if let Some(phones) = phones {
+        phones.forget_device(id, cx);
+    }
+    cx.update_global::<PhoneState, _>(|_, _| {});
+}
+
+fn serve(cx: &mut App) -> Status {
+    let (mac, devices) = {
+        let state = cx.global::<PhoneState>();
+        (state.mac.clone(), Rc::clone(&state.devices))
+    };
+    // Only on this Mac for now (the iPhone simulator reaches it there), never on the Mac's own
+    // Tailscale: that may be an employer's network. Phones elsewhere reach Akyba once it runs a
+    // Tailscale node of its own, signed in to the person's account. Spikes can name an address.
+    let ip = std::env::var("AKYBA_PHONE_ADDRESS")
+        .ok()
+        .and_then(|ip| ip.parse::<std::net::IpAddr>().ok())
+        .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+    let started = Server::start(std::net::SocketAddr::new(ip, akyba_phone::DEFAULT_PORT), PAGE);
+    let (server, events) = match started {
+        Ok(started) => started,
+        Err(error) => return Status::Unreachable(error.to_string()),
+    };
+    let address = akyba_phone::url(server.address());
+    eprintln!("Phone: open {address} on your phone");
+    let phones = Rc::new(Phones {
+        server: Rc::new(server),
+        mac,
+        devices,
+        trusted: RefCell::default(),
+        asking: RefCell::default(),
+        watching: Rc::default(),
+        owners: Rc::default(),
+        last_list: RefCell::default(),
+    });
+    let listening = Rc::clone(&phones);
+    let listen = cx.spawn(async move |cx| {
+        while let Ok(event) = events.recv().await {
+            cx.update(|cx| listening.handle(event, cx));
+        }
+    });
+    let listing = Rc::clone(&phones);
+    let list = cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(LIST_EVERY).await;
+            cx.update(|cx| listing.send_list_if_changed(cx));
+        }
+    });
+    cx.global_mut::<PhoneState>().running = Some(Running { phones, _tasks: vec![listen, list] });
+    Status::Listening(address)
 }
 
 /// The server, the phones on it, and who watches what.
@@ -89,7 +187,7 @@ struct Phones {
     /// The Mac's name, which phones show.
     mac: String,
     /// The phones allowed, as kept in the data folder.
-    devices: RefCell<Devices>,
+    devices: Rc<RefCell<Devices>>,
     /// Connections that showed a good token, with the id of the phone it's theirs.
     trusted: RefCell<HashMap<ClientId, String>>,
     /// The connection asking to be allowed, and the name it gave, while the Mac asks the person.
@@ -125,24 +223,48 @@ impl Phones {
                     found.view.update(cx, |view, _| view.write(bytes.to_vec()));
                 }
             }
-            Event::Closed(client) => {
-                self.trusted.borrow_mut().remove(&client);
-                if self.asking.borrow().as_ref().is_some_and(|(asker, _)| *asker == client) {
-                    self.asking.borrow_mut().take();
-                    close_question(cx);
-                }
-                self.watching.borrow_mut().retain(|(phone, _)| *phone != client);
-                let sized: Vec<String> = self
-                    .owners
-                    .borrow()
-                    .iter()
-                    .filter(|(_, owner)| **owner == client)
-                    .map(|(pane, _)| pane.clone())
-                    .collect();
-                for pane in sized {
-                    self.release(client, &pane, cx);
-                }
-            }
+            Event::Closed(client) => self.handle_closed(client, cx),
+        }
+    }
+
+    /// A phone went away: what it watched, sized or asked for goes with it.
+    fn handle_closed(&self, client: ClientId, cx: &mut App) {
+        self.trusted.borrow_mut().remove(&client);
+        if self.asking.borrow().as_ref().is_some_and(|(asker, _)| *asker == client) {
+            self.asking.borrow_mut().take();
+            close_question(cx);
+        }
+        self.watching.borrow_mut().retain(|(phone, _)| *phone != client);
+        let sized: Vec<String> =
+            self.owners.borrow().iter().filter(|(_, owner)| **owner == client).map(|(pane, _)| pane.clone()).collect();
+        for pane in sized {
+            self.release(client, &pane, cx);
+        }
+    }
+
+    /// Stops serving: every phone is let go and every pane a phone sized is the Mac's again.
+    fn let_go(&self, cx: &mut App) {
+        let sized: Vec<(String, ClientId)> =
+            self.owners.borrow().iter().map(|(pane, client)| (pane.clone(), *client)).collect();
+        for (pane, client) in sized {
+            self.release(client, &pane, cx);
+        }
+        self.watching.borrow_mut().clear();
+        self.trusted.borrow_mut().clear();
+        if self.asking.borrow_mut().take().is_some() {
+            close_question(cx);
+        }
+        self.server.stop();
+    }
+
+    /// A phone was removed in Settings: its connections are let go at once.
+    fn forget_device(&self, device: &str, cx: &mut App) {
+        let clients: Vec<ClientId> =
+            self.trusted.borrow().iter().filter(|(_, id)| *id == device).map(|(client, _)| *client).collect();
+        for client in clients {
+            self.trusted.borrow_mut().remove(&client);
+            self.server.disconnect(client);
+            self.handle_closed(client, cx);
         }
     }
 
@@ -203,6 +325,10 @@ impl Phones {
         };
         let id = self.devices.borrow().with_token(&token).map(|device| device.id.clone()).unwrap_or_default();
         save_devices(&self.devices.borrow(), cx);
+        // Settings → Phone lists it.
+        if cx.has_global::<PhoneState>() {
+            cx.update_global::<PhoneState, _>(|_, _| {});
+        }
         self.send(client, &ToPhone::Paired { token });
         self.welcome(client, id, cx);
     }
@@ -524,6 +650,24 @@ fn spike_answer(phones: &Rc<Phones>, client: ClientId, cx: &mut App) {
         cx.update(|cx| {
             close_question(cx);
             phones.answered(client, answer == "allow", cx);
+        });
+    })
+    .detach();
+}
+
+/// `AKYBA_PHONE_FORGET=6` removes every allowed phone after 6 seconds, as Remove in Settings would,
+/// for spikes.
+fn spike_forget(cx: &mut App) {
+    let Some(after) = std::env::var("AKYBA_PHONE_FORGET").ok().and_then(|seconds| seconds.parse().ok()) else {
+        return;
+    };
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_secs(after)).await;
+        cx.update(|cx| {
+            let ids: Vec<String> = cx.global::<PhoneState>().allowed().into_iter().map(|phone| phone.id).collect();
+            for id in ids {
+                remove(&id, cx);
+            }
         });
     })
     .detach();

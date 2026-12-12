@@ -63,12 +63,12 @@ use gpui_kit::{
 use crate::app_view::AppView;
 use crate::files_view as akyba_files;
 use crate::workspace::{
-    BestOfN, CloseTab, CommandPalette, CompareAttempts, CompareWith, Copy, CreateRecipe, EditPrBody, EvenOutPanes,
-    GoToFile, NewTab, NextAttention, NextTab, OpenProject, OpenSettings, OpenTicketPicker, Paste, PreviousTab,
-    RunCheck, SaveFile, SearchSessions, SendToSeveral, SetUpWorktree, ShowContext, ShowHistory, ShowImpact,
-    ShowLineage, ShowPictures, ShowPreview, ShowProblems, ShowRoutines, ShowSchema, ShowWaiting, ShowWorktrees,
-    SplitDown, SplitRight, StartApp, TeachRepo, TextBigger, TextReset, TextSmaller, ToggleEditor, ToggleGridScroll,
-    ToggleMaximize, ToggleSidebar, ToggleTickets,
+    BestOfN, CloseTab, CommandPalette, CompareAttempts, CompareWith, ConnectPhone, Copy, CreateRecipe, EditPrBody,
+    EvenOutPanes, GoToFile, NewTab, NextAttention, NextTab, OpenProject, OpenSettings, OpenTicketPicker, Paste,
+    PreviousTab, RunCheck, SaveFile, SearchSessions, SendToSeveral, SetUpWorktree, ShowContext, ShowHistory,
+    ShowImpact, ShowLineage, ShowPictures, ShowPreview, ShowProblems, ShowRoutines, ShowSchema, ShowWaiting,
+    ShowWorktrees, SplitDown, SplitRight, StartApp, TeachRepo, TextBigger, TextReset, TextSmaller, ToggleEditor,
+    ToggleGridScroll, ToggleMaximize, ToggleSidebar, ToggleTickets,
 };
 
 actions!(akyba, [Quit, CheckForUpdates]);
@@ -109,6 +109,7 @@ pub fn set_menus(cx: &mut App) {
         Menu::new("Akyba").items([
             MenuItem::action("Check for Updates…", CheckForUpdates),
             MenuItem::action("Settings…", OpenSettings),
+            MenuItem::action("Connect Phone…", ConnectPhone),
             MenuItem::separator(),
             MenuItem::action("Quit Akyba", Quit),
         ]),
@@ -225,7 +226,7 @@ fn main() {
         agent_choice::start(cx);
         usage::start(cx);
         routines_view::start(cx);
-        phone::start(cx);
+        phone::start(settings::load().phone, cx);
         workspace::apply_app_settings(&settings::load(), cx);
         if settings::load().notifications && !spike::is_automated() {
             notify::request_permission();
