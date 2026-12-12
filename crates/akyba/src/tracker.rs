@@ -103,14 +103,6 @@ impl Kind {
         }
     }
 
-    /// A key as this tracker writes them, for examples in Settings.
-    pub fn example_key(self) -> &'static str {
-        match self {
-            Self::GitHub => "#12",
-            Self::None | Self::ClickUp | Self::Jira | Self::Linear | Self::MadeUp => "ABC-123",
-        }
-    }
-
     pub fn connect(self) -> Connect {
         match self {
             Self::ClickUp => Connect::Token { create_at: "https://app.clickup.com/settings/apps" },

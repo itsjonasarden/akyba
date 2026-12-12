@@ -38,7 +38,7 @@ pub fn open(workspace: WeakEntity<Workspace>, connected: bool, window: &mut Wind
         let query = search.read(cx).value().to_string();
         let rows = picks(&workspace, &query, cx);
         let state = workspace.read(cx).tracker();
-        let note = if let Some(problem) = state.problem.clone().filter(|_| state.connected()) {
+        let note = if let Some(problem) = state.problem().map(str::to_owned).filter(|_| state.connected()) {
             Some(problem)
         } else if state.loading && rows.is_empty() {
             Some("Reading your tickets…".to_owned())
@@ -186,7 +186,7 @@ fn footer(query: &str, connected: bool, cx: &App) -> impl IntoElement {
         .text_scale(text::META)
         .text_color(theme::color(color::INK_FAINT))
         .child(div().min_w_0().truncate().child(does))
-        .when(!connected, |footer| footer.child(div().flex_none().child("Tickets: choose a tracker in Settings")))
+        .when(!connected, |footer| footer.child(div().flex_none().child("Tickets: connect a tracker in Settings")))
 }
 
 fn list(workspace: &Entity<Workspace>, picks: &[Pick], cx: &App) -> impl IntoElement {
@@ -205,6 +205,7 @@ fn list(workspace: &Entity<Workspace>, picks: &[Pick], cx: &App) -> impl IntoEle
         .collect();
     let named = picks.iter().find_map(|pick| if let Pick::Name(name) = pick { Some(name.clone()) } else { None });
     let named_first = matches!(picks.first(), Some(Pick::Name(_)));
+    let several = workspace.read(cx).tracker().several();
     if named_first && let Some(name) = &named {
         rows = rows.child(name_row(workspace, name, cx));
     }
@@ -220,7 +221,7 @@ fn list(workspace: &Entity<Workspace>, picks: &[Pick], cx: &App) -> impl IntoEle
                 .child(status.to_uppercase()),
         );
         for ticket in group {
-            rows = rows.child(row(workspace, ticket));
+            rows = rows.child(row(workspace, ticket, several));
         }
     }
     if !named_first && let Some(name) = &named {
@@ -275,11 +276,12 @@ fn name_row(workspace: &Entity<Workspace>, name: &str, cx: &App) -> impl IntoEle
         })
 }
 
-fn row(workspace: &Entity<Workspace>, ticket: &Ticket) -> impl IntoElement {
+/// A ticket's row; with several trackers connected, the tracker's name is its quiet detail.
+fn row(workspace: &Entity<Workspace>, ticket: &Ticket, several: bool) -> impl IntoElement {
     let workspace = workspace.downgrade();
     let picked = ticket.clone();
     div()
-        .id(gpui_kit::SharedString::from(format!("ticket-{}", ticket.id)))
+        .id(gpui_kit::SharedString::from(format!("ticket-{}-{}", ticket.source, ticket.id)))
         .flex()
         .items_center()
         .gap(len(space::SPACE_3))
@@ -308,8 +310,8 @@ fn row(workspace: &Entity<Workspace>, ticket: &Ticket) -> impl IntoElement {
                 .truncate()
                 .child(ticket.title.clone()),
         )
-        .children(ticket.list.clone().map(|list| {
-            div().flex_none().text_scale(text::META).text_color(theme::color(color::INK_FAINT)).child(list)
+        .children(if several { Some(ticket.source.clone()) } else { ticket.list.clone() }.map(|detail| {
+            div().flex_none().text_scale(text::META).text_color(theme::color(color::INK_FAINT)).child(detail)
         }))
         .on_click(move |_, window, cx| {
             if let Some(workspace) = workspace.upgrade() {

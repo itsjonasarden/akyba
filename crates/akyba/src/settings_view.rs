@@ -1,6 +1,7 @@
 //! The Settings dialog (⌘,): sections on the left, under a search that looks through all of them;
 //! the section's settings on the right, each a title, a sentence and its control.
 
+use crate::workspace::Connection;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -9,6 +10,7 @@ use gpui_kit::{
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity,
     Window, div, prelude::FluentBuilder as _, px,
 };
+use std::sync::Arc;
 
 use crate::chrome;
 use crate::keymap::{self, SHORTCUTS, Shortcut};
@@ -33,7 +35,7 @@ pub enum Section {
     Agents,
     Keymap,
     Phone,
-    Tracker,
+    Integrations,
 }
 
 impl Section {
@@ -45,7 +47,7 @@ impl Section {
         Self::Agents,
         Self::Keymap,
         Self::Phone,
-        Self::Tracker,
+        Self::Integrations,
     ];
 
     fn name(self) -> &'static str {
@@ -57,7 +59,7 @@ impl Section {
             Self::Agents => "Agents",
             Self::Keymap => "Keyboard shortcuts",
             Self::Phone => "Phone",
-            Self::Tracker => "Tracker",
+            Self::Integrations => "Integrations",
         }
     }
 
@@ -70,7 +72,7 @@ impl Section {
             Self::Agents => "bot",
             Self::Keymap => "keyboard",
             Self::Phone => "smartphone",
-            Self::Tracker => "link-2",
+            Self::Integrations => "link-2",
         }
     }
 }
@@ -107,7 +109,7 @@ impl Row {
         }
     }
 
-    fn under(mut self, group: &'static str) -> Self {
+    fn under(mut self, group: impl Into<SharedString>) -> Self {
         self.group = Some(group.into());
         self
     }
@@ -691,40 +693,43 @@ impl SettingsView {
     }
 
     /// The tracker row: a selector of the trackers Akyba knows, None first.
-    fn tracker_choice(&self, kind: tracker::Kind) -> Row {
-        // The demo's made-up tracker shows as chosen while it's on; it's never offered otherwise.
-        let mut choices: Vec<(&'static str, tracker::Kind)> =
-            tracker::Kind::CHOICES.iter().map(|&choice| (choice.name(), choice)).collect();
-        if !choices.iter().any(|&(_, choice)| choice == kind) {
-            choices.push((kind.name(), kind));
-        }
-        let choose = {
-            let labels: Vec<SharedString> = choices.iter().map(|&(label, _)| label.into()).collect();
-            let current = choices.iter().position(|&(_, choice)| choice == kind).unwrap_or(0);
-            let workspace = self.workspace.clone();
-            chrome::selector("tracker", &labels, current, move |index, _, cx| {
-                let chosen = choices[index].1;
-                let _ = workspace.update(cx, |workspace, cx| workspace.choose_tracker(chosen, cx));
-            })
-        };
-        Row::new(
-            Section::Tracker,
-            "Tracker",
-            "Where your tickets come from, to start agents on them and see them in the Tickets panel.",
-            choose,
-        )
-    }
-
     /// Which tickets the repo showing keeps to, as far as the tracker can narrow: its groups (Jira's
     /// projects, ClickUp's spaces), the open sprint, or this repo's own issues on GitHub.
-    fn scope_rows(&self, project: &std::path::Path, project_name: &str, cx: &mut Context<Self>) -> Vec<Row> {
+    fn scope_rows(&self, project: &std::path::Path, cx: &mut Context<Self>) -> Vec<Row> {
         let Some(workspace) = self.workspace.upgrade() else { return Vec::new() };
         let workspace_view = workspace.read(cx);
-        let state = workspace_view.tracker();
-        let Some(connected) = state.tracker.clone() else { return Vec::new() };
-        let kind = state.kind;
-        let scope = workspace_view.settings().project(project).ticket_scope.get(&kind).cloned().unwrap_or_default();
-        let choices = state.choices.clone().unwrap_or_default();
+        let connected: Vec<(tracker::Kind, Arc<dyn tracker::Tracker>, Vec<akyba_core::tracker::Choice>)> =
+            workspace_view
+                .tracker()
+                .live()
+                .filter_map(|connection| {
+                    Some((
+                        connection.kind,
+                        Arc::clone(connection.tracker.as_ref()?),
+                        connection.choices.clone().unwrap_or_default(),
+                    ))
+                })
+                .collect();
+        let scopes = workspace_view.settings().project(project).ticket_scope;
+        connected
+            .into_iter()
+            .flat_map(|(kind, connected, choices)| {
+                let scope = scopes.get(&kind).cloned().unwrap_or_default();
+                self.scope_rows_for(project, kind, connected.as_ref(), &scope, choices)
+            })
+            .collect()
+    }
+
+    /// One tracker's part of a repo's scope.
+    fn scope_rows_for(
+        &self,
+        project: &std::path::Path,
+        kind: tracker::Kind,
+        connected: &dyn tracker::Tracker,
+        scope: &Scope,
+        choices: Vec<akyba_core::tracker::Choice>,
+    ) -> Vec<Row> {
+        let name = kind.name();
         let groups = format!("{}s", connected.group_name().to_lowercase());
         // Each control saves the whole scope with its one change.
         let change = |alter: fn(&mut Scope, Option<&str>), value: Option<String>| {
@@ -733,21 +738,21 @@ impl SettingsView {
                 let mut scope = scope.clone();
                 alter(&mut scope, value.as_deref());
                 let project = project.clone();
-                let _ = workspace.update(cx, |workspace, cx| workspace.set_ticket_scope(project, scope, cx));
+                let _ = workspace.update(cx, |workspace, cx| workspace.set_ticket_scope(project, kind, scope, cx));
             }
         };
         let mut rows = Vec::new();
         if connected.keeps_to_repo() {
             rows.push(Row::new(
-                Section::Tracker,
-                format!("Only {project_name}'s issues"),
+                Section::Integrations,
+                format!("Only this repo's {name} issues"),
                 "An issue from another repository can't start work here, so the repo shows its own. Off shows every issue assigned to you.",
                 chrome::switch("scope-this-repo", !scope.everywhere, {
                     let (workspace, project, scope) = (self.workspace.clone(), project.to_path_buf(), scope.clone());
                     move |on: &bool, _, cx| {
                         let scope = Scope { everywhere: !*on, ..scope.clone() };
                         let project = project.clone();
-                        let _ = workspace.update(cx, |workspace, cx| workspace.set_ticket_scope(project, scope, cx));
+                        let _ = workspace.update(cx, |workspace, cx| workspace.set_ticket_scope(project, kind, scope, cx));
                     }
                 }),
             ));
@@ -763,14 +768,14 @@ impl SettingsView {
                         scope.groups.push(id);
                     }
                 };
-                chrome::chip(gpui_kit::SharedString::from(format!("scope-{}", choice.id)), choice.name, on)
+                chrome::chip(gpui_kit::SharedString::from(format!("scope-{name}-{}", choice.id)), choice.name, on)
                     .on_click(change(toggle, Some(choice.id)))
             });
             rows.push(
                 Row::new(
-                    Section::Tracker,
-                    format!("Tickets for {project_name}"),
-                    format!("Keep to these {groups}; with none chosen, everything assigned to you shows."),
+                    Section::Integrations,
+                    format!("{name}: keep to these {groups}"),
+                    "With none chosen, everything assigned to you shows.",
                     div().flex().flex_wrap().gap(len(space::SPACE_1)).children(chips),
                 )
                 .wide(),
@@ -778,15 +783,16 @@ impl SettingsView {
         }
         if connected.has_sprints() {
             rows.push(Row::new(
-                Section::Tracker,
-                format!("Open {} only", connected.sprint_name()),
-                format!("Only what's in a {} running now, in {project_name}.", connected.sprint_name()),
-                chrome::switch("scope-sprint", scope.current_only, {
+                Section::Integrations,
+                format!("{name}: open {} only", connected.sprint_name()),
+                format!("Only what's in a {} running now.", connected.sprint_name()),
+                chrome::switch(sprint_switch(kind), scope.current_only, {
                     let (workspace, project, scope) = (self.workspace.clone(), project.to_path_buf(), scope.clone());
                     move |on: &bool, _, cx| {
                         let scope = Scope { current_only: *on, ..scope.clone() };
                         let project = project.clone();
-                        let _ = workspace.update(cx, |workspace, cx| workspace.set_ticket_scope(project, scope, cx));
+                        let _ =
+                            workspace.update(cx, |workspace, cx| workspace.set_ticket_scope(project, kind, scope, cx));
                     }
                 }),
             ));
@@ -794,136 +800,138 @@ impl SettingsView {
         rows
     }
 
-    /// Connecting a tracker on its own site (Jira): the site, your email and an API token.
-    fn site_row(&self, name: &'static str, create_at: &'static str, status: &str) -> Row {
-        let connect = {
-            let (workspace, site, email, token) =
-                (self.workspace.clone(), self.site.clone(), self.email.clone(), self.site_token.clone());
-            chrome::button("tracker-connect-site", "Connect", None, true).on_click(move |_, _, cx| {
-                let credentials = tracker::Credentials {
-                    site: site.read(cx).value().trim().to_owned(),
-                    email: email.read(cx).value().trim().to_owned(),
-                    token: token.read(cx).value().trim().to_owned(),
-                };
-                if [&credentials.site, &credentials.email, &credentials.token].iter().all(|value| !value.is_empty()) {
-                    let _ = workspace.update(cx, |workspace, cx| workspace.connect_tracker(credentials, cx));
-                }
-            })
+    /// A connected tracker's card: who it's connected to, and Disconnect.
+    fn connected_card(&self, kind: tracker::Kind, connection: &Connection, status: &str) -> Row {
+        let name = kind.name();
+        let who = connection.account.clone();
+        let account = match (who, kind.connect()) {
+            (Some(who), tracker::Connect::Cli { command }) => {
+                format!("Signed in with {} as {who}.", command.split(' ').next().unwrap_or(command))
+            }
+            (Some(who), _) => format!("Connected to {who}."),
+            (None, _) => "Connected.".to_owned(),
         };
-        Row::new(
-            Section::Tracker,
-            format!("Connect {name}"),
-            format!("Your site, email and an API token. Akyba keeps them only on this Mac. {status}"),
-            div()
-                .flex()
-                .items_center()
-                .gap(len(space::SPACE_2))
-                .child(div().flex_1().child(crate::chrome::input(&self.site)))
-                .child(div().flex_1().child(crate::chrome::input(&self.email)))
-                .child(div().flex_1().child(crate::chrome::input(&self.site_token)))
-                .child(create_token("tracker-create-site", create_at))
-                .child(connect),
-        )
-        .wide()
+        let disconnect = {
+            let workspace = self.workspace.clone();
+            chrome::button(SharedString::from(format!("disconnect-{name}")), "Disconnect", None, false).on_click(
+                move |_, _, cx| {
+                    let _ = workspace.update(cx, |workspace, cx| workspace.disconnect_tracker(kind, cx));
+                },
+            )
+        };
+        Row::new(Section::Integrations, name, format!("{account} {status}"), disconnect)
     }
 
-    /// How to connect the chosen tracker: a token pasted in, or a command-line tool's sign-in.
-    fn connect_rows(&self, kind: tracker::Kind, name: &'static str, status: &str) -> Vec<Row> {
-        let mut rows = Vec::new();
-
-        if let tracker::Connect::Token { create_at } = kind.connect() {
-            let connect = {
+    /// One tracker's card: connected, who to and Disconnect; or what connects it.
+    fn integration(&self, kind: tracker::Kind, connection: Option<&Connection>) -> Row {
+        let name = kind.name();
+        let status = connection
+            .and_then(|connection| {
+                connection.problem.clone().or_else(|| connection.busy.then(|| format!("Checking with {name}…")))
+            })
+            .unwrap_or_default();
+        if let Some(connection) = connection.filter(|connection| connection.tracker.is_some()) {
+            return self.connected_card(kind, connection, &status);
+        }
+        let connect = |id: &str| chrome::button(SharedString::from(format!("{id}-{name}")), "Connect", None, true);
+        match kind.connect() {
+            tracker::Connect::Token { create_at } => {
                 let field = if kind == tracker::Kind::Linear { &self.linear_key } else { &self.token };
-                let (workspace, token) = (self.workspace.clone(), field.clone());
-                chrome::button("tracker-connect", "Connect", None, true).on_click(move |_, _, cx| {
-                    let value = token.read(cx).value().trim().to_owned();
-                    if !value.is_empty() {
-                        let credentials = tracker::Credentials { token: value, ..tracker::Credentials::default() };
-                        let _ = workspace.update(cx, |workspace, cx| workspace.connect_tracker(credentials, cx));
-                    }
-                })
-            };
-            rows.push(
+                let connect = {
+                    let (workspace, token) = (self.workspace.clone(), field.clone());
+                    connect("connect").on_click(move |_, _, cx| {
+                        let value = token.read(cx).value().trim().to_owned();
+                        if !value.is_empty() {
+                            let credentials = tracker::Credentials { token: value, ..tracker::Credentials::default() };
+                            let _ =
+                                workspace.update(cx, |workspace, cx| workspace.connect_tracker(kind, credentials, cx));
+                        }
+                    })
+                };
                 Row::new(
-                    Section::Tracker,
-                    format!("Connect {name}"),
+                    Section::Integrations,
+                    name,
                     format!("A personal token. Akyba keeps it only on this Mac. {status}"),
                     div()
                         .flex()
                         .items_center()
                         .gap(len(space::SPACE_2))
-                        .child(div().flex_1().child(crate::chrome::input(if kind == tracker::Kind::Linear {
-                            &self.linear_key
-                        } else {
-                            &self.token
-                        })))
-                        .child(create_token("tracker-create", create_at))
+                        .child(div().flex_1().child(crate::chrome::input(field)))
+                        .child(create_token(kind, create_at))
                         .child(connect),
                 )
-                .wide(),
-            );
-        }
-        if let tracker::Connect::Site { create_at } = kind.connect() {
-            rows.push(self.site_row(name, create_at, status));
-        }
-        if let tracker::Connect::Cli { command } = kind.connect() {
-            let check = {
+                .wide()
+            }
+            tracker::Connect::Site { create_at } => {
+                let connect = {
+                    let (workspace, site, email, token) =
+                        (self.workspace.clone(), self.site.clone(), self.email.clone(), self.site_token.clone());
+                    connect("connect").on_click(move |_, _, cx| {
+                        let credentials = tracker::Credentials {
+                            site: site.read(cx).value().trim().to_owned(),
+                            email: email.read(cx).value().trim().to_owned(),
+                            token: token.read(cx).value().trim().to_owned(),
+                        };
+                        if [&credentials.site, &credentials.email, &credentials.token]
+                            .iter()
+                            .all(|value| !value.is_empty())
+                        {
+                            let _ =
+                                workspace.update(cx, |workspace, cx| workspace.connect_tracker(kind, credentials, cx));
+                        }
+                    })
+                };
+                Row::new(
+                    Section::Integrations,
+                    name,
+                    format!("Your site, email and an API token. Akyba keeps them only on this Mac. {status}"),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(len(space::SPACE_2))
+                        .child(div().flex_1().child(crate::chrome::input(&self.site)))
+                        .child(div().flex_1().child(crate::chrome::input(&self.email)))
+                        .child(div().flex_1().child(crate::chrome::input(&self.site_token)))
+                        .child(create_token(kind, create_at))
+                        .child(connect),
+                )
+                .wide()
+            }
+            tracker::Connect::Cli { .. } => {
                 let workspace = self.workspace.clone();
-                chrome::button("tracker-check", "Check again", None, false).on_click(move |_, _, cx| {
-                    let _ = workspace.update(cx, |workspace, cx| workspace.choose_tracker(kind, cx));
-                })
-            };
-            rows.push(Row::new(
-                Section::Tracker,
-                format!("Sign in for {name}"),
-                format!("Run {command} in a terminal; Akyba uses its sign-in and keeps nothing of its own. {status}"),
-                check,
-            ));
+                Row::new(
+                    Section::Integrations,
+                    name,
+                    format!("Uses your gh sign-in. {status}"),
+                    connect("check").on_click(move |_, _, cx| {
+                        let _ = workspace.update(cx, |workspace, cx| workspace.check_tracker(kind, cx));
+                    }),
+                )
+            }
+            tracker::Connect::Nothing => Row::new(Section::Integrations, name, status, div()),
         }
-        rows
     }
 
-    /// Tracker: which one tickets come from, then connecting it, then what starting work on a
-    /// ticket does. With None chosen, the choice is all there is.
-    fn tracker(&self, cx: &mut Context<Self>) -> Vec<Row> {
+    /// Integrations: a card for each tracker, any number connected at once; then the repo
+    /// showing's settings in one place: which tickets it keeps to in each, and what starting work on
+    /// a ticket does.
+    fn integrations(&self, cx: &mut Context<Self>) -> Vec<Row> {
         let Some(workspace) = self.workspace.upgrade() else { return Vec::new() };
         let workspace_view = workspace.read(cx);
         let state = workspace_view.tracker();
-        let kind = state.kind;
+        let mut rows: Vec<Row> = tracker::Kind::CHOICES
+            .iter()
+            .filter(|&&kind| kind != tracker::Kind::None)
+            .map(|&kind| self.integration(kind, state.get(kind)))
+            .collect();
+        if !state.connected() {
+            return rows;
+        }
         let project = workspace_view.project_path().to_owned();
         let create_worktree = workspace_view.settings().project(&project).create_worktree;
         let project_name = project
             .file_name()
             .map_or_else(|| project.display().to_string(), |name| name.to_string_lossy().into_owned());
-        let name = state.name();
-        let status = state
-            .problem
-            .clone()
-            .or_else(|| state.loading.then(|| format!("Checking with {name}…")))
-            .unwrap_or_default();
-        let mut rows = vec![self.tracker_choice(kind)];
-        if kind == tracker::Kind::None {
-            return rows;
-        }
-        if !state.connected() {
-            rows.extend(self.connect_rows(kind, name, &status));
-            return rows;
-        }
-        let signed_in_with = match kind.connect() {
-            tracker::Connect::Cli { command } => command.split(' ').next(),
-            tracker::Connect::Token { .. } | tracker::Connect::Site { .. } | tracker::Connect::Nothing => None,
-        };
-        let account = match (state.account.clone(), signed_in_with) {
-            (Some(who), Some(tool)) => format!("Signed in with {tool} as {who}."),
-            (Some(who), None) => format!("Connected to {who}."),
-            (None, _) => "Connected.".to_owned(),
-        };
-        let disconnect = {
-            let workspace = self.workspace.clone();
-            chrome::button("tracker-disconnect", "Disconnect", None, false).on_click(move |_, _, cx| {
-                let _ = workspace.update(cx, Workspace::disconnect_tracker);
-            })
-        };
         let worktree = {
             let (workspace, worktree_project) = (self.workspace.clone(), project.clone());
             chrome::switch("ticket-worktree", create_worktree, move |on: &bool, _, cx| {
@@ -936,41 +944,30 @@ impl SettingsView {
                 });
             })
         };
-        // Only a tracker connected with something saved can be disconnected.
-        let disconnect = matches!(kind.connect(), tracker::Connect::Token { .. } | tracker::Connect::Site { .. })
-            .then_some(disconnect);
-        rows.push(Row::new(
-            Section::Tracker,
-            name,
-            format!("{account} ⌘⇧N starts an agent on one of your tickets. {status}"),
-            div().children(disconnect),
-        ));
-        rows.extend(self.scope_rows(&project, &project_name, cx));
-        rows.extend([
+        let mut repo = self.scope_rows(&project, cx);
+        repo.extend([
             Row::new(
-                Section::Tracker,
-                format!("Starting Claude Code on a ticket in {project_name}"),
-                format!(
-                    "Runs in the new pane. {{ticket}} becomes the ticket's id ({}), {{title}} its title. To have the agent start straight away, give it a first message: claude -n {{ticket}} \"/start {{ticket}}\".",
-                    kind.example_key()
-                ),
+                Section::Integrations,
+                "Starting Claude Code on a ticket",
+                "Runs in the new pane. {ticket} becomes the ticket's id (ABC-123), {title} its title. To have the agent start straight away, give it a first message: claude -n {ticket} \"/start {ticket}\". ⌘⇧N starts an agent on one of your tickets.",
                 crate::chrome::input(&self.command),
             )
             .wide(),
             Row::new(
-                Section::Tracker,
-                format!("Starting Codex on a ticket in {project_name}"),
+                Section::Integrations,
+                "Starting Codex on a ticket",
                 "The same for Codex, which has no flag to name its session: codex \"Work on {ticket}: {title}\".",
                 crate::chrome::input(&self.codex_command),
             )
             .wide(),
             Row::new(
-                Section::Tracker,
+                Section::Integrations,
                 "A worktree per ticket",
                 "Akyba makes a git worktree next to the project, on a branch named after the ticket, and opens the pane there. Off when the command sets up its own.",
                 worktree,
             ),
         ]);
+        rows.extend(repo.into_iter().map(|row| row.under(project_name.clone())));
         rows
     }
 
@@ -989,7 +986,7 @@ impl SettingsView {
         rows.extend(self.codex(&settings, cx).into_iter().map(|row| row.under(Agent::Codex.name())));
         rows.extend(SHORTCUTS.iter().map(|shortcut| self.shortcut_row(shortcut, &settings, cx)));
         rows.extend(self.phone(&settings, cx));
-        rows.extend(self.tracker(cx));
+        rows.extend(self.integrations(cx));
         rows
     }
 
@@ -1318,7 +1315,18 @@ pub fn open(
     });
 }
 
+/// The open-sprint switch's id for `kind`: one per tracker, as several can show at once.
+fn sprint_switch(kind: tracker::Kind) -> &'static str {
+    match kind {
+        tracker::Kind::Jira => "scope-sprint-jira",
+        tracker::Kind::Linear => "scope-sprint-linear",
+        tracker::Kind::ClickUp => "scope-sprint-clickup",
+        _ => "scope-sprint",
+    }
+}
+
 /// "Create a token": opens the page where the tracker makes one, signed in as you there.
-fn create_token(id: &'static str, url: &'static str) -> gpui_kit::Stateful<gpui_kit::Div> {
-    chrome::button(id, "Create a token", None, false).on_click(move |_, _, cx| cx.open_url(url))
+fn create_token(kind: tracker::Kind, url: &'static str) -> gpui_kit::Stateful<gpui_kit::Div> {
+    chrome::button(SharedString::from(format!("create-token-{}", kind.name())), "Create a token", None, false)
+        .on_click(move |_, _, cx| cx.open_url(url))
 }

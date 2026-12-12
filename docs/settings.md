@@ -28,9 +28,10 @@ panels (sidebar, editor, tickets) were showing, so Akyba opens with the same one
 - **Phone** (off until you turn it on): Akyba on your phone, over Tailscale. Each phone asks once and
   you allow it in a dialog; the phones allowed are listed here, and removing one lets it go at once.
   Also in the menu bar: Akyba → Connect Phone….
-- **Tracker** (optional): where tickets come from: None, ClickUp, GitHub Issues, Jira or Linear. For
-  ClickUp and Linear your API key, for Jira your site, email and API token, kept in a file only you can read; GitHub
-  Issues uses `gh`'s own sign-in. Plus, for each project, the
+- **Integrations** (optional): where tickets come from: ClickUp, GitHub Issues, Jira and Linear,
+  each with its own Connect, any number at once. For ClickUp and Linear your API key, for Jira your
+  site, email and API token, kept in a file only you can read; GitHub Issues uses `gh`'s own
+  sign-in. Plus, for the repo showing, which tickets it keeps to in each tracker, the
   commands a ticket starts, one for each agent (`claude -n {ticket}` and `codex` by default;
   `claude -n {ticket} "/start {ticket}"` sends the agent a first message, so it starts working at
   once) and whether it gets its own worktree.

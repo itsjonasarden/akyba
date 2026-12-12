@@ -42,8 +42,11 @@ pub struct Settings {
     pub show_usage: bool,
     /// Which tickets the Tickets panel shows.
     pub ticket_filter: akyba_core::tracker::Filter,
-    /// The tracker tickets come from. Missing in settings from before trackers were one shape: a
-    /// saved ClickUp token then means ClickUp, so nothing changes for anyone.
+    /// The trackers connected, in no particular order. Missing in settings from before there
+    /// was a choice: a saved ClickUp token then means ClickUp, so nothing changes for anyone.
+    pub trackers: Option<Vec<crate::tracker::Kind>>,
+    /// The one tracker settings chose before several could be connected; read once, as `trackers`.
+    #[serde(skip_serializing)]
     pub tracker: Option<crate::tracker::Kind>,
     /// A worktree's env files are links to the main checkout's, so every worktree has the same
     /// values (`akyba_core::shared_env`).
@@ -262,6 +265,7 @@ impl Default for Settings {
             terminal: TerminalSettings::default(),
             show_usage: true,
             ticket_filter: akyba_core::tracker::Filter::default(),
+            trackers: None,
             tracker: None,
             share_env_files: true,
             phone: false,
@@ -297,6 +301,12 @@ pub fn load() -> Settings {
 
 /// Settings written by an older Akyba, in today's terms.
 fn upgrade(mut settings: Settings) -> Settings {
+    // Before several trackers: the one chosen becomes the list, and None an empty one.
+    if let Some(kind) = settings.tracker.take()
+        && settings.trackers.is_none()
+    {
+        settings.trackers = Some([kind].into_iter().filter(|kind| *kind != crate::tracker::Kind::None).collect());
+    }
     // 0.1.29 kept only Claude Code's resume command; what comes before `--resume` starts it.
     if let Some(resume) = settings.claude_resume.take()
         && let Some(command) = resume.trim().strip_suffix("--resume").map(str::trim)
@@ -368,6 +378,26 @@ pub fn startup_project() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use akyba_design::Appearance;
+
+    #[test]
+    fn the_one_tracker_chosen_before_becomes_the_list() {
+        use crate::tracker::Kind;
+        let read = |json: &str| upgrade(serde_json::from_str::<Settings>(json).expect("reads")).trackers;
+        assert_eq!(read(r#"{"tracker": "jira"}"#), Some(vec![Kind::Jira]));
+        assert_eq!(read(r#"{"tracker": "none"}"#), Some(Vec::new()), "chosen none stays none");
+        assert_eq!(read("{}"), None, "never chosen: the saved ClickUp token decides later");
+        assert_eq!(read(r#"{"trackers": ["linear", "jira"]}"#), Some(vec![Kind::Linear, Kind::Jira]));
+        assert_eq!(
+            read(r#"{"tracker": "clickup", "trackers": ["linear"]}"#),
+            Some(vec![Kind::Linear]),
+            "the list wins"
+        );
+        let written =
+            serde_json::to_value(upgrade(serde_json::from_str::<Settings>(r#"{"tracker": "jira"}"#).expect("reads")))
+                .expect("writes");
+        assert!(written.get("tracker").is_none(), "the old key isn't written again");
+        assert_eq!(written["trackers"], serde_json::json!(["jira"]));
+    }
 
     use super::*;
 

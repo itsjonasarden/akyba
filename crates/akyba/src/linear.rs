@@ -152,13 +152,13 @@ pub fn forget() {
 fn made_up_issues() -> Vec<Ticket> {
     let issue = |number: u32, title: &str, status: &str, stage: Stage, project: &str, priority: &str| Ticket {
         id: format!("issue-{number}"),
-        key: format!("ABC-{number}"),
+        key: format!("WEB-{number}"),
         title: title.to_owned(),
         status: status.to_owned(),
         status_color: None,
         source: "Linear".to_owned(),
         stage: Some(stage),
-        url: format!("https://linear.app/acme/issue/ABC-{number}"),
+        url: format!("https://linear.app/acme/issue/WEB-{number}"),
         group: Some("Acme Web".to_owned()),
         list: Some(project.to_owned()),
         priority: Some(priority.to_owned()),
@@ -166,9 +166,8 @@ fn made_up_issues() -> Vec<Ticket> {
         due: None,
     };
     vec![
-        issue(240, "Filter on every list page", "In Progress", Stage::Doing, "Lists", "high"),
-        issue(251, "Retry failed webhooks with backoff", "In Review", Stage::Doing, "Payments", "urgent"),
-        issue(224, "Name sessions after their ticket", "Todo", Stage::ToDo, "Lists", "normal"),
-        issue(262, "Export the customer list as CSV", "Backlog", Stage::ToDo, "Payments", "low"),
+        issue(31, "Dark mode for the invoice page", "In Progress", Stage::Doing, "Billing", "high"),
+        issue(38, "Keyboard shortcuts for the table", "Todo", Stage::ToDo, "Lists", "normal"),
+        issue(42, "Empty state for search", "Backlog", Stage::ToDo, "Lists", "low"),
     ]
 }

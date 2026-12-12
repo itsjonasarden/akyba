@@ -274,15 +274,43 @@ impl TicketsView {
 
 impl TicketsView {
     /// The tickets, under a heading for each status.
+    /// The tickets by status; with several trackers connected, a section per tracker first, its
+    /// name as the label, and the statuses inside.
     fn render_list(
         tickets: &[Ticket],
         running: &HashSet<String>,
         state_name: &'static str,
+        several: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let groups = tracker::by_status(tickets);
         let mut list = div().id("tickets-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col();
-        for (status, group) in groups {
+        if !several {
+            return Self::render_statuses(list, tickets, running, state_name, cx).into_any_element();
+        }
+        for (source, tickets) in tracker::by_source(tickets) {
+            list = list.child(
+                div()
+                    .pt(len(space::SPACE_4))
+                    .px(len(space::SPACE_2))
+                    .text_scale(text::LABEL)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme::color(color::INK_MUTED))
+                    .child(source),
+            );
+            list = Self::render_statuses(list, &tickets, running, state_name, cx);
+        }
+        list.into_any_element()
+    }
+
+    /// `tickets` grouped by status, each group under its name and count.
+    fn render_statuses(
+        mut list: gpui_kit::Stateful<gpui_kit::Div>,
+        tickets: &[Ticket],
+        running: &HashSet<String>,
+        state_name: &'static str,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        for (status, group) in tracker::by_status(tickets) {
             list = list.child(
                 div()
                     .flex()
@@ -301,7 +329,7 @@ impl TicketsView {
                 list = list.child(Self::render_ticket(ticket, running.contains(ticket.key()), state_name, cx));
             }
         }
-        list.into_any_element()
+        list
     }
 }
 
@@ -326,7 +354,7 @@ impl Render for TicketsView {
         let running: HashSet<String> = workspace.read(cx).tickets_with_agents(cx);
         let state_name = state.name();
         let note = if !state.connected() {
-            Some("Choose a tracker in Settings to see the tickets assigned to you here.")
+            Some("Connect a tracker in Settings → Integrations to see the tickets assigned to you here.")
         } else if state.loading {
             Some("Reading your tickets…")
         } else if tickets.is_empty() && all.is_empty() {
@@ -336,9 +364,9 @@ impl Render for TicketsView {
         } else {
             None
         };
-        let problem = state.problem.clone();
+        let problem = state.problem().map(str::to_owned);
         let connected = state.connected();
-        let list = Self::render_list(&tickets, &running, state_name, cx);
+        let list = Self::render_list(&tickets, &running, state_name, state.several(), cx);
         chrome::panel()
             .pb(len(space::SPACE_1))
             .gap(len(space::SPACE_1))

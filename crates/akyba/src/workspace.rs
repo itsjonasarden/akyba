@@ -1,6 +1,6 @@
 //! The window's root: the title bar and the grid of terminal panes, each with tabs.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -674,30 +674,44 @@ fn read_checkouts(
     (checkouts, pull_requests, notes)
 }
 
-/// The window's tracker and its tickets. One tracker for the window; kept in one place so that one
-/// per repo, later, stays a change here.
+/// One tracker the window is connected to, or connecting.
 #[derive(Default)]
-pub struct TrackerState {
-    /// Which tracker is chosen, connected or not.
+pub struct Connection {
     pub kind: tracker::Kind,
-    /// The chosen tracker, once connected.
+    /// The tracker, once connected.
     pub tracker: Option<Arc<dyn tracker::Tracker>>,
     /// Who the connection belongs to, once checked.
     pub account: Option<String>,
-    /// The last thing that went wrong, shown in Settings and the ticket picker.
+    /// The last thing that went wrong with it, shown in Settings.
     pub problem: Option<String>,
-    /// Open tickets assigned to you in every repo's scope together, refreshed every minute: what a
-    /// pane's ticket and the phone are found in.
-    pub tickets: Vec<Ticket>,
-    /// Each repo's tickets, as far as its scope reaches.
-    pub by_project: HashMap<PathBuf, Vec<Ticket>>,
-    /// What a repo's scope can keep to, once read.
+    /// Checking what was typed in.
+    pub busy: bool,
+    /// What a repo's scope can keep to in it, once read.
     pub choices: Option<Vec<Choice>>,
+}
+
+impl Connection {
+    /// Its name, for its messages ("Checking with Jira…").
+    pub fn name(&self) -> &'static str {
+        self.tracker.as_ref().map_or(self.kind.name(), |tracker| tracker.name())
+    }
+}
+
+/// The window's trackers and their tickets: any number connected at once, their tickets together.
+#[derive(Default)]
+pub struct TrackerState {
+    /// One per tracker connected or connecting, by kind.
+    pub connections: Vec<Connection>,
+    /// Open tickets assigned to you in every tracker and every repo's scope together, refreshed
+    /// every minute: what a pane's ticket and the phone are found in.
+    pub tickets: Vec<Ticket>,
+    /// Each repo's tickets, as far as its scopes reach.
+    pub by_project: HashMap<PathBuf, Vec<Ticket>>,
     pub loading: bool,
 }
 
-/// What one refresh read: each repo's tickets, all of them once, what a scope can keep to, and
-/// the first thing that went wrong.
+/// What one refresh read from one tracker: each repo's tickets, all of them once, what a scope
+/// can keep to, and the first thing that went wrong.
 struct Fetched {
     by_project: HashMap<PathBuf, Vec<Ticket>>,
     all: Vec<Ticket>,
@@ -705,7 +719,7 @@ struct Fetched {
     problem: Option<String>,
 }
 
-/// Reads each repo's tickets with one call per distinct reach. Blocks.
+/// Reads each repo's tickets from one tracker with one call per distinct reach. Blocks.
 fn fetch_tickets(tracker: &dyn tracker::Tracker, scopes: Vec<(PathBuf, Scope)>, want_choices: bool) -> Fetched {
     let keeps_to_repo = tracker.keeps_to_repo();
     let mut fetched: HashMap<tracker::Reach, Result<Vec<Ticket>, String>> = HashMap::new();
@@ -727,7 +741,7 @@ fn fetch_tickets(tracker: &dyn tracker::Tracker, scopes: Vec<(PathBuf, Scope)>, 
     }
     let mut all: Vec<Ticket> = Vec::new();
     for ticket in fetched.into_values().flatten().flatten() {
-        if !all.iter().any(|seen| seen.id == ticket.id) {
+        if !all.iter().any(|seen| seen.same(&ticket)) {
             all.push(ticket);
         }
     }
@@ -736,8 +750,33 @@ fn fetch_tickets(tracker: &dyn tracker::Tracker, scopes: Vec<(PathBuf, Scope)>, 
 }
 
 impl TrackerState {
+    /// Whether any tracker is connected.
     pub fn connected(&self) -> bool {
-        self.tracker.is_some()
+        self.live().next().is_some()
+    }
+
+    /// Whether more than one is: lists then say which tracker each ticket is from.
+    pub fn several(&self) -> bool {
+        self.live().nth(1).is_some()
+    }
+
+    /// The connected trackers.
+    pub fn live(&self) -> impl Iterator<Item = &Connection> {
+        self.connections.iter().filter(|connection| connection.tracker.is_some())
+    }
+
+    /// `kind`'s connection, connected or connecting.
+    pub fn get(&self, kind: tracker::Kind) -> Option<&Connection> {
+        self.connections.iter().find(|connection| connection.kind == kind)
+    }
+
+    fn entry(&mut self, kind: tracker::Kind) -> &mut Connection {
+        if let Some(at) = self.connections.iter().position(|connection| connection.kind == kind) {
+            return &mut self.connections[at];
+        }
+        self.connections.push(Connection { kind, ..Connection::default() });
+        self.connections.sort_by_key(|connection| connection.kind);
+        self.connections.iter_mut().find(|connection| connection.kind == kind).expect("just added")
     }
 
     /// `project`'s tickets; all of them before a refresh has read each repo's (the demo's).
@@ -745,20 +784,28 @@ impl TrackerState {
         self.by_project.get(project).map_or(&self.tickets, Vec::as_slice)
     }
 
-    /// The tracker's name, for its messages ("Checking with …").
+    /// Who's being asked, for "Checking with …": the one tracker, or all of them.
     pub fn name(&self) -> &'static str {
-        self.tracker.as_ref().map_or(self.kind.name(), |tracker| tracker.name())
+        let mut live = self.live();
+        match (live.next(), live.next()) {
+            (Some(only), None) => only.name(),
+            _ => "your trackers",
+        }
     }
 
-    /// What the tracker calls a ticket's largest grouping, for the Tickets panel's filter.
-    pub fn group_name(&self) -> &'static str {
-        self.tracker.as_ref().map_or("Group", |tracker| tracker.group_name())
+    /// The first thing that went wrong in any of them.
+    pub fn problem(&self) -> Option<&str> {
+        self.connections.iter().find_map(|connection| connection.problem.as_deref())
     }
 
-    /// What the tracker calls its two groupings, for the filter's headings ("Space" and "List";
-    /// "Project" and "Type" in Jira).
+    /// What the trackers call their two groupings, for the filter's headings: the one tracker's
+    /// own words ("Space" and "List"; "Project" and "Type" in Jira), or plain ones for several.
     pub fn grouping_names(&self) -> (&'static str, &'static str) {
-        (self.group_name(), self.tracker.as_ref().map_or("List", |tracker| tracker.list_name()))
+        let mut live = self.live().filter_map(|connection| connection.tracker.as_ref());
+        match (live.next(), live.next()) {
+            (Some(only), None) => (only.group_name(), only.list_name()),
+            _ => ("Group", "List"),
+        }
     }
 }
 
@@ -1102,40 +1149,52 @@ impl Workspace {
     /// What changes outside Akyba without telling it, read again on timers: the tracker's tickets,
     /// branches and pull requests, and the servers panes run.
     fn keep_fresh(window: &mut Window, cx: &mut Context<Self>) {
-        // The chosen tracker, connected with what was saved for it, turns tickets on; what was saved
-        // is read off the main thread. Settings from before there was a choice mean ClickUp when a
+        // The trackers connected, with what was saved for each, turn tickets on; what was saved is
+        // read off the main thread. Settings from before there was a choice mean ClickUp when a
         // ClickUp token is saved.
         cx.spawn_in(window, async move |this, cx| {
-            let chosen = this.update(cx, |this, _| this.settings.tracker).ok().flatten();
-            let (kind, connected) = cx
+            let chosen = this.update(cx, |this, _| this.settings.trackers.clone()).ok().flatten();
+            let remembered = chosen.is_some();
+            let saved = cx
                 .background_spawn(async move {
-                    let kind = chosen.unwrap_or_else(|| {
-                        if clickup::token().is_some() { tracker::Kind::ClickUp } else { tracker::Kind::None }
+                    let kinds = chosen.unwrap_or_else(|| {
+                        if clickup::token().is_some() { vec![tracker::Kind::ClickUp] } else { Vec::new() }
                     });
-                    let connected = kind.saved();
-                    let account = connected.as_ref().and_then(|tracker| tracker.account().ok());
-                    (kind, connected.map(|tracker| (tracker, account)))
+                    kinds
+                        .into_iter()
+                        .filter_map(|kind| {
+                            let connected = kind.saved()?;
+                            let account = connected.account().ok();
+                            Some((kind, connected, account))
+                        })
+                        .collect::<Vec<_>>()
                 })
                 .await;
-            // A tracker set up meanwhile (the demo's) stays.
-            let free = this.update(cx, |this, _| !this.tracker.connected()).unwrap_or(false);
-            if free {
-                let _ = this.update(cx, |this, _| this.tracker.kind = kind);
-            }
-            if let Some((connected, account)) = connected.filter(|_| free) {
-                let _ = this.update_in(cx, |this, window, cx| {
-                    this.tracker.tracker = Some(connected);
-                    this.tracker.account = account;
-                    // The Tickets panel waits for the tracker before it reopens: without it, it's
+            let _ = this.update_in(cx, |this, window, cx| {
+                if !remembered {
+                    let kinds: Vec<tracker::Kind> = saved.iter().map(|(kind, _, _)| *kind).collect();
+                    this.change_settings(|settings| settings.trackers = Some(kinds), cx);
+                }
+                for (kind, connected, account) in saved {
+                    // A tracker set up meanwhile (the demo's) stays.
+                    let connection = this.tracker.entry(kind);
+                    if connection.tracker.is_none() {
+                        connection.tracker = Some(connected);
+                        connection.account = account;
+                    }
+                }
+                if this.tracker.connected() {
+                    // The Tickets panel waits for a tracker before it reopens: without one, it's
                     // empty.
                     if this.settings.panels.tickets {
                         this.open_tickets(window, cx);
                     } else {
                         this.refresh_tickets(cx);
                     }
-                });
-            }
-            // Statuses change in the tracker; a minute is fresh enough and far under its rate limits.
+                }
+            });
+            // Statuses change in the trackers; a minute is fresh enough and far under their rate
+            // limits.
             loop {
                 cx.background_executor().timer(std::time::Duration::from_secs(60)).await;
                 if this.update(cx, Workspace::refresh_tickets).is_err() {
@@ -1598,95 +1657,147 @@ impl Workspace {
         &self.tracker
     }
 
-    /// Chooses the tracker tickets come from (Settings), connecting it with what was saved for it.
-    /// None leaves no ticket anywhere.
-    pub fn choose_tracker(&mut self, kind: tracker::Kind, cx: &mut Context<Self>) {
-        self.change_settings(|settings| settings.tracker = Some(kind), cx);
-        self.tracker = TrackerState { kind, ..TrackerState::default() };
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let saved = cx
-                .background_spawn(async move {
-                    let saved = kind.saved();
-                    let account = saved.as_ref().and_then(|tracker| tracker.account().ok());
-                    saved.map(|tracker| (tracker, account))
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if let Some((tracker, account)) = saved.filter(|_| this.tracker.kind == kind) {
-                    this.tracker.tracker = Some(tracker);
-                    this.tracker.account = account;
-                    this.refresh_tickets(cx);
+    /// Adds `kind` to the trackers settings keep connected, or takes it out.
+    fn remember_tracker(&mut self, kind: tracker::Kind, connected: bool, cx: &mut Context<Self>) {
+        self.change_settings(
+            move |settings| {
+                let kinds = settings.trackers.get_or_insert_with(Vec::new);
+                kinds.retain(|known| *known != kind);
+                if connected {
+                    kinds.push(kind);
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 
-    /// Connects the chosen tracker with what was typed in: checked, then saved.
-    pub fn connect_tracker(&mut self, credentials: tracker::Credentials, cx: &mut Context<Self>) {
-        let kind = self.tracker.kind;
-        self.tracker.problem = None;
-        self.tracker.loading = true;
+    /// Takes a connection made off the main thread: the tracker and who it's for, or what went
+    /// wrong.
+    fn connected_to(
+        &mut self,
+        kind: tracker::Kind,
+        checked: Result<(Arc<dyn tracker::Tracker>, String), String>,
+        cx: &mut Context<Self>,
+    ) {
+        let connection = self.tracker.entry(kind);
+        connection.busy = false;
+        match checked {
+            Ok((tracker, account)) => {
+                connection.tracker = Some(tracker);
+                connection.account = Some(account);
+                connection.problem = None;
+                self.remember_tracker(kind, true, cx);
+                self.refresh_tickets(cx);
+            }
+            Err(problem) => connection.problem = Some(problem),
+        }
+        cx.notify();
+    }
+
+    /// Connects `kind` with what was typed in: checked, then saved.
+    pub fn connect_tracker(&mut self, kind: tracker::Kind, credentials: tracker::Credentials, cx: &mut Context<Self>) {
+        let connection = self.tracker.entry(kind);
+        connection.problem = None;
+        connection.busy = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let checked = cx.background_spawn(async move { kind.connect_with(&credentials) }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.tracker.loading = false;
-                match checked {
-                    Ok((tracker, account)) => {
-                        this.tracker.tracker = Some(tracker);
-                        this.tracker.account = Some(account);
-                        this.refresh_tickets(cx);
-                    }
-                    Err(problem) => this.tracker.problem = Some(problem),
-                }
-                cx.notify();
-            });
+            let _ = this.update(cx, |this, cx| this.connected_to(kind, checked, cx));
         })
         .detach();
     }
 
-    /// Disconnects the tracker and forgets what connected it; it stays chosen.
-    pub fn disconnect_tracker(&mut self, cx: &mut Context<Self>) {
-        let kind = self.tracker.kind;
+    /// Connects `kind` with a sign-in it keeps itself (`gh`), checked off the main thread.
+    pub fn check_tracker(&mut self, kind: tracker::Kind, cx: &mut Context<Self>) {
+        self.tracker.entry(kind).busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let checked = cx
+                .background_spawn(async move {
+                    let tracker = kind.saved().ok_or_else(|| format!("{} isn't signed in yet.", kind.name()))?;
+                    let account = tracker.account()?;
+                    Ok((tracker, account))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| this.connected_to(kind, checked, cx));
+        })
+        .detach();
+    }
+
+    /// Disconnects `kind` and forgets what connected it; its tickets go.
+    pub fn disconnect_tracker(&mut self, kind: tracker::Kind, cx: &mut Context<Self>) {
         kind.forget();
-        self.tracker = TrackerState { kind, ..TrackerState::default() };
+        let name = self.tracker.get(kind).map(Connection::name);
+        self.tracker.connections.retain(|connection| connection.kind != kind);
+        if let Some(name) = name {
+            self.tracker.tickets.retain(|ticket| ticket.source != name);
+            for tickets in self.tracker.by_project.values_mut() {
+                tickets.retain(|ticket| ticket.source != name);
+            }
+        }
+        self.remember_tracker(kind, false, cx);
         cx.notify();
     }
 
-    /// Reads the open tickets again, off the main thread: each repo's as far as its scope reaches,
-    /// with one fetch for repos that reach as far, so the refresh costs no more than one repo's.
-    /// What a repo's scope can keep to is read once, for Settings.
+    /// Reads the open tickets again from every tracker, off the main thread: each repo's as far as
+    /// its scope reaches, with one fetch for repos that reach as far, so the refresh costs no more
+    /// than one repo's per tracker. What a repo's scope can keep to is read once, for Settings.
     pub fn refresh_tickets(&mut self, cx: &mut Context<Self>) {
-        let Some(tracker) = self.tracker.tracker.clone() else { return };
+        let trackers: Vec<(tracker::Kind, Arc<dyn tracker::Tracker>, bool)> = self
+            .tracker
+            .live()
+            .filter_map(|connection| {
+                Some((connection.kind, Arc::clone(connection.tracker.as_ref()?), connection.choices.is_none()))
+            })
+            .collect();
+        if trackers.is_empty() {
+            return;
+        }
         self.tracker.loading = self.tracker.tickets.is_empty();
-        let kind = self.tracker.kind;
         let mut projects = self.projects.clone();
         if projects.is_empty() {
             projects.push(self.project.clone());
         }
-        let scopes: Vec<(PathBuf, Scope)> = projects
+        let scopes: Vec<(PathBuf, BTreeMap<tracker::Kind, Scope>)> = projects
             .into_iter()
-            .map(|project| {
-                let scope = self.settings.project(&project).ticket_scope.get(&kind).cloned().unwrap_or_default();
-                (project, scope)
-            })
+            .map(|project| (project.clone(), self.settings.project(&project).ticket_scope))
             .collect();
-        let want_choices = self.tracker.choices.is_none();
         cx.spawn(async move |this, cx| {
-            let fetched =
-                cx.background_spawn(async move { fetch_tickets(tracker.as_ref(), scopes, want_choices) }).await;
+            let fetched = cx
+                .background_spawn(async move {
+                    trackers
+                        .into_iter()
+                        .map(|(kind, tracker, want_choices)| {
+                            let scopes = scopes
+                                .iter()
+                                .map(|(project, scopes)| {
+                                    (project.clone(), scopes.get(&kind).cloned().unwrap_or_default())
+                                })
+                                .collect();
+                            (kind, fetch_tickets(tracker.as_ref(), scopes, want_choices))
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 this.tracker.loading = false;
-                if let Some(choices) = fetched.choices {
-                    this.tracker.choices = Some(choices);
+                let (mut all, mut by_project): (Vec<Ticket>, HashMap<PathBuf, Vec<Ticket>>) = Default::default();
+                let mut read_any = false;
+                for (kind, fetched) in fetched {
+                    let connection = this.tracker.entry(kind);
+                    if let Some(choices) = fetched.choices {
+                        connection.choices = Some(choices);
+                    }
+                    connection.problem = fetched.problem;
+                    read_any |= !fetched.by_project.is_empty();
+                    all.extend(fetched.all);
+                    for (project, tickets) in fetched.by_project {
+                        by_project.entry(project).or_default().extend(tickets);
+                    }
                 }
-                this.tracker.problem = fetched.problem;
-                if !fetched.by_project.is_empty() {
-                    this.tracker.tickets = fetched.all;
-                    this.tracker.by_project = fetched.by_project;
+                if read_any {
+                    this.tracker.tickets = all;
+                    this.tracker.by_project = by_project;
                 }
                 cx.notify();
             });
@@ -1694,14 +1805,13 @@ impl Workspace {
         .detach();
     }
 
-    /// The tickets for the repo showing, as far as its scope reaches.
+    /// The tickets for the repo showing, as far as its scopes reach.
     pub fn tickets_here(&self) -> &[Ticket] {
         self.tracker.tickets_for(&self.project)
     }
 
-    /// Keeps `project`'s tickets to `scope` for the chosen tracker, and reads them again.
-    pub fn set_ticket_scope(&mut self, project: PathBuf, scope: Scope, cx: &mut Context<Self>) {
-        let kind = self.tracker.kind;
+    /// Keeps `project`'s tickets in `kind` to `scope`, and reads them again.
+    pub fn set_ticket_scope(&mut self, project: PathBuf, kind: tracker::Kind, scope: Scope, cx: &mut Context<Self>) {
         self.change_settings(
             move |settings| {
                 let scopes = &mut settings.projects.entry(project).or_default().ticket_scope;
@@ -3104,7 +3214,6 @@ impl Workspace {
                     due: due.map(|days| now + days * day),
                 }
             };
-        self.tracker.kind = tracker::Kind::MadeUp;
         self.tracker.tickets = vec![
             ticket(
                 "a1",
@@ -3157,8 +3266,10 @@ impl Workspace {
         ];
         // The tickets come through a tracker like any other's, so everything that shows them is
         // shown working without reaching a real one.
-        self.tracker.tracker = Some(Arc::new(tracker::MadeUp(self.tracker.tickets.clone())));
-        self.tracker.account = Some("the demo".to_owned());
+        let made_up = Arc::new(tracker::MadeUp(self.tracker.tickets.clone()));
+        let connection = self.tracker.entry(tracker::Kind::MadeUp);
+        connection.tracker = Some(made_up);
+        connection.account = Some("the demo".to_owned());
         let workspace = cx.weak_entity();
         self.tickets_view = Some(cx.new(|cx| TicketsView::new(workspace, window, cx)));
         self.panels.tickets = true;
