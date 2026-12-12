@@ -20,7 +20,8 @@ Always read [general.md](ai-rules/general.md). Then load what the task touches, 
 
 ## The contract with the Mac
 
-What the phone and Akyba say to each other is defined once, in Rust:
+What the phone and Akyba say to each other is described in
+[docs/phone-protocol.md](../docs/phone-protocol.md) and defined once, in Rust:
 `crates/akyba-core/src/phone/protocol.rs` (messages) and `pairing.rs` (who may connect). The app
 follows it; it doesn't invent messages. A change to the protocol changes both sides in the same
 commit, with tests on both.
