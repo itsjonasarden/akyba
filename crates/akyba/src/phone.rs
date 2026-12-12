@@ -29,8 +29,8 @@ use crate::theme::TypeScale as _;
 use crate::workspace::{self, PhoneAction, PhonePane, Workspace};
 use crate::{chrome, settings, theme};
 
-/// The phone's web app, built into Akyba so the two never disagree about the protocol.
-const PAGE: &str = include_str!("../../../web/index.html");
+/// What a browser sees at the server's address: the phone talks to it through Akyba for iPhone.
+const PAGE: &str = "Akyba listens here for Akyba on your iPhone.";
 
 /// How often the pane list is looked at for changes while a phone is connected: often enough that
 /// an agent asking for you shows on the phone at once, rarely enough to cost nothing.

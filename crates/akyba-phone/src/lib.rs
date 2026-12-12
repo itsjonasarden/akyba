@@ -1,5 +1,6 @@
 //! Where phones reach Akyba (the Phone feature): a small HTTP and WebSocket server on the Mac's
-//! Tailscale address. It serves the phone's web app at `/` and a WebSocket per phone at `/socket`;
+//! Tailscale address. It answers a browser at `/` with a line saying what it is, and runs a WebSocket
+//! per phone at `/socket`;
 //! what goes over the socket is the app's business.
 //!
 //! Plain threads, like the bridge: one accepting, and for each phone one reading and one writing,
@@ -175,7 +176,7 @@ fn serve(mut stream: TcpStream, shared: &Arc<Shared>, events: &async_channel::Se
     };
     let path = request.path.unwrap_or_default().split('?').next().unwrap_or_default();
     match (request.method, path) {
-        (Some("GET"), "/") => respond(&mut stream, "200 OK", "text/html; charset=utf-8", shared.page),
+        (Some("GET"), "/") => respond(&mut stream, "200 OK", "text/plain; charset=utf-8", shared.page),
         (Some("GET"), "/socket") if header("upgrade").is_some_and(|value| value.eq_ignore_ascii_case("websocket")) => {
             let Some(key) = header("sec-websocket-key").map(str::to_owned) else {
                 return respond(&mut stream, "400 Bad Request", "text/plain", "");
