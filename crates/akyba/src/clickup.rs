@@ -69,7 +69,8 @@ pub fn forget_token() {
     }
 }
 
-fn agent() -> ureq::Agent {
+/// An HTTP client for trackers' APIs: the system's TLS, 15 seconds at most, statuses as answers.
+pub(crate) fn agent() -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).build();
     ureq::Agent::config_builder()
         .tls_config(tls)

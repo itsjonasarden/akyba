@@ -85,17 +85,12 @@ impl TicketsView {
 
     /// The filters: for each kind, the values the tickets have, as chips.
     fn render_filters(&self, tickets: &[Ticket], filter: &Filter, cx: &mut Context<Self>) -> impl IntoElement {
-        // What the tracker calls a ticket's largest grouping: ClickUp's spaces, another's projects.
-        let group_name =
-            self.workspace.upgrade().map_or("Group", |workspace| workspace.read(cx).tracker().group_name());
-        let mut statuses: Vec<String> = Vec::new();
-        for ticket in tickets {
-            if !statuses.contains(&ticket.status) {
-                statuses.push(ticket.status.clone());
-            }
-        }
-        statuses
-            .extend(filter.statuses.iter().filter(|status| !statuses.contains(status)).cloned().collect::<Vec<_>>());
+        // What the tracker calls its groupings: ClickUp's spaces and lists, Jira's projects and types.
+        let (group_name, list_name) = self
+            .workspace
+            .upgrade()
+            .map_or(("Group", "List"), |workspace| workspace.read(cx).tracker().grouping_names());
+        let statuses = statuses_of(tickets, filter);
         let present = |values: &mut dyn Iterator<Item = &String>, chosen: &BTreeSet<String>| -> Vec<String> {
             let mut all: BTreeSet<String> = values.cloned().collect();
             all.extend(chosen.iter().cloned());
@@ -171,7 +166,7 @@ impl TicketsView {
             ))
             .children(group("Due", due))
             .children(group(group_name, chips("space", spaces, &filter.groups, |filter| &mut filter.groups)))
-            .children(group("List", chips("list", lists, &filter.lists, |filter| &mut filter.lists)))
+            .children(group(list_name, chips("list", lists, &filter.lists, |filter| &mut filter.lists)))
             .children(group("Tags", chips("tag", tags, &filter.tags, |filter| &mut filter.tags)))
             .when(count > 0, |filters| {
                 filters.child(
@@ -420,4 +415,17 @@ impl Render for TicketsView {
             .child(list)
             .into_any_element()
     }
+}
+
+/// The statuses the tickets have, in the order they come, and any chosen in the filter that none
+/// has now, so it can still be unchosen.
+fn statuses_of(tickets: &[Ticket], filter: &Filter) -> Vec<String> {
+    let mut statuses: Vec<String> = Vec::new();
+    for ticket in tickets {
+        if !statuses.contains(&ticket.status) {
+            statuses.push(ticket.status.clone());
+        }
+    }
+    statuses.extend(filter.statuses.iter().filter(|status| !statuses.contains(status)).cloned().collect::<Vec<_>>());
+    statuses
 }

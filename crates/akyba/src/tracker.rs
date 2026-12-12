@@ -15,6 +15,11 @@ pub trait Tracker: Send + Sync {
     /// What it calls the largest grouping a ticket sits in, for the Tickets panel's filter
     /// ("Space"; a team or a project elsewhere).
     fn group_name(&self) -> &'static str;
+    /// What it calls the grouping within that, for the filter too: ClickUp's lists, Jira's issue
+    /// types.
+    fn list_name(&self) -> &'static str {
+        "List"
+    }
     /// Who the connection belongs to, to say it in Settings; its own words when it fails.
     fn account(&self) -> Result<String, String>;
     /// The open tickets assigned to you.
@@ -25,10 +30,21 @@ pub trait Tracker: Send + Sync {
 pub enum Connect {
     /// A personal token pasted in, with where to get one.
     Token { where_to_get_one: &'static str },
+    /// A site, an email and an API token, with where to get the token.
+    Site { where_to_get_one: &'static str },
     /// Signed in with a command-line tool that keeps the sign-in, with the command that does it.
     Cli { command: &'static str },
     /// Nothing to set up (the demo's made-up tickets).
     Nothing,
+}
+
+/// What connecting takes, as typed into Settings: a token, and for a site's tracker its address
+/// and your email too.
+#[derive(Default)]
+pub struct Credentials {
+    pub site: String,
+    pub email: String,
+    pub token: String,
 }
 
 /// The trackers Akyba knows, as Settings offers them and settings.json saves the choice.
@@ -41,6 +57,7 @@ pub enum Kind {
     ClickUp,
     #[serde(rename = "github")]
     GitHub,
+    Jira,
     /// The demo's made-up tickets, never saved as a choice.
     #[serde(skip)]
     MadeUp,
@@ -48,13 +65,14 @@ pub enum Kind {
 
 impl Kind {
     /// What Settings offers to choose.
-    pub const CHOICES: [Self; 3] = [Self::None, Self::ClickUp, Self::GitHub];
+    pub const CHOICES: [Self; 4] = [Self::None, Self::ClickUp, Self::GitHub, Self::Jira];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::None => "None",
             Self::ClickUp => "ClickUp",
             Self::GitHub => "GitHub Issues",
+            Self::Jira => "Jira",
             Self::MadeUp => "Made-up tickets",
         }
     }
@@ -63,7 +81,7 @@ impl Kind {
     pub fn example_key(self) -> &'static str {
         match self {
             Self::GitHub => "#12",
-            Self::None | Self::ClickUp | Self::MadeUp => "ABC-123",
+            Self::None | Self::ClickUp | Self::Jira | Self::MadeUp => "ABC-123",
         }
     }
 
@@ -71,6 +89,7 @@ impl Kind {
         match self {
             Self::ClickUp => Connect::Token { where_to_get_one: "ClickUp → Settings → Apps" },
             Self::GitHub => Connect::Cli { command: "gh auth login" },
+            Self::Jira => Connect::Site { where_to_get_one: "id.atlassian.com → Security → API tokens" },
             Self::None | Self::MadeUp => Connect::Nothing,
         }
     }
@@ -83,18 +102,25 @@ impl Kind {
             Self::GitHub => {
                 crate::github::GitHubIssues.account().is_ok().then(|| Arc::new(crate::github::GitHubIssues) as _)
             }
+            Self::Jira => crate::jira::saved().map(|jira| Arc::new(jira) as _),
             Self::None | Self::MadeUp => None,
         }
     }
 
-    /// Connects with `credential` (a token), checks it, and saves it: the tracker and who it's for.
+    /// Connects with what was typed in, checks it, and saves it: the tracker and who it's for.
     /// Blocks.
-    pub fn connect_with(self, credential: &str) -> Result<(Arc<dyn Tracker>, String), String> {
+    pub fn connect_with(self, credentials: &Credentials) -> Result<(Arc<dyn Tracker>, String), String> {
         match self {
             Self::ClickUp => {
-                let tracker = crate::clickup::ClickUp { token: credential.trim().to_owned() };
+                let tracker = crate::clickup::ClickUp { token: credentials.token.trim().to_owned() };
                 let account = tracker.account()?;
                 crate::clickup::save_token(&tracker.token)?;
+                Ok((Arc::new(tracker), account))
+            }
+            Self::Jira => {
+                let tracker = crate::jira::Jira::new(&credentials.site, &credentials.email, &credentials.token);
+                let account = tracker.account()?;
+                crate::jira::save(&tracker)?;
                 Ok((Arc::new(tracker), account))
             }
             Self::GitHub | Self::None | Self::MadeUp => Err("There is nothing to connect.".to_owned()),
@@ -103,8 +129,10 @@ impl Kind {
 
     /// Forgets what was saved to connect it.
     pub fn forget(self) {
-        if self == Self::ClickUp {
-            crate::clickup::forget_token();
+        match self {
+            Self::ClickUp => crate::clickup::forget_token(),
+            Self::Jira => crate::jira::forget(),
+            Self::None | Self::GitHub | Self::MadeUp => {}
         }
     }
 }

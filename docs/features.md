@@ -220,7 +220,8 @@ Removing a phone (Settings → Phone) asks first, as the phone does when it remo
 Choose a tracker in Settings → Tracker and connect it, and New agent (⌘⇧N) also searches the
 tickets assigned to you; ⌘⌥B shows them as a panel on the right, with filters for what the tracker
 has: status, priority, due date, its grouping (ClickUp's spaces, GitHub's repositories), list and
-tag. ClickUp takes a personal token. GitHub Issues uses `gh`'s sign-in (`gh auth login`) and shows
+tag. ClickUp takes a personal token, and Jira your site, email and an API token (it shows your
+open issues, by project and issue type, the square blue while one is in progress). GitHub Issues uses `gh`'s sign-in (`gh auth login`) and shows
 the open issues assigned to you in every repository; an issue's branch is its number and title
 (`12-filter-on-every-list-page`). Pick
 one, and Akyba opens a pane (in its own worktree if you like) and starts your agent on it. Without a

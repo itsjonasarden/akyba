@@ -17,6 +17,7 @@ mod gallery_view;
 mod github;
 mod history_view;
 mod impact_view;
+mod jira;
 mod keymap;
 mod languages;
 mod lineage_view;

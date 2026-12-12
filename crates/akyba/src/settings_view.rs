@@ -134,6 +134,10 @@ pub struct SettingsView {
     section: Section,
     search: Entity<InputState>,
     token: Entity<InputState>,
+    /// Jira's site, email and API token.
+    site: Entity<InputState>,
+    email: Entity<InputState>,
+    site_token: Entity<InputState>,
     command: Entity<InputState>,
     codex_command: Entity<InputState>,
     /// What starts Claude Code and Codex (Settings → Agents).
@@ -163,6 +167,9 @@ impl SettingsView {
         let (ticket_command, codex_command) = commands;
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
         let token = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("pk_…"));
+        let site = cx.new(|cx| InputState::new(window, cx).placeholder("acme.atlassian.net"));
+        let email = cx.new(|cx| InputState::new(window, cx).placeholder("you@acme.com"));
+        let site_token = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("API token"));
         let command = cx.new(|cx| InputState::new(window, cx).default_value(ticket_command));
         let codex_command = cx.new(|cx| InputState::new(window, cx).default_value(codex_command));
         let default = AgentCommands::default();
@@ -235,6 +242,9 @@ impl SettingsView {
             section,
             search,
             token,
+            site,
+            email,
+            site_token,
             command,
             codex_command,
             start_claude,
@@ -700,6 +710,40 @@ impl SettingsView {
         )
     }
 
+    /// Connecting a tracker on its own site (Jira): the site, your email and an API token.
+    fn site_row(&self, name: &'static str, where_to_get_one: &str, status: &str) -> Row {
+        let connect = {
+            let (workspace, site, email, token) =
+                (self.workspace.clone(), self.site.clone(), self.email.clone(), self.site_token.clone());
+            chrome::button("tracker-connect-site", "Connect", None, true).on_click(move |_, _, cx| {
+                let credentials = tracker::Credentials {
+                    site: site.read(cx).value().trim().to_owned(),
+                    email: email.read(cx).value().trim().to_owned(),
+                    token: token.read(cx).value().trim().to_owned(),
+                };
+                if [&credentials.site, &credentials.email, &credentials.token].iter().all(|value| !value.is_empty()) {
+                    let _ = workspace.update(cx, |workspace, cx| workspace.connect_tracker(credentials, cx));
+                }
+            })
+        };
+        Row::new(
+            Section::Tracker,
+            format!("Connect {name}"),
+            format!(
+                "Your site, your email and an API token ({where_to_get_one}); Akyba keeps them in a file only you can read. {status}"
+            ),
+            div()
+                .flex()
+                .items_center()
+                .gap(len(space::SPACE_2))
+                .child(div().flex_1().child(crate::chrome::input(&self.site)))
+                .child(div().flex_1().child(crate::chrome::input(&self.email)))
+                .child(div().flex_1().child(crate::chrome::input(&self.site_token)))
+                .child(connect),
+        )
+        .wide()
+    }
+
     /// How to connect the chosen tracker: a token pasted in, or a command-line tool's sign-in.
     fn connect_rows(&self, kind: tracker::Kind, name: &'static str, status: &str) -> Vec<Row> {
         let mut rows = Vec::new();
@@ -710,7 +754,8 @@ impl SettingsView {
                 chrome::button("tracker-connect", "Connect", None, true).on_click(move |_, _, cx| {
                     let value = token.read(cx).value().trim().to_owned();
                     if !value.is_empty() {
-                        let _ = workspace.update(cx, |workspace, cx| workspace.connect_tracker(value, cx));
+                        let credentials = tracker::Credentials { token: value, ..tracker::Credentials::default() };
+                        let _ = workspace.update(cx, |workspace, cx| workspace.connect_tracker(credentials, cx));
                     }
                 })
             };
@@ -730,6 +775,9 @@ impl SettingsView {
                 )
                 .wide(),
             );
+        }
+        if let tracker::Connect::Site { where_to_get_one } = kind.connect() {
+            rows.push(self.site_row(name, where_to_get_one, status));
         }
         if let tracker::Connect::Cli { command } = kind.connect() {
             let check = {
@@ -776,7 +824,7 @@ impl SettingsView {
         }
         let signed_in_with = match kind.connect() {
             tracker::Connect::Cli { command } => command.split(' ').next(),
-            tracker::Connect::Token { .. } | tracker::Connect::Nothing => None,
+            tracker::Connect::Token { .. } | tracker::Connect::Site { .. } | tracker::Connect::Nothing => None,
         };
         let account = match (state.account.clone(), signed_in_with) {
             (Some(who), Some(tool)) => format!("Signed in with {tool} as {who}."),
@@ -802,7 +850,8 @@ impl SettingsView {
             })
         };
         // Only a tracker connected with something saved can be disconnected.
-        let disconnect = matches!(kind.connect(), tracker::Connect::Token { .. }).then_some(disconnect);
+        let disconnect = matches!(kind.connect(), tracker::Connect::Token { .. } | tracker::Connect::Site { .. })
+            .then_some(disconnect);
         rows.extend([
             Row::new(
                 Section::Tracker,

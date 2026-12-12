@@ -705,6 +705,12 @@ impl TrackerState {
     pub fn group_name(&self) -> &'static str {
         self.tracker.as_ref().map_or("Group", |tracker| tracker.group_name())
     }
+
+    /// What the tracker calls its two groupings, for the filter's headings ("Space" and "List";
+    /// "Project" and "Type" in Jira).
+    pub fn grouping_names(&self) -> (&'static str, &'static str) {
+        (self.group_name(), self.tracker.as_ref().map_or("List", |tracker| tracker.list_name()))
+    }
 }
 
 /// What the sidebar shows for one folder.
@@ -1569,14 +1575,14 @@ impl Workspace {
         .detach();
     }
 
-    /// Connects the chosen tracker with `credential` (a token): checked, then saved.
-    pub fn connect_tracker(&mut self, credential: String, cx: &mut Context<Self>) {
+    /// Connects the chosen tracker with what was typed in: checked, then saved.
+    pub fn connect_tracker(&mut self, credentials: tracker::Credentials, cx: &mut Context<Self>) {
         let kind = self.tracker.kind;
         self.tracker.problem = None;
         self.tracker.loading = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let checked = cx.background_spawn(async move { kind.connect_with(&credential) }).await;
+            let checked = cx.background_spawn(async move { kind.connect_with(&credentials) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.tracker.loading = false;
                 match checked {
