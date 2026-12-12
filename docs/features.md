@@ -19,8 +19,11 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   in its colour, orange before green. Click the edge to go to it.
 - The title bar counts them, and ⌘⇧A jumps to the next one that needs you. Click a count for what
   each waits for: a permission with the command or file it's for, a question, a finished turn with
-  the start of its last words, a failure. Allow or deny a permission right there (Akyba presses the
-  agent's own key in the pane), or go to the pane.
+  the start of its last words, a failure. Answer right there with the agent's own answers, in its
+  words and order ("1. Yes", "2. Yes, and don't ask again for …", "3. No, and tell Claude what to do
+  differently"); Akyba types the answer's key in the pane, and an answer that says no takes you to the
+  pane to say why. When no answers can be read off its screen, a permission has Deny and Allow. Or go
+  to the pane.
 - **New agent** (⌘⇧N): press Return to start your agent right away, in a new pane with no task
   (Open a terminal, under the arrow beside New agent, opens a plain one). Or name the work (`fix-login`) and Akyba makes a worktree for it on a branch of
   that name, sets it up with the [worktree recipe](worktree-recipe.md), and starts your agent there.

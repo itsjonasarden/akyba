@@ -2356,12 +2356,19 @@ impl Workspace {
                 if !view.state.asks_for_you() {
                     return None;
                 }
+                // The answers the agent offers, read off its screen, while it waits for one.
+                let choices = if view.state == AgentState::NeedsYou {
+                    akyba_core::choices::choices(&view.terminal().screen_text())
+                } else {
+                    Vec::new()
+                };
                 Some(crate::queue_view::Row {
                     tab,
                     name: self.tab_name(tab, cx),
                     place: self.place(tab, cx),
                     state: view.state,
                     waiting: self.waits.get(&tab).cloned(),
+                    choices,
                 })
             })
             .collect()

@@ -1,9 +1,12 @@
 //! Waiting for you (the title bar's counts, or ⌘⇧P): every agent that waits, and for what, in one
 //! list: a permission with the command or file it's for, a question, a finished turn with the start
-//! of its last words, a failure. A permission can be answered from here; Akyba presses the key in
-//! the pane (Return for Claude's highlighted "Yes", Escape for "No"), so the pane stays the truth.
+//! of its last words, a failure. An agent that offers answers can be answered from here, with its own
+//! answers in its own words and order (as on the iPhone): Akyba types the answer's key in the pane,
+//! so the pane stays the truth. An answer that says no also goes to the pane, to say why. Without
+//! answers on its screen, a permission falls back to Deny and Allow.
 
 use akyba_core::agent_state::AgentState;
+use akyba_core::choices::Choice;
 use akyba_core::layout::TabId;
 use akyba_core::waiting::Waiting;
 use akyba_design::{color, radius, space};
@@ -27,6 +30,8 @@ pub struct Row {
     pub place: String,
     pub state: AgentState,
     pub waiting: Option<Waiting>,
+    /// The answers its agent offers on its screen, in order; empty when it shows none.
+    pub choices: Vec<Choice>,
 }
 
 pub fn open(workspace: WeakEntity<Workspace>, window: &mut Window, cx: &mut App) {
@@ -65,6 +70,9 @@ fn render_row(workspace: &WeakEntity<Workspace>, row: Row) -> impl IntoElement {
         },
     };
     let asks_permission = matches!(row.waiting, Some(Waiting::Permission { .. })) && row.state == AgentState::NeedsYou;
+    // Deny and Allow only when the agent's own answers can't be read off its screen.
+    let fallback = asks_permission && row.choices.is_empty();
+    let answers = answers(workspace, tab, &row.choices);
     let button = |id: &'static str, label: &'static str, primary: bool, act: Act| {
         let workspace = workspace.clone();
         chrome::button((id, tab.0), label, None, primary).on_click(move |_, window, cx| {
@@ -82,14 +90,10 @@ fn render_row(workspace: &WeakEntity<Workspace>, row: Row) -> impl IntoElement {
             });
         })
     };
-    div()
+    let line = div()
         .flex()
         .items_center()
         .gap(len(space::SPACE_3))
-        .px(len(space::SPACE_3))
-        .py(len(space::SPACE_2))
-        .rounded(theme::corner(radius::RADIUS_SM))
-        .bg(theme::fill_control())
         .child(crate::chrome::state_mark(row.state))
         .child(
             div()
@@ -120,9 +124,46 @@ fn render_row(workspace: &WeakEntity<Workspace>, row: Row) -> impl IntoElement {
                     div().text_scale(text::META).text_color(theme::color(color::INK_FAINT)).truncate().child(row.place),
                 ),
         )
-        .children(asks_permission.then(|| button("waiting-deny", "Deny", false, Act::Deny)))
-        .children(asks_permission.then(|| button("waiting-allow", "Allow", true, Act::Allow)))
-        .child(button("waiting-go", "Go to pane", false, Act::Go))
+        .children(fallback.then(|| button("waiting-deny", "Deny", false, Act::Deny)))
+        .children(fallback.then(|| button("waiting-allow", "Allow", true, Act::Allow)))
+        .child(button("waiting-go", "Go to pane", false, Act::Go));
+    div()
+        .flex()
+        .flex_col()
+        .gap(len(space::SPACE_2))
+        .px(len(space::SPACE_3))
+        .py(len(space::SPACE_2))
+        .rounded(theme::corner(radius::RADIUS_SM))
+        .bg(theme::fill_control())
+        .child(line)
+        .children(answers)
+}
+
+/// The agent's own answers, numbered as it numbers them, one under another. None looks chosen. An
+/// answer that says no ("No, and tell Claude what to do differently") is typed and then goes to the
+/// pane, where you say why.
+fn answers(workspace: &WeakEntity<Workspace>, tab: TabId, choices: &[Choice]) -> Option<impl IntoElement> {
+    if choices.is_empty() {
+        return None;
+    }
+    let mut list = div().flex().flex_col().items_start().gap(len(space::SPACE_1)).pl(len(space::SPACE_5));
+    for (index, choice) in choices.iter().enumerate() {
+        let (workspace, key) = (workspace.clone(), choice.key.clone());
+        let says_no = choice.label.to_lowercase().starts_with("no");
+        let id = gpui_kit::SharedString::from(format!("waiting-answer-{}-{index}", tab.0));
+        list = list.child(chrome::button(id, format!("{}. {}", index + 1, choice.label), None, false).on_click(
+            move |_, window, cx| {
+                let _ = workspace.update(cx, |workspace, cx| {
+                    workspace.choose(tab, &key, cx);
+                    if says_no {
+                        workspace.go_to_tab(tab, window, cx);
+                        window.close_dialog(cx);
+                    }
+                });
+            },
+        ));
+    }
+    Some(list)
 }
 
 #[derive(Clone, Copy)]
