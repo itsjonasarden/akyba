@@ -7,6 +7,7 @@
 //! (`let Tabs::Underline = look().tabs;`): a theme that adds a version fails to build right there,
 //! which is where its drawing goes.
 
+use akyba_core::agent_state::AgentState;
 use akyba_design::{Buttons, Choices, Corners, EmptyAreas, Icons, Look, Selection, Switch, Tabs, color, radius, space};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
@@ -64,6 +65,37 @@ pub fn look() -> &'static Look {
 pub fn pill<E: gpui_kit::Styled>(element: E) -> E {
     let Corners::Cut = look().corners;
     element
+}
+
+/// The colour of an agent's state: blue working, orange needs you, green your turn, red an error,
+/// faint when idle or a plain shell.
+pub fn state_color(state: AgentState) -> gpui_kit::Hsla {
+    theme::color(match state {
+        AgentState::Shell | AgentState::Idle => color::STATUS_IDLE,
+        AgentState::Working => color::STATUS_WORKING,
+        AgentState::NeedsYou => color::STATUS_NEEDS_YOU,
+        AgentState::YourTurn => color::STATUS_YOUR_TURN,
+        AgentState::Error => color::STATUS_ERROR,
+    })
+}
+
+/// An agent's state as a square in its colour, each state with its own fill, so the colour is
+/// never the only sign (as on the iPhone): needs you filled, working filled in its bottom half,
+/// your turn outlined, an error outlined round a dot, idle a faint outline.
+pub fn state_mark(state: AgentState) -> gpui_kit::Div {
+    let colour = state_color(state);
+    let mark = || pill(div().relative().flex_none().size(px(akyba_design::size::DOT_LARGE)));
+    let outlined = || mark().border_1().border_color(colour);
+    match state {
+        AgentState::NeedsYou => mark().bg(colour),
+        AgentState::Working => {
+            outlined().child(div().absolute().left_0().right_0().bottom_0().h(gpui_kit::relative(0.5)).bg(colour))
+        }
+        AgentState::Error => {
+            outlined().flex().items_center().justify_center().child(pill(div().size(px(2.)).bg(colour)))
+        }
+        AgentState::YourTurn | AgentState::Idle | AgentState::Shell => outlined(),
+    }
 }
 
 /// How far along each edge the theme cuts a panel's corner, and a selection's or a button's.

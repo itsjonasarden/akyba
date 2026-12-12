@@ -337,6 +337,29 @@ fn tracks() -> impl IntoElement {
         )
 }
 
+/// Every agent state's square, each with its own fill, beside its words.
+fn states() -> impl IntoElement {
+    use akyba_core::agent_state::AgentState;
+    row().gap(len(space::SPACE_5)).children(
+        [
+            (AgentState::NeedsYou, "Needs you"),
+            (AgentState::Working, "Working"),
+            (AgentState::YourTurn, "Your turn"),
+            (AgentState::Error, "Error"),
+            (AgentState::Idle, "Idle"),
+        ]
+        .map(|(state, name)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(len(space::SPACE_2))
+                .text_scale(text::LABEL)
+                .child(chrome::state_mark(state))
+                .child(name)
+        }),
+    )
+}
+
 fn choices() -> impl IntoElement {
     let few: Vec<SharedString> = ["System", "Light", "Dark"].map(SharedString::from).to_vec();
     row()
@@ -423,6 +446,7 @@ impl Render for GalleryView {
                             .child(section("Buttons", buttons()))
                             .child(section("Tracks and tabs", tracks()))
                             .child(section("Choices and switches", choices()))
+                            .child(section("Agent states", states()))
                             .child(section("Field", div().w(px(320.)).child(chrome::input(&self.input))))
                             .child(section("Panels", panels())),
                     )

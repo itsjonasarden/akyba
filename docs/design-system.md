@@ -41,6 +41,8 @@ A value off a scale that a shape needs (a dot lined up with the first line of te
 
 Orange and green split "come back" in two: orange is waiting on you, green is done and safe to read.
 
+An agent's state is a square in its colour, and each state has its own fill, so colour is never the only sign (`chrome::state_mark`, the same on the iPhone): needs you filled, working filled in its bottom half, your turn outlined, an error outlined round a dot, idle a faint outline. Squares mean an agent's state and nothing else (a ticket's status, beside its words, is the one other square). A pane shows its state as its edge: orange, green, or blue while its agent works.
+
 ## Cyberdeck
 
 True-grey neutrals on an opaque near-black ground (near-white in light mode); saturated signal colours, neon on the dark ground and deep on the light, meaning what Akyba's mean (blue working, orange needs you, green your turn, red errors). Square panels, their top-right corner cut, with a 1px edge that takes the status ring's colour; cards 4px apart. A selection is an ink outline round a faint fill, its bottom-right corner cut, and buttons are the same outline (the primary one blue, its words blue too). Tabs are words over a bar; a choice is a selector, the value between two arrows; a switch is the word and a cut box. Focus is ink, not blue; the editor's current line is marked by its number alone. Each setting is its own notched slab, agent and usage cards are grey slabs, usage meters are rows of low slanted segments. An empty area is plain, with Akyba's mark above its words. The title bar's controls stand bare, as tall as the tabs.

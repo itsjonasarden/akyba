@@ -8,7 +8,6 @@ use akyba_core::layout::TabId;
 use akyba_core::waiting::Waiting;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
     Styled as _, WeakEntity, Window, div, px,
@@ -91,13 +90,7 @@ fn render_row(workspace: &WeakEntity<Workspace>, row: Row) -> impl IntoElement {
         .py(len(space::SPACE_2))
         .rounded(theme::corner(radius::RADIUS_SM))
         .bg(theme::fill_control())
-        .child(
-            div()
-                .flex_none()
-                .size(px(akyba_design::size::DOT_LARGE))
-                .map(crate::chrome::pill)
-                .bg(crate::workspace::state_color(row.state)),
-        )
+        .child(crate::chrome::state_mark(row.state))
         .child(
             div()
                 .flex()

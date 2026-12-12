@@ -36,7 +36,7 @@ use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     Action, AnyElement, AppContext as _, Bounds, ClickEvent, Context, CursorStyle, DragMoveEvent, Entity, FocusHandle,
-    Focusable as _, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Focusable as _, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
     PathPromptOptions, Pixels, Point, PromptLevel, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
     Subscription, Task, Window, actions, div, point, prelude::FluentBuilder as _, px, relative,
 };
@@ -1044,18 +1044,10 @@ const PANE_FRAME: f32 = 28.;
 /// Frames of a glide, at about 60 a second.
 const GLIDE_STEPS: u16 = 10;
 
-pub fn state_color(state: AgentState) -> Hsla {
-    theme::color(match state {
-        AgentState::Shell | AgentState::Idle => color::STATUS_IDLE,
-        AgentState::Working => color::STATUS_WORKING,
-        AgentState::NeedsYou => color::STATUS_NEEDS_YOU,
-        AgentState::YourTurn => color::STATUS_YOUR_TURN,
-        AgentState::Error => color::STATUS_ERROR,
-    })
-}
+use crate::chrome::state_color;
 
 fn status_dot(state: AgentState) -> impl IntoElement {
-    div().size(px(akyba_design::size::DOT_LARGE)).flex_none().map(crate::chrome::pill).bg(state_color(state))
+    chrome::state_mark(state)
 }
 
 /// Moves the divider after `index` to `at` (0–1 across the container), keeping both neighbours
@@ -4323,13 +4315,16 @@ impl Workspace {
         let focused = self.layout.focused == Some(cell.id);
         let unseen_states: Vec<AgentState> =
             cell.tabs.iter().filter(|tab| self.unseen.contains(tab)).map(|tab| self.tab_state(*tab, cx)).collect();
-        // Orange for anything waiting on you, a stopped turn included; green for a finished one.
+        // Orange for anything waiting on you, a stopped turn included; green for a finished one; blue
+        // while its agent works, as the iPhone shows it.
         let needs_you = unseen_states.iter().any(|state| matches!(state, AgentState::NeedsYou | AgentState::Error));
         let glow = if needs_you {
             Some(shadow::GLOW_NEEDS_YOU)
         } else if !unseen_states.is_empty() {
             Some(shadow::GLOW_YOUR_TURN)
-        } else if focused && self.keyboard_in == Some(cell.active) {
+        } else if self.tab_state(cell.active, cx) == AgentState::Working
+            || (focused && self.keyboard_in == Some(cell.active))
+        {
             Some(shadow::GLOW_FOCUS)
         } else {
             None
