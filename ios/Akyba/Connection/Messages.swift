@@ -13,7 +13,7 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     case detach(pane: String)
     case resize(pane: String, cols: Int, rows: Int)
     case release(pane: String)
-    case paste(pane: String, text: String)
+    case paste(pane: String, text: String, submit: Bool = false)
     case answer(pane: String, allow: Bool)
     case fixCI(pane: String)
     case sendReviewComments(pane: String)
@@ -52,6 +52,7 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
 nonisolated extension PhoneMessage: Encodable {
     private enum Keys: String, CodingKey {
         case type, token, name, pane, cols, rows, text, allow, check, repo, agent
+        case submit
         case device, activity, key, scope, path, before, code, follow, udid, watch, width, id, upload, mime, size, insert, sha256, offset, length
         case activityStart = "activity_start"
     }
@@ -84,10 +85,11 @@ nonisolated extension PhoneMessage: Encodable {
         case .release(let pane):
             try container.encode("release", forKey: .type)
             try container.encode(pane, forKey: .pane)
-        case .paste(let pane, let text):
+        case .paste(let pane, let text, let submit):
             try container.encode("paste", forKey: .type)
             try container.encode(pane, forKey: .pane)
             try container.encode(text, forKey: .text)
+            if submit { try container.encode(true, forKey: .submit) }
         case .answer(let pane, let allow):
             try container.encode("answer", forKey: .type)
             try container.encode(pane, forKey: .pane)

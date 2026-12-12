@@ -90,11 +90,18 @@ struct PaneScreen: View {
             if let pane, pane.agent != nil, !chatUnavailable {
                 AgentStatusLine(pane: pane, conversation: session.conversations[pane.id]) { agentsShown = nil; listsAgents = true }
                     .padding(.horizontal, Spacing.edge + 2)
+                    .padding(.bottom, Spacing.chip)
+            }
+            if let attached = session.attached[model.paneID], !attached.isEmpty {
+                AttachedRow(attachments: attached)
+                    .padding(.horizontal, Spacing.edge)
+                    .padding(.bottom, Spacing.between)
             }
             Composer(
                 text: $model.draft,
                 placeholder: pane?.agent == nil ? String(localized: "Run a command…") : String(localized: "Message \(pane?.name ?? "")…"),
                 working: pane?.state == .working,
+                attachments: !(session.attached[model.paneID] ?? []).isEmpty,
                 writing: $writing,
                 send: send,
                 stop: { if model.mayStop { session.stop(model.paneID) } },
@@ -234,7 +241,7 @@ struct PaneScreen: View {
 
     private func send() {
         let text = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty || !(session.attached[model.paneID] ?? []).isEmpty else { return }
         session.message(text, to: model.paneID)
         model.draft = ""
         model.sent()
@@ -495,6 +502,8 @@ private struct Composer: View {
     @Binding var text: String
     let placeholder: String
     let working: Bool
+    /// Pictures wait to go: sending works without words.
+    var attachments = false
     var writing: FocusState<Bool>.Binding
     let send: () -> Void
     let stop: () -> Void
@@ -502,7 +511,7 @@ private struct Composer: View {
     var attach: (() -> Void)?
 
     var body: some View {
-        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachments
         HStack(alignment: .bottom, spacing: 0) {
             if let attach {
                 Button(action: attach) {
@@ -557,4 +566,37 @@ extension Color {
 struct PageLink: Identifiable {
     let url: URL
     var id: URL { url }
+}
+
+/// The pictures and videos sent to the pane since the last message: they wait in the agent's
+/// message box on the Mac and go with what you write next.
+private struct AttachedRow: View {
+    @Environment(\.theme) private var theme
+    let attachments: [MacSession.Attachment]
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: Spacing.between) {
+                ForEach(attachments) { attachment in
+                    Group {
+                        if let data = attachment.thumbnail, let image = UIImage(data: data) {
+                            Image(uiImage: image).resizable().scaledToFill()
+                        } else {
+                            AkybaIcon(name: attachment.video ? "camera" : "image", size: IconSize.control)
+                                .foregroundStyle(theme.palette.inkMuted.color)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(Color.tone(Tone.pressed))
+                        }
+                    }
+                    .frame(width: 52, height: 52)
+                    .clipped()
+                    .overlay(Rectangle().strokeBorder(theme.palette.line.color, lineWidth: 1))
+                    .accessibilityLabel(Text(attachment.name))
+                }
+                Text("^[\(attachments.count) attachment](inflect: true), sent with your message")
+                    .textStyle(.secondary)
+                    .foregroundStyle(theme.palette.inkFaint.color)
+            }
+        }
+    }
 }

@@ -79,6 +79,17 @@ final class MacSession {
     @ObservationIgnored private var askedImages: Set<String> = []
     /// Uploads' bytes, kept until the Mac has them.
     @ObservationIgnored private var outgoing: [String: Data] = [:]
+    /// Which pane each upload goes to, and what it is.
+    @ObservationIgnored private var uploads: [String: (pane: String, name: String, mime: String)] = [:]
+    /// Pictures and videos waiting in a pane's message box on the Mac, sent with the next message.
+    private(set) var attached: [String: [Attachment]] = [:]
+
+    struct Attachment: Identifiable, Equatable {
+        let id: String
+        let name: String
+        let video: Bool
+        let thumbnail: Data?
+    }
     /// Panes whose conversation this phone follows, to follow again after a reconnect.
     @ObservationIgnored private var following: Set<String> = []
     /// Panes whose next conversation page is an earlier one, to put before the rest.
@@ -238,9 +249,14 @@ final class MacSession {
             sendBytes(of: upload)
         case .uploaded(let upload, _, _):
             if sending?.id == upload { sending = nil }
+            if let sent = uploads.removeValue(forKey: upload) {
+                let video = sent.mime.hasPrefix("video/")
+                attached[sent.pane, default: []].append(Attachment(id: upload, name: sent.name, video: video, thumbnail: video ? nil : outgoing[upload]))
+            }
             outgoing[upload] = nil
         case .uploadFailed(let upload, let message):
             if sending?.id == upload { sending = nil }
+            uploads[upload] = nil
             outgoing[upload] = nil
             notice = message.isEmpty ? String(localized: "That couldn't be sent.") : message
         case .simulators(let list, let control):
@@ -348,6 +364,7 @@ final class MacSession {
     func upload(_ data: Data, name: String, mime: String, to pane: String) {
         let id = UUID().uuidString.prefix(8).lowercased()
         outgoing[id] = data
+        uploads[id] = (pane, name, mime)
         sending = Sending(id: id, name: name, progress: 0)
         let insert = mime.hasPrefix("video/") ? "path" : "attach"
         send(.upload(pane: pane, upload: id, name: name, mime: mime, size: data.count, insert: insert))
@@ -514,9 +531,11 @@ final class MacSession {
     }
 
     /// Sends what was written as a message to the pane's agent (or a command to its shell).
+    /// What you write to the agent, with the pictures attached since: the Mac pastes it and
+    /// presses Return, from the conversation as from the terminal.
     func message(_ text: String, to pane: String) {
-        paste(text, into: pane)
-        type(Array("\r".utf8), into: pane)
+        send(.paste(pane: pane, text: text, submit: true))
+        attached[pane] = nil
     }
 
     func fixCI(_ pane: String) {
