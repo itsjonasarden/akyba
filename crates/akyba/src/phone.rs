@@ -820,19 +820,36 @@ fn list_json(cx: &App) -> Option<String> {
                 repos.push(protocol::Repo { id, name });
             }
         }
-        panes.extend(workspace.phone_panes(cx).into_iter().map(|pane| protocol::Pane {
-            id: pane_id(window, pane.tab),
-            repo: pane.repo.to_string_lossy().into_owned(),
-            name: pane.name,
-            state: protocol::state_name(pane.state),
-            agent: pane.agent.map(protocol::agent_name),
-            waiting: pane.waiting.as_ref().map(|waiting| {
-                protocol::Waiting::of(waiting).with_choices(&pane.view.read(cx).terminal().screen_text())
-            }),
-            details: pane.details,
+        panes.extend(workspace.phone_panes(cx).into_iter().map(|pane| {
+            let waiting = waiting_for(&pane, cx);
+            protocol::Pane {
+                id: pane_id(window, pane.tab),
+                repo: pane.repo.to_string_lossy().into_owned(),
+                name: pane.name,
+                state: protocol::state_name(pane.state),
+                agent: pane.agent.map(protocol::agent_name),
+                waiting,
+                details: pane.details,
+            }
         }));
     }
     serde_json::to_string(&ToPhone::Panes { repos, panes }).ok()
+}
+
+/// What a pane waits for, as phones show it: what its hooks said, with the answers on its screen;
+/// else, when Claude's selector is on the screen without a hook having said so (a question, a plan
+/// to approve, an older plugin), that question and its answers.
+fn waiting_for(pane: &PhonePane, cx: &App) -> Option<protocol::Waiting> {
+    let screen = pane.view.read(cx).terminal().screen_text();
+    if let Some(waiting) = &pane.waiting {
+        return Some(protocol::Waiting::of(waiting).with_choices(&screen));
+    }
+    let (question, choices) = akyba_core::choices::selector(&screen)?;
+    Some(protocol::Waiting {
+        kind: "question",
+        text: question,
+        choices: choices.into_iter().map(|choice| protocol::Choice { key: choice.key, label: choice.label }).collect(),
+    })
 }
 
 /// The pane a phone named: its window, its workspace and it.

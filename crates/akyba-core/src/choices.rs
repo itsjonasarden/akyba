@@ -42,6 +42,59 @@ pub fn choices(screen: &[String]) -> Vec<Choice> {
     if found.len() >= 2 { found } else { best }
 }
 
+/// Claude Code's selector at the bottom of the screen, when it asks something: the question above
+/// it (empty when the line there isn't one) and its answers. It counts only with the `❯` cursor on
+/// one of the answers, so a numbered list in an agent's reply never does. For a prompt whose hook
+/// never came (a question, a plan to approve, an older plugin), this is what the phone answers.
+pub fn selector(screen: &[String]) -> Option<(String, Vec<Choice>)> {
+    let bottom = bottom(screen, SELECTOR_LINES);
+    // The last run of numbered lines, from 1 up, by where they are.
+    let (mut run, mut last): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
+    for (at, line) in bottom.iter().enumerate() {
+        let Some((number, _)) = numbered(line) else { continue };
+        if number == 1 {
+            if run.len() >= 2 {
+                last = std::mem::take(&mut run);
+            }
+            run = vec![at];
+        } else if number == run.len() + 1 {
+            run.push(at);
+        }
+    }
+    let run = if run.len() >= 2 { run } else { last };
+    let (&first, _) = run.split_first()?;
+    if !run.iter().any(|&at| on_cursor(&bottom[at])) {
+        return None;
+    }
+    let found = choices(&bottom[first..]);
+    if found.len() < 2 {
+        return None;
+    }
+    let above = bottom[..first].iter().rev().map(|line| unboxed(line)).find(|line| !line.is_empty());
+    let question = above.filter(|line| line.ends_with('?')).unwrap_or_default().to_owned();
+    Some((question, found))
+}
+
+/// The last `lines` lines that have something on them: an agent drawing inline leaves the rows
+/// under it blank.
+pub fn bottom(screen: &[String], lines: usize) -> &[String] {
+    let used = screen.iter().rposition(|line| !line.trim().is_empty()).map_or(0, |last| last + 1);
+    &screen[used.saturating_sub(lines)..used]
+}
+
+/// How far up from the bottom a selector is looked for.
+const SELECTOR_LINES: usize = 15;
+
+/// A line without the box drawn around it, trimmed.
+fn unboxed(line: &str) -> &str {
+    line.trim_matches(|c: char| c.is_whitespace() || matches!(c, '│' | '|' | '┃' | '╭' | '╮' | '╰' | '╯' | '─'))
+}
+
+/// Whether the selector's cursor is on this line: `❯ 2. No`.
+fn on_cursor(line: &str) -> bool {
+    unboxed(line).starts_with('❯')
+}
+
 /// A line's number and the words after it, if it's an answer: "❯ 1. Yes" or "│   2. No │".
 fn numbered(line: &str) -> Option<(usize, &str)> {
     let line = line.trim_matches(|c: char| c.is_whitespace() || matches!(c, '│' | '|' | '┃'));
@@ -117,6 +170,60 @@ mod tests {
         let keys: Vec<&str> = found.iter().map(|choice| choice.key.as_str()).collect();
         assert_eq!(keys, ["y", "a", "esc"]);
         assert_eq!(found[0].label, "Yes, proceed");
+    }
+
+    #[test]
+    fn finds_claudes_selector_for_a_bash_permission() {
+        let (question, found) = selector(&screen(
+            "⏺ Bash(pnpm test)\n╭──────────────────────────╮\n│ Bash command │\n│   pnpm test │\n│ Do you want to proceed? │\n│ ❯ 1. Yes │\n│   2. Yes, and don't ask again for pnpm test commands in /code/acme-web │\n│   3. No, and tell Claude what to do differently (esc) │\n╰──────────────────────────╯",
+        ))
+        .expect("a selector");
+        assert_eq!(question, "Do you want to proceed?");
+        assert_eq!(found.len(), 3);
+        assert_eq!(found[2].key, "esc");
+    }
+
+    #[test]
+    fn finds_a_question_with_three_options_and_the_cursor_further_down() {
+        let (question, found) = selector(&screen(
+            "⏺ I need to know where sessions should live.\n\n☐ Storage\n\nWhere should sessions live?\n\n  1. Postgres table\n     Keeps them with the users.\n❯ 2. Redis\n     Faster, gone on restart.\n  3. Cookie\n     Nothing on the server.\n  4. Type something.\n\nEnter to select · ↑/↓ to navigate · Esc to cancel",
+        ))
+        .expect("a selector");
+        assert_eq!(question, "Where should sessions live?");
+        let labels: Vec<&str> = found.iter().map(|choice| choice.label.as_str()).collect();
+        assert_eq!(labels, ["Postgres table", "Redis", "Cookie", "Type something."]);
+    }
+
+    #[test]
+    fn finds_plan_approval() {
+        let (question, found) = selector(&screen(
+            "╭────────────────────────────╮\n│ Ready to code? │\n│ │\n│ Here is Claude's plan: │\n│ 1. Round VAT to cents in the cart │\n│ 2. Add a test for 0.005 │\n│ │\n│ Would you like to proceed? │\n│ │\n│ ❯ 1. Yes, and auto-accept edits │\n│   2. Yes, and manually approve edits │\n│   3. No, keep planning │\n╰────────────────────────────╯",
+        ))
+        .expect("a selector");
+        assert_eq!(question, "Would you like to proceed?");
+        assert_eq!(found[0].label, "Yes, and auto-accept edits");
+        assert_eq!(found.len(), 3, "the plan's own numbered steps aren't answers");
+    }
+
+    #[test]
+    fn the_blank_rows_under_an_inline_screen_dont_hide_the_selector() {
+        let mut lines = screen("Where should sessions live?\n❯ 1. Postgres table\n  2. Redis");
+        lines.extend(std::iter::repeat_n(String::new(), 40));
+        assert_eq!(
+            selector(&lines).map(|(question, found)| (question, found.len())),
+            Some(("Where should sessions live?".to_owned(), 2))
+        );
+    }
+
+    #[test]
+    fn a_numbered_list_in_a_reply_is_no_selector() {
+        assert_eq!(
+            selector(&screen(
+                "⏺ Here's what I changed:\n\n  1. Rounded VAT to cents\n  2. Added a test for 0.005\n  3. Updated the changelog\n\n> \n  ? for shortcuts"
+            )),
+            None
+        );
+        assert_eq!(selector(&screen("Pick one?\n❯ 1. Only one")), None);
     }
 
     #[test]
