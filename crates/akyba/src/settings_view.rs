@@ -806,21 +806,25 @@ impl SettingsView {
     /// Phone: on or off, whether phones can reach the Mac, and the phones allowed.
     fn phone(&self, settings: &Settings, cx: &App) -> Vec<Row> {
         let state = cx.try_global::<crate::phone::PhoneState>();
+        // Working needs no words; only a failure says something.
         let status = match state.map(|state| &state.status) {
-            Some(crate::phone::Status::Listening(address)) => {
-                format!(" For now Akyba listens only on this Mac ({address}), for the iPhone simulator.")
-            }
-            Some(crate::phone::Status::Unreachable(why)) => format!(" Akyba couldn't start listening: {why}."),
+            Some(crate::phone::Status::Unreachable(why)) => format!(" Phones can't connect right now: {why}."),
             _ => String::new(),
         };
         let mut rows = vec![Row::new(
             Section::Phone,
             "Use Akyba from your phone",
             format!(
-                "Akyba on your phone shows every terminal open here and can type in them, start agents and answer them. Each phone asks once and you allow it here. Akyba reaches your phone through its own Tailscale, signed in to your account, apart from any Tailscale this Mac already runs.{status}"
+                "See your agents and answer them from your iPhone. Each phone asks once, and you allow it here.{status}"
             ),
             self.switch("phone", settings.phone, |settings, on| settings.phone = on),
         )];
+        if let Some(row) = state
+            .filter(|state| matches!(state.status, crate::phone::Status::Listening(_)))
+            .and_then(|state| Self::tailnet(&state.tailscale))
+        {
+            rows.push(row);
+        }
         let allowed = state.map(crate::phone::PhoneState::allowed).unwrap_or_default();
         if allowed.is_empty() {
             rows.push(Row::new(
@@ -848,6 +852,38 @@ impl SettingsView {
             );
         }
         rows
+    }
+
+    /// Akyba's own Tailscale: sign in, then the name phones reach this Mac by. Nothing in an Akyba
+    /// built without it.
+    fn tailnet(state: &akyba_tailscale::State) -> Option<Row> {
+        use akyba_tailscale::State;
+        let row = match state {
+            State::Stopped => return None,
+            State::Starting | State::NeedsLogin { url: None } => {
+                Row::new(Section::Phone, "Starting Tailscale…", "", div())
+            }
+            State::NeedsLogin { url: Some(url) } => {
+                let url = url.clone();
+                Row::new(
+                    Section::Phone,
+                    "Sign in to Tailscale",
+                    "With the account your phone uses. This Mac's own Tailscale stays as it is.",
+                    chrome::button("phone-tailscale-sign-in", "Sign in", None, true)
+                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                )
+            }
+            State::Running { tailnet, name, ips } => Row::new(
+                Section::Phone,
+                "On your tailnet",
+                format!(
+                    "Add this Mac on your phone as {name}{}, on {tailnet}.",
+                    ips.first().map(|ip| format!(" ({ip})")).unwrap_or_default()
+                ),
+                div(),
+            ),
+        };
+        Some(row)
     }
 
     fn render_row(row: Row, index: usize) -> AnyElement {

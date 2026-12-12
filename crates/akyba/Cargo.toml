@@ -9,6 +9,9 @@ publish.workspace = true
 [features]
 # Lets AKYBA_SCREENSHOT save what the window draws (spikes and tests); never in normal builds.
 capture = ["dep:gpui-pre", "dep:gpui-pre-platform", "dep:image"]
+# Akyba's own Tailscale node, so phones reach it from anywhere: links libtailscale, built first by
+# scripts/libtailscale.sh (needs Go). Without it, phones reach Akyba only on this Mac.
+tailscale = ["akyba-tailscale/embedded"]
 
 [dependencies]
 akyba-core.workspace = true
@@ -18,6 +21,7 @@ gpui-kit.workspace = true
 serde.workspace = true
 akyba-bridge.workspace = true
 akyba-phone.workspace = true
+akyba-tailscale.workspace = true
 async-channel.workspace = true
 serde_json.workspace = true
 anyhow = "1"

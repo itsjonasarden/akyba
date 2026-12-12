@@ -31,9 +31,10 @@ impl State {
         struct Status {
             backend_state: String,
             #[serde(rename = "AuthURL", default)]
-            auth_url: String,
+            auth_url: Option<String>,
+            // Tailscale writes null, not [], before the node has an address.
             #[serde(rename = "TailscaleIPs", default)]
-            tailscale_ips: Vec<String>,
+            tailscale_ips: Option<Vec<String>>,
             #[serde(rename = "Self", default)]
             me: Option<Peer>,
             #[serde(default)]
@@ -43,23 +44,27 @@ impl State {
         #[serde(rename_all = "PascalCase")]
         struct Peer {
             #[serde(rename = "DNSName", default)]
-            dns_name: String,
+            dns_name: Option<String>,
         }
         #[derive(Deserialize)]
         #[serde(rename_all = "PascalCase")]
         struct Tailnet {
             #[serde(default)]
-            name: String,
+            name: Option<String>,
         }
         let Ok(status) = serde_json::from_str::<Status>(json) else { return Self::Starting };
         match status.backend_state.as_str() {
             "Running" => Self::Running {
-                tailnet: status.current_tailnet.map(|tailnet| tailnet.name).unwrap_or_default(),
-                name: status.me.map(|me| me.dns_name.trim_end_matches('.').to_owned()).unwrap_or_default(),
-                ips: status.tailscale_ips,
+                tailnet: status.current_tailnet.and_then(|tailnet| tailnet.name).unwrap_or_default(),
+                name: status
+                    .me
+                    .and_then(|me| me.dns_name)
+                    .map(|name| name.trim_end_matches('.').to_owned())
+                    .unwrap_or_default(),
+                ips: status.tailscale_ips.unwrap_or_default(),
             },
             "NeedsLogin" | "NeedsMachineAuth" => {
-                Self::NeedsLogin { url: Some(status.auth_url).filter(|url| !url.is_empty()) }
+                Self::NeedsLogin { url: status.auth_url.filter(|url| !url.is_empty()) }
             }
             "Stopped" => Self::Stopped,
             _ => Self::Starting,
@@ -83,6 +88,30 @@ pub fn host_name(mac: &str) -> String {
     }
     let name = name.trim_end_matches('-');
     name.chars().take(63).collect()
+}
+
+/// Hands every connection the node accepts on to `to`, a server on this Mac, byte for byte both
+/// ways, on threads of its own until the listener closes. The server itself listens only on
+/// loopback: the node is its one way in from the tailnet.
+pub fn forward(listener: Listener, to: std::net::SocketAddr) -> std::io::Result<()> {
+    std::thread::Builder::new().name("akyba-tailscale".into()).spawn(move || {
+        while let Ok(phone) = listener.accept() {
+            let Ok(server) = std::net::TcpStream::connect(to) else { continue };
+            let (Ok(mut phone_reading), Ok(mut server_writing)) = (phone.try_clone(), server.try_clone()) else {
+                continue;
+            };
+            let (mut phone_writing, mut server_reading) = (phone, server);
+            let _ = std::thread::Builder::new().name("akyba-tailscale-in".into()).spawn(move || {
+                let _ = std::io::copy(&mut phone_reading, &mut server_writing);
+                let _ = server_writing.shutdown(std::net::Shutdown::Write);
+            });
+            let _ = std::thread::Builder::new().name("akyba-tailscale-out".into()).spawn(move || {
+                let _ = std::io::copy(&mut server_reading, &mut phone_writing);
+                let _ = phone_writing.shutdown(std::net::Shutdown::Write);
+            });
+        }
+    })?;
+    Ok(())
 }
 
 #[cfg(feature = "embedded")]
@@ -159,6 +188,12 @@ mod tests {
         );
         assert_eq!(State::from_status("{}"), State::Starting);
         assert_eq!(State::from_status("not json"), State::Starting);
+    }
+
+    #[test]
+    fn reads_a_node_that_has_no_address_yet() {
+        let json = r#"{"BackendState":"NeedsLogin","AuthURL":"https://login.example/a/1","TailscaleIPs":null,"Self":{"DNSName":"","TailscaleIPs":null},"CurrentTailnet":null}"#;
+        assert_eq!(State::from_status(json), State::NeedsLogin { url: Some("https://login.example/a/1".into()) });
     }
 
     #[test]

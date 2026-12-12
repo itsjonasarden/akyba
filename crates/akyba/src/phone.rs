@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use akyba_core::layout::TabId;
@@ -43,6 +44,8 @@ pub struct PhoneState {
     /// The Mac's name, which phones show.
     mac: String,
     pub status: Status,
+    /// Akyba's own Tailscale node, for Settings: signing in, then the name phones reach.
+    pub tailscale: akyba_tailscale::State,
     running: Option<Running>,
 }
 
@@ -61,6 +64,8 @@ pub enum Status {
 /// The server and the tasks serving it; dropping them stops it.
 struct Running {
     phones: Rc<Phones>,
+    /// Akyba's own Tailscale node, while it runs: phones on the person's tailnet come in through it.
+    _node: Option<Arc<akyba_tailscale::Node>>,
     _tasks: Vec<Task<()>>,
 }
 
@@ -94,6 +99,7 @@ pub fn start(on: bool, cx: &mut App) {
                 devices: Rc::new(RefCell::new(devices)),
                 mac,
                 status: Status::Off,
+                tailscale: akyba_tailscale::State::Stopped,
                 running: None,
             });
             set_enabled(on || std::env::var_os("AKYBA_PHONE").is_some(), cx);
@@ -148,6 +154,7 @@ fn serve(cx: &mut App) -> Status {
         .ok()
         .and_then(|ip| ip.parse::<std::net::IpAddr>().ok())
         .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+    let mac_for_node = mac.clone();
     let started = Server::start(std::net::SocketAddr::new(ip, akyba_phone::DEFAULT_PORT), PAGE);
     let (server, events) = match started {
         Ok(started) => started,
@@ -183,8 +190,59 @@ fn serve(cx: &mut App) -> Status {
             });
         }
     });
-    cx.global_mut::<PhoneState>().running = Some(Running { phones, _tasks: vec![listen, list] });
+    let mut tasks = vec![listen, list];
+    let node = tailnet(&mac_for_node, phones.server.address(), &mut tasks, cx);
+    cx.global_mut::<PhoneState>().running = Some(Running { phones, _node: node, _tasks: tasks });
     Status::Listening(address)
+}
+
+/// Starts Akyba's own Tailscale node, in its own folder and under its own login, apart from any
+/// Tailscale the Mac runs (which may be an employer's), and keeps Settings told how it stands.
+/// Once it runs, it listens on the phone port on the tailnet and hands each connection to the
+/// server on loopback. None in an Akyba built without Tailscale.
+fn tailnet(
+    mac: &str,
+    server: std::net::SocketAddr,
+    tasks: &mut Vec<Task<()>>,
+    cx: &mut App,
+) -> Option<Arc<akyba_tailscale::Node>> {
+    let folder = settings::data_dir()?.join("tailscale");
+    let node = match akyba_tailscale::Node::start(&folder, &akyba_tailscale::host_name(mac)) {
+        Ok(node) => Arc::new(node),
+        Err(error) => {
+            eprintln!("Phone: no Tailscale node: {error}");
+            return None;
+        }
+    };
+    let watched = Arc::clone(&node);
+    tasks.push(cx.spawn(async move |cx| {
+        let mut forwarding = false;
+        loop {
+            let node = Arc::clone(&watched);
+            let state = cx.background_spawn(async move { node.state() }).await;
+            if !forwarding && matches!(state, akyba_tailscale::State::Running { .. }) {
+                let node = Arc::clone(&watched);
+                let listened = cx
+                    .background_spawn(async move {
+                        node.listen(akyba_phone::DEFAULT_PORT)
+                            .and_then(|listener| akyba_tailscale::forward(listener, server))
+                    })
+                    .await;
+                match listened {
+                    Ok(()) => forwarding = true,
+                    Err(error) => eprintln!("Phone: the Tailscale node couldn't listen: {error}"),
+                }
+            }
+            cx.update(|cx| {
+                if cx.global::<PhoneState>().tailscale != state {
+                    cx.update_global::<PhoneState, _>(|phone, _| phone.tailscale = state);
+                    cx.refresh_windows();
+                }
+            });
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+        }
+    }));
+    Some(node)
 }
 
 /// The server, the phones on it, and who watches what.
