@@ -192,14 +192,18 @@ impl TicketsView {
             .id(gpui_kit::SharedString::from(format!("panel-ticket-{}", ticket.id)))
             .group(group.clone())
             .flex()
-            .items_start()
+            // The square centred on the ticket's two lines, as every list's state square is.
+            .items_center()
             .gap(len(space::SPACE_2))
             .px(len(space::SPACE_2))
-            .py(len(space::SPACE_2))
+            .pt(len(space::SPACE_2))
+            // off-scale: Rajdhani leaves more room above its capitals than its words use below, so
+            // the foot gets 2px more to look even, as the iPhone's rows do.
+            .pb(len(space::SPACE_2) + px(2.))
             .rounded(theme::corner(radius::RADIUS_SM))
             .cursor_pointer()
             .hover(|s| s.bg(theme::fill_hover()))
-            .child(div().pt(px(5.)).child(status_dot(ticket))) // off-scale: the dot sits on the first line of the title
+            .child(status_dot(ticket))
             .child(
                 div()
                     .flex_1()
