@@ -108,6 +108,13 @@ fn is_braille(c: char) -> bool {
 }
 
 /// Spinner glyphs Claude Code may put in front of its terminal title.
+/// A symbol an agent puts before its title and turns while it works (Claude Code's ◐ ◓ ◑ ◒, and
+/// whatever it draws next): arrows, shapes, dingbats and other symbols, followed by a space. Words
+/// and numbers stay, as do brackets and `#`.
+fn is_title_mark(c: char, rest: &str) -> bool {
+    ('\u{2190}'..='\u{2BFF}').contains(&c) && rest.starts_with(char::is_whitespace)
+}
+
 fn is_spinner(c: char) -> bool {
     matches!(c, '·' | '✢' | '✳' | '✶' | '✻' | '✽' | '*') || is_braille(c)
 }
@@ -125,7 +132,7 @@ pub fn tab_title(title: &str, codex: bool) -> Option<String> {
         trimmed = trimmed.split(" | ").next().unwrap_or(trimmed);
     }
     if let Some(first) = trimmed.chars().next()
-        && is_spinner(first)
+        && (is_spinner(first) || is_title_mark(first, &trimmed[first.len_utf8()..]))
     {
         trimmed = trimmed[first.len_utf8()..].trim_start();
     }
@@ -211,6 +218,11 @@ mod tests {
     #[test]
     fn drops_a_leading_spinner_glyph() {
         assert_eq!(tab_title("✳ ABC-236", false).as_deref(), Some("ABC-236"));
+        for mark in ['◐', '◓', '◑', '◒', '●', '⏺'] {
+            assert_eq!(tab_title(&format!("{mark} acme web"), false).as_deref(), Some("acme web"));
+        }
+        assert_eq!(tab_title("→next", false).as_deref(), Some("→next"), "a mark without a space is part of the name");
+        assert_eq!(tab_title("#241 review", false).as_deref(), Some("#241 review"));
     }
 
     #[test]
