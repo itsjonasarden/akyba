@@ -9,10 +9,8 @@
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use akyba_core::agent_state::AgentState;
 use akyba_core::usage::{self, Limit};
 use akyba_design::space;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Bounds, FontWeight, Global, Hsla, IntoElement, ParentElement as _, PathBuilder, Pixels,
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point, px,
@@ -189,13 +187,9 @@ fn unix_now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(0))
 }
 
-/// White at `alpha`: the gradient card always carries white text. A slab card is the theme's
-/// grey, so there it is the theme's ink.
+/// The card's ink at `alpha`: the card is the theme's grey, so its words are the theme's ink.
 fn white(alpha: f32) -> Hsla {
-    if crate::chrome::look().agent_cards == akyba_design::AgentCards::Slab {
-        return crate::theme::color(akyba_design::color::INK).opacity(alpha);
-    }
-    crate::theme::color(akyba_design::color::INK_ON_ACCENT).opacity(alpha)
+    crate::theme::color(akyba_design::color::INK).opacity(alpha)
 }
 
 /// The slanted meter: twenty low segments leaning like a run of slashes, the used ones lit,
@@ -235,38 +229,10 @@ fn slants(percent: f64) -> gpui_kit::AnyElement {
     .into_any_element()
 }
 
-/// A hairline meter on the gradient, white with a soft glow; orange from 80%.
+/// A usage meter, as the theme draws meters.
 fn meter(percent: f64) -> gpui_kit::AnyElement {
-    if crate::chrome::look().meters == akyba_design::Meters::Slants {
-        return slants(percent);
-    }
-    #[expect(clippy::cast_possible_truncation, reason = "a share between 0 and 1")]
-    let width = (percent / 100.).clamp(0., 1.) as f32;
-    let fill = if percent >= 80. { crate::theme::color(akyba_design::color::METER_HOT) } else { white(1.) };
-    div()
-        .relative()
-        .h(px(2.))
-        .w_full()
-        .map(crate::chrome::pill)
-        .bg(white(0.18))
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .h_full()
-                .w(gpui_kit::relative(width))
-                .map(crate::chrome::pill)
-                .bg(fill)
-                .shadow(vec![gpui_kit::BoxShadow {
-                    color: fill.opacity(0.6),
-                    offset: gpui_kit::point(px(0.), px(0.)),
-                    blur_radius: px(6.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }]),
-        )
-        .into_any_element()
+    let akyba_design::Meters::Slants = crate::chrome::look().meters;
+    slants(percent)
 }
 
 /// The plan's limits as a card at the foot of the sidebar, on the same gradient as an agent's.
@@ -280,7 +246,7 @@ pub fn render(cx: &App) -> Option<impl IntoElement> {
     if plans.is_empty() {
         return None;
     }
-    let card = crate::agents_view::surface("usage", AgentState::Working)
+    let card = crate::agents_view::surface("usage")
         .gap(len(space::SPACE_3))
         .cursor_pointer()
         .on_click(|_, _, cx| refresh(true, cx));

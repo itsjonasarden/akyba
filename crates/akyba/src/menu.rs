@@ -93,12 +93,9 @@ pub fn lines(
                 .rounded(theme::corner(radius::RADIUS_SM))
                 .cursor_pointer()
                 .map(|line| {
-                    if chrome::look().menus == akyba_design::Menus::Outline {
-                        // As a choice list: the line under the pointer outlined, its corner cut.
-                        line.relative().group("menu-line").child(chrome::hover_outline("menu-line"))
-                    } else {
-                        line.hover(|s| s.bg(theme::fill_hover()))
-                    }
+                    // As a choice list: the line under the pointer outlined, its corner cut.
+                    let akyba_design::Menus::Outline = chrome::look().menus;
+                    line.relative().group("menu-line").child(chrome::hover_outline("menu-line"))
                 })
                 .text_scale(text::LABEL)
                 .font_weight(FontWeight::NORMAL)

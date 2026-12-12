@@ -1,6 +1,6 @@
 //! The design system's tokens as GPUI values, in the current appearance.
 
-use akyba_design::{Appearance, Color, Shadow, Shadows, Token};
+use akyba_design::{Appearance, Color, Shadow, Token};
 use gpui_kit::{BoxShadow, Hsla, Pixels, Rgba, point, px};
 
 use crate::settings::{AppearanceSetting, Settings};
@@ -13,10 +13,6 @@ fn rgba(color: Color) -> Hsla {
     #[expect(clippy::cast_precision_loss, reason = "8-bit channels")]
     let channel = |shift: u32| ((color.rgb >> shift) & 0xff) as f32 / 255.0;
     Rgba { r: channel(16), g: channel(8), b: channel(0), a: color.alpha }.into()
-}
-
-pub fn shadows(token: Shadows) -> Vec<BoxShadow> {
-    layers(token.get())
 }
 
 pub fn layers(layers: &[Shadow]) -> Vec<BoxShadow> {
@@ -33,7 +29,7 @@ pub fn layers(layers: &[Shadow]) -> Vec<BoxShadow> {
 }
 
 // Layering, after how macOS builds its windows: the chrome (title bar, sidebar, the gaps between
-// panes) is clear, so the theme's backdrop shows. Content (terminals, the editor) sits on cards. Strokes
+// panes) is clear, so the theme's ground shows. Content (terminals, the editor) sits on cards. Strokes
 // and control fills on either are relative, black in light mode and white in dark at a low alpha,
 // so they read the same over any background, as AppKit's separator and fill colours do.
 
@@ -53,7 +49,7 @@ pub fn separator() -> Hsla {
     tone(akyba_design::tone::SEPARATOR)
 }
 
-/// Fills for controls on glass or cards, from faint to strong (AppKit's system fills).
+/// Fills for controls on the ground or cards, from faint to strong (AppKit's system fills).
 pub fn fill_hover() -> Hsla {
     tone(akyba_design::tone::HOVER)
 }
@@ -79,7 +75,7 @@ fn component_theme(appearance: Appearance) -> gpui_kit::component::ThemeConfig {
         format!("#{base}{:02x}", (alpha * 255.).round() as u8)
     };
     let colors = serde_json::json!({
-        // The root view paints this under the whole window; clear, so the theme's backdrop
+        // The root view paints this under the whole window; clear, so the theme's ground
         // shows. Dialogs, which also default to it, set
         // their own surface (chrome::dialog_surface).
         "background": "#00000000",
@@ -104,9 +100,7 @@ fn component_theme(appearance: Appearance) -> gpui_kit::component::ThemeConfig {
         "popover.foreground": hex(c::INK),
         // A light dim under dialogs: the window stays sharp behind them.
         "overlay": match (appearance, akyba_design::look().surfaces) {
-            (Appearance::Dark, _) => "#00000059",
-            // Saturn's glass dims toward its own violet-grey; an opaque theme dims to grey.
-            (Appearance::Light, akyba_design::Surfaces::Glass) => "#1a10301f",
+            (Appearance::Dark, akyba_design::Surfaces::Opaque) => "#00000059",
             (Appearance::Light, akyba_design::Surfaces::Opaque) => "#0000001f",
         },
         "selection.background": format!("{}{}", hex(c::BLUE_VIVID), if appearance == Appearance::Dark { "73" } else { "40" }),
@@ -123,16 +117,15 @@ fn component_theme(appearance: Appearance) -> gpui_kit::component::ThemeConfig {
         // Dark mode's red is light: dark ink on it, as on green.
         "danger.foreground": hex(if appearance == Appearance::Dark { c::INK_ON_SIGNAL } else { c::INK_ON_ACCENT }),
     });
-    let number_only = akyba_design::look().current_line == akyba_design::CurrentLine::Number;
+    // The current line is marked by its number alone: no fill, the number in full ink.
+    let akyba_design::CurrentLine::Number = akyba_design::look().current_line;
     let highlight = serde_json::json!({
-        // The editor sits in a well, which draws the glass; its own background stays clear.
+        // The editor sits in a well, which draws the card; its own background stays clear.
         "editor.background": "#00000000",
         "editor.foreground": hex(c::INK_BODY),
-        // The kit paints the current line's fill across the line numbers too; a theme that marks
-        // the line by its number alone has no fill, and the number in full ink.
-        "editor.active_line.background": if number_only { "#00000000".to_owned() } else { hex(c::SURFACE_RAISED) },
+        "editor.active_line.background": "#00000000",
         "editor.line_number": hex(c::INK_FAINT),
-        "editor.active_line_number": hex(if number_only { c::INK } else { c::INK_MUTED }),
+        "editor.active_line_number": hex(c::INK),
         "editor.invisible": hex(c::LINE_STRONG),
         "editor.gutter.background": "#00000000",
         // Language server underlines, in the palette: errors red, warnings the warm text colour
@@ -270,7 +263,7 @@ pub trait TypeScale: gpui_kit::Styled + Sized {
 
 impl<T: gpui_kit::Styled> TypeScale for T {}
 
-/// A corner's radius in the current theme: as given in Saturn's, square in Cyberdeck's.
+/// A corner's radius in the current theme: square in Cyberdeck, which cuts its corners instead.
 pub fn corner(radius: f32) -> Pixels {
     px(akyba_design::corner(radius))
 }

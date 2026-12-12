@@ -102,7 +102,7 @@ impl AppView {
                 .cursor_pointer()
                 .map(|row| {
                     // The first line sits under the card's cut corner: a square fill would cross it.
-                    if index == 0 && chrome::cut_corners() {
+                    if index == 0 {
                         row.relative().group("recent-line").child(chrome::hover_fill_under_cut("recent-line"))
                     } else {
                         row.hover(|s| s.bg(theme::fill_hover()))
@@ -153,44 +153,31 @@ impl AppView {
                 }
             }))
             .child(
-                // A little above centre, where the eye takes the middle to be, over the theme's
-                // empty backdrop.
-                div()
-                    .relative()
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .pb(len(2. * space::SPACE_6))
-                    .children(chrome::empty_backdrop())
-                    .child(
-                        div()
-                            .w(px(akyba_design::size::DIALOG_SMALL))
-                            .flex()
-                            .flex_col()
-                            .gap(len(space::SPACE_6))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(len(space::SPACE_2))
-                                    .child(div().pb(len(space::SPACE_4)).child(chrome::mark(text::DISPLAY.size)))
-                                    .child(chrome::headline("Open a", "project", text::DISPLAY.size))
-                                    .child(
-                                        div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(
-                                            if recent.is_empty() {
-                                                "Pick the folder you want your agents to work in."
-                                            } else {
-                                                "Pick up where you left off, or open another folder."
-                                            },
-                                        ),
-                                    ),
-                            )
-                            .children(
-                                (!recent.is_empty()).then(|| chrome::card().child(Self::render_recent(&recent, cx))),
-                            )
-                            .child(div().flex().child(open)),
-                    ),
+                // A little above centre, where the eye takes the middle to be.
+                div().relative().flex_1().flex().items_center().justify_center().pb(len(2. * space::SPACE_6)).child(
+                    div()
+                        .w(px(akyba_design::size::DIALOG_SMALL))
+                        .flex()
+                        .flex_col()
+                        .gap(len(space::SPACE_6))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(len(space::SPACE_2))
+                                .child(div().pb(len(space::SPACE_4)).child(chrome::mark(text::DISPLAY.size)))
+                                .child(chrome::headline("Open a", "project", text::DISPLAY.size))
+                                .child(div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(
+                                    if recent.is_empty() {
+                                        "Pick the folder you want your agents to work in."
+                                    } else {
+                                        "Pick up where you left off, or open another folder."
+                                    },
+                                )),
+                        )
+                        .children((!recent.is_empty()).then(|| chrome::card().child(Self::render_recent(&recent, cx))))
+                        .child(div().flex().child(open)),
+                ),
             )
     }
 }
@@ -201,15 +188,7 @@ impl Render for AppView {
             Some(workspace) => workspace.clone().into_any_element(),
             None => self.render_welcome(cx).into_any_element(),
         };
-        // The theme's own background, not the desktop, the same over any wallpaper: in Saturn a deep
-        // blue in dark mode and a soft periwinkle in light, in Cyberdeck its near-black ground. The
-        // cards stand on it.
-        let backdrop = gpui_kit::linear_gradient(
-            155.,
-            gpui_kit::linear_color_stop(theme::color(color::BACKDROP), 0.),
-            gpui_kit::linear_color_stop(theme::color(color::BACKDROP_DEEP), 1.),
-        )
-        .color_space(gpui_kit::ColorSpace::Oklab);
-        div().relative().size_full().bg(backdrop).child(content)
+        // The theme's own ground, not the desktop, the same over any wallpaper. The cards stand on it.
+        div().relative().size_full().bg(theme::color(color::GROUND)).child(content)
     }
 }

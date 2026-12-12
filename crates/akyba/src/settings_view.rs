@@ -312,21 +312,8 @@ impl SettingsView {
 
     fn appearance(&self, settings: &Settings) -> Vec<Row> {
         let size = settings.text_size;
-        let step = |id: &'static str, label: &'static str, by: i16, tip: &'static str| {
-            let workspace = self.workspace.clone();
-            let possible = TEXT_SIZES.contains(&size.saturating_add_signed(by));
-            // Square, so − and + are the same size whatever their glyphs' widths.
-            chrome::button(id, label, None, false)
-                .w(len(chrome::CONTROL_HEIGHT))
-                .px_0()
-                .justify_center()
-                .tooltip(chrome::tip(tip))
-                .when(!possible, |button| button.opacity(0.4))
-                .on_click(move |_, _, cx| {
-                    let _ = workspace.update(cx, |workspace, cx| workspace.change_text_size(Some(by), cx));
-                })
-        };
-        vec![
+        // The theme is chosen only once there's more than one to choose from.
+        let theme = (akyba_design::THEMES.len() > 1).then(|| {
             Row::new(
                 Section::Appearance,
                 "Theme",
@@ -341,7 +328,9 @@ impl SettingsView {
                     akyba_design::THEMES.iter().position(|theme| theme.id == settings.theme).unwrap_or(0),
                     |settings, index| akyba_design::THEMES[index].id.clone_into(&mut settings.theme),
                 ),
-            ),
+            )
+        });
+        let rows = vec![
             Row::new(
                 Section::Appearance,
                 "Appearance",
@@ -361,8 +350,8 @@ impl SettingsView {
                 Section::Appearance,
                 "Text size",
                 "Of terminals and files, in points; the rest of Akyba stays as it is. ⌘+ and ⌘− change it too, ⌘0 goes back to 13.",
-                if chrome::look().choices == akyba_design::Choices::Selector {
-                    // Cyberdeck's selector, a step either way.
+                {
+                    // A selector, a step either way.
                     let sizes: Vec<SharedString> = TEXT_SIZES.map(|size| size.to_string().into()).collect();
                     let current = usize::from(size.saturating_sub(*TEXT_SIZES.start()));
                     let workspace = self.workspace.clone();
@@ -370,15 +359,6 @@ impl SettingsView {
                         let by = i16::try_from(index).unwrap_or(0) - i16::try_from(current).unwrap_or(0);
                         let _ = workspace.update(cx, |workspace, cx| workspace.change_text_size(Some(by), cx));
                     })
-                } else {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(len(space::SPACE_2))
-                        .child(step("text-smaller", "−", -1, "Smaller text"))
-                        .child(div().w(px(28.)).text_center().text_scale(text::LABEL).child(size.to_string()))
-                        .child(step("text-bigger", "+", 1, "Bigger text"))
-                        .into_any_element()
                 },
             ),
             Row::new(
@@ -387,7 +367,8 @@ impl SettingsView {
                 "The Claude plan's limits at the foot of the sidebar: the session, the week, and a model's own week.",
                 self.switch("show-usage", settings.show_usage, |settings, on| settings.show_usage = on),
             ),
-        ]
+        ];
+        theme.into_iter().chain(rows).collect()
     }
 
     fn editor(&self, settings: &Settings) -> Vec<Row> {
@@ -868,28 +849,22 @@ impl SettingsView {
                 )
             });
         let padding = len(if row.compact { space::SPACE_2 } else { space::SPACE_3 });
-        let line = if chrome::look().setting_rows == akyba_design::SettingRows::Slabs {
-            // Each setting its own slab, notched along the top, a few pixels from the next.
-            div()
-                .id(("setting", index))
-                .relative()
-                .pt(padding + px(3.))
-                .pb(padding)
-                .px(len(space::SPACE_4))
-                .when(index > 0, |line| line.mt(len(space::SPACE_1)))
-                .child(chrome::cut_surface(
-                    gpui_kit::transparent_black(),
-                    theme::tone(tone::FAINT),
-                    0.,
-                    9.,
-                    chrome::Cut::Row,
-                ))
-        } else {
-            div()
-                .id(("setting", index))
-                .py(padding)
-                .when(index > 0, |line| line.border_t_1().border_color(theme::separator()))
-        };
+        // Each setting its own slab, notched along the top, a few pixels from the next.
+        let akyba_design::SettingRows::Slabs = chrome::look().setting_rows;
+        let line = div()
+            .id(("setting", index))
+            .relative()
+            .pt(padding + px(3.))
+            .pb(padding)
+            .px(len(space::SPACE_4))
+            .when(index > 0, |line| line.mt(len(space::SPACE_1)))
+            .child(chrome::cut_surface(
+                gpui_kit::transparent_black(),
+                theme::tone(tone::FAINT),
+                0.,
+                9.,
+                chrome::Cut::Row,
+            ));
         if row.wide {
             line.flex().flex_col().gap(len(space::SPACE_2)).child(words).child(row.control).into_any_element()
         } else {

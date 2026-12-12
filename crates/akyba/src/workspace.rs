@@ -255,21 +255,13 @@ pub enum Placement {
 
 /// Tall enough that the title bar's outer controls sit 10px from the window's edges: 48 = 28 + 2 × 10.
 const TITLEBAR_HEIGHT: f32 = akyba_design::size::TITLEBAR;
-/// The title bar's controls: smaller than the panes' (`chrome::CONTROL_HEIGHT`), so the bar stays a
-/// thin strip. Their tracks are this plus the track's padding, and macOS's buttons sit on the same
-/// middle line (see `traffic_light_position` in main.rs).
-const TITLEBAR_CONTROL: f32 = akyba_design::size::TITLEBAR_CONTROL;
 
-/// Whether the title bar's controls stand bare, not in tracks.
-fn bare_title_bar() -> bool {
-    chrome::look().title_bar == akyba_design::TitleBar::Bare
-}
-
-/// How tall the title bar's controls stand. In Saturn's theme they sit in tracks; Cyberdeck has
-/// none, so they fill the bar but for the gap between cards above and below them, as far from the
-/// panes as the panes are from each other.
+/// How tall the title bar's controls stand. They stand bare, in no track, so they fill the bar
+/// but for the gap between cards above and below them, as far from the panes as the panes are
+/// from each other.
 fn titlebar_control() -> f32 {
-    if bare_title_bar() { TITLEBAR_HEIGHT - 2. * chrome::pane_gap() } else { TITLEBAR_CONTROL }
+    let akyba_design::TitleBar::Bare = chrome::look().title_bar;
+    TITLEBAR_HEIGHT - 2. * chrome::pane_gap()
 }
 /// The room macOS's buttons take, from the window's gutter: the toolbar starts 12px after the
 /// green one, as the buttons are 14px from the window's edge.
@@ -4743,8 +4735,8 @@ impl Workspace {
                         }),
                 );
             }
-            // In Cyberdeck the counts stand bare, as the tabs do, as tall as them.
-            if bare_title_bar() { track.p_0().bg(gpui_kit::transparent_black()) } else { chrome::on_glass(track) }
+            // The counts stand bare, as the tabs do, as tall as them.
+            track.p_0().bg(gpui_kit::transparent_black())
         });
         div()
             .flex()
@@ -4756,13 +4748,8 @@ impl Workspace {
             .child(empty("titlebar-lights").flex_none().w(len(TRAFFIC_LIGHTS_WIDTH)))
             // The repos, as a browser's tabs, then where the one showing works. The panels'
             // toggles and Settings are in the status bar, at the window's foot.
-            // In Cyberdeck the tabs stand bare, each over its own bar.
-            .child(if bare_title_bar() {
-                // A little way from the window's buttons, which a track's edge would otherwise keep.
-                self.render_repo_tabs(chrome::tab_row().ml(len(space::SPACE_3)).gap(len(space::SPACE_2)), cx)
-            } else {
-                chrome::on_glass(self.render_repo_tabs(chrome::track(), cx))
-            })
+            // The tabs stand bare, each over its own bar, a little way from the window's buttons.
+            .child(self.render_repo_tabs(chrome::tab_row().ml(len(space::SPACE_3)).gap(len(space::SPACE_2)), cx))
             .children(self.render_place())
             .child(empty("titlebar-middle").flex_1())
             .children(activity)
@@ -4774,8 +4761,8 @@ impl Workspace {
     /// tooltip, to keep the bar short. Its arrow holds the other ways to start agents: several at
     /// once, again, on a schedule.
     fn render_new_agent(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        // As tall as the tracks beside it; in Cyberdeck, where nothing stands in a track, as the tabs.
-        let height = len(if bare_title_bar() { titlebar_control() } else { TITLEBAR_CONTROL + 2. * space::SPACE_1 });
+        // As tall as the tabs beside it.
+        let height = len(titlebar_control());
         // A part of the button, with no fill of its own: like the primary button, it doesn't light
         // up under the pointer, so the gradient stays whole. The arrow looks pressed while its menu
         // is open.
@@ -4784,13 +4771,7 @@ impl Workspace {
         let more = part("new-agent-more")
             .px(len(space::SPACE_2))
             .rounded_r(theme::corner(radius::RADIUS_MD))
-            .when(open, |part| {
-                part.bg(if chrome::look().buttons == akyba_design::Buttons::Outline {
-                    theme::tone(tone::SEPARATOR)
-                } else {
-                    theme::color(color::INK_ON_ACCENT).opacity(0.1)
-                })
-            })
+            .when(open, |part| part.bg(theme::tone(tone::SEPARATOR)))
             .child(chrome::icon("chevron-down", icon::MD, chrome::primary_ink()))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(OpenMenu::NewAgent, cx)));
         chrome::primary_surface_cut(div(), chrome::Cut::TopRight)
@@ -4802,20 +4783,14 @@ impl Workspace {
             .font_weight(FontWeight::MEDIUM)
             .child(
                 part("new-agent")
-                    .px(len(if bare_title_bar() { space::SPACE_3 } else { space::SPACE_4 }))
+                    .px(len(space::SPACE_3))
                     .rounded_l(theme::corner(radius::RADIUS_MD))
                     .child("New agent")
                     .on_click(cx.listener(|this, _, window, cx| {
                         ticket_picker::open(cx.weak_entity(), this.clickup.connected(), window, cx);
                     })),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(1.))
-                    .h(px(if bare_title_bar() { 12. } else { 16. }))
-                    .bg(chrome::primary_ink().opacity(0.3)),
-            )
+            .child(div().flex_none().w(px(1.)).h(px(12.)).bg(chrome::primary_ink().opacity(0.3)))
             .child(self.with_menu(OpenMenu::NewAgent, more, cx))
     }
 
@@ -4929,7 +4904,7 @@ impl Workspace {
         }
         // Adding a repo belongs with the repos, set apart so it doesn't read as one. Square: a
         // track item is otherwise at least a full control wide.
-        track.when(!bare_title_bar(), |track| track.child(chrome::track_separator())).child(
+        track.child(
             chrome::track_item("add-repo", false)
                 .size(len(titlebar_control()))
                 .min_w(len(titlebar_control()))
@@ -5158,8 +5133,8 @@ impl Render for Workspace {
             .flex()
             .flex_col()
             .px(len(chrome::pane_gap()))
-            // No fill: the title bar and the gaps are the window's glass (theme::overlay). The
-            // status bar's card sets the space below.
+            // No fill: the title bar and the gaps are the ground the root view paints. The status
+            // bar's card sets the space below.
             .text_color(theme::color(color::INK))
             .font_family(akyba_design::look().sans)
             .track_focus(&self.focus)

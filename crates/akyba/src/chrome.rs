@@ -1,14 +1,18 @@
-//! The window's chrome in the design system, layered as macOS lays out its windows: the chrome (title
-//! bar, sidebar, the gaps) is clear over the window's sidebar material, and content sits on opaque
-//! cards. A card (radius 10) holds a strip of controls and, under a hairline, its content; controls
-//! that belong together sit in a track. Strokes and fills are relative (`theme::overlay`).
+//! The window's chrome in the design system: content sits on opaque cards over the ground, a card
+//! holds a strip of controls and, under a hairline, its content; controls that belong together sit
+//! in a track. Strokes and fills are relative (`theme::overlay`).
+//!
+//! Each component reads the theme (`look()`) for the version of itself to draw. Where a theme option
+//! has only the one version so far, the component names it with an irrefutable `let`
+//! (`let Tabs::Underline = look().tabs;`): a theme that adds a version fails to build right there,
+//! which is where its drawing goes.
 
-use akyba_design::{Buttons, Choices, Corners, Icons, Look, Selection, Switch, Tabs, color, radius, space};
+use akyba_design::{Buttons, Choices, Corners, EmptyAreas, Icons, Look, Selection, Switch, Tabs, color, radius, space};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    Action, AnyElement, AnyView, App, Bounds, ColorSpace, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    Action, AnyElement, AnyView, App, Bounds, ElementId, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, PathBuilder, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px, size, svg,
+    canvas, div, point, prelude::FluentBuilder as _, px, size, svg,
 };
 
 use crate::theme::TypeScale as _;
@@ -46,11 +50,8 @@ pub fn icon(name: &str, size: f32, color: gpui_kit::Hsla) -> impl IntoElement {
     // A theme may draw an angular icon in place of a round one, and with sharp icons draws them
     // squared off (see `assets`).
     let name = look().icon_swaps.iter().find(|(from, _)| *from == name).map_or(name, |(_, to)| *to);
-    let folder = match look().icons {
-        Icons::Round => "icons",
-        Icons::Sharp => "icons-sharp",
-    };
-    svg().path(SharedString::from(format!("{folder}/{name}.svg"))).size(px(size)).flex_none().text_color(color)
+    let Icons::Sharp = look().icons;
+    svg().path(SharedString::from(format!("icons-sharp/{name}.svg"))).size(px(size)).flex_none().text_color(color)
 }
 
 /// The theme: what every component here draws by. Components ask it which version of themselves
@@ -59,15 +60,10 @@ pub fn look() -> &'static Look {
     akyba_design::look()
 }
 
-/// Whether the theme cuts corners (and squares the rest) rather than rounding them.
-pub fn cut_corners() -> bool {
-    look().corners == Corners::Cut
-}
-
-/// A dot, a badge or a handle as round as it can be where the theme rounds corners; square where
-/// it cuts them.
+/// A dot, a badge or a handle: square, as the theme cuts corners rather than rounding them.
 pub fn pill<E: gpui_kit::Styled>(element: E) -> E {
-    if cut_corners() { element } else { element.rounded_full() }
+    let Corners::Cut = look().corners;
+    element
 }
 
 /// How far along each edge the theme cuts a panel's corner, and a selection's or a button's.
@@ -164,59 +160,29 @@ pub fn cut_surface(edge: gpui_kit::Hsla, fill: gpui_kit::Hsla, width: f32, cut: 
     .size_full()
 }
 
-/// The fill of the one primary action: vivid blue sinking toward deep blue, blended in `OKLab`.
-fn accent_fill() -> gpui_kit::Background {
-    linear_gradient(
-        135.,
-        linear_color_stop(theme::color(color::BLUE_VIVID), 0.),
-        linear_color_stop(theme::color(color::BLUE_VIVID).blend(theme::color(color::BLUE_DEEP).opacity(0.45)), 1.),
-    )
-    .color_space(ColorSpace::Oklab)
-}
-
-/// A card: an opaque content surface (a terminal pane, the editor) over the glass. Its edge is
-/// relative: in light mode a faint dark ring and a soft shadow lift it off the glass; in dark mode
-/// a faint light ring and a highlight along its top edge.
+/// A card: an opaque content surface (a terminal pane, the editor) on the ground, square with its
+/// top right corner cut and a relative edge.
 pub fn panel() -> gpui_kit::Div {
     lit_panel(None)
 }
 
-/// A panel with a status ring (`glow`): focused, your turn, or needs you. In Saturn's theme it
-/// glows around the card; in Cyberdeck the panel's own edge takes the ring's colour, cut corner and
-/// all.
+/// A panel with a status ring (`glow`): focused, your turn, or needs you. The panel's own edge
+/// takes the ring's colour, cut corner and all.
 pub fn lit_panel(glow: Option<akyba_design::Shadows>) -> gpui_kit::Div {
     lit_panel_cut(glow, Cut::TopRight)
 }
 
-/// A card with Cyberdeck's cut on `corner`: the bottom right for the status bar, along the window's
+/// A card with its cut on `corner`: the bottom right for the status bar, along the window's
 /// foot, as the cards above are cut at their top.
 pub fn card_cut(corner: Cut) -> gpui_kit::Div {
     lit_panel_cut(None, corner).p_0()
 }
 
 fn lit_panel_cut(glow: Option<akyba_design::Shadows>, corner: Cut) -> gpui_kit::Div {
-    let dark = akyba_design::appearance() == akyba_design::Appearance::Dark;
-    if cut_corners() {
-        let ring = glow.and_then(|glow| glow.get().first()).map(|layer| theme::layers(&[*layer])[0].color);
-        let edge = ring.unwrap_or_else(|| theme::tone(tone::EDGE));
-        return div()
-            .relative()
-            .flex()
-            .flex_col()
-            .size_full()
-            .min_w_0()
-            .min_h_0()
-            .px(len(space::SPACE_1))
-            .pt(len(space::SPACE_1))
-            .child(cut_surface(edge, theme::color(color::SURFACE), 1., panel_cut(), corner))
-            .overflow_hidden();
-    }
-    let edge = if dark {
-        vec![shadow(0., 1., 0., 0., gpui_kit::hsla(0., 0., 1., 0.05), true)]
-    } else {
-        vec![shadow(0., 1., 3., 0., gpui_kit::hsla(0., 0., 0., 0.1), false)]
-    };
-    let panel = div()
+    let Corners::Cut = look().corners;
+    let ring = glow.and_then(|glow| glow.get().first()).map(|layer| theme::layers(&[*layer])[0].color);
+    let edge = ring.unwrap_or_else(|| theme::tone(tone::EDGE));
+    div()
         .relative()
         .flex()
         .flex_col()
@@ -225,17 +191,8 @@ fn lit_panel_cut(glow: Option<akyba_design::Shadows>, corner: Cut) -> gpui_kit::
         .min_h_0()
         .px(len(space::SPACE_1))
         .pt(len(space::SPACE_1))
-        .rounded(theme::corner(radius::RADIUS_MD))
-        // Mostly opaque: the glass shows through, never enough to fight the text.
-        .bg(theme::color(color::SURFACE).opacity(if dark { 0.8 } else { 0.83 }))
-        .border_1()
-        .border_color(theme::tone(tone::CONTROL))
-        .shadow(edge)
-        .overflow_hidden();
-    match glow {
-        Some(glow) => panel.border_color(gpui_kit::transparent_black()).shadow(theme::shadows(glow)),
-        None => panel,
-    }
+        .child(cut_surface(edge, theme::color(color::SURFACE), 1., panel_cut(), corner))
+        .overflow_hidden()
 }
 
 /// A card with no strip: just content, edge to edge (a list, an empty state).
@@ -257,10 +214,6 @@ pub fn well() -> gpui_kit::Div {
         .overflow_hidden()
 }
 
-fn shadow(x: f32, y: f32, blur: f32, spread: f32, color: gpui_kit::Hsla, inset: bool) -> gpui_kit::BoxShadow {
-    gpui_kit::BoxShadow { color, offset: point(px(x), px(y)), blur_radius: px(blur), spread_radius: px(spread), inset }
-}
-
 /// A track: controls that belong together, on a faint relative fill, no border.
 pub fn track() -> gpui_kit::Div {
     div()
@@ -273,70 +226,22 @@ pub fn track() -> gpui_kit::Div {
         .bg(theme::tone(tone::TRACK))
 }
 
-/// What sits right on the window's glass (the title bar's tracks and buttons): on the panes' own
-/// surface, so it reads over any desktop. The edge is a shadow, not a border, so it adds no size.
-pub fn on_glass(content: gpui_kit::Div) -> gpui_kit::Div {
-    let dark = akyba_design::appearance() == akyba_design::Appearance::Dark;
-    let ring = shadow(0., 0., 0., 1., theme::tone(tone::CONTROL), false);
-    let lift = if dark {
-        shadow(0., 1., 0., 0., gpui_kit::hsla(0., 0., 1., 0.05), true)
-    } else {
-        shadow(0., 1., 3., 0., gpui_kit::hsla(0., 0., 0., 0.1), false)
-    };
-    div()
-        .flex()
-        .flex_none()
-        .rounded(theme::corner(radius::RADIUS_MD))
-        // The panes' own surface, solid, so the title bar reads as the same material as the cards
-        // and not lighter: the track inside adds no tint of its own on top.
-        .bg(theme::color(color::SURFACE))
-        .shadow(vec![ring, lift])
-        .child(content.bg(gpui_kit::transparent_black()))
-}
-
-/// The selected look of every tab and track item: raised, in light mode a white pill with a
-/// faint edge and a small shadow, in dark mode a lighter fill. Selection is tone, not colour.
-/// Every item keeps its 1px edge (clear unless raised), so selecting one never changes its size
-/// and nothing beside it moves.
+/// The selected look of every tab and track item. Every item keeps its 1px edge, clear, so
+/// selecting one never changes its size and nothing beside it moves; the selection itself is an
+/// outline drawn by `selection`, under the item's children.
 pub fn raised<E: gpui_kit::Styled>(item: E, pressed: bool) -> E {
-    let dark = akyba_design::appearance() == akyba_design::Appearance::Dark;
-    let item = item.border_1();
-    if look().selection == Selection::Outline {
-        // An outlined selection is drawn by `selection`, under the item's children.
-        item.border_color(gpui_kit::transparent_black())
-    } else if pressed && dark {
-        item.bg(theme::tone(tone::RULE)).border_color(gpui_kit::transparent_black())
-    } else if pressed {
-        item.bg(gpui_kit::white()).border_color(theme::tone(tone::HOVER)).shadow(vec![shadow(
-            0.,
-            1.,
-            2.,
-            0.,
-            gpui_kit::hsla(0., 0., 0., 0.14),
-            false,
-        )])
-    } else {
-        item.border_color(gpui_kit::transparent_black())
-    }
+    let Selection::Outline = look().selection;
+    let _ = pressed;
+    item.border_1().border_color(gpui_kit::transparent_black())
 }
 
 /// A control floating over content (a diagram's search and zoom): a solid card surface with a
 /// faint edge and a soft shadow, so it reads over whatever is under it.
 pub fn floating(element: gpui_kit::Div) -> gpui_kit::Div {
-    let dark = akyba_design::appearance() == akyba_design::Appearance::Dark;
-    if cut_corners() {
-        // Square, its bottom right corner cut, with a stronger edge than a panel's since it floats.
-        let edge = theme::tone(tone::OUTLINE);
-        return element.relative().child(cut_surface(edge, theme::color(color::SURFACE), 1., 10., Cut::BottomRight));
-    }
-    element.bg(theme::color(color::SURFACE)).border_1().border_color(theme::tone(tone::SEPARATOR)).shadow(vec![shadow(
-        0.,
-        2.,
-        8.,
-        0.,
-        gpui_kit::hsla(0., 0., 0., if dark { 0.4 } else { 0.1 }),
-        false,
-    )])
+    let Corners::Cut = look().corners;
+    // Square, its bottom right corner cut, with a stronger edge than a panel's since it floats.
+    let edge = theme::tone(tone::OUTLINE);
+    element.relative().child(cut_surface(edge, theme::color(color::SURFACE), 1., 10., Cut::BottomRight))
 }
 
 /// An item in a track: raised when pressed (see `raised`), else quiet until hovered.
@@ -355,25 +260,23 @@ pub fn track_item(id: impl Into<ElementId>, pressed: bool) -> gpui_kit::Stateful
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .map(|item| raised(item, pressed))
-        .when(pressed && look().selection == Selection::Outline, |item| item.relative().child(selection()))
+        .when(pressed, |item| item.relative().child(selection()))
         .map(|item| {
-            if look().selection == Selection::Outline && !pressed {
-                item.text_color(theme::color(color::INK_MUTED)).hover(|s| s.text_color(theme::color(color::INK)))
-            } else if pressed {
+            if pressed {
                 item.text_color(theme::color(color::INK))
             } else {
-                item.text_color(theme::color(color::INK_MUTED)).hover(|s| s.bg(theme::fill_hover()))
+                item.text_color(theme::color(color::INK_MUTED)).hover(|s| s.text_color(theme::color(color::INK)))
             }
         })
 }
 
-/// Cyberdeck's selection, under a selected item's children: an outline in ink round a faint fill,
+/// The selection, under a selected item's children: an outline in ink round a faint fill,
 /// its bottom right corner cut, as a list marks the line you're on.
 pub fn selection() -> impl IntoElement {
     cut_surface(theme::color(color::INK), theme::tone(tone::CONTROL), 1., control_cut(), Cut::BottomRight)
 }
 
-/// Cyberdeck's hover, under a clickable line's children: a quieter `selection`, shown only while
+/// The hover, under a clickable line's children: a quieter `selection`, shown only while
 /// the pointer is over the hover group `group`.
 pub fn hover_outline(group: &'static str) -> impl IntoElement {
     div().absolute().top_0().left_0().size_full().invisible().group_hover(group, gpui_kit::Styled::visible).child(
@@ -395,12 +298,10 @@ pub fn hover_fill_under_cut(group: &'static str) -> impl IntoElement {
         .child(cut_surface(gpui_kit::transparent_black(), theme::fill_hover(), 0., corner_button_cut(), Cut::TopRight))
 }
 
-/// A tab: one of a few views of the same place (Files and Changes, open files, repos). In Akyba's
-/// theme a track item; in Cyberdeck words over a bar, the bar lit under the tab you're on.
+/// A tab: one of a few views of the same place (Files and Changes, open files, repos): words over
+/// a bar, the bar lit under the tab you're on.
 pub fn tab(id: impl Into<ElementId>, selected: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
-    if look().tabs == Tabs::Track {
-        return track_item(id, selected);
-    }
+    let Tabs::Underline = look().tabs;
     div()
         .id(id)
         .relative()
@@ -423,13 +324,10 @@ pub fn tab(id: impl Into<ElementId>, selected: bool) -> gpui_kit::Stateful<gpui_
         }))
 }
 
-/// A row of tabs: a track in Saturn's theme, bare in Cyberdeck, where each tab carries its own bar.
+/// A row of tabs: bare, as each tab carries its own bar.
 pub fn tab_row() -> gpui_kit::Div {
-    if look().tabs == Tabs::Underline {
-        div().flex().flex_none().items_center().gap(len(space::SPACE_0))
-    } else {
-        track()
-    }
+    let Tabs::Underline = look().tabs;
+    div().flex().flex_none().items_center().gap(len(space::SPACE_0))
 }
 
 /// A small button that empties `field`: Akyba's own, so it is drawn in the theme's icons.
@@ -447,8 +345,7 @@ pub fn input(state: &gpui_kit::Entity<gpui_kit::component::input::InputState>) -
     gpui_kit::Styled::h(gpui_kit::component::input::Input::new(state), len(CONTROL_HEIGHT))
 }
 
-/// A choice of a few values. In Saturn's theme a track with the chosen one raised; in Cyberdeck a
-/// selector: the value between two arrows that step through the others, over a dash for
+/// A choice of a few values, as a selector: the value between two arrows that step through the others, over a dash for
 /// each one, the chosen dash lit. Clicking the value steps on, round to the first.
 pub fn selector(
     id: &'static str,
@@ -456,18 +353,8 @@ pub fn selector(
     current: usize,
     pick: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    let Choices::Selector = look().choices;
     let pick = std::rc::Rc::new(pick);
-    if look().choices == Choices::Segments {
-        return track()
-            .children(labels.iter().enumerate().map(|(index, label)| {
-                let pick = pick.clone();
-                track_item((id, index), index == current)
-                    .px(len(space::SPACE_3))
-                    .child(label.clone())
-                    .on_click(move |_, window, cx| pick(index, window, cx))
-            }))
-            .into_any_element();
-    }
     let last = labels.len().saturating_sub(1);
     let step = |slot: usize, left: bool, to: Option<usize>| {
         let pick = pick.clone();
@@ -549,12 +436,10 @@ fn arrow(left: bool, enabled: bool) -> impl IntoElement {
     .h(px(11.))
 }
 
-/// An on/off switch. In Cyberdeck it is the word, then a cut box with a block that
-/// sits right and lit when on, left and dim when off.
+/// An on/off switch: the word, then a cut box with a block that sits right and lit when on, left
+/// and dim when off.
 pub fn switch(id: &'static str, on: bool, toggle: impl Fn(&bool, &mut Window, &mut App) + 'static) -> AnyElement {
-    if look().switch == Switch::Toggle {
-        return gpui_kit::component::switch::Switch::new(id).checked(on).on_click(toggle).into_any_element();
-    }
+    let Switch::Box = look().switch;
     let block = div()
         .absolute()
         .top(px(3.))
@@ -627,13 +512,11 @@ fn corner_button_cut() -> f32 {
     panel_cut() - (2. - std::f32::consts::SQRT_2) * space::SPACE_1
 }
 
-/// A quiet icon button in a panel's top right corner, the last of its strip. In Cyberdeck the
-/// panel's corner is cut, so the button's fill (under the pointer, or `pressed` while its menu is
+/// A quiet icon button in a panel's top right corner, the last of its strip. The panel's corner is
+/// cut, so the button's fill (under the pointer, or `pressed` while its menu is
 /// open) has its top right corner cut along the same diagonal instead of poking past it.
 pub fn corner_button(id: impl Into<ElementId>, name: &str, pressed: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
-    if !cut_corners() {
-        return icon_button(id, name, true).when(pressed, |button| button.bg(theme::fill_pressed()));
-    }
+    let Corners::Cut = look().corners;
     let fill = if pressed { theme::fill_pressed() } else { theme::fill_hover() };
     div()
         .id(id)
@@ -657,8 +540,8 @@ pub fn corner_button(id: impl Into<ElementId>, name: &str, pressed: bool) -> gpu
         .child(icon(name, icon::MD, theme::color(color::INK_MUTED)))
 }
 
-/// A text button with an optional shortcut. `primary` is the one action a view is for: the
-/// accent fill with a soft blue bloom beneath it.
+/// A text button with an optional shortcut: an outline with its corner cut, lit under the
+/// pointer. `primary` is the one action a view is for, in blue.
 pub fn button(
     id: impl Into<ElementId>,
     label: impl Into<gpui_kit::SharedString>,
@@ -682,11 +565,11 @@ pub fn button(
         .map(|button| {
             if primary {
                 primary_surface(button)
-            } else if look().buttons == Buttons::Outline {
-                // Cyberdeck's button: an outline with its corner cut, lit under the pointer.
+            } else {
+                let Buttons::Outline = look().buttons;
                 button
                     .relative()
-                    .group("cyberdeck-button")
+                    .group("outline-button")
                     .text_color(theme::color(color::INK))
                     .child(cut_surface(
                         theme::tone(tone::OUTLINE),
@@ -695,50 +578,35 @@ pub fn button(
                         control_cut(),
                         Cut::BottomRight,
                     ))
-                    .child(hover_outline("cyberdeck-button"))
-            } else {
-                button
-                    .text_color(theme::color(color::INK))
-                    .bg(theme::fill_control())
-                    .hover(|s| s.bg(theme::fill_pressed()))
+                    .child(hover_outline("outline-button"))
             }
         })
         .child(label)
         .children(shortcut.map(|keys| div().font_weight(FontWeight::NORMAL).text_color(hint).child(keys)))
 }
 
-/// The surface of the one primary action: the accent fill with a soft blue bloom beneath it. A
-/// split button lays its parts on one surface, so the gradient and the bloom run across both.
+/// The surface of the one primary action: a blue outline round a faint blue fill, its corner cut.
+/// A split button lays its parts on one surface, so the outline runs round both.
 pub fn primary_surface<E: gpui_kit::Styled + gpui_kit::ParentElement>(element: E) -> E {
     primary_surface_cut(element, Cut::BottomRight)
 }
 
-/// `primary_surface` with Cyberdeck's cut on `corner`: the top right for New agent, which sits in
+/// `primary_surface` with its cut on `corner`: the top right for New agent, which sits in
 /// the window's top right corner, above panels cut there too.
 pub fn primary_surface_cut<E: gpui_kit::Styled + gpui_kit::ParentElement>(element: E, corner: Cut) -> E {
-    if look().buttons == Buttons::Outline {
-        // Cyberdeck's button, in blue: a blue outline round a faint blue fill, its corner cut.
-        return element.relative().text_color(primary_ink()).child(cut_surface(
-            theme::color(color::BLUE),
-            theme::color(color::BLUE_VIVID).opacity(0.16),
-            1.,
-            control_cut(),
-            corner,
-        ));
-    }
-    element.text_color(theme::color(color::INK_ON_ACCENT)).bg(accent_fill()).shadow(vec![gpui_kit::BoxShadow {
-        color: theme::color(color::BLUE_VIVID).opacity(0.35),
-        offset: point(px(0.), px(6.)),
-        blur_radius: px(20.),
-        spread_radius: px(0.),
-        inset: false,
-    }])
+    let Buttons::Outline = look().buttons;
+    element.relative().text_color(primary_ink()).child(cut_surface(
+        theme::color(color::BLUE),
+        theme::color(color::BLUE_VIVID).opacity(0.16),
+        1.,
+        control_cut(),
+        corner,
+    ))
 }
 
-/// The ink on the primary action: white on Saturn's blue fill, blue in Cyberdeck's blue outline.
+/// The ink on the primary action: the blue of its outline.
 pub fn primary_ink() -> gpui_kit::Hsla {
-    // Cyberdeck's buttons take their outline's colour for their words, as the game's do.
-    theme::color(if look().buttons == Buttons::Outline { color::BLUE } else { color::INK_ON_ACCENT })
+    theme::color(color::BLUE)
 }
 
 /// A headline in two weights, the point in semibold: "No terminals **yet**".
@@ -765,14 +633,14 @@ pub fn headline(light: &str, bold: &str, size: f32) -> impl IntoElement {
         .child(div().font_weight(FontWeight::SEMIBOLD).child(bold.to_owned()))
 }
 
-/// A dialog's own surface: solid, since the theme's background is clear for the glass.
+/// A dialog's own surface: solid, a step up from the cards.
 pub fn dialog_surface() -> gpui_kit::Hsla {
     theme::color(color::SURFACE_RAISED)
 }
 
-/// A dialog, `width` wide, titled `title`, holding `content`. Where the theme rounds corners it is
-/// gpui-kit's own; where it cuts them Akyba draws the frame itself (gpui-kit's can only round):
-/// an edge with its top right corner cut, the title, and a close button in that corner.
+/// A dialog, `width` wide, titled `title`, holding `content`. Akyba draws the frame itself, since
+/// gpui-kit's can only round: an edge with its top right corner cut, the title, and a close button
+/// in that corner.
 pub fn dialog(
     dialog: gpui_kit::component::dialog::Dialog,
     title: impl Into<SharedString>,
@@ -781,9 +649,7 @@ pub fn dialog(
 ) -> gpui_kit::component::dialog::Dialog {
     use gpui_kit::component::WindowExt as _;
     let dialog = dialog.entrance(gpui_kit::component::dialog::DialogEntrance::None).w(px(width));
-    if !cut_corners() {
-        return dialog.title(title.into()).bg(dialog_surface()).child(content);
-    }
+    let Corners::Cut = look().corners;
     let frame = div()
         .relative()
         .flex()
@@ -813,45 +679,8 @@ pub fn dialog(
         .child(frame)
 }
 
-/// The dot grid: faint dots on an 18px pitch, only inside empty areas.
-pub fn dot_grid() -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
-            const PITCH: f32 = 18.;
-            let width = f32::from(bounds.size.width);
-            let height = f32::from(bounds.size.height);
-            let mut y = PITCH / 2.;
-            while y < height {
-                let mut x = PITCH / 2.;
-                while x < width {
-                    // Strongest in the middle, fading out toward the edges, so the field reads as
-                    // light falling on the card rather than a pattern stamped on it.
-                    let across = ((x / width - 0.5) * 2.).hypot((y / height - 0.5) * 2.);
-                    let strength = (1. - across / std::f32::consts::SQRT_2).clamp(0., 1.).powf(1.5);
-                    let dot = theme::overlay(tone::STRONG.get() * strength);
-                    let origin = point(bounds.origin.x + px(x - 1.), bounds.origin.y + px(y - 1.));
-                    window.paint_quad(fill(Bounds::new(origin, size(px(2.), px(2.))), dot).corner_radii(px(1.)));
-                    x += PITCH;
-                }
-                y += PITCH;
-            }
-        },
-    )
-    .size_full()
-    .absolute()
-    .top_0()
-    .left_0()
-}
-
-/// What an empty area shows behind its words, as the theme draws it: the dot grid, or nothing.
-pub fn empty_backdrop() -> Option<AnyElement> {
-    (look().empty_areas == akyba_design::EmptyAreas::Dots).then(|| dot_grid().into_any_element())
-}
-
 /// The sidebar: its header (the folder it shows), the Files/Changes switch, the tab's content, and
-/// an optional footer (the focused agent's card), all on a card like the panes': on glass, a
-/// busy desktop would show through behind the file names.
+/// an optional footer (the focused agent's card), all on a card like the panes'.
 pub fn sidebar(
     header: impl IntoElement,
     switch: impl IntoElement,
@@ -949,12 +778,12 @@ pub fn edge_glow(id: &'static str, right: bool, color: gpui_kit::Hsla) -> gpui_k
 const EDGE_GLOW_WIDTH: f32 = 24.;
 
 /// What the grid shows with no terminal open: a headline in two weights, one sentence and the
-/// action, over the theme's empty backdrop, with Akyba's mark above them where the theme has it.
+/// action, with Akyba's mark above them.
 pub fn empty_grid(new_terminal: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
-    let marked = look().empty_areas == akyba_design::EmptyAreas::Mark;
+    let EmptyAreas::Mark = look().empty_areas;
     card()
         .child(
-            div().relative().flex_1().min_h_0().children(empty_backdrop()).child(
+            div().relative().flex_1().min_h_0().child(
                 div().absolute().size_full().flex().items_center().justify_center().child(
                     div()
                         .flex()
@@ -967,7 +796,7 @@ pub fn empty_grid(new_terminal: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut
                                 .flex_col()
                                 .items_center()
                                 .gap(len(space::SPACE_3))
-                                .children(marked.then(|| div().pb(len(space::SPACE_4)).child(mark(text::DISPLAY.size))))
+                                .child(div().pb(len(space::SPACE_4)).child(mark(text::DISPLAY.size)))
                                 .child(headline("No terminals", "yet", text::DISPLAY.size))
                                 .child(
                                     div()

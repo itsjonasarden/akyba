@@ -211,8 +211,7 @@ tracker, New agent starts work you name, and the rest doesn't show up.
 
 ## Looks
 
-Two themes (Settings → Appearance). Cyberdeck, the default: square panels with cut corners on a
-near-black ground, true greys, neon signals and sharp icons. Saturn: cards on a deep navy backdrop
-(soft periwinkle in light), with rounded corners and glass. Each follows macOS's appearance, or you
-pick light or dark. Terminals tell programs
+One theme, Cyberdeck: square panels with cut corners on a near-black ground, true greys, neon
+signals and sharp icons. It follows macOS's appearance, or you pick light or dark (Settings →
+Appearance). Terminals tell programs
 which it is when they ask, so an agent's "Auto" theme matches, and switches with it.
