@@ -1,7 +1,5 @@
 # Akyba's push relay on Cloudflare Workers. Deploy: npx wrangler deploy (from relay/).
 # Secrets, once: npx wrangler secret put RELAY_SECRET / APNS_KEY / APNS_KEY_ID / APNS_TEAM_ID
-# Tracker sign-in (oauth.js), once its apps are registered: npx wrangler secret put OAUTH_SECRET /
-# CLICKUP_CLIENT_SECRET / JIRA_CLIENT_SECRET, and the client ids below.
 name = "akyba-relay"
 main = "worker.js"
 compatibility_date = "2026-12-01"
