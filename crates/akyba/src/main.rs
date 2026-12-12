@@ -77,14 +77,9 @@ actions!(akyba, [Quit, CheckForUpdates]);
 pub static LOGIN_PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// One static file per weight the design system uses: GPUI draws a variable font only at its default
-/// weight. Instanced from the variable fonts with fontTools (OFL 1.1; neither declares a Reserved
-/// Font Name). Rajdhani is Cyberdeck's interface font, as Google Fonts ships it (OFL 1.1, no Reserved
-/// Font Name).
-const FONTS: [&[u8]; 9] = [
-    include_bytes!("../assets/fonts/Urbanist-Light.ttf"),
-    include_bytes!("../assets/fonts/Urbanist-Regular.ttf"),
-    include_bytes!("../assets/fonts/Urbanist-Medium.ttf"),
-    include_bytes!("../assets/fonts/Urbanist-SemiBold.ttf"),
+/// weight. JetBrains Mono is instanced from its variable font with fontTools; Rajdhani, the
+/// interface font, is as Google Fonts ships it. Both are OFL 1.1 with no Reserved Font Name.
+const FONTS: [&[u8]; 5] = [
     include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
     include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf"),
     include_bytes!("../assets/fonts/Rajdhani-Medium.ttf"),
@@ -288,7 +283,7 @@ fn open_main_window(project: Option<std::path::PathBuf>, cx: &mut App) {
             traffic_light_position: Some(point(px(14.), px(13.))),
         }),
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1600.), px(1000.)), cx))),
-        // Opaque: the theme paints its own backdrop over the whole window, so a desktop blur behind
+        // Opaque: the theme paints its own ground over the whole window, so a desktop blur behind
         // it was never seen, and it cost WindowServer a pass on every frame the terminals drew.
         window_background: WindowBackgroundAppearance::Opaque,
         ..WindowOptions::default()

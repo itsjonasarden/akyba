@@ -19,8 +19,11 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   in its colour, orange before green. Click the edge to go to it.
 - The title bar counts them, and ⌘⇧A jumps to the next one that needs you. Click a count for what
   each waits for: a permission with the command or file it's for, a question, a finished turn with
-  the start of its last words, a failure. Allow or deny a permission right there (Akyba presses the
-  agent's own key in the pane), or go to the pane.
+  the start of its last words, a failure. Answer right there with the agent's own answers, in its
+  words and order ("1. Yes", "2. Yes, and don't ask again for …", "3. No, and tell Claude what to do
+  differently"); Akyba types the answer's key in the pane, and an answer that says no takes you to the
+  pane to say why. When no answers can be read off its screen, a permission has Deny and Allow. Or go
+  to the pane.
 - **New agent** (⌘⇧N): press Return to start your agent right away, in a new pane with no task
   (Open a terminal, under the arrow beside New agent, opens a plain one). Or name the work (`fix-login`) and Akyba makes a worktree for it on a branch of
   that name, sets it up with the [worktree recipe](worktree-recipe.md), and starts your agent there.
@@ -30,8 +33,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   it, and a busy one (a server, a build) is left alone.
 - **Best of N** (the arrow beside New agent): one task given to two to four agents at once, each in a
   worktree of its own (branches `<task>-try-1`, `-try-2`…), each Claude Code or Codex as you choose:
-  the two can take on the same task. **Compare attempts** (an attempt's pane shows Attempt 2, say:
-  click it) lays them side by side: who made each, the files each changed with their lines, its
+  the two can take on the same task. **Compare attempts** (an attempt's pane says which attempt it is in its ⋯:
+  click it there) lays them side by side: who made each, the files each changed with their lines, its
   commits, and whether its agent is still at it. Keep one, and the others' panes close and their
   worktrees are archived (Worktrees can restore them).
 - **Search sessions** (the arrow beside New agent): every Claude Code and Codex session on this Mac,
@@ -42,12 +45,13 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   prompt, in its folder, with its agent. Every run is listed; one whose time passed while Akyba was
   closed shows as missed, with Run now, and one that ran can be resumed. Kept in `routines.json`
   beside the settings.
-- **Agent teams** (Claude Code's): a pane whose session leads a team shows a Team chip: how many are
-  in it, how far its tasks are, and unread messages. It opens the members, the shared task list with
+- **Agent teams** (Claude Code's): a pane whose session leads a team says so in its ⋯: how many are
+  in it, how far its tasks are, and unread messages; while messages wait unread, the header shows
+  how many in blue. It opens the members, the shared task list with
   who has each task, and the messages they've sent each other.
 - **Work across repos**: with more than one repo in the window, New agent's "Also in" gives the work
   a worktree in each picked repo, on the same branch, and the agent reaches them all (`--add-dir`,
-  which both agents take). A pane in such a worktree shows a chip for each other repo's.
+  which both agents take). A pane in such a worktree lists each other repo's in its ⋯.
 - macOS notifies you while Akyba is in the background, and a small Akyba in the menu bar shows how
   many are waiting.
 - **Your plans' limits** at the foot of the sidebar, Claude's and Codex's, each with when it resets,
@@ -60,7 +64,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   Dock, an update's relaunch), and resumes the sessions that were running, each in its pane with its
   own agent (`claude --resume …`, `codex -p akyba resume …`), so every agent is back as you left it.
   Each agent can start with your own alias instead (`cdsk`, in Settings → Agents). A pane shows its
-  work's chips (ticket, pull request, checks) only while an agent runs in it.
+  work (ticket, pull request, preview, comments) in its header only while an agent runs in it.
 
 | ![Search sessions: every Claude Code and Codex session, found by what was asked in it](images/sessions.png) | ![Routines: agents on a schedule, with the runs and a missed one](images/routines.png) |
 | :---------------------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------: |
@@ -69,8 +73,11 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 ## Terminals
 
 - Every terminal is a pane of its own, with its session's name at the top; there are no tabs
-  inside panes. Each pane's ⋯ opens a new terminal or agent and holds what applies to the pane, with
-  ✕ beside it to close it; ⌘D and ⌘⇧D split right and down. Drag a
+  inside panes. Closing a pane where an agent runs asks first, saying what stops. Each pane's ⋯ starts with "This work": its ticket, its pull request with the checks in
+  words, the preview, review comments, files other worktrees also change, its team, its attempt, the
+  same work in other repos, its servers and the checks run there, each opening what it names. Then
+  it opens a new terminal or agent and holds what else applies to the pane, with ✕ beside it to
+  close it; ⌘D and ⌘⇧D split right and down. Drag a
   pane by its name onto another's edge to move it there, or onto its middle to swap the two.
   Maximise a pane over everything from its ⋯, or ⌘⇧↩. Panes share the space
   evenly whenever one opens or closes; drag a divider to change that, or double-click it to even
@@ -85,8 +92,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   terminal it will land in lights up while you drag. Pasting works the same: copied files (from
   Finder) and copied images paste as paths.
 - ⌘-click a link to open it, a pull request linked as `#123` too.
-- Each pane shows the servers its agent runs, named after their app and port (`web :5173`); click one
-  to open it. The repo's Docker Compose services (`postgres :5432`) sit in the bar at the bottom.
+- Each pane lists the servers its agent runs in its ⋯, named after their app and port (`web :5173`);
+  click one to open it. The repo's Docker Compose services (`postgres :5432`) sit in the bar at the bottom.
 - Several repos in one window, as tabs in the title bar (the + after them, or ⌘O, adds one). Each
   repo has its own grid and open files, as a browser tab has its own page: click a repo and its terminals and files show,
   while the others' keep running out of sight. A repo whose agent waits for you shows a dot on its
@@ -141,7 +148,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   Changes) reviews everything that differs from a branch, tag or commit, uncommitted work too.
 - **Undo a turn**: Akyba saves a worktree's files when its agent starts a turn and when it ends it
   (in git, under its own `refs/akyba/`, touching no branch and running no hook). The pane's ↶ puts
-  back exactly the files that turn changed, however it changed them; ↷ redoes it.
+  back exactly the files that turn changed, however it changed them, after asking (it says which
+  files go back); ↷ redoes it.
 - **Pictures of the app** (the pane's ⋯): the pages of a pane's running server, drawn at a desktop's
   size and a phone's by a Chromium browser already on your Mac. Each set is kept with its branch and
   time, so two lie side by side. "Preview the app" shows a pane's running page in the editor panel,
@@ -154,7 +162,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - **Teach the repo** (the pane's ⋯): the pane's recent prompts, corrections ("no, don't…",
   "always…") first; pick one, say it as a lesson, and add it under `## Lessons` in `AGENTS.md` (which
   both agents read) or `CLAUDE.md`, where it shows in Changes to review.
-- **Overlaps**: when two panes' worktrees of one repo change the same files, both panes say so.
+- **Overlaps**: when two panes' worktrees of one repo change the same files, both panes show ⚠ and
+  how many in their header, and their ⋯ says with which worktrees.
 - **What was asked** (Claude Code): each file in the review says what you asked that changed it,
   read from the session's transcript on your Mac.
 - **History**: every branch as a graph, with tags, authors and dates; click a commit for its diff.
@@ -163,10 +172,13 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   dbt project it follows the lineage down to the exposures (dashboards, apps) that read it.
 - **Pull requests**: each pane shows the one it works on, with its state, from the `gh` CLI: the
   one it's named after (`241`, `#241`, `PR 241`), else one that names its ticket, the last one
-  linked in it, its branch's, or, checked out on no branch, the one ending at its commit. Its
-  checks show beside it, and when they fail, the wrench hands them to the pane's agent. Open review
-  threads count beside it (💬 2): click to hand them to the agent too. When the repo deploys pull
-  requests, ↗ Preview opens this one's. "Edit the pull request's description" (the pane's ⋯) edits it
+  linked in it, its branch's, or, checked out on no branch, the one ending at its commit. Its icon
+  says its state (open green, draft grey, merged purple, closed red) and turns red when its checks
+  fail; the number stays grey, and the tooltip and the pane's ⋯ say the checks in words. Click it
+  for a menu: which checks failed, "Send them to the agent" and "Open on GitHub". Open review
+  threads count beside it (💬 2); click for who left them, "Send them to the agent" and "Open on
+  GitHub". When the repo deploys pull requests, ↗ opens this one's preview
+  (faint while it deploys). "Edit the pull request's description" (the pane's ⋯) edits it
   against the repo's template, or hands the writing to the agent.
 - **Status bar**: first the toggles for the sidebar, the editor and the tickets, and Settings; then
   errors and warnings, the cursor, the language, and the branch with how many commits wait to be
@@ -201,6 +213,7 @@ words sealed so only the phone reads them, and a Live Activity on the Lock Scree
 Island counts the agents that need you, work and have their turn. While a phone has a pane open,
 the agent draws for the phone's width, and the pane shows a
 phone mark here; when the phone goes to the background or closes it, the pane is the Mac's size again.
+Removing a phone (Settings → Phone) asks first, as the phone does when it removes a Mac.
 
 ## Tickets (optional)
 
@@ -211,8 +224,7 @@ tracker, New agent starts work you name, and the rest doesn't show up.
 
 ## Looks
 
-Two themes (Settings → Appearance). Cyberdeck, the default: square panels with cut corners on a
-near-black ground, true greys, neon signals and sharp icons. Saturn: cards on a deep navy backdrop
-(soft periwinkle in light), with rounded corners and glass. Each follows macOS's appearance, or you
-pick light or dark. Terminals tell programs
+One theme, Cyberdeck: square panels with cut corners on a near-black ground, true greys, neon
+signals and sharp icons. It follows macOS's appearance, or you pick light or dark (Settings →
+Appearance). Terminals tell programs
 which it is when they ask, so an agent's "Auto" theme matches, and switches with it.

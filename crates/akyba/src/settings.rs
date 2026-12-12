@@ -26,8 +26,8 @@ pub struct Settings {
     /// Akyba's item in the menu bar, with how many agents are waiting for you.
     pub menu_bar: bool,
     pub appearance: AppearanceSetting,
-    /// The theme, by its id in design/tokens.json (`saturn`, `cyberdeck`); missing or unknown, the
-    /// default.
+    /// The theme, by its id in design/tokens.json (`cyberdeck`); missing or unknown (`saturn`, a
+    /// theme Akyba once had), the default.
     #[serde(default = "default_theme")]
     pub theme: String,
     /// The text size of terminals and files, in points (⌘+, ⌘−, ⌘0).
@@ -378,11 +378,13 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_install_starts_in_cyberdeck_but_a_chosen_theme_stays() {
+    fn a_fresh_install_starts_in_cyberdeck_and_a_theme_that_is_gone_falls_back_to_it() {
         let fresh: Settings = serde_json::from_str("{}").expect("loads");
         assert_eq!(fresh.theme, akyba_design::DEFAULT_THEME);
+        // Saturn, the glass theme, was dropped: a settings file that chose it still loads, and
+        // draws in the default (akyba-design's an_unknown_theme_is_the_default_one).
         let chosen: Settings = serde_json::from_str(r#"{"theme": "saturn"}"#).expect("loads");
-        assert_eq!(chosen.theme, "saturn");
+        assert!(!akyba_design::THEMES.iter().any(|theme| theme.id == chosen.theme));
     }
 
     #[test]

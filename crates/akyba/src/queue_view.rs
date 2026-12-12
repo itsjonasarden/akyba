@@ -1,14 +1,16 @@
 //! Waiting for you (the title bar's counts, or ⌘⇧P): every agent that waits, and for what, in one
 //! list: a permission with the command or file it's for, a question, a finished turn with the start
-//! of its last words, a failure. A permission can be answered from here; Akyba presses the key in
-//! the pane (Return for Claude's highlighted "Yes", Escape for "No"), so the pane stays the truth.
+//! of its last words, a failure. An agent that offers answers can be answered from here, with its own
+//! answers in its own words and order (as on the iPhone): Akyba types the answer's key in the pane,
+//! so the pane stays the truth. An answer that says no also goes to the pane, to say why. Without
+//! answers on its screen, a permission falls back to Deny and Allow.
 
 use akyba_core::agent_state::AgentState;
+use akyba_core::choices::Choice;
 use akyba_core::layout::TabId;
 use akyba_core::waiting::Waiting;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
     Styled as _, WeakEntity, Window, div, px,
@@ -28,6 +30,8 @@ pub struct Row {
     pub place: String,
     pub state: AgentState,
     pub waiting: Option<Waiting>,
+    /// The answers its agent offers on its screen, in order; empty when it shows none.
+    pub choices: Vec<Choice>,
 }
 
 pub fn open(workspace: WeakEntity<Workspace>, window: &mut Window, cx: &mut App) {
@@ -54,18 +58,19 @@ pub fn open(workspace: WeakEntity<Workspace>, window: &mut Window, cx: &mut App)
 
 fn render_row(workspace: &WeakEntity<Workspace>, row: Row) -> impl IntoElement {
     let tab = row.tab;
+    // The square says the state; words only for what it can't (which tool, a question), and the
+    // detail says the rest (the command, the last words, why it failed).
     let (what, detail) = match &row.waiting {
-        Some(Waiting::Permission { tool, detail }) => (format!("Asks to use {tool}"), Some(detail.clone())),
-        Some(Waiting::Question(question)) => ("Asks you".to_owned(), Some(question.clone())),
-        Some(Waiting::Done(said)) => ("Done".to_owned(), said.clone()),
-        Some(Waiting::Failed(why)) => ("Failed".to_owned(), Some(why.clone())),
-        None => match row.state {
-            AgentState::NeedsYou => ("Needs you".to_owned(), None),
-            AgentState::Error => ("Failed".to_owned(), None),
-            _ => ("Your turn".to_owned(), None),
-        },
+        Some(Waiting::Permission { tool, detail }) => (Some(format!("Asks to use {tool}")), Some(detail.clone())),
+        Some(Waiting::Question(question)) => (Some("Asks you".to_owned()), Some(question.clone())),
+        Some(Waiting::Done(said)) => (None, said.clone()),
+        Some(Waiting::Failed(why)) => (None, Some(why.clone())),
+        None => (None, None),
     };
     let asks_permission = matches!(row.waiting, Some(Waiting::Permission { .. })) && row.state == AgentState::NeedsYou;
+    // Deny and Allow only when the agent's own answers can't be read off its screen.
+    let fallback = asks_permission && row.choices.is_empty();
+    let answers = answers(workspace, tab, &row.choices);
     let button = |id: &'static str, label: &'static str, primary: bool, act: Act| {
         let workspace = workspace.clone();
         chrome::button((id, tab.0), label, None, primary).on_click(move |_, window, cx| {
@@ -83,21 +88,11 @@ fn render_row(workspace: &WeakEntity<Workspace>, row: Row) -> impl IntoElement {
             });
         })
     };
-    div()
+    let line = div()
         .flex()
         .items_center()
         .gap(len(space::SPACE_3))
-        .px(len(space::SPACE_3))
-        .py(len(space::SPACE_2))
-        .rounded(theme::corner(radius::RADIUS_SM))
-        .bg(theme::fill_control())
-        .child(
-            div()
-                .flex_none()
-                .size(px(akyba_design::size::DOT_LARGE))
-                .map(crate::chrome::pill)
-                .bg(crate::workspace::state_color(row.state)),
-        )
+        .child(crate::chrome::state_mark(row.state))
         .child(
             div()
                 .flex()
@@ -110,26 +105,75 @@ fn render_row(workspace: &WeakEntity<Workspace>, row: Row) -> impl IntoElement {
                         .flex()
                         .gap(len(space::SPACE_2))
                         .text_scale(text::BODY)
+                        // Tight to the lines under it: the body's own line height left a gap that
+                        // split the name from where it works.
+                        .line_height(px(text::LABEL.line_height))
                         .child(
                             div().font_weight(FontWeight::MEDIUM).text_color(theme::color(color::INK)).child(row.name),
                         )
-                        .child(div().text_color(theme::color(color::INK_MUTED)).child(what)),
+                        .children(what.map(|what| div().text_color(theme::color(color::INK_MUTED)).child(what))),
                 )
                 .children(detail.map(|detail| {
                     div()
                         .font_family(if asks_permission { akyba_design::font::MONO } else { akyba_design::look().sans })
                         .text_scale(text::META)
+                        .line_height(px(text::MICRO.line_height))
                         .text_color(theme::color(color::INK))
                         .truncate()
                         .child(detail)
                 }))
                 .child(
-                    div().text_scale(text::META).text_color(theme::color(color::INK_FAINT)).truncate().child(row.place),
+                    div()
+                        .text_scale(text::META)
+                        .line_height(px(text::MICRO.line_height))
+                        .text_color(theme::color(color::INK_FAINT))
+                        .truncate()
+                        .child(row.place),
                 ),
         )
-        .children(asks_permission.then(|| button("waiting-deny", "Deny", false, Act::Deny)))
-        .children(asks_permission.then(|| button("waiting-allow", "Allow", true, Act::Allow)))
-        .child(button("waiting-go", "Go to pane", false, Act::Go))
+        .children(fallback.then(|| button("waiting-deny", "Deny", false, Act::Deny)))
+        .children(fallback.then(|| button("waiting-allow", "Allow", true, Act::Allow)))
+        .child(button("waiting-go", "Go to pane", false, Act::Go));
+    div()
+        .flex()
+        .flex_col()
+        .gap(len(space::SPACE_2))
+        .px(len(space::SPACE_3))
+        .pt(len(space::SPACE_2))
+        // off-scale: Rajdhani leaves more room above its capitals than its words use below, so the
+        // row's foot gets 2px more to look even, as the iPhone's rows do.
+        .pb(len(space::SPACE_2) + px(2.))
+        .rounded(theme::corner(radius::RADIUS_SM))
+        .bg(theme::fill_control())
+        .child(line)
+        .children(answers)
+}
+
+/// The agent's own answers, numbered as it numbers them, one under another. None looks chosen. An
+/// answer that says no ("No, and tell Claude what to do differently") is typed and then goes to the
+/// pane, where you say why.
+fn answers(workspace: &WeakEntity<Workspace>, tab: TabId, choices: &[Choice]) -> Option<impl IntoElement> {
+    if choices.is_empty() {
+        return None;
+    }
+    let mut list = div().flex().flex_col().items_start().gap(len(space::SPACE_1)).pl(len(space::SPACE_5));
+    for (index, choice) in choices.iter().enumerate() {
+        let (workspace, key) = (workspace.clone(), choice.key.clone());
+        let says_no = choice.label.to_lowercase().starts_with("no");
+        let id = gpui_kit::SharedString::from(format!("waiting-answer-{}-{index}", tab.0));
+        list = list.child(chrome::button(id, format!("{}. {}", index + 1, choice.label), None, false).on_click(
+            move |_, window, cx| {
+                let _ = workspace.update(cx, |workspace, cx| {
+                    workspace.choose(tab, &key, cx);
+                    if says_no {
+                        workspace.go_to_tab(tab, window, cx);
+                        window.close_dialog(cx);
+                    }
+                });
+            },
+        ));
+    }
+    Some(list)
 }
 
 #[derive(Clone, Copy)]

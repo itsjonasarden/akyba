@@ -36,9 +36,9 @@ use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     Action, AnyElement, AppContext as _, Bounds, ClickEvent, Context, CursorStyle, DragMoveEvent, Entity, FocusHandle,
-    Focusable as _, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    PathPromptOptions, Pixels, Point, PromptLevel, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, actions, div, point, prelude::FluentBuilder as _, px, relative,
+    Focusable as _, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    PathPromptOptions, Pixels, Point, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Task, Window, actions, div, point, prelude::FluentBuilder as _, px, relative,
 };
 
 use crate::changes_view::{ChangesEvent, ChangesView};
@@ -113,6 +113,9 @@ actions!(
         ShowWaiting,
         RunCheck,
         EditPrBody,
+        SendFailedChecks,
+        SendReviewComments,
+        OpenPullRequest,
         ShowPictures,
         ShowPreview,
         ShowContext,
@@ -255,21 +258,13 @@ pub enum Placement {
 
 /// Tall enough that the title bar's outer controls sit 10px from the window's edges: 48 = 28 + 2 × 10.
 const TITLEBAR_HEIGHT: f32 = akyba_design::size::TITLEBAR;
-/// The title bar's controls: smaller than the panes' (`chrome::CONTROL_HEIGHT`), so the bar stays a
-/// thin strip. Their tracks are this plus the track's padding, and macOS's buttons sit on the same
-/// middle line (see `traffic_light_position` in main.rs).
-const TITLEBAR_CONTROL: f32 = akyba_design::size::TITLEBAR_CONTROL;
 
-/// Whether the title bar's controls stand bare, not in tracks.
-fn bare_title_bar() -> bool {
-    chrome::look().title_bar == akyba_design::TitleBar::Bare
-}
-
-/// How tall the title bar's controls stand. In Saturn's theme they sit in tracks; Cyberdeck has
-/// none, so they fill the bar but for the gap between cards above and below them, as far from the
-/// panes as the panes are from each other.
+/// How tall the title bar's controls stand. They stand bare, in no track, so they fill the bar
+/// but for the gap between cards above and below them, as far from the panes as the panes are
+/// from each other.
 fn titlebar_control() -> f32 {
-    if bare_title_bar() { TITLEBAR_HEIGHT - 2. * chrome::pane_gap() } else { TITLEBAR_CONTROL }
+    let akyba_design::TitleBar::Bare = chrome::look().title_bar;
+    TITLEBAR_HEIGHT - 2. * chrome::pane_gap()
 }
 /// The room macOS's buttons take, from the window's gutter: the toolbar starts 12px after the
 /// green one, as the buttons are 14px from the window's edge.
@@ -486,6 +481,10 @@ enum OpenMenu {
     NewAgent,
     Pane(CellId),
     Repo,
+    /// A pane's pull request chip: what it is and how its checks went, then what can be done.
+    PullRequest(CellId),
+    /// A pane's review comment count: how many, then what can be done.
+    Comments(CellId),
 }
 
 /// More ways to start agents, under New agent's arrow.
@@ -767,30 +766,52 @@ fn ticket_chip(cell: CellId, ticket: &Ticket) -> impl IntoElement {
         })
 }
 
-/// A pane's pull request: its number in the colour of its state, opening it on GitHub.
-fn pull_request_chip(cell: CellId, pr: &PullRequest) -> impl IntoElement {
-    let (icon, state_color) = match pr.state {
+/// Opens `url` in the browser, from a menu line.
+fn open_url(url: String) -> impl Fn(&mut Window, &mut gpui_kit::App) + 'static {
+    move |_, _| {
+        let _ = std::process::Command::new("open").arg(&url).spawn();
+    }
+}
+
+/// A menu line's quiet mark: an icon in muted ink.
+fn faint(name: &'static str) -> impl IntoElement {
+    chrome::icon(name, icon::SM, theme::color(color::INK_MUTED))
+}
+
+/// A pull request's icon and its colour, wherever it shows (the header, the pane's ⋯): open green,
+/// or red once its checks failed; draft grey, merged purple, closed red with GitHub's crossed icon.
+fn pull_request_icon(pr: &PullRequest) -> (&'static str, akyba_design::Token) {
+    match pr.state {
+        PrState::Open if pr.checks.state() == Some(ChecksState::Failed) => ("git-pull-request", color::RED),
         PrState::Open => ("git-pull-request", color::TERM_GREEN),
         PrState::Draft => ("git-pull-request-draft", color::INK_FAINT),
         PrState::Merged => ("git-merge", color::TERM_MAGENTA),
         PrState::Closed => ("git-pull-request-closed", color::RED),
-    };
-    let url = pr.url.clone();
-    let checks = match pr.checks.state() {
-        Some(ChecksState::Passed) => format!("\nChecks passed ({})", pr.checks.passed),
-        Some(ChecksState::Running) => format!("\nChecks running: {}", pr.checks.running.join(", ")),
-        Some(ChecksState::Failed) => format!(
-            "\nChecks failed: {}",
+    }
+}
+
+/// A pull request's checks in words: how many passed, which run, which failed.
+fn checks_in_words(pr: &PullRequest) -> Option<String> {
+    let s = |count: usize| if count == 1 { "" } else { "s" };
+    Some(match pr.checks.state()? {
+        ChecksState::Passed => format!("{} check{} passed", pr.checks.passed, s(pr.checks.passed)),
+        ChecksState::Running => format!("Checks running: {}", pr.checks.running.join(", ")),
+        ChecksState::Failed => format!(
+            "{} check{} failed: {}",
+            pr.checks.failed.len(),
+            s(pr.checks.failed.len()),
             pr.checks.failed.iter().map(|check| check.name.as_str()).collect::<Vec<_>>().join(", ")
         ),
-        None => String::new(),
-    };
+    })
+}
+
+/// A pane's pull request: its icon in the colour of its state and its number. The checks show only as
+/// the icon turning red when they failed; the tooltip says them in words. A click opens its menu
+/// (`pressed` while it's open): what failed, then sending it to the agent or opening it on GitHub.
+fn pull_request_chip(cell: CellId, pr: &PullRequest, pressed: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let (icon, state_color) = pull_request_icon(pr);
+    let checks = checks_in_words(pr).map(|words| format!("\n{words}")).unwrap_or_default();
     let tip = format!("{} · {}{checks}", pr.state.label(), pr.title);
-    let mark = pr.checks.state().map(|state| match state {
-        ChecksState::Passed => chrome::icon("circle-check", icon::SM, theme::color(color::TERM_GREEN)),
-        ChecksState::Running => chrome::icon("circle-dot", icon::SM, theme::color(color::AMBER_TEXT)),
-        ChecksState::Failed => chrome::icon("circle-x", icon::SM, theme::color(color::RED)),
-    });
     div()
         .id(("pr-chip", cell.key()))
         .flex()
@@ -805,38 +826,33 @@ fn pull_request_chip(cell: CellId, pr: &PullRequest) -> impl IntoElement {
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::color(color::INK_MUTED))
         .hover(|s| s.bg(theme::fill_hover()))
+        .when(pressed, |chip| chip.bg(theme::fill_pressed()))
         .child(chrome::icon(icon, icon::MD, theme::color(state_color)))
+        // The number stays grey: the icon says the state, and turns red when checks failed.
         .child(format!("#{}", pr.number))
-        .children(mark)
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        .on_click(move |_, _, _| {
-            let _ = std::process::Command::new("open").arg(&url).spawn();
-        })
 }
 
-/// Where the pane's pull request is deployed: opens it, or says it's on its way.
+/// Where the pane's pull request is deployed: its icon, opening it (the tooltip says which), or the
+/// same icon faint while it deploys.
 fn preview_chip(cell: CellId, pr: &PullRequest) -> Option<impl IntoElement> {
     let preview = pr.preview.clone()?;
     let tip = match &preview.url {
         Some(url) => format!("Open the preview ({}): {url}", preview.name),
         None => format!("Deploying the preview ({})…", preview.name),
     };
+    let tint = if preview.ready { color::INK_MUTED } else { color::INK_FAINT };
     Some(
         div()
             .id(("preview-chip", cell.key()))
             .flex()
             .flex_none()
             .items_center()
-            .gap(len(space::SPACE_1))
-            .h(len(TAB_HEIGHT))
-            .px(len(space::SPACE_2))
+            .justify_center()
+            .size(len(TAB_HEIGHT))
             .rounded(theme::corner(radius::RADIUS_SM))
-            .text_scale(text::META)
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme::color(if preview.ready { color::INK_MUTED } else { color::INK_FAINT }))
             .when(preview.url.is_some(), |chip| chip.cursor_pointer().hover(|s| s.bg(theme::fill_hover())))
-            .child(chrome::icon("external-link", icon::SM, theme::color(color::INK_MUTED)))
-            .child(if preview.ready { "Preview" } else { "Deploying…" })
+            .child(chrome::icon("external-link", icon::SM, theme::color(tint)))
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             .on_click(move |_, _, _| {
                 if let Some(url) = &preview.url {
@@ -846,90 +862,35 @@ fn preview_chip(cell: CellId, pr: &PullRequest) -> Option<impl IntoElement> {
     )
 }
 
-/// The same work in another repo, linked by its branch: goes to it.
-fn link_chip(
-    cell: CellId,
-    index: usize,
-    folder: &Path,
-    repo: &str,
-    cx: &mut Context<Workspace>,
-) -> impl IntoElement + use<> {
-    let folder = folder.to_owned();
-    div()
-        .id(gpui_kit::SharedString::from(format!("link-chip-{}-{index}", cell.key())))
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(len(space::SPACE_1))
-        .h(len(chrome::CONTROL_HEIGHT))
-        .px(len(space::SPACE_2))
-        .rounded(theme::corner(radius::RADIUS_SM))
-        .text_scale(text::META)
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme::color(color::INK_MUTED))
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::fill_hover()))
-        .child(chrome::icon("link-2", icon::SM, theme::color(color::INK_MUTED)))
-        .child(repo.to_owned())
-        .tooltip(chrome::tip("The same work in another repo: go to it"))
-        .on_click(cx.listener(move |this: &mut Workspace, _, window, cx| this.go_to_folder(&folder, window, cx)))
-}
-
-/// A pane working on one of Best of N's attempts: which one. It compares them all.
-fn attempt_chip(cell: CellId, number: usize) -> impl IntoElement {
-    div()
-        .id(("attempt-chip", cell.key()))
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(len(space::SPACE_1))
-        .h(len(chrome::CONTROL_HEIGHT))
-        .px(len(space::SPACE_2))
-        .rounded(theme::corner(radius::RADIUS_SM))
-        .text_scale(text::META)
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme::color(color::INK_MUTED))
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::fill_hover()))
-        .child(chrome::icon("git-fork", icon::SM, theme::color(color::INK_MUTED)))
-        .child(format!("Attempt {number}"))
-        .tooltip(chrome::tip_for("Compare the attempts side by side", CompareAttempts))
-        .on_click(|_, window, cx| window.dispatch_action(Box::new(CompareAttempts), cx))
-}
-
-/// A pane whose session leads an agent team: how many are in it, how far its tasks are, and
-/// whether messages wait unread. It opens the team.
-fn team_chip(cell: CellId, tab: TabId, team: &Team, cx: &mut Context<Workspace>) -> impl IntoElement {
-    let (done, all) = team.progress();
-    let mut label = format!("Team of {}", team.members.len());
-    if all > 0 {
-        let _ = write!(label, " · {done}/{all} tasks");
-    }
+/// A pane whose agent team has messages waiting: the team's mark and how many, in blue. It opens the
+/// team; the rest of the team (members, tasks) is in the pane's ⋯.
+fn team_unread_chip(cell: CellId, tab: TabId, team: &Team, cx: &mut Context<Workspace>) -> Option<impl IntoElement> {
     let unread = team.unread();
-    div()
-        .id(("team-chip", cell.key()))
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(len(space::SPACE_1))
-        .h(len(chrome::CONTROL_HEIGHT))
-        .px(len(space::SPACE_2))
-        .rounded(theme::corner(radius::RADIUS_SM))
-        .text_scale(text::META)
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme::color(color::INK_MUTED))
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::fill_hover()))
-        .child(chrome::icon("users", icon::SM, theme::color(color::INK_MUTED)))
-        .child(label)
-        .when(unread > 0, |chip| {
-            chip.child(div().text_color(theme::color(color::BLUE)).child(format!("· {unread} unread")))
-        })
-        .tooltip(chrome::tip("The team's members, tasks and messages"))
-        .on_click(cx.listener(move |this: &mut Workspace, _, window, cx| {
-            let title = this.teams.get(&tab).map(|team| team.name.clone()).unwrap_or_default();
-            crate::team_view::open(cx.weak_entity(), tab, title, window, cx);
-        }))
+    (unread > 0).then(|| {
+        let s = if unread == 1 { "" } else { "s" };
+        let tip = format!("{unread} unread message{s} in the team: open it");
+        div()
+            .id(("team-chip", cell.key()))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(len(space::SPACE_1))
+            .h(len(TAB_HEIGHT))
+            .px(len(space::SPACE_2))
+            .rounded(theme::corner(radius::RADIUS_SM))
+            .text_scale(text::META)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme::color(color::BLUE))
+            .cursor_pointer()
+            .hover(|s| s.bg(theme::fill_hover()))
+            .child(chrome::icon("users", icon::SM, theme::color(color::BLUE)))
+            .child(unread.to_string())
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .on_click(cx.listener(move |this: &mut Workspace, _, window, cx| {
+                let title = this.teams.get(&tab).map(|team| team.name.clone()).unwrap_or_default();
+                crate::team_view::open(cx.weak_entity(), tab, title, window, cx);
+            }))
+    })
 }
 
 /// This pane's worktree changes files another worktree also changes: they'll meet at merge time.
@@ -945,7 +906,6 @@ fn overlap_chip(cell: CellId, others: &[(PathBuf, Vec<String>)]) -> impl IntoEle
             if files.len() > shown.len() { format!(" and {} more", files.len() - shown.len()) } else { String::new() };
         let _ = write!(tip, "\n\n{name}: {}{more}", shown.join(", "));
     }
-    let s = if count == 1 { "" } else { "s" };
     div()
         .id(("overlap-chip", cell.key()))
         .flex()
@@ -958,35 +918,8 @@ fn overlap_chip(cell: CellId, others: &[(PathBuf, Vec<String>)]) -> impl IntoEle
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::color(color::INK_MUTED))
         .child(chrome::icon("triangle-alert", icon::SM, theme::color(color::AMBER_TEXT)))
-        .child(format!("{count} shared file{s}"))
+        .child(count.to_string())
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-}
-
-/// A server the pane's terminal runs: its name and port. Clicking opens it in the browser.
-fn server_chip(cell: CellId, server: &Server) -> impl IntoElement {
-    let url = format!("http://localhost:{}", server.port);
-    let tip = format!("{url} · {}", server.command);
-    div()
-        .id(("server-chip", cell.key() * 100_000 + u64::from(server.port)))
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(len(space::SPACE_1))
-        .h(len(TAB_HEIGHT))
-        .px(len(space::SPACE_2))
-        .rounded(theme::corner(radius::RADIUS_SM))
-        .cursor_pointer()
-        .text_scale(text::META)
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme::color(color::INK_MUTED))
-        .hover(|s| s.bg(theme::fill_hover()))
-        .child(chrome::icon("globe", icon::SM, theme::color(color::INK_FAINT)))
-        .child(server.name.clone())
-        .child(div().text_color(theme::color(color::INK_FAINT)).child(format!(":{}", server.port)))
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        .on_click(move |_, _, _| {
-            let _ = std::process::Command::new("open").arg(&url).spawn();
-        })
 }
 
 /// What a pane says when its repo has no recipe yet.
@@ -1052,18 +985,10 @@ const PANE_FRAME: f32 = 28.;
 /// Frames of a glide, at about 60 a second.
 const GLIDE_STEPS: u16 = 10;
 
-pub fn state_color(state: AgentState) -> Hsla {
-    theme::color(match state {
-        AgentState::Shell | AgentState::Idle => color::STATUS_IDLE,
-        AgentState::Working => color::STATUS_WORKING,
-        AgentState::NeedsYou => color::STATUS_NEEDS_YOU,
-        AgentState::YourTurn => color::STATUS_YOUR_TURN,
-        AgentState::Error => color::STATUS_ERROR,
-    })
-}
+use crate::chrome::state_color;
 
 fn status_dot(state: AgentState) -> impl IntoElement {
-    div().size(px(akyba_design::size::DOT_LARGE)).flex_none().map(crate::chrome::pill).bg(state_color(state))
+    chrome::state_mark(state)
 }
 
 /// Moves the divider after `index` to `at` (0–1 across the container), keeping both neighbours
@@ -1880,16 +1805,6 @@ impl Workspace {
         .detach();
     }
 
-    /// The pane's linked worktrees in other repos, as chips.
-    fn render_links(&self, cell: &Cell, cx: &mut Context<Self>) -> Vec<impl IntoElement + use<>> {
-        let cell_id = cell.id;
-        let mut chips = Vec::new();
-        for (index, (folder, repo)) in self.links.get(&cell.active).into_iter().flatten().enumerate() {
-            chips.push(link_chip(cell_id, index, folder, repo, cx));
-        }
-        chips
-    }
-
     /// Goes to a pane working in `folder`, or opens one there.
     fn go_to_folder(&mut self, folder: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let existing = self.attempt_panes(&[folder.to_owned()], cx).into_iter().flatten().next();
@@ -2441,12 +2356,19 @@ impl Workspace {
                 if !view.state.asks_for_you() {
                     return None;
                 }
+                // The answers the agent offers, read off its screen, while it waits for one.
+                let choices = if view.state == AgentState::NeedsYou {
+                    akyba_core::choices::choices(&view.terminal().screen_text())
+                } else {
+                    Vec::new()
+                };
                 Some(crate::queue_view::Row {
                     tab,
                     name: self.tab_name(tab, cx),
                     place: self.place(tab, cx),
                     state: view.state,
                     waiting: self.waits.get(&tab).cloned(),
+                    choices,
                 })
             })
             .collect()
@@ -2749,6 +2671,155 @@ impl Workspace {
         if let Some(views) = self.roots.get(&self.root) {
             views.files.update(cx, |files, cx| files.ask_new(None, is_dir, window, cx));
         }
+    }
+
+    /// What the pane's ⋯ menu says about its work before its actions, as the iPhone's does: the
+    /// ticket, the pull request with its checks in words, the preview, review comments, shared
+    /// files, the team, the attempt, the same work in other repos, the servers and the checks run
+    /// here. Each opens what it names.
+    fn work_facts(&self, cell: CellId, cx: &mut Context<Self>) -> Vec<menu::Fact> {
+        let mut facts = Vec::new();
+        let Some(tab) = self.layout.cell(cell).map(|cell| cell.active) else { return facts };
+        if let Some(ticket) = self.ticket_of(tab, cx) {
+            facts.push(
+                menu::Fact::new(ticket_picker::status_dot(ticket), format!("{} · {}", ticket.key(), ticket.status))
+                    .detail(ticket.title.clone())
+                    .open(open_url(ticket.url.clone())),
+            );
+        }
+        if let Some(pr) = self.pull_request_of(tab) {
+            let (name, tint) = pull_request_icon(pr);
+            let mut fact = menu::Fact::new(
+                chrome::icon(name, icon::SM, theme::color(tint)),
+                format!("#{} · {}", pr.number, pr.state.label()),
+            )
+            .open(open_url(pr.url.clone()));
+            fact = fact.detail(match checks_in_words(pr) {
+                Some(checks) => format!("{}\n{checks}", pr.title),
+                None => pr.title.clone(),
+            });
+            facts.push(fact);
+            if let Some(preview) = &pr.preview {
+                let fact = match &preview.url {
+                    Some(url) => menu::Fact::new(faint("external-link"), "Preview")
+                        .detail(format!("{} · {url}", preview.name))
+                        .open(open_url(url.clone())),
+                    None => menu::Fact::new(
+                        chrome::icon("external-link", icon::SM, theme::color(color::INK_FAINT)),
+                        "Deploying the preview…",
+                    )
+                    .detail(preview.name.clone()),
+                };
+                facts.push(fact);
+            }
+            if let Some(count) = self.review_notes.get(&tab).map(ReviewNotes::count).filter(|count| *count > 0) {
+                let s = if count == 1 { "" } else { "s" };
+                facts.push(
+                    menu::Fact::new(faint("message-square"), format!("{count} open review comment{s}"))
+                        .open(open_url(pr.url.clone())),
+                );
+            }
+        }
+        facts.extend(self.checkout_facts(tab, cx));
+        facts
+    }
+
+    /// The facts about where a pane works, after its ticket and pull request: shared files, the
+    /// team, the attempt, linked repos, servers and the checks run here.
+    fn checkout_facts(&self, tab: TabId, cx: &mut Context<Self>) -> Vec<menu::Fact> {
+        let mut facts = Vec::new();
+        let checkout = self.checkouts.get(&tab);
+        if let Some(others) = checkout.and_then(|checkout| self.overlaps.get(&checkout.root)) {
+            let count: usize = others.iter().map(|(_, files)| files.len()).sum();
+            let s = if count == 1 { "" } else { "s" };
+            let names: Vec<String> = others
+                .iter()
+                .map(|(other, _)| {
+                    other
+                        .file_name()
+                        .map_or_else(|| other.display().to_string(), |name| name.to_string_lossy().into_owned())
+                })
+                .collect();
+            facts.push(
+                menu::Fact::new(
+                    chrome::icon("triangle-alert", icon::SM, theme::color(color::AMBER_TEXT)),
+                    format!("{count} shared file{s}"),
+                )
+                .detail(format!("Also changed in {}: they'll meet at merge time", names.join(", "))),
+            );
+        }
+        if let Some(team) = self.teams.get(&tab) {
+            let (done, all) = team.progress();
+            let mut words = format!("Team of {}", team.members.len());
+            if all > 0 {
+                let _ = write!(words, " · {done}/{all} tasks");
+            }
+            let unread = team.unread();
+            if unread > 0 {
+                let _ = write!(words, " · {unread} unread");
+            }
+            let (workspace, title) = (cx.weak_entity(), team.name.clone());
+            facts.push(menu::Fact::new(faint("users"), words).open(move |window, cx| {
+                crate::team_view::open(workspace.clone(), tab, title.clone(), window, cx);
+            }));
+        }
+        if let Some((_, number)) = checkout.and_then(|checkout| best_of::attempt_of(&checkout.branch)) {
+            facts.push(
+                menu::Fact::new(faint("git-fork"), format!("Attempt {number}"))
+                    .detail("One of several agents on the same task")
+                    .open(|window, cx| window.dispatch_action(Box::new(CompareAttempts), cx)),
+            );
+        }
+        for (folder, repo) in self.links.get(&tab).into_iter().flatten() {
+            let (workspace, folder) = (cx.weak_entity(), folder.clone());
+            facts.push(menu::Fact::new(faint("link-2"), repo.clone()).detail("The same work in another repo").open(
+                move |window, cx| {
+                    let _ = workspace.update(cx, |this, cx| this.go_to_folder(&folder, window, cx));
+                },
+            ));
+        }
+        for server in self.servers.get(&tab).into_iter().flatten() {
+            let url = format!("http://localhost:{}", server.port);
+            facts.push(
+                menu::Fact::new(faint("globe"), format!("{} :{}", server.name, server.port))
+                    .detail(server.command.clone())
+                    .open(open_url(url)),
+            );
+        }
+        let runs = checkout.and_then(|checkout| self.check_runs.get(&checkout.root));
+        for run in runs.into_iter().flatten().rev().take(3) {
+            let (name, tint, words) = match &run.outcome {
+                None => ("circle-dot", color::BLUE, "running".to_owned()),
+                Some(outcome) if outcome.passed() => {
+                    ("circle-check", color::TERM_GREEN, format!("passed in {} s", outcome.seconds))
+                }
+                Some(outcome) if outcome.no_tests => ("circle-x", color::RED, "ran no tests".to_owned()),
+                Some(outcome) => ("circle-x", color::RED, format!("failed after {} s", outcome.seconds)),
+            };
+            let (workspace, log) = (cx.weak_entity(), run.log.clone());
+            facts.push(
+                menu::Fact::new(chrome::icon(name, icon::SM, theme::color(tint)), format!("{} {words}", run.name))
+                    .detail(run.command.clone())
+                    .open(move |window, cx| {
+                        let _ = workspace.update(cx, |this, cx| {
+                            if log.is_file() {
+                                this.open_file(&log, window, cx);
+                            }
+                        });
+                    }),
+            );
+            if run.outcome.as_ref().is_some_and(|outcome| !outcome.passed()) {
+                let (workspace, name) = (cx.weak_entity(), run.name.clone());
+                facts.push(
+                    menu::Fact::new(faint("wrench"), format!("Send what {} failed on to the agent", run.name)).open(
+                        move |window, cx| {
+                            let _ = workspace.update(cx, |this, cx| this.send_check_failure(tab, &name, window, cx));
+                        },
+                    ),
+                );
+            }
+        }
+        facts
     }
 
     /// The menu of a pane, as it stands: maximised or not, with a pull request or not.
@@ -3578,17 +3649,59 @@ impl Workspace {
             view.update(cx, |view, _| view.kill());
             return;
         };
-        // The tab's name is often the title Claude gave its session, which reads oddly as the
-        // question; it goes in the sentence below instead.
-        let message = "Close this tab?";
-        let detail = format!("{program} is still running in “{}” and will be stopped.", self.tab_name(tab, cx));
-        let answer = window.prompt(PromptLevel::Warning, message, Some(&detail), &["Close", "Cancel"], cx);
-        cx.spawn(async move |_, cx| {
-            if answer.await == Ok(0) {
-                view.update(cx, |view, _| view.kill());
-            }
-        })
-        .detach();
+        self.confirm_close(tab, &program, window, cx);
+    }
+
+    /// Asks before closing a pane where something runs, with the iPhone's words: its ticket (the
+    /// session's title reads oddly as a question), and that its agent stops but its worktree stays.
+    fn confirm_close(&self, tab: TabId, program: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.terminals.get(&tab).cloned() else { return };
+        let title = match self.ticket_of(tab, cx) {
+            Some(ticket) => format!("Close {}?", ticket.key()),
+            None => "Close this pane?".to_owned(),
+        };
+        let who = if self.agent_in(tab).is_some() { "Its agent".to_owned() } else { program.to_owned() };
+        // A worktree of its own stays; the repo's own checkout just keeps its files.
+        let in_worktree = self.checkouts.get(&tab).is_some_and(|checkout| !self.projects.contains(&checkout.root));
+        let cost = if in_worktree {
+            format!("{who} stops. The worktree stays on this Mac.")
+        } else {
+            format!("{who} stops. Its files stay as they are.")
+        };
+        chrome::confirm(title, cost, "Close pane", move |_, cx| view.update(cx, |view, _| view.kill()), window, cx);
+    }
+
+    /// Asks before undoing an agent's last turn, saying which files go back. Redoing it asks
+    /// nothing: it only puts back what the agent did.
+    fn confirm_undo(&self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(turn) = self.turns.get(&tab) else { return };
+        let count = turn.files.len();
+        let s = if count == 1 { "" } else { "s" };
+        let shown = turn.files.iter().take(4).cloned().collect::<Vec<_>>().join(", ");
+        let more = if count > 4 { format!(" and {} more", count - 4) } else { String::new() };
+        let cost = format!(
+            "{count} file{s} go back to how they were before it ({shown}{more}). The agent isn't told; tell it, so it doesn't count on them."
+        );
+        let workspace = cx.weak_entity();
+        chrome::confirm(
+            "Undo the last turn?",
+            cost,
+            "Undo",
+            move |_, cx| {
+                let _ = workspace.update(cx, |this, cx| this.undo_turn(tab, cx));
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// For a spike: opens a confirmation on the focused pane (`close` or `undo`), as its button would.
+    pub fn spike_confirm(&mut self, which: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.focused_tab() else { return };
+        match which {
+            "undo" => self.confirm_undo(tab, window, cx),
+            _ => self.confirm_close(tab, "zsh", window, cx),
+        }
     }
 
     /// A name typed by hand, else (when the setting is on) the session's or terminal's title,
@@ -3974,61 +4087,6 @@ impl Workspace {
         }
     }
 
-    /// The checks run in the pane's checkout: each with how it went; click for its log. A failed one
-    /// can go to the agent.
-    fn render_check_runs(&self, cell: &Cell, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let tab = cell.active;
-        let checkout = self.checkouts.get(&tab).map(|checkout| checkout.root.clone())?;
-        let runs = self.check_runs.get(&checkout).filter(|runs| !runs.is_empty())?;
-        let mut row = div().flex().flex_none().items_center().gap(len(space::SPACE_1));
-        for (index, run) in runs.iter().enumerate().rev().take(3) {
-            let (icon, tint, words) = match &run.outcome {
-                None => ("circle-dot", color::BLUE, "running".to_owned()),
-                Some(outcome) if outcome.passed() => {
-                    ("circle-check", color::TERM_GREEN, format!("passed in {} s", outcome.seconds))
-                }
-                Some(outcome) if outcome.no_tests => ("circle-x", color::RED, "ran no tests".to_owned()),
-                Some(outcome) => ("circle-x", color::RED, format!("failed after {} s", outcome.seconds)),
-            };
-            let tip = format!("{} ({}) {words}. Click for its log.", run.name, run.command);
-            let log = run.log.clone();
-            row = row.child(
-                div()
-                    .id(("check-run", cell.id.key() * 100 + index as u64))
-                    .flex()
-                    .items_center()
-                    .gap(len(space::SPACE_1))
-                    .h(len(TAB_HEIGHT))
-                    .px(len(space::SPACE_2))
-                    .rounded(theme::corner(radius::RADIUS_SM))
-                    .cursor_pointer()
-                    .text_scale(text::META)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme::color(color::INK_MUTED))
-                    .hover(|s| s.bg(theme::fill_hover()))
-                    .child(chrome::icon(icon, icon::SM, theme::color(tint)))
-                    .child(run.name.clone())
-                    .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if log.is_file() {
-                            this.open_file(&log, window, cx);
-                        }
-                    })),
-            );
-            if run.outcome.as_ref().is_some_and(|outcome| !outcome.passed()) {
-                let name = run.name.clone();
-                row = row.child(
-                    chrome::icon_button(("check-to-agent", cell.id.key() * 100 + index as u64), "wrench", true)
-                        .tooltip(chrome::tip("Send what failed to this pane's agent"))
-                        .on_click(
-                            cx.listener(move |this, _, window, cx| this.send_check_failure(tab, &name, window, cx)),
-                        ),
-                );
-            }
-        }
-        Some(row.into_any_element())
-    }
-
     /// Hands a failed check, summed up, to the agent in a pane.
     fn send_check_failure(&mut self, tab: TabId, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(checkout) = self.checkouts.get(&tab).map(|checkout| checkout.root.clone()) else { return };
@@ -4040,48 +4098,34 @@ impl Workspace {
         self.send_to_agent(&checkout, &message, window, cx);
     }
 
-    /// When the pane's pull request's checks failed: a button that hands them to its agent.
-    fn render_fix_ci(&self, cell: &Cell, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let tab = cell.active;
-        let pr = self.pull_request_of(tab).filter(|pr| pr.checks.state() == Some(ChecksState::Failed))?;
-        let names = pr.checks.failed.iter().map(|check| check.name.as_str()).collect::<Vec<_>>().join(", ");
-        let tip = format!("Send the failed checks ({names}) to this pane's agent, to find out why and fix them.");
-        Some(
-            chrome::icon_button(("fix-ci", cell.id.key()), "wrench", true)
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                .on_click(cx.listener(move |this, _, window, cx| this.fix_ci(tab, window, cx)))
-                .into_any_element(),
-        )
-    }
-
-    /// When reviewers left things open on the pane's pull request: how many, and a button that hands
-    /// them to its agent.
+    /// When reviewers left things open on the pane's pull request: how many. A click opens its menu:
+    /// who left them, then sending them to the agent or opening the pull request.
     fn render_review_notes(&self, cell: &Cell, cx: &mut Context<Self>) -> Option<AnyElement> {
         let tab = cell.active;
         let count = self.review_notes.get(&tab)?.count();
         let s = if count == 1 { "" } else { "s" };
-        let tip = format!("{count} open review comment{s} on the pull request: send them to this pane's agent.");
-        Some(
-            div()
-                .id(("review-notes", cell.id.key()))
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(len(space::SPACE_1))
-                .h(len(TAB_HEIGHT))
-                .px(len(space::SPACE_2))
-                .rounded(theme::corner(radius::RADIUS_SM))
-                .cursor_pointer()
-                .text_scale(text::META)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme::color(color::INK_MUTED))
-                .hover(|s| s.bg(theme::fill_hover()))
-                .child(chrome::icon("message-square", icon::SM, theme::color(color::INK_MUTED)))
-                .child(count.to_string())
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                .on_click(cx.listener(move |this, _, window, cx| this.send_review_notes(tab, window, cx)))
-                .into_any_element(),
-        )
+        let tip = format!("{count} open review comment{s} on the pull request");
+        let which = OpenMenu::Comments(cell.id);
+        let chip = div()
+            .id(("review-notes", cell.id.key()))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(len(space::SPACE_1))
+            .h(len(TAB_HEIGHT))
+            .px(len(space::SPACE_2))
+            .rounded(theme::corner(radius::RADIUS_SM))
+            .cursor_pointer()
+            .text_scale(text::META)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme::color(color::INK_MUTED))
+            .hover(|s| s.bg(theme::fill_hover()))
+            .when(self.open_menu == Some(which), |chip| chip.bg(theme::fill_pressed()))
+            .child(chrome::icon("message-square", icon::SM, theme::color(color::INK_MUTED)))
+            .child(count.to_string())
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(which, cx)));
+        Some(self.with_menu(which, chip, cx).into_any_element())
     }
 
     /// While a phone has the pane open in front, at its own size: a phone mark, so a narrow pane
@@ -4167,7 +4211,10 @@ impl Workspace {
                     chrome::icon_button(("undo-turn", cell.id.key()), icon, true)
                         .when(turn.busy, |button| button.opacity(0.4))
                         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                        .on_click(cx.listener(move |this, _, _, cx| this.undo_turn(tab, cx))),
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let undone = this.turns.get(&tab).is_some_and(|turn| turn.undone);
+                            if undone { this.undo_turn(tab, cx) } else { this.confirm_undo(tab, window, cx) }
+                        })),
                 )
                 .into_any_element(),
         )
@@ -4184,10 +4231,7 @@ impl Workspace {
         // you may start something else there instead.
         let working = self.tab_state(cell.active, cx) != AgentState::Shell;
         let chips = div().flex().flex_shrink(1.).min_w_0().overflow_hidden().items_center().gap(len(space::SPACE_1));
-        let chips = if working { self.work_chips_before(chips, cell, cx) } else { chips };
-        let chips = chips
-            .children(self.servers.get(&cell.active).into_iter().flatten().map(|server| server_chip(cell_id, server)));
-        let chips = if working { self.work_chips_after(chips, cell, cx) } else { chips };
+        let chips = if working { self.work_chips(chips, cell, cx) } else { chips };
         // Whatever runs in it: a phone can size a plain shell too.
         let chips = chips.children(self.render_phone_size(cell, cx));
         let buttons = div()
@@ -4218,37 +4262,30 @@ impl Workspace {
         div().flex().flex_shrink(1.).min_w_0().items_center().gap(len(space::SPACE_1)).child(chips).child(buttons)
     }
 
-    /// The work's chips before the servers: its ticket, team, attempt, other repos, what it used,
-    /// its last turn and the worktrees it overlaps.
-    fn work_chips_before(&self, chips: gpui_kit::Div, cell: &Cell, cx: &mut Context<Self>) -> gpui_kit::Div {
+    /// The work's chips, as on the iPhone: its ticket on the left, then its last turn and the marks
+    /// that need you (shared files, a team's unread), then the pull request, the preview and the
+    /// review comments. Everything else about the work is in the pane's ⋯.
+    fn work_chips(&self, chips: gpui_kit::Div, cell: &Cell, cx: &mut Context<Self>) -> gpui_kit::Div {
         let cell_id = cell.id;
+        let tab = cell.active;
+        let ticket = self.ticket_of(tab, cx).map(|ticket| ticket_chip(cell_id, ticket));
         chips
-            .children(self.ticket_of(cell.active, cx).map(|ticket| ticket_chip(cell_id, ticket)))
-            .children(self.teams.get(&cell.active).map(|team| team_chip(cell_id, cell.active, team, cx)))
-            .children(
-                self.checkouts
-                    .get(&cell.active)
-                    .and_then(|checkout| best_of::attempt_of(&checkout.branch))
-                    .map(|(_, number)| attempt_chip(cell_id, number)),
-            )
-            .children(self.render_links(cell, cx))
+            .children(ticket.map(|chip| div().flex_none().mr(len(space::SPACE_3)).child(chip)))
             .children(self.render_turn(cell, cx))
             .children(
                 self.checkouts
-                    .get(&cell.active)
+                    .get(&tab)
                     .and_then(|checkout| self.overlaps.get(&checkout.root))
                     .map(|others| overlap_chip(cell_id, others)),
             )
-    }
-
-    /// The work's chips after the servers: its pull request, preview, checks and review threads.
-    fn work_chips_after(&self, chips: gpui_kit::Div, cell: &Cell, cx: &mut Context<Self>) -> gpui_kit::Div {
-        let cell_id = cell.id;
-        chips
-            .children(self.pull_request_of(cell.active).map(|pr| pull_request_chip(cell_id, pr)))
-            .children(self.pull_request_of(cell.active).and_then(|pr| preview_chip(cell_id, pr)))
-            .children(self.render_check_runs(cell, cx))
-            .children(self.render_fix_ci(cell, cx))
+            .children(self.teams.get(&tab).and_then(|team| team_unread_chip(cell_id, tab, team, cx)))
+            .children(self.pull_request_of(tab).map(|pr| {
+                let which = OpenMenu::PullRequest(cell_id);
+                let chip = pull_request_chip(cell_id, pr, self.open_menu == Some(which))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(which, cx)));
+                self.with_menu(which, chip, cx)
+            }))
+            .children(self.pull_request_of(tab).and_then(|pr| preview_chip(cell_id, pr)))
             .children(self.render_review_notes(cell, cx))
     }
 
@@ -4272,18 +4309,28 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.open_menu = None;
-        if let OpenMenu::Pane(cell) = which {
+        if let OpenMenu::Pane(cell) | OpenMenu::PullRequest(cell) | OpenMenu::Comments(cell) = which {
             self.update_layout(window, cx, |layout| layout.focus_cell(cell));
         }
         cx.notify();
         window.dispatch_action(action, cx);
     }
 
-    /// For a spike: opens a menu by name (`new-agent`, `pane`, `repo`) and picks its `pick`th line.
+    /// For a spike: opens a menu by name (`new-agent`, `pane`, `repo`, or `pr` and `comments`
+    /// on the first pane that has them) and picks its `pick`th line.
     pub fn spike_menu(&mut self, name: &str, pick: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let first = |has: &dyn Fn(TabId) -> bool| self.layout.cells().find(|cell| has(cell.active)).map(|cell| cell.id);
         let which = match name {
             "new-agent" => OpenMenu::NewAgent,
             "repo" => OpenMenu::Repo,
+            "pr" => match first(&|tab| self.pull_request_of(tab).is_some()) {
+                Some(cell) => OpenMenu::PullRequest(cell),
+                None => return,
+            },
+            "comments" => match first(&|tab| self.review_notes.get(&tab).is_some_and(|notes| notes.count() > 0)) {
+                Some(cell) => OpenMenu::Comments(cell),
+                None => return,
+            },
             _ => match self.layout.focused {
                 Some(cell) => OpenMenu::Pane(cell),
                 None => return,
@@ -4291,25 +4338,101 @@ impl Workspace {
         };
         self.open_menu = Some(which);
         cx.notify();
-        let items = match which {
-            OpenMenu::NewAgent => new_agent_menu(),
-            OpenMenu::Pane(cell) => self.menu_for_pane(cell),
-            OpenMenu::Repo => repo_menu(),
-        };
+        let items = self.menu_items(which);
         if let Some(action) = pick.and_then(|index| items.into_iter().flatten().nth(index)).map(|(_, _, action)| action)
         {
             self.pick_from_menu(which, action, window, cx);
         }
     }
 
+    /// A menu's actions.
+    fn menu_items(&self, which: OpenMenu) -> Vec<menu::Item> {
+        let tab = |cell: CellId| self.layout.cell(cell).map(|cell| cell.active);
+        match which {
+            OpenMenu::NewAgent => new_agent_menu(),
+            OpenMenu::Pane(cell) => self.menu_for_pane(cell),
+            OpenMenu::Repo => repo_menu(),
+            OpenMenu::PullRequest(cell) => {
+                let failed = tab(cell)
+                    .and_then(|tab| self.pull_request_of(tab))
+                    .is_some_and(|pr| pr.checks.state() == Some(ChecksState::Failed));
+                let mut items: Vec<menu::Item> = Vec::new();
+                if failed {
+                    items.push(Some(("wrench", "Send them to the agent", Box::new(SendFailedChecks))));
+                }
+                items.push(Some(("external-link", "Open on GitHub", Box::new(OpenPullRequest))));
+                items
+            }
+            OpenMenu::Comments(_) => vec![
+                Some(("wrench", "Send them to the agent", Box::new(SendReviewComments))),
+                Some(("external-link", "Open on GitHub", Box::new(OpenPullRequest))),
+            ],
+        }
+    }
+
+    /// What a menu says before its actions: the pane's work in its ⋯, the pull request or the
+    /// comments in theirs.
+    fn menu_facts(&self, which: OpenMenu, cx: &mut Context<Self>) -> (Option<&'static str>, Vec<menu::Fact>) {
+        let tab = |cell: CellId| self.layout.cell(cell).map(|cell| cell.active);
+        match which {
+            OpenMenu::Pane(cell) => (Some("This work"), self.work_facts(cell, cx)),
+            OpenMenu::PullRequest(cell) => {
+                let facts = tab(cell).and_then(|tab| self.pull_request_of(tab)).map(|pr| {
+                    let (name, tint) = pull_request_icon(pr);
+                    let mark = chrome::icon(name, icon::SM, theme::color(tint));
+                    if pr.checks.state() == Some(ChecksState::Failed) {
+                        let count = pr.checks.failed.len();
+                        let s = if count == 1 { "" } else { "s" };
+                        let names = pr.checks.failed.iter().map(|check| check.name.as_str()).collect::<Vec<_>>();
+                        menu::Fact::new(mark, format!("#{} · {count} check{s} failed", pr.number))
+                            .detail(names.join(", "))
+                    } else {
+                        let fact = menu::Fact::new(mark, format!("#{} · {}", pr.number, pr.state.label()));
+                        match checks_in_words(pr) {
+                            Some(checks) => fact.detail(format!("{}\n{checks}", pr.title)),
+                            None => fact.detail(pr.title.clone()),
+                        }
+                    }
+                });
+                (None, facts.into_iter().collect())
+            }
+            OpenMenu::Comments(cell) => {
+                let number = tab(cell).and_then(|tab| self.pull_request_of(tab)).map(|pr| pr.number);
+                let facts = tab(cell).and_then(|tab| self.review_notes.get(&tab)).map(|notes| {
+                    let count = notes.count();
+                    let s = if count == 1 { "" } else { "s" };
+                    let mut people: Vec<&str> = notes
+                        .threads
+                        .iter()
+                        .filter_map(|thread| thread.comments.first().map(|(author, _)| author.as_str()))
+                        .chain(notes.changes_requested.iter().map(|(author, _)| author.as_str()))
+                        .collect();
+                    people.sort_unstable();
+                    people.dedup();
+                    // As the iPhone words it: "2 review comments on #158".
+                    let words = match number {
+                        Some(number) => format!("{count} review comment{s} on #{number}"),
+                        None => format!("{count} review comment{s}"),
+                    };
+                    let fact = menu::Fact::new(faint("message-square"), words);
+                    if people.is_empty() { fact } else { fact.detail(format!("From {}", people.join(", "))) }
+                });
+                (None, facts.into_iter().collect())
+            }
+            OpenMenu::NewAgent | OpenMenu::Repo => (None, Vec::new()),
+        }
+    }
+
+    /// The pane in front's tab: what a pane's menu acts on once it focused the pane.
+    fn focused_tab(&self) -> Option<TabId> {
+        self.layout.focused.and_then(|cell| self.layout.cell(cell)).map(|cell| cell.active)
+    }
+
     /// A button with its menu hanging under it while it's open.
     fn with_menu(&self, which: OpenMenu, button: impl IntoElement, cx: &mut Context<Self>) -> impl IntoElement {
         let menu = (self.open_menu == Some(which)).then(|| {
-            let items = match which {
-                OpenMenu::NewAgent => new_agent_menu(),
-                OpenMenu::Pane(cell) => self.menu_for_pane(cell),
-                OpenMenu::Repo => repo_menu(),
-            };
+            let items = self.menu_items(which);
+            let (label, facts) = self.menu_facts(which, cx);
             let workspace = cx.weak_entity();
             let pick = move |action: Box<dyn Action>, window: &mut Window, cx: &mut gpui_kit::App| {
                 let _ = workspace.update(cx, |this, cx| this.pick_from_menu(which, action, window, cx));
@@ -4322,7 +4445,7 @@ impl Workspace {
                     cx.notify();
                 });
             };
-            menu::render("menu", items, pick, dismiss, cx)
+            menu::render("menu", label, facts, items, pick, dismiss, cx)
         });
         div().relative().flex_none().child(button).children(menu)
     }
@@ -4331,13 +4454,16 @@ impl Workspace {
         let focused = self.layout.focused == Some(cell.id);
         let unseen_states: Vec<AgentState> =
             cell.tabs.iter().filter(|tab| self.unseen.contains(tab)).map(|tab| self.tab_state(*tab, cx)).collect();
-        // Orange for anything waiting on you, a stopped turn included; green for a finished one.
+        // Orange for anything waiting on you, a stopped turn included; green for a finished one; blue
+        // while its agent works, as the iPhone shows it.
         let needs_you = unseen_states.iter().any(|state| matches!(state, AgentState::NeedsYou | AgentState::Error));
         let glow = if needs_you {
             Some(shadow::GLOW_NEEDS_YOU)
         } else if !unseen_states.is_empty() {
             Some(shadow::GLOW_YOUR_TURN)
-        } else if focused && self.keyboard_in == Some(cell.active) {
+        } else if self.tab_state(cell.active, cx) == AgentState::Working
+            || (focused && self.keyboard_in == Some(cell.active))
+        {
             Some(shadow::GLOW_FOCUS)
         } else {
             None
@@ -4743,8 +4869,8 @@ impl Workspace {
                         }),
                 );
             }
-            // In Cyberdeck the counts stand bare, as the tabs do, as tall as them.
-            if bare_title_bar() { track.p_0().bg(gpui_kit::transparent_black()) } else { chrome::on_glass(track) }
+            // The counts stand bare, as the tabs do, as tall as them.
+            track.p_0().bg(gpui_kit::transparent_black())
         });
         div()
             .flex()
@@ -4756,13 +4882,8 @@ impl Workspace {
             .child(empty("titlebar-lights").flex_none().w(len(TRAFFIC_LIGHTS_WIDTH)))
             // The repos, as a browser's tabs, then where the one showing works. The panels'
             // toggles and Settings are in the status bar, at the window's foot.
-            // In Cyberdeck the tabs stand bare, each over its own bar.
-            .child(if bare_title_bar() {
-                // A little way from the window's buttons, which a track's edge would otherwise keep.
-                self.render_repo_tabs(chrome::tab_row().ml(len(space::SPACE_3)).gap(len(space::SPACE_2)), cx)
-            } else {
-                chrome::on_glass(self.render_repo_tabs(chrome::track(), cx))
-            })
+            // The tabs stand bare, each over its own bar, a little way from the window's buttons.
+            .child(self.render_repo_tabs(chrome::tab_row().ml(len(space::SPACE_3)).gap(len(space::SPACE_2)), cx))
             .children(self.render_place())
             .child(empty("titlebar-middle").flex_1())
             .children(activity)
@@ -4774,8 +4895,8 @@ impl Workspace {
     /// tooltip, to keep the bar short. Its arrow holds the other ways to start agents: several at
     /// once, again, on a schedule.
     fn render_new_agent(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        // As tall as the tracks beside it; in Cyberdeck, where nothing stands in a track, as the tabs.
-        let height = len(if bare_title_bar() { titlebar_control() } else { TITLEBAR_CONTROL + 2. * space::SPACE_1 });
+        // As tall as the tabs beside it.
+        let height = len(titlebar_control());
         // A part of the button, with no fill of its own: like the primary button, it doesn't light
         // up under the pointer, so the gradient stays whole. The arrow looks pressed while its menu
         // is open.
@@ -4784,13 +4905,7 @@ impl Workspace {
         let more = part("new-agent-more")
             .px(len(space::SPACE_2))
             .rounded_r(theme::corner(radius::RADIUS_MD))
-            .when(open, |part| {
-                part.bg(if chrome::look().buttons == akyba_design::Buttons::Outline {
-                    theme::tone(tone::SEPARATOR)
-                } else {
-                    theme::color(color::INK_ON_ACCENT).opacity(0.1)
-                })
-            })
+            .when(open, |part| part.bg(theme::tone(tone::SEPARATOR)))
             .child(chrome::icon("chevron-down", icon::MD, chrome::primary_ink()))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(OpenMenu::NewAgent, cx)));
         chrome::primary_surface_cut(div(), chrome::Cut::TopRight)
@@ -4802,20 +4917,14 @@ impl Workspace {
             .font_weight(FontWeight::MEDIUM)
             .child(
                 part("new-agent")
-                    .px(len(if bare_title_bar() { space::SPACE_3 } else { space::SPACE_4 }))
+                    .px(len(space::SPACE_3))
                     .rounded_l(theme::corner(radius::RADIUS_MD))
                     .child("New agent")
                     .on_click(cx.listener(|this, _, window, cx| {
                         ticket_picker::open(cx.weak_entity(), this.clickup.connected(), window, cx);
                     })),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(1.))
-                    .h(px(if bare_title_bar() { 12. } else { 16. }))
-                    .bg(chrome::primary_ink().opacity(0.3)),
-            )
+            .child(div().flex_none().w(px(1.)).h(px(12.)).bg(chrome::primary_ink().opacity(0.3)))
             .child(self.with_menu(OpenMenu::NewAgent, more, cx))
     }
 
@@ -4929,7 +5038,7 @@ impl Workspace {
         }
         // Adding a repo belongs with the repos, set apart so it doesn't read as one. Square: a
         // track item is otherwise at least a full control wide.
-        track.when(!bare_title_bar(), |track| track.child(chrome::track_separator())).child(
+        track.child(
             chrome::track_item("add-repo", false)
                 .size(len(titlebar_control()))
                 .min_w(len(titlebar_control()))
@@ -5080,6 +5189,21 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &crate::files_view::NewFile, window, cx| this.ask_new(false, window, cx)))
             .on_action(cx.listener(|this, _: &crate::files_view::NewFolder, window, cx| this.ask_new(true, window, cx)))
             .on_action(cx.listener(|this, _: &EditPrBody, window, cx| this.edit_pr_body(window, cx)))
+            .on_action(cx.listener(|this, _: &SendFailedChecks, window, cx| {
+                if let Some(tab) = this.focused_tab() {
+                    this.fix_ci(tab, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SendReviewComments, window, cx| {
+                if let Some(tab) = this.focused_tab() {
+                    this.send_review_notes(tab, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &OpenPullRequest, _, _| {
+                if let Some(pr) = this.focused_tab().and_then(|tab| this.pull_request_of(tab)) {
+                    let _ = std::process::Command::new("open").arg(&pr.url).spawn();
+                }
+            }))
             .on_action(cx.listener(|this, _: &ShowPictures, window, cx| this.show_pictures(window, cx)))
             .on_action(cx.listener(|this, _: &ShowPreview, window, cx| this.show_preview(window, cx)))
             .on_action(cx.listener(|this, _: &TeachRepo, window, cx| {
@@ -5158,8 +5282,8 @@ impl Render for Workspace {
             .flex()
             .flex_col()
             .px(len(chrome::pane_gap()))
-            // No fill: the title bar and the gaps are the window's glass (theme::overlay). The
-            // status bar's card sets the space below.
+            // No fill: the title bar and the gaps are the ground the root view paints. The status
+            // bar's card sets the space below.
             .text_color(theme::color(color::INK))
             .font_family(akyba_design::look().sans)
             .track_focus(&self.focus)

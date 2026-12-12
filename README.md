@@ -50,8 +50,8 @@ keeps the files and diffs they touch one click away. It isn't an IDE; it's where
 - **A light editor.** Files, search, language servers and the project's own formatter.
 - **Your plans' limits**, Claude's and Codex's, at the foot of the sidebar.
 - **Routines and search.** Agents on a schedule, and every past session found by what you asked.
-- **Two looks.** Cyberdeck, square panels with cut corners and neon signals on near-black, and
-  Saturn, glass between rounded cards. Each in light and dark.
+- **One look, Cyberdeck.** Square panels with cut corners and neon signals on near-black, in light
+  and dark.
 
 <img src="docs/images/best-of.png" alt="Compare attempts: Claude Code and Codex take on the same task side by side, with the files each changed" />
 
@@ -100,6 +100,5 @@ code, see [Develop](docs/develop.md).
 
 ## Licence
 
-[MIT](LICENSE). Akyba bundles [Urbanist](https://github.com/coreyhu/Urbanist),
-[Rajdhani](https://github.com/itfoundry/rajdhani) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/) (SIL Open Font Licence), a few
+[MIT](LICENSE). Akyba bundles [Rajdhani](https://github.com/itfoundry/rajdhani) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/) (SIL Open Font Licence), a few
 [Lucide](https://lucide.dev) icons (ISC), and [Sparkle](https://sparkle-project.org) (MIT) for updates.

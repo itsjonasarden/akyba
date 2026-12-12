@@ -4,7 +4,7 @@
 
 use akyba_design::{color, radius, space};
 use gpui_kit::{
-    Action, Anchor, AnyElement, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Action, Anchor, AnyElement, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, anchored, deferred, div, prelude::FluentBuilder as _, px,
 };
 
@@ -17,16 +17,53 @@ use akyba_design::text;
 /// One line of a menu: an icon, what it does, and the action that does it. `None` is a separator.
 pub type Item = Option<(&'static str, &'static str, Box<dyn Action>)>;
 
-/// The menu's lines, under the button that opened it, its right edge on the button's. `pick` gets
-/// the chosen action; `dismiss` is called for a click outside.
+/// What a click on a fact does: opens what it names (a ticket, a pull request, a log).
+pub type Open = Box<dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)>;
+
+/// Closes the menu, shared by a click outside it and every fact.
+type Close = std::rc::Rc<dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)>;
+
+/// A line about the work, above a menu's actions (the pane's ⋯ menu starts with them, under
+/// "This work", as on the iPhone): its mark, what it is in a few words, a second line when there's
+/// more to say, and what a click opens. Without `open` it is only read.
+pub struct Fact {
+    pub mark: AnyElement,
+    pub words: SharedString,
+    pub detail: Option<SharedString>,
+    pub open: Option<Open>,
+}
+
+impl Fact {
+    pub fn new(mark: impl IntoElement, words: impl Into<SharedString>) -> Self {
+        Self { mark: mark.into_any_element(), words: words.into(), detail: None, open: None }
+    }
+
+    #[must_use]
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    #[must_use]
+    pub fn open(mut self, open: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static) -> Self {
+        self.open = Some(Box::new(open));
+        self
+    }
+}
+
+/// The menu's lines, under the button that opened it, its right edge on the button's: `facts`
+/// first (under `label`, as the pane's ⋯ puts them under "This work"), then `items`. `pick` gets the chosen action; `dismiss` is called
+/// for a click outside, and after a fact is opened.
 pub fn render(
     id: &'static str,
+    label: Option<&'static str>,
+    facts: Vec<Fact>,
     items: Vec<Item>,
     pick: impl Fn(Box<dyn Action>, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
     dismiss: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
     cx: &gpui_kit::App,
 ) -> AnyElement {
-    let list = lines(id, items, pick, dismiss, cx);
+    let list = lines_with(id, label, facts, items, pick, dismiss, cx);
     // A point at the button's bottom right, from which the menu hangs, drawn above everything.
     div()
         .absolute()
@@ -66,16 +103,93 @@ pub fn lines(
     dismiss: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
     cx: &gpui_kit::App,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
+    lines_with(id, None, Vec::new(), items, pick, dismiss, cx)
+}
+
+/// A section's label: small words above its lines.
+fn section_label(words: &'static str) -> impl IntoElement {
+    div()
+        .px(len(space::SPACE_2))
+        .pt(len(space::SPACE_1))
+        .pb(len(space::SPACE_0))
+        .text_scale(text::META)
+        .text_color(theme::color(color::INK_FAINT))
+        .child(words)
+}
+
+/// A fact's line: its mark, its words and second line; outlined under the pointer when it opens
+/// something.
+fn fact_line(index: usize, fact: Fact, close: Close) -> AnyElement {
+    let Fact { mark, words, detail, open } = fact;
+    let line = div()
+        .id(("menu-fact", index))
+        .flex()
+        .items_start()
+        .gap(len(space::SPACE_3))
+        .min_h(len(chrome::CONTROL_HEIGHT))
+        .px(len(space::SPACE_2))
+        .pt(len(space::SPACE_2))
+        // Rajdhani leaves more room above its capitals than its words use below: 2px more at the
+        // foot makes a two-line fact look evenly padded, as on the iPhone.
+        .pb(len(space::SPACE_2) + px(2.))
+        .text_scale(text::LABEL)
+        .child(div().flex().items_center().h(px(text::LABEL.line_height)).child(mark))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().text_color(theme::color(color::INK)).child(words))
+                .children(detail.map(|detail| {
+                    div().text_scale(text::META).text_color(theme::color(color::INK_MUTED)).child(detail)
+                })),
+        );
+    match open {
+        Some(open) => line
+            .cursor_pointer()
+            .relative()
+            .group("menu-fact")
+            .child(chrome::hover_outline("menu-fact"))
+            .on_click(move |_, window, cx| {
+                open(window, cx);
+                close(window, cx);
+            })
+            .into_any_element(),
+        None => line.into_any_element(),
+    }
+}
+
+/// The menu's lines: `facts` (under `label`, when there is one), then `items`.
+pub fn lines_with(
+    id: &'static str,
+    label: Option<&'static str>,
+    facts: Vec<Fact>,
+    items: Vec<Item>,
+    pick: impl Fn(Box<dyn Action>, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+    dismiss: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+    cx: &gpui_kit::App,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
     let pick = std::rc::Rc::new(pick);
+    let dismiss: Close = std::rc::Rc::new(dismiss);
+    let outside = dismiss.clone();
     let mut list = chrome::floating(div())
         .id(id)
         .flex()
         .flex_col()
         .min_w(px(240.))
+        .max_w(px(akyba_design::size::DIALOG_SMALL))
         .p(len(space::SPACE_1))
         .rounded(theme::corner(radius::RADIUS_MD))
         .occlude()
-        .on_mouse_down_out(move |_, window, cx| dismiss(window, cx));
+        .on_mouse_down_out(move |_, window, cx| outside(window, cx));
+    if !facts.is_empty() {
+        list = list.children(label.map(section_label));
+        for (index, fact) in facts.into_iter().enumerate() {
+            list = list.child(fact_line(index, fact, dismiss.clone()));
+        }
+        list = list.child(div().h(px(1.)).mx(len(space::SPACE_2)).my(len(space::SPACE_1)).bg(theme::separator()));
+    }
     for (index, item) in items.into_iter().enumerate() {
         let Some((icon, label, action)) = item else {
             list = list.child(div().h(px(1.)).mx(len(space::SPACE_2)).my(len(space::SPACE_1)).bg(theme::separator()));
@@ -93,12 +207,9 @@ pub fn lines(
                 .rounded(theme::corner(radius::RADIUS_SM))
                 .cursor_pointer()
                 .map(|line| {
-                    if chrome::look().menus == akyba_design::Menus::Outline {
-                        // As a choice list: the line under the pointer outlined, its corner cut.
-                        line.relative().group("menu-line").child(chrome::hover_outline("menu-line"))
-                    } else {
-                        line.hover(|s| s.bg(theme::fill_hover()))
-                    }
+                    // As a choice list: the line under the pointer outlined, its corner cut.
+                    let akyba_design::Menus::Outline = chrome::look().menus;
+                    line.relative().group("menu-line").child(chrome::hover_outline("menu-line"))
                 })
                 .text_scale(text::LABEL)
                 .font_weight(FontWeight::NORMAL)

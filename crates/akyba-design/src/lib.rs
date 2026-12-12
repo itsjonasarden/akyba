@@ -5,7 +5,9 @@
 //! `design/tokens.json`, never here.
 //!
 //! A theme ([`Look`], one of [`THEMES`]) is a description: its font, its corners, how far apart its
-//! cards sit and which version of each control it draws. Colours and shadows have a dark and a
+//! cards sit and which version of each control it draws. There is one theme today, Cyberdeck, so
+//! each control's enum has the one version; a new theme adds its versions there (see
+//! docs/design-system.md). Colours and shadows have a dark and a
 //! light value in every theme. [`set_theme`] and [`set_appearance`] pick which one the whole app
 //! draws with; components read [`look`] and never ask which theme is on.
 
@@ -66,8 +68,6 @@ pub enum Appearance {
 /// How a theme draws its corners.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Corners {
-    /// Rounded by the radius tokens, nested from the window inward.
-    Round,
     /// Square, with a corner cut off panels, selections and buttons.
     Cut,
 }
@@ -75,8 +75,6 @@ pub enum Corners {
 /// What shows between the cards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Surfaces {
-    /// The window's glass, between translucent cards.
-    Glass,
     /// Opaque cards on an opaque ground.
     Opaque,
 }
@@ -84,16 +82,12 @@ pub enum Surfaces {
 /// How the title bar holds its controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TitleBar {
-    /// In tracks on the cards' surface.
-    Tracks,
     /// Bare, filling the bar but for the gap between cards.
     Bare,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tabs {
-    /// Track items, the chosen one raised.
-    Track,
     /// Words over a bar, lit under the chosen one.
     Underline,
 }
@@ -101,8 +95,6 @@ pub enum Tabs {
 /// How a chosen track item shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Selection {
-    /// Raised: white in light mode, lighter in dark.
-    Raised,
     /// An ink outline round a faint fill, its corner cut.
     Outline,
 }
@@ -110,24 +102,18 @@ pub enum Selection {
 /// How a choice of a few values is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choices {
-    /// A track of segments.
-    Segments,
     /// The value between two arrows, over a dash for each value.
     Selector,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Switch {
-    /// macOS's switch.
-    Toggle,
     /// The word, then a box whose block sits right and lit, or left and dim.
     Box,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Buttons {
-    /// Filled; the primary one in the accent gradient with a bloom.
-    Filled,
     /// An outline with its corner cut; the primary one blue, its words blue too.
     Outline,
 }
@@ -135,21 +121,18 @@ pub enum Buttons {
 /// How a menu marks the line under the pointer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Menus {
-    Fill,
+    /// The line under the pointer is outlined.
     Outline,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingRows {
-    /// Rows between hairlines.
-    Lines,
     /// Each setting its own slab, notched along its top.
     Slabs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Meters {
-    Bars,
     /// Rows of low slanted segments, like a run of slashes.
     Slants,
 }
@@ -157,16 +140,12 @@ pub enum Meters {
 /// What an empty area (the grid with no terminal) shows behind its words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmptyAreas {
-    /// A faint dot grid, brightest in the middle.
-    Dots,
     /// Nothing behind; Akyba's mark above the words.
     Mark,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentCards {
-    /// A soft gradient.
-    Gradient,
     /// A flat grey slab.
     Slab,
 }
@@ -174,8 +153,6 @@ pub enum AgentCards {
 /// How a theme's icons are drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icons {
-    /// Lucide as drawn: round line ends and joins, rounded corners.
-    Round,
     /// The same icons with square ends, mitred joins and square corners.
     Sharp,
 }
@@ -183,8 +160,6 @@ pub enum Icons {
 /// How the editor marks the line the cursor is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CurrentLine {
-    /// The line is filled.
-    Fill,
     /// Only its number is lit.
     Number,
 }
@@ -241,13 +216,12 @@ pub fn set_theme(id: &str) {
     THEME.store(index(id).or_else(|| index(DEFAULT_THEME)).unwrap_or(0), Ordering::Relaxed);
 }
 
-/// A corner's radius in the current theme: as the radius tokens give it where corners are round,
-/// square where they are cut (the app draws the cuts itself).
+/// A corner's radius in the current theme: square, as corners are cut (the app draws the cuts
+/// itself). The radius tokens stay for a theme that rounds them.
 pub fn corner(radius: f32) -> f32 {
-    match look().corners {
-        Corners::Round => radius,
-        Corners::Cut => 0.0,
-    }
+    let Corners::Cut = look().corners;
+    let _ = radius;
+    0.0
 }
 
 /// Which version of every token the app draws with.
@@ -323,34 +297,28 @@ mod tests {
 
     #[test]
     fn brand_colours_come_from_the_tokens() {
-        assert_eq!(color::BLUE_VIVID.of("saturn", Appearance::Dark), Color { rgb: 0x001c_69e3, alpha: 1.0 });
-        assert_eq!(color::BLUE_VIVID.of("saturn", Appearance::Light), color::BLUE_VIVID.of("saturn", Appearance::Dark));
-        assert_eq!(color::STATUS_WORKING.of("saturn", Appearance::Dark), color::BLUE.of("saturn", Appearance::Dark));
+        assert_eq!(color::BLUE.of("cyberdeck", Appearance::Dark), Color { rgb: 0x003d_9bff, alpha: 1.0 });
+        assert_eq!(
+            color::STATUS_WORKING.of("cyberdeck", Appearance::Dark),
+            color::BLUE.of("cyberdeck", Appearance::Dark)
+        );
     }
 
     #[test]
     fn light_mode_has_its_own_neutrals_and_signals() {
-        assert_ne!(color::SURFACE.of("saturn", Appearance::Light), color::SURFACE.of("saturn", Appearance::Dark));
+        let (dark, light) = (Appearance::Dark, Appearance::Light);
+        assert_ne!(color::SURFACE.of("cyberdeck", light), color::SURFACE.of("cyberdeck", dark));
         // Amber text darkens in light mode; the amber fill stays, always with dark text on it.
-        assert_ne!(color::AMBER_TEXT.of("saturn", Appearance::Light), color::AMBER.of("saturn", Appearance::Light));
-        assert_eq!(color::AMBER.of("saturn", Appearance::Light), color::AMBER.of("saturn", Appearance::Dark));
+        assert_ne!(color::AMBER_TEXT.of("cyberdeck", light), color::AMBER.of("cyberdeck", light));
+        assert_eq!(color::AMBER.of("cyberdeck", light), color::AMBER.of("cyberdeck", dark));
         // Needs you is orange, darkened in light mode; your turn is the terminal's green.
-        assert_eq!(
-            color::STATUS_NEEDS_YOU.of("saturn", Appearance::Light),
-            color::ORANGE.of("saturn", Appearance::Light)
-        );
-        assert_ne!(color::ORANGE.of("saturn", Appearance::Light), color::ORANGE.of("saturn", Appearance::Dark));
-        assert_eq!(
-            color::STATUS_YOUR_TURN.of("saturn", Appearance::Dark),
-            color::TERM_GREEN.of("saturn", Appearance::Dark)
-        );
-        assert_eq!(
-            color::INK_ON_ACCENT.of("saturn", Appearance::Light),
-            color::INK_ON_ACCENT.of("saturn", Appearance::Dark)
-        );
+        assert_eq!(color::STATUS_NEEDS_YOU.of("cyberdeck", light), color::ORANGE.of("cyberdeck", light));
+        assert_ne!(color::ORANGE.of("cyberdeck", light), color::ORANGE.of("cyberdeck", dark));
+        assert_eq!(color::STATUS_YOUR_TURN.of("cyberdeck", dark), color::TERM_GREEN.of("cyberdeck", dark));
+        assert_eq!(color::INK_ON_ACCENT.of("cyberdeck", light), color::INK_ON_ACCENT.of("cyberdeck", dark));
     }
 
-    /// Every row of the nesting table in the design system's README: inner = outer − padding.
+    /// The radius tokens nest, for a theme that rounds corners: inner = outer − padding.
     #[test]
     fn nested_radii_follow_the_padding_rule() {
         // The macOS window corner (about 16) and the 6px gap give panels their radius.
@@ -366,37 +334,64 @@ mod tests {
     }
 
     #[test]
-    fn glows_have_a_ring_and_a_soft_halo() {
+    fn glows_are_a_ring_and_a_soft_halo() {
         for glow in [
-            shadow::GLOW_NEEDS_YOU.of("saturn", Appearance::Dark),
-            shadow::GLOW_NEEDS_YOU.of("saturn", Appearance::Light),
+            shadow::GLOW_NEEDS_YOU.of("cyberdeck", Appearance::Dark),
+            shadow::GLOW_NEEDS_YOU.of("cyberdeck", Appearance::Light),
         ] {
             assert_eq!(glow.len(), 2);
             assert!((glow[0].spread - 1.0).abs() < f32::EPSILON);
             assert!(!glow[0].inset);
         }
-        assert!((shadow::GLOW_NEEDS_YOU.of("saturn", Appearance::Dark)[1].blur - 12.0).abs() < f32::EPSILON);
     }
 
     #[test]
     fn fonts_are_the_first_family_of_each_stack() {
-        assert_eq!(font::SANS, "Urbanist");
+        assert_eq!(font::SANS, "Rajdhani");
         assert_eq!(font::MONO, "JetBrains Mono");
-        assert_eq!(font::SANS_CYBERDECK, "Rajdhani");
     }
 
     #[test]
-    fn themes_are_described_in_full_and_the_first_is_saturns() {
-        assert_eq!(THEMES[0].id, "saturn");
-        set_theme("no such theme");
-        assert_eq!(look().id, DEFAULT_THEME);
+    fn an_unknown_theme_is_the_default_one() {
         assert_eq!(DEFAULT_THEME, "cyberdeck");
-        let cyberdeck = THEMES.iter().find(|theme| theme.id == "cyberdeck").expect("cyberdeck");
-        assert_eq!(cyberdeck.sans, "Rajdhani");
-        assert_eq!(cyberdeck.corners, Corners::Cut);
-        assert!(cyberdeck.card_gap < THEMES[0].card_gap);
+        set_theme("saturn");
+        assert_eq!(look().id, DEFAULT_THEME);
+        assert_eq!(look().sans, "Rajdhani");
         let ids: std::collections::HashSet<_> = THEMES.iter().map(|theme| theme.id).collect();
         assert_eq!(ids.len(), THEMES.len(), "theme ids are unique");
+    }
+
+    /// WCAG's contrast ratio between two colours.
+    fn contrast(a: Color, b: Color) -> f64 {
+        let luminance = |color: Color| {
+            let channel = |shift: u32| {
+                let value = f64::from((color.rgb >> shift) & 0xff) / 255.0;
+                if value <= 0.039_28 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+        };
+        let (lighter, darker) = (luminance(a).max(luminance(b)), luminance(a).min(luminance(b)));
+        (lighter + 0.05) / (darker + 0.05)
+    }
+
+    /// Faint words and the status colours stay readable text (WCAG 1.4.3, 4.5:1) on everything
+    /// they're drawn on, in both appearances.
+    #[test]
+    fn faint_text_and_status_colours_reach_four_and_a_half_to_one() {
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            for ground in [color::SURFACE, color::SURFACE_RAISED, color::GROUND, color::CONTROL] {
+                let ground = ground.of("cyberdeck", appearance);
+                let faint = contrast(color::INK_FAINT.of("cyberdeck", appearance), ground);
+                assert!(faint >= 4.45, "ink-faint {faint:.2} in {appearance:?}");
+            }
+        }
+        let light = Appearance::Light;
+        for ground in [color::SURFACE, color::GROUND] {
+            for signal in [color::ORANGE, color::TERM_GREEN, color::AMBER_TEXT] {
+                let ratio = contrast(signal.of("cyberdeck", light), ground.of("cyberdeck", light));
+                assert!(ratio >= 4.45, "{signal:?} {ratio:.2}");
+            }
+        }
     }
 
     #[test]
@@ -407,12 +402,9 @@ mod tests {
     }
 
     #[test]
-    fn cyberdeck_is_monochrome_but_its_signals_are_saturated() {
-        // Its own neutrals, with no blue in them.
-        assert_ne!(color::SURFACE.of("cyberdeck", Appearance::Dark), color::SURFACE.of("saturn", Appearance::Dark));
+    fn neutrals_are_true_greys_and_signals_are_saturated() {
         let rgb = color::SURFACE.of("cyberdeck", Appearance::Dark).rgb;
         assert!((rgb >> 16) & 0xff <= (rgb & 0xff) + 1 && (rgb & 0xff) <= ((rgb >> 16) & 0xff) + 1);
-        // Its signals are more saturated than Saturn's soft ones on the dark ground.
         let saturation = |rgb: u32| {
             let channels = [(rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff];
             let (most, least) =
@@ -420,9 +412,7 @@ mod tests {
             f64::from(most - least) / f64::from(most.max(1))
         };
         for signal in [color::BLUE, color::ORANGE, color::RED, color::TERM_GREEN] {
-            let neon = saturation(signal.of("cyberdeck", Appearance::Dark).rgb);
-            assert!(neon > saturation(signal.of("saturn", Appearance::Dark).rgb), "{signal:?}");
-            assert!(neon > 0.75, "{signal:?}");
+            assert!(saturation(signal.of("cyberdeck", Appearance::Dark).rgb) > 0.75, "{signal:?}");
         }
     }
 }
