@@ -7,6 +7,7 @@ use std::net::IpAddr;
 pub mod add;
 pub mod changes;
 pub mod conversation;
+pub mod file;
 pub mod pairing;
 pub mod protocol;
 pub mod push;

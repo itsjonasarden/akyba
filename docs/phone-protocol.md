@@ -258,6 +258,25 @@ What a turn may also carry, besides `id`, `who`, `text` and `at`:
   then `ok` or `error`; `output` the first 20 lines of a command's output, or of a failure.
   Fields with nothing to say are left out.
 
+## Opening a file
+
+A file the conversation names (a step's `path`, a path in code, a link) opens with
+`{"type":"file","pane","path"}`. `path` is relative to the pane's worktree, or absolute.
+
+```json
+{ "type": "file", "pane": "4294967297-2", "path": "src/badge.tsx",
+  "mime": "text/plain", "size": 23, "data": "ZXhwb3J0IGNvbnN0IEJhZGdlID0gMTs=" }
+{ "type": "file", "pane": "4294967297-2", "path": "../secrets.txt", "error": "not_allowed" }
+```
+
+- Only files inside the pane's worktree, or at an absolute path its conversation names as written.
+  The path is resolved through links first, and one with `..` in it isn't opened, so neither
+  reaches past those.
+- `data` is the file in base64, at most 20 MB. `mime` is by the extension (`image/png`,
+  `application/pdf`, `text/markdown`…), else `text/plain` for UTF-8 and
+  `application/octet-stream` for the rest.
+- `error`: `not_found` (or a folder), `not_allowed`, `too_big`.
+
 ## Following a conversation
 
 `{"type":"chat","pane","follow":true}` follows a pane's conversation live:

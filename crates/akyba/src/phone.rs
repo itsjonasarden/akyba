@@ -577,6 +577,10 @@ impl Phones {
                 crate::phone_data::diff(Rc::clone(&self.server), client, pane, folder, path, scope, cx);
             }
             FromPhone::Chat { pane, follow } => self.follow_chat(client, pane, follow, cx),
+            FromPhone::File { pane, path } => {
+                let (folder, session) = reading(&pane, cx);
+                crate::phone_data::file(Rc::clone(&self.server), client, pane, folder, session, path, cx);
+            }
             FromPhone::Conversation { pane, before } => {
                 let agent = find(&pane, cx).and_then(|(_, _, found)| found.agent);
                 let (_, session) = reading(&pane, cx);

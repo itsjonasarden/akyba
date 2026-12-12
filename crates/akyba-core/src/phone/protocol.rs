@@ -93,6 +93,8 @@ pub enum FromPhone {
     /// Follows a pane's conversation live (`follow: true`): the newest page now, then each turn
     /// that's new or changed. `false`, or detaching the pane, stops it.
     Chat { pane: String, follow: bool },
+    /// A file the conversation names, to open: relative to the pane's worktree, or absolute.
+    File { pane: String, path: String },
 }
 
 /// Which changes a phone asks about, as the Changes tab's two views.
@@ -158,6 +160,20 @@ pub enum ToPhone {
     /// Turns new or changed in a followed conversation, oldest first: each replaces the turn with
     /// its id, or comes after the rest.
     ChatUpdate { pane: String, turns: Vec<Turn> },
+    /// A file the phone asked for: its kind, size and bytes in base64; or why not (`not_found`,
+    /// `not_allowed`, `too_big`), with `path` as asked.
+    File {
+        pane: String,
+        path: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        mime: Option<&'static str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        size: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        data: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<&'static str>,
+    },
 }
 
 /// A repo open on the Mac.
@@ -419,6 +435,10 @@ mod tests {
             Some(FromPhone::Attach { pane: "1-2".into(), cols: 44, rows: 30 })
         );
         assert_eq!(read(r#"{"type":"detach","pane":"1-2"}"#), Some(FromPhone::Detach { pane: "1-2".into() }));
+        assert_eq!(
+            read(r#"{"type":"file","pane":"1-2","path":"src/badge.tsx"}"#),
+            Some(FromPhone::File { pane: "1-2".into(), path: "src/badge.tsx".into() })
+        );
         assert_eq!(
             read(r#"{"type":"chat","pane":"1-2","follow":true}"#),
             Some(FromPhone::Chat { pane: "1-2".into(), follow: true })

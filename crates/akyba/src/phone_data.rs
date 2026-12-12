@@ -144,6 +144,47 @@ pub fn conversation(
     .detach();
 }
 
+/// Sends a file the phone opened from the conversation, read off the main thread: inside the
+/// pane's worktree, or a path its conversation names (see [`akyba_core::phone::file`]).
+pub fn file(
+    server: Rc<Server>,
+    client: ClientId,
+    pane: String,
+    folder: Option<PathBuf>,
+    session: Option<SessionFile>,
+    path: String,
+    cx: &mut App,
+) {
+    use akyba_core::phone::file;
+    let asked = path.clone();
+    let read = cx.background_spawn(async move {
+        let worktree =
+            folder.and_then(|folder| git::toplevel(&folder).or(Some(folder))).ok_or(file::Refused::NotFound)?;
+        // Named in the conversation: the path, as written, in the session's file.
+        let conversation = session
+            .as_ref()
+            .and_then(conversation_file)
+            .and_then(|(file, _)| std::fs::read_to_string(file).ok())
+            .unwrap_or_default();
+        let (real, size) = file::resolve(&worktree, &asked, |path| conversation.contains(path))?;
+        let bytes = std::fs::read(&real).map_err(|_| file::Refused::NotFound)?;
+        let mime = file::mime(&real, &bytes);
+        Ok::<_, file::Refused>((mime, size, file::encoded(&bytes)))
+    });
+    cx.spawn(async move |_| {
+        let message = match read.await {
+            Ok((mime, size, data)) => {
+                ToPhone::File { pane, path, mime: Some(mime), size: Some(size), data: Some(data), error: None }
+            }
+            Err(refused) => {
+                ToPhone::File { pane, path, mime: None, size: None, data: None, error: Some(refused.code()) }
+            }
+        };
+        send(&server, client, &message);
+    })
+    .detach();
+}
+
 /// How often a followed conversation's file is looked at.
 const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
 
