@@ -58,16 +58,14 @@ pub fn open(workspace: WeakEntity<Workspace>, window: &mut Window, cx: &mut App)
 
 fn render_row(workspace: &WeakEntity<Workspace>, row: Row) -> impl IntoElement {
     let tab = row.tab;
+    // The square says the state; words only for what it can't (which tool, a question), and the
+    // detail says the rest (the command, the last words, why it failed).
     let (what, detail) = match &row.waiting {
-        Some(Waiting::Permission { tool, detail }) => (format!("Asks to use {tool}"), Some(detail.clone())),
-        Some(Waiting::Question(question)) => ("Asks you".to_owned(), Some(question.clone())),
-        Some(Waiting::Done(said)) => ("Done".to_owned(), said.clone()),
-        Some(Waiting::Failed(why)) => ("Failed".to_owned(), Some(why.clone())),
-        None => match row.state {
-            AgentState::NeedsYou => ("Needs you".to_owned(), None),
-            AgentState::Error => ("Failed".to_owned(), None),
-            _ => ("Your turn".to_owned(), None),
-        },
+        Some(Waiting::Permission { tool, detail }) => (Some(format!("Asks to use {tool}")), Some(detail.clone())),
+        Some(Waiting::Question(question)) => (Some("Asks you".to_owned()), Some(question.clone())),
+        Some(Waiting::Done(said)) => (None, said.clone()),
+        Some(Waiting::Failed(why)) => (None, Some(why.clone())),
+        None => (None, None),
     };
     let asks_permission = matches!(row.waiting, Some(Waiting::Permission { .. })) && row.state == AgentState::NeedsYou;
     // Deny and Allow only when the agent's own answers can't be read off its screen.
@@ -107,21 +105,30 @@ fn render_row(workspace: &WeakEntity<Workspace>, row: Row) -> impl IntoElement {
                         .flex()
                         .gap(len(space::SPACE_2))
                         .text_scale(text::BODY)
+                        // Tight to the lines under it: the body's own line height left a gap that
+                        // split the name from where it works.
+                        .line_height(px(text::LABEL.line_height))
                         .child(
                             div().font_weight(FontWeight::MEDIUM).text_color(theme::color(color::INK)).child(row.name),
                         )
-                        .child(div().text_color(theme::color(color::INK_MUTED)).child(what)),
+                        .children(what.map(|what| div().text_color(theme::color(color::INK_MUTED)).child(what))),
                 )
                 .children(detail.map(|detail| {
                     div()
                         .font_family(if asks_permission { akyba_design::font::MONO } else { akyba_design::look().sans })
                         .text_scale(text::META)
+                        .line_height(px(text::MICRO.line_height))
                         .text_color(theme::color(color::INK))
                         .truncate()
                         .child(detail)
                 }))
                 .child(
-                    div().text_scale(text::META).text_color(theme::color(color::INK_FAINT)).truncate().child(row.place),
+                    div()
+                        .text_scale(text::META)
+                        .line_height(px(text::MICRO.line_height))
+                        .text_color(theme::color(color::INK_FAINT))
+                        .truncate()
+                        .child(row.place),
                 ),
         )
         .children(fallback.then(|| button("waiting-deny", "Deny", false, Act::Deny)))
@@ -132,7 +139,10 @@ fn render_row(workspace: &WeakEntity<Workspace>, row: Row) -> impl IntoElement {
         .flex_col()
         .gap(len(space::SPACE_2))
         .px(len(space::SPACE_3))
-        .py(len(space::SPACE_2))
+        .pt(len(space::SPACE_2))
+        // off-scale: Rajdhani leaves more room above its capitals than its words use below, so the
+        // row's foot gets 2px more to look even, as the iPhone's rows do.
+        .pb(len(space::SPACE_2) + px(2.))
         .rounded(theme::corner(radius::RADIUS_SM))
         .bg(theme::fill_control())
         .child(line)

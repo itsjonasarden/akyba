@@ -128,7 +128,10 @@ fn fact_line(index: usize, fact: Fact, close: Close) -> AnyElement {
         .gap(len(space::SPACE_3))
         .min_h(len(chrome::CONTROL_HEIGHT))
         .px(len(space::SPACE_2))
-        .py(len(space::SPACE_2))
+        .pt(len(space::SPACE_2))
+        // Rajdhani leaves more room above its capitals than its words use below: 2px more at the
+        // foot makes a two-line fact look evenly padded, as on the iPhone.
+        .pb(len(space::SPACE_2) + px(2.))
         .text_scale(text::LABEL)
         .child(div().flex().items_center().h(px(text::LABEL.line_height)).child(mark))
         .child(

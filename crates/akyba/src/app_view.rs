@@ -97,7 +97,10 @@ impl AppView {
                 .items_center()
                 .gap(len(space::SPACE_3))
                 .px(len(space::SPACE_4))
-                .py(len(space::SPACE_3))
+                .pt(len(space::SPACE_3))
+                // off-scale: Rajdhani leaves more room above its capitals than its words use below,
+                // so the foot gets 2px more to look even, as the iPhone's rows do.
+                .pb(len(space::SPACE_3) + px(2.))
                 .rounded(theme::corner(radius::RADIUS_SM))
                 .cursor_pointer()
                 .map(|row| {
