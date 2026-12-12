@@ -116,6 +116,19 @@ struct ProtocolTests {
         #expect(try JSONSerialization.jsonObject(with: plain) as? [String: String] == ["type": "pair", "name": "Sam's iPhone"])
     }
 
+    @Test func readsTheModesScrollingNeeds() {
+        var modes = TerminalModes()
+        modes.read(Data("hello\u{1B}[?1049h\u{1B}[?1000;10".utf8))
+        #expect(modes.alternate && !modes.mouse)
+        modes.read(Data("06h".utf8))
+        #expect(modes.mouse && modes.sgr)
+        #expect(modes.wheel(up: true, col: 21, row: 14) == Array("\u{1B}[<64;22;15M".utf8))
+        modes.read(Data("\u{1B}[?1049l".utf8))
+        #expect(!modes.alternate && modes.mouse)
+        modes.read(Data("\u{1B}c".utf8))
+        #expect(modes == TerminalModes())
+    }
+
     @Test func framesAndReadsAPanesBytes() {
         let frame = Frame.make(pane: "12-3", bytes: Array("\u{1b}[1mhi".utf8))
         let read = Frame.read(frame)
