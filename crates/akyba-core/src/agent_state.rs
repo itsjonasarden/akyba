@@ -107,7 +107,6 @@ fn is_braille(c: char) -> bool {
     ('\u{2801}'..='\u{28ff}').contains(&c)
 }
 
-/// Spinner glyphs Claude Code may put in front of its terminal title.
 /// A symbol an agent puts before its title and turns while it works (Claude Code's ◐ ◓ ◑ ◒, and
 /// whatever it draws next): arrows, shapes, dingbats and other symbols, followed by a space. Words
 /// and numbers stay, as do brackets and `#`.
@@ -115,6 +114,7 @@ fn is_title_mark(c: char, rest: &str) -> bool {
     ('\u{2190}'..='\u{2BFF}').contains(&c) && rest.starts_with(char::is_whitespace)
 }
 
+/// Spinner glyphs Claude Code may put in front of its terminal title.
 fn is_spinner(c: char) -> bool {
     matches!(c, '·' | '✢' | '✳' | '✶' | '✻' | '✽' | '*') || is_braille(c)
 }
