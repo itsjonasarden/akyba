@@ -156,6 +156,7 @@ fn made_up_issues() -> Vec<Ticket> {
         title: title.to_owned(),
         status: status.to_owned(),
         status_color: None,
+        source: "Linear".to_owned(),
         stage: Some(stage),
         url: format!("https://linear.app/acme/issue/ABC-{number}"),
         group: Some("Acme Web".to_owned()),

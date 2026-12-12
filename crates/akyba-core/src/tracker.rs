@@ -19,6 +19,9 @@ pub struct Ticket {
     pub status: String,
     /// The status's colour in the tracker, `#rrggbb`, when it has one.
     pub status_color: Option<String>,
+    /// The tracker it comes from, by name ("Jira"): with several connected, a ticket is told apart
+    /// by its tracker and id, so ABC-123 in two trackers stays two tickets.
+    pub source: String,
     /// Where the status sits in the work, for trackers that say it rather than give a colour: the
     /// square is then drawn in Akyba's own colours.
     pub stage: Option<Stage>,
@@ -34,6 +37,11 @@ pub struct Ticket {
 }
 
 impl Ticket {
+    /// Whether `other` is the same ticket: the same tracker and the same id there.
+    pub fn same(&self, other: &Ticket) -> bool {
+        self.source == other.source && self.id == other.id
+    }
+
     /// What the ticket is called.
     pub fn key(&self) -> &str {
         &self.key
@@ -100,6 +108,18 @@ pub fn day_in_millis(date: &str) -> Option<i64> {
     let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
     Some((era * 146_097 + day_of_era - 719_468) * 86_400_000)
+}
+
+/// Tickets by the tracker they come from, in the order the trackers first appear.
+pub fn by_source(tickets: &[Ticket]) -> Vec<(String, Vec<Ticket>)> {
+    let mut sources: Vec<(String, Vec<Ticket>)> = Vec::new();
+    for ticket in tickets {
+        match sources.iter_mut().find(|(source, _)| *source == ticket.source) {
+            Some((_, list)) => list.push(ticket.clone()),
+            None => sources.push((ticket.source.clone(), vec![ticket.clone()])),
+        }
+    }
+    sources
 }
 
 /// The priorities a tracker may give, most pressing first.
@@ -200,6 +220,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tickets_from_two_trackers_stay_apart() {
+        let in_jira = ticket("ABC-123", "To do");
+        let in_linear = Ticket { source: "Linear".into(), ..in_jira.clone() };
+        assert!(in_jira.same(&in_jira.clone()));
+        assert!(!in_jira.same(&in_linear), "the same key and id in another tracker is another ticket");
+        let mixed = [in_jira.clone(), in_linear.clone(), Ticket { id: "2".into(), ..in_jira.clone() }];
+        let sources: Vec<(String, usize)> =
+            by_source(&mixed).into_iter().map(|(source, tickets)| (source, tickets.len())).collect();
+        assert_eq!(sources, [(in_jira.source.clone(), 2), ("Linear".to_owned(), 1)]);
+    }
+
+    #[test]
     fn days_count_from_1970() {
         assert_eq!(day_in_millis("1970-01-01"), Some(0));
         assert_eq!(day_in_millis("2000-03-01"), Some(951_868_800_000));
@@ -225,6 +257,7 @@ mod tests {
             title: format!("Work on {key}"),
             status: status.to_owned(),
             status_color: None,
+            source: "Tracker".to_owned(),
             stage: None,
             url: String::new(),
             group: None,

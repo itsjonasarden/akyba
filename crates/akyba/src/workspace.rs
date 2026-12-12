@@ -3094,6 +3094,7 @@ impl Workspace {
                     title: title.to_owned(),
                     status: status.to_owned(),
                     status_color: Some(colour.to_owned()),
+                    source: "Made-up tickets".to_owned(),
                     stage: None,
                     url: format!("https://tickets.example.com/{key}"),
                     group: Some(space.to_owned()),

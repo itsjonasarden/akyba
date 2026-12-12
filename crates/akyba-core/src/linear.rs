@@ -160,6 +160,7 @@ pub fn parse_issues(json: &str) -> Result<(Vec<Ticket>, Option<String>), String>
                 title: issue.title,
                 status: issue.state.map(|state| state.name).unwrap_or_default(),
                 status_color: None,
+                source: "Linear".to_owned(),
                 stage,
                 url: issue.url,
                 group: issue.team.map(|team| team.name),

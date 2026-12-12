@@ -153,6 +153,7 @@ pub fn parse_search(json: &str, site: &str) -> Result<Page, serde_json::Error> {
                 title: fields.summary,
                 status: fields.status.map(|status| status.name).unwrap_or_default(),
                 status_color: None,
+                source: "Jira".to_owned(),
                 stage,
                 group: fields.project.map(|project| project.name),
                 list: fields.issuetype.map(|kind| kind.name),
