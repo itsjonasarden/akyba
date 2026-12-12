@@ -255,7 +255,9 @@ What a turn may also carry, besides `id`, `who`, `text` and `at`:
   a shell command is `Bash`, a patch an `Edit` (a `Write` when it only adds files). `title` is
   the one line; `path` the file it works on; `command` a command in full (up to 2,000
   characters); `added` and `removed` an edit's lines; `status` `running` until its result is in,
-  then `ok` or `error`; `output` the first 20 lines of a command's output, or of a failure.
+  then `ok` or `error`; `output` the first 20 lines of a command's output, or of a failure; `diff` an
+  edit's lines (`Edit`, `Write`), at most 40, each `{"kind": "context"|"added"|"removed", "text"}`:
+  Claude's old lines then its new ones, Codex's patch hunks with their context.
   Fields with nothing to say are left out.
 
 ## Opening a file

@@ -78,6 +78,29 @@ pub struct Call {
     /// The start of a command's output, or of a failure.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
+    /// An edit's lines, as a diff shows them: at most [`DIFF_LINES`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub diff: Vec<DiffLine>,
+}
+
+/// One line of an edit: `context`, `added` or `removed`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DiffLine {
+    pub kind: &'static str,
+    pub text: String,
+}
+
+/// The most lines of an edit's diff a turn carries.
+pub const DIFF_LINES: usize = 40;
+
+/// Lines of `text`, all of one kind, onto `diff` while it has room.
+fn diff_lines(diff: &mut Vec<DiffLine>, kind: &'static str, text: &str) {
+    for line in text.lines() {
+        if diff.len() >= DIFF_LINES {
+            return;
+        }
+        diff.push(DiffLine { kind, text: line.to_owned() });
+    }
 }
 
 impl Call {
@@ -91,6 +114,7 @@ impl Call {
             removed: None,
             status: "running",
             output: None,
+            diff: Vec::new(),
         }
     }
 
@@ -163,6 +187,11 @@ fn claude_call(name: &str, input: &Value) -> Call {
         }
         _ => Vec::new(),
     };
+    for edit in &edits {
+        let text = |key: &str| edit.get(key).and_then(Value::as_str).unwrap_or_default();
+        diff_lines(&mut call.diff, "removed", text("old_string"));
+        diff_lines(&mut call.diff, "added", text("new_string"));
+    }
     if !edits.is_empty() {
         let count = |key: &str| {
             edits.iter().map(|edit| line_count(edit.get(key).and_then(Value::as_str).unwrap_or_default())).sum()
@@ -172,6 +201,7 @@ fn claude_call(name: &str, input: &Value) -> Call {
     }
     if name == "Write" {
         call.added = Some(line_count(field("content").unwrap_or_default()));
+        diff_lines(&mut call.diff, "added", field("content").unwrap_or_default());
     }
     call
 }
@@ -284,6 +314,24 @@ fn patch_counts(patch: &str) -> (Option<String>, bool, usize, usize) {
     (first, only_new, added, removed)
 }
 
+/// A patch's hunk lines as a diff shows them, its markers left out: at most [`DIFF_LINES`].
+fn patch_diff(patch: &str) -> Vec<DiffLine> {
+    patch
+        .lines()
+        .filter(|line| !line.starts_with("***") && !line.starts_with("@@"))
+        .filter_map(|line| {
+            let (kind, text) = match line.chars().next() {
+                Some('+') => ("added", &line[1..]),
+                Some('-') => ("removed", &line[1..]),
+                Some(' ') => ("context", &line[1..]),
+                _ => return None,
+            };
+            Some(DiffLine { kind, text: text.to_owned() })
+        })
+        .take(DIFF_LINES)
+        .collect()
+}
+
 /// A Codex tool call as the same tools Claude names: a shell command is `Bash`, a patch an `Edit`
 /// (a `Write` when it only adds files).
 fn codex_call(name: &str, arguments: &Value, patch: Option<&str>) -> Call {
@@ -295,6 +343,7 @@ fn codex_call(name: &str, arguments: &Value, patch: Option<&str>) -> Call {
         let title = file.as_deref().map_or_else(|| tool.to_owned(), |file| format!("{tool}: {file}"));
         let mut call = Call::new(tool, cut(&title, TOOL_CHARS).0);
         (call.path, call.added, call.removed) = (file, Some(added), Some(removed));
+        call.diff = patch_diff(patch);
         return call;
     }
     let command = arguments
@@ -525,6 +574,8 @@ mod tests {
         );
         assert_eq!(bash.output.as_deref(), Some("FAIL src/badge.test.ts\n  expected blue\n  got grey"));
         let edit = turns[2].call.as_ref().expect("a call");
+        let lines: Vec<(&str, &str)> = edit.diff.iter().map(|line| (line.kind, line.text.as_str())).collect();
+        assert_eq!(lines, [("removed", "color: grey"), ("added", "color: blue"), ("added", "weight: 500")]);
         assert_eq!(
             (edit.path.as_deref(), edit.added, edit.removed, edit.status, edit.output.as_deref()),
             (Some("src/badge.tsx"), Some(2), Some(1), "ok", None),
@@ -532,6 +583,9 @@ mod tests {
         );
         let write = turns[3].call.as_ref().expect("a call");
         assert_eq!((write.added, write.status), (Some(3), "running"), "no result yet");
+        assert_eq!(write.diff.len(), 3);
+        let long = claude_call("Write", &serde_json::json!({"file_path": "a", "content": "x\n".repeat(100)}));
+        assert_eq!(long.diff.len(), DIFF_LINES);
         assert_eq!(turns[4].text, "**Done**\n\n- badge is *blue*");
         // Older phones still read the line.
         let json = serde_json::to_value(&turns[2]).expect("json");
@@ -561,6 +615,8 @@ mod tests {
             ("Edit", Some("src/login.ts"), Some(2), Some(1), "ok")
         );
         assert_eq!(turns[2].text, "Edit: src/login.ts");
+        let lines: Vec<(&str, &str)> = patch.diff.iter().map(|line| (line.kind, line.text.as_str())).collect();
+        assert_eq!(lines, [("removed", "redirect('/')"), ("added", "redirect(next)"), ("added", "log(next)")]);
         assert_eq!(turns[3].call.as_ref().map(|call| call.status), Some("running"));
     }
 
