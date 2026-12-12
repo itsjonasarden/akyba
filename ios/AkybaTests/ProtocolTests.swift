@@ -79,13 +79,8 @@ struct ProtocolTests {
         #expect(object == ["type": "choose", "pane": "1-2", "key": "esc"])
     }
 
-    @Test func readsUsageChangesDiffsAndConversations() throws {
+    @Test func readsChangesDiffsAndConversations() throws {
         func read(_ json: String) throws -> MacMessage { try JSONDecoder().decode(MacMessage.self, from: Data(json.utf8)) }
-        guard case .usage(let limits) = try read(#"{"type":"usage","limits":[{"agent":"claude","label":"Session","used":42.5,"resets_at":1797724800},{"agent":"codex","label":"Week","used":7,"resets_at":null}]}"#) else {
-            Issue.record("not usage"); return
-        }
-        #expect(limits.map(\.label) == ["Session", "Week"])
-        #expect(limits[1].resetsAt == nil)
         guard case .changes(let changes) = try read(#"{"type":"changes","pane":"1-2","scope":"uncommitted","branch":"abc-123-fix-login","files":[{"path":"src/new.ts","state":"renamed","from":"src/old.ts","added":1,"removed":1},{"path":"logo.png","state":"modified","added":0,"removed":0,"binary":true}],"truncated":false}"#) else {
             Issue.record("not changes"); return
         }

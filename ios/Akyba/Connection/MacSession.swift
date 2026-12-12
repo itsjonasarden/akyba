@@ -37,8 +37,6 @@ final class MacSession {
     private(set) var repos: [Repo] = []
     private(set) var panes: [Pane] = []
     private(set) var sizes: [String: PaneSize] = [:]
-    /// The agents' plan limits, as the Mac last read them.
-    private(set) var usage: [UsageLimit] = []
     /// Each pane's changed files, as last asked for.
     private(set) var changes: [String: Changes] = [:]
     /// The diff of the file last opened, by pane and path.
@@ -165,8 +163,6 @@ final class MacSession {
             openedPane = pane
         case .failed(let message):
             notice = message
-        case .usage(let limits):
-            usage = limits
         case .changes(let changes):
             self.changes[changes.pane] = changes
         case .diff(let diff):

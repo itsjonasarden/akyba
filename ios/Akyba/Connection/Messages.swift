@@ -129,8 +129,6 @@ nonisolated enum MacMessage: Equatable, Sendable {
     case closed(pane: String)
     case opened(pane: String)
     case failed(message: String)
-    /// The agents' plan limits, as the Mac's status bar shows them.
-    case usage([UsageLimit])
     case changes(Changes)
     case diff(FileDiff)
     case conversation(Conversation)
@@ -140,7 +138,7 @@ nonisolated enum MacMessage: Equatable, Sendable {
 
 nonisolated extension MacMessage: Decodable {
     private enum Keys: String, CodingKey {
-        case type, mac, token, repos, panes, pane, cols, rows, yours, message, limits
+        case type, mac, token, repos, panes, pane, cols, rows, yours, message
     }
 
     init(from decoder: Decoder) throws {
@@ -179,8 +177,6 @@ nonisolated extension MacMessage: Decodable {
             self = .opened(pane: try container.decode(String.self, forKey: .pane))
         case "failed":
             self = .failed(message: try container.decode(String.self, forKey: .message))
-        case "usage":
-            self = .usage(try container.decode([UsageLimit].self, forKey: .limits))
         case "changes":
             self = .changes(try Changes(from: decoder))
         case "diff":
@@ -363,29 +359,6 @@ nonisolated enum CheckState: String, Decodable, Equatable, Sendable {
 nonisolated enum ChangeScope: String, Codable, Equatable, Sendable {
     case uncommitted
     case branch
-}
-
-/// One limit of an agent's plan: its label as the Mac shows it ("Session", "Week"), how much is used,
-/// and when it resets.
-nonisolated struct UsageLimit: Decodable, Equatable, Sendable {
-    let agent: Agent?
-    let label: String
-    /// Percent, 0 to 100.
-    let used: Double
-    let resetsAt: Date?
-
-    private enum CodingKeys: String, CodingKey {
-        case agent, label, used
-        case resetsAt = "resets_at"
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        agent = try? container.decodeIfPresent(Agent.self, forKey: .agent)
-        label = try container.decode(String.self, forKey: .label)
-        used = try container.decode(Double.self, forKey: .used)
-        resetsAt = try container.decodeIfPresent(Double.self, forKey: .resetsAt).map(Date.init(timeIntervalSince1970:))
-    }
 }
 
 /// A pane's changed files.
