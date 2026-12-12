@@ -25,6 +25,8 @@ pub trait Tracker: Send + Sync {
 pub enum Connect {
     /// A personal token pasted in, with where to get one.
     Token { where_to_get_one: &'static str },
+    /// Signed in with a command-line tool that keeps the sign-in, with the command that does it.
+    Cli { command: &'static str },
     /// Nothing to set up (the demo's made-up tickets).
     Nothing,
 }
@@ -37,6 +39,8 @@ pub enum Kind {
     #[default]
     None,
     ClickUp,
+    #[serde(rename = "github")]
+    GitHub,
     /// The demo's made-up tickets, never saved as a choice.
     #[serde(skip)]
     MadeUp,
@@ -44,19 +48,29 @@ pub enum Kind {
 
 impl Kind {
     /// What Settings offers to choose.
-    pub const CHOICES: [Self; 2] = [Self::None, Self::ClickUp];
+    pub const CHOICES: [Self; 3] = [Self::None, Self::ClickUp, Self::GitHub];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::None => "None",
             Self::ClickUp => "ClickUp",
+            Self::GitHub => "GitHub Issues",
             Self::MadeUp => "Made-up tickets",
+        }
+    }
+
+    /// A key as this tracker writes them, for examples in Settings.
+    pub fn example_key(self) -> &'static str {
+        match self {
+            Self::GitHub => "#12",
+            Self::None | Self::ClickUp | Self::MadeUp => "ABC-123",
         }
     }
 
     pub fn connect(self) -> Connect {
         match self {
             Self::ClickUp => Connect::Token { where_to_get_one: "ClickUp → Settings → Apps" },
+            Self::GitHub => Connect::Cli { command: "gh auth login" },
             Self::None | Self::MadeUp => Connect::Nothing,
         }
     }
@@ -65,6 +79,10 @@ impl Kind {
     pub fn saved(self) -> Option<Arc<dyn Tracker>> {
         match self {
             Self::ClickUp => crate::clickup::token().map(|token| Arc::new(crate::clickup::ClickUp { token }) as _),
+            // Signed in with gh is connected; nothing of Akyba's is saved.
+            Self::GitHub => {
+                crate::github::GitHubIssues.account().is_ok().then(|| Arc::new(crate::github::GitHubIssues) as _)
+            }
             Self::None | Self::MadeUp => None,
         }
     }
@@ -79,7 +97,7 @@ impl Kind {
                 crate::clickup::save_token(&tracker.token)?;
                 Ok((Arc::new(tracker), account))
             }
-            Self::None | Self::MadeUp => Err("There is nothing to connect.".to_owned()),
+            Self::GitHub | Self::None | Self::MadeUp => Err("There is nothing to connect.".to_owned()),
         }
     }
 

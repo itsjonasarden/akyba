@@ -1057,7 +1057,9 @@ impl Workspace {
                     let kind = chosen.unwrap_or_else(|| {
                         if clickup::token().is_some() { tracker::Kind::ClickUp } else { tracker::Kind::None }
                     });
-                    (kind, kind.saved())
+                    let connected = kind.saved();
+                    let account = connected.as_ref().and_then(|tracker| tracker.account().ok());
+                    (kind, connected.map(|tracker| (tracker, account)))
                 })
                 .await;
             // A tracker set up meanwhile (the demo's) stays.
@@ -1065,9 +1067,10 @@ impl Workspace {
             if free {
                 let _ = this.update(cx, |this, _| this.tracker.kind = kind);
             }
-            if let Some(connected) = connected.filter(|_| free) {
+            if let Some((connected, account)) = connected.filter(|_| free) {
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.tracker.tracker = Some(connected);
+                    this.tracker.account = account;
                     // The Tickets panel waits for the tracker before it reopens: without it, it's
                     // empty.
                     if this.settings.panels.tickets {
@@ -1547,12 +1550,20 @@ impl Workspace {
         self.tracker = TrackerState { kind, ..TrackerState::default() };
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let saved = cx.background_spawn(async move { kind.saved() }).await;
+            let saved = cx
+                .background_spawn(async move {
+                    let saved = kind.saved();
+                    let account = saved.as_ref().and_then(|tracker| tracker.account().ok());
+                    saved.map(|tracker| (tracker, account))
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
-                if this.tracker.kind == kind && saved.is_some() {
-                    this.tracker.tracker = saved;
+                if let Some((tracker, account)) = saved.filter(|_| this.tracker.kind == kind) {
+                    this.tracker.tracker = Some(tracker);
+                    this.tracker.account = account;
                     this.refresh_tickets(cx);
                 }
+                cx.notify();
             });
         })
         .detach();
@@ -1648,8 +1659,10 @@ impl Workspace {
     ) {
         let project = self.settings.project(&self.project);
         let mut problem = None;
+        // A number-only key (GitHub's #12) names its branch with its title too.
+        let work = git::ticket_work(key, title);
         let (cwd, made) = if make_worktree {
-            match git::work_worktree(&self.project, key) {
+            match git::work_worktree(&self.project, &work) {
                 Ok((dir, made)) => {
                     self.furnish_worktree(&dir, made);
                     (dir, made)
@@ -1680,7 +1693,7 @@ impl Workspace {
         };
         let mut command = project.command_for(agent, key, title);
         if make_worktree && cwd != self.project {
-            let folders = self.also_in_worktrees(key, tab, cx);
+            let folders = self.also_in_worktrees(&work, tab, cx);
             command = multi_repo::with_folders(&command, &folders, settings::shell_quote);
         }
         // A worktree made just now has the code and nothing else: the recipe's setup runs first,
@@ -2889,13 +2902,8 @@ impl Workspace {
         names.extend(self.session_names.get(&tab).cloned());
         names.extend(view.title.clone());
         names.extend(self.checkouts.get(&tab).map(|checkout| checkout.branch.clone()));
-        self.tracker.tickets.iter().find(|ticket| {
-            let key = ticket.key().to_lowercase();
-            names.iter().any(|name| {
-                let name = name.to_lowercase();
-                name == key || name.starts_with(&format!("{key}-")) || name.starts_with(&format!("{key} "))
-            })
-        })
+        // Compared as branches are named, so #12 is found on branch 12-filter-on-every-list-page.
+        self.tracker.tickets.iter().find(|ticket| names.iter().any(|name| git::names_ticket(name, ticket.key())))
     }
 
     /// Saves the file in front, formatting it if the setting is on.

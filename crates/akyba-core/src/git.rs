@@ -288,6 +288,26 @@ pub fn branch_for(work: &str) -> String {
     words.split('-').filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-")
 }
 
+/// What names a ticket's work (its branch and worktree): its key, or, when the key is only a
+/// number (GitHub's `#12`), the number and the first words of its title, so the branch reads as a
+/// name (`12-filter-on-every-list-page`). Keys that already read as one (`ABC-123`) stay.
+pub fn ticket_work(key: &str, title: &str) -> String {
+    let branch = branch_for(key);
+    if branch.is_empty() || !branch.chars().all(|c| c.is_ascii_digit()) {
+        return key.to_owned();
+    }
+    let words: Vec<String> = branch_for(title).split('-').take(6).map(str::to_owned).collect();
+    let words = words.join("-");
+    if words.is_empty() { branch } else { format!("{branch}-{words}") }
+}
+
+/// Whether `name` (a pane's, its session's or its branch's) is about the ticket called `key`:
+/// the same in branch form, or starting with it (`abc-123-fix-login`, `12-filter-on-…`).
+pub fn names_ticket(name: &str, key: &str) -> bool {
+    let (name, key) = (branch_for(name), branch_for(key));
+    !key.is_empty() && (name == key || name.starts_with(&format!("{key}-")))
+}
+
 /// A worktree for a piece of work next to `repo` (`../<repo>-<branch>`) on a branch named after it
 /// (`branch_for`), made from the current `HEAD`, or the one already there. Returns its folder, and
 /// whether it was made just now (and so still needs setting up).
@@ -530,5 +550,27 @@ mod tests {
     fn a_folder_outside_git_has_no_status() {
         let dir = tempfile::tempdir().expect("a temp dir");
         assert!(status(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn a_number_only_key_gets_its_title_in_the_branch() {
+        assert_eq!(ticket_work("#12", "Filter on every list page"), "12-filter-on-every-list-page");
+        assert_eq!(ticket_work("ABC-123", "Fix the login"), "ABC-123", "a key that reads as a name stays");
+        assert_eq!(ticket_work("#7", "  "), "7");
+        assert_eq!(
+            ticket_work("#3", "One two three four five six seven eight"),
+            "3-one-two-three-four-five-six",
+            "six words at most"
+        );
+    }
+
+    #[test]
+    fn names_match_tickets_in_branch_form() {
+        assert!(names_ticket("12-filter-on-every-list-page", "#12"));
+        assert!(names_ticket("12", "#12"));
+        assert!(!names_ticket("123-other", "#12"));
+        assert!(names_ticket("abc-123-fix-login", "ABC-123"));
+        assert!(names_ticket("ABC-123 fix login", "ABC-123"));
+        assert!(!names_ticket("abc-1234", "ABC-123"));
     }
 }

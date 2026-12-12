@@ -700,6 +700,54 @@ impl SettingsView {
         )
     }
 
+    /// How to connect the chosen tracker: a token pasted in, or a command-line tool's sign-in.
+    fn connect_rows(&self, kind: tracker::Kind, name: &'static str, status: &str) -> Vec<Row> {
+        let mut rows = Vec::new();
+
+        if let tracker::Connect::Token { where_to_get_one } = kind.connect() {
+            let connect = {
+                let (workspace, token) = (self.workspace.clone(), self.token.clone());
+                chrome::button("tracker-connect", "Connect", None, true).on_click(move |_, _, cx| {
+                    let value = token.read(cx).value().trim().to_owned();
+                    if !value.is_empty() {
+                        let _ = workspace.update(cx, |workspace, cx| workspace.connect_tracker(value, cx));
+                    }
+                })
+            };
+            rows.push(
+                Row::new(
+                    Section::Tracker,
+                    format!("Connect {name}"),
+                    format!(
+                        "Paste a personal API token ({where_to_get_one}); Akyba keeps it in a file only you can read. {status}"
+                    ),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(len(space::SPACE_2))
+                        .child(div().flex_1().child(crate::chrome::input(&self.token)))
+                        .child(connect),
+                )
+                .wide(),
+            );
+        }
+        if let tracker::Connect::Cli { command } = kind.connect() {
+            let check = {
+                let workspace = self.workspace.clone();
+                chrome::button("tracker-check", "Check again", None, false).on_click(move |_, _, cx| {
+                    let _ = workspace.update(cx, |workspace, cx| workspace.choose_tracker(kind, cx));
+                })
+            };
+            rows.push(Row::new(
+                Section::Tracker,
+                format!("Sign in for {name}"),
+                format!("Run {command} in a terminal; Akyba uses its sign-in and keeps nothing of its own. {status}"),
+                check,
+            ));
+        }
+        rows
+    }
+
     /// Tracker: which one tickets come from, then connecting it, then what starting work on a
     /// ticket does. With None chosen, the choice is all there is.
     fn tracker(&self, cx: &mut Context<Self>) -> Vec<Row> {
@@ -723,37 +771,18 @@ impl SettingsView {
             return rows;
         }
         if !state.connected() {
-            if let tracker::Connect::Token { where_to_get_one } = kind.connect() {
-                let connect = {
-                    let (workspace, token) = (self.workspace.clone(), self.token.clone());
-                    chrome::button("tracker-connect", "Connect", None, true).on_click(move |_, _, cx| {
-                        let value = token.read(cx).value().trim().to_owned();
-                        if !value.is_empty() {
-                            let _ = workspace.update(cx, |workspace, cx| workspace.connect_tracker(value, cx));
-                        }
-                    })
-                };
-                rows.push(
-                    Row::new(
-                        Section::Tracker,
-                        format!("Connect {name}"),
-                        format!(
-                            "Paste a personal API token ({where_to_get_one}); Akyba keeps it in a file only you can read. {status}"
-                        ),
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(len(space::SPACE_2))
-                            .child(div().flex_1().child(crate::chrome::input(&self.token)))
-                            .child(connect),
-                    )
-                    .wide(),
-                );
-            }
+            rows.extend(self.connect_rows(kind, name, &status));
             return rows;
         }
-        let account =
-            state.account.clone().map_or_else(|| "Connected.".to_owned(), |who| format!("Connected to {who}."));
+        let signed_in_with = match kind.connect() {
+            tracker::Connect::Cli { command } => command.split(' ').next(),
+            tracker::Connect::Token { .. } | tracker::Connect::Nothing => None,
+        };
+        let account = match (state.account.clone(), signed_in_with) {
+            (Some(who), Some(tool)) => format!("Signed in with {tool} as {who}."),
+            (Some(who), None) => format!("Connected to {who}."),
+            (None, _) => "Connected.".to_owned(),
+        };
         let disconnect = {
             let workspace = self.workspace.clone();
             chrome::button("tracker-disconnect", "Disconnect", None, false).on_click(move |_, _, cx| {
@@ -784,7 +813,10 @@ impl SettingsView {
             Row::new(
                 Section::Tracker,
                 format!("Starting Claude Code on a ticket in {project_name}"),
-                "Runs in the new pane. {ticket} becomes the ticket's id (ABC-236), {title} its title. To have the agent start straight away, give it a first message: claude -n {ticket} \"/start {ticket}\".",
+                format!(
+                    "Runs in the new pane. {{ticket}} becomes the ticket's id ({}), {{title}} its title. To have the agent start straight away, give it a first message: claude -n {{ticket}} \"/start {{ticket}}\".",
+                    kind.example_key()
+                ),
                 crate::chrome::input(&self.command),
             )
             .wide(),
