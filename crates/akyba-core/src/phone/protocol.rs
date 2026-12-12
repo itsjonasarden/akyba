@@ -51,8 +51,15 @@ pub enum FromPhone {
     Attach { pane: String, cols: u16, rows: u16 },
     /// No more of a pane's output.
     Detach { pane: String },
-    /// Text pasted into a pane it has open, marked as a paste when the program asked for that.
-    Paste { pane: String, text: String },
+    /// Text pasted into a pane it has open or whose conversation it follows, marked as a paste
+    /// when the program asked for that; with `submit`, Return after it, so the agent gets it as a
+    /// message.
+    Paste {
+        pane: String,
+        text: String,
+        #[serde(default)]
+        submit: bool,
+    },
     /// The phone's size changed (it turned, its keyboard showed), or it came back to the front;
     /// the pane takes it.
     Resize { pane: String, cols: u16, rows: u16 },
@@ -584,7 +591,11 @@ mod tests {
         );
         assert_eq!(
             read(r#"{"type":"paste","pane":"1-2","text":"fix it"}"#),
-            Some(FromPhone::Paste { pane: "1-2".into(), text: "fix it".into() })
+            Some(FromPhone::Paste { pane: "1-2".into(), text: "fix it".into(), submit: false })
+        );
+        assert_eq!(
+            read(r#"{"type":"paste","pane":"1-2","text":"fix it","submit":true}"#),
+            Some(FromPhone::Paste { pane: "1-2".into(), text: "fix it".into(), submit: true })
         );
         assert_eq!(
             read(r#"{"type":"resize","pane":"1-2","cols":60,"rows":20}"#),

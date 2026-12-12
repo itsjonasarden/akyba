@@ -551,11 +551,27 @@ impl Phones {
                 }
             }
             FromPhone::Release { pane } => self.release(client, &pane, cx),
-            FromPhone::Paste { pane, text } => {
-                if self.watching.borrow().contains(&(client, pane.clone()))
-                    && let Some((_, _, found)) = find(&pane, cx)
-                {
-                    found.view.update(cx, |view, _| view.paste(&text));
+            FromPhone::Paste { pane, text, submit } => {
+                // A phone writes from the pane's terminal or from its conversation, which follows
+                // the pane without opening its terminal.
+                let key = (client, pane.clone());
+                let open = self.watching.borrow().contains(&key) || self.follows.borrow().contains_key(&key);
+                if !open {
+                    self.send(client, &ToPhone::Failed { message: "That pane isn't open here.".into() });
+                } else if let Some((_, _, found)) = find(&pane, cx) {
+                    if !text.is_empty() {
+                        found.view.update(cx, |view, _| view.paste(&text));
+                    }
+                    if submit {
+                        // Return a moment after the paste, so the agent takes it as Return and not
+                        // as part of what was pasted.
+                        let view = found.view.downgrade();
+                        cx.spawn(async move |cx| {
+                            cx.background_executor().timer(Duration::from_millis(80)).await;
+                            let _ = view.update(cx, |view, _| view.write(b"\r".to_vec()));
+                        })
+                        .detach();
+                    }
                 }
             }
             FromPhone::Answer { pane, allow } => {

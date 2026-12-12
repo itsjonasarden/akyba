@@ -97,14 +97,14 @@ with `unpaired`. Binary frames are ignored.
 
 ## A pane, live
 
-| Phone sends                   | What happens                                                                   |
-| ----------------------------- | ------------------------------------------------------------------------------ |
-| `attach` `{pane, cols, rows}` | the pane takes the phone's size; `attached`, then the screen, then live output |
-| `resize` `{pane, cols, rows}` | the pane takes the new size (turned, keyboard shown, back in front)            |
-| `release` `{pane}`            | the phone went to the background: the pane has the Mac's size again            |
-| `detach` `{pane}`             | no more output; the Mac's size again                                           |
-| binary frame                  | typed into a pane the phone has attached                                       |
-| `paste` `{pane, text}`        | pasted, as a bracketed paste when the program asked for one                    |
+| Phone sends                     | What happens                                                                                                                                                 |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `attach` `{pane, cols, rows}`   | the pane takes the phone's size; `attached`, then the screen, then live output                                                                               |
+| `resize` `{pane, cols, rows}`   | the pane takes the new size (turned, keyboard shown, back in front)                                                                                          |
+| `release` `{pane}`              | the phone went to the background: the pane has the Mac's size again                                                                                          |
+| `detach` `{pane}`               | no more output; the Mac's size again                                                                                                                         |
+| binary frame                    | typed into a pane the phone has attached                                                                                                                     |
+| `paste` `{pane, text, submit?}` | pasted, as a bracketed paste when the program asked for one; with `submit`, Return after it. Into a pane the phone has open or whose conversation it follows |
 
 - `attached` carries `cols`, `rows` and `yours`, then one binary frame that draws the whole
   screen and scrollback (it starts with a reset), then output as it comes.
