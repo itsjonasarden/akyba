@@ -725,7 +725,8 @@ pub fn danger_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -
 
 /// Asks before something that can't be taken back, saying what it costs, as the iPhone's sheet
 /// does: `title` the question ("Close ABC-123?"), `cost` what goes, then Cancel and `action` in
-/// red. `confirmed` runs once the action is picked.
+/// red. `confirmed` runs once the action is picked, or Return is pressed: having opened it, the
+/// keyboard is already saying yes. Escape cancels.
 pub fn confirm(
     title: impl Into<SharedString>,
     cost: impl Into<SharedString>,
@@ -739,6 +740,7 @@ pub fn confirm(
     let confirmed = std::rc::Rc::new(confirmed);
     window.open_dialog(cx, move |dialog, _, _| {
         let confirmed = confirmed.clone();
+        let on_return = confirmed.clone();
         let content = div()
             .flex()
             .flex_col()
@@ -758,7 +760,10 @@ pub fn confirm(
                         confirmed(window, cx);
                     })),
             );
-        self::dialog(dialog, title.clone(), akyba_design::size::DIALOG_SMALL, content)
+        self::dialog(dialog, title.clone(), akyba_design::size::DIALOG_SMALL, content).on_ok(move |_, window, cx| {
+            on_return(window, cx);
+            true
+        })
     });
 }
 

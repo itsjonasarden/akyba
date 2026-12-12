@@ -41,7 +41,7 @@
 //! - `AKYBA_RUN_CHECKS=1` runs every check of the focused pane's checkout.
 //! - `AKYBA_PICTURES=1` opens "Pictures of the app" after 6 seconds (`AKYBA_TAKE_PICTURES=1` takes a set).
 //! - `AKYBA_KEYS="e c h tab"` presses those keys in the focused pane, through the window, and prints
-//!   the tab count after each; `AKYBA_REBIND=new-tab=cmd-t` moves a shortcut first, as Settings
+//!   the tab count after each (`AKYBA_KEYS_AFTER` seconds in, else 2); `AKYBA_REBIND=new-tab=cmd-t` moves a shortcut first, as Settings
 //!   would. `AKYBA_SETTINGS_SECTION=keyboard` opens Settings on that section.
 //! - `AKYBA_USAGE_LIVE=1` reads the plans' real usage, as Akyba does when no spike runs it.
 //! - `AKYBA_PHONE=1` starts the Phone server, on this Mac only (127.0.0.1) until Akyba has a
@@ -554,8 +554,9 @@ fn drop_file(path: String, window: &mut Window, cx: &mut Context<Workspace>) {
 /// Presses keys in the focused pane as a person would, through the window (`AKYBA_KEYS`,
 /// keystrokes separated by spaces: `e c h tab`), to see what reaches the shell.
 fn press_keys(keys: String, window: &mut Window, cx: &mut Context<Workspace>) {
+    let after = std::env::var("AKYBA_KEYS_AFTER").ok().and_then(|seconds| seconds.parse::<f64>().ok()).unwrap_or(2.);
     cx.spawn_in(window, async move |workspace, cx| {
-        cx.background_executor().timer(Duration::from_millis(2000)).await;
+        cx.background_executor().timer(Duration::from_secs_f64(after)).await;
         for key in keys.split_whitespace() {
             let _ = cx.update(|window, cx| {
                 if let Ok(keystroke) = gpui_kit::Keystroke::parse(key) {

@@ -8,6 +8,7 @@
 | ⌘N / ⌥⌘N     | New file / new folder, beside what the tree selects  |
 | ⌘D / ⌘⇧D     | Split right / down                                   |
 | ⌘W           | Close the terminal                                   |
+| ↩ / Esc      | In a question before closing or undoing: yes / no    |
 | ⌘1 … ⌘9      | Focus pane 1 to 9                                    |
 | ⌘⌥ + arrows  | Move focus between panes                             |
 | ⌘⇧[ / ⌘⇧]    | Previous / next pane                                 |
