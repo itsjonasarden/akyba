@@ -217,8 +217,9 @@ Removing a phone (Settings → Phone) asks first, as the phone does when it remo
 
 ## Tickets (optional)
 
-Connect a ClickUp token, and New agent (⌘⇧N) also searches the tickets assigned to you; ⌘⌥B shows
-them as a panel on the right, with filters for status, priority, due date, space, list and tag. Pick
+Choose a tracker in Settings → Tracker (ClickUp, for now) and connect it, and New agent (⌘⇧N) also
+searches the tickets assigned to you; ⌘⌥B shows them as a panel on the right, with filters for
+status, priority, due date, the tracker's grouping (ClickUp's spaces), list and tag. Pick
 one, and Akyba opens a pane (in its own worktree if you like) and starts your agent on it. Without a
 tracker, New agent starts work you name, and the rest doesn't show up.
 

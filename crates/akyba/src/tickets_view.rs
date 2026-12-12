@@ -1,7 +1,7 @@
-//! The Tickets panel, on the window's right (⌘⌥B): the ClickUp tickets assigned to you, by status,
-//! searchable and filtered by status, priority, list, tag and due date. Clicking one starts an agent
-//! on it, as the ticket picker does; one that already has a pane says so. Without ClickUp it says
-//! how to connect it.
+//! The Tickets panel, on the window's right (⌘⌥B): your tracker's tickets assigned to you, by
+//! status, searchable and filtered by status, priority, group, list, tag and due date. Clicking one
+//! starts an agent on it, as the ticket picker does; one that already has a pane says so. Without a
+//! tracker it says where to choose one.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -85,6 +85,9 @@ impl TicketsView {
 
     /// The filters: for each kind, the values the tickets have, as chips.
     fn render_filters(&self, tickets: &[Ticket], filter: &Filter, cx: &mut Context<Self>) -> impl IntoElement {
+        // What the tracker calls a ticket's largest grouping: ClickUp's spaces, another's projects.
+        let group_name =
+            self.workspace.upgrade().map_or("Group", |workspace| workspace.read(cx).tracker().group_name());
         let mut statuses: Vec<String> = Vec::new();
         for ticket in tickets {
             if !statuses.contains(&ticket.status) {
@@ -167,7 +170,7 @@ impl TicketsView {
                 chips("priority", priorities, &filter.priorities, |filter| &mut filter.priorities),
             ))
             .children(group("Due", due))
-            .children(group("Space", chips("space", spaces, &filter.groups, |filter| &mut filter.groups)))
+            .children(group(group_name, chips("space", spaces, &filter.groups, |filter| &mut filter.groups)))
             .children(group("List", chips("list", lists, &filter.lists, |filter| &mut filter.lists)))
             .children(group("Tags", chips("tag", tags, &filter.tags, |filter| &mut filter.tags)))
             .when(count > 0, |filters| {
@@ -185,7 +188,7 @@ impl TicketsView {
             })
     }
 
-    fn render_ticket(ticket: &Ticket, running: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_ticket(ticket: &Ticket, running: bool, tracker: &'static str, cx: &mut Context<Self>) -> AnyElement {
         let (picked, url) = (ticket.clone(), ticket.url.clone());
         let group = gpui_kit::SharedString::from(format!("ticket-{}", ticket.id));
         div()
@@ -241,7 +244,9 @@ impl TicketsView {
                 chrome::icon_button(gpui_kit::SharedString::from(format!("open-{}", ticket.id)), "external-link", true)
                     .invisible()
                     .group_hover(group, gpui_kit::Styled::visible)
-                    .tooltip(chrome::tip("Open in ClickUp"))
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(format!("Open in {tracker}")).build(window, cx)
+                    })
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         let _ = std::process::Command::new("open").arg(&url).spawn();
@@ -292,7 +297,12 @@ impl TicketsView {
 
 impl TicketsView {
     /// The tickets, under a heading for each status.
-    fn render_list(tickets: &[Ticket], running: &HashSet<String>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_list(
+        tickets: &[Ticket],
+        running: &HashSet<String>,
+        state_name: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let groups = tracker::by_status(tickets);
         let mut list = div().id("tickets-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col();
         for (status, group) in groups {
@@ -311,7 +321,7 @@ impl TicketsView {
                     .child(group.len().to_string()),
             );
             for ticket in group {
-                list = list.child(Self::render_ticket(ticket, running.contains(ticket.key()), cx));
+                list = list.child(Self::render_ticket(ticket, running.contains(ticket.key()), state_name, cx));
             }
         }
         list.into_any_element()
@@ -327,7 +337,7 @@ fn capitalised(word: &str) -> String {
 impl Render for TicketsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(workspace) = self.workspace.upgrade() else { return div().into_any_element() };
-        let state = workspace.read(cx).clickup();
+        let state = workspace.read(cx).tracker();
         let query = self.search.read(cx).value().to_string();
         let filter = workspace.read(cx).settings().ticket_filter.clone();
         let now = std::time::SystemTime::now()
@@ -337,8 +347,9 @@ impl Render for TicketsView {
         let tickets: Vec<Ticket> =
             all.iter().filter(|ticket| ticket.matches(&query) && filter.keeps(ticket, now)).cloned().collect();
         let running: HashSet<String> = workspace.read(cx).tickets_with_agents(cx);
+        let state_name = state.name();
         let note = if !state.connected() {
-            Some("Connect ClickUp in Settings to see the tickets assigned to you here.")
+            Some("Choose a tracker in Settings to see the tickets assigned to you here.")
         } else if state.loading {
             Some("Reading your tickets…")
         } else if tickets.is_empty() && all.is_empty() {
@@ -350,7 +361,7 @@ impl Render for TicketsView {
         };
         let problem = state.problem.clone();
         let connected = state.connected();
-        let list = Self::render_list(&tickets, &running, cx);
+        let list = Self::render_list(&tickets, &running, state_name, cx);
         chrome::panel()
             .pb(len(space::SPACE_1))
             .gap(len(space::SPACE_1))

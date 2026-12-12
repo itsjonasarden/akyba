@@ -1,6 +1,5 @@
-//! The ClickUp connection: a personal API token kept in a file only you can read, and the few
-//! calls Akyba makes with it. Everything here blocks, so callers run it off the main thread.
-//! Without a token, nothing about ClickUp shows anywhere.
+//! ClickUp as a tracker: a personal API token kept in a file only you can read, and the few calls
+//! Akyba makes with it. Everything here blocks, so callers run it off the main thread.
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -95,6 +94,29 @@ fn get(agent: &ureq::Agent, token: &str, path: &str) -> Result<String, String> {
         401 => Err("ClickUp did not accept the token.".to_owned()),
         429 => Err("ClickUp asks to slow down; trying again in a minute.".to_owned()),
         _ => Err(format!("ClickUp answered {status}.")),
+    }
+}
+
+/// ClickUp, connected with a token.
+pub struct ClickUp {
+    pub token: String,
+}
+
+impl crate::tracker::Tracker for ClickUp {
+    fn name(&self) -> &'static str {
+        "ClickUp"
+    }
+
+    fn group_name(&self) -> &'static str {
+        "Space"
+    }
+
+    fn account(&self) -> Result<String, String> {
+        check(&self.token)
+    }
+
+    fn my_tickets(&self) -> Result<Vec<Ticket>, String> {
+        my_tickets(&self.token)
     }
 }
 

@@ -49,6 +49,7 @@ mod team_view;
 mod theme;
 mod ticket_picker;
 mod tickets_view;
+mod tracker;
 mod updates;
 mod usage;
 mod workspace;

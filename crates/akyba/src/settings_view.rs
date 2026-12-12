@@ -15,6 +15,7 @@ use crate::keymap::{self, SHORTCUTS, Shortcut};
 use crate::settings::{AgentCommands, AppearanceSetting, Settings, TEXT_SIZES};
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
+use crate::tracker;
 use akyba_core::agents::Agent;
 use akyba_design::icon;
 use akyba_design::text;
@@ -31,7 +32,7 @@ pub enum Section {
     Agents,
     Keymap,
     Phone,
-    ClickUp,
+    Tracker,
 }
 
 impl Section {
@@ -43,7 +44,7 @@ impl Section {
         Self::Agents,
         Self::Keymap,
         Self::Phone,
-        Self::ClickUp,
+        Self::Tracker,
     ];
 
     fn name(self) -> &'static str {
@@ -55,7 +56,7 @@ impl Section {
             Self::Agents => "Agents",
             Self::Keymap => "Keyboard shortcuts",
             Self::Phone => "Phone",
-            Self::ClickUp => "ClickUp",
+            Self::Tracker => "Tracker",
         }
     }
 
@@ -68,7 +69,7 @@ impl Section {
             Self::Agents => "bot",
             Self::Keymap => "keyboard",
             Self::Phone => "smartphone",
-            Self::ClickUp => "link-2",
+            Self::Tracker => "link-2",
         }
     }
 }
@@ -674,53 +675,89 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn clickup(&self, cx: &mut Context<Self>) -> Vec<Row> {
+    /// The tracker row: a selector of the trackers Akyba knows, None first.
+    fn tracker_choice(&self, kind: tracker::Kind) -> Row {
+        // The demo's made-up tracker shows as chosen while it's on; it's never offered otherwise.
+        let mut choices: Vec<(&'static str, tracker::Kind)> =
+            tracker::Kind::CHOICES.iter().map(|&choice| (choice.name(), choice)).collect();
+        if !choices.iter().any(|&(_, choice)| choice == kind) {
+            choices.push((kind.name(), kind));
+        }
+        let choose = {
+            let labels: Vec<SharedString> = choices.iter().map(|&(label, _)| label.into()).collect();
+            let current = choices.iter().position(|&(_, choice)| choice == kind).unwrap_or(0);
+            let workspace = self.workspace.clone();
+            chrome::selector("tracker", &labels, current, move |index, _, cx| {
+                let chosen = choices[index].1;
+                let _ = workspace.update(cx, |workspace, cx| workspace.choose_tracker(chosen, cx));
+            })
+        };
+        Row::new(
+            Section::Tracker,
+            "Tracker",
+            "Where your tickets come from, to start agents on them and see them in the Tickets panel.",
+            choose,
+        )
+    }
+
+    /// Tracker: which one tickets come from, then connecting it, then what starting work on a
+    /// ticket does. With None chosen, the choice is all there is.
+    fn tracker(&self, cx: &mut Context<Self>) -> Vec<Row> {
         let Some(workspace) = self.workspace.upgrade() else { return Vec::new() };
         let workspace_view = workspace.read(cx);
-        let state = workspace_view.clickup();
+        let state = workspace_view.tracker();
+        let kind = state.kind;
         let project = workspace_view.project_path().to_owned();
         let create_worktree = workspace_view.settings().project(&project).create_worktree;
         let project_name = project
             .file_name()
             .map_or_else(|| project.display().to_string(), |name| name.to_string_lossy().into_owned());
+        let name = state.name();
         let status = state
             .problem
             .clone()
-            .or_else(|| state.loading.then(|| "Checking with ClickUp…".to_owned()))
+            .or_else(|| state.loading.then(|| format!("Checking with {name}…")))
             .unwrap_or_default();
+        let mut rows = vec![self.tracker_choice(kind)];
+        if kind == tracker::Kind::None {
+            return rows;
+        }
         if !state.connected() {
-            let connect = {
-                let (workspace, token) = (self.workspace.clone(), self.token.clone());
-                chrome::button("clickup-connect", "Connect", None, true).on_click(move |_, _, cx| {
-                    let value = token.read(cx).value().trim().to_owned();
-                    if !value.is_empty() {
-                        let _ = workspace.update(cx, |workspace, cx| workspace.connect_clickup(value, cx));
-                    }
-                })
-            };
-            return vec![
-                Row::new(
-                    Section::ClickUp,
-                    "Connect ClickUp",
-                    format!(
-                        "Start agents from your tickets and see them in the Tickets panel. Paste a personal API token (ClickUp → Settings → Apps); Akyba keeps it in a file only you can read. {status}"
-                    ),
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(len(space::SPACE_2))
-                        .child(div().flex_1().child(crate::chrome::input(&self.token)))
-                        .child(connect),
-                )
-                .wide(),
-            ];
+            if let tracker::Connect::Token { where_to_get_one } = kind.connect() {
+                let connect = {
+                    let (workspace, token) = (self.workspace.clone(), self.token.clone());
+                    chrome::button("tracker-connect", "Connect", None, true).on_click(move |_, _, cx| {
+                        let value = token.read(cx).value().trim().to_owned();
+                        if !value.is_empty() {
+                            let _ = workspace.update(cx, |workspace, cx| workspace.connect_tracker(value, cx));
+                        }
+                    })
+                };
+                rows.push(
+                    Row::new(
+                        Section::Tracker,
+                        format!("Connect {name}"),
+                        format!(
+                            "Paste a personal API token ({where_to_get_one}); Akyba keeps it in a file only you can read. {status}"
+                        ),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(len(space::SPACE_2))
+                            .child(div().flex_1().child(crate::chrome::input(&self.token)))
+                            .child(connect),
+                    )
+                    .wide(),
+                );
+            }
+            return rows;
         }
         let account =
-            state.account.clone().map_or_else(|| "Connected.".to_owned(), |name| format!("Connected to {name}."));
+            state.account.clone().map_or_else(|| "Connected.".to_owned(), |who| format!("Connected to {who}."));
         let disconnect = {
             let workspace = self.workspace.clone();
-            chrome::button("clickup-disconnect", "Disconnect", None, false).on_click(move |_, _, cx| {
-                let _ = workspace.update(cx, Workspace::disconnect_clickup);
+            chrome::button("tracker-disconnect", "Disconnect", None, false).on_click(move |_, _, cx| {
+                let _ = workspace.update(cx, Workspace::disconnect_tracker);
             })
         };
         let worktree = {
@@ -735,34 +772,37 @@ impl SettingsView {
                 });
             })
         };
-        vec![
+        // Only a tracker connected with something saved can be disconnected.
+        let disconnect = matches!(kind.connect(), tracker::Connect::Token { .. }).then_some(disconnect);
+        rows.extend([
             Row::new(
-                Section::ClickUp,
-                "ClickUp",
+                Section::Tracker,
+                name,
                 format!("{account} ⌘⇧N starts an agent on one of your tickets. {status}"),
-                disconnect,
+                div().children(disconnect),
             ),
             Row::new(
-                Section::ClickUp,
+                Section::Tracker,
                 format!("Starting Claude Code on a ticket in {project_name}"),
                 "Runs in the new pane. {ticket} becomes the ticket's id (ABC-236), {title} its title. To have the agent start straight away, give it a first message: claude -n {ticket} \"/start {ticket}\".",
                 crate::chrome::input(&self.command),
             )
             .wide(),
             Row::new(
-                Section::ClickUp,
+                Section::Tracker,
                 format!("Starting Codex on a ticket in {project_name}"),
                 "The same for Codex, which has no flag to name its session: codex \"Work on {ticket}: {title}\".",
                 crate::chrome::input(&self.codex_command),
             )
             .wide(),
             Row::new(
-                Section::ClickUp,
+                Section::Tracker,
                 "A worktree per ticket",
                 "Akyba makes a git worktree next to the project, on a branch named after the ticket, and opens the pane there. Off when the command sets up its own.",
                 worktree,
             ),
-        ]
+        ]);
+        rows
     }
 
     fn rows(&self, cx: &mut Context<Self>) -> Vec<Row> {
@@ -780,7 +820,7 @@ impl SettingsView {
         rows.extend(self.codex(&settings, cx).into_iter().map(|row| row.under(Agent::Codex.name())));
         rows.extend(SHORTCUTS.iter().map(|shortcut| self.shortcut_row(shortcut, &settings, cx)));
         rows.extend(self.phone(&settings, cx));
-        rows.extend(self.clickup(cx));
+        rows.extend(self.tracker(cx));
         rows
     }
 

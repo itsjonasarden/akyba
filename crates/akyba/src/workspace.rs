@@ -54,10 +54,12 @@ use crate::status_bar::StatusBar;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 use crate::tickets_view::TicketsView;
+use crate::tracker;
 use crate::{dock, github, menu_bar, notify, palette, settings_view, ticket_picker};
 use akyba_design::icon;
 use akyba_design::text;
 use akyba_design::tone;
+use std::sync::Arc;
 
 actions!(
     akyba,
@@ -377,7 +379,7 @@ pub struct Workspace {
     editors: HashMap<PathBuf, Entity<EditorView>>,
     /// Along the window's foot: problems, the language server, the cursor, the branch.
     status_bar: Entity<StatusBar>,
-    /// Your ClickUp tickets, on the right (made the first time it opens).
+    /// Your tracker's tickets, on the right (made the first time it opens).
     tickets_view: Option<Entity<TicketsView>>,
     /// What the sidebar shows.
     sidebar_tab: SidebarTab,
@@ -402,8 +404,8 @@ pub struct Workspace {
     /// For each pane in a worktree, the same work's worktrees in the window's other repos: their
     /// folders and their repos' names.
     links: HashMap<TabId, Vec<(PathBuf, String)>>,
-    /// ClickUp, when a token is set; nothing about it shows otherwise.
-    clickup: ClickUpState,
+    /// The tracker, when one is chosen and connected; no ticket shows otherwise.
+    tracker: TrackerState,
     /// Where a dragged tab would land: a cell, and the side to split it on (`None`: into the cell).
     drop_target: Option<(CellId, Option<Direction>)>,
     /// The repository and branch each tab is in, read in the background.
@@ -672,24 +674,36 @@ fn read_checkouts(
     (checkouts, pull_requests, notes)
 }
 
-/// The ClickUp connection as the window knows it.
+/// The window's tracker and its tickets. One tracker for the window; kept in one place so that one
+/// per repo, later, stays a change here.
 #[derive(Default)]
-pub struct ClickUpState {
-    token: Option<String>,
-    /// The workspace the token reaches, once checked.
+pub struct TrackerState {
+    /// Which tracker is chosen, connected or not.
+    pub kind: tracker::Kind,
+    /// The chosen tracker, once connected.
+    pub tracker: Option<Arc<dyn tracker::Tracker>>,
+    /// Who the connection belongs to, once checked.
     pub account: Option<String>,
     /// The last thing that went wrong, shown in Settings and the ticket picker.
     pub problem: Option<String>,
-    /// Open tickets assigned to the token's owner, refreshed every minute.
+    /// Open tickets assigned to you, refreshed every minute.
     pub tickets: Vec<Ticket>,
     pub loading: bool,
-    /// The demo's tickets: made up, so never refreshed from ClickUp.
-    made_up: bool,
 }
 
-impl ClickUpState {
+impl TrackerState {
     pub fn connected(&self) -> bool {
-        self.token.is_some()
+        self.tracker.is_some()
+    }
+
+    /// The tracker's name, for its messages ("Checking with …").
+    pub fn name(&self) -> &'static str {
+        self.tracker.as_ref().map_or(self.kind.name(), |tracker| tracker.name())
+    }
+
+    /// What the tracker calls a ticket's largest grouping, for the Tickets panel's filter.
+    pub fn group_name(&self) -> &'static str {
+        self.tracker.as_ref().map_or("Group", |tracker| tracker.group_name())
     }
 }
 
@@ -748,7 +762,7 @@ fn start_bridge() -> Option<(Bridge, async_channel::Receiver<HookCall>)> {
     }
 }
 
-/// A pane's ticket: its status in ClickUp's own colour, opening the ticket.
+/// A pane's ticket: its status in the tracker's own colour, opening the ticket.
 fn ticket_chip(cell: CellId, ticket: &Ticket) -> impl IntoElement {
     let url = ticket.url.clone();
     div()
@@ -1030,16 +1044,32 @@ fn process_name(pid: i32) -> Option<String> {
 }
 
 impl Workspace {
-    /// What changes outside Akyba without telling it, read again on timers: ClickUp's tickets,
+    /// What changes outside Akyba without telling it, read again on timers: the tracker's tickets,
     /// branches and pull requests, and the servers panes run.
     fn keep_fresh(window: &mut Window, cx: &mut Context<Self>) {
-        // A saved ClickUp token turns the ticket picker on; it's read off the main thread.
+        // The chosen tracker, connected with what was saved for it, turns tickets on; what was saved
+        // is read off the main thread. Settings from before there was a choice mean ClickUp when a
+        // ClickUp token is saved.
         cx.spawn_in(window, async move |this, cx| {
-            let token = cx.background_spawn(async { clickup::token() }).await;
-            if let Some(token) = token {
+            let chosen = this.update(cx, |this, _| this.settings.tracker).ok().flatten();
+            let (kind, connected) = cx
+                .background_spawn(async move {
+                    let kind = chosen.unwrap_or_else(|| {
+                        if clickup::token().is_some() { tracker::Kind::ClickUp } else { tracker::Kind::None }
+                    });
+                    (kind, kind.saved())
+                })
+                .await;
+            // A tracker set up meanwhile (the demo's) stays.
+            let free = this.update(cx, |this, _| !this.tracker.connected()).unwrap_or(false);
+            if free {
+                let _ = this.update(cx, |this, _| this.tracker.kind = kind);
+            }
+            if let Some(connected) = connected.filter(|_| free) {
                 let _ = this.update_in(cx, |this, window, cx| {
-                    this.clickup.token = Some(token);
-                    // The Tickets panel waits for ClickUp before it reopens: without it, it's empty.
+                    this.tracker.tracker = Some(connected);
+                    // The Tickets panel waits for the tracker before it reopens: without it, it's
+                    // empty.
                     if this.settings.panels.tickets {
                         this.open_tickets(window, cx);
                     } else {
@@ -1047,7 +1077,7 @@ impl Workspace {
                     }
                 });
             }
-            // Statuses change in ClickUp; a minute is fresh enough and far under its rate limit.
+            // Statuses change in the tracker; a minute is fresh enough and far under its rate limits.
             loop {
                 cx.background_executor().timer(std::time::Duration::from_secs(60)).await;
                 if this.update(cx, Workspace::refresh_tickets).is_err() {
@@ -1148,7 +1178,7 @@ impl Workspace {
             teams: HashMap::new(),
             also_in: Vec::new(),
             links: HashMap::new(),
-            clickup: ClickUpState::default(),
+            tracker: TrackerState::default(),
             checkouts: HashMap::new(),
             drop_target: None,
             pull_requests: HashMap::new(),
@@ -1506,31 +1536,45 @@ impl Workspace {
         self.after_layout_change(window, cx);
     }
 
-    pub fn clickup(&self) -> &ClickUpState {
-        &self.clickup
+    pub fn tracker(&self) -> &TrackerState {
+        &self.tracker
     }
 
-    /// Checks `token` with ClickUp and, if it works, saves it.
-    pub fn connect_clickup(&mut self, token: String, cx: &mut Context<Self>) {
-        self.clickup.problem = None;
-        self.clickup.loading = true;
+    /// Chooses the tracker tickets come from (Settings), connecting it with what was saved for it.
+    /// None leaves no ticket anywhere.
+    pub fn choose_tracker(&mut self, kind: tracker::Kind, cx: &mut Context<Self>) {
+        self.change_settings(|settings| settings.tracker = Some(kind), cx);
+        self.tracker = TrackerState { kind, ..TrackerState::default() };
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let checked = cx
-                .background_spawn({
-                    let token = token.clone();
-                    async move { clickup::check(&token).and_then(|account| clickup::save_token(&token).map(|()| account)) }
-                })
-                .await;
+            let saved = cx.background_spawn(async move { kind.saved() }).await;
             let _ = this.update(cx, |this, cx| {
-                this.clickup.loading = false;
+                if this.tracker.kind == kind && saved.is_some() {
+                    this.tracker.tracker = saved;
+                    this.refresh_tickets(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Connects the chosen tracker with `credential` (a token): checked, then saved.
+    pub fn connect_tracker(&mut self, credential: String, cx: &mut Context<Self>) {
+        let kind = self.tracker.kind;
+        self.tracker.problem = None;
+        self.tracker.loading = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let checked = cx.background_spawn(async move { kind.connect_with(&credential) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.tracker.loading = false;
                 match checked {
-                    Ok(account) => {
-                        this.clickup.token = Some(token);
-                        this.clickup.account = Some(account);
+                    Ok((tracker, account)) => {
+                        this.tracker.tracker = Some(tracker);
+                        this.tracker.account = Some(account);
                         this.refresh_tickets(cx);
                     }
-                    Err(problem) => this.clickup.problem = Some(problem),
+                    Err(problem) => this.tracker.problem = Some(problem),
                 }
                 cx.notify();
             });
@@ -1538,29 +1582,28 @@ impl Workspace {
         .detach();
     }
 
-    pub fn disconnect_clickup(&mut self, cx: &mut Context<Self>) {
-        clickup::forget_token();
-        self.clickup = ClickUpState::default();
+    /// Disconnects the tracker and forgets what connected it; it stays chosen.
+    pub fn disconnect_tracker(&mut self, cx: &mut Context<Self>) {
+        let kind = self.tracker.kind;
+        kind.forget();
+        self.tracker = TrackerState { kind, ..TrackerState::default() };
         cx.notify();
     }
 
     /// Reads the open tickets again, off the main thread.
     pub fn refresh_tickets(&mut self, cx: &mut Context<Self>) {
-        if self.clickup.made_up {
-            return;
-        }
-        let Some(token) = self.clickup.token.clone() else { return };
-        self.clickup.loading = self.clickup.tickets.is_empty();
+        let Some(tracker) = self.tracker.tracker.clone() else { return };
+        self.tracker.loading = self.tracker.tickets.is_empty();
         cx.spawn(async move |this, cx| {
-            let tickets = cx.background_spawn(async move { clickup::my_tickets(&token) }).await;
+            let tickets = cx.background_spawn(async move { tracker.my_tickets() }).await;
             let _ = this.update(cx, |this, cx| {
-                this.clickup.loading = false;
+                this.tracker.loading = false;
                 match tickets {
                     Ok(tickets) => {
-                        this.clickup.tickets = tickets;
-                        this.clickup.problem = None;
+                        this.tracker.tickets = tickets;
+                        this.tracker.problem = None;
                     }
-                    Err(problem) => this.clickup.problem = Some(problem),
+                    Err(problem) => this.tracker.problem = Some(problem),
                 }
                 cx.notify();
             });
@@ -2837,7 +2880,7 @@ impl Workspace {
     /// The ticket a tab works on: a ticket whose key is the tab's name, its Claude session's name
     /// or its branch.
     pub fn ticket_of(&self, tab: TabId, cx: &gpui_kit::App) -> Option<&Ticket> {
-        if self.clickup.tickets.is_empty() {
+        if self.tracker.tickets.is_empty() {
             return None;
         }
         let view = self.terminals.get(&tab)?.read(cx);
@@ -2846,7 +2889,7 @@ impl Workspace {
         names.extend(self.session_names.get(&tab).cloned());
         names.extend(view.title.clone());
         names.extend(self.checkouts.get(&tab).map(|checkout| checkout.branch.clone()));
-        self.clickup.tickets.iter().find(|ticket| {
+        self.tracker.tickets.iter().find(|ticket| {
             let key = ticket.key().to_lowercase();
             names.iter().any(|name| {
                 let name = name.to_lowercase();
@@ -2933,8 +2976,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Made-up ClickUp tickets, and the Tickets panel open (`pnpm demo`, spikes, screenshots).
-    /// They're never refreshed, so the made-up token never reaches ClickUp.
+    /// Made-up tickets from a made-up tracker, and the Tickets panel open (`pnpm demo`, spikes, screenshots).
     pub fn fake_tickets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2950,7 +2992,7 @@ impl Workspace {
                     title: title.to_owned(),
                     status: status.to_owned(),
                     status_color: Some(colour.to_owned()),
-                    url: format!("https://app.clickup.com/t/{id}"),
+                    url: format!("https://tickets.example.com/{key}"),
                     group: Some(space.to_owned()),
                     list: Some(list.to_owned()),
                     priority: Some(priority.to_owned()),
@@ -2958,9 +3000,8 @@ impl Workspace {
                     due: due.map(|days| now + days * day),
                 }
             };
-        self.clickup.token = Some("demo".to_owned());
-        self.clickup.made_up = true;
-        self.clickup.tickets = vec![
+        self.tracker.kind = tracker::Kind::MadeUp;
+        self.tracker.tickets = vec![
             ticket(
                 "a1",
                 "ABC-240",
@@ -3010,7 +3051,10 @@ impl Workspace {
                 ("API", "normal", "backend", None),
             ),
         ];
-        // Opened directly, not through toggle_tickets: that would send the made-up token to ClickUp.
+        // The tickets come through a tracker like any other's, so everything that shows them is
+        // shown working without reaching a real one.
+        self.tracker.tracker = Some(Arc::new(tracker::MadeUp(self.tracker.tickets.clone())));
+        self.tracker.account = Some("the demo".to_owned());
         let workspace = cx.weak_entity();
         self.tickets_view = Some(cx.new(|cx| TicketsView::new(workspace, window, cx)));
         self.panels.tickets = true;
@@ -4796,11 +4840,11 @@ impl Workspace {
     }
 
     /// Which panels are on screen (none while a pane is maximised, as it covers them all), for
-    /// their toggles in the status bar: the sidebar, the editor, and the tickets when ClickUp is
+    /// their toggles in the status bar: the sidebar, the editor, and the tickets when a tracker is
     /// connected.
     pub fn panels_shown(&self) -> (bool, bool, Option<bool>) {
         let panels = self.panels.on_screen(self.layout.maximized.is_some());
-        (panels.sidebar, panels.editor, self.clickup.connected().then_some(panels.tickets))
+        (panels.sidebar, panels.editor, self.tracker.connected().then_some(panels.tickets))
     }
 
     /// Where the repo showing works, after its tab: the worktree when the sidebar follows a pane
@@ -4936,7 +4980,7 @@ impl Workspace {
                     .rounded_l(theme::corner(radius::RADIUS_MD))
                     .child("New agent")
                     .on_click(cx.listener(|this, _, window, cx| {
-                        ticket_picker::open(cx.weak_entity(), this.clickup.connected(), window, cx);
+                        ticket_picker::open(cx.weak_entity(), this.tracker.connected(), window, cx);
                     })),
             )
             .child(div().flex_none().w(px(1.)).h(px(12.)).bg(chrome::primary_ink().opacity(0.3)))
@@ -5352,7 +5396,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::connect_phone))
             .on_action(cx.listener(|this, _: &SaveFile, _, cx| this.save_file(cx)))
             .on_action(cx.listener(|this, _: &OpenTicketPicker, window, cx| {
-                ticket_picker::open(cx.weak_entity(), this.clickup.connected(), window, cx);
+                ticket_picker::open(cx.weak_entity(), this.tracker.connected(), window, cx);
             }))
             .on_action(
                 cx.listener(|this, _: &FocusPane1, window, cx| this.update_layout(window, cx, |l| l.focus_nth(1))),
