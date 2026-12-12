@@ -1,0 +1,14 @@
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="0.75"
+  stroke-linecap="square"
+  stroke-linejoin="miter"
+>
+  <path d="M12 5v16" />
+  <path d="M20.001 19L22 18.999L22 17V5L22 3.001L20.001 3L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0 -4 -2H4L2 3L2 5v12L2 18.999L3.999 19H8a5 5 0 0 1 4 2a5 5 0 0 1 4 -2z" />
+</svg>

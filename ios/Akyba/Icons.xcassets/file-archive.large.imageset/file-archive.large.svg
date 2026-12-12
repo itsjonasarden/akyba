@@ -1,0 +1,18 @@
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="0.75"
+  stroke-linecap="square"
+  stroke-linejoin="miter"
+>
+  <path d="M13.659 22H18L20 22L20 20V8L20.002 7L19.294 6.294l-3.588 -3.588L15 1.998L14 2H6L4 2L4 4v11.5" />
+  <path d="M14 2v5L14 8L15 8h5" />
+  <path d="M8 12v-1" />
+  <path d="M8 18v-2" />
+  <path d="M8 7V6" />
+  <rect x="6" y="18" width="4" height="4" />
+</svg>
