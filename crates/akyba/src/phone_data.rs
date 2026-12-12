@@ -152,10 +152,11 @@ pub fn file(
     pane: String,
     folder: Option<PathBuf>,
     session: Option<SessionFile>,
-    path: String,
+    asked: Asked,
     cx: &mut App,
 ) {
     use akyba_core::phone::file;
+    let Asked { path, range } = asked;
     let asked = path.clone();
     let read = cx.background_spawn(async move {
         let worktree =
@@ -166,23 +167,54 @@ pub fn file(
             .and_then(conversation_file)
             .and_then(|(file, _)| std::fs::read_to_string(file).ok())
             .unwrap_or_default();
-        let (real, size) = file::resolve(&worktree, &asked, |path| conversation.contains(path))?;
-        let bytes = std::fs::read(&real).map_err(|_| file::Refused::NotFound)?;
-        let mime = file::mime(&real, &bytes);
-        Ok::<_, file::Refused>((mime, size, file::encoded(&bytes)))
+        let mentioned = |path: &str| conversation.contains(path);
+        let Some((offset, length)) = range else {
+            let (real, size) = file::resolve(&worktree, &asked, mentioned)?;
+            let bytes = std::fs::read(&real).map_err(|_| file::Refused::NotFound)?;
+            let mime = file::mime(&real, &bytes);
+            return Ok::<_, file::Refused>((mime, size, None, file::encoded(&bytes)));
+        };
+        let (real, size) = file::resolve_ranged(&worktree, &asked, mentioned)?;
+        let (offset, length) = file::range(size, offset, length)?;
+        let (head, bytes) = read_range(&real, offset, length).map_err(|_| file::Refused::NotFound)?;
+        Ok((file::mime(&real, &head), size, Some(offset), file::encoded(&bytes)))
     });
     cx.spawn(async move |_| {
         let message = match read.await {
-            Ok((mime, size, data)) => {
-                ToPhone::File { pane, path, mime: Some(mime), size: Some(size), data: Some(data), error: None }
+            Ok((mime, size, offset, data)) => {
+                ToPhone::File { pane, path, offset, mime: Some(mime), size: Some(size), data: Some(data), error: None }
             }
-            Err(refused) => {
-                ToPhone::File { pane, path, mime: None, size: None, data: None, error: Some(refused.code()) }
-            }
+            Err(refused) => ToPhone::File {
+                pane,
+                path,
+                offset: None,
+                mime: None,
+                size: None,
+                data: None,
+                error: Some(refused.code()),
+            },
         };
         send(&server, client, &message);
     })
     .detach();
+}
+
+/// The file a phone asks for, whole or a range of it: from an offset, at most a length.
+pub struct Asked {
+    pub path: String,
+    pub range: Option<(u64, Option<u64>)>,
+}
+
+/// A file's first bytes (to tell its kind by) and `length` bytes from `offset`. Blocks.
+fn read_range(path: &std::path::Path, offset: u64, length: u64) -> std::io::Result<(Vec<u8>, Vec<u8>)> {
+    use std::io::{Read as _, Seek as _};
+    let mut file = std::fs::File::open(path)?;
+    let mut head = Vec::new();
+    (&mut file).take(4096).read_to_end(&mut head)?;
+    file.seek(std::io::SeekFrom::Start(offset))?;
+    let mut bytes = Vec::new();
+    file.take(length).read_to_end(&mut bytes)?;
+    Ok((head, bytes))
 }
 
 /// Sends the slash commands the pane's agent takes, read off the main thread: Claude Code's from

@@ -635,9 +635,11 @@ impl Phones {
                 let (folder, _) = reading(&pane, cx);
                 crate::phone_data::commands(Rc::clone(&self.server), client, pane, agent, folder, cx);
             }
-            FromPhone::File { pane, path } => {
+            FromPhone::File { pane, path, offset, length } => {
                 let (folder, session) = reading(&pane, cx);
-                crate::phone_data::file(Rc::clone(&self.server), client, pane, folder, session, path, cx);
+                let range = (offset.is_some() || length.is_some()).then(|| (offset.unwrap_or(0), length));
+                let asked = crate::phone_data::Asked { path, range };
+                crate::phone_data::file(Rc::clone(&self.server), client, pane, folder, session, asked, cx);
             }
             FromPhone::Conversation { pane, before } => {
                 let agent = find(&pane, cx).and_then(|(_, _, found)| found.agent);

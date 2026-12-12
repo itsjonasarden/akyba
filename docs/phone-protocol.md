@@ -317,6 +317,9 @@ the file a Codex prompt attached), or `{"type":"image","pane","id","error"}` wit
 - `{"type":"uploaded","upload":"u1","path":".akyba/uploads/…","attached":1}` when it's there and
   pasted; `{"type":"upload_failed","upload":"u1","message":"…"}` when it's refused, more than `size`
   arrives, or the checksum differs. Nothing is left behind then.
+- A video's path is pasted as text: neither agent looks inside a video. When ffmpeg is on the Mac,
+  four stills from through it (JPEGs at most 1280 wide, in `<name>-frames/`) are pasted after it, for
+  the agent to attach. Without ffmpeg it's the path alone; Akyba never installs it.
 - `{"type":"upload_cancel","upload":"u1"}`, or the connection closing, stops it and removes what came.
 
 ## Opening a file
@@ -337,6 +340,11 @@ A file the conversation names (a step's `path`, a path in code, a link) opens wi
   `application/pdf`, `text/markdown`…), else `text/plain` for UTF-8 and
   `application/octet-stream` for the rest.
 - `error`: `not_found` (or a folder), `not_allowed`, `too_big`.
+
+A file too big to send whole (a video, up to 2 GB) is read in ranges: `{"type":"file","pane","path",
+"offset":0,"length":4194304}` answers with `offset` added, `data` holding that range (at most 4 MB) and
+`size` the whole file's; ask from `offset + data's length` until `size`. A range starting past the end
+gets `out_of_range`.
 
 ## Slash commands
 

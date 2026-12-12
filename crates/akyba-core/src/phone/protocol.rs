@@ -94,7 +94,16 @@ pub enum FromPhone {
     /// that's new or changed. `false`, or detaching the pane, stops it.
     Chat { pane: String, follow: bool },
     /// A file the conversation names, to open: relative to the pane's worktree, or absolute.
-    File { pane: String, path: String },
+    File {
+        pane: String,
+        path: String,
+        /// Reads a range, for a file too big to send whole (a video): from `offset`, `length` bytes
+        /// (at most 4 MB).
+        #[serde(default)]
+        offset: Option<u64>,
+        #[serde(default)]
+        length: Option<u64>,
+    },
     /// The slash commands the pane's agent takes.
     Commands { pane: String },
     /// A picture in the pane's conversation, by its id in a turn's `images`.
@@ -220,6 +229,9 @@ pub enum ToPhone {
     File {
         pane: String,
         path: String,
+        /// Where a range's `data` starts; `size` is then the whole file's.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        offset: Option<u64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         mime: Option<&'static str>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -536,7 +548,7 @@ mod tests {
         );
         assert_eq!(
             read(r#"{"type":"file","pane":"1-2","path":"src/badge.tsx"}"#),
-            Some(FromPhone::File { pane: "1-2".into(), path: "src/badge.tsx".into() })
+            Some(FromPhone::File { pane: "1-2".into(), path: "src/badge.tsx".into(), offset: None, length: None })
         );
         assert_eq!(
             read(r#"{"type":"chat","pane":"1-2","follow":true}"#),

@@ -109,15 +109,19 @@ pub fn start(server: Rc<Server>, client: ClientId, declared: Declared, cx: &mut 
             return fail(refused.message());
         }
         let original = partial.path.clone();
-        let ready = cx.background_spawn(async move { finished(kind, &original) }).await;
+        let path = crate::lsp::login_path();
+        let (ready, frames) = cx.background_spawn(async move { finished(kind, &original, &path) }).await;
         partial.keep = true;
         if ready != partial.path {
             partial.keep = false;
         }
         let relative = ready.strip_prefix(&declared.worktree).unwrap_or(&ready).to_string_lossy().into_owned();
         let insert = declared.insert.unwrap_or_else(|| upload::default_insert(kind));
-        let attach: Vec<String> =
-            if kind == Kind::Image { vec![ready.to_string_lossy().into_owned()] } else { Vec::new() };
+        let attach: Vec<String> = if kind == Kind::Image {
+            vec![ready.to_string_lossy().into_owned()]
+        } else {
+            frames.iter().map(|frame| frame.to_string_lossy().into_owned()).collect()
+        };
         let pastes = upload::pastes(kind, insert, &relative, &attach);
         let mut landed = 0;
         for (index, text) in pastes.iter().enumerate() {
@@ -188,11 +192,65 @@ fn clear_old(folder: &Path) {
     }
 }
 
-/// The file to hand over: a photo Codex couldn't attach made a JPEG beside it (the original then
-/// removed), else the upload as it came. Blocks.
-fn finished(kind: Kind, path: &Path) -> PathBuf {
-    let name = path.to_string_lossy();
-    if kind != Kind::Image || !upload::needs_jpeg(&name) {
+/// How many stills a video gives the agent, which can't look inside a video.
+const VIDEO_FRAMES: usize = 4;
+
+/// The file to hand over, and the stills to attach for a video: a photo Codex couldn't attach made
+/// a JPEG beside it (the original then removed), a video's frames taken with ffmpeg when the login
+/// shell has it (none without). Blocks.
+fn finished(kind: Kind, path: &Path, login_path: &str) -> (PathBuf, Vec<PathBuf>) {
+    if kind == Kind::Video {
+        return (path.to_owned(), video_frames(path, login_path));
+    }
+    (jpeg(path), Vec::new())
+}
+
+/// A video's stills, evenly through it, as JPEGs at most 1280 wide in `<name>-frames/`; none when
+/// ffmpeg isn't installed or can't read it. Blocks.
+fn video_frames(video: &Path, login_path: &str) -> Vec<PathBuf> {
+    let probed = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1"])
+        .arg(video)
+        .env("PATH", login_path)
+        .output();
+    let Some(duration) = probed
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8_lossy(&output.stdout).trim().parse::<f64>().ok())
+    else {
+        return Vec::new();
+    };
+    let stem = video.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+    let folder = video.with_file_name(format!("{stem}-frames"));
+    if std::fs::create_dir_all(&folder).is_err() {
+        return Vec::new();
+    }
+    let mut frames = Vec::new();
+    for (index, at) in upload::frame_times(duration, VIDEO_FRAMES).into_iter().enumerate() {
+        let frame = folder.join(format!("{}.jpg", index + 1));
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-nostdin", "-y", "-ss", &format!("{at:.2}"), "-i"])
+            .arg(video)
+            .args(["-frames:v", "1", "-vf", "scale='min(1280,iw)':-2", "-q:v", "4"])
+            .arg(&frame)
+            .env("PATH", login_path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+        if made && frame.exists() {
+            frames.push(frame);
+        }
+    }
+    if frames.is_empty() {
+        let _ = std::fs::remove_dir(&folder);
+    }
+    frames
+}
+
+/// A photo Codex couldn't attach, as a JPEG beside it; else the photo. Blocks.
+fn jpeg(path: &Path) -> PathBuf {
+    if !upload::needs_jpeg(&path.to_string_lossy()) {
         return path.to_owned();
     }
     let jpeg = path.with_extension("jpg");

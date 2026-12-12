@@ -6,6 +6,9 @@ use std::path::{Component, Path, PathBuf};
 
 /// The biggest file sent, in bytes.
 pub const MOST_BYTES: u64 = 20 * 1024 * 1024;
+/// The biggest file read in ranges (a video), and the most one range holds.
+pub const MOST_RANGED: u64 = 2 * 1024 * 1024 * 1024;
+pub const MOST_RANGE: u64 = 4 * 1024 * 1024;
 
 /// Why a file isn't sent, as the phone is told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,6 +16,8 @@ pub enum Refused {
     NotFound,
     NotAllowed,
     TooBig,
+    /// A range starting past the file's end.
+    OutOfRange,
 }
 
 impl Refused {
@@ -21,6 +26,7 @@ impl Refused {
             Self::NotFound => "not_found",
             Self::NotAllowed => "not_allowed",
             Self::TooBig => "too_big",
+            Self::OutOfRange => "out_of_range",
         }
     }
 }
@@ -29,6 +35,34 @@ impl Refused {
 /// an absolute one counts inside the worktree or when `mentioned` (the conversation names it).
 /// The real path, after links, with its size.
 pub fn resolve(worktree: &Path, requested: &str, mentioned: impl Fn(&str) -> bool) -> Result<(PathBuf, u64), Refused> {
+    resolve_up_to(worktree, requested, mentioned, MOST_BYTES)
+}
+
+/// [`resolve`] for a file read in ranges, which may be as big as [`MOST_RANGED`].
+pub fn resolve_ranged(
+    worktree: &Path,
+    requested: &str,
+    mentioned: impl Fn(&str) -> bool,
+) -> Result<(PathBuf, u64), Refused> {
+    resolve_up_to(worktree, requested, mentioned, MOST_RANGED)
+}
+
+/// Where a range of a `total`-byte file starts and how long it is: `length` (or the most a range
+/// holds) cut at the end of the file and at [`MOST_RANGE`].
+pub fn range(total: u64, offset: u64, length: Option<u64>) -> Result<(u64, u64), Refused> {
+    if offset > total {
+        return Err(Refused::OutOfRange);
+    }
+    let length = length.unwrap_or(MOST_RANGE).min(MOST_RANGE).min(total - offset);
+    Ok((offset, length))
+}
+
+fn resolve_up_to(
+    worktree: &Path,
+    requested: &str,
+    mentioned: impl Fn(&str) -> bool,
+    most: u64,
+) -> Result<(PathBuf, u64), Refused> {
     let requested = requested.trim();
     let asked = Path::new(requested);
     if requested.is_empty() || asked.components().any(|part| matches!(part, Component::ParentDir)) {
@@ -45,7 +79,7 @@ pub fn resolve(worktree: &Path, requested: &str, mentioned: impl Fn(&str) -> boo
     if !meta.is_file() {
         return Err(Refused::NotFound);
     }
-    if meta.len() > MOST_BYTES {
+    if meta.len() > most {
         return Err(Refused::TooBig);
     }
     Ok((real, meta.len()))
@@ -116,6 +150,16 @@ mod tests {
         assert!(resolve(&worktree, notes, |path| path == notes).is_ok(), "named in the conversation");
         assert_eq!(resolve(&worktree, "src/missing.ts", none), Err(Refused::NotFound));
         assert_eq!(resolve(&worktree, "src", none), Err(Refused::NotFound), "a folder isn't a file");
+    }
+
+    #[test]
+    fn ranges_stay_inside_the_file_and_the_most_a_range_holds() {
+        assert_eq!(range(10, 0, Some(4)), Ok((0, 4)));
+        assert_eq!(range(10, 8, Some(4)), Ok((8, 2)));
+        assert_eq!(range(10, 10, None), Ok((10, 0)));
+        assert_eq!(range(10, 11, None), Err(Refused::OutOfRange));
+        assert_eq!(range(100 * 1024 * 1024, 0, None), Ok((0, MOST_RANGE)));
+        assert_eq!(range(100 * 1024 * 1024, 0, Some(MOST_RANGE * 5)), Ok((0, MOST_RANGE)));
     }
 
     #[test]
