@@ -28,10 +28,6 @@ struct TokenColor: Equatable, Sendable {
 struct Palette: Equatable, Sendable {
     /// The window behind every panel, under the dot grid. Quarn's Black.
     let ground: TokenColor
-    /// The window behind the cards, at its lighter top-left: Saturn's own deep blue, the same over any desktop. Runs into `backdrop-deep`.
-    let backdrop: TokenColor
-    /// The window behind the cards, at its deeper bottom-right.
-    let backdropDeep: TokenColor
     /// Content wells: the terminal, the editor text, the lists in the sidebar. The darker inside of every panel.
     let surface: TokenColor
     /// Panels: the sidebar, the editor and each terminal pane. Holds the tabs and controls; its content sits in a `surface` well.
@@ -52,7 +48,7 @@ struct Palette: Equatable, Sendable {
     let inkBody: TokenColor
     /// Second lines, paths, inactive tabs. 7.9:1 or more in dark, 7:1 or more in light; clearly above `ink-faint`.
     let inkMuted: TokenColor
-    /// Timestamps, placeholders, line numbers, idle marks. At least 4.8:1 on every dark surface and 4.5:1 on every light one, so it is still text.
+    /// Timestamps, placeholders, line numbers, idle marks. At least 4.5:1 on every surface, the ground and controls included, in dark and light, so it is still text.
     let inkFaint: TokenColor
     /// Text on an `ink` fill: the selected pill.
     let inkInverse: TokenColor
@@ -64,16 +60,14 @@ struct Palette: Equatable, Sendable {
     let blue: TokenColor
     /// The bright stop of the blue gradient and solid blue fills that carry white text.
     let blueVivid: TokenColor
-    /// The dark stop of the blue gradient. Quarn's Brand (#0C3F09), turned blue. Never on its own.
+    /// A pressed primary control in gpui-kit's own components. Never on its own.
     let blueDeep: TokenColor
-    /// A warm fill: the chip and count badges. Same in both themes, always with `ink-on-signal` text (11:1).
+    /// A warm fill: the chip and count badges, always with `ink-on-signal` text (11:1). Never a mark or words on its own: those are `amber-text`, which darkens in light mode.
     let amber: TokenColor
-    /// Warm text and marks that aren't status: numbers in code, git M. Darkened in light mode (5.4:1 on `surface`).
+    /// Warm text and marks that aren't status: numbers in code, git M, the shared-files warning. Darkened in light mode (5.1:1 on `surface`).
     let amberText: TokenColor
-    /// Needs you: an agent is waiting on a question, a permission prompt, or stopped. Darkened in light mode for contrast: 5.3:1 on `surface`, 4.7:1 on the glass. A hidden tab that needs you is filled with it, white text in light mode and `ink-on-signal` in dark.
+    /// Needs you: an agent is waiting on a question, a permission prompt, or stopped. Darkened in light mode for contrast: 5.1:1 on `surface`, 4.5:1 on the ground. A hidden tab that needs you is filled with it, white text in light mode and `ink-on-signal` in dark.
     let orange: TokenColor
-    /// A usage meter from 80%, on the agent card's dark gradient, in any appearance.
-    let meterHot: TokenColor
     /// Errors and destructive actions (close a running agent). Always with a word or icon. In dark mode it sits at the palette's lightness and saturation (OKLCH 0.78 / 0.13, like blue and green), 7.9:1 on `surface`; a red fill there takes `ink-on-signal` text.
     let red: TokenColor
     /// Working: Claude is thinking or running tools.
@@ -90,7 +84,7 @@ struct Palette: Equatable, Sendable {
     let termBlack: TokenColor
     /// Terminal ANSI red.
     let termRed: TokenColor
-    /// Terminal ANSI green (diff additions, passing tests). Darkened in light mode: 5.3:1 on `surface`.
+    /// Terminal ANSI green (diff additions, passing tests), and your turn. Darkened in light mode: 5.1:1 on `surface`, 4.5:1 on the ground.
     let termGreen: TokenColor
     /// Terminal ANSI yellow.
     let termYellow: TokenColor
@@ -105,50 +99,8 @@ struct Palette: Equatable, Sendable {
 }
 
 extension Palette {
-    static let saturn = Palette(
-        ground: TokenColor(dark: RGBA(0.0235, 0.0235, 0.0235, 1), light: RGBA(0.9451, 0.9451, 0.9451, 1)),
-        backdrop: TokenColor(dark: RGBA(0.1020, 0.1373, 0.2510, 1), light: RGBA(0.8902, 0.9137, 0.9647, 1)),
-        backdropDeep: TokenColor(dark: RGBA(0.0431, 0.0588, 0.1137, 1), light: RGBA(0.7843, 0.8275, 0.9255, 1)),
-        surface: TokenColor(dark: RGBA(0.1176, 0.1176, 0.1176, 1), light: RGBA(0.9843, 0.9843, 0.9843, 1)),
-        surfaceRaised: TokenColor(dark: RGBA(0.1490, 0.1490, 0.1490, 1), light: RGBA(0.9569, 0.9569, 0.9569, 1)),
-        control: TokenColor(dark: RGBA(0.1098, 0.1098, 0.1098, 1), light: RGBA(0.9255, 0.9255, 0.9255, 1)),
-        controlHover: TokenColor(dark: RGBA(0.1373, 0.1373, 0.1373, 1), light: RGBA(0.8941, 0.8941, 0.8941, 1)),
-        controlPressed: TokenColor(dark: RGBA(0.1647, 0.1647, 0.1647, 1), light: RGBA(0.8588, 0.8588, 0.8588, 1)),
-        line: TokenColor(dark: RGBA(0.1216, 0.1216, 0.1216, 1), light: RGBA(0.9020, 0.9020, 0.9020, 1)),
-        lineStrong: TokenColor(dark: RGBA(0.1804, 0.1804, 0.1804, 1), light: RGBA(0.8157, 0.8157, 0.8157, 1)),
-        ink: TokenColor(dark: RGBA(0.9255, 0.9255, 0.9255, 1), light: RGBA(0.0706, 0.0706, 0.0706, 1)),
-        inkBody: TokenColor(dark: RGBA(0.8196, 0.8196, 0.8196, 1), light: RGBA(0.1647, 0.1647, 0.1647, 1)),
-        inkMuted: TokenColor(dark: RGBA(0.6902, 0.6902, 0.6902, 1), light: RGBA(0.3098, 0.3098, 0.3098, 1)),
-        inkFaint: TokenColor(dark: RGBA(0.5412, 0.5412, 0.5412, 1), light: RGBA(0.4196, 0.4196, 0.4196, 1)),
-        inkInverse: TokenColor(dark: RGBA(0.0667, 0.0667, 0.0667, 1), light: RGBA(0.9843, 0.9843, 0.9843, 1)),
-        inkOnAccent: TokenColor(dark: RGBA(1.0000, 1.0000, 1.0000, 1), light: RGBA(1.0000, 1.0000, 1.0000, 1)),
-        inkOnSignal: TokenColor(dark: RGBA(0.0667, 0.0667, 0.0667, 1), light: RGBA(0.0667, 0.0667, 0.0667, 1)),
-        blue: TokenColor(dark: RGBA(0.5137, 0.7608, 1.0000, 1), light: RGBA(0.0667, 0.3569, 0.8039, 1)),
-        blueVivid: TokenColor(dark: RGBA(0.1098, 0.4118, 0.8902, 1), light: RGBA(0.1098, 0.4118, 0.8902, 1)),
-        blueDeep: TokenColor(dark: RGBA(0.0275, 0.1569, 0.4118, 1), light: RGBA(0.0275, 0.1569, 0.4118, 1)),
-        amber: TokenColor(dark: RGBA(0.9804, 0.7529, 0.3255, 1), light: RGBA(0.9804, 0.7529, 0.3255, 1)),
-        amberText: TokenColor(dark: RGBA(0.9804, 0.7529, 0.3255, 1), light: RGBA(0.5529, 0.3686, 0.0000, 1)),
-        orange: TokenColor(dark: RGBA(1.0000, 0.6078, 0.2902, 1), light: RGBA(0.6784, 0.2941, 0.0314, 1)),
-        meterHot: TokenColor(dark: RGBA(1.0000, 0.7020, 0.4784, 1), light: RGBA(1.0000, 0.7020, 0.4784, 1)),
-        red: TokenColor(dark: RGBA(1.0000, 0.5804, 0.5647, 1), light: RGBA(0.7765, 0.1569, 0.1569, 1)),
-        statusWorking: TokenColor(dark: RGBA(0.5137, 0.7608, 1.0000, 1), light: RGBA(0.0667, 0.3569, 0.8039, 1)),
-        statusNeedsYou: TokenColor(dark: RGBA(1.0000, 0.6078, 0.2902, 1), light: RGBA(0.6784, 0.2941, 0.0314, 1)),
-        statusYourTurn: TokenColor(dark: RGBA(0.5451, 0.8314, 0.6118, 1), light: RGBA(0.0980, 0.4706, 0.2039, 1)),
-        statusError: TokenColor(dark: RGBA(1.0000, 0.5804, 0.5647, 1), light: RGBA(0.7765, 0.1569, 0.1569, 1)),
-        statusIdle: TokenColor(dark: RGBA(0.5412, 0.5412, 0.5412, 1), light: RGBA(0.4196, 0.4196, 0.4196, 1)),
-        termBlack: TokenColor(dark: RGBA(0.0667, 0.0667, 0.0667, 1), light: RGBA(0.0706, 0.0706, 0.0706, 1)),
-        termRed: TokenColor(dark: RGBA(1.0000, 0.5804, 0.5647, 1), light: RGBA(0.7686, 0.1490, 0.1804, 1)),
-        termGreen: TokenColor(dark: RGBA(0.5451, 0.8314, 0.6118, 1), light: RGBA(0.0980, 0.4706, 0.2039, 1)),
-        termYellow: TokenColor(dark: RGBA(0.9804, 0.7529, 0.3255, 1), light: RGBA(0.5412, 0.4275, 0.0000, 1)),
-        termBlue: TokenColor(dark: RGBA(0.5137, 0.7608, 1.0000, 1), light: RGBA(0.0667, 0.3569, 0.8039, 1)),
-        termMagenta: TokenColor(dark: RGBA(0.7647, 0.6510, 1.0000, 1), light: RGBA(0.4157, 0.2471, 0.8157, 1)),
-        termCyan: TokenColor(dark: RGBA(0.4980, 0.8392, 0.8784, 1), light: RGBA(0.0000, 0.5137, 0.5608, 1)),
-        termWhite: TokenColor(dark: RGBA(0.8196, 0.8196, 0.8196, 1), light: RGBA(0.1647, 0.1647, 0.1647, 1))
-    )
     static let cyberdeck = Palette(
         ground: TokenColor(dark: RGBA(0.0353, 0.0353, 0.0392, 1), light: RGBA(0.9137, 0.9137, 0.9137, 1)),
-        backdrop: TokenColor(dark: RGBA(0.0353, 0.0353, 0.0392, 1), light: RGBA(0.9137, 0.9137, 0.9137, 1)),
-        backdropDeep: TokenColor(dark: RGBA(0.0353, 0.0353, 0.0392, 1), light: RGBA(0.9137, 0.9137, 0.9137, 1)),
         surface: TokenColor(dark: RGBA(0.0627, 0.0627, 0.0667, 1), light: RGBA(0.9647, 0.9647, 0.9647, 1)),
         surfaceRaised: TokenColor(dark: RGBA(0.0863, 0.0863, 0.0902, 1), light: RGBA(0.9373, 0.9373, 0.9373, 1)),
         control: TokenColor(dark: RGBA(0.0980, 0.0980, 0.1020, 1), light: RGBA(0.8941, 0.8941, 0.8941, 1)),
@@ -159,7 +111,7 @@ extension Palette {
         ink: TokenColor(dark: RGBA(0.9255, 0.9255, 0.9255, 1), light: RGBA(0.0431, 0.0431, 0.0471, 1)),
         inkBody: TokenColor(dark: RGBA(0.8314, 0.8314, 0.8314, 1), light: RGBA(0.1333, 0.1333, 0.1373, 1)),
         inkMuted: TokenColor(dark: RGBA(0.6078, 0.6078, 0.6078, 1), light: RGBA(0.3333, 0.3333, 0.3333, 1)),
-        inkFaint: TokenColor(dark: RGBA(0.4392, 0.4392, 0.4392, 1), light: RGBA(0.5216, 0.5216, 0.5216, 1)),
+        inkFaint: TokenColor(dark: RGBA(0.5059, 0.5059, 0.5059, 1), light: RGBA(0.4000, 0.4000, 0.4000, 1)),
         inkInverse: TokenColor(dark: RGBA(0.0392, 0.0392, 0.0431, 1), light: RGBA(0.9569, 0.9569, 0.9569, 1)),
         inkOnAccent: TokenColor(dark: RGBA(1.0000, 1.0000, 1.0000, 1), light: RGBA(1.0000, 1.0000, 1.0000, 1)),
         inkOnSignal: TokenColor(dark: RGBA(0.0667, 0.0667, 0.0667, 1), light: RGBA(0.0667, 0.0667, 0.0667, 1)),
@@ -168,17 +120,16 @@ extension Palette {
         blueDeep: TokenColor(dark: RGBA(0.0275, 0.1569, 0.4118, 1), light: RGBA(0.0275, 0.1569, 0.4118, 1)),
         amber: TokenColor(dark: RGBA(1.0000, 0.7804, 0.1216, 1), light: RGBA(1.0000, 0.7804, 0.1216, 1)),
         amberText: TokenColor(dark: RGBA(1.0000, 0.7804, 0.1216, 1), light: RGBA(0.5608, 0.3765, 0.0000, 1)),
-        orange: TokenColor(dark: RGBA(1.0000, 0.4824, 0.1216, 1), light: RGBA(0.7882, 0.3098, 0.0000, 1)),
-        meterHot: TokenColor(dark: RGBA(1.0000, 0.7020, 0.4784, 1), light: RGBA(1.0000, 0.7020, 0.4784, 1)),
+        orange: TokenColor(dark: RGBA(1.0000, 0.4824, 0.1216, 1), light: RGBA(0.7294, 0.2510, 0.0000, 1)),
         red: TokenColor(dark: RGBA(1.0000, 0.2392, 0.3412, 1), light: RGBA(0.8118, 0.0588, 0.1804, 1)),
         statusWorking: TokenColor(dark: RGBA(0.2392, 0.6078, 1.0000, 1), light: RGBA(0.0000, 0.3216, 0.8588, 1)),
-        statusNeedsYou: TokenColor(dark: RGBA(1.0000, 0.4824, 0.1216, 1), light: RGBA(0.7882, 0.3098, 0.0000, 1)),
-        statusYourTurn: TokenColor(dark: RGBA(0.2000, 1.0000, 0.5412, 1), light: RGBA(0.0000, 0.5608, 0.2353, 1)),
+        statusNeedsYou: TokenColor(dark: RGBA(1.0000, 0.4824, 0.1216, 1), light: RGBA(0.7294, 0.2510, 0.0000, 1)),
+        statusYourTurn: TokenColor(dark: RGBA(0.2000, 1.0000, 0.5412, 1), light: RGBA(0.0000, 0.4784, 0.1529, 1)),
         statusError: TokenColor(dark: RGBA(1.0000, 0.2392, 0.3412, 1), light: RGBA(0.8118, 0.0588, 0.1804, 1)),
-        statusIdle: TokenColor(dark: RGBA(0.4392, 0.4392, 0.4392, 1), light: RGBA(0.5216, 0.5216, 0.5216, 1)),
+        statusIdle: TokenColor(dark: RGBA(0.5059, 0.5059, 0.5059, 1), light: RGBA(0.4000, 0.4000, 0.4000, 1)),
         termBlack: TokenColor(dark: RGBA(0.0392, 0.0392, 0.0431, 1), light: RGBA(0.0431, 0.0431, 0.0471, 1)),
         termRed: TokenColor(dark: RGBA(1.0000, 0.2392, 0.3412, 1), light: RGBA(0.8118, 0.0588, 0.1804, 1)),
-        termGreen: TokenColor(dark: RGBA(0.2000, 1.0000, 0.5412, 1), light: RGBA(0.0000, 0.5608, 0.2353, 1)),
+        termGreen: TokenColor(dark: RGBA(0.2000, 1.0000, 0.5412, 1), light: RGBA(0.0000, 0.4784, 0.1529, 1)),
         termYellow: TokenColor(dark: RGBA(1.0000, 0.8471, 0.1216, 1), light: RGBA(0.5294, 0.4235, 0.0000, 1)),
         termBlue: TokenColor(dark: RGBA(0.2392, 0.6078, 1.0000, 1), light: RGBA(0.0000, 0.3216, 0.8588, 1)),
         termMagenta: TokenColor(dark: RGBA(0.7608, 0.3020, 1.0000, 1), light: RGBA(0.5412, 0.1216, 0.8392, 1)),
