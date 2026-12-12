@@ -1069,10 +1069,13 @@ impl SettingsView {
                 "Add this Mac on your phone",
                 "",
                 div().flex().items_center().gap(len(space::SPACE_4)).child(qr_code(squares)).child(
+                    // Beside the QR code, centred on it; it wraps rather than running out of the card.
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .flex()
                         .flex_col()
-                        .gap(len(space::SPACE_1))
+                        .gap(len(space::SPACE_3))
                         .child(
                             div()
                                 .text_scale(text::BODY)
@@ -1080,9 +1083,23 @@ impl SettingsView {
                         )
                         .child(
                             div()
-                                .text_scale(text::META)
-                                .text_color(theme::color(color::INK_MUTED))
-                                .child(format!("Add this Mac on your phone as {name}")),
+                                .flex()
+                                .flex_col()
+                                .gap(len(space::SPACE_0))
+                                .child(
+                                    div()
+                                        .text_scale(text::META)
+                                        .text_color(theme::color(color::INK_MUTED))
+                                        .child("Or enter"),
+                                )
+                                // The tailnet name has no spaces, so it breaks anywhere; it can be
+                                // selected and copied, for typing on the phone.
+                                .child(
+                                    gpui_kit::component::text::TextView::markdown("phone-tailnet-name", name.clone())
+                                        .selectable(true)
+                                        .w_full()
+                                        .text_scale(text::BODY),
+                                ),
                         ),
                 ),
             )
