@@ -101,6 +101,21 @@ struct ProtocolTests {
         #expect(object == ["type": "conversation", "pane": "1-2", "before": "t-1"])
     }
 
+    @Test func readsAMacsCodeAndAsksWithIt() throws {
+        let link = try #require(AddLink("akyba://add?host=sams-macbook.acme.ts.net&port=7377&name=Sam%E2%80%99s%20MacBook&code=K7Q2M9XW4P"))
+        #expect(link.address == "sams-macbook.acme.ts.net:7377")
+        #expect(link.name == "Sam’s MacBook")
+        #expect(link.code == "K7Q2M9XW4P")
+        #expect(AddLink("akyba://add?host=evil.example/path") == nil)
+        #expect(AddLink("akyba://pane/1-2") == nil)
+        #expect(AddLink("akyba://add?host=100.64.0.7")?.address == "100.64.0.7:7377")
+        let asked = try JSONEncoder().encode(PhoneMessage.pair(name: "Sam's iPhone", code: "K7Q2M9XW4P"))
+        let object = try #require(try JSONSerialization.jsonObject(with: asked) as? [String: String])
+        #expect(object == ["type": "pair", "name": "Sam's iPhone", "code": "K7Q2M9XW4P"])
+        let plain = try JSONEncoder().encode(PhoneMessage.pair(name: "Sam's iPhone"))
+        #expect(try JSONSerialization.jsonObject(with: plain) as? [String: String] == ["type": "pair", "name": "Sam's iPhone"])
+    }
+
     @Test func framesAndReadsAPanesBytes() {
         let frame = Frame.make(pane: "12-3", bytes: Array("\u{1b}[1mhi".utf8))
         let read = Frame.read(frame)

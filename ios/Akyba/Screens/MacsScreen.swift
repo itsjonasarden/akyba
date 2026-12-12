@@ -64,6 +64,13 @@ struct MacsScreen: View {
         }
         .tint(theme.palette.blue.color)
         .onAppear { model.openForTesting(macs) }
+        // A Mac's QR code read by the iPhone's own camera opens here.
+        .onOpenURL { url in
+            guard let link = AddLink(url) else { return }
+            let mac = macs.add(link)
+            model.path = NavigationPath()
+            model.path.append(Route.mac(mac))
+        }
     }
 }
 
@@ -138,35 +145,113 @@ struct Counts: View {
     }
 }
 
-/// Adds a Mac by its address. Once Akyba runs its own Tailscale, Macs are found by themselves.
+/// Adds a Mac: by its QR code (Settings → Phone on the Mac), from the Macs on this Wi-Fi, or by
+/// typing its address. A scanned code allows this phone at once; the others ask on the Mac.
 struct AddMacScreen: View {
     @Environment(MacList.self) private var macs
     @Environment(\.theme) private var theme
+    @State private var nearby = NearbyMacs()
+    @State private var typing = false
     @State private var name = ""
     @State private var address = ""
     let added: (SavedMac) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.between) {
+        VStack(alignment: .leading, spacing: 0) {
             Header(title: String(localized: "Add a Mac"))
-            VStack(alignment: .leading, spacing: Spacing.between) {
-                SectionLabel(text: String(localized: "Name"))
-                AkybaField(text: $name, prompt: String(localized: "Studio"))
-                SectionLabel(text: String(localized: "Address")).padding(.top, Spacing.iconGap)
-                AkybaField(text: $address, prompt: "127.0.0.1:7377")
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button(String(localized: "Add")) {
-                    added(macs.add(name: name.isEmpty ? String(localized: "My Mac") : name, address: address))
+            ScrollView {
+                VStack(alignment: .leading, spacing: Spacing.between) {
+                    scanner
+                    SectionLabel(text: String(localized: "On this Wi-Fi")).padding(.top, Spacing.group)
+                    nearbyList
+                    if typing {
+                        SectionLabel(text: String(localized: "Address")).padding(.top, Spacing.group)
+                        AkybaField(text: $address, prompt: "studio.example.ts.net")
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        AkybaField(text: $name, prompt: String(localized: "Name"))
+                        Button(String(localized: "Add")) {
+                            let host = address.trimmingCharacters(in: .whitespaces)
+                            added(macs.add(name: name.isEmpty ? (host.split(separator: ".").first.map(String.init) ?? host) : name, address: host))
+                        }
+                        .buttonStyle(.akybaPrimary)
+                        .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
+                    } else {
+                        Button(String(localized: "Enter an address")) { typing = true }
+                            .buttonStyle(.akyba)
+                            .padding(.top, Spacing.group)
+                    }
                 }
-                .buttonStyle(.akybaPrimary)
-                .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
-                .padding(.top, Spacing.group)
+                .padding(.horizontal, Spacing.edge)
+                .padding(.bottom, Spacing.group)
             }
-            .padding(.horizontal, Spacing.edge)
         }
         .akybaScreen()
+        .onAppear { nearby.start() }
+        .onDisappear { nearby.stop() }
+    }
+
+    /// The camera, square, with what to point it at.
+    @ViewBuilder private var scanner: some View {
+        VStack(alignment: .leading, spacing: Spacing.iconGap) {
+            if CodeScanner.hasCamera {
+                CodeScanner { text in
+                    guard let link = AddLink(text) else { return }
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    added(macs.add(link))
+                }
+                .aspectRatio(1, contentMode: .fit)
+                .clipShape(Rectangle())
+                .accessibilityLabel(String(localized: "Camera, reading your Mac's code"))
+            } else {
+                Color.clear
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        AkybaIcon(name: "scan", size: 48).foregroundStyle(theme.palette.inkFaint.color)
+                    }
+                    .accessibilityHidden(true)
+            }
+            Text("Scan the code in Settings → Phone on your Mac.")
+                .textStyle(.secondary)
+                .foregroundStyle(theme.palette.inkMuted.color)
+                .padding(.horizontal, Spacing.edge)
+                .padding(.bottom, Spacing.iconGap)
+        }
+        .panel()
+    }
+
+    @ViewBuilder private var nearbyList: some View {
+        if nearby.macs.isEmpty {
+            Text("No Mac with Akyba's phone access on yet.")
+                .textStyle(.secondary)
+                .foregroundStyle(theme.palette.inkFaint.color)
+        } else {
+            VStack(spacing: 0) {
+                ForEach(Array(nearby.macs.enumerated()), id: \.element.id) { index, mac in
+                    if index > 0 { Hairline() }
+                    Button {
+                        added(macs.add(name: mac.name, address: mac.host))
+                    } label: {
+                        HStack(spacing: Spacing.iconGap) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(mac.name).textStyle(.name).foregroundStyle(theme.palette.ink.color)
+                                Text(mac.host).textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            AkybaIcon(name: "chevron-right", size: IconSize.control)
+                                .foregroundStyle(theme.palette.inkFaint.color)
+                        }
+                        .padding(.horizontal, Spacing.edge)
+                        .padding(.top, Spacing.iconGap + 1)
+                        .padding(.bottom, Spacing.iconGap + 3)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .panel()
+        }
     }
 }
 

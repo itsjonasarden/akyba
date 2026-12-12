@@ -7,11 +7,14 @@ struct SavedMac: Codable, Equatable, Hashable, Identifiable, Sendable {
     var name: String
     /// `host:port`.
     var address: String
+    /// The one-time code from the Mac's QR code, which allows this phone without asking.
+    var code: String?
 
-    init(id: UUID = UUID(), name: String, address: String) {
+    init(id: UUID = UUID(), name: String, address: String, code: String? = nil) {
         self.id = id
         self.name = name
         self.address = address
+        self.code = code
     }
 
     /// Where its Akyba listens for phones.
@@ -76,12 +79,29 @@ final class MacList {
         try? await Task.sleep(for: .milliseconds(500))
     }
 
+    /// Adds a Mac, or, for an address already here, gives that one the new name and code.
     @discardableResult
-    func add(name: String, address: String) -> SavedMac {
-        let mac = SavedMac(name: name, address: address)
+    func add(name: String, address: String, code: String? = nil) -> SavedMac {
+        let host = { (address: String) in address.split(separator: ":").first.map(String.init)?.lowercased() }
+        if let index = macs.firstIndex(where: { host($0.address) == host(address) }) {
+            macs[index].name = name
+            if let code {
+                macs[index].code = code
+                sessions[macs[index].id]?.pairingCode = code
+            }
+            save()
+            return macs[index]
+        }
+        let mac = SavedMac(name: name, address: address, code: code)
         macs.append(mac)
         save()
         return mac
+    }
+
+    /// Adds the Mac an `akyba://add` link names, from its QR code or the camera.
+    @discardableResult
+    func add(_ link: AddLink) -> SavedMac {
+        add(name: link.name, address: link.address, code: link.code)
     }
 
     /// Forgets a Mac and its token at once.

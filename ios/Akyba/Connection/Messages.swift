@@ -6,7 +6,8 @@ import Foundation
 /// What the phone asks of the Mac.
 nonisolated enum PhoneMessage: Equatable, Sendable {
     case hello(token: String)
-    case pair(name: String)
+    /// Asks to be allowed. A `code` from the Mac's QR code is the allowing itself: no asking.
+    case pair(name: String, code: String? = nil)
     case list
     case attach(pane: String, cols: Int, rows: Int)
     case detach(pane: String)
@@ -33,7 +34,7 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
 nonisolated extension PhoneMessage: Encodable {
     private enum Keys: String, CodingKey {
         case type, token, name, pane, cols, rows, text, allow, check, repo, agent
-        case device, activity, key, scope, path, before
+        case device, activity, key, scope, path, before, code
         case activityStart = "activity_start"
     }
 
@@ -43,9 +44,10 @@ nonisolated extension PhoneMessage: Encodable {
         case .hello(let token):
             try container.encode("hello", forKey: .type)
             try container.encode(token, forKey: .token)
-        case .pair(let name):
+        case .pair(let name, let code):
             try container.encode("pair", forKey: .type)
             try container.encode(name, forKey: .name)
+            try container.encodeIfPresent(code, forKey: .code)
         case .list:
             try container.encode("list", forKey: .type)
         case .attach(let pane, let cols, let rows):

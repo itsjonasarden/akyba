@@ -50,6 +50,8 @@ final class MacSession {
 
     /// Panes whose next conversation page is an earlier one, to put before the rest.
     @ObservationIgnored private var askedEarlier: Set<String> = []
+    /// The Mac's one-time code, sent when asking to be allowed: with it the Mac doesn't ask.
+    @ObservationIgnored var pairingCode: String?
     @ObservationIgnored private let tokens: TokenStoring
     @ObservationIgnored private let activity = ActivityController()
     /// Registers this phone for pushes; told when the Mac welcomes it.
@@ -64,6 +66,7 @@ final class MacSession {
     init(mac: SavedMac, tokens: TokenStoring) {
         self.mac = mac
         self.tokens = tokens
+        pairingCode = mac.code
     }
 
     // MARK: Connecting
@@ -126,7 +129,7 @@ final class MacSession {
             await socket.send(.hello(token: token))
         } else {
             status = .waitingForAllow
-            await socket.send(.pair(name: UIDevice.current.name))
+            await socket.send(.pair(name: UIDevice.current.name, code: pairingCode))
         }
     }
 
@@ -149,7 +152,7 @@ final class MacSession {
         case .unpaired:
             tokens.delete(for: mac.id)
             status = .waitingForAllow
-            send(.pair(name: UIDevice.current.name))
+            send(.pair(name: UIDevice.current.name, code: pairingCode))
         case .panes(let repos, let panes):
             self.repos = repos
             self.panes = MacSession.dressedForTesting(panes)

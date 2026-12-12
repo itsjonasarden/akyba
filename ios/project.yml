@@ -46,6 +46,11 @@ targets:
       properties:
         CFBundleDisplayName: Akyba
         UILaunchScreen: {}
+        NSCameraUsageDescription: To scan the code your Mac shows, which adds it.
+        NSLocalNetworkUsageDescription: To find your Macs on this Wi-Fi.
+        # Macs with Akyba's phone access on announce themselves with their tailnet name.
+        NSBonjourServices:
+          - _akyba._tcp
         NSSupportsLiveActivities: true
         AkybaKeychainGroup: $(AppIdentifierPrefix)dev.akyba.phone.shared
         # Taps on the Live Activity open a pane: akyba://pane/<id>.
