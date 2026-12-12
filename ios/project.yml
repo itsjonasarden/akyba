@@ -67,6 +67,12 @@ targets:
         # Mac's loopback from the simulator): plain WebSocket inside an encrypted tunnel.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+          # A Mac on the person's tailnet, by its MagicDNS name: the connection is plain WebSocket
+          # inside Tailscale's own encryption (WireGuard), so it isn't sent in the clear.
+          NSExceptionDomains:
+            ts.net:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
     entitlements:
       path: Akyba/Akyba.entitlements
       properties:
