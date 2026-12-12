@@ -32,6 +32,7 @@ mod palette;
 mod phone;
 mod phone_data;
 mod phone_sim;
+mod phone_upload;
 mod pictures_view;
 mod pr_body_view;
 mod preview_view;

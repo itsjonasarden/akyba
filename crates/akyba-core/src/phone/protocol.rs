@@ -99,6 +99,20 @@ pub enum FromPhone {
     Commands { pane: String },
     /// A picture in the pane's conversation, by its id in a turn's `images`.
     Image { pane: String, id: String },
+    /// A photo or video coming for the pane: binary frames `up:<upload>` follow once it's ready.
+    Upload {
+        pane: String,
+        upload: String,
+        name: String,
+        mime: String,
+        size: u64,
+        #[serde(default)]
+        insert: Option<super::upload::Insert>,
+    },
+    /// Every chunk is sent; `sha256` is the whole file's, in hex.
+    UploadDone { upload: String, sha256: String },
+    /// Stops an upload and removes what arrived.
+    UploadCancel { upload: String },
     /// The iOS simulators booted on the Mac.
     Simulators,
     /// Starts (`watch: true`) or stops a simulator's frames, `width` pixels wide at most.
@@ -190,6 +204,13 @@ pub enum ToPhone {
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<&'static str>,
     },
+    /// An upload may start sending its chunks.
+    UploadReady { upload: String },
+    /// An upload arrived and was handed to the agent: `path` from the worktree, `attached` images
+    /// pasted for it to attach.
+    Uploaded { upload: String, path: String, attached: usize },
+    /// An upload was refused or stopped, and removed.
+    UploadFailed { upload: String, message: String },
     /// The simulators booted on the Mac, and whether the phone can touch them (`AXe` is installed).
     Simulators { simulators: Vec<super::simulators::Simulator>, control: bool },
     /// The slash commands the pane's agent takes, for the phone to type in; none without an agent.
@@ -481,6 +502,23 @@ mod tests {
         assert_eq!(read(r#"{"type":"detach","pane":"1-2"}"#), Some(FromPhone::Detach { pane: "1-2".into() }));
         assert_eq!(read(r#"{"type":"commands","pane":"1-2"}"#), Some(FromPhone::Commands { pane: "1-2".into() }));
         assert_eq!(read(r#"{"type":"simulators"}"#), Some(FromPhone::Simulators));
+        assert_eq!(
+            read(
+                r#"{"type":"upload","pane":"1-2","upload":"u1","name":"IMG_1.HEIC","mime":"image/heic","size":10,"insert":"attach"}"#
+            ),
+            Some(FromPhone::Upload {
+                pane: "1-2".into(),
+                upload: "u1".into(),
+                name: "IMG_1.HEIC".into(),
+                mime: "image/heic".into(),
+                size: 10,
+                insert: Some(super::super::upload::Insert::Attach)
+            })
+        );
+        assert_eq!(
+            read(r#"{"type":"upload_done","upload":"u1","sha256":"ab"}"#),
+            Some(FromPhone::UploadDone { upload: "u1".into(), sha256: "ab".into() })
+        );
         assert_eq!(
             read(r#"{"type":"image","pane":"1-2","id":"u1/0"}"#),
             Some(FromPhone::Image { pane: "1-2".into(), id: "u1/0".into() })

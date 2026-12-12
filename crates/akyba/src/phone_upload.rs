@@ -1,0 +1,209 @@
+//! A photo or video from a phone, into a pane: written in chunks off the main thread into the
+//! worktree's `.akyba/uploads`, checked whole, made a JPEG when Codex couldn't attach it, and its path
+//! pasted into the pane so the agent attaches it. A partial file is removed however the upload
+//! stops.
+
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+use akyba_core::phone::protocol::ToPhone;
+use akyba_core::phone::upload::{self, Insert, Kind, Progress, Refused};
+use akyba_phone::{ClientId, Server};
+use gpui_kit::{App, AppContext as _, Task};
+
+/// What a phone sends for an upload after declaring it.
+pub enum Piece {
+    Chunk(Vec<u8>),
+    Done(String),
+}
+
+/// An upload under way; dropping it stops it and removes the partial file.
+pub struct Upload {
+    pieces: async_channel::Sender<Piece>,
+    _task: Task<()>,
+}
+
+impl Upload {
+    /// Passes the next piece on; `false` once the upload has stopped.
+    pub fn give(&self, piece: Piece) -> bool {
+        self.pieces.try_send(piece).is_ok()
+    }
+}
+
+/// What a declared upload is for.
+pub struct Declared {
+    pub pane: String,
+    pub upload: String,
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    pub insert: Option<Insert>,
+    /// The pane's worktree.
+    pub worktree: PathBuf,
+}
+
+/// A file being written, removed when dropped unless kept.
+struct Partial {
+    path: PathBuf,
+    keep: bool,
+}
+
+impl Drop for Partial {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn send(server: &Server, client: ClientId, message: &ToPhone) {
+    if let Ok(json) = serde_json::to_string(message) {
+        server.send_text(client, json);
+    }
+}
+
+/// Starts an upload: checks it, makes its file, says it's ready, then writes what comes.
+pub fn start(server: Rc<Server>, client: ClientId, declared: Declared, cx: &mut App) -> Upload {
+    let (pieces, received) = async_channel::unbounded::<Piece>();
+    let task = cx.spawn(async move |cx| {
+        let upload = declared.upload.clone();
+        let fail = |message: &str| {
+            send(&server, client, &ToPhone::UploadFailed { upload: upload.clone(), message: message.to_owned() });
+        };
+        let kind = match upload::check(&declared.mime, declared.size) {
+            Ok(kind) => kind,
+            Err(refused) => return fail(refused.message()),
+        };
+        let (worktree, name) = (declared.worktree.clone(), declared.name.clone());
+        let made = cx.background_spawn(async move { prepare(&worktree, &name) }).await;
+        let Ok((file, path)) = made else { return fail("The Mac couldn't make a place for it.") };
+        let mut partial = Partial { path, keep: false };
+        send(&server, client, &ToPhone::UploadReady { upload: upload.clone() });
+        let mut writing = Some((file, Progress::new(declared.size)));
+        let sha256 = loop {
+            match received.recv().await {
+                Ok(Piece::Chunk(bytes)) => {
+                    let (mut file, mut progress) = writing.take().expect("the file is back after each chunk");
+                    let written = cx
+                        .background_spawn(async move {
+                            let taken = progress
+                                .take(&bytes)
+                                .and_then(|()| file.write_all(&bytes).map_err(|_| Refused::Damaged));
+                            (file, progress, taken)
+                        })
+                        .await;
+                    if let Err(refused) = written.2 {
+                        return fail(refused.message());
+                    }
+                    writing = Some((written.0, written.1));
+                }
+                Ok(Piece::Done(sha256)) => break sha256,
+                Err(_) => return,
+            }
+        };
+        let (file, progress) = writing.take().expect("the file is back after each chunk");
+        drop(file);
+        if let Err(refused) = progress.finish(&sha256) {
+            return fail(refused.message());
+        }
+        let original = partial.path.clone();
+        let ready = cx.background_spawn(async move { finished(kind, &original) }).await;
+        partial.keep = true;
+        if ready != partial.path {
+            partial.keep = false;
+        }
+        let relative = ready.strip_prefix(&declared.worktree).unwrap_or(&ready).to_string_lossy().into_owned();
+        let insert = declared.insert.unwrap_or_else(|| upload::default_insert(kind));
+        let attach: Vec<String> =
+            if kind == Kind::Image { vec![ready.to_string_lossy().into_owned()] } else { Vec::new() };
+        let pastes = upload::pastes(kind, insert, &relative, &attach);
+        let mut landed = 0;
+        for (index, text) in pastes.iter().enumerate() {
+            if index > 0 {
+                cx.background_executor().timer(Duration::from_millis(150)).await;
+            }
+            if cx.update(|cx| crate::phone::paste_into(&declared.pane, text, cx)) {
+                landed += 1;
+            }
+        }
+        let attached = if insert == Insert::Attach || kind == Kind::Video { attach.len().min(landed) } else { 0 };
+        drop(partial);
+        send(&server, client, &ToPhone::Uploaded { upload, path: relative, attached });
+    });
+    Upload { pieces, _task: task }
+}
+
+/// Makes the uploads folder (kept out of git, old uploads cleared) and the new upload's file.
+/// Blocks.
+fn prepare(worktree: &Path, name: &str) -> std::io::Result<(std::fs::File, PathBuf)> {
+    exclude(worktree);
+    let folder = worktree.join(upload::FOLDER);
+    std::fs::create_dir_all(&folder)?;
+    clear_old(&folder);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
+    let path = folder.join(upload::file_name(now, name));
+    let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
+    Ok((file, path))
+}
+
+/// Adds `.akyba/` to the checkout's own `info/exclude`, which is never committed. Blocks.
+fn exclude(worktree: &Path) {
+    let Ok(output) = std::process::Command::new("git")
+        .args(["rev-parse", "--git-path", "info/exclude"])
+        .current_dir(worktree)
+        .output()
+    else {
+        return;
+    };
+    if !output.status.success() {
+        return;
+    }
+    let listed = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let path = worktree.join(listed);
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    if let Some(updated) = upload::excluded(&existing) {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&path, updated);
+    }
+}
+
+/// Removes uploads older than a week. Blocks.
+fn clear_old(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    for entry in entries.flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age.as_secs() > upload::KEEP_SECONDS);
+        if old {
+            let path = entry.path();
+            let _ = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+        }
+    }
+}
+
+/// The file to hand over: a photo Codex couldn't attach made a JPEG beside it (the original then
+/// removed), else the upload as it came. Blocks.
+fn finished(kind: Kind, path: &Path) -> PathBuf {
+    let name = path.to_string_lossy();
+    if kind != Kind::Image || !upload::needs_jpeg(&name) {
+        return path.to_owned();
+    }
+    let jpeg = path.with_extension("jpg");
+    let made = std::process::Command::new("/usr/bin/sips")
+        .args(["-s", "format", "jpeg"])
+        .arg(path)
+        .arg("--out")
+        .arg(&jpeg)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    if made { jpeg } else { path.to_owned() }
+}

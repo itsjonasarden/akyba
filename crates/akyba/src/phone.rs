@@ -202,6 +202,7 @@ fn serve(cx: &mut App) -> Status {
         follows: RefCell::default(),
         simulators: RefCell::default(),
         controls: RefCell::default(),
+        uploads: RefCell::default(),
     });
     let listening = Rc::clone(&phones);
     let listen = cx.spawn(async move |cx| {
@@ -330,6 +331,8 @@ struct Phones {
     follows: RefCell<HashMap<(ClientId, String), Task<()>>>,
     /// The simulators phones watch, by phone and simulator; dropping one stops its frames.
     simulators: RefCell<HashMap<(ClientId, String), Task<()>>>,
+    /// Photos and videos coming from phones, by phone and upload; dropping one stops it.
+    uploads: RefCell<HashMap<(ClientId, String), crate::phone_upload::Upload>>,
     /// The simulators phones touch, by simulator.
     controls: RefCell<HashMap<String, crate::phone_sim::Control>>,
 }
@@ -360,6 +363,11 @@ impl Phones {
             }
             Event::Binary(client, frame) => {
                 if self.trusted.borrow().contains_key(&client)
+                    && let Some((id, bytes)) = protocol::unframe(&frame)
+                    && let Some(upload) = id.strip_prefix("up:")
+                {
+                    self.upload_piece(client, upload, crate::phone_upload::Piece::Chunk(bytes.to_vec()));
+                } else if self.trusted.borrow().contains_key(&client)
                     && let Some((pane, bytes)) = protocol::unframe(&frame)
                     && self.watching.borrow().contains(&(client, pane.to_owned()))
                     && let Some((_, _, found)) = find(pane, cx)
@@ -382,6 +390,7 @@ impl Phones {
         self.watching.borrow_mut().retain(|(phone, _)| *phone != client);
         self.follows.borrow_mut().retain(|(phone, _), _| *phone != client);
         self.simulators.borrow_mut().retain(|(phone, _), _| *phone != client);
+        self.uploads.borrow_mut().retain(|(phone, _), _| *phone != client);
         let sized: Vec<String> =
             self.owners.borrow().iter().filter(|(_, owner)| **owner == client).map(|(pane, _)| pane.clone()).collect();
         for pane in sized {
@@ -600,6 +609,23 @@ impl Phones {
             FromPhone::Simulators => crate::phone_sim::simulators(Rc::clone(&self.server), client, cx),
             FromPhone::Sim { udid, watch, width } => self.watch_simulator(client, udid, watch, width, cx),
             FromPhone::SimInput { udid, input } => self.touch_simulator(client, udid, &input, cx),
+            FromPhone::Upload { pane, upload, name, mime, size, insert } => {
+                let (worktree, _) = reading(&pane, cx);
+                let Some(worktree) = worktree else {
+                    self.send(client, &ToPhone::UploadFailed { upload, message: "That pane has closed.".into() });
+                    return;
+                };
+                let declared =
+                    crate::phone_upload::Declared { pane, upload: upload.clone(), name, mime, size, insert, worktree };
+                let started = crate::phone_upload::start(Rc::clone(&self.server), client, declared, cx);
+                self.uploads.borrow_mut().insert((client, upload), started);
+            }
+            FromPhone::UploadDone { upload, sha256 } => {
+                self.upload_piece(client, &upload, crate::phone_upload::Piece::Done(sha256));
+            }
+            FromPhone::UploadCancel { upload } => {
+                self.uploads.borrow_mut().remove(&(client, upload));
+            }
             FromPhone::Image { pane, id } => {
                 let (_, session) = reading(&pane, cx);
                 crate::phone_data::image(Rc::clone(&self.server), client, pane, session, id, cx);
@@ -636,6 +662,18 @@ impl Phones {
             .or_insert_with(|| crate::phone_sim::Control::start(Rc::clone(&self.server), udid, cx));
         if let Err(why) = control.input(client, input) {
             self.send(client, &ToPhone::Failed { message: why.into() });
+        }
+    }
+
+    /// Passes a chunk or the end to an upload; one that has stopped is told so once.
+    fn upload_piece(&self, client: ClientId, upload: &str, piece: crate::phone_upload::Piece) {
+        let key = (client, upload.to_owned());
+        let given = self.uploads.borrow().get(&key).is_some_and(|started| started.give(piece));
+        if !given && self.uploads.borrow_mut().remove(&key).is_some() {
+            self.send(
+                client,
+                &ToPhone::UploadFailed { upload: upload.to_owned(), message: "That upload has stopped.".into() },
+            );
         }
     }
 
@@ -1054,6 +1092,13 @@ fn find(pane: &str, cx: &App) -> Option<(AnyWindowHandle, Entity<Workspace>, Pho
 }
 
 /// What a phone reads about the pane it named besides its terminal; nothing once it has closed.
+/// Pastes `text` into a pane as if dropped there; `false` when the pane has gone.
+pub(crate) fn paste_into(pane: &str, text: &str, cx: &mut App) -> bool {
+    let Some((_, _, found)) = find(pane, cx) else { return false };
+    found.view.update(cx, |view, _| view.paste(text));
+    true
+}
+
 fn reading(pane: &str, cx: &App) -> (Option<std::path::PathBuf>, Option<workspace::SessionFile>) {
     find(pane, cx).map_or((None, None), |(_, workspace, found)| workspace.read(cx).phone_reading(found.tab, cx))
 }

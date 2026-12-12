@@ -290,6 +290,35 @@ tool's turn those the tool showed the agent (an image it read, a screenshot):
 the file a Codex prompt attached), or `{"type":"image","pane","id","error"}` with `not_found` or
 `too_big` (over 20 MB).
 
+## Sending a photo or video
+
+```json
+{
+  "type": "upload",
+  "pane": "1-2",
+  "upload": "u1",
+  "name": "IMG_0042.HEIC",
+  "mime": "image/heic",
+  "size": 1234567,
+  "insert": "attach"
+}
+```
+
+- Photos (`image/*`) up to 30 MB, videos (`video/*`) up to 500 MB. `upload` is the phone's own id.
+- `insert`: `attach` (photos' default) pastes the file's absolute path into the pane, which Claude Code
+  and Codex attach as an image; `path` (videos' default) pastes its path from the worktree as text;
+  `none` leaves it in the folder.
+- The Mac answers `{"type":"upload_ready","upload":"u1"}`. Then the phone sends the file as binary
+  frames whose id is `up:u1`, in order, up to 256 KB each, and
+  `{"type":"upload_done","upload":"u1","sha256":"<hex>"}`.
+- It goes into `<worktree>/.akyba/uploads/<yyyymmdd-hhmmss>-<name>`; `.akyba/` is added to the
+  checkout's `info/exclude`, so it's never committed, and uploads older than a week are removed. HEIC,
+  AVIF and TIFF photos become JPEGs, which both agents attach.
+- `{"type":"uploaded","upload":"u1","path":".akyba/uploads/…","attached":1}` when it's there and
+  pasted; `{"type":"upload_failed","upload":"u1","message":"…"}` when it's refused, more than `size`
+  arrives, or the checksum differs. Nothing is left behind then.
+- `{"type":"upload_cancel","upload":"u1"}`, or the connection closing, stops it and removes what came.
+
 ## Opening a file
 
 A file the conversation names (a step's `path`, a path in code, a link) opens with
