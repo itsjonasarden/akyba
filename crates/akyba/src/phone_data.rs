@@ -244,6 +244,46 @@ fn claude_commands(folder: Option<&std::path::Path>) -> Option<Vec<akyba_core::p
     found
 }
 
+/// Sends a picture from a pane's conversation, read off the main thread: the transcript's own
+/// base64, or the file a Codex `local_image` names, at most 20 MB.
+pub fn image(
+    server: Rc<Server>,
+    client: ClientId,
+    pane: String,
+    session: Option<SessionFile>,
+    id: String,
+    cx: &mut App,
+) {
+    use akyba_core::phone::{conversation::Picture, file};
+    let wanted = id.clone();
+    let read = cx.background_spawn(async move {
+        let (path, codex) = session.as_ref().and_then(conversation_file).ok_or(file::Refused::NotFound)?;
+        let lines: Vec<String> = std::fs::File::open(path)
+            .map(|file| std::io::BufRead::lines(std::io::BufReader::new(file)).map_while(Result::ok).collect())
+            .map_err(|_| file::Refused::NotFound)?;
+        match conversation::picture(lines.into_iter(), codex, &wanted).ok_or(file::Refused::NotFound)? {
+            Picture::Inline { mime, data } if data.len() as u64 <= file::MOST_BYTES * 4 / 3 => Ok((mime, data)),
+            Picture::Inline { .. } => Err(file::Refused::TooBig),
+            Picture::File(path) => {
+                let size = std::fs::metadata(&path).map_err(|_| file::Refused::NotFound)?.len();
+                if size > file::MOST_BYTES {
+                    return Err(file::Refused::TooBig);
+                }
+                let bytes = std::fs::read(&path).map_err(|_| file::Refused::NotFound)?;
+                Ok((file::mime(&path, &bytes).to_owned(), file::encoded(&bytes)))
+            }
+        }
+    });
+    cx.spawn(async move |_| {
+        let message = match read.await {
+            Ok((mime, data)) => ToPhone::Image { pane, id, mime: Some(mime), data: Some(data), error: None },
+            Err(refused) => ToPhone::Image { pane, id, mime: None, data: None, error: Some(refused.code()) },
+        };
+        send(&server, client, &message);
+    })
+    .detach();
+}
+
 /// How often a followed conversation's file is looked at.
 const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
 

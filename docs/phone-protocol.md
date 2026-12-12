@@ -276,6 +276,20 @@ A pane in `panes` gains `servers` while it runs dev servers and Akyba's tailnet 
   and connections to it are closed at once. Nothing while the phone server or the tailnet is off.
 - The phone rewrites `localhost:port` and `127.0.0.1:port` links in the conversation to `url`.
 
+## Pictures in the conversation
+
+A turn's `images` lists the pictures in it, without their bytes: those given with a prompt, and on a
+tool's turn those the tool showed the agent (an image it read, a screenshot):
+
+```json
+"images": [{ "id": "u1/0", "name": "Image #1", "mime": "image/png" }]
+```
+
+`{"type":"image","pane","id"}` asks for one; the answer is
+`{"type":"image","pane","id","mime","data"}` with the bytes in base64, read from the transcript (or
+the file a Codex prompt attached), or `{"type":"image","pane","id","error"}` with `not_found` or
+`too_big` (over 20 MB).
+
 ## Opening a file
 
 A file the conversation names (a step's `path`, a path in code, a link) opens with

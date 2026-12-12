@@ -580,6 +580,14 @@ impl Phones {
                     None => self.send(client, &ToPhone::Failed { message: "That repo isn't open on the Mac.".into() }),
                 }
             }
+            message => self.answer_data(client, message, cx),
+        }
+    }
+
+    /// What a phone reads about a pane besides its terminal (changes, conversation, files,
+    /// commands), and the simulators.
+    fn answer_data(&self, client: ClientId, message: FromPhone, cx: &mut App) {
+        match message {
             FromPhone::Changes { pane, scope } => {
                 let (folder, _) = reading(&pane, cx);
                 crate::phone_data::changes(Rc::clone(&self.server), client, pane, folder, scope, cx);
@@ -592,6 +600,10 @@ impl Phones {
             FromPhone::Simulators => crate::phone_sim::simulators(Rc::clone(&self.server), client, cx),
             FromPhone::Sim { udid, watch, width } => self.watch_simulator(client, udid, watch, width, cx),
             FromPhone::SimInput { udid, input } => self.touch_simulator(client, udid, &input, cx),
+            FromPhone::Image { pane, id } => {
+                let (_, session) = reading(&pane, cx);
+                crate::phone_data::image(Rc::clone(&self.server), client, pane, session, id, cx);
+            }
             FromPhone::Commands { pane } => {
                 let agent = find(&pane, cx).and_then(|(_, _, found)| found.agent);
                 let (folder, _) = reading(&pane, cx);
@@ -606,6 +618,7 @@ impl Phones {
                 let (_, session) = reading(&pane, cx);
                 crate::phone_data::conversation(Rc::clone(&self.server), client, pane, agent, session, before, cx);
             }
+            _ => {}
         }
     }
 

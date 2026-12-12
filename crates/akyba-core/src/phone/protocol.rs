@@ -97,6 +97,8 @@ pub enum FromPhone {
     File { pane: String, path: String },
     /// The slash commands the pane's agent takes.
     Commands { pane: String },
+    /// A picture in the pane's conversation, by its id in a turn's `images`.
+    Image { pane: String, id: String },
     /// The iOS simulators booted on the Mac.
     Simulators,
     /// Starts (`watch: true`) or stops a simulator's frames, `width` pixels wide at most.
@@ -177,6 +179,17 @@ pub enum ToPhone {
     /// Turns new or changed in a followed conversation, oldest first: each replaces the turn with
     /// its id, or comes after the rest.
     ChatUpdate { pane: String, turns: Vec<Turn> },
+    /// A picture from the conversation: its kind and base64, or why not (`not_found`, `too_big`).
+    Image {
+        pane: String,
+        id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        mime: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        data: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<&'static str>,
+    },
     /// The simulators booted on the Mac, and whether the phone can touch them (`AXe` is installed).
     Simulators { simulators: Vec<super::simulators::Simulator>, control: bool },
     /// The slash commands the pane's agent takes, for the phone to type in; none without an agent.
@@ -468,6 +481,10 @@ mod tests {
         assert_eq!(read(r#"{"type":"detach","pane":"1-2"}"#), Some(FromPhone::Detach { pane: "1-2".into() }));
         assert_eq!(read(r#"{"type":"commands","pane":"1-2"}"#), Some(FromPhone::Commands { pane: "1-2".into() }));
         assert_eq!(read(r#"{"type":"simulators"}"#), Some(FromPhone::Simulators));
+        assert_eq!(
+            read(r#"{"type":"image","pane":"1-2","id":"u1/0"}"#),
+            Some(FromPhone::Image { pane: "1-2".into(), id: "u1/0".into() })
+        );
         assert_eq!(
             read(r#"{"type":"sim_input","udid":"AAAA-1111","action":"tap","x":10,"y":20}"#),
             Some(FromPhone::SimInput {

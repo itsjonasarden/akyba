@@ -51,10 +51,112 @@ impl Turn {
     }
 }
 
-/// A picture given with a prompt, by the name the agent shows it under.
+/// A picture in the conversation: one given with a prompt, or one a tool showed the agent (an
+/// image it read, a screenshot). Its bytes are asked for by `id` ([`picture`]), not sent with the
+/// turn.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Image {
+    /// `<turn id>/<n>`.
+    pub id: String,
+    /// The name the agent shows it under.
     pub name: String,
+    pub mime: String,
+}
+
+/// A picture's bytes, as the transcript holds them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Picture {
+    /// Base64, with its kind.
+    Inline { mime: String, data: String },
+    /// A file on the Mac (Codex's `local_image`).
+    File(std::path::PathBuf),
+}
+
+/// Pictures met while reading, kept only when one is wanted: reading a conversation for the chat
+/// keeps none, so the transcript's base64 isn't held.
+struct Pictures {
+    wanted: Option<String>,
+    found: Option<Picture>,
+}
+
+impl Pictures {
+    fn none() -> Self {
+        Self { wanted: None, found: None }
+    }
+
+    /// Notes the picture `id`, kept when it's the one wanted.
+    fn met(&mut self, id: &str, picture: impl FnOnce() -> Option<Picture>) {
+        if self.found.is_none() && self.wanted.as_deref() == Some(id) {
+            self.found = picture();
+        }
+    }
+}
+
+/// An image block's kind and base64 (`{"type":"image","source":{"type":"base64",…}}`).
+fn inline_image(part: &Value) -> Option<Picture> {
+    let source = part.get("source")?;
+    (source.get("type")?.as_str()? == "base64").then_some(())?;
+    Some(Picture::Inline {
+        mime: source.get("media_type")?.as_str()?.to_owned(),
+        data: source.get("data")?.as_str()?.to_owned(),
+    })
+}
+
+/// A `data:image/png;base64,…` address as a picture.
+fn data_url(url: &str) -> Option<Picture> {
+    let (head, data) = url.strip_prefix("data:")?.split_once(',')?;
+    let mime = head.strip_suffix(";base64")?;
+    Some(Picture::Inline { mime: mime.to_owned(), data: data.to_owned() })
+}
+
+/// A picture's kind, by its file's extension.
+fn mime_of_path(path: &str) -> String {
+    let lower = path.to_ascii_lowercase();
+    let kind = match lower.rsplit('.').next().unwrap_or_default() {
+        "jpg" | "jpeg" => "jpeg",
+        "gif" => "gif",
+        "webp" => "webp",
+        "heic" => "heic",
+        _ => "png",
+    };
+    format!("image/{kind}")
+}
+
+/// The pictures in a Codex user message: `input_image` data addresses and `local_image` files.
+fn codex_images(payload: &Value, id: &str, pictures: &mut Pictures) -> Vec<Image> {
+    let parts = payload.get("content").and_then(Value::as_array).into_iter().flatten();
+    parts
+        .filter_map(|part| match part.get("type").and_then(Value::as_str) {
+            Some("input_image") => {
+                let url = part.get("image_url").and_then(Value::as_str).unwrap_or_default();
+                let mime = url.strip_prefix("data:").and_then(|rest| rest.split(';').next()).unwrap_or("image/png");
+                Some((mime.to_owned(), data_url(url)))
+            }
+            Some("local_image") => {
+                let path = part.get("path").and_then(Value::as_str).unwrap_or_default();
+                Some((mime_of_path(path), Some(Picture::File(path.into()))))
+            }
+            _ => None,
+        })
+        .enumerate()
+        .map(|(index, (mime, picture))| {
+            let image_id = format!("{id}/{index}");
+            pictures.met(&image_id, || picture);
+            Image { id: image_id, name: format!("Image #{}", index + 1), mime }
+        })
+        .collect()
+}
+
+/// The picture `id` (an [`Image`]'s) in a conversation's lines: Codex's rollout when `codex`, else
+/// Claude Code's transcript.
+pub fn picture(lines: impl Iterator<Item = String>, codex: bool, id: &str) -> Option<Picture> {
+    let mut pictures = Pictures { wanted: Some(id.to_owned()), found: None };
+    if codex {
+        codex_reading(lines, &mut pictures);
+    } else {
+        claude_reading(lines, &mut pictures);
+    }
+    pictures.found
 }
 
 /// A tool call: which tool, on one line, what it worked on and how it went.
@@ -220,6 +322,10 @@ fn result_text(content: &Value) -> String {
 /// The turns of a Claude Code transcript (its JSON lines), in order. Subagents' own turns are left
 /// out, as are notes Claude Code adds itself.
 pub fn claude(lines: impl Iterator<Item = String>) -> Vec<Turn> {
+    claude_reading(lines, &mut Pictures::none())
+}
+
+fn claude_reading(lines: impl Iterator<Item = String>, pictures: &mut Pictures) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
     // Where each tool call is, by its id, for its result to find.
     let mut calls: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
@@ -240,6 +346,20 @@ pub fn claude(lines: impl Iterator<Item = String>) -> Vec<Turn> {
                     {
                         let failed = part.get("is_error").and_then(Value::as_bool) == Some(true);
                         call.finish(failed, &result_text(part.get("content").unwrap_or(&Value::Null)));
+                        // What the tool showed the agent: an image it read, a screenshot.
+                        let shown = part.get("content").and_then(Value::as_array).into_iter().flatten();
+                        for image in shown.filter(|part| part.get("type").and_then(Value::as_str) == Some("image")) {
+                            let turn = &mut turns[at];
+                            let id = format!("{}/{}", turn.id, turn.images.len());
+                            pictures.met(&id, || inline_image(image));
+                            let mime =
+                                image.pointer("/source/media_type").and_then(Value::as_str).unwrap_or("image/png");
+                            turn.images.push(Image {
+                                id,
+                                name: format!("Image #{}", turn.images.len() + 1),
+                                mime: mime.to_owned(),
+                            });
+                        }
                     }
                 }
                 let images = parts
@@ -247,7 +367,12 @@ pub fn claude(lines: impl Iterator<Item = String>) -> Vec<Turn> {
                     .flatten()
                     .filter(|part| part.get("type").and_then(Value::as_str) == Some("image"))
                     .enumerate()
-                    .map(|(index, _)| Image { name: format!("Image #{}", index + 1) })
+                    .map(|(index, image)| {
+                        let image_id = format!("{id}/{index}");
+                        pictures.met(&image_id, || inline_image(image));
+                        let mime = image.pointer("/source/media_type").and_then(Value::as_str).unwrap_or("image/png");
+                        Image { id: image_id, name: format!("Image #{}", index + 1), mime: mime.to_owned() }
+                    })
                     .collect::<Vec<_>>();
                 let typed = crate::prompts::typed_prompt(&entry);
                 if typed.is_some() || !images.is_empty() {
@@ -382,6 +507,10 @@ fn codex_result(output: &str) -> (bool, String) {
 /// The turns of a Codex rollout (its JSON lines), in order. Lines are numbered for ids, as Codex
 /// gives its items none.
 pub fn codex(lines: impl Iterator<Item = String>) -> Vec<Turn> {
+    codex_reading(lines, &mut Pictures::none())
+}
+
+fn codex_reading(lines: impl Iterator<Item = String>, pictures: &mut Pictures) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
     let mut calls: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for (number, line) in lines.enumerate() {
@@ -412,8 +541,12 @@ pub fn codex(lines: impl Iterator<Item = String>) -> Vec<Turn> {
                     .join("\n");
                 match field("role") {
                     Some("user") => {
-                        if let Some(text) = crate::codex_sessions::typed(payload) {
-                            turns.push(Turn::said(id, "you", text, at));
+                        let images = codex_images(payload, &id, pictures);
+                        let typed = crate::codex_sessions::typed(payload);
+                        if typed.is_some() || !images.is_empty() {
+                            let mut turn = Turn::said(id, "you", typed.unwrap_or_default(), at);
+                            turn.images = images;
+                            turns.push(turn);
                         }
                     }
                     Some("assistant") if !text.trim().is_empty() => {
@@ -565,7 +698,12 @@ mod tests {
     #[test]
     fn claude_tool_calls_carry_what_they_worked_on_and_how_it_went() {
         let turns = claude(CLAUDE_TOOLS.lines().map(str::to_owned));
-        assert_eq!(turns[0].images, [Image { name: "Image #1".into() }]);
+        assert_eq!(turns[0].images, [Image { id: "u1/0".into(), name: "Image #1".into(), mime: "image/png".into() }]);
+        assert_eq!(
+            picture(CLAUDE_TOOLS.lines().map(str::to_owned), false, "u1/0"),
+            Some(Picture::Inline { mime: "image/png".into(), data: "iVBOR".into() })
+        );
+        assert_eq!(picture(CLAUDE_TOOLS.lines().map(str::to_owned), false, "u1/9"), None);
         assert_eq!(turns[0].text, "Make the badge match this");
         let bash = turns[1].call.as_ref().expect("a call");
         assert_eq!(
@@ -618,6 +756,27 @@ mod tests {
         let lines: Vec<(&str, &str)> = patch.diff.iter().map(|line| (line.kind, line.text.as_str())).collect();
         assert_eq!(lines, [("removed", "redirect('/')"), ("added", "redirect(next)"), ("added", "log(next)")]);
         assert_eq!(turns[3].call.as_ref().map(|call| call.status), Some("running"));
+    }
+
+    #[test]
+    fn pictures_a_tool_showed_and_codex_images_are_named_and_found() {
+        let screenshot = r#"{"type":"assistant","uuid":"a1","message":{"content":[{"type":"tool_use","id":"tu1","name":"Read","input":{"file_path":"shot.png"}}]}}
+{"type":"user","uuid":"r1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","content":[{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"/9j/"}}]}]}}"#;
+        let turns = claude(screenshot.lines().map(str::to_owned));
+        assert_eq!(turns[0].images.iter().map(|image| image.id.as_str()).collect::<Vec<_>>(), ["a1-0/0"]);
+        assert_eq!(
+            picture(screenshot.lines().map(str::to_owned), false, "a1-0/0"),
+            Some(Picture::Inline { mime: "image/jpeg".into(), data: "/9j/".into() })
+        );
+        let rollout = r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Like this"},{"type":"input_image","image_url":"data:image/png;base64,iVBOR"},{"type":"local_image","path":"/code/acme-web/mock.jpg"}]}}"#;
+        let turns = codex(rollout.lines().map(str::to_owned));
+        let images: Vec<(&str, &str)> =
+            turns[0].images.iter().map(|image| (image.id.as_str(), image.mime.as_str())).collect();
+        assert_eq!(images, [("c-0/0", "image/png"), ("c-0/1", "image/jpeg")]);
+        assert_eq!(
+            picture(rollout.lines().map(str::to_owned), true, "c-0/1"),
+            Some(Picture::File("/code/acme-web/mock.jpg".into()))
+        );
     }
 
     #[test]
