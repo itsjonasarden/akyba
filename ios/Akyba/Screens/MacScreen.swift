@@ -34,6 +34,12 @@ struct MacScreen: View {
             PaneScreen(session: session, paneID: link.id)
         }
         .onChange(of: session.panes) { _, panes in model.openForTesting(panes) }
+        // A tap on the Live Activity opens the pane it's about.
+        .onOpenURL { url in
+            if url.scheme == "akyba", url.host == "pane", let pane = url.pathComponents.last, session.pane(pane) != nil {
+                model.opened = PaneLink(id: pane)
+            }
+        }
         .onChange(of: session.openedPane) { _, pane in
             if let pane {
                 model.opened = PaneLink(id: pane)

@@ -43,6 +43,7 @@ final class MacSession {
     var openedPane: String?
 
     @ObservationIgnored private let tokens: TokenStoring
+    @ObservationIgnored private let activity = ActivityController()
     @ObservationIgnored private var socket: Socket?
     @ObservationIgnored private var loop: Task<Void, Never>?
     /// Who draws each open pane's bytes.
@@ -140,6 +141,7 @@ final class MacSession {
         case .panes(let repos, let panes):
             self.repos = repos
             self.panes = panes
+            activity.update(mac: macName ?? mac.name, panes: panes)
         case .attached(let pane, let cols, let rows, let yours), .resized(let pane, let cols, let rows, let yours):
             sizes[pane] = PaneSize(cols: cols, rows: rows, yours: yours)
         case .closed(let pane):
