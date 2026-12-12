@@ -36,12 +36,14 @@ enum Theme: String, CaseIterable, Identifiable, Sendable {
 
 extension TokenColor {
     /// The colour in the current appearance.
-    var color: Color {
+    nonisolated var color: Color {
         Color(uiColor: uiColor)
     }
 
-    var uiColor: UIColor {
-        UIColor { traits in
+    /// Resolved on whatever thread SwiftUI draws on, so it belongs to no actor (see `Color.tone`).
+    nonisolated var uiColor: UIColor {
+        let dark = dark, light = light
+        return UIColor { @Sendable traits in
             let rgba = traits.userInterfaceStyle == .dark ? dark : light
             return UIColor(red: rgba.red, green: rgba.green, blue: rgba.blue, alpha: rgba.alpha)
         }
@@ -56,8 +58,10 @@ extension TokenColor {
 
 extension Color {
     /// A relative fill or stroke, as the Mac's tones: white in dark mode, black in light, at `alpha`.
-    static func tone(_ alpha: Double) -> Color {
-        Color(uiColor: UIColor { traits in
+    /// Resolved wherever SwiftUI draws, a text field's background thread included, so the provider
+    /// belongs to no actor: under the app's main-actor default it would trap off the main thread.
+    nonisolated static func tone(_ alpha: Double) -> Color {
+        Color(uiColor: UIColor { @Sendable traits in
             traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: alpha) : UIColor(white: 0, alpha: alpha)
         })
     }
