@@ -1,0 +1,42 @@
+<!doctype html>
+<!-- Akyba for iPhone's icon: the Mac's (app-icon.html) without its tile, since iOS cuts the corners
+     itself. Full bleed and opaque, 1024×1024: rendered to ios/Akyba/Assets.xcassets/AppIcon.appiconset
+     with headless Chrome:
+     chrome --headless --window-size=1024,1024 --screenshot=AppIcon.png design/ios-app-icon.html -->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        width: 1024px;
+        height: 1024px;
+        overflow: hidden;
+      }
+      svg {
+        position: absolute;
+        left: 0;
+        top: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="1024" height="1024" viewBox="0 0 1024 1024">
+      <defs>
+        <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#26282c" />
+          <stop offset="1" stop-color="#08090a" />
+        </linearGradient>
+        <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#fff" stop-opacity="0.10" />
+          <stop offset="0.5" stop-color="#fff" stop-opacity="0" />
+        </linearGradient>
+      </defs>
+      <rect width="1024" height="1024" fill="url(#ground)" />
+      <rect width="1024" height="1024" fill="url(#sheen)" />
+      <path d="M201.3 820.2 L437.4 203.8 H586.6 L350.4 820.2 Z" fill="#f4f5f7" />
+      <path d="M530.6 447.4 H679.8 L822.7 820.2 H673.6 Z" fill="#7c828b" />
+    </svg>
+  </body>
+</html>
