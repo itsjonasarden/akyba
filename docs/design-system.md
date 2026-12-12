@@ -62,6 +62,10 @@ In Rust, `Look` holds a theme's choices and each control is an enum (`akyba_desi
 5. The theme row in Settings → Appearance appears by itself once there are two themes.
 6. Look at it with `pnpm gallery`, in light and dark, then in the app.
 
+## The iPhone's scales
+
+The iPhone app uses the same colours, tones and theme, from the same file. Being touched rather than pointed at, it has its own scales under `phone` in `design/tokens.json`: spacing on Apple's 4-point grid (`tight` 4, `gap` 8, `row` 12, `edge` 16, `group` 24, `section` 32), type (title 20, name 17, body 16, secondary 14, label 13 in capitals), icons (16 inline, 20 in buttons, 56 for a screen's one picture), cuts (panels 12, controls 8, compact 6) and heights (header 52, rows, buttons and touch targets 44, compact buttons 32). `scripts/ios-tokens.mjs` writes them as Swift, and the phone's components are named after `chrome.rs`'s.
+
 ## Density
 
 Development tools need room for content, so controls and list rows are 28px tall (`size::CONTROL`, `size::ROW`), cards sit 4px apart and pad 4px. Dialogs come in three widths, `size::DIALOG_SMALL` (a field and a few words), `DIALOG_MEDIUM` (a list) and `DIALOG_LARGE` (two panes or a table); marks are `size::DOT`, and `DOT_LARGE` for an agent's state. Tones run from `wash` (3%) to `outline-strong` (40%), each named for its job; icons are 11, 13, 14 or 16px.
