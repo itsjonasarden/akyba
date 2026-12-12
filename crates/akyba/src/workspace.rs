@@ -928,12 +928,15 @@ fn checks_in_words(pr: &PullRequest) -> Option<String> {
 }
 
 /// A pane's pull request: its icon in the colour of its state and its number. The checks show only as
-/// the icon turning red when they failed; the tooltip says them in words. A click opens its menu
-/// (`pressed` while it's open): what failed, then sending it to the agent or opening it on GitHub.
+/// the icon turning red when they failed; the tooltip says them in words. A click opens it on GitHub
+/// at once; a right click opens its menu (`pressed` while it's open): what failed, then sending it
+/// to the agent.
 fn pull_request_chip(cell: CellId, pr: &PullRequest, pressed: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
     let (icon, state_color) = pull_request_icon(pr);
     let checks = checks_in_words(pr).map(|words| format!("\n{words}")).unwrap_or_default();
-    let tip = format!("{} · {}{checks}", pr.state.label(), pr.title);
+    let tip =
+        format!("Open pull request #{} · right-click for more\n{} · {}{checks}", pr.number, pr.state.label(), pr.title);
+    let url = pr.url.clone();
     div()
         .id(("pr-chip", cell.key()))
         .flex()
@@ -953,6 +956,9 @@ fn pull_request_chip(cell: CellId, pr: &PullRequest, pressed: bool) -> gpui_kit:
         // The number stays grey: the icon says the state, and turns red when checks failed.
         .child(format!("#{}", pr.number))
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .on_click(move |_, _, _| {
+            let _ = std::process::Command::new("open").arg(&url).spawn();
+        })
 }
 
 /// Where the pane's pull request is deployed: its icon, opening it (the tooltip says which), or the
@@ -4552,7 +4558,7 @@ impl Workspace {
             .children(self.pull_request_of(tab).map(|pr| {
                 let which = OpenMenu::PullRequest(cell_id);
                 let chip = pull_request_chip(cell_id, pr, self.open_menu == Some(which))
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(which, cx)));
+                    .on_mouse_down(MouseButton::Right, cx.listener(move |this, _, _, cx| this.toggle_menu(which, cx)));
                 self.with_menu(which, chip, cx)
             }))
             .children(self.pull_request_of(tab).and_then(|pr| preview_chip(cell_id, pr)))
