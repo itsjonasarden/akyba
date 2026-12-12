@@ -27,8 +27,8 @@ xcodebuild -project "$root/ios/Akyba.xcodeproj" -scheme Akyba -configuration Deb
   -destination "id=$udid" -derivedDataPath "$build/derived" \
   -allowProvisioningDeviceRegistration \
   -clonedSourcePackagesDirPath "$root/ios/build/packages" \
-  -allowProvisioningUpdates -skipPackagePluginValidation -skipMacroValidation DEVELOPMENT_TEAM="$team" CODE_SIGN_STYLE=Automatic CODE_SIGN_ALLOW_ENTITLEMENTS_MODIFICATION=YES \
-  -quiet build
+  -allowProvisioningUpdates -skipPackagePluginValidation -skipMacroValidation DEVELOPMENT_TEAM="$team" CODE_SIGN_STYLE=Automatic \
+  -quiet clean build
 
 app="$build/derived/Build/Products/Debug-iphoneos/Akyba.app"
 xcrun devicectl device install app --device "$device" "$app"
