@@ -9,6 +9,10 @@
 //
 // Secrets (wrangler secret put): RELAY_SECRET (32 random bytes, base64), APNS_KEY (the .p8 key's
 // PEM), APNS_KEY_ID, APNS_TEAM_ID. Vars: APNS_TOPIC (the app's bundle id).
+//
+// It also signs Akyba in to trackers with one button (oauth.js), with secrets of its own there.
+
+import { oauth } from './oauth.js';
 
 const LIMITS = {
   /** APNs refuses payloads over 4 KB; Live Activities get 4 KB too. */
@@ -27,6 +31,9 @@ const KINDS = ['device', 'activity', 'activity-start'];
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    // Signing in to trackers: its own routes, in oauth.js.
+    const signedIn = await oauth(request, env);
+    if (signedIn) return signedIn;
     if (request.method !== 'POST') return answer(405, { error: 'POST only' });
     let body;
     try {
