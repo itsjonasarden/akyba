@@ -1,49 +1,37 @@
 import SwiftUI
 import UIKit
 
-/// Akyba's two themes, as on the Mac: Cyberdeck (the default) and Saturn.
+/// Akyba's look. One theme today, Cyberdeck, as on the Mac; it stays a type so a new theme is one
+/// more case and its values, the way design/tokens.json lists themes. Components ask the theme how
+/// to draw; screens never ask which theme is on.
 enum Theme: String, CaseIterable, Identifiable, Sendable {
     case cyberdeck
-    case saturn
 
     var id: String { rawValue }
 
     var name: String {
         switch self {
         case .cyberdeck: String(localized: "Cyberdeck")
-        case .saturn: String(localized: "Saturn")
         }
     }
 
     var palette: Palette {
         switch self {
         case .cyberdeck: .cyberdeck
-        case .saturn: .saturn
         }
     }
 
-    /// The interface's typeface, as on the Mac.
-    var fontName: String {
-        switch self {
-        case .cyberdeck: "Rajdhani-Medium"
-        case .saturn: "Urbanist-Regular"
-        }
-    }
+    /// Rajdhani: 500 for text, 600 for names and controls, 700 one step up for Bold Text.
+    var fontName: String { "Rajdhani-Medium" }
+    var strongFontName: String { "Rajdhani-SemiBold" }
+    var boldFontName: String { "Rajdhani-Bold" }
+    var monoFontName: String { "JetBrainsMonoRoman-Regular" }
 
-    /// The interface's typeface for names and controls (weight 500 on the Mac).
-    var strongFontName: String {
-        switch self {
-        case .cyberdeck: "Rajdhani-SemiBold"
-        case .saturn: "Urbanist-Medium"
-        }
-    }
-
-    /// Cyberdeck draws square corners; Saturn rounds them.
-    var rounds: Bool { self == .saturn }
-
-    func corner(_ radius: CGFloat) -> CGFloat {
-        rounds ? radius : 0
-    }
+    /// How far a corner is cut along each edge: panels, sheets and menus; buttons and fields; compact
+    /// buttons. Always the top right, as on the Mac.
+    var panelCut: CGFloat { 12 }
+    var controlCut: CGFloat { 8 }
+    var compactCut: CGFloat { 6 }
 }
 
 extension TokenColor {
@@ -58,6 +46,45 @@ extension TokenColor {
             return UIColor(red: rgba.red, green: rgba.green, blue: rgba.blue, alpha: rgba.alpha)
         }
     }
+
+    /// The dark colour whatever the appearance: for what iOS always draws dark (the Live Activity's
+    /// card, the Dynamic Island).
+    var darkColor: Color {
+        Color(red: dark.red, green: dark.green, blue: dark.blue, opacity: dark.alpha)
+    }
+}
+
+extension Color {
+    /// A relative fill or stroke, as the Mac's tones: white in dark mode, black in light, at `alpha`.
+    static func tone(_ alpha: Double) -> Color {
+        Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: alpha) : UIColor(white: 0, alpha: alpha)
+        })
+    }
+}
+
+/// The tones' strengths, as design/tokens.json names them.
+/// Which grey a line is, by what it belongs to: lighter the further it sits from the ground.
+/// Inside a card, the hairline between its rows; a card's own edge, where it meets the ground; and
+/// the edge of what you press or what floats above the rest (buttons, fields, switches, menus).
+/// A state's colour (blue, orange, green) replaces a card's edge; nothing else picks its own grey.
+enum Line {
+    static let inside = Tone.separator
+    static let card = Tone.edge
+    static let control = Tone.outline
+}
+
+enum Tone {
+    static let wash = 0.03
+    static let faint = 0.05
+    static let track = 0.07
+    static let control = 0.08
+    static let separator = 0.1
+    static let pressed = 0.12
+    static let rule = 0.14
+    static let edge = 0.16
+    static let strong = 0.24
+    static let outline = 0.3
 }
 
 private struct ThemeKey: EnvironmentKey {
@@ -71,43 +98,77 @@ extension EnvironmentValues {
     }
 }
 
-/// Akyba's type scale on the phone: sizes a touch larger than the Mac's, for a hand-held screen.
+/// Akyba's type scale on the phone. Each size follows Dynamic Type from the text style it sits on.
 enum TextStyle {
+    /// A screen's name: 20, semibold.
     case title
+    /// A pane's or Mac's name in a row: 17, semibold.
     case name
+    /// Running text, buttons' words: 16.
     case body
-    case meta
+    /// Second lines, details: 14.
+    case secondary
+    /// A group's label, in capitals: 13.
+    case label
+    /// A screen's one message: 24, semibold.
+    case headline
 
     var size: CGFloat {
         switch self {
-        case .title: 22
+        case .headline: 24
+        case .title: 20
         case .name: 17
-        case .body: 15
-        case .meta: 13
+        case .body: 16
+        case .secondary: 14
+        case .label: 13
+        }
+    }
+
+    var relativeTo: Font.TextStyle {
+        switch self {
+        case .headline: .title2
+        case .title: .title3
+        case .name: .headline
+        case .body: .callout
+        case .secondary: .subheadline
+        case .label: .footnote
         }
     }
 
     var strong: Bool {
         switch self {
-        case .title, .name: true
-        case .body, .meta: false
+        case .headline, .title, .name: true
+        case .body, .secondary, .label: false
         }
     }
 }
 
 private struct TextStyleModifier: ViewModifier {
     @Environment(\.theme) private var theme
+    @Environment(\.legibilityWeight) private var legibility
     let style: TextStyle
+    let strong: Bool?
 
     func body(content: Content) -> some View {
-        content.font(.custom(style.strong ? theme.strongFontName : theme.fontName, size: style.size, relativeTo: .body))
+        let isStrong = strong ?? style.strong
+        // Bold Text makes Rajdhani one weight heavier; custom fonts don't follow it by themselves.
+        let name = switch (isStrong, legibility == .bold) {
+        case (true, true): theme.boldFontName
+        case (true, false), (false, true): theme.strongFontName
+        case (false, false): theme.fontName
+        }
+        let text = content.font(.custom(name, size: style.size, relativeTo: style.relativeTo))
+        if style == .label {
+            return AnyView(text.textCase(.uppercase).tracking(1))
+        }
+        return AnyView(text)
     }
 }
 
 extension View {
-    /// Text in Akyba's type scale and the theme's typeface.
-    func textStyle(_ style: TextStyle) -> some View {
-        modifier(TextStyleModifier(style: style))
+    /// Text in Akyba's type scale and the theme's typeface; `strong` overrides the style's weight.
+    func textStyle(_ style: TextStyle, strong: Bool? = nil) -> some View {
+        modifier(TextStyleModifier(style: style, strong: strong))
     }
 }
 

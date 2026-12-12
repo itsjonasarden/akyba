@@ -1,0 +1,39 @@
+import CoreGraphics
+
+/// Akyba's spacing on the phone: Apple's grid, each step with one job (the mockup's system screen).
+enum Spacing {
+    /// Inside a chip, between chips.
+    static let chip: CGFloat = 4
+    /// Between cards; from a group's label to its card; between buttons.
+    static let between: CGFloat = 8
+    /// From a row's mark or icon to its words.
+    static let iconGap: CGFloat = 12
+    /// The screen's edge; inside cards.
+    static let edge: CGFloat = 16
+    /// Between groups.
+    static let group: CGFloat = 24
+    /// Around a screen's one message.
+    static let message: CGFloat = 32
+}
+
+/// Heights and sizes, the least each may be: Dynamic Type grows what holds text.
+enum Size {
+    static let header: CGFloat = 52
+    /// A row, a button, a touch target.
+    static let row: CGFloat = 44
+    static let button: CGFloat = 44
+    static let compactButton: CGFloat = 32
+    static let target: CGFloat = 44
+    /// A chip's look; its touch area is `target`.
+    static let chip: CGFloat = 30
+    /// The agent state's square.
+    static let stateMark: CGFloat = 10
+}
+
+/// Icon sizes.
+enum IconSize {
+    static let inline: CGFloat = 16
+    static let control: CGFloat = 20
+    /// A screen's one picture; drawn with the thin "<name>.large" version of the icon.
+    static let picture: CGFloat = 56
+}

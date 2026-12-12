@@ -1,0 +1,101 @@
+import SwiftUI
+
+/// The top of a screen, in place of iOS's bar: back, the screen's name (with what it's about under
+/// it; tapping a pane's name lists the others), then the screen's buttons. Swiping back from the left edge
+/// still works (BackSwipe).
+struct Header<Trailing: View>: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.dismiss) private var dismiss
+    @Environment(Menus.self) private var menus
+    var back = true
+    let title: String
+    var subtitle: String?
+    /// Tapping the name raises this list from the bottom (a pane's name lists the other panes).
+    var titleMenu: (() -> [Menus.Entry])?
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: Spacing.chip) {
+            if back {
+                IconButton(icon: "chevron-left", label: String(localized: "Back")) { dismiss() }
+            }
+            Group {
+                if let titleMenu {
+                    Button { menus.showSheet(titleMenu()) } label: { titleText() }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text(title))
+                        .accessibilityHint(Text("Switch pane"))
+                        .onChange(of: menus.openOnAppear, initial: true) { _, name in
+                            if name == "switch" {
+                                menus.openOnAppear = nil
+                                menus.showSheet(titleMenu())
+                            }
+                        }
+                } else {
+                    titleText()
+                }
+            }
+            .padding(.leading, back ? 2 : Spacing.edge)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            trailing
+        }
+        .padding(.horizontal, 6)
+        .frame(minHeight: Size.header)
+        .padding(.bottom, Spacing.between)
+    }
+
+    private func titleText() -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .textStyle(.title)
+                .foregroundStyle(theme.palette.ink.color)
+                .lineLimit(2)
+            if let subtitle {
+                Text(subtitle)
+                    .textStyle(.secondary)
+                    .foregroundStyle(theme.palette.inkMuted.color)
+                    .lineLimit(1)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+extension Header where Trailing == EmptyView {
+    init(back: Bool = true, title: String, subtitle: String? = nil) {
+        self.init(back: back, title: title, subtitle: subtitle, titleMenu: nil) { EmptyView() }
+    }
+}
+
+/// Keeps iOS's swipe-back with our own header: SwiftUI turns it off when the bar is hidden.
+struct BackSwipe: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+
+    final class Controller: UIViewController {
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            navigationController?.interactivePopGestureRecognizer?.isEnabled = true
+            navigationController?.interactivePopGestureRecognizer?.delegate = nil
+        }
+    }
+}
+
+extension View {
+    /// A screen of Akyba's: our header instead of iOS's bar, swipe-back kept, the ground behind.
+    func akybaScreen() -> some View {
+        modifier(ScreenModifier())
+    }
+}
+
+private struct ScreenModifier: ViewModifier {
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(theme.palette.ground.color.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .background(BackSwipe().frame(width: 0, height: 0))
+    }
+}
