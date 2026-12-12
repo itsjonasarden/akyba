@@ -262,7 +262,7 @@ impl PullRequest {
 }
 
 impl Ticket {
-    pub fn of(ticket: &crate::clickup::Ticket) -> Self {
+    pub fn of(ticket: &crate::tracker::Ticket) -> Self {
         Self {
             key: ticket.key().to_owned(),
             title: ticket.title.clone(),

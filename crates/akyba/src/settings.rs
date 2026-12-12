@@ -41,7 +41,7 @@ pub struct Settings {
     /// The Claude plan's limits at the foot of the sidebar.
     pub show_usage: bool,
     /// Which tickets the Tickets panel shows.
-    pub ticket_filter: akyba_core::clickup::Filter,
+    pub ticket_filter: akyba_core::tracker::Filter,
     /// A worktree's env files are links to the main checkout's, so every worktree has the same
     /// values (`akyba_core::shared_env`).
     pub share_env_files: bool,
@@ -254,7 +254,7 @@ impl Default for Settings {
             editor: EditorSettings::default(),
             terminal: TerminalSettings::default(),
             show_usage: true,
-            ticket_filter: akyba_core::clickup::Filter::default(),
+            ticket_filter: akyba_core::tracker::Filter::default(),
             share_env_files: true,
             phone: false,
             panels: Panels::default(),

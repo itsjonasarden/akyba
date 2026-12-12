@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use akyba_core::clickup::{self, Due, Filter, Ticket};
+use akyba_core::tracker::{self, Due, Filter, Ticket};
 use akyba_design::{color, radius, space};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
@@ -98,14 +98,14 @@ impl TicketsView {
             all.extend(chosen.iter().cloned());
             all.into_iter().collect()
         };
-        let priorities: Vec<String> = clickup::PRIORITIES
+        let priorities: Vec<String> = tracker::PRIORITIES
             .iter()
             .map(|&priority| priority.to_owned())
             .filter(|priority| {
                 filter.priorities.contains(priority) || tickets.iter().any(|t| t.priority.as_ref() == Some(priority))
             })
             .collect();
-        let spaces = present(&mut tickets.iter().filter_map(|ticket| ticket.space.as_ref()), &filter.spaces);
+        let spaces = present(&mut tickets.iter().filter_map(|ticket| ticket.group.as_ref()), &filter.groups);
         let lists = present(&mut tickets.iter().filter_map(|ticket| ticket.list.as_ref()), &filter.lists);
         let tags = present(&mut tickets.iter().flat_map(|ticket| ticket.tags.iter()), &filter.tags);
         let group = |title: &'static str, chips: Vec<AnyElement>| {
@@ -134,7 +134,7 @@ impl TicketsView {
                     let on = chosen.contains(&value);
                     let label = if kind == "priority" { capitalised(&value) } else { value.clone() };
                     self.chip(format!("filter-{kind}-{value}"), label, on, move |filter| {
-                        clickup::toggle(pick(filter), value.clone());
+                        tracker::toggle(pick(filter), value.clone());
                     })
                 })
                 .collect::<Vec<_>>()
@@ -147,7 +147,7 @@ impl TicketsView {
                     due.name().to_owned(),
                     filter.due.contains(&due),
                     move |filter| {
-                        clickup::toggle(&mut filter.due, due);
+                        tracker::toggle(&mut filter.due, due);
                     },
                 )
             })
@@ -167,7 +167,7 @@ impl TicketsView {
                 chips("priority", priorities, &filter.priorities, |filter| &mut filter.priorities),
             ))
             .children(group("Due", due))
-            .children(group("Space", chips("space", spaces, &filter.spaces, |filter| &mut filter.spaces)))
+            .children(group("Space", chips("space", spaces, &filter.groups, |filter| &mut filter.groups)))
             .children(group("List", chips("list", lists, &filter.lists, |filter| &mut filter.lists)))
             .children(group("Tags", chips("tag", tags, &filter.tags, |filter| &mut filter.tags)))
             .when(count > 0, |filters| {
@@ -293,7 +293,7 @@ impl TicketsView {
 impl TicketsView {
     /// The tickets, under a heading for each status.
     fn render_list(tickets: &[Ticket], running: &HashSet<String>, cx: &mut Context<Self>) -> AnyElement {
-        let groups = clickup::by_status(tickets);
+        let groups = tracker::by_status(tickets);
         let mut list = div().id("tickets-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col();
         for (status, group) in groups {
             list = list.child(

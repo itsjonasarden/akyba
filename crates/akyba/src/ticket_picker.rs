@@ -3,8 +3,8 @@
 //! starts an agent on it the way the project's ticket settings say. Return with nothing typed
 //! starts the agent here, with no task.
 
-use akyba_core::clickup::{self, Ticket};
 use akyba_core::git;
+use akyba_core::tracker::{self, Ticket};
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::InputState;
@@ -208,7 +208,7 @@ fn list(workspace: &Entity<Workspace>, picks: &[Pick], cx: &App) -> impl IntoEle
     if named_first && let Some(name) = &named {
         rows = rows.child(name_row(workspace, name, cx));
     }
-    for (status, group) in clickup::by_status(&tickets) {
+    for (status, group) in tracker::by_status(&tickets) {
         rows = rows.child(
             div()
                 .pt(len(space::SPACE_3))

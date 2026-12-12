@@ -10,7 +10,6 @@ use akyba_core::agent_state::{AgentState, tab_title};
 use akyba_core::agents::Agent;
 use akyba_core::best_of;
 use akyba_core::checks;
-use akyba_core::clickup::Ticket;
 use akyba_core::git;
 use akyba_core::grid_scroll::{self, Side, Span};
 use akyba_core::layout::{Cell, CellId, Direction, Layout, RowId, TabId};
@@ -26,6 +25,7 @@ use akyba_core::session_usage::{self, Tally, Tokens};
 use akyba_core::shared_env;
 use akyba_core::snapshot::{self, Snapshot};
 use akyba_core::teams::{self, Team};
+use akyba_core::tracker::Ticket;
 use akyba_core::waiting::{self, Waiting};
 use akyba_core::worktree_include;
 use akyba_core::worktrees::Worktree;
@@ -2946,14 +2946,13 @@ impl Workspace {
                 let space = if list == "API" { "Platform" } else { "Shop" };
                 Ticket {
                     id: id.to_owned(),
-                    custom_id: Some(key.to_owned()),
+                    key: key.to_owned(),
                     title: title.to_owned(),
                     status: status.to_owned(),
                     status_color: Some(colour.to_owned()),
                     url: format!("https://app.clickup.com/t/{id}"),
+                    group: Some(space.to_owned()),
                     list: Some(list.to_owned()),
-                    space_id: None,
-                    space: Some(space.to_owned()),
                     priority: Some(priority.to_owned()),
                     tags: vec![tag.to_owned()],
                     due: due.map(|days| now + days * day),

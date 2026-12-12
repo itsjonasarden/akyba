@@ -7,7 +7,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use akyba_core::clickup::{self, Ticket};
+use akyba_core::clickup;
+use akyba_core::tracker::Ticket;
 
 /// Where versions before 0.1.13 kept the token. Even with a stable signature, macOS asked for the
 /// login password to read it after every update, which a Mac app without an Apple Developer ID
@@ -119,19 +120,18 @@ pub fn my_tickets(token: &str) -> Result<Vec<Ticket>, String> {
             .unwrap_or_default()
             .into_iter()
             .collect();
-        let first = tickets.len();
         for page in 0..MAX_PAGES {
             let path = format!(
                 "/team/{workspace}/task?assignees[]={user}&include_closed=false&subtasks=true&order_by=updated&page={page}"
             );
-            let (mut found, more) = clickup::parse_task_page(&get(&agent, token, &path)?).map_err(|e| e.to_string())?;
-            tickets.append(&mut found);
+            let (found, more) = clickup::parse_task_page(&get(&agent, token, &path)?).map_err(|e| e.to_string())?;
+            tickets.extend(found.into_iter().map(|task| {
+                let group = task.space_id.as_ref().and_then(|id| spaces.get(id)).cloned();
+                Ticket { group, ..task.ticket }
+            }));
             if !more {
                 break;
             }
-        }
-        for ticket in &mut tickets[first..] {
-            ticket.space = ticket.space_id.as_ref().and_then(|id| spaces.get(id)).cloned();
         }
     }
     Ok(tickets)
