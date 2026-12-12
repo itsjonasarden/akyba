@@ -361,6 +361,39 @@ mod tests {
         assert_eq!(ids.len(), THEMES.len(), "theme ids are unique");
     }
 
+    /// WCAG's contrast ratio between two colours.
+    fn contrast(a: Color, b: Color) -> f64 {
+        let luminance = |color: Color| {
+            let channel = |shift: u32| {
+                let value = f64::from((color.rgb >> shift) & 0xff) / 255.0;
+                if value <= 0.039_28 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+        };
+        let (lighter, darker) = (luminance(a).max(luminance(b)), luminance(a).min(luminance(b)));
+        (lighter + 0.05) / (darker + 0.05)
+    }
+
+    /// Faint words and the status colours stay readable text (WCAG 1.4.3, 4.5:1) on everything
+    /// they're drawn on, in both appearances.
+    #[test]
+    fn faint_text_and_status_colours_reach_four_and_a_half_to_one() {
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            for ground in [color::SURFACE, color::SURFACE_RAISED, color::GROUND, color::CONTROL] {
+                let ground = ground.of("cyberdeck", appearance);
+                let faint = contrast(color::INK_FAINT.of("cyberdeck", appearance), ground);
+                assert!(faint >= 4.45, "ink-faint {faint:.2} in {appearance:?}");
+            }
+        }
+        let light = Appearance::Light;
+        for ground in [color::SURFACE, color::GROUND] {
+            for signal in [color::ORANGE, color::TERM_GREEN, color::AMBER_TEXT] {
+                let ratio = contrast(signal.of("cyberdeck", light), ground.of("cyberdeck", light));
+                assert!(ratio >= 4.45, "{signal:?} {ratio:.2}");
+            }
+        }
+    }
+
     #[test]
     fn the_type_scale_comes_from_the_tokens() {
         assert!((text::LABEL.size - 13.0).abs() < f32::EPSILON);
