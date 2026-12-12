@@ -54,30 +54,26 @@ impl AgentState {
 }
 
 /// Whether the bottom of an agent's screen shows it at work: the spinner line ("✻ Pondering… (12s ·
-/// esc to interrupt)") or agents still running in the footer ("← 2 agents", "1 background task").
+/// esc to interrupt)") or background tasks still running in the footer ("1 background task").
 /// Claude reports its turn done when the main agent stops, though its subagents and background
-/// agents may keep going; these signs stay up until they finish.
+/// tasks may keep going; these signs stay up until they finish. The footer's agent count ("← 1
+/// agent") isn't one: Claude Code 2.1.346 shows it on a session idle at its prompt with nothing
+/// running, so it would keep every pane working.
 pub fn working_on_screen(screen: &[String]) -> bool {
     crate::choices::bottom(screen, WORKING_LINES).iter().any(|line| {
         let line = line.to_lowercase();
-        line.contains("esc to interrupt") || counts_agents(&line)
+        line.contains("esc to interrupt") || counts_background_tasks(&line)
     })
 }
 
 /// How far up from the bottom the working signs are looked for.
 const WORKING_LINES: usize = 8;
 
-/// Whether a footer line counts agents still running: "← 2 agents", "1 background task".
-fn counts_agents(line: &str) -> bool {
-    let after_arrow = line.split('←').skip(1).any(|rest| {
-        let rest = rest.trim_start();
-        let digits = rest.chars().take_while(char::is_ascii_digit).count();
-        digits > 0 && rest[digits..].trim_start().starts_with("agent")
-    });
-    let background = line.split_whitespace().collect::<Vec<_>>().windows(3).any(|words| {
+/// Whether a footer line counts background tasks still running: "1 background task".
+fn counts_background_tasks(line: &str) -> bool {
+    line.split_whitespace().collect::<Vec<_>>().windows(3).any(|words| {
         words[0].chars().all(|c| c.is_ascii_digit()) && words[1] == "background" && words[2].starts_with("task")
-    });
-    after_arrow || background
+    })
 }
 
 /// What Codex's terminal title (its default one) says it's doing: `⠋ thread | project` with a
@@ -169,13 +165,10 @@ mod tests {
         let spinner = lines(
             "⏺ I've started two agents on the tests.\n\n✻ Waiting for agents… (1m 12s · ↓ 2.4k tokens · esc to interrupt)\n\n╭──────────╮\n│ > │\n╰──────────╯\n  ⏵⏵ accept edits on (shift+tab to cycle)",
         );
-        let footer = lines(
-            "⏺ Started the review in the background.\n\n╭──────────╮\n│ > │\n╰──────────╯\n  ← 2 agents · ↓ to manage",
-        );
         let tasks = lines("╭──────────╮\n│ > │\n╰──────────╯\n  1 background task · ↓ to view");
         let finished =
             lines("⏺ Done: the cart rounds VAT to cents.\n\n╭──────────╮\n│ > │\n╰──────────╯\n  ? for shortcuts");
-        for screen in [&spinner, &footer, &tasks] {
+        for screen in [&spinner, &tasks] {
             assert!(working_on_screen(screen));
             assert_eq!(AgentState::YourTurn.on_screen(working_on_screen(screen)), AgentState::Working);
         }
@@ -183,6 +176,22 @@ mod tests {
         assert_eq!(AgentState::YourTurn.on_screen(working_on_screen(&finished)), AgentState::YourTurn);
         assert_eq!(AgentState::NeedsYou.on_screen(true), AgentState::NeedsYou, "a question still needs you");
         assert_eq!(AgentState::Error.on_screen(true), AgentState::Error);
+    }
+
+    #[test]
+    fn the_footers_agent_count_doesnt_keep_an_idle_session_working() {
+        // Claude Code 2.1.346 idle at its prompt, nothing running, as it draws itself.
+        let idle = lines(concat!(
+            "                                                            ◐ medium · /effort\n",
+            "────────────────────────────────────────\n",
+            "❯\u{a0}Try \"write a test for <filepath>\"\n",
+            "────────────────────────────────────────\n",
+            "  Opus 5.5\n",
+            "  ⏵⏵ auto mode on (shift+tab to cycle) · ← 1 agent",
+        ));
+        assert!(!working_on_screen(&idle));
+        assert_eq!(AgentState::Idle.on_screen(working_on_screen(&idle)), AgentState::Idle);
+        assert_eq!(AgentState::YourTurn.on_screen(working_on_screen(&idle)), AgentState::YourTurn);
     }
 
     #[test]
