@@ -105,6 +105,7 @@ with `unpaired`. Binary frames are ignored.
 | Phone sends                          | What happens                                                                                    |
 | ------------------------------------ | ----------------------------------------------------------------------------------------------- |
 | `answer` `{pane, allow}`             | allows or refuses the agent's permission, with the agent's own keys                             |
+| `choose` `{pane, key}`               | picks one of the answers the agent shows (`waiting.choices`), by its key                        |
 | `fix_ci` `{pane}`                    | sends the pull request's failed checks to the pane's agent                                      |
 | `send_review_comments` `{pane}`      | sends the open review comments to the pane's agent                                              |
 | `send_check_failure` `{pane, check}` | sends a failed check run to the pane's agent                                                    |
@@ -128,6 +129,8 @@ While the app isn't open, the Mac reaches the phone through Akyba's relay (`rela
   you." (or is done, or failed). `pane` and `kind` are in the clear.
 - The Live Activity's `content-state` is `{needsYou, working, yourTurn, focus: {paneID, name, text,
 needsYou}}`, sent at once when something newly needs you, else at most every 10 seconds.
+
+`waiting.choices` is the list of answers the agent shows on its screen while it asks (a permission or a question), each `{key, label}` in its own words and order, as Claude Code and Codex number them; `choose` with its key types it. Without it, `answer` allows or refuses.
 
 Anything that can't be done gets `failed` `{message}`, in words to show the person ("It isn't
 asking for permission any more.").

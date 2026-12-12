@@ -2529,6 +2529,23 @@ impl Workspace {
         true
     }
 
+    /// Picks one of the answers the tab's agent shows on its screen, by its key, while it waits for
+    /// you: what typing it there would do. False when the answer isn't on the screen any more.
+    pub fn choose(&mut self, tab: TabId, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some(view) = self.terminals.get(&tab).cloned() else { return false };
+        if view.read(cx).state != AgentState::NeedsYou {
+            return false;
+        }
+        let screen = view.read(cx).terminal().screen_text();
+        let Some(choice) = akyba_core::choices::choices(&screen).into_iter().find(|choice| choice.key == key) else {
+            return false;
+        };
+        view.update(cx, |view, _| view.write(choice.bytes()));
+        self.waits.remove(&tab);
+        cx.notify();
+        true
+    }
+
     /// Brings a tab to the front and gives it the keyboard, showing its repo's grid if another shows.
     pub fn go_to_tab(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let page = self.pages.iter().find(|(_, grid)| grid.tabs().any(|t| t == tab)).map(|(page, _)| page.clone());

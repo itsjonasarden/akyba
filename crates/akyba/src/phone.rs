@@ -398,6 +398,14 @@ impl Phones {
                     self.send(client, &ToPhone::Failed { message: "It isn't asking for permission any more.".into() });
                 }
             }
+            FromPhone::Choose { pane, key } => {
+                let chosen = find(&pane, cx).is_some_and(|(_, workspace, found)| {
+                    workspace.update(cx, |workspace, cx| workspace.choose(found.tab, &key, cx))
+                });
+                if !chosen {
+                    self.send(client, &ToPhone::Failed { message: "It isn't asking that any more.".into() });
+                }
+            }
             FromPhone::FixCi { pane } => {
                 self.act(client, &pane, PhoneAction::FixCi, "No checks failed on its pull request.", cx);
             }
@@ -667,7 +675,9 @@ fn list_json(cx: &App) -> Option<String> {
             name: pane.name,
             state: protocol::state_name(pane.state),
             agent: pane.agent.map(protocol::agent_name),
-            waiting: pane.waiting.as_ref().map(protocol::Waiting::of),
+            waiting: pane.waiting.as_ref().map(|waiting| {
+                protocol::Waiting::of(waiting).with_choices(&pane.view.read(cx).terminal().screen_text())
+            }),
             details: pane.details,
         }));
     }

@@ -207,6 +207,18 @@ impl Terminal {
         &self.term
     }
 
+    /// The screen's text, line by line, as it shows now (not scrolled back), trailing spaces cut.
+    pub fn screen_text(&self) -> Vec<String> {
+        let grid = self.term.grid();
+        (0..self.term.screen_lines())
+            .map(|line| {
+                let row = &grid[alacritty_terminal::index::Line(i32::try_from(line).unwrap_or(i32::MAX))];
+                let text: String = row.into_iter().map(|cell| cell.c).collect();
+                text.trim_end().to_owned()
+            })
+            .collect()
+    }
+
     pub fn mode(&self) -> TermMode {
         *self.term.mode()
     }

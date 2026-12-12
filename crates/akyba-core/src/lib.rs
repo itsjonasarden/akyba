@@ -7,6 +7,7 @@ pub mod agent_state;
 pub mod agents;
 pub mod best_of;
 pub mod checks;
+pub mod choices;
 pub mod clickup;
 pub mod codex_sessions;
 pub mod codex_usage;

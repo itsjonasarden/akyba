@@ -53,6 +53,8 @@ pub enum FromPhone {
     Release { pane: String },
     /// Allows or refuses what the pane's agent asks permission for.
     Answer { pane: String, allow: bool },
+    /// One of the answers the agent shows (`Waiting::choices`), by its key.
+    Choose { pane: String, key: String },
     /// Sends the pane's pull request's failed checks to its agent, to find out why and fix them.
     FixCi { pane: String },
     /// Sends what reviewers left open on the pane's pull request to its agent.
@@ -234,6 +236,17 @@ pub struct Waiting {
     pub kind: &'static str,
     /// In words: the tool and what it would do, the question, the end of the answer, the failure.
     pub text: String,
+    /// The answers the agent offers on its screen, in its words and order: picked with
+    /// [`FromPhone::Choose`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<Choice>,
+}
+
+/// An answer an agent offers, and the key that picks it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Choice {
+    pub key: String,
+    pub label: String,
 }
 
 impl Waiting {
@@ -241,12 +254,29 @@ impl Waiting {
         match waiting {
             waiting::Waiting::Permission { tool, detail } => Self {
                 kind: "permission",
+                choices: Vec::new(),
                 text: if detail.is_empty() { tool.clone() } else { format!("{tool}: {detail}") },
             },
-            waiting::Waiting::Question(text) => Self { kind: "question", text: text.clone() },
-            waiting::Waiting::Done(text) => Self { kind: "done", text: text.clone().unwrap_or_default() },
-            waiting::Waiting::Failed(text) => Self { kind: "failed", text: text.clone() },
+            waiting::Waiting::Question(text) => Self { kind: "question", text: text.clone(), choices: Vec::new() },
+            waiting::Waiting::Done(text) => {
+                Self { kind: "done", text: text.clone().unwrap_or_default(), choices: Vec::new() }
+            }
+            waiting::Waiting::Failed(text) => Self { kind: "failed", text: text.clone(), choices: Vec::new() },
         }
+    }
+}
+
+impl Waiting {
+    /// With the answers the agent shows on `screen`, when it asks for permission or a choice.
+    #[must_use]
+    pub fn with_choices(mut self, screen: &[String]) -> Self {
+        if matches!(self.kind, "permission" | "question") {
+            self.choices = crate::choices::choices(screen)
+                .into_iter()
+                .map(|choice| Choice { key: choice.key, label: choice.label })
+                .collect();
+        }
+        self
     }
 }
 
@@ -334,6 +364,10 @@ mod tests {
             Some(FromPhone::Answer { pane: "1-2".into(), allow: true })
         );
         assert_eq!(
+            read(r#"{"type":"choose","pane":"1-2","key":"esc"}"#),
+            Some(FromPhone::Choose { pane: "1-2".into(), key: "esc".into() })
+        );
+        assert_eq!(
             read(r#"{"type":"new_pane","repo":"/code/acme-web","agent":"codex"}"#),
             Some(FromPhone::NewPane { repo: "/code/acme-web".into(), agent: Some("codex".into()) })
         );
@@ -355,7 +389,11 @@ mod tests {
                 name: "ABC-123".into(),
                 state: "needs_you",
                 agent: Some("claude"),
-                waiting: Some(Waiting { kind: "permission", text: "Bash: pnpm db:migrate".into() }),
+                waiting: Some(Waiting {
+                    kind: "permission",
+                    text: "Bash: pnpm db:migrate".into(),
+                    choices: Vec::new(),
+                }),
                 details: Details::default(),
             }],
         };
@@ -382,10 +420,21 @@ mod tests {
     #[test]
     fn says_what_an_agent_waits_for_in_words() {
         let permission = waiting::Waiting::Permission { tool: "Bash".into(), detail: "pnpm db:migrate".into() };
-        assert_eq!(Waiting::of(&permission), Waiting { kind: "permission", text: "Bash: pnpm db:migrate".into() });
+        assert_eq!(
+            Waiting::of(&permission),
+            Waiting { kind: "permission", text: "Bash: pnpm db:migrate".into(), choices: Vec::new() }
+        );
+        let screen = ["Do you want to proceed?".to_owned(), "❯ 1. Yes".to_owned(), "  2. No (esc)".to_owned()];
+        assert_eq!(
+            Waiting::of(&permission).with_choices(&screen).choices,
+            [Choice { key: "1".into(), label: "Yes".into() }, Choice { key: "esc".into(), label: "No".into() }]
+        );
         let bare = waiting::Waiting::Permission { tool: "linear".into(), detail: String::new() };
         assert_eq!(Waiting::of(&bare).text, "linear");
-        assert_eq!(Waiting::of(&waiting::Waiting::Done(None)), Waiting { kind: "done", text: String::new() });
+        assert_eq!(
+            Waiting::of(&waiting::Waiting::Done(None)),
+            Waiting { kind: "done", text: String::new(), choices: Vec::new() }
+        );
     }
 
     #[test]
