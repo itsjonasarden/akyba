@@ -19,6 +19,7 @@ pub mod format;
 pub mod fuzzy;
 pub mod git;
 pub mod git_graph;
+pub mod github_issues;
 pub mod grid_scroll;
 pub mod hunks;
 pub mod image_zoom;
