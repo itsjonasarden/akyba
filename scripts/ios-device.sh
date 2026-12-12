@@ -11,18 +11,23 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 build="$root/ios/build/device"
 mkdir -p "$build"
 
-# The project without push, for a personal team.
-sed -e '/aps-environment:/d' "$root/ios/project.yml" > "$root/ios/project.device.yml"
-trap 'rm -f "$root/ios/project.device.yml"' EXIT
-(cd "$root/ios" && xcodegen -q --spec project.device.yml --project "$build")
-
-device=$(xcrun devicectl list devices 2>/dev/null | awk '/available \(paired\)/ {print $3; exit}')
+device=$(xcrun devicectl list devices 2>/dev/null | awk '/available \(paired\)|connected/ {print $3; exit}')
 [ -n "$device" ] || { echo "no iPhone plugged in and paired" >&2; exit 1; }
+# xcodebuild knows the phone by its hardware id, which a personal team registers on first build.
+xcrun devicectl device info details --device "$device" --json-output "$build/device.json" >/dev/null
+udid=$(sed -n 's/.*"udid" *: *"\([^"]*\)".*/\1/p' "$build/device.json" | head -1)
 
-xcodebuild -project "$build/Akyba.xcodeproj" -scheme Akyba -configuration Debug \
-  -destination "generic/platform=iOS" -derivedDataPath "$build/derived" \
+# The project without push, for a personal team, generated in place (its entitlements paths are
+# relative to it); the usual project is generated again after.
+sed -e '/aps-environment:/d' "$root/ios/project.yml" > "$root/ios/project.device.yml"
+trap 'rm -f "$root/ios/project.device.yml"; (cd "$root/ios" && xcodegen -q)' EXIT
+(cd "$root/ios" && xcodegen -q --spec project.device.yml)
+
+xcodebuild -project "$root/ios/Akyba.xcodeproj" -scheme Akyba -configuration Debug \
+  -destination "id=$udid" -derivedDataPath "$build/derived" \
+  -allowProvisioningDeviceRegistration \
   -clonedSourcePackagesDirPath "$root/ios/build/packages" \
-  -allowProvisioningUpdates DEVELOPMENT_TEAM="$team" CODE_SIGN_STYLE=Automatic \
+  -allowProvisioningUpdates -skipPackagePluginValidation -skipMacroValidation DEVELOPMENT_TEAM="$team" CODE_SIGN_STYLE=Automatic \
   -quiet build
 
 app="$build/derived/Build/Products/Debug-iphoneos/Akyba.app"
