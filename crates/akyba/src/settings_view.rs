@@ -135,6 +135,8 @@ pub struct SettingsView {
     section: Section,
     search: Entity<InputState>,
     token: Entity<InputState>,
+    /// Linear's API key, with its own hint.
+    linear_key: Entity<InputState>,
     /// Jira's site, email and API token.
     site: Entity<InputState>,
     email: Entity<InputState>,
@@ -168,6 +170,7 @@ impl SettingsView {
         let (ticket_command, codex_command) = commands;
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
         let token = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("pk_…"));
+        let linear_key = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("lin_api_…"));
         let site = cx.new(|cx| InputState::new(window, cx).placeholder("acme.atlassian.net"));
         let email = cx.new(|cx| InputState::new(window, cx).placeholder("you@acme.com"));
         let site_token = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("API token"));
@@ -243,6 +246,7 @@ impl SettingsView {
             section,
             search,
             token,
+            linear_key,
             site,
             email,
             site_token,
@@ -775,8 +779,8 @@ impl SettingsView {
         if connected.has_sprints() {
             rows.push(Row::new(
                 Section::Tracker,
-                "Open sprint only",
-                format!("Only what's in a sprint running now, in {project_name}."),
+                format!("Open {} only", connected.sprint_name()),
+                format!("Only what's in a {} running now, in {project_name}.", connected.sprint_name()),
                 chrome::switch("scope-sprint", scope.current_only, {
                     let (workspace, project, scope) = (self.workspace.clone(), project.to_path_buf(), scope.clone());
                     move |on: &bool, _, cx| {
@@ -791,7 +795,7 @@ impl SettingsView {
     }
 
     /// Connecting a tracker on its own site (Jira): the site, your email and an API token.
-    fn site_row(&self, name: &'static str, where_to_get_one: &str, status: &str) -> Row {
+    fn site_row(&self, name: &'static str, create_at: &'static str, status: &str) -> Row {
         let connect = {
             let (workspace, site, email, token) =
                 (self.workspace.clone(), self.site.clone(), self.email.clone(), self.site_token.clone());
@@ -809,9 +813,7 @@ impl SettingsView {
         Row::new(
             Section::Tracker,
             format!("Connect {name}"),
-            format!(
-                "Your site, your email and an API token ({where_to_get_one}); Akyba keeps them in a file only you can read. {status}"
-            ),
+            format!("Your site, email and an API token. Akyba keeps them only on this Mac. {status}"),
             div()
                 .flex()
                 .items_center()
@@ -819,6 +821,7 @@ impl SettingsView {
                 .child(div().flex_1().child(crate::chrome::input(&self.site)))
                 .child(div().flex_1().child(crate::chrome::input(&self.email)))
                 .child(div().flex_1().child(crate::chrome::input(&self.site_token)))
+                .child(create_token("tracker-create-site", create_at))
                 .child(connect),
         )
         .wide()
@@ -828,9 +831,10 @@ impl SettingsView {
     fn connect_rows(&self, kind: tracker::Kind, name: &'static str, status: &str) -> Vec<Row> {
         let mut rows = Vec::new();
 
-        if let tracker::Connect::Token { where_to_get_one } = kind.connect() {
+        if let tracker::Connect::Token { create_at } = kind.connect() {
             let connect = {
-                let (workspace, token) = (self.workspace.clone(), self.token.clone());
+                let field = if kind == tracker::Kind::Linear { &self.linear_key } else { &self.token };
+                let (workspace, token) = (self.workspace.clone(), field.clone());
                 chrome::button("tracker-connect", "Connect", None, true).on_click(move |_, _, cx| {
                     let value = token.read(cx).value().trim().to_owned();
                     if !value.is_empty() {
@@ -843,21 +847,24 @@ impl SettingsView {
                 Row::new(
                     Section::Tracker,
                     format!("Connect {name}"),
-                    format!(
-                        "Paste a personal API token ({where_to_get_one}); Akyba keeps it in a file only you can read. {status}"
-                    ),
+                    format!("A personal token. Akyba keeps it only on this Mac. {status}"),
                     div()
                         .flex()
                         .items_center()
                         .gap(len(space::SPACE_2))
-                        .child(div().flex_1().child(crate::chrome::input(&self.token)))
+                        .child(div().flex_1().child(crate::chrome::input(if kind == tracker::Kind::Linear {
+                            &self.linear_key
+                        } else {
+                            &self.token
+                        })))
+                        .child(create_token("tracker-create", create_at))
                         .child(connect),
                 )
                 .wide(),
             );
         }
-        if let tracker::Connect::Site { where_to_get_one } = kind.connect() {
-            rows.push(self.site_row(name, where_to_get_one, status));
+        if let tracker::Connect::Site { create_at } = kind.connect() {
+            rows.push(self.site_row(name, create_at, status));
         }
         if let tracker::Connect::Cli { command } = kind.connect() {
             let check = {
@@ -1309,4 +1316,9 @@ pub fn open(
     window.open_dialog(cx, move |dialog, _, _| {
         chrome::dialog(dialog, "Settings", akyba_design::size::DIALOG_LARGE, view.clone())
     });
+}
+
+/// "Create a token": opens the page where the tracker makes one, signed in as you there.
+fn create_token(id: &'static str, url: &'static str) -> gpui_kit::Stateful<gpui_kit::Div> {
+    chrome::button(id, "Create a token", None, false).on_click(move |_, _, cx| cx.open_url(url))
 }

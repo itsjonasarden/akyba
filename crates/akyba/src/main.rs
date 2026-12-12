@@ -21,6 +21,7 @@ mod jira;
 mod keymap;
 mod languages;
 mod lineage_view;
+mod linear;
 mod lsp;
 mod menu;
 mod menu_bar;

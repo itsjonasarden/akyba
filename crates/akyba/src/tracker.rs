@@ -32,6 +32,10 @@ pub trait Tracker: Send + Sync {
     fn has_sprints(&self) -> bool {
         false
     }
+    /// What it calls a sprint ("cycle" in Linear).
+    fn sprint_name(&self) -> &'static str {
+        "sprint"
+    }
     /// Whether its tickets belong to a repository, so a repo shows its own (GitHub).
     fn keeps_to_repo(&self) -> bool {
         false
@@ -48,10 +52,10 @@ pub struct Reach {
 
 /// How a tracker is connected, so Settings can draw it.
 pub enum Connect {
-    /// A personal token pasted in, with where to get one.
-    Token { where_to_get_one: &'static str },
-    /// A site, an email and an API token, with where to get the token.
-    Site { where_to_get_one: &'static str },
+    /// A personal token pasted in, and the page that makes one.
+    Token { create_at: &'static str },
+    /// A site, an email and an API token, and the page that makes the token.
+    Site { create_at: &'static str },
     /// Signed in with a command-line tool that keeps the sign-in, with the command that does it.
     Cli { command: &'static str },
     /// Nothing to set up (the demo's made-up tickets).
@@ -78,6 +82,7 @@ pub enum Kind {
     #[serde(rename = "github")]
     GitHub,
     Jira,
+    Linear,
     /// The demo's made-up tickets, never saved as a choice.
     #[serde(skip)]
     MadeUp,
@@ -85,7 +90,7 @@ pub enum Kind {
 
 impl Kind {
     /// What Settings offers to choose.
-    pub const CHOICES: [Self; 4] = [Self::None, Self::ClickUp, Self::GitHub, Self::Jira];
+    pub const CHOICES: [Self; 5] = [Self::None, Self::ClickUp, Self::GitHub, Self::Jira, Self::Linear];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -93,6 +98,7 @@ impl Kind {
             Self::ClickUp => "ClickUp",
             Self::GitHub => "GitHub Issues",
             Self::Jira => "Jira",
+            Self::Linear => "Linear",
             Self::MadeUp => "Made-up tickets",
         }
     }
@@ -101,15 +107,16 @@ impl Kind {
     pub fn example_key(self) -> &'static str {
         match self {
             Self::GitHub => "#12",
-            Self::None | Self::ClickUp | Self::Jira | Self::MadeUp => "ABC-123",
+            Self::None | Self::ClickUp | Self::Jira | Self::Linear | Self::MadeUp => "ABC-123",
         }
     }
 
     pub fn connect(self) -> Connect {
         match self {
-            Self::ClickUp => Connect::Token { where_to_get_one: "ClickUp → Settings → Apps" },
+            Self::ClickUp => Connect::Token { create_at: "https://app.clickup.com/settings/apps" },
             Self::GitHub => Connect::Cli { command: "gh auth login" },
-            Self::Jira => Connect::Site { where_to_get_one: "id.atlassian.com → Security → API tokens" },
+            Self::Jira => Connect::Site { create_at: "https://id.atlassian.com/manage-profile/security/api-tokens" },
+            Self::Linear => Connect::Token { create_at: "https://linear.app/settings/account/security" },
             Self::None | Self::MadeUp => Connect::Nothing,
         }
     }
@@ -123,6 +130,7 @@ impl Kind {
                 crate::github::GitHubIssues.account().is_ok().then(|| Arc::new(crate::github::GitHubIssues) as _)
             }
             Self::Jira => crate::jira::saved().map(|jira| Arc::new(jira) as _),
+            Self::Linear => crate::linear::saved().map(|linear| Arc::new(linear) as _),
             Self::None | Self::MadeUp => None,
         }
     }
@@ -143,6 +151,12 @@ impl Kind {
                 crate::jira::save(&tracker)?;
                 Ok((Arc::new(tracker), account))
             }
+            Self::Linear => {
+                let tracker = crate::linear::Linear { key: credentials.token.trim().to_owned() };
+                let account = tracker.account()?;
+                crate::linear::save(&tracker)?;
+                Ok((Arc::new(tracker), account))
+            }
             Self::GitHub | Self::None | Self::MadeUp => Err("There is nothing to connect.".to_owned()),
         }
     }
@@ -152,6 +166,7 @@ impl Kind {
         match self {
             Self::ClickUp => crate::clickup::forget_token(),
             Self::Jira => crate::jira::forget(),
+            Self::Linear => crate::linear::forget(),
             Self::None | Self::GitHub | Self::MadeUp => {}
         }
     }
