@@ -163,7 +163,7 @@ mod tests {
 
     #[test]
     fn makes_a_host_name_tailscale_takes() {
-        assert_eq!(host_name("Jonas’s MacBook Pro"), "akyba-jonas-s-macbook-pro");
+        assert_eq!(host_name("Sam’s MacBook Pro"), "akyba-sam-s-macbook-pro");
         assert_eq!(host_name("Studio"), "akyba-studio");
         assert_eq!(host_name("  !!  "), "akyba");
         assert!(host_name(&"x".repeat(200)).len() <= 63);

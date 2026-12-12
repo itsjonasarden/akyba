@@ -15,7 +15,7 @@ const MAX_NAME: usize = 60;
 pub struct Device {
     /// Akyba's own id for it, to remove it by.
     pub id: String,
-    /// What the phone calls itself (`Jonas's iPhone`), as it said when it asked.
+    /// What the phone calls itself (`Sam's iPhone`), as it said when it asked.
     pub name: String,
     /// When it was allowed, in Unix seconds.
     pub paired_at: i64,
@@ -103,10 +103,10 @@ mod tests {
     #[test]
     fn an_allowed_phone_connects_with_its_token_until_removed() {
         let mut devices = Devices::default();
-        let token = devices.allow("Jonas's iPhone", 1_700_000_000).expect("a token");
+        let token = devices.allow("Sam's iPhone", 1_700_000_000).expect("a token");
         assert_eq!(token.len(), 64);
         let device = devices.with_token(&token).expect("the phone").clone();
-        assert_eq!(device.name, "Jonas's iPhone");
+        assert_eq!(device.name, "Sam's iPhone");
         assert_eq!(devices.with_token("not the token"), None);
         assert_eq!(devices.with_token(""), None);
         assert!(devices.remove(&device.id));
@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn cleans_names_for_showing() {
-        assert_eq!(clean_name("  Jonas's iPhone \n"), "Jonas's iPhone");
+        assert_eq!(clean_name("  Sam's iPhone \n"), "Sam's iPhone");
         assert_eq!(clean_name("evil\u{1b}[2Jname"), "evil[2Jname");
         assert_eq!(clean_name(""), "A phone");
         assert_eq!(clean_name(&"x".repeat(500)).len(), MAX_NAME);

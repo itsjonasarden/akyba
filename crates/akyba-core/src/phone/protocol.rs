@@ -312,8 +312,8 @@ mod tests {
         );
         assert_eq!(read(r#"{"type":"hello","token":"ab12"}"#), Some(FromPhone::Hello { token: "ab12".into() }));
         assert_eq!(
-            read(r#"{"type":"pair","name":"Jonas's iPhone"}"#),
-            Some(FromPhone::Pair { name: "Jonas's iPhone".into() })
+            read(r#"{"type":"pair","name":"Sam's iPhone"}"#),
+            Some(FromPhone::Pair { name: "Sam's iPhone".into() })
         );
         assert_eq!(
             read(r#"{"type":"attach","pane":"1-2","cols":44,"rows":30}"#),
