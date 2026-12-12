@@ -23,13 +23,13 @@ sed -e '/aps-environment:/d' "$root/ios/project.yml" > "$root/ios/project.device
 trap 'rm -f "$root/ios/project.device.yml"; (cd "$root/ios" && xcodegen -q)' EXIT
 (cd "$root/ios" && xcodegen -q --spec project.device.yml)
 
-xcodebuild -project "$root/ios/Akyba.xcodeproj" -scheme Akyba -configuration Debug \
+xcodebuild -project "$root/ios/Akyba.xcodeproj" -scheme Akyba -configuration Release \
   -destination "id=$udid" -derivedDataPath "$build/derived" \
   -allowProvisioningDeviceRegistration \
   -clonedSourcePackagesDirPath "$root/ios/build/packages" \
   -allowProvisioningUpdates -skipPackagePluginValidation -skipMacroValidation DEVELOPMENT_TEAM="$team" CODE_SIGN_STYLE=Automatic \
   -quiet clean build
 
-app="$build/derived/Build/Products/Debug-iphoneos/Akyba.app"
+app="$build/derived/Build/Products/Release-iphoneos/Akyba.app"
 xcrun devicectl device install app --device "$device" "$app"
 echo "Installed. On the phone, trust the developer once: Settings → General → VPN & Device Management."
