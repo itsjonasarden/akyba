@@ -426,13 +426,40 @@ enum OpenedFiles {
     static func write(_ data: Data, name: String) -> URL? {
         let folder = FileManager.default.temporaryDirectory.appending(path: "opened", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let url = folder.appending(path: name.isEmpty ? "File" : name)
+        let url = folder.appending(path: fileName(name, for: data))
         do {
             try data.write(to: url, options: .atomic)
             return url
         } catch {
             return nil
         }
+    }
+
+    /// The name with an extension Quick Look can go by: a picture pasted into Claude Code is named
+    /// "Image #1", without one, and Quick Look shows such a file as unknown data.
+    static func fileName(_ name: String, for data: Data) -> String {
+        let name = name.isEmpty ? "File" : name.replacingOccurrences(of: "/", with: "-")
+        guard (name as NSString).pathExtension.isEmpty, let kind = kind(of: data) else { return name }
+        return name + "." + kind
+    }
+
+    /// What the first bytes say the file is.
+    private static func kind(of data: Data) -> String? {
+        let head = [UInt8](data.prefix(12))
+        func starts(_ bytes: [UInt8], at offset: Int = 0) -> Bool {
+            head.count >= offset + bytes.count && Array(head[offset..<offset + bytes.count]) == bytes
+        }
+        if starts([0x89, 0x50, 0x4E, 0x47]) { return "png" }
+        if starts([0xFF, 0xD8, 0xFF]) { return "jpg" }
+        if starts([0x47, 0x49, 0x46, 0x38]) { return "gif" }
+        if starts([0x52, 0x49, 0x46, 0x46]), starts([0x57, 0x45, 0x42, 0x50], at: 8) { return "webp" }
+        if starts([0x25, 0x50, 0x44, 0x46]) { return "pdf" }
+        if starts([0x66, 0x74, 0x79, 0x70], at: 4) {
+            let brand = String(decoding: head.count >= 12 ? head[8..<12] : [], as: UTF8.self)
+            if ["heic", "heix", "mif1"].contains(brand) { return "heic" }
+            return brand == "qt  " ? "mov" : "mp4"
+        }
+        return nil
     }
 }
 

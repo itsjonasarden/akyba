@@ -163,6 +163,14 @@ struct ProtocolTests {
         #expect(asked?["agent"] as? String == "a1")
     }
 
+    @Test func namesAPictureSoQuickLookShowsIt() {
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        #expect(OpenedFiles.fileName("Image #1", for: png) == "Image #1.png")
+        #expect(OpenedFiles.fileName("shot.png", for: png) == "shot.png")
+        #expect(OpenedFiles.fileName("Image #2", for: Data([0xFF, 0xD8, 0xFF, 0xE0])) == "Image #2.jpg")
+        #expect(OpenedFiles.fileName("notes", for: Data("hello".utf8)) == "notes")
+    }
+
     @Test func opensALocalServerThroughTheTailnet() throws {
         let json = #"{"id":"1-2","repo":"r","name":"acme-web","state":"working","details":{},"servers":[{"port":5173,"url":"http://sams-macbook.acme.ts.net:5173"}]}"#
         let pane = try JSONDecoder().decode(Pane.self, from: Data(json.utf8))
