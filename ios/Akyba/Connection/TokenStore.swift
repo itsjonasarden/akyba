@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 /// Where each Mac's token is kept.
-protocol TokenStoring: Sendable {
+nonisolated protocol TokenStoring: Sendable {
     func token(for mac: UUID) -> String?
     func save(_ token: String, for mac: UUID)
     func delete(for mac: UUID)
@@ -10,7 +10,7 @@ protocol TokenStoring: Sendable {
 
 /// Tokens in the Keychain, this device only, readable after the first unlock (so the app can
 /// reconnect in the background).
-struct KeychainTokenStore: TokenStoring {
+nonisolated struct KeychainTokenStore: TokenStoring {
     private enum Constants {
         /// The Keychain service every Mac's token is kept under.
         static let service = "dev.akyba.phone.mac-token"
@@ -49,7 +49,7 @@ struct KeychainTokenStore: TokenStoring {
 }
 
 /// Tokens in memory, for previews and tests.
-final class MemoryTokenStore: TokenStoring, @unchecked Sendable {
+nonisolated final class MemoryTokenStore: TokenStoring, @unchecked Sendable {
     private let lock = NSLock()
     private var tokens: [UUID: String] = [:]
 

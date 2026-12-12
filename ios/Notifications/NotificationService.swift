@@ -2,7 +2,7 @@ import UserNotifications
 
 /// Opens a notification's sealed words with this phone's push key, so it says which agent and what
 /// it waits for. If they won't open, the plain line Apple carried shows.
-final class NotificationService: UNNotificationServiceExtension {
+nonisolated final class NotificationService: UNNotificationServiceExtension {
     override func didReceive(
         _ request: UNNotificationRequest,
         withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void

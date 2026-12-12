@@ -4,7 +4,7 @@ import Security
 
 /// A notification's words as the Mac sealed them (AES-256-GCM, nonce + ciphertext + tag), opened
 /// with this phone's push key. The relay and Apple carry only what kind of thing happened.
-struct SealedAlert: Decodable, Equatable, Sendable {
+nonisolated struct SealedAlert: Decodable, Equatable, Sendable {
     let pane: String
     let kind: String
     let title: String
@@ -23,7 +23,7 @@ struct SealedAlert: Decodable, Equatable, Sendable {
 
 /// This phone's push key: made once, kept in the Keychain where the notification extension can read
 /// it too, given to every Mac it trusts.
-enum PushKey {
+nonisolated enum PushKey {
     private enum Constants {
         static let service = "dev.akyba.phone.push-key"
         static let account = "push-key"

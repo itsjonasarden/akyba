@@ -7,8 +7,16 @@ options:
   createIntermediateGroups: true
 settings:
   base:
+    # What Xcode 26's own new-app template sets: Swift 6 mode, code on the main actor unless it says
+    # otherwise, Swift 6.2's approachable concurrency, string catalogs.
     SWIFT_VERSION: '6.0'
     SWIFT_STRICT_CONCURRENCY: complete
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: 'YES'
+    SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY: 'YES'
+    LOCALIZATION_PREFERS_STRING_CATALOGS: 'YES'
+    STRING_CATALOG_GENERATE_SYMBOLS: 'YES'
+    ENABLE_USER_SCRIPT_SANDBOXING: 'YES'
     MARKETING_VERSION: '0.1.0'
     CURRENT_PROJECT_VERSION: '1'
     DEVELOPMENT_TEAM: ''
@@ -27,7 +35,8 @@ targets:
       - path: ../crates/akyba/assets/fonts
         buildPhase: resources
         includes:
-          - '*.ttf'
+          - 'Rajdhani-*.ttf'
+          - 'JetBrainsMono-*.ttf'
     dependencies:
       - package: SwiftTerm
       - target: AkybaWidgets
@@ -50,10 +59,6 @@ targets:
           - Rajdhani-Medium.ttf
           - Rajdhani-SemiBold.ttf
           - Rajdhani-Bold.ttf
-          - Urbanist-Regular.ttf
-          - Urbanist-Medium.ttf
-          - Urbanist-SemiBold.ttf
-          - Urbanist-Light.ttf
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -79,10 +84,21 @@ targets:
     sources:
       - Widgets
       - Shared
+      - path: Akyba/Design/Tokens.generated.swift
+      - path: ../crates/akyba/assets/fonts
+        buildPhase: resources
+        includes:
+          - 'Rajdhani-*.ttf'
+          - 'JetBrainsMono-Regular.ttf'
     info:
       path: Widgets/Info.plist
       properties:
         CFBundleDisplayName: Akyba
+        UIAppFonts:
+          - Rajdhani-Medium.ttf
+          - Rajdhani-SemiBold.ttf
+          - Rajdhani-Bold.ttf
+          - JetBrainsMono-Regular.ttf
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:

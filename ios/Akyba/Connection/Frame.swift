@@ -2,7 +2,7 @@ import Foundation
 
 /// A pane's terminal bytes in one binary WebSocket frame: the length of the pane's id (one byte),
 /// the id, then the bytes. The same both ways.
-enum Frame {
+nonisolated enum Frame {
     static func make(pane: String, bytes: some Collection<UInt8>) -> Data {
         let id = Array(pane.utf8.prefix(255))
         var frame = Data(capacity: 1 + id.count + bytes.count)
