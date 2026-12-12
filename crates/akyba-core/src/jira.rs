@@ -5,10 +5,61 @@
 
 use serde::Deserialize;
 
-use crate::tracker::{Stage, Ticket};
+use crate::tracker::{Choice, Scope, Stage, Ticket};
 
-/// What the search asks for: open issues assigned to you, freshest first.
-pub const JQL: &str = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC";
+/// What the search asks for: open issues assigned to you, in the scope's projects and sprint,
+/// freshest first.
+pub fn jql(scope: &Scope) -> String {
+    let mut clauses = vec!["assignee = currentUser()".to_owned(), "statusCategory != Done".to_owned()];
+    if !scope.groups.is_empty() {
+        let keys: Vec<String> = scope.groups.iter().map(|key| format!("\"{}\"", key.replace('"', ""))).collect();
+        clauses.push(format!("project in ({})", keys.join(", ")));
+    }
+    if scope.current_only {
+        clauses.push("sprint in openSprints()".to_owned());
+    }
+    format!("{} ORDER BY updated DESC", clauses.join(" AND "))
+}
+
+/// Jira's answer to a search it refused, in a sentence of ours where its own says little: a
+/// project without sprints asked for its open sprint.
+pub fn explain_refusal(body: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Refusal {
+        #[serde(default)]
+        error_messages: Vec<String>,
+    }
+    let message = serde_json::from_str::<Refusal>(body).ok()?.error_messages.join(" ");
+    if message.is_empty() {
+        return None;
+    }
+    if message.to_lowercase().contains("sprint") {
+        return Some("This project has no sprints; turn off Open sprint only.".to_owned());
+    }
+    Some(message)
+}
+
+/// The projects you can see, from `/rest/api/3/project/search`: their keys and names, and whether
+/// another page follows.
+pub fn parse_projects(json: &str) -> Result<(Vec<Choice>, bool), serde_json::Error> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Projects {
+        #[serde(default)]
+        values: Vec<Project>,
+        #[serde(default)]
+        is_last: bool,
+    }
+    #[derive(Deserialize)]
+    struct Project {
+        key: String,
+        name: String,
+    }
+    let projects: Projects = serde_json::from_str(json)?;
+    let choices = projects.values.into_iter().map(|project| Choice { id: project.key, name: project.name }).collect();
+    Ok((choices, !projects.is_last))
+}
 /// The fields each issue comes with.
 pub const FIELDS: &str = "summary,status,priority,duedate,labels,project,issuetype";
 
@@ -177,6 +228,33 @@ mod tests {
         let second = &page.tickets[1];
         assert_eq!((second.stage, second.priority.as_deref(), second.due), (Some(Stage::ToDo), Some("normal"), None));
         assert_eq!(page.next.as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn the_scope_narrows_the_search() {
+        let open = jql(&Scope::default());
+        assert_eq!(open, "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC");
+        let projects = Scope { groups: vec!["ABC".into(), "XYZ".into()], ..Scope::default() };
+        assert!(jql(&projects).contains(r#"AND project in ("ABC", "XYZ") ORDER BY"#));
+        let sprint = Scope { current_only: true, ..Scope::default() };
+        assert!(jql(&sprint).ends_with("AND sprint in openSprints() ORDER BY updated DESC"));
+        let both = Scope { groups: vec!["ABC".into()], current_only: true, everywhere: false };
+        assert!(jql(&both).contains(r#"project in ("ABC") AND sprint in openSprints()"#));
+    }
+
+    #[test]
+    fn a_refusal_about_sprints_says_what_to_do() {
+        let body = r#"{"errorMessages": ["Field 'sprint' does not exist or you do not have permission to view it."]}"#;
+        assert_eq!(explain_refusal(body).as_deref(), Some("This project has no sprints; turn off Open sprint only."));
+        assert_eq!(explain_refusal(r#"{"errorMessages": ["Something else."]}"#).as_deref(), Some("Something else."));
+        assert_eq!(explain_refusal("not json"), None);
+    }
+
+    #[test]
+    fn projects_are_choices() {
+        let (choices, more) =
+            parse_projects(r#"{"values": [{"key": "ABC", "name": "Acme Web"}], "isLast": true}"#).expect("parses");
+        assert_eq!((choices, more), (vec![Choice { id: "ABC".into(), name: "Acme Web".into() }], false));
     }
 
     #[test]

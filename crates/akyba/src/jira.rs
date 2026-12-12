@@ -93,7 +93,7 @@ impl crate::tracker::Tracker for Jira {
             let page_token = next.as_ref().map(|token| format!("&nextPageToken={}", encode(token))).unwrap_or_default();
             let path = format!(
                 "/rest/api/3/search/jql?jql={}&fields={}&maxResults=100{page_token}",
-                encode(jira::JQL),
+                encode(&jira::jql(&akyba_core::tracker::Scope::default())),
                 jira::FIELDS
             );
             let page = jira::parse_search(&self.get(&agent, &path)?, &self.site).map_err(|error| error.to_string())?;

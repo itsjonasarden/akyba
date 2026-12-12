@@ -47,6 +47,36 @@ impl Ticket {
     }
 }
 
+/// Which of your tickets a repo shows, as its settings keep it per tracker. Nothing chosen is
+/// everything assigned to you (on GitHub, everything in the repo's own issues).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Scope {
+    /// The tracker's groups to keep to, by its own ids: Jira's project keys, ClickUp's spaces.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<String>,
+    /// Only what's in the current sprint (Jira).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub current_only: bool,
+    /// GitHub: every repository's issues, not only this repo's.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub everywhere: bool,
+}
+
+impl Scope {
+    /// Whether nothing narrows it.
+    pub fn is_open(&self) -> bool {
+        self.groups.is_empty() && !self.current_only
+    }
+}
+
+/// Something a scope can keep to, as Settings offers it: the tracker's id and its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub id: String,
+    pub name: String,
+}
+
 /// Where a ticket's status sits in the work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
@@ -151,6 +181,18 @@ pub fn by_status(tickets: &[Ticket]) -> Vec<(&str, Vec<&Ticket>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_scope_is_everything() {
+        let scope: Scope = serde_json::from_str("{}").expect("parses");
+        assert!(scope.is_open() && !scope.everywhere);
+        assert_eq!(serde_json::to_string(&Scope::default()).expect("writes"), "{}");
+        let narrowed = Scope { groups: vec!["ABC".into()], current_only: true, everywhere: false };
+        assert_eq!(
+            serde_json::from_str::<Scope>(&serde_json::to_string(&narrowed).expect("writes")).expect("reads"),
+            narrowed
+        );
+    }
 
     fn ticket(key: &str, status: &str) -> Ticket {
         Ticket {

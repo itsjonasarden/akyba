@@ -143,6 +143,15 @@ pub fn parse_spaces(json: &str) -> Result<Vec<(String, String)>, serde_json::Err
     serde_json::from_str::<Body>(json).map(|body| body.spaces.into_iter().map(|space| (space.id, space.name)).collect())
 }
 
+/// The path that lists a workspace's open tasks assigned to `user`, one page, kept to the scope's
+/// spaces when it names any.
+pub fn tasks_path(workspace: &str, user: u64, page: usize, scope: &crate::tracker::Scope) -> String {
+    let spaces: String = scope.groups.iter().flat_map(|space| ["&space_ids[]=", space.as_str()]).collect();
+    format!(
+        "/team/{workspace}/task?assignees[]={user}&include_closed=false&subtasks=true&order_by=updated&page={page}{spaces}"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,6 +177,14 @@ mod tests {
         assert_eq!(tasks[0].ticket.status, "building");
         assert_eq!(tasks[0].ticket.list.as_deref(), Some("Inbox"));
         assert_eq!(tasks[1].ticket.key(), "86c1abc3", "without a custom id, ClickUp's id names it");
+    }
+
+    #[test]
+    fn tasks_keep_to_the_scopes_spaces() {
+        let open = tasks_path("9", 7, 0, &crate::tracker::Scope::default());
+        assert_eq!(open, "/team/9/task?assignees[]=7&include_closed=false&subtasks=true&order_by=updated&page=0");
+        let spaces = crate::tracker::Scope { groups: vec!["11".into(), "12".into()], ..Default::default() };
+        assert!(tasks_path("9", 7, 1, &spaces).ends_with("&page=1&space_ids[]=11&space_ids[]=12"));
     }
 
     #[test]
