@@ -1,0 +1,198 @@
+import SwiftUI
+
+/// Under an agent's conversation, as Claude Code draws under its prompt: the model, how full the
+/// context is, and the subagents still running. Tapping the subagents lists them.
+struct AgentStatusLine: View {
+    @Environment(\.theme) private var theme
+    let pane: Pane
+    let conversation: Conversation?
+    let openAgents: () -> Void
+
+    var body: some View {
+        let agents = conversation?.agents ?? []
+        let model = conversation?.model ?? pane.model
+        let context = conversation?.context ?? pane.context
+        let running = agents.filter { $0.status == .running }.count
+        if model != nil || context != nil || !agents.isEmpty {
+            HStack(spacing: Spacing.between) {
+                if let model {
+                    Text(model)
+                }
+                if let context {
+                    if model != nil { Text(verbatim: "·") }
+                    ContextBar(used: context)
+                    Text(verbatim: "\(Int(context.rounded()))%")
+                        .foregroundStyle(context >= 80 ? theme.palette.orange.color : theme.palette.inkFaint.color)
+                }
+                Spacer(minLength: 0)
+                if !agents.isEmpty {
+                    Button(action: openAgents) {
+                        HStack(spacing: Spacing.chip) {
+                            AkybaIcon(name: "bot", size: IconSize.inline)
+                            Text(verbatim: "\(running > 0 ? running : agents.count)")
+                        }
+                        .foregroundStyle(running > 0 ? theme.palette.blue.color : theme.palette.inkFaint.color)
+                        .frame(minHeight: Size.target)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(running > 0 ? "^[\(running) subagent](inflect: true) running" : "^[\(agents.count) subagent](inflect: true)"))
+                }
+            }
+            .font(.custom("JetBrainsMonoRoman-Regular", size: 13, relativeTo: .footnote))
+            .foregroundStyle(theme.palette.inkFaint.color)
+            .frame(minHeight: 20)
+            .accessibilityElement(children: .contain)
+        }
+    }
+}
+
+/// How full the context is, as a short bar: neutral, orange once it nears full.
+private struct ContextBar: View {
+    @Environment(\.theme) private var theme
+    let used: Double
+
+    var body: some View {
+        let fraction = min(max(used / 100, 0), 1)
+        ZStack(alignment: .leading) {
+            Rectangle().fill(Color.tone(Tone.pressed))
+            Rectangle()
+                .fill(used >= 80 ? theme.palette.orange.color : theme.palette.inkMuted.color)
+                .frame(width: 56 * fraction)
+        }
+        .frame(width: 56, height: 8)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The subagents a pane's agent started: running ones first, each opening its own conversation.
+struct SubagentsSheet: View {
+    @Environment(\.theme) private var theme
+    let pane: String
+    let agents: [Subagent]
+    let session: MacSession
+    let openFile: (String) -> Void
+    @State private var opened: Subagent?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 0) {
+                    let sorted = agents.filter { $0.status == .running } + agents.filter { $0.status != .running }
+                    ForEach(Array(sorted.enumerated()), id: \.element.id) { index, agent in
+                        if index > 0 { Hairline() }
+                        Button { opened = agent } label: { SubagentSummary(agent: agent).padding(Spacing.edge) }
+                            .buttonStyle(.plain)
+                    }
+                }
+                .panel()
+                .padding(Spacing.edge)
+            }
+            .navigationDestination(item: $opened) { agent in
+                SubagentScreen(pane: pane, agent: agent, session: session, openFile: openFile)
+            }
+            .background(theme.palette.ground.color)
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(0)
+        .presentationBackground(theme.palette.ground.color)
+    }
+}
+
+/// A subagent in two lines: its kind and what it's for, then what it's doing or how it went.
+struct SubagentSummary: View {
+    @Environment(\.theme) private var theme
+    let agent: Subagent
+    /// Off where it heads its own conversation rather than opening it.
+    var opens = true
+
+    var body: some View {
+        let tint: Color = switch agent.status {
+        case .running: theme.palette.blue.color
+        case .error: theme.palette.red.color
+        case .ok: theme.palette.inkFaint.color
+        }
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.iconGap) {
+            AkybaIcon(name: "bot", size: IconSize.inline)
+                .foregroundStyle(tint)
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(agent.description.isEmpty ? agent.type : agent.description)
+                    .textStyle(.body)
+                    .foregroundStyle(theme.palette.ink.color)
+                    .lineLimit(2)
+                HStack(spacing: Spacing.chip) {
+                    if !agent.type.isEmpty, !agent.description.isEmpty { Text(agent.type + " ·") }
+                    if agent.status == .error {
+                        Text("failed").foregroundStyle(theme.palette.red.color)
+                    } else if agent.status == .running, let last = agent.last {
+                        Text(last).lineLimit(1)
+                    } else {
+                        Text("^[\(agent.steps) step](inflect: true)")
+                    }
+                }
+                .font(.custom("JetBrainsMonoRoman-Regular", size: 13, relativeTo: .footnote))
+                .foregroundStyle(theme.palette.inkMuted.color)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if opens {
+                AkybaIcon(name: "chevron-right", size: IconSize.inline)
+                    .foregroundStyle(theme.palette.inkFaint.color)
+            }
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// One subagent's own conversation, read-only, asked again while it runs.
+struct SubagentScreen: View {
+    @Environment(\.theme) private var theme
+    let pane: String
+    let agent: Subagent
+    let session: MacSession
+    let openFile: (String) -> Void
+
+    var body: some View {
+        let page = session.subagentPages[agent.id]
+        let live = session.conversations[pane]?.agents.first { $0.id == agent.id } ?? agent
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: Spacing.edge) {
+                SubagentSummary(agent: live, opens: false)
+                if page?.earlier != nil {
+                    Button(String(localized: "Earlier")) { session.askSubagent(agent.id, in: pane, earlier: true) }
+                        .buttonStyle(.akyba)
+                        .frame(maxWidth: .infinity)
+                }
+                if let page {
+                    ChatTurns(turns: page.turns, agents: [:], pane: pane, session: session, openFile: openFile, openImage: { _, _ in }, openAgent: { _ in })
+                } else {
+                    Text("Reading its conversation…")
+                        .textStyle(.secondary)
+                        .foregroundStyle(theme.palette.inkFaint.color)
+                }
+            }
+            .padding(Spacing.edge)
+        }
+        .defaultScrollAnchor(.bottom)
+        .background(theme.palette.ground.color)
+        .navigationTitle(live.type)
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: agent.id) {
+            session.askSubagent(agent.id, in: pane)
+            // Asked again while it works: the Mac sends a subagent's page when asked.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3))
+                let status = session.conversations[pane]?.agents.first { $0.id == agent.id }?.status ?? agent.status
+                guard status == .running else { break }
+                session.askSubagent(agent.id, in: pane)
+            }
+            session.askSubagent(agent.id, in: pane)
+        }
+    }
+}
+
+extension Subagent: Hashable {
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}

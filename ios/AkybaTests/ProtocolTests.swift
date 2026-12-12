@@ -141,6 +141,28 @@ struct ProtocolTests {
         #expect(MarkdownText.filePath(URL(string: "https://example.com")!) == nil)
     }
 
+    @Test func readsTheModelContextAndSubagents() throws {
+        let pane = try JSONDecoder().decode(Pane.self, from: Data(#"{"id":"1-2","repo":"/r","name":"acme-web","state":"working","agent":"claude","details":{},"model":"Opus 5.5","context":34.6}"#.utf8))
+        #expect(pane.model == "Opus 5.5")
+        #expect(pane.context == 34.6)
+        let chat = try JSONDecoder().decode(MacMessage.self, from: Data(#"{"type":"chat","pane":"1-2","turns":[{"id":"t1","who":"tool","text":"Task: Check filters","tool":"Task","title":"Task: Check filters","status":"running","agent":"a1"}],"agents":[{"id":"a1","type":"Explore","description":"Check filters","status":"running","steps":3,"last":"Read src/a.ts"}]}"#.utf8))
+        guard case .chat(let page) = chat else { Issue.record("not a chat"); return }
+        #expect(page.turns[0].subagent == "a1")
+        #expect(page.agents == [Subagent(id: "a1", type: "Explore", description: "Check filters", status: .running, steps: 3, last: "Read src/a.ts")])
+        let update = try JSONDecoder().decode(MacMessage.self, from: Data(#"{"type":"chat_update","pane":"1-2","context":25,"agents":[{"id":"a1","type":"Explore","description":"Check filters","status":"ok","steps":9}]}"#.utf8))
+        guard case .chatUpdate(_, let turns, let agents, _, _) = update else { Issue.record("not an update"); return }
+        #expect(turns.isEmpty)
+        #expect(agents?.first?.status == .ok)
+        guard case .chatUpdate(_, _, _, let model, let context) = update else { return }
+        #expect(model == nil)
+        #expect(context == 25)
+        let own = try JSONDecoder().decode(MacMessage.self, from: Data(#"{"type":"conversation","pane":"1-2","agent_id":"a1","turns":[],"earlier":null}"#.utf8))
+        guard case .conversation(let subagent) = own else { Issue.record("not a page"); return }
+        #expect(subagent.agentID == "a1")
+        let asked = try JSONSerialization.jsonObject(with: JSONEncoder().encode(PhoneMessage.conversation(pane: "1-2", before: nil, agent: "a1"))) as? [String: Any]
+        #expect(asked?["agent"] as? String == "a1")
+    }
+
     @Test func opensALocalServerThroughTheTailnet() throws {
         let json = #"{"id":"1-2","repo":"r","name":"acme-web","state":"working","details":{},"servers":[{"port":5173,"url":"http://sams-macbook.acme.ts.net:5173"}]}"#
         let pane = try JSONDecoder().decode(Pane.self, from: Data(json.utf8))

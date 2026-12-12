@@ -45,7 +45,8 @@ struct PaneScreen: View {
                     ChatView(pane: model.paneID, session: session,
                              openFile: { path in session.openFile(path, in: model.paneID) },
                              openPage: { page = PageLink(url: $0) },
-                             openImage: { data, name in preview = OpenedFiles.write(data, name: name) })
+                             openImage: { data, name in preview = OpenedFiles.write(data, name: name) },
+                             openAgent: { agentsShown = $0 })
                         .panel(ring: ring(pane?.state))
                 } else {
                     TerminalSurface(pane: model.paneID, session: session, palette: theme.palette)
@@ -86,6 +87,10 @@ struct PaneScreen: View {
                     .padding(.horizontal, Spacing.edge)
                     .padding(.bottom, Spacing.between)
             }
+            if let pane, pane.agent != nil, !chatUnavailable {
+                AgentStatusLine(pane: pane, conversation: session.conversations[pane.id]) { agentsShown = nil; listsAgents = true }
+                    .padding(.horizontal, Spacing.edge + 2)
+            }
             Composer(
                 text: $model.draft,
                 placeholder: pane?.agent == nil ? String(localized: "Run a command…") : String(localized: "Message \(pane?.name ?? "")…"),
@@ -107,6 +112,10 @@ struct PaneScreen: View {
             try? await Task.sleep(for: .seconds(2))
             menus.openOnAppear = UserDefaults.standard.string(forKey: "akybaShowMenu")
             if UserDefaults.standard.bool(forKey: "akybaShowCommands") { showCommands() }
+            // `-akybaShowAgent <id>` opens that subagent's conversation.
+            if let id = UserDefaults.standard.string(forKey: "akybaShowAgent") {
+                agentsShown = session.conversations[model.paneID]?.agents.first { $0.id == id }
+            }
         }
         .quickLookPreview($preview)
         .photosPicker(isPresented: $picking, selection: $picked, matching: .any(of: [.images, .videos]))
@@ -147,6 +156,24 @@ struct PaneScreen: View {
         .onChange(of: session.commands[model.paneID]) { _, list in
             if list != nil, commandsWanted { commandsWanted = false; showsCommands = true }
         }
+        .sheet(isPresented: $listsAgents) {
+            SubagentsSheet(pane: model.paneID, agents: session.conversations[model.paneID]?.agents ?? [], session: session) { path in
+                listsAgents = false
+                session.openFile(path, in: model.paneID)
+            }
+        }
+        .sheet(item: $agentsShown) { agent in
+            NavigationStack {
+                SubagentScreen(pane: model.paneID, agent: agent, session: session) { path in
+                    agentsShown = nil
+                    session.openFile(path, in: model.paneID)
+                }
+            }
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(0)
+            .presentationBackground(theme.palette.ground.color)
+        }
         .sheet(isPresented: $showsCommands) {
             CommandsSheet(commands: session.commands[model.paneID]?.commands ?? []) { command in
                 model.draft = command.name + " "
@@ -160,6 +187,9 @@ struct PaneScreen: View {
     }
 
     @State private var commandsWanted = false
+    /// The subagents listed, or one opened from the conversation.
+    @State private var listsAgents = false
+    @State private var agentsShown: Subagent?
     /// The Mac didn't answer for the conversation (an older Akyba): the terminal instead.
     @State private var chatUnavailable = false
     @State private var picking = false

@@ -44,6 +44,8 @@ final class MacSession {
     private(set) var diffs: [String: FileDiff] = [:]
     /// Each pane's conversation so far, its pages joined, oldest first.
     private(set) var conversations: [String: Conversation] = [:]
+    /// Subagents' conversations, by the subagent's id.
+    private(set) var subagentPages: [String: Conversation] = [:]
     /// The file last opened, waiting to be shown.
     var openedFile: PaneFile?
     /// Each pane's agent's slash commands.
@@ -203,12 +205,29 @@ final class MacSession {
         case .diff(let diff):
             diffs[diff.pane + "\u{0}" + diff.path] = diff
         case .conversation(let page):
+            if let id = page.agentID {
+                let earlier = askedEarlier.remove(page.pane + "\u{0}" + id) != nil
+                subagentPages[id] = earlier ? MacSession.joined(subagentPages[id], before: page) : page
+                return
+            }
             let earlier = askedEarlier.remove(page.pane) != nil
-            conversations[page.pane] = earlier ? MacSession.joined(conversations[page.pane], before: page) : page
+            var joined = earlier ? MacSession.joined(conversations[page.pane], before: page) : page
+            if earlier, let known = conversations[page.pane] {
+                joined.agents = known.agents
+                joined.model = known.model
+                joined.context = known.context
+            }
+            conversations[page.pane] = joined
         case .chat(let page):
             conversations[page.pane] = page
-        case .chatUpdate(let pane, let turns):
-            if let known = conversations[pane] { conversations[pane] = known.upserting(turns) }
+        case .chatUpdate(let pane, let turns, let agents, let model, let context):
+            if var known = conversations[pane] {
+                if !turns.isEmpty { known = known.upserting(turns) }
+                if let agents { known.agents = agents }
+                if let model { known.model = model }
+                if let context { known.context = context }
+                conversations[pane] = known
+            }
         case .file(let file):
             received(file)
         case .commands(let list):
@@ -236,20 +255,28 @@ final class MacSession {
     nonisolated static func joined(_ known: Conversation?, before page: Conversation) -> Conversation {
         guard let known else { return page }
         let have = Set(known.turns.map(\.id))
-        return Conversation(
+        var joined = Conversation(
             pane: page.pane,
             agent: page.agent ?? known.agent,
             turns: page.turns.filter { !have.contains($0.id) } + known.turns,
             earlier: page.earlier,
             truncatedTurns: page.truncatedTurns + known.truncatedTurns
         )
+        joined.agents = known.agents
+        joined.agentID = page.agentID ?? known.agentID
+        joined.model = known.model
+        joined.context = known.context
+        return joined
     }
 
     // MARK: Chat, files and commands
 
     /// Follows a pane's conversation: its newest turns now, then each new one as it comes.
     func follow(_ pane: String) {
-        if UserDefaults.standard.bool(forKey: "akybaFakeChat") { conversations[pane] = MacSession.madeUpChat(pane) }
+        if UserDefaults.standard.bool(forKey: "akybaFakeChat") {
+            conversations[pane] = MacSession.madeUpChat(pane)
+            return
+        }
         following.insert(pane)
         send(.chat(pane: pane, follow: true))
     }
@@ -387,6 +414,17 @@ final class MacSession {
         diffs[pane + "\u{0}" + path]
     }
 
+    /// A subagent's newest turns, or with `earlier` the page before what's here.
+    func askSubagent(_ id: String, in pane: String, earlier: Bool = false) {
+        if UserDefaults.standard.bool(forKey: "akybaFakeChat") {
+            subagentPages[id] = MacSession.madeUpSubagent(id, pane: pane)
+            return
+        }
+        let before = earlier ? subagentPages[id]?.earlier : nil
+        if before != nil { askedEarlier.insert(pane + "\u{0}" + id) }
+        send(.conversation(pane: pane, before: before, agent: id))
+    }
+
     /// The newest turns, or with `earlier` the page before what's here.
     func askConversation(_ pane: String, earlier: Bool = false) {
         let before = earlier ? conversations[pane]?.earlier : nil
@@ -520,6 +558,13 @@ extension MacSession {
     /// For scripted screenshots (`-akybaFakeWaiting YES`): the first pane asks a permission with
     /// Claude Code's own answers, and the first two carry tickets, so every part of a pane shows.
     static func dressedForTesting(_ panes: [Pane]) -> [Pane] {
+        var panes = panes
+        // `-akybaFakeChat YES` alone: the first pane is Claude, with its model and context.
+        if UserDefaults.standard.bool(forKey: "akybaFakeChat"), !panes.isEmpty {
+            panes[0] = Pane(id: panes[0].id, repo: panes[0].repo, name: panes[0].name, state: panes[0].state, agent: .claude, waiting: panes[0].waiting, details: panes[0].details, servers: panes[0].servers)
+            panes[0].model = "Opus 5.5"
+            panes[0].context = 34
+        }
         guard UserDefaults.standard.bool(forKey: "akybaFakeWaiting"),
               let link = URL(string: "https://example.com/ABC-123") else { return panes }
         return panes.enumerated().map { index, pane in
@@ -538,8 +583,10 @@ extension MacSession {
             default:
                 break
             }
-            let agent = UserDefaults.standard.bool(forKey: "akybaFakeChat") && index == 0 ? .claude : pane.agent
-            return Pane(id: pane.id, repo: pane.repo, name: pane.name, state: pane.state, agent: agent, waiting: waiting, details: details)
+            var dressed = Pane(id: pane.id, repo: pane.repo, name: pane.name, state: pane.state, agent: pane.agent, waiting: waiting, details: details)
+            dressed.model = pane.model
+            dressed.context = pane.context
+            return dressed
         }
     }
 }
@@ -571,6 +618,31 @@ extension MacSession {
             turn("t8", .tool, "pnpm test invoices", tool: "Bash", status: .running),
             turn("a2", .agent, "## Done\n\nArchived rows now stay when **Show archived** is on. The test covers both states, and the suite passes. See [the preview](http://localhost:5173/invoices)."),
         ]
-        return Conversation(pane: pane, agent: .claude, turns: turns, earlier: nil, truncatedTurns: [])
+        var subagent = turn("t9", .tool, "Task: Check other filters for the same bug", tool: "Task", status: .running)
+        subagent.subagent = "sa1"
+        var chat = Conversation(pane: pane, agent: .claude, turns: turns.dropLast() + [subagent, turns[turns.count - 1]], earlier: nil, truncatedTurns: [])
+        chat.agents = [
+            Subagent(id: "sa1", type: "Explore", description: "Check other filters for the same bug", status: .running, steps: 7, last: "Grep \"archived\" in src/reports"),
+        ]
+        return chat
+    }
+
+    /// For scripted screenshots: what a subagent did.
+    static func madeUpSubagent(_ id: String, pane: String) -> Conversation {
+        func tool(_ id: String, _ text: String, _ name: String, status: Conversation.Turn.Status = .ok) -> Conversation.Turn {
+            var turn = Conversation.Turn(id: id, who: .tool, text: text)
+            turn.tool = name
+            turn.title = text
+            turn.status = status
+            return turn
+        }
+        var page = Conversation(pane: pane, agent: .claude, turns: [
+            Conversation.Turn(id: "s0", who: .you, text: "Look through src for other filters that hide archived rows the same way. Report file and line; don't edit."),
+            tool("s1", "Glob src/**/filter*.ts", "Glob"),
+            tool("s2", "Read src/reports/filter.ts", "Read"),
+            tool("s3", "Grep \"archived\" in src/reports", "Grep", status: .running),
+        ], earlier: nil, truncatedTurns: [])
+        page.agentID = id
+        return page
     }
 }

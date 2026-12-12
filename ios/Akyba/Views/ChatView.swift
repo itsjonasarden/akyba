@@ -13,6 +13,8 @@ struct ChatView: View {
     let openPage: (URL) -> Void
     /// A picture, full screen.
     let openImage: (Data, String) -> Void
+    /// A subagent's own conversation.
+    let openAgent: (Subagent) -> Void
 
     var body: some View {
         let conversation = session.conversations[pane]
@@ -23,13 +25,11 @@ struct ChatView: View {
                         .buttonStyle(.akyba)
                         .frame(maxWidth: .infinity)
                 }
-                ForEach(Self.groups(conversation?.turns ?? [])) { group in
-                    switch group.kind {
-                    case .you: YouTurn(turn: group.turns[0], pictures: pictures)
-                    case .agent: MarkdownText(text: group.turns[0].text)
-                    case .tools: ToolSteps(turns: group.turns, openFile: openFile, pictures: pictures)
-                    }
-                }
+                ChatTurns(
+                    turns: conversation?.turns ?? [],
+                    agents: Dictionary((conversation?.agents ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+                    pane: pane, session: session, openFile: openFile, openImage: openImage, openAgent: openAgent
+                )
                 if conversation == nil {
                     Text("Reading the conversation…")
                         .textStyle(.secondary)
@@ -53,10 +53,6 @@ struct ChatView: View {
         })
         .onAppear { session.follow(pane) }
         .onDisappear { session.unfollow(pane) }
-    }
-
-    private var pictures: Pictures {
-        Pictures(pane: pane, session: session, open: openImage)
     }
 
     struct Group: Identifiable {
@@ -85,6 +81,29 @@ struct ChatView: View {
             }
         }
         return groups
+    }
+}
+
+/// A conversation's turns: what you said, the agent's answers, its steps in runs, and the
+/// subagents it started.
+struct ChatTurns: View {
+    let turns: [Conversation.Turn]
+    let agents: [String: Subagent]
+    let pane: String
+    let session: MacSession
+    let openFile: (String) -> Void
+    let openImage: (Data, String) -> Void
+    let openAgent: (Subagent) -> Void
+
+    var body: some View {
+        let pictures = Pictures(pane: pane, session: session, open: openImage)
+        ForEach(ChatView.groups(turns)) { group in
+            switch group.kind {
+            case .you: YouTurn(turn: group.turns[0], pictures: pictures)
+            case .agent: MarkdownText(text: group.turns[0].text)
+            case .tools: ToolSteps(turns: group.turns, agents: agents, openFile: openFile, openAgent: openAgent, pictures: pictures)
+            }
+        }
     }
 }
 
@@ -117,7 +136,9 @@ private struct ToolSteps: View {
     @Environment(\.theme) private var theme
     @State private var open = false
     let turns: [Conversation.Turn]
+    let agents: [String: Subagent]
     let openFile: (String) -> Void
+    let openAgent: (Subagent) -> Void
     let pictures: Pictures
 
     var body: some View {
@@ -132,7 +153,18 @@ private struct ToolSteps: View {
                 .buttonStyle(.plain)
             }
             ForEach(turns.suffix(turns.count - hidden)) { turn in
-                ToolRow(turn: turn, openFile: openFile)
+                if let id = turn.subagent, let agent = agents[id] {
+                    // A subagent stands out from the steps: what it's for, and what it's doing.
+                    Button { openAgent(agent) } label: {
+                        SubagentSummary(agent: agent)
+                            .padding(Spacing.iconGap)
+                            .panel()
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.vertical, 4)
+                } else {
+                    ToolRow(turn: turn, openFile: openFile)
+                }
                 if !turn.images.isEmpty { pictures.row(turn.images).padding(.leading, 28) }
             }
         }

@@ -26,7 +26,7 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     /// One file's diff.
     case diff(pane: String, path: String, scope: ChangeScope)
     /// A page of a pane's conversation: the newest with nil, else the page before `before`.
-    case conversation(pane: String, before: String?)
+    case conversation(pane: String, before: String?, agent: String? = nil)
     /// Follows a pane's conversation as it grows, or stops.
     case chat(pane: String, follow: Bool)
     /// One file the conversation names, to open.
@@ -125,10 +125,11 @@ nonisolated extension PhoneMessage: Encodable {
             try container.encode(pane, forKey: .pane)
             try container.encode(path, forKey: .path)
             try container.encode(scope, forKey: .scope)
-        case .conversation(let pane, let before):
+        case .conversation(let pane, let before, let agent):
             try container.encode("conversation", forKey: .type)
             try container.encode(pane, forKey: .pane)
             try container.encode(before, forKey: .before)
+            try container.encodeIfPresent(agent, forKey: .agent)
         case .chat(let pane, let follow):
             try container.encode("chat", forKey: .type)
             try container.encode(pane, forKey: .pane)
@@ -196,7 +197,7 @@ nonisolated enum MacMessage: Equatable, Sendable {
     /// The newest page of a followed pane's conversation, then `chatUpdate` as it grows.
     case chat(Conversation)
     /// New or changed turns of a followed pane, to put in by id.
-    case chatUpdate(pane: String, turns: [Conversation.Turn])
+    case chatUpdate(pane: String, turns: [Conversation.Turn], agents: [Subagent]?, model: String?, context: Double?)
     case file(PaneFile)
     case commands(SlashCommands)
     /// The running simulators, and whether the Mac can touch them (AXe installed).
@@ -260,7 +261,7 @@ nonisolated extension MacMessage: Decodable {
             self = .chat(try Conversation(from: decoder))
         case "chat_update":
             let update = try ChatUpdate(from: decoder)
-            self = .chatUpdate(pane: update.pane, turns: update.turns)
+            self = .chatUpdate(pane: update.pane, turns: update.turns, agents: update.agents, model: update.model, context: update.context)
         case "file":
             self = .file(try PaneFile(from: decoder))
         case "commands":
@@ -314,13 +315,16 @@ nonisolated struct Pane: Decodable, Equatable, Sendable, Identifiable {
     let details: Details
     /// Local servers the pane's programs run, reachable from the phone through the tailnet.
     var servers: [Server] = []
+    /// The model its agent runs ("Opus 5.5") and how full its context is, in percent.
+    var model: String?
+    var context: Double?
 
     struct Server: Decodable, Equatable, Hashable, Sendable {
         let port: Int
         let url: URL
     }
 
-    private enum CodingKeys: String, CodingKey { case id, repo, name, state, agent, waiting, details, servers }
+    private enum CodingKeys: String, CodingKey { case id, repo, name, state, agent, waiting, details, servers, model, context }
 
     init(id: String, repo: String, name: String, state: AgentState, agent: Agent?, waiting: Waiting?, details: Details, servers: [Server] = []) {
         self.id = id
@@ -343,6 +347,8 @@ nonisolated struct Pane: Decodable, Equatable, Sendable, Identifiable {
         waiting = try container.decodeIfPresent(Waiting.self, forKey: .waiting)
         details = try container.decode(Details.self, forKey: .details)
         servers = (try? container.decodeIfPresent([Server].self, forKey: .servers)) ?? []
+        model = try? container.decodeIfPresent(String.self, forKey: .model)
+        context = try? container.decodeIfPresent(Double.self, forKey: .context)
     }
 
     /// Where a link to this Mac's localhost opens from the phone: the pane's server on that port.
@@ -603,6 +609,13 @@ nonisolated struct Conversation: Decodable, Equatable, Sendable {
     let earlier: String?
     /// Turns whose text was cut.
     let truncatedTurns: [String]
+    /// The subagents the pane's agent started, newest first.
+    var agents: [Subagent] = []
+    /// Set when this is a subagent's conversation rather than the pane's.
+    var agentID: String?
+    /// The model and how full the context is, newer than the pane list's.
+    var model: String?
+    var context: Double?
 
     struct Turn: Decodable, Equatable, Sendable, Identifiable {
         enum Who: String, Decodable, Sendable {
@@ -633,6 +646,8 @@ nonisolated struct Conversation: Decodable, Equatable, Sendable {
         var output: String?
         /// An edit's lines, as a diff shows them.
         var diff: [DiffLine] = []
+        /// For a call that started a subagent: which one.
+        var subagent: String?
 
         struct DiffLine: Decodable, Equatable, Hashable, Sendable {
             enum Kind: String, Decodable, Sendable { case context, added, removed }
@@ -642,6 +657,7 @@ nonisolated struct Conversation: Decodable, Equatable, Sendable {
 
         private enum CodingKeys: String, CodingKey {
             case id, who, text, at, images, tool, title, path, command, added, removed, status, output, diff
+            case subagent = "agent"
         }
 
         struct ImageRef: Decodable, Equatable, Hashable, Sendable, Identifiable {
@@ -682,12 +698,14 @@ nonisolated struct Conversation: Decodable, Equatable, Sendable {
             status = try? container.decodeIfPresent(Status.self, forKey: .status)
             output = try container.decodeIfPresent(String.self, forKey: .output)
             diff = (try? container.decodeIfPresent([DiffLine].self, forKey: .diff)) ?? []
+            subagent = try? container.decodeIfPresent(String.self, forKey: .subagent)
         }
     }
 
     private enum CodingKeys: String, CodingKey {
-        case pane, agent, turns, earlier
+        case pane, agent, turns, earlier, agents, model, context
         case truncatedTurns = "truncated_turns"
+        case agentID = "agent_id"
     }
 
     init(pane: String, agent: Agent?, turns: [Turn], earlier: String?, truncatedTurns: [String]) {
@@ -705,12 +723,66 @@ nonisolated struct Conversation: Decodable, Equatable, Sendable {
         turns = try container.decodeIfPresent([Turn].self, forKey: .turns) ?? []
         earlier = try container.decodeIfPresent(String.self, forKey: .earlier)
         truncatedTurns = try container.decodeIfPresent([String].self, forKey: .truncatedTurns) ?? []
+        agents = (try? container.decodeIfPresent([Subagent].self, forKey: .agents)) ?? []
+        agentID = try container.decodeIfPresent(String.self, forKey: .agentID)
+        model = try? container.decodeIfPresent(String.self, forKey: .model)
+        context = try? container.decodeIfPresent(Double.self, forKey: .context)
     }
 }
 
 private nonisolated struct ChatUpdate: Decodable {
     let pane: String
-    let turns: [Conversation.Turn]
+    var turns: [Conversation.Turn] = []
+    var agents: [Subagent]?
+    var model: String?
+    var context: Double?
+
+    private enum CodingKeys: String, CodingKey { case pane, turns, agents, model, context }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        pane = try container.decode(String.self, forKey: .pane)
+        turns = try container.decodeIfPresent([Conversation.Turn].self, forKey: .turns) ?? []
+        agents = try? container.decodeIfPresent([Subagent].self, forKey: .agents)
+        model = try? container.decodeIfPresent(String.self, forKey: .model)
+        context = try? container.decodeIfPresent(Double.self, forKey: .context)
+    }
+}
+
+/// A subagent the pane's agent started: what kind, what for, and how far it is.
+nonisolated struct Subagent: Decodable, Equatable, Sendable, Identifiable {
+    let id: String
+    /// Its kind, as the agent named it: "general-purpose", "Explore"…
+    let type: String
+    let description: String
+    let status: Conversation.Turn.Status
+    /// Tool calls so far.
+    var steps: Int = 0
+    /// What it did last, on one line.
+    var last: String?
+    var at: Date?
+
+    private enum CodingKeys: String, CodingKey { case id, type, description, status, steps, last, at }
+
+    init(id: String, type: String, description: String, status: Conversation.Turn.Status, steps: Int = 0, last: String? = nil) {
+        self.id = id
+        self.type = type
+        self.description = description
+        self.status = status
+        self.steps = steps
+        self.last = last
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        type = try container.decodeIfPresent(String.self, forKey: .type) ?? ""
+        description = try container.decodeIfPresent(String.self, forKey: .description) ?? ""
+        status = (try? container.decodeIfPresent(Conversation.Turn.Status.self, forKey: .status)) ?? .running
+        steps = try container.decodeIfPresent(Int.self, forKey: .steps) ?? 0
+        last = try container.decodeIfPresent(String.self, forKey: .last)
+        at = try container.decodeIfPresent(Double.self, forKey: .at).map(Date.init(timeIntervalSince1970:))
+    }
 }
 
 /// One file's bytes, or why not.
@@ -768,7 +840,12 @@ nonisolated extension Conversation {
         for turn in changed {
             if let index = turns.firstIndex(where: { $0.id == turn.id }) { turns[index] = turn } else { turns.append(turn) }
         }
-        return Conversation(pane: pane, agent: agent, turns: turns, earlier: earlier, truncatedTurns: truncatedTurns)
+        var joined = Conversation(pane: pane, agent: agent, turns: turns, earlier: earlier, truncatedTurns: truncatedTurns)
+        joined.agents = agents
+        joined.agentID = agentID
+        joined.model = model
+        joined.context = context
+        return joined
     }
 }
 
