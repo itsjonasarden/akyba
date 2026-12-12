@@ -171,6 +171,9 @@ pub struct ProjectSettings {
     /// Akyba makes a git worktree per ticket and opens the pane in it. Off when the command sets
     /// up its own (a skill that creates worktrees, for example).
     pub create_worktree: bool,
+    /// Which tickets the repo shows, per tracker. Nothing saved is everything assigned to you.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub ticket_scope: std::collections::BTreeMap<crate::tracker::Kind, akyba_core::tracker::Scope>,
 }
 
 impl Default for ProjectSettings {
@@ -179,6 +182,7 @@ impl Default for ProjectSettings {
             ticket_command: Agent::Claude.ticket_command().to_owned(),
             codex_command: Agent::Codex.ticket_command().to_owned(),
             create_worktree: true,
+            ticket_scope: std::collections::BTreeMap::new(),
         }
     }
 }

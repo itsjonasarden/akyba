@@ -117,24 +117,20 @@ impl crate::tracker::Tracker for GitHubIssues {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
     }
 
-    fn my_tickets(&self) -> Result<Vec<Ticket>, String> {
+    fn keeps_to_repo(&self) -> bool {
+        true
+    }
+
+    fn my_tickets(&self, reach: &crate::tracker::Reach) -> Result<Vec<Ticket>, String> {
+        let repo = reach.repo.as_deref().filter(|_| !reach.scope.everywhere);
         if Self::stand_in().is_some() {
-            return Ok(made_up_issues());
+            let mut issues = made_up_issues();
+            issues.retain(|issue| repo.is_none_or(|repo| issue.group.as_deref() == Some(repo)));
+            return Ok(issues);
         }
-        let output = gh(
-            &Self::home(),
-            &[
-                "search",
-                "issues",
-                "--assignee=@me",
-                "--state=open",
-                "--limit",
-                "200",
-                "--json",
-                github_issues::GH_SEARCH_FIELDS,
-            ],
-        )
-        .ok_or("GitHub didn't answer: is gh signed in?")?;
+        let args = github_issues::search_args(&reach.scope, reach.repo.as_deref());
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let output = gh(&Self::home(), &args).ok_or("GitHub didn't answer: is gh signed in?")?;
         github_issues::parse_search(&String::from_utf8_lossy(&output.stdout)).map_err(|error| error.to_string())
     }
 }

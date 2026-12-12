@@ -116,8 +116,20 @@ impl crate::tracker::Tracker for ClickUp {
         check(&self.token)
     }
 
-    fn my_tickets(&self) -> Result<Vec<Ticket>, String> {
-        my_tickets(&self.token)
+    fn my_tickets(&self, reach: &crate::tracker::Reach) -> Result<Vec<Ticket>, String> {
+        my_tickets(&self.token, &reach.scope)
+    }
+
+    fn choices(&self) -> Result<Vec<akyba_core::tracker::Choice>, String> {
+        let agent = agent();
+        let workspaces = clickup::parse_workspaces(&get(&agent, &self.token, "/team")?).map_err(|e| e.to_string())?;
+        let mut choices = Vec::new();
+        for (workspace, _) in workspaces {
+            let spaces = clickup::parse_spaces(&get(&agent, &self.token, &format!("/team/{workspace}/space"))?)
+                .map_err(|e| e.to_string())?;
+            choices.extend(spaces.into_iter().map(|(id, name)| akyba_core::tracker::Choice { id, name }));
+        }
+        Ok(choices)
     }
 }
 
@@ -130,7 +142,7 @@ pub fn check(token: &str) -> Result<String, String> {
 }
 
 /// The open tickets assigned to the token's owner, in every workspace it sees.
-pub fn my_tickets(token: &str) -> Result<Vec<Ticket>, String> {
+pub fn my_tickets(token: &str, scope: &akyba_core::tracker::Scope) -> Result<Vec<Ticket>, String> {
     let agent = agent();
     let user = clickup::parse_user_id(&get(&agent, token, "/user")?).map_err(|e| e.to_string())?;
     let workspaces = clickup::parse_workspaces(&get(&agent, token, "/team")?).map_err(|e| e.to_string())?;
@@ -144,9 +156,7 @@ pub fn my_tickets(token: &str) -> Result<Vec<Ticket>, String> {
             .into_iter()
             .collect();
         for page in 0..MAX_PAGES {
-            let path = format!(
-                "/team/{workspace}/task?assignees[]={user}&include_closed=false&subtasks=true&order_by=updated&page={page}"
-            );
+            let path = clickup::tasks_path(&workspace, user, page, scope);
             let (found, more) = clickup::parse_task_page(&get(&agent, token, &path)?).map_err(|e| e.to_string())?;
             tickets.extend(found.into_iter().map(|task| {
                 let group = task.space_id.as_ref().and_then(|id| spaces.get(id)).cloned();

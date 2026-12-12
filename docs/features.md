@@ -223,7 +223,9 @@ has: status, priority, due date, its grouping (ClickUp's spaces, GitHub's reposi
 tag. ClickUp takes a personal token, and Jira your site, email and an API token (it shows your
 open issues, by project and issue type, the square blue while one is in progress). GitHub Issues uses `gh`'s sign-in (`gh auth login`) and shows
 the open issues assigned to you in every repository; an issue's branch is its number and title
-(`12-filter-on-every-list-page`). Pick
+(`12-filter-on-every-list-page`). Each repo can keep to its own tickets (Settings → Tracker): Jira's
+projects and only the open sprint, ClickUp's spaces, and on GitHub the repo's own issues, which is
+where it starts; with nothing chosen, everything assigned to you shows. Pick
 one, and Akyba opens a pane (in its own worktree if you like) and starts your agent on it. Without a
 tracker, New agent starts work you name, and the rest doesn't show up.
 

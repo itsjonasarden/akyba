@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use akyba_core::tracker::Ticket;
+use akyba_core::tracker::{Choice, Scope, Ticket};
 use serde::{Deserialize, Serialize};
 
 /// A tracker: who you are in it, and the open tickets assigned to you.
@@ -22,8 +22,28 @@ pub trait Tracker: Send + Sync {
     }
     /// Who the connection belongs to, to say it in Settings; its own words when it fails.
     fn account(&self) -> Result<String, String>;
-    /// The open tickets assigned to you.
-    fn my_tickets(&self) -> Result<Vec<Ticket>, String>;
+    /// The open tickets assigned to you, as far as `reach` goes.
+    fn my_tickets(&self, reach: &Reach) -> Result<Vec<Ticket>, String>;
+    /// What a repo's scope can keep to (Jira's projects, ClickUp's spaces); none when it can't.
+    fn choices(&self) -> Result<Vec<Choice>, String> {
+        Ok(Vec::new())
+    }
+    /// Whether it has sprints, so Settings offers "Open sprint only".
+    fn has_sprints(&self) -> bool {
+        false
+    }
+    /// Whether its tickets belong to a repository, so a repo shows its own (GitHub).
+    fn keeps_to_repo(&self) -> bool {
+        false
+    }
+}
+
+/// How far a fetch of tickets reaches: a repo's scope, and the repository on GitHub for trackers
+/// that keep to one. Repos that reach as far share one fetch.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct Reach {
+    pub scope: Scope,
+    pub repo: Option<String>,
 }
 
 /// How a tracker is connected, so Settings can draw it.
@@ -48,7 +68,7 @@ pub struct Credentials {
 }
 
 /// The trackers Akyba knows, as Settings offers them and settings.json saves the choice.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     /// No tracker: no tickets anywhere.
@@ -154,7 +174,7 @@ impl Tracker for MadeUp {
         Ok("the demo".to_owned())
     }
 
-    fn my_tickets(&self) -> Result<Vec<Ticket>, String> {
+    fn my_tickets(&self, _reach: &Reach) -> Result<Vec<Ticket>, String> {
         Ok(self.0.clone())
     }
 }

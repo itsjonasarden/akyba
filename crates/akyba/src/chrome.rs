@@ -61,6 +61,34 @@ pub fn look() -> &'static Look {
     akyba_design::look()
 }
 
+/// A value that's chosen or not, among others like it: a filter's status, a scope's project.
+/// Chosen is blue, as a choice made; the rest are quiet until the pointer is on them.
+pub fn chip(
+    id: impl Into<gpui_kit::ElementId>,
+    label: impl Into<gpui_kit::SharedString>,
+    on: bool,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .h(px(24.))
+        .px(len(space::SPACE_2))
+        .rounded(theme::corner(radius::RADIUS_SM))
+        .cursor_pointer()
+        .text_scale(text::META)
+        .map(|chip| {
+            if on {
+                chip.bg(theme::color(color::BLUE).opacity(0.16)).text_color(theme::color(color::BLUE))
+            } else {
+                chip.bg(theme::fill_control())
+                    .hover(|s| s.bg(theme::fill_pressed()))
+                    .text_color(theme::color(color::INK_MUTED))
+            }
+        })
+        .child(label.into())
+}
+
 /// The greys a line may be, and why: lighter the further it sits from the ground. A line is one
 /// of these, or a state's colour (blue, orange, green) where it replaces a card's edge; nothing
 /// picks a grey of its own.

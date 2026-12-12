@@ -17,6 +17,7 @@ use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 use crate::tracker;
 use akyba_core::agents::Agent;
+use akyba_core::tracker::Scope;
 use akyba_design::icon;
 use akyba_design::text;
 use akyba_design::tone;
@@ -710,6 +711,85 @@ impl SettingsView {
         )
     }
 
+    /// Which tickets the repo showing keeps to, as far as the tracker can narrow: its groups (Jira's
+    /// projects, ClickUp's spaces), the open sprint, or this repo's own issues on GitHub.
+    fn scope_rows(&self, project: &std::path::Path, project_name: &str, cx: &mut Context<Self>) -> Vec<Row> {
+        let Some(workspace) = self.workspace.upgrade() else { return Vec::new() };
+        let workspace_view = workspace.read(cx);
+        let state = workspace_view.tracker();
+        let Some(connected) = state.tracker.clone() else { return Vec::new() };
+        let kind = state.kind;
+        let scope = workspace_view.settings().project(project).ticket_scope.get(&kind).cloned().unwrap_or_default();
+        let choices = state.choices.clone().unwrap_or_default();
+        let groups = format!("{}s", connected.group_name().to_lowercase());
+        // Each control saves the whole scope with its one change.
+        let change = |alter: fn(&mut Scope, Option<&str>), value: Option<String>| {
+            let (workspace, project, scope) = (self.workspace.clone(), project.to_path_buf(), scope.clone());
+            move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
+                let mut scope = scope.clone();
+                alter(&mut scope, value.as_deref());
+                let project = project.clone();
+                let _ = workspace.update(cx, |workspace, cx| workspace.set_ticket_scope(project, scope, cx));
+            }
+        };
+        let mut rows = Vec::new();
+        if connected.keeps_to_repo() {
+            rows.push(Row::new(
+                Section::Tracker,
+                format!("Only {project_name}'s issues"),
+                "An issue from another repository can't start work here, so the repo shows its own. Off shows every issue assigned to you.",
+                chrome::switch("scope-this-repo", !scope.everywhere, {
+                    let (workspace, project, scope) = (self.workspace.clone(), project.to_path_buf(), scope.clone());
+                    move |on: &bool, _, cx| {
+                        let scope = Scope { everywhere: !*on, ..scope.clone() };
+                        let project = project.clone();
+                        let _ = workspace.update(cx, |workspace, cx| workspace.set_ticket_scope(project, scope, cx));
+                    }
+                }),
+            ));
+        }
+        if !choices.is_empty() {
+            let chips = choices.into_iter().map(|choice| {
+                let on = scope.groups.contains(&choice.id);
+                let toggle = |scope: &mut Scope, id: Option<&str>| {
+                    let id = id.unwrap_or_default().to_owned();
+                    if let Some(at) = scope.groups.iter().position(|group| *group == id) {
+                        scope.groups.remove(at);
+                    } else {
+                        scope.groups.push(id);
+                    }
+                };
+                chrome::chip(gpui_kit::SharedString::from(format!("scope-{}", choice.id)), choice.name, on)
+                    .on_click(change(toggle, Some(choice.id)))
+            });
+            rows.push(
+                Row::new(
+                    Section::Tracker,
+                    format!("Tickets for {project_name}"),
+                    format!("Keep to these {groups}; with none chosen, everything assigned to you shows."),
+                    div().flex().flex_wrap().gap(len(space::SPACE_1)).children(chips),
+                )
+                .wide(),
+            );
+        }
+        if connected.has_sprints() {
+            rows.push(Row::new(
+                Section::Tracker,
+                "Open sprint only",
+                format!("Only what's in a sprint running now, in {project_name}."),
+                chrome::switch("scope-sprint", scope.current_only, {
+                    let (workspace, project, scope) = (self.workspace.clone(), project.to_path_buf(), scope.clone());
+                    move |on: &bool, _, cx| {
+                        let scope = Scope { current_only: *on, ..scope.clone() };
+                        let project = project.clone();
+                        let _ = workspace.update(cx, |workspace, cx| workspace.set_ticket_scope(project, scope, cx));
+                    }
+                }),
+            ));
+        }
+        rows
+    }
+
     /// Connecting a tracker on its own site (Jira): the site, your email and an API token.
     fn site_row(&self, name: &'static str, where_to_get_one: &str, status: &str) -> Row {
         let connect = {
@@ -838,9 +918,9 @@ impl SettingsView {
             })
         };
         let worktree = {
-            let workspace = self.workspace.clone();
+            let (workspace, worktree_project) = (self.workspace.clone(), project.clone());
             chrome::switch("ticket-worktree", create_worktree, move |on: &bool, _, cx| {
-                let (on, project) = (*on, project.clone());
+                let (on, project) = (*on, worktree_project.clone());
                 let _ = workspace.update(cx, |workspace, cx| {
                     workspace.change_settings(
                         |settings| settings.projects.entry(project).or_default().create_worktree = on,
@@ -852,13 +932,14 @@ impl SettingsView {
         // Only a tracker connected with something saved can be disconnected.
         let disconnect = matches!(kind.connect(), tracker::Connect::Token { .. } | tracker::Connect::Site { .. })
             .then_some(disconnect);
+        rows.push(Row::new(
+            Section::Tracker,
+            name,
+            format!("{account} ⌘⇧N starts an agent on one of your tickets. {status}"),
+            div().children(disconnect),
+        ));
+        rows.extend(self.scope_rows(&project, &project_name, cx));
         rows.extend([
-            Row::new(
-                Section::Tracker,
-                name,
-                format!("{account} ⌘⇧N starts an agent on one of your tickets. {status}"),
-                div().children(disconnect),
-            ),
             Row::new(
                 Section::Tracker,
                 format!("Starting Claude Code on a ticket in {project_name}"),

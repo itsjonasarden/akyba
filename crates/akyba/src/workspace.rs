@@ -25,7 +25,7 @@ use akyba_core::session_usage::{self, Tally, Tokens};
 use akyba_core::shared_env;
 use akyba_core::snapshot::{self, Snapshot};
 use akyba_core::teams::{self, Team};
-use akyba_core::tracker::Ticket;
+use akyba_core::tracker::{Choice, Scope, Ticket};
 use akyba_core::waiting::{self, Waiting};
 use akyba_core::worktree_include;
 use akyba_core::worktrees::Worktree;
@@ -686,14 +686,63 @@ pub struct TrackerState {
     pub account: Option<String>,
     /// The last thing that went wrong, shown in Settings and the ticket picker.
     pub problem: Option<String>,
-    /// Open tickets assigned to you, refreshed every minute.
+    /// Open tickets assigned to you in every repo's scope together, refreshed every minute: what a
+    /// pane's ticket and the phone are found in.
     pub tickets: Vec<Ticket>,
+    /// Each repo's tickets, as far as its scope reaches.
+    pub by_project: HashMap<PathBuf, Vec<Ticket>>,
+    /// What a repo's scope can keep to, once read.
+    pub choices: Option<Vec<Choice>>,
     pub loading: bool,
+}
+
+/// What one refresh read: each repo's tickets, all of them once, what a scope can keep to, and
+/// the first thing that went wrong.
+struct Fetched {
+    by_project: HashMap<PathBuf, Vec<Ticket>>,
+    all: Vec<Ticket>,
+    choices: Option<Vec<Choice>>,
+    problem: Option<String>,
+}
+
+/// Reads each repo's tickets with one call per distinct reach. Blocks.
+fn fetch_tickets(tracker: &dyn tracker::Tracker, scopes: Vec<(PathBuf, Scope)>, want_choices: bool) -> Fetched {
+    let keeps_to_repo = tracker.keeps_to_repo();
+    let mut fetched: HashMap<tracker::Reach, Result<Vec<Ticket>, String>> = HashMap::new();
+    let mut by_project = HashMap::new();
+    let mut problem = None;
+    for (project, scope) in scopes {
+        let repo = keeps_to_repo
+            .then(|| git::origin_url(&project).and_then(|url| akyba_core::github_issues::repo_of_remote(&url)))
+            .flatten();
+        let reach = tracker::Reach { scope, repo };
+        match fetched.entry(reach).or_insert_with_key(|reach| tracker.my_tickets(reach)) {
+            Ok(tickets) => {
+                by_project.insert(project, tickets.clone());
+            }
+            Err(why) => {
+                problem.get_or_insert_with(|| why.clone());
+            }
+        }
+    }
+    let mut all: Vec<Ticket> = Vec::new();
+    for ticket in fetched.into_values().flatten().flatten() {
+        if !all.iter().any(|seen| seen.id == ticket.id) {
+            all.push(ticket);
+        }
+    }
+    let choices = want_choices.then(|| tracker.choices().unwrap_or_default());
+    Fetched { by_project, all, choices, problem }
 }
 
 impl TrackerState {
     pub fn connected(&self) -> bool {
         self.tracker.is_some()
+    }
+
+    /// `project`'s tickets; all of them before a refresh has read each repo's (the demo's).
+    pub fn tickets_for(&self, project: &Path) -> &[Ticket] {
+        self.by_project.get(project).map_or(&self.tickets, Vec::as_slice)
     }
 
     /// The tracker's name, for its messages ("Checking with …").
@@ -1607,25 +1656,64 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Reads the open tickets again, off the main thread.
+    /// Reads the open tickets again, off the main thread: each repo's as far as its scope reaches,
+    /// with one fetch for repos that reach as far, so the refresh costs no more than one repo's.
+    /// What a repo's scope can keep to is read once, for Settings.
     pub fn refresh_tickets(&mut self, cx: &mut Context<Self>) {
         let Some(tracker) = self.tracker.tracker.clone() else { return };
         self.tracker.loading = self.tracker.tickets.is_empty();
+        let kind = self.tracker.kind;
+        let mut projects = self.projects.clone();
+        if projects.is_empty() {
+            projects.push(self.project.clone());
+        }
+        let scopes: Vec<(PathBuf, Scope)> = projects
+            .into_iter()
+            .map(|project| {
+                let scope = self.settings.project(&project).ticket_scope.get(&kind).cloned().unwrap_or_default();
+                (project, scope)
+            })
+            .collect();
+        let want_choices = self.tracker.choices.is_none();
         cx.spawn(async move |this, cx| {
-            let tickets = cx.background_spawn(async move { tracker.my_tickets() }).await;
+            let fetched =
+                cx.background_spawn(async move { fetch_tickets(tracker.as_ref(), scopes, want_choices) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.tracker.loading = false;
-                match tickets {
-                    Ok(tickets) => {
-                        this.tracker.tickets = tickets;
-                        this.tracker.problem = None;
-                    }
-                    Err(problem) => this.tracker.problem = Some(problem),
+                if let Some(choices) = fetched.choices {
+                    this.tracker.choices = Some(choices);
+                }
+                this.tracker.problem = fetched.problem;
+                if !fetched.by_project.is_empty() {
+                    this.tracker.tickets = fetched.all;
+                    this.tracker.by_project = fetched.by_project;
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// The tickets for the repo showing, as far as its scope reaches.
+    pub fn tickets_here(&self) -> &[Ticket] {
+        self.tracker.tickets_for(&self.project)
+    }
+
+    /// Keeps `project`'s tickets to `scope` for the chosen tracker, and reads them again.
+    pub fn set_ticket_scope(&mut self, project: PathBuf, scope: Scope, cx: &mut Context<Self>) {
+        let kind = self.tracker.kind;
+        self.change_settings(
+            move |settings| {
+                let scopes = &mut settings.projects.entry(project).or_default().ticket_scope;
+                if scope == Scope::default() {
+                    scopes.remove(&kind);
+                } else {
+                    scopes.insert(kind, scope);
+                }
+            },
+            cx,
+        );
+        self.refresh_tickets(cx);
     }
 
     /// Starts an agent (or, with `None`, only a shell) on `ticket` in a new pane: in its own

@@ -133,7 +133,7 @@ enum Pick {
 /// The rows for `query`: the tickets it matches, and the typed name as work of its own, first when
 /// no ticket matches so that Return starts it.
 fn picks(workspace: &Entity<Workspace>, query: &str, cx: &App) -> Vec<Pick> {
-    let tickets = workspace.read(cx).tracker().tickets.iter().filter(|ticket| ticket.matches(query)).cloned();
+    let tickets = workspace.read(cx).tickets_here().iter().filter(|ticket| ticket.matches(query)).cloned();
     let mut picks: Vec<Pick> = tickets.map(|ticket| Pick::Ticket(Box::new(ticket))).collect();
     let name = query.trim();
     if !git::branch_for(name).is_empty() {

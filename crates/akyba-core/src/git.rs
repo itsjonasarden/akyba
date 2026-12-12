@@ -376,6 +376,11 @@ pub fn command(dir: &Path) -> Command {
 }
 
 /// Runs git and returns its output when it succeeds.
+/// Where the repo's `origin` remote points, as git has it. Blocks.
+pub fn origin_url(repo: &Path) -> Option<String> {
+    run(repo, &["remote", "get-url", "origin"]).map(|url| url.trim().to_owned()).filter(|url| !url.is_empty())
+}
+
 fn run(repo: &Path, args: &[&str]) -> Option<String> {
     let output = git(repo).args(args).output().ok()?;
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())

@@ -8,7 +8,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
 use akyba_core::jira;
-use akyba_core::tracker::{Stage, Ticket};
+use akyba_core::tracker::{Choice, Stage, Ticket};
 use serde::{Deserialize, Serialize};
 
 /// The most issues read, five pages of a hundred.
@@ -53,6 +53,7 @@ impl Jira {
             response.body_mut().read_to_string().map_err(|error| format!("Jira's answer was cut off: {error}"))?;
         match status {
             200..=299 => Ok(body),
+            400 => Err(jira::explain_refusal(&body).unwrap_or_else(|| "Jira refused the search.".to_owned())),
             401 | 403 => Err("Jira did not accept the email and API token.".to_owned()),
             404 => Err(format!("No Jira site at {}.", self.site)),
             429 => Err("Jira asks to slow down; trying again in a minute.".to_owned()),
@@ -74,6 +75,30 @@ impl crate::tracker::Tracker for Jira {
         "Type"
     }
 
+    fn has_sprints(&self) -> bool {
+        true
+    }
+
+    fn choices(&self) -> Result<Vec<Choice>, String> {
+        if Self::stand_in().is_some() {
+            return Ok(vec![
+                Choice { id: "ABC".to_owned(), name: "Acme Web".to_owned() },
+                Choice { id: "OPS".to_owned(), name: "Acme Ops".to_owned() },
+            ]);
+        }
+        let agent = crate::clickup::agent();
+        let mut choices = Vec::new();
+        for page in 0..MOST_PAGES {
+            let path = format!("/rest/api/3/project/search?maxResults=50&startAt={}", page * 50);
+            let (found, more) = jira::parse_projects(&self.get(&agent, &path)?).map_err(|error| error.to_string())?;
+            choices.extend(found);
+            if !more {
+                break;
+            }
+        }
+        Ok(choices)
+    }
+
     fn account(&self) -> Result<String, String> {
         if let Some(account) = Self::stand_in() {
             return if account == "signed-out" { Err("Jira isn't connected.".to_owned()) } else { Ok(account) };
@@ -82,7 +107,7 @@ impl crate::tracker::Tracker for Jira {
         jira::parse_myself(&body).ok_or_else(|| "Jira didn't say whose token it is.".to_owned())
     }
 
-    fn my_tickets(&self) -> Result<Vec<Ticket>, String> {
+    fn my_tickets(&self, reach: &crate::tracker::Reach) -> Result<Vec<Ticket>, String> {
         if Self::stand_in().is_some() {
             return Ok(made_up_issues());
         }
@@ -93,7 +118,7 @@ impl crate::tracker::Tracker for Jira {
             let page_token = next.as_ref().map(|token| format!("&nextPageToken={}", encode(token))).unwrap_or_default();
             let path = format!(
                 "/rest/api/3/search/jql?jql={}&fields={}&maxResults=100{page_token}",
-                encode(&jira::jql(&akyba_core::tracker::Scope::default())),
+                encode(&jira::jql(&reach.scope)),
                 jira::FIELDS
             );
             let page = jira::parse_search(&self.get(&agent, &path)?, &self.site).map_err(|error| error.to_string())?;

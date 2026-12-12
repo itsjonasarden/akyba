@@ -56,25 +56,7 @@ impl TicketsView {
     /// One value to filter by: raised in blue while chosen.
     fn chip(&self, id: String, label: String, on: bool, change: impl Fn(&mut Filter) + 'static) -> AnyElement {
         let view = self.workspace.clone();
-        div()
-            .id(gpui_kit::SharedString::from(id))
-            .flex()
-            .items_center()
-            .h(px(24.))
-            .px(len(space::SPACE_2))
-            .rounded(theme::corner(radius::RADIUS_SM))
-            .cursor_pointer()
-            .text_scale(text::META)
-            .map(|chip| {
-                if on {
-                    chip.bg(theme::color(color::BLUE).opacity(0.16)).text_color(theme::color(color::BLUE))
-                } else {
-                    chip.bg(theme::fill_control())
-                        .hover(|s| s.bg(theme::fill_pressed()))
-                        .text_color(theme::color(color::INK_MUTED))
-                }
-            })
-            .child(label)
+        crate::chrome::chip(gpui_kit::SharedString::from(id), label, on)
             .on_click(move |_, _, cx| {
                 let _ = view.update(cx, |workspace, cx| {
                     workspace.change_settings(|settings| change(&mut settings.ticket_filter), cx);
@@ -338,7 +320,7 @@ impl Render for TicketsView {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(0));
-        let all = state.tickets.clone();
+        let all = workspace.read(cx).tickets_here().to_vec();
         let tickets: Vec<Ticket> =
             all.iter().filter(|ticket| ticket.matches(&query) && filter.keeps(ticket, now)).cloned().collect();
         let running: HashSet<String> = workspace.read(cx).tickets_with_agents(cx);
