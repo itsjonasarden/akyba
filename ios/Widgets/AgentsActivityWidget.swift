@@ -23,14 +23,8 @@ struct AgentsActivityWidget: Widget {
             let state = context.state
             return DynamicIsland {
                 // The camera sits in the top middle: the mark and the Mac beside it, the rest below.
-                DynamicIslandExpandedRegion(.leading) {
-                    Mark(size: 18).padding(.leading, 6)
-                }
-                DynamicIslandExpandedRegion(.trailing) {
-                    Text(context.attributes.mac).font(Font.akyba(14)).foregroundStyle(Ink.muted).padding(.trailing, 6)
-                }
                 DynamicIslandExpandedRegion(.bottom) {
-                    Focus(mac: context.attributes.mac, state: state).padding(.horizontal, 6)
+                    Row(mac: context.attributes.mac, state: state).padding(.horizontal, 6)
                 }
             } compactLeading: {
                 Mark(size: 14)
@@ -44,59 +38,35 @@ struct AgentsActivityWidget: Widget {
     }
 }
 
+/// One row, everywhere: the mark, one sentence, and No and Yes when an agent needs you.
 private struct LockScreenCard: View {
     let mac: String
     let state: AgentsActivity.ContentState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Mark(size: 18)
-                Text(state.headline).font(Font.akyba(17, strong: true)).foregroundStyle(Ink.primary).lineLimit(1)
-                Spacer(minLength: 8)
-                Text(mac).font(Font.akyba(14)).foregroundStyle(Ink.muted).lineLimit(1)
-            }
-            if state.focus?.needsYou == true {
-                Focus(mac: mac, state: state, headline: false)
-            } else if let focus = state.focus {
-                Text("\(focus.name) is done: your turn").font(Font.akyba(15)).foregroundStyle(Ink.body)
-            }
-            HStack(spacing: 14) {
-                if state.working > 0 { Tally(state: .working, words: String(localized: "\(state.working) working")) }
-                if state.yourTurn > 0 { Tally(state: .yourTurn, words: String(localized: "\(state.yourTurn) your turn")) }
-            }
-        }
-        .padding(16)
+        Row(mac: mac, state: state).padding(.horizontal, 16).padding(.vertical, 14)
     }
 }
 
-/// The pane that needs you: what it asks (hidden while the phone is locked), then No and Yes.
-private struct Focus: View {
+private struct Row: View {
     let mac: String
     let state: AgentsActivity.ContentState
-    var headline = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if headline {
-                Text(state.headline).font(Font.akyba(17, strong: true)).foregroundStyle(Ink.primary).lineLimit(1)
-            }
-            if let focus = state.focus, focus.needsYou {
-                Text(focus.text)
-                    .font(.custom("JetBrainsMonoRoman-Regular", size: 13))
-                    .foregroundStyle(Ink.orange)
-                    .lineLimit(2)
-                    .privacySensitive()
-                HStack(spacing: 8) {
-                    Button(intent: AnswerIntent(mac: mac, pane: focus.paneID, allow: false)) {
-                        Text("No").frame(maxWidth: .infinity)
-                    }
+        let needing = state.focus.flatMap { $0.needsYou ? $0 : nil }
+        HStack(spacing: 10) {
+            Mark(size: 16)
+            StateSquare(state: needing != nil ? .needsYou : state.working > 0 ? .working : .yourTurn)
+            Text(state.sentence)
+                .font(Font.akyba(16, strong: true))
+                .foregroundStyle(needing != nil ? Ink.orange : Ink.primary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let needing {
+                Button(intent: AnswerIntent(mac: mac, pane: needing.paneID, allow: false)) { Text("No") }
                     .buttonStyle(Outline(primary: false))
-                    Button(intent: AnswerIntent(mac: mac, pane: focus.paneID, allow: true)) {
-                        Text("Yes").frame(maxWidth: .infinity)
-                    }
+                Button(intent: AnswerIntent(mac: mac, pane: needing.paneID, allow: true)) { Text("Yes") }
                     .buttonStyle(Outline(primary: true))
-                }
             }
         }
     }
@@ -112,18 +82,6 @@ private struct Count: View {
             Text("\(needs ? state.needsYou : state.working)")
                 .font(Font.akyba(15, strong: true))
                 .foregroundStyle(needs ? Ink.orange : Ink.blue)
-        }
-    }
-}
-
-private struct Tally: View {
-    let state: Square
-    let words: String
-
-    var body: some View {
-        HStack(spacing: 6) {
-            StateSquare(state: state)
-            Text(words).font(Font.akyba(14)).foregroundStyle(state.color)
         }
     }
 }
@@ -191,7 +149,7 @@ private struct Outline: ButtonStyle {
         configuration.label
             .font(Font.akyba(15, strong: true))
             .foregroundStyle(primary ? Ink.blue : Ink.primary)
-            .frame(height: 40)
+            .frame(width: 52, height: 32)
             .background(primary ? Ink.blue.opacity(0.12) : .clear, in: Cut())
             .overlay(Cut().stroke(edge, lineWidth: 1))
             .opacity(configuration.isPressed ? 0.6 : 1)

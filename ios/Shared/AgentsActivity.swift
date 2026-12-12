@@ -31,13 +31,17 @@ nonisolated extension AgentsActivity.ContentState {
         focus.flatMap { URL(string: "akyba://pane/\($0.paneID)") }
     }
 
-    /// The headline: the pane that needs you, or how many work.
-    var headline: String {
-        if let focus, focus.needsYou { return String(localized: "\(focus.name) needs you") }
+    /// The whole activity in one short sentence: who needs you, else how many work and wait.
+    var sentence: String {
+        if let focus, focus.needsYou {
+            return needsYou > 1 ? String(localized: "\(focus.name) and \(needsYou - 1) more need you") : String(localized: "\(focus.name) needs you")
+        }
+        if working > 0, yourTurn > 0 { return String(localized: "\(working) working, \(yourTurn) your turn") }
         if working > 0 { return String(localized: "^[\(working) agent](inflect: true) working") }
         if let focus { return String(localized: "\(focus.name): your turn") }
         return String(localized: "Nothing running")
     }
+
 }
 
 /// Answers the pane the Live Activity (or a notification) is about, from outside the app: Yes or No.
