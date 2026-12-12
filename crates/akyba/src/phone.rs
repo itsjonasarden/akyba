@@ -483,6 +483,19 @@ impl Phones {
                     None => self.send(client, &ToPhone::Failed { message: "That repo isn't open on the Mac.".into() }),
                 }
             }
+            FromPhone::Changes { pane, scope } => {
+                let (folder, _) = reading(&pane, cx);
+                crate::phone_data::changes(Rc::clone(&self.server), client, pane, folder, scope, cx);
+            }
+            FromPhone::Diff { pane, path, scope } => {
+                let (folder, _) = reading(&pane, cx);
+                crate::phone_data::diff(Rc::clone(&self.server), client, pane, folder, path, scope, cx);
+            }
+            FromPhone::Conversation { pane, before } => {
+                let agent = find(&pane, cx).and_then(|(_, _, found)| found.agent);
+                let (_, session) = reading(&pane, cx);
+                crate::phone_data::conversation(Rc::clone(&self.server), client, pane, agent, session, before, cx);
+            }
         }
     }
 
@@ -749,6 +762,11 @@ fn find(pane: &str, cx: &App) -> Option<(AnyWindowHandle, Entity<Workspace>, Pho
             workspace.read(cx).phone_panes(cx).into_iter().find(|candidate| pane_id(window, candidate.tab) == pane)?;
         Some((window, workspace, found))
     })
+}
+
+/// What a phone reads about the pane it named besides its terminal; nothing once it has closed.
+fn reading(pane: &str, cx: &App) -> (Option<std::path::PathBuf>, Option<workspace::SessionFile>) {
+    find(pane, cx).map_or((None, None), |(_, workspace, found)| workspace.read(cx).phone_reading(found.tab, cx))
 }
 
 /// Opens a pane in the first window that has `repo`; its id, or `None` when no window has it.

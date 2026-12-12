@@ -169,6 +169,12 @@ pub struct PhonePane {
     pub view: Entity<TerminalView>,
 }
 
+/// Where a pane's agent keeps its conversation: Claude Code's transcript, or Codex's session id.
+pub enum SessionFile {
+    Claude(PathBuf),
+    Codex(String),
+}
+
 /// A one-tap action a phone asks for on a pane, as the pane's header offers it.
 pub enum PhoneAction {
     FixCi,
@@ -3723,6 +3729,16 @@ impl Workspace {
     }
 
     /// Every pane in this window, repo by repo in the sidebar's order.
+    /// What a phone reads about a pane besides its terminal: its folder, and its agent's session.
+    pub fn phone_reading(&self, tab: TabId, cx: &gpui_kit::App) -> (Option<PathBuf>, Option<SessionFile>) {
+        let folder = self.terminals.get(&tab).map(|view| view.read(cx).cwd.clone());
+        let session = match self.sessions.get(&tab) {
+            Some((Agent::Codex, id)) => Some(SessionFile::Codex(id.clone())),
+            _ => self.transcripts.get(&tab).cloned().map(SessionFile::Claude),
+        };
+        (folder, session)
+    }
+
     pub fn phone_panes(&self, cx: &gpui_kit::App) -> Vec<PhonePane> {
         let mut panes = Vec::new();
         for repo in &self.projects {

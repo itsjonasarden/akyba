@@ -35,7 +35,7 @@ pub fn rollouts(home: &Path) -> Vec<(PathBuf, SystemTime)> {
 
 /// A prompt you typed, from a `user` message: not the context Codex adds itself (the project's
 /// `AGENTS.md`, `<environment_context>` and the like).
-fn typed(payload: &Value) -> Option<String> {
+pub(crate) fn typed(payload: &Value) -> Option<String> {
     if payload.get("type").and_then(Value::as_str) != Some("message")
         || payload.get("role").and_then(Value::as_str) != Some("user")
     {
@@ -167,6 +167,12 @@ pub fn session_in(home: &Path, folder: &Path, since: i64) -> Option<String> {
         let cwd = cwd.canonicalize().unwrap_or(cwd);
         (cwd == folder).then(|| meta.get("id")?.as_str().map(str::to_owned)).flatten()
     })
+}
+
+/// The rollout file of the session `id`, if Codex kept it.
+#[must_use]
+pub fn rollout(home: &Path, id: &str) -> Option<PathBuf> {
+    rollouts(home).into_iter().map(|(path, _)| path).find(|path| path.to_string_lossy().contains(id))
 }
 
 /// The prompts typed in the session `id`, in order: what Teach the repo looks through.
