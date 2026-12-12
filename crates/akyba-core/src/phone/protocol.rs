@@ -95,6 +95,8 @@ pub enum FromPhone {
     Chat { pane: String, follow: bool },
     /// A file the conversation names, to open: relative to the pane's worktree, or absolute.
     File { pane: String, path: String },
+    /// The slash commands the pane's agent takes.
+    Commands { pane: String },
 }
 
 /// Which changes a phone asks about, as the Changes tab's two views.
@@ -160,6 +162,8 @@ pub enum ToPhone {
     /// Turns new or changed in a followed conversation, oldest first: each replaces the turn with
     /// its id, or comes after the rest.
     ChatUpdate { pane: String, turns: Vec<Turn> },
+    /// The slash commands the pane's agent takes, for the phone to type in; none without an agent.
+    Commands { pane: String, agent: Option<&'static str>, commands: Vec<super::commands::Command> },
     /// A file the phone asked for: its kind, size and bytes in base64; or why not (`not_found`,
     /// `not_allowed`, `too_big`), with `path` as asked.
     File {
@@ -435,6 +439,7 @@ mod tests {
             Some(FromPhone::Attach { pane: "1-2".into(), cols: 44, rows: 30 })
         );
         assert_eq!(read(r#"{"type":"detach","pane":"1-2"}"#), Some(FromPhone::Detach { pane: "1-2".into() }));
+        assert_eq!(read(r#"{"type":"commands","pane":"1-2"}"#), Some(FromPhone::Commands { pane: "1-2".into() }));
         assert_eq!(
             read(r#"{"type":"file","pane":"1-2","path":"src/badge.tsx"}"#),
             Some(FromPhone::File { pane: "1-2".into(), path: "src/badge.tsx".into() })

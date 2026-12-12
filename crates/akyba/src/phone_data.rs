@@ -185,6 +185,65 @@ pub fn file(
     .detach();
 }
 
+/// Sends the slash commands the pane's agent takes, read off the main thread: Claude Code's from
+/// Claude Code itself, in the pane's folder (so the project's own are there too), Codex's built-ins.
+pub fn commands(
+    server: Rc<Server>,
+    client: ClientId,
+    pane: String,
+    agent: Option<Agent>,
+    folder: Option<PathBuf>,
+    cx: &mut App,
+) {
+    use akyba_core::phone::commands;
+    let read = cx.background_spawn(async move {
+        match agent {
+            Some(Agent::Codex) => commands::codex(),
+            Some(Agent::Claude) => claude_commands(folder.as_deref()).unwrap_or_default(),
+            None => Vec::new(),
+        }
+    });
+    cx.spawn(async move |_| {
+        let found = read.await;
+        send(&server, client, &ToPhone::Commands { pane, agent: agent_name(agent), commands: found });
+    })
+    .detach();
+}
+
+/// Asks Claude Code in `folder` for its commands: its SDK's `initialize`, answered at once without
+/// a model call, with MCP servers and hooks off so asking starts nothing. Blocks, ten seconds at
+/// most.
+fn claude_commands(folder: Option<&std::path::Path>) -> Option<Vec<akyba_core::phone::commands::Command>> {
+    use std::io::{BufRead as _, Write as _};
+    let mut child = std::process::Command::new(Agent::Claude.program())
+        .args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
+        .args(["--strict-mcp-config", "--settings", r#"{"disableAllHooks":true}"#])
+        .current_dir(folder.unwrap_or_else(|| std::path::Path::new("/")))
+        // The login shell's: Akyba opened from Finder has a short PATH without the agents.
+        .env("PATH", crate::lsp::login_path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdin = child.stdin.take()?;
+    let _ = writeln!(stdin, "{}", akyba_core::phone::commands::CLAUDE_ASK);
+    let stdout = child.stdout.take()?;
+    let (answer, answered) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let found = std::io::BufReader::new(stdout)
+            .lines()
+            .map_while(Result::ok)
+            .find_map(|line| akyba_core::phone::commands::claude(&line));
+        let _ = answer.send(found);
+    });
+    let found = answered.recv_timeout(std::time::Duration::from_secs(10)).ok().flatten();
+    drop(stdin);
+    let _ = child.kill();
+    let _ = child.wait();
+    found
+}
+
 /// How often a followed conversation's file is looked at.
 const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
 

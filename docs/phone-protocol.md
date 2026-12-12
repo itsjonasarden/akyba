@@ -279,6 +279,34 @@ A file the conversation names (a step's `path`, a path in code, a link) opens wi
   `application/octet-stream` for the rest.
 - `error`: `not_found` (or a folder), `not_allowed`, `too_big`.
 
+## Slash commands
+
+`{"type":"commands","pane"}` answers with what the pane's agent takes, for the phone to offer and type
+into the pane:
+
+```json
+{
+  "type": "commands",
+  "pane": "4294967297-2",
+  "agent": "claude",
+  "commands": [
+    {
+      "name": "/compact",
+      "description": "Free up context by summarizing the conversation so far",
+      "source": "builtin"
+    },
+    { "name": "/start", "description": "Start work on a ticket", "source": "project" }
+  ]
+}
+```
+
+- `source`: `builtin`, `project` (the repo's `.claude/commands` and skills), `user` (yours) or `plugin`.
+- Claude Code's come from Claude Code itself, asked in the pane's folder (its SDK's `initialize`,
+  answered without a model call): every command it would take there, skills and plugins included.
+  Its full-screen dialogs (resume, permissions…) aren't commands it reports.
+- Codex's are its built-ins, in the order its own list shows them.
+- A pane without an agent gets none, with `agent` `null`.
+
 ## Following a conversation
 
 `{"type":"chat","pane","follow":true}` follows a pane's conversation live:
