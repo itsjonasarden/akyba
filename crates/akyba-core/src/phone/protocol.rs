@@ -37,6 +37,12 @@ pub enum FromPhone {
     Release { pane: String },
     /// Allows or refuses what the pane's agent asks permission for.
     Answer { pane: String, allow: bool },
+    /// Sends the pane's pull request's failed checks to its agent, to find out why and fix them.
+    FixCi { pane: String },
+    /// Sends what reviewers left open on the pane's pull request to its agent.
+    SendReviewComments { pane: String },
+    /// Sends a check that failed in the pane's checkout (by its name) to its agent.
+    SendCheckFailure { pane: String, check: String },
     /// A new pane in a repo (by its id from `panes`), with an agent started in it or a plain shell.
     NewPane { repo: String, agent: Option<String> },
 }
@@ -92,6 +98,116 @@ pub struct Pane {
     pub agent: Option<&'static str>,
     /// What its agent waits for, when it does.
     pub waiting: Option<Waiting>,
+    /// What the Mac shows beside it: ticket, pull request, preview, checks.
+    pub details: Details,
+}
+
+/// What the Mac shows beside a pane, each part when there is one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Details {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<Ticket>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pull_request: Option<PullRequest>,
+    /// Checks run in the pane's checkout on the Mac (tests, lint), newest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<CheckRun>,
+    /// Comments reviewers left open on the pull request; [`FromPhone::SendReviewComments`] sends
+    /// them to the agent.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub review_comments: usize,
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's skip_serializing_if passes a reference")]
+fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
+/// The tracker's ticket the pane works on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Ticket {
+    /// What people call it (`ABC-123`).
+    pub key: String,
+    pub title: String,
+    pub status: String,
+    /// The status's colour in the tracker, `#rrggbb`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_color: Option<String>,
+    pub url: String,
+}
+
+/// The pane's pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PullRequest {
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    /// `open`, `draft`, `merged` or `closed`.
+    pub state: &'static str,
+    /// Its checks all together: `passed`, `running` or `failed`; none when it has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checks: Option<&'static str>,
+    /// The checks that failed, by name; [`FromPhone::FixCi`] sends them to the agent.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub failed: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<Preview>,
+}
+
+/// A preview deployment the pull request's checks link to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Preview {
+    pub name: String,
+    /// Where it is, once it deployed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// A check run in the pane's checkout on the Mac.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CheckRun {
+    pub name: String,
+    /// `running`, `passed` or `failed`.
+    pub state: &'static str,
+}
+
+impl PullRequest {
+    pub fn of(pr: &crate::pull_request::PullRequest) -> Self {
+        use crate::pull_request::{ChecksState, PrState};
+        Self {
+            number: pr.number,
+            title: pr.title.clone(),
+            url: pr.url.clone(),
+            state: match pr.state {
+                PrState::Open => "open",
+                PrState::Draft => "draft",
+                PrState::Merged => "merged",
+                PrState::Closed => "closed",
+            },
+            checks: pr.checks.state().map(|state| match state {
+                ChecksState::Passed => "passed",
+                ChecksState::Running => "running",
+                ChecksState::Failed => "failed",
+            }),
+            failed: pr.checks.failed.iter().map(|check| check.name.clone()).collect(),
+            preview: pr
+                .preview
+                .as_ref()
+                .map(|preview| Preview { name: preview.name.clone(), url: preview.url.clone() }),
+        }
+    }
+}
+
+impl Ticket {
+    pub fn of(ticket: &crate::clickup::Ticket) -> Self {
+        Self {
+            key: ticket.key().to_owned(),
+            title: ticket.title.clone(),
+            status: ticket.status.clone(),
+            status_color: ticket.status_color.clone(),
+            url: ticket.url.clone(),
+        }
+    }
 }
 
 /// What an agent waits for, as the phone shows it.
@@ -214,6 +330,7 @@ mod tests {
                 state: "needs_you",
                 agent: Some("claude"),
                 waiting: Some(Waiting { kind: "permission", text: "Bash: pnpm db:migrate".into() }),
+                details: Details::default(),
             }],
         };
         assert_eq!(
@@ -221,7 +338,7 @@ mod tests {
             concat!(
                 r#"{"type":"panes","repos":[{"id":"/code/acme-web","name":"acme-web"}],"#,
                 r#""panes":[{"id":"1-2","repo":"/code/acme-web","name":"ABC-123","state":"needs_you","agent":"claude","#,
-                r#""waiting":{"kind":"permission","text":"Bash: pnpm db:migrate"}}]}"#
+                r#""waiting":{"kind":"permission","text":"Bash: pnpm db:migrate"},"details":{}}]}"#
             )
         );
         assert_eq!(serde_json::to_string(&ToPhone::Unpaired).expect("serialises"), r#"{"type":"unpaired"}"#);
@@ -251,6 +368,49 @@ mod tests {
             assert_eq!(agent_named(agent_name(agent)), Some(agent));
         }
         assert_eq!(agent_named("vim"), None);
+    }
+
+    #[test]
+    fn writes_a_panes_details_leaving_out_what_it_has_none_of() {
+        let details = Details {
+            pull_request: Some(PullRequest {
+                number: 42,
+                title: "Apple Pay in checkout".into(),
+                url: "https://github.com/acme/acme-web/pull/42".into(),
+                state: "open",
+                checks: Some("failed"),
+                failed: vec!["test".into()],
+                preview: Some(Preview {
+                    name: "preview".into(),
+                    url: Some("https://acme-web-pr-42.example.app".into()),
+                }),
+            }),
+            review_comments: 2,
+            ..Details::default()
+        };
+        assert_eq!(
+            serde_json::to_string(&details).expect("serialises"),
+            concat!(
+                r#"{"pull_request":{"number":42,"title":"Apple Pay in checkout","url":"https://github.com/acme/acme-web/pull/42","#,
+                r#""state":"open","checks":"failed","failed":["test"],"#,
+                r#""preview":{"name":"preview","url":"https://acme-web-pr-42.example.app"}},"review_comments":2}"#
+            )
+        );
+        assert_eq!(serde_json::to_string(&Details::default()).expect("serialises"), "{}");
+    }
+
+    #[test]
+    fn reads_the_one_tap_actions() {
+        let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
+        assert_eq!(read(r#"{"type":"fix_ci","pane":"1-2"}"#), Some(FromPhone::FixCi { pane: "1-2".into() }));
+        assert_eq!(
+            read(r#"{"type":"send_review_comments","pane":"1-2"}"#),
+            Some(FromPhone::SendReviewComments { pane: "1-2".into() })
+        );
+        assert_eq!(
+            read(r#"{"type":"send_check_failure","pane":"1-2","check":"lint"}"#),
+            Some(FromPhone::SendCheckFailure { pane: "1-2".into(), check: "lint".into() })
+        );
     }
 
     #[test]

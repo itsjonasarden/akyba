@@ -161,7 +161,16 @@ pub struct PhonePane {
     pub state: AgentState,
     pub agent: Option<Agent>,
     pub waiting: Option<Waiting>,
+    /// What the pane's header shows beside it.
+    pub details: akyba_core::phone::protocol::Details,
     pub view: Entity<TerminalView>,
+}
+
+/// A one-tap action a phone asks for on a pane, as the pane's header offers it.
+pub enum PhoneAction {
+    FixCi,
+    SendReviewComments,
+    SendCheckFailure(String),
 }
 
 /// Runs `act` on the workspace of the window in front, else of the first window open, for what
@@ -3597,11 +3606,81 @@ impl Workspace {
                     state: self.tab_state(tab, cx),
                     agent: self.agent_in(tab),
                     waiting: self.waits.get(&tab).cloned(),
+                    details: self.phone_details(tab, cx),
                     view: view.clone(),
                 });
             }
         }
         panes
+    }
+
+    /// What a pane's header shows, for phones: the same as the Mac's chips.
+    fn phone_details(&self, tab: TabId, cx: &gpui_kit::App) -> akyba_core::phone::protocol::Details {
+        use akyba_core::phone::protocol;
+        let checks = self
+            .checkouts
+            .get(&tab)
+            .and_then(|checkout| self.check_runs.get(&checkout.root))
+            .map(|runs| {
+                runs.iter()
+                    .rev()
+                    .map(|run| protocol::CheckRun {
+                        name: run.name.clone(),
+                        state: match &run.outcome {
+                            None => "running",
+                            Some(outcome) if outcome.passed() => "passed",
+                            Some(_) => "failed",
+                        },
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        protocol::Details {
+            ticket: self.ticket_of(tab, cx).map(protocol::Ticket::of),
+            pull_request: self.pull_request_of(tab).map(protocol::PullRequest::of),
+            checks,
+            review_comments: self.review_notes.get(&tab).map_or(0, ReviewNotes::count),
+        }
+    }
+
+    /// Does what a phone asked of a pane, as its header's buttons would; false when there's
+    /// nothing to do it with (no failed checks, no comments, no such check).
+    pub fn phone_action(
+        &mut self,
+        tab: TabId,
+        action: PhoneAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match action {
+            PhoneAction::FixCi => {
+                let failed = self.pull_request_of(tab).is_some_and(|pr| pr.checks.state() == Some(ChecksState::Failed));
+                if failed {
+                    self.fix_ci(tab, window, cx);
+                }
+                failed
+            }
+            PhoneAction::SendReviewComments => {
+                let any = self.review_notes.get(&tab).is_some_and(|notes| notes.count() > 0);
+                if any {
+                    self.send_review_notes(tab, window, cx);
+                }
+                any
+            }
+            PhoneAction::SendCheckFailure(name) => {
+                let failed = self
+                    .checkouts
+                    .get(&tab)
+                    .and_then(|checkout| self.check_runs.get(&checkout.root))
+                    .and_then(|runs| runs.iter().find(|run| run.name == name))
+                    .and_then(|run| run.outcome.as_ref())
+                    .is_some_and(|outcome| !outcome.passed());
+                if failed {
+                    self.send_check_failure(tab, &name, window, cx);
+                }
+                failed
+            }
+        }
     }
 
     /// The repos this window holds, in the sidebar's order.

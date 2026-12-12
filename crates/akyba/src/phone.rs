@@ -25,7 +25,7 @@ use gpui_kit::{
 };
 
 use crate::theme::TypeScale as _;
-use crate::workspace::{self, PhonePane, Workspace};
+use crate::workspace::{self, PhoneAction, PhonePane, Workspace};
 use crate::{chrome, settings, theme};
 
 /// The phone's web app, built into Akyba so the two never disagree about the protocol.
@@ -368,6 +368,15 @@ impl Phones {
                     self.send(client, &ToPhone::Failed { message: "It isn't asking for permission any more.".into() });
                 }
             }
+            FromPhone::FixCi { pane } => {
+                self.act(client, &pane, PhoneAction::FixCi, "No checks failed on its pull request.", cx);
+            }
+            FromPhone::SendReviewComments { pane } => {
+                self.act(client, &pane, PhoneAction::SendReviewComments, "No review comments are open.", cx);
+            }
+            FromPhone::SendCheckFailure { pane, check } => {
+                self.act(client, &pane, PhoneAction::SendCheckFailure(check), "That check didn't fail.", cx);
+            }
             FromPhone::NewPane { repo, agent } => {
                 let agent = agent.as_deref().and_then(protocol::agent_named);
                 match new_pane(Path::new(&repo), agent, cx) {
@@ -378,6 +387,21 @@ impl Phones {
                     None => self.send(client, &ToPhone::Failed { message: "That repo isn't open on the Mac.".into() }),
                 }
             }
+        }
+    }
+
+    /// Does a pane's one-tap action in its window, or tells the phone why not.
+    fn act(&self, client: ClientId, pane: &str, action: PhoneAction, nothing: &str, cx: &mut App) {
+        let Some((window, workspace, found)) = find(pane, cx) else {
+            return self.send(client, &ToPhone::Closed { pane: pane.to_owned() });
+        };
+        let done = window
+            .update(cx, |_, window, cx| {
+                workspace.update(cx, |workspace, cx| workspace.phone_action(found.tab, action, window, cx))
+            })
+            .unwrap_or(false);
+        if !done {
+            self.send(client, &ToPhone::Failed { message: nothing.to_owned() });
         }
     }
 
@@ -494,6 +518,7 @@ fn list_json(cx: &App) -> Option<String> {
             state: protocol::state_name(pane.state),
             agent: pane.agent.map(protocol::agent_name),
             waiting: pane.waiting.as_ref().map(protocol::Waiting::of),
+            details: pane.details,
         }));
     }
     serde_json::to_string(&ToPhone::Panes { repos, panes }).ok()
