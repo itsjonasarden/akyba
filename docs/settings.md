@@ -26,7 +26,7 @@ panels (sidebar, editor, tickets) were showing, so Akyba opens with the same one
 - **Keyboard shortcuts**: click one and press the keys you want; a shortcut that had them gives them
   up.
 - **Phone** (off until you turn it on): Akyba on your phone, over Tailscale. Each phone asks once and
-  you allow it in a dialog; the phones allowed are listed here, and removing one lets it go at once.
+  you allow it in a dialog, or scans the QR code shown here, which lets it in without asking; the phones allowed are listed here, and removing one lets it go at once.
   Also in the menu bar: Akyba → Connect Phone….
 - **Integrations** (optional): where tickets come from: ClickUp, GitHub Issues, Jira and Linear,
   each with its own Connect, any number at once. For ClickUp and Linear your API key, for Jira your

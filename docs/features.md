@@ -204,7 +204,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 
 Turn it on in Settings → Phone (or Akyba → Connect Phone…), and Akyba on your phone reaches this Mac
 through Akyba's own Tailscale, signed in to your account, apart from any Tailscale the Mac already
-runs (while it's being built, only the iPhone simulator on this Mac can connect). A phone asks once; Akyba asks you, and you allow it or not. An allowed phone sees the
+runs (while it's being built, only the iPhone simulator on this Mac can connect). A phone asks once; Akyba asks you, and you allow it or not. Or scan the QR code in Settings →
+Phone with the iPhone's camera (or Add a Mac in the app): it adds this Mac and lets the phone in
+without asking. Its code works for ten minutes and one phone, and is kept only in memory. An allowed phone sees the
 repos and panes of every window, what each agent waits for, and what each pane's header shows (its
 ticket and status, pull request and checks, preview link, check runs); opens a pane, live, at the phone's
 size; types and pastes into it; allows or refuses an agent's permission; sends failed GitHub checks, review comments or a failed

@@ -109,6 +109,11 @@ impl PairingCode {
         self.current.as_ref().map(|(code, _)| code.as_str())
     }
 
+    /// Whether the code made last has expired, so a QR code showing it needs drawing again.
+    pub fn stale(&self, now: i64) -> bool {
+        self.current.as_ref().is_some_and(|(_, made)| now - made >= CODE_LIFETIME)
+    }
+
     /// Whether `given` is the code and still works. A match uses it up, so the next phone needs
     /// the next one; a wrong code changes nothing.
     pub fn redeem(&mut self, given: &str, now: i64) -> bool {
@@ -166,6 +171,8 @@ mod tests {
         assert!(!codes.redeem(&code, 1_101), "used once");
         let next = codes.current(1_101).expect("a new code").to_owned();
         assert_ne!(next, code);
+        assert!(!codes.stale(1_100 + CODE_LIFETIME));
+        assert!(codes.stale(1_101 + CODE_LIFETIME));
         assert!(!codes.redeem(&next, 1_101 + CODE_LIFETIME), "expired");
         assert_ne!(codes.current(1_101 + CODE_LIFETIME), Some(next.as_str()), "made again once expired");
     }

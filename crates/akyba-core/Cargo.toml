@@ -13,6 +13,7 @@ base64.workspace = true
 chrono.workspace = true
 getrandom = "0.4"
 ignore.workspace = true
+qrcode = { version = "0.14", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"

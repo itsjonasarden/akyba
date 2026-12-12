@@ -79,6 +79,21 @@ pub struct Allowed {
 }
 
 impl PhoneState {
+    /// The pairing code to show now, made when first asked and again once used or expired.
+    pub fn pairing_code(&self) -> Option<String> {
+        self.code.borrow_mut().current(crate::worktrees_view::now()).map(str::to_owned)
+    }
+
+    /// The link the QR code in Settings holds, while phones can reach this Mac on the tailnet.
+    pub fn add_link(&self) -> Option<String> {
+        let akyba_tailscale::State::Running { name, .. } = &self.tailscale else { return None };
+        if !matches!(self.status, Status::Listening(_)) {
+            return None;
+        }
+        let code = self.pairing_code()?;
+        Some(akyba_core::phone::add::link(name, akyba_phone::DEFAULT_PORT, &self.mac, &code))
+    }
+
     pub fn allowed(&self) -> Vec<Allowed> {
         self.devices
             .borrow()
@@ -191,11 +206,26 @@ fn serve(cx: &mut App) -> Status {
             cx.update(|cx| {
                 listing.send_list_if_changed(cx);
                 listing.push_tick(cx);
+                // A QR code showing an expired code is drawn again, with the next one.
+                if listing.code.borrow().stale(crate::worktrees_view::now()) {
+                    cx.refresh_windows();
+                }
             });
         }
     });
     let mut tasks = vec![listen, list];
-    let node = tailnet(&mac_for_node, phones.server.address(), &mut tasks, cx);
+    // A spike stands in a running tailnet (`AKYBA_TAILNET=acme`) and starts no node.
+    let node = if let Ok(tailnet) = std::env::var("AKYBA_TAILNET") {
+        let name = format!("{}.{tailnet}.ts.net", akyba_tailscale::host_name(&mac_for_node));
+        cx.global_mut::<PhoneState>().tailscale = akyba_tailscale::State::Running {
+            tailnet: format!("{tailnet}.ts.net"),
+            name,
+            ips: vec!["100.64.0.7".into()],
+        };
+        None
+    } else {
+        tailnet(&mac_for_node, phones.server.address(), &mut tasks, cx)
+    };
     cx.global_mut::<PhoneState>().running = Some(Running { phones, _node: node, _tasks: tasks });
     Status::Listening(address)
 }
@@ -801,6 +831,10 @@ fn new_pane(repo: &Path, agent: Option<akyba_core::agents::Agent>, cx: &mut App)
 
 /// The Mac's name as people know it (Settings → General → About), else its host name.
 fn mac_name() -> String {
+    // A spike names a made-up Mac (`AKYBA_MAC_NAME=Sam's MacBook`).
+    if let Ok(name) = std::env::var("AKYBA_MAC_NAME") {
+        return name;
+    }
     let computer = std::process::Command::new("scutil").args(["--get", "ComputerName"]).output().ok();
     computer
         .filter(|output| output.status.success())

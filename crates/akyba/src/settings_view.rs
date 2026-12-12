@@ -1006,18 +1006,20 @@ impl SettingsView {
             ),
             self.switch("phone", settings.phone, |settings, on| settings.phone = on),
         )];
-        if let Some(row) = state
-            .filter(|state| matches!(state.status, crate::phone::Status::Listening(_)))
-            .and_then(|state| Self::tailnet(&state.tailscale))
-        {
-            rows.push(row);
+        if let Some(state) = state.filter(|state| matches!(state.status, crate::phone::Status::Listening(_))) {
+            rows.extend(
+                state.add_link().map_or_else(
+                    || Self::tailnet(&state.tailscale),
+                    |link| Self::add_this_mac(&link, &state.tailscale),
+                ),
+            );
         }
         let allowed = state.map(crate::phone::PhoneState::allowed).unwrap_or_default();
         if allowed.is_empty() {
             rows.push(Row::new(
                 Section::Phone,
                 "No phones allowed yet",
-                "Open Akyba on your phone and pick this Mac. It asks here, and you choose whether to allow it.",
+                "Scan the code above with your iPhone. A phone that picks this Mac from its list asks here first.",
                 div(),
             ));
         }
@@ -1055,6 +1057,37 @@ impl SettingsView {
             );
         }
         rows
+    }
+
+    /// The QR code a phone scans to add this Mac, with the name to type for one that can't.
+    fn add_this_mac(link: &str, tailscale: &akyba_tailscale::State) -> Option<Row> {
+        let akyba_tailscale::State::Running { name, .. } = tailscale else { return None };
+        let squares = akyba_core::phone::add::Squares::of(link)?;
+        Some(
+            Row::new(
+                Section::Phone,
+                "Add this Mac on your phone",
+                "",
+                div().flex().items_center().gap(len(space::SPACE_4)).child(qr_code(squares)).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(len(space::SPACE_1))
+                        .child(
+                            div()
+                                .text_scale(text::BODY)
+                                .child("Scan with your iPhone's camera, or in Akyba: Add a Mac."),
+                        )
+                        .child(
+                            div()
+                                .text_scale(text::META)
+                                .text_color(theme::color(color::INK_MUTED))
+                                .child(format!("Add this Mac on your phone as {name}")),
+                        ),
+                ),
+            )
+            .wide(),
+        )
     }
 
     /// Akyba's own Tailscale: sign in, then the name phones reach this Mac by. Nothing in an Akyba
@@ -1329,4 +1362,39 @@ fn sprint_switch(kind: tracker::Kind) -> &'static str {
 fn create_token(kind: tracker::Kind, url: &'static str) -> gpui_kit::Stateful<gpui_kit::Div> {
     chrome::button(SharedString::from(format!("create-token-{}", kind.name())), "Create a token", None, false)
         .on_click(move |_, _, cx| cx.open_url(url))
+}
+
+/// How wide the QR code is drawn, its quiet zone included.
+const QR_SIZE: f32 = 160.;
+/// The light margin a QR code needs around it, in squares.
+const QR_QUIET: usize = 4;
+
+/// A QR code drawn square by square: near-black on a white tile, its quiet zone included, in both
+/// appearances, since some scanners miss a code drawn light on dark.
+fn qr_code(squares: akyba_core::phone::add::Squares) -> impl IntoElement {
+    #[expect(clippy::cast_precision_loss, reason = "a QR code is at most 177 squares across")]
+    let square = QR_SIZE / (squares.width + 2 * QR_QUIET) as f32;
+    gpui_kit::canvas(
+        |_, _, _| (),
+        move |bounds: gpui_kit::Bounds<gpui_kit::Pixels>, (), window: &mut Window, _: &mut App| {
+            window.paint_quad(gpui_kit::fill(bounds, theme::color(color::INK_ON_ACCENT)));
+            let ink = theme::color(color::INK_ON_SIGNAL);
+            for y in 0..squares.width {
+                for x in 0..squares.width {
+                    if squares.is_dark(x, y) {
+                        #[expect(clippy::cast_precision_loss, reason = "a QR code is at most 177 squares across")]
+                        let at = gpui_kit::point(
+                            bounds.origin.x + px((x + QR_QUIET) as f32 * square),
+                            bounds.origin.y + px((y + QR_QUIET) as f32 * square),
+                        );
+                        // A hair wider, so neighbouring squares meet without seams.
+                        let side = px(square + 0.5);
+                        window.paint_quad(gpui_kit::fill(gpui_kit::Bounds::new(at, gpui_kit::size(side, side)), ink));
+                    }
+                }
+            }
+        },
+    )
+    .flex_none()
+    .size(px(QR_SIZE))
 }

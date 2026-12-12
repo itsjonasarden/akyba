@@ -4,6 +4,7 @@
 
 use std::net::IpAddr;
 
+pub mod add;
 pub mod changes;
 pub mod conversation;
 pub mod pairing;
