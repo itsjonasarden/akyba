@@ -107,7 +107,8 @@ fn control_cut() -> f32 {
     look().control_cut
 }
 
-/// The corner Cyberdeck cuts: panels lose the top right, selections and buttons the bottom right.
+/// The corner Cyberdeck cuts: always the top right, as on the iPhone (panels, buttons, selections,
+/// menus); the status bar, along the window's foot, the bottom right.
 /// A row (a setting) has its bottom left cut and a raised notch along its top edge.
 #[derive(Clone, Copy)]
 pub enum Cut {
@@ -271,9 +272,9 @@ pub fn raised<E: gpui_kit::Styled>(item: E, pressed: bool) -> E {
 /// faint edge and a soft shadow, so it reads over whatever is under it.
 pub fn floating(element: gpui_kit::Div) -> gpui_kit::Div {
     let Corners::Cut = look().corners;
-    // Square, its bottom right corner cut, with a stronger edge than a panel's since it floats.
+    // Square, its top right corner cut, with a stronger edge than a panel's since it floats.
     let edge = theme::tone(tone::OUTLINE);
-    element.relative().child(cut_surface(edge, theme::color(color::SURFACE), 1., 10., Cut::BottomRight))
+    element.relative().child(cut_surface(edge, theme::color(color::SURFACE), 1., 10., Cut::TopRight))
 }
 
 /// An item in a track: raised when pressed (see `raised`), else quiet until hovered.
@@ -303,16 +304,16 @@ pub fn track_item(id: impl Into<ElementId>, pressed: bool) -> gpui_kit::Stateful
 }
 
 /// The selection, under a selected item's children: an outline in ink round a faint fill,
-/// its bottom right corner cut, as a list marks the line you're on.
+/// its top right corner cut, as a list marks the line you're on.
 pub fn selection() -> impl IntoElement {
-    cut_surface(theme::color(color::INK), theme::tone(tone::CONTROL), 1., control_cut(), Cut::BottomRight)
+    cut_surface(theme::color(color::INK), theme::tone(tone::CONTROL), 1., control_cut(), Cut::TopRight)
 }
 
 /// The hover, under a clickable line's children: a quieter `selection`, shown only while
 /// the pointer is over the hover group `group`.
 pub fn hover_outline(group: &'static str) -> impl IntoElement {
     div().absolute().top_0().left_0().size_full().invisible().group_hover(group, gpui_kit::Styled::visible).child(
-        cut_surface(theme::tone(tone::OUTLINE_STRONG), theme::tone(tone::FAINT), 1., control_cut(), Cut::BottomRight),
+        cut_surface(theme::tone(tone::OUTLINE_STRONG), theme::tone(tone::FAINT), 1., control_cut(), Cut::TopRight),
     )
 }
 
@@ -425,7 +426,7 @@ pub fn selector(
         .text_scale(text::LABEL)
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::color(color::INK))
-        .child(cut_surface(theme::tone(tone::OUTLINE), theme::tone(tone::WASH), 1., control_cut(), Cut::BottomRight))
+        .child(cut_surface(theme::tone(tone::OUTLINE), theme::tone(tone::WASH), 1., control_cut(), Cut::TopRight))
         .child(step(labels.len(), true, current.checked_sub(1)))
         .child(
             div()
@@ -483,7 +484,7 @@ pub fn switch(id: &'static str, on: bool, toggle: impl Fn(&bool, &mut Window, &m
             if on { theme::color(color::INK) } else { theme::tone(tone::STRONG) },
             0.,
             5.,
-            Cut::BottomRight,
+            Cut::TopRight,
         ));
     div()
         .id(id)
@@ -504,7 +505,7 @@ pub fn switch(id: &'static str, on: bool, toggle: impl Fn(&bool, &mut Window, &m
                 .relative()
                 .w(px(52.))
                 .h(px(22.))
-                .child(cut_surface(theme::tone(tone::OUTLINE), theme::color(color::SURFACE), 1., 6., Cut::BottomRight))
+                .child(cut_surface(theme::tone(tone::OUTLINE), theme::color(color::SURFACE), 1., 6., Cut::TopRight))
                 .child(block),
         )
         .on_click(move |_, window, cx| toggle(&!on, window, cx))
@@ -608,7 +609,7 @@ pub fn button(
                         theme::tone(tone::WASH),
                         1.,
                         control_cut(),
-                        Cut::BottomRight,
+                        Cut::TopRight,
                     ))
                     .child(hover_outline("outline-button"))
             }
@@ -620,7 +621,7 @@ pub fn button(
 /// The surface of the one primary action: a blue outline round a faint blue fill, its corner cut.
 /// A split button lays its parts on one surface, so the outline runs round both.
 pub fn primary_surface<E: gpui_kit::Styled + gpui_kit::ParentElement>(element: E) -> E {
-    primary_surface_cut(element, Cut::BottomRight)
+    primary_surface_cut(element, Cut::TopRight)
 }
 
 /// `primary_surface` with its cut on `corner`: the top right for New agent, which sits in
