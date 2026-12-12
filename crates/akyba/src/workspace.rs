@@ -4397,6 +4397,7 @@ impl Workspace {
                 (None, facts.into_iter().collect())
             }
             OpenMenu::Comments(cell) => {
+                let number = tab(cell).and_then(|tab| self.pull_request_of(tab)).map(|pr| pr.number);
                 let facts = tab(cell).and_then(|tab| self.review_notes.get(&tab)).map(|notes| {
                     let count = notes.count();
                     let s = if count == 1 { "" } else { "s" };
@@ -4408,7 +4409,12 @@ impl Workspace {
                         .collect();
                     people.sort_unstable();
                     people.dedup();
-                    let fact = menu::Fact::new(faint("message-square"), format!("{count} open review comment{s}"));
+                    // As the iPhone words it: "2 review comments on #158".
+                    let words = match number {
+                        Some(number) => format!("{count} review comment{s} on #{number}"),
+                        None => format!("{count} review comment{s}"),
+                    };
+                    let fact = menu::Fact::new(faint("message-square"), words);
                     if people.is_empty() { fact } else { fact.detail(format!("From {}", people.join(", "))) }
                 });
                 (None, facts.into_iter().collect())
