@@ -29,6 +29,34 @@ pub fn print() {
     });
     print!("{}", status_line::line(&input, steps.as_ref(), here.as_deref()));
     remember_plan_limits(&input, now);
+    remember_status(&input, now);
+}
+
+/// Where each session's model and context are kept for the phone, one file a session.
+pub fn statuses_dir() -> Option<PathBuf> {
+    crate::settings::data_dir().map(|dir| dir.join("statuses"))
+}
+
+/// How long a session's kept status stays when nothing writes it again.
+const STATUS_KEPT_FOR: u64 = 7 * 24 * 60 * 60;
+
+/// Keeps this session's model and context, which the phone shows beside its conversation; a new
+/// session's first clears those not written for a week.
+fn remember_status(input: &Value, now: u64) {
+    let (Some((session, record)), Some(dir)) = (akyba_core::phone::status::record(input, now), statuses_dir()) else {
+        return;
+    };
+    let file = dir.join(format!("{session}.json"));
+    if !file.exists() {
+        let _ = std::fs::create_dir_all(&dir);
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let old = entry.metadata().and_then(|meta| meta.modified()).ok().and_then(|at| at.elapsed().ok());
+            if old.is_some_and(|age| age.as_secs() > STATUS_KEPT_FOR) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    let _ = std::fs::write(file, record.to_string());
 }
 
 /// How long the limits a status line was handed stand in for asking Claude Code: a session that

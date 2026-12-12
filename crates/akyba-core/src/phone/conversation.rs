@@ -39,15 +39,18 @@ pub struct Turn {
     /// A tool call's details.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub call: Option<Call>,
+    /// The subagent a `Task` call started, for the phone to open its own conversation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 impl Turn {
     fn said(id: String, who: &'static str, text: String, at: Option<i64>) -> Self {
-        Self { id, who, text, at, images: Vec::new(), call: None }
+        Self { id, who, text, at, images: Vec::new(), call: None, agent: None }
     }
 
     fn tool(id: String, at: Option<i64>, call: Call) -> Self {
-        Self { id, who: "tool", text: call.title.clone(), at, images: Vec::new(), call: Some(call) }
+        Self { id, who: "tool", text: call.title.clone(), at, images: Vec::new(), call: Some(call), agent: None }
     }
 }
 
@@ -72,16 +75,20 @@ pub enum Picture {
     File(std::path::PathBuf),
 }
 
-/// Pictures met while reading, kept only when one is wanted: reading a conversation for the chat
-/// keeps none, so the transcript's base64 isn't held.
-struct Pictures {
+/// What a read keeps besides the turns: the picture wanted, if one is (reading for the chat keeps
+/// none, so the transcript's base64 isn't held), and the model that answered last. A subagent's
+/// own transcript is all side chain, which the main conversation skips.
+#[derive(Default)]
+struct Reading {
     wanted: Option<String>,
     found: Option<Picture>,
+    model: Option<String>,
+    sidechain: bool,
 }
 
-impl Pictures {
+impl Reading {
     fn none() -> Self {
-        Self { wanted: None, found: None }
+        Self::default()
     }
 
     /// Notes the picture `id`, kept when it's the one wanted.
@@ -123,7 +130,7 @@ fn mime_of_path(path: &str) -> String {
 }
 
 /// The pictures in a Codex user message: `input_image` data addresses and `local_image` files.
-fn codex_images(payload: &Value, id: &str, pictures: &mut Pictures) -> Vec<Image> {
+fn codex_images(payload: &Value, id: &str, pictures: &mut Reading) -> Vec<Image> {
     let parts = payload.get("content").and_then(Value::as_array).into_iter().flatten();
     parts
         .filter_map(|part| match part.get("type").and_then(Value::as_str) {
@@ -150,7 +157,7 @@ fn codex_images(payload: &Value, id: &str, pictures: &mut Pictures) -> Vec<Image
 /// The picture `id` (an [`Image`]'s) in a conversation's lines: Codex's rollout when `codex`, else
 /// Claude Code's transcript.
 pub fn picture(lines: impl Iterator<Item = String>, codex: bool, id: &str) -> Option<Picture> {
-    let mut pictures = Pictures { wanted: Some(id.to_owned()), found: None };
+    let mut pictures = Reading { wanted: Some(id.to_owned()), ..Reading::default() };
     if codex {
         codex_reading(lines, &mut pictures);
     } else {
@@ -183,6 +190,9 @@ pub struct Call {
     /// An edit's lines, as a diff shows them: at most [`DIFF_LINES`].
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub diff: Vec<DiffLine>,
+    /// The transcript's id for the call, which its result and a subagent's record name.
+    #[serde(skip)]
+    pub use_id: Option<String>,
 }
 
 /// One line of an edit: `context`, `added` or `removed`.
@@ -217,6 +227,7 @@ impl Call {
             status: "running",
             output: None,
             diff: Vec::new(),
+            use_id: None,
         }
     }
 
@@ -322,16 +333,41 @@ fn result_text(content: &Value) -> String {
 /// The turns of a Claude Code transcript (its JSON lines), in order. Subagents' own turns are left
 /// out, as are notes Claude Code adds itself.
 pub fn claude(lines: impl Iterator<Item = String>) -> Vec<Turn> {
-    claude_reading(lines, &mut Pictures::none())
+    claude_reading(lines, &mut Reading::none())
 }
 
-fn claude_reading(lines: impl Iterator<Item = String>, pictures: &mut Pictures) -> Vec<Turn> {
+/// [`claude`], with the model that answered last (`claude-opus-5-5`), when the transcript says.
+pub fn claude_with_model(lines: impl Iterator<Item = String>) -> (Vec<Turn>, Option<String>) {
+    let mut reading = Reading::none();
+    let turns = claude_reading(lines, &mut reading);
+    (turns, reading.model)
+}
+
+/// A subagent's own transcript (`subagents/agent-<id>.jsonl`), whose lines are all its side chain.
+pub fn subagent(lines: impl Iterator<Item = String>) -> Vec<Turn> {
+    claude_reading(lines, &mut Reading { sidechain: true, ..Reading::default() })
+}
+
+/// Marks each subagent's call in the conversation with its id: `links` maps the call's tool use
+/// to the subagent.
+pub fn link_agents<S: std::hash::BuildHasher>(
+    turns: &mut [Turn],
+    links: &std::collections::HashMap<String, String, S>,
+) {
+    for turn in turns {
+        if let Some(agent) = turn.call.as_ref().and_then(|call| call.use_id.as_ref()).and_then(|id| links.get(id)) {
+            turn.agent = Some(agent.clone());
+        }
+    }
+}
+
+fn claude_reading(lines: impl Iterator<Item = String>, pictures: &mut Reading) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
     // Where each tool call is, by its id, for its result to find.
     let mut calls: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for line in lines {
         let Ok(entry) = serde_json::from_str::<Value>(&line) else { continue };
-        if entry.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+        if !pictures.sidechain && entry.get("isSidechain").and_then(Value::as_bool) == Some(true) {
             continue;
         }
         let id = entry.get("uuid").and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -374,7 +410,16 @@ fn claude_reading(lines: impl Iterator<Item = String>, pictures: &mut Pictures) 
                         Image { id: image_id, name: format!("Image #{}", index + 1), mime: mime.to_owned() }
                     })
                     .collect::<Vec<_>>();
-                let typed = crate::prompts::typed_prompt(&entry);
+                // A subagent's task is its first prompt, on its side chain like the rest of it.
+                let typed = if pictures.sidechain {
+                    let mut own = entry.clone();
+                    if let Some(fields) = own.as_object_mut() {
+                        fields.remove("isSidechain");
+                    }
+                    crate::prompts::typed_prompt(&own)
+                } else {
+                    crate::prompts::typed_prompt(&entry)
+                };
                 if typed.is_some() || !images.is_empty() {
                     let mut turn = Turn::said(id, "you", typed.unwrap_or_default(), at);
                     turn.images = images;
@@ -382,6 +427,11 @@ fn claude_reading(lines: impl Iterator<Item = String>, pictures: &mut Pictures) 
                 }
             }
             Some("assistant") => {
+                if let Some(model) =
+                    entry.pointer("/message/model").and_then(Value::as_str).filter(|model| !model.starts_with('<'))
+                {
+                    pictures.model = Some(model.to_owned());
+                }
                 for (index, part) in parts.into_iter().flatten().enumerate() {
                     let id = format!("{id}-{index}");
                     match part.get("type").and_then(Value::as_str) {
@@ -393,9 +443,10 @@ fn claude_reading(lines: impl Iterator<Item = String>, pictures: &mut Pictures) 
                         }
                         Some("tool_use") => {
                             let name = part.get("name").and_then(Value::as_str).unwrap_or("Tool");
-                            let call = claude_call(name, part.get("input").unwrap_or(&Value::Null));
+                            let mut call = claude_call(name, part.get("input").unwrap_or(&Value::Null));
                             if let Some(use_id) = part.get("id").and_then(Value::as_str) {
                                 calls.insert(use_id.to_owned(), turns.len());
+                                call.use_id = Some(use_id.to_owned());
                             }
                             turns.push(Turn::tool(id, at, call));
                         }
@@ -507,10 +558,10 @@ fn codex_result(output: &str) -> (bool, String) {
 /// The turns of a Codex rollout (its JSON lines), in order. Lines are numbered for ids, as Codex
 /// gives its items none.
 pub fn codex(lines: impl Iterator<Item = String>) -> Vec<Turn> {
-    codex_reading(lines, &mut Pictures::none())
+    codex_reading(lines, &mut Reading::none())
 }
 
-fn codex_reading(lines: impl Iterator<Item = String>, pictures: &mut Pictures) -> Vec<Turn> {
+fn codex_reading(lines: impl Iterator<Item = String>, pictures: &mut Reading) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
     let mut calls: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for (number, line) in lines.enumerate() {

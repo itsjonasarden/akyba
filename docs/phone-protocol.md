@@ -437,3 +437,34 @@ Touching a simulator, in its points (`width` × `height` from `simulators`), nee
 Following a pane whose agent hasn't started yet works: the page is empty, and turns come once
 there's a session. Earlier pages are still asked for with `conversation` and `before`. Answering
 and writing stay as they are: `choose` and `answer` for what `waiting` offers, `paste` to write.
+
+## Model, context and subagents
+
+A Claude Code pane's model and how full its context is, as its status line shows them
+("Opus 5.5 · 10%"), come in the pane list and on its chat stream:
+
+```json
+{ "id": "1-2", "name": "ABC-123", "model": "Opus 5.5", "context": 10 }
+```
+
+- `model` is the model's display name; `context` the context used, in whole percent (0–100). Each is
+  left out when unknown, and both for Codex.
+- They come from what Akyba's status line kept for the session (it's turned on in Settings); without
+  it, the model is the transcript's last answer's (`claude-opus-5-5` → `Opus 5.5`) and `context` is
+  left out. The pane list looks every 3 seconds.
+
+`chat` carries `model`, `context` and `agents`, the subagents the conversation started; `chat_update`
+carries each of them, whole, when it changed (`agents` replaces the list):
+
+```json
+"agents": [{ "id": "a7f", "type": "Explore", "description": "Find the badge", "status": "running",
+             "steps": 1, "last": "Grep: Badge", "at": 1797100205 }]
+```
+
+- `status`: `running`, `ok` or `error` (the call that started it failed). `steps` counts its tool
+  calls; `last` is its latest tool line or words, on one line; `at` its latest step's time. Running
+  ones come first, then the newest. Finished ones stay.
+- The `Task` turn that started a subagent has `"agent": "a7f"`.
+- `{"type":"conversation","pane","agent":"a7f","before"?}` answers with that subagent's own
+  conversation, a page like any other, with `"agent_id": "a7f"`. It's read from the session's
+  `subagents/agent-a7f.jsonl`; an id that isn't one gets no turns.

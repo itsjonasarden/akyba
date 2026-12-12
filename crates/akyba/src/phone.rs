@@ -46,6 +46,8 @@ pub struct PhoneState {
     /// The dev servers each pane runs, by pane id: their ports, found every few seconds while the
     /// tailnet runs.
     servers: HashMap<String, Vec<u16>>,
+    /// Each pane's agent's model and context, by pane id, looked at every few seconds.
+    statuses: HashMap<String, akyba_core::phone::status::Status>,
     /// The Mac's name, which phones show.
     mac: String,
     pub status: Status,
@@ -121,6 +123,7 @@ pub fn start(on: bool, cx: &mut App) {
                 devices: Rc::new(RefCell::new(devices)),
                 code: Rc::default(),
                 servers: HashMap::new(),
+                statuses: HashMap::new(),
                 mac,
                 status: Status::Off,
                 tailscale: akyba_tailscale::State::Stopped,
@@ -249,6 +252,7 @@ fn serve(cx: &mut App) -> Status {
         tailnet(&mac_for_node, phones.server.address(), &mut tasks, cx)
     };
     tasks.push(watch_servers(node.clone(), cx));
+    tasks.push(watch_statuses(cx));
     cx.global_mut::<PhoneState>().running = Some(Running { phones, _node: node, _tasks: tasks, _quit: quit });
     Status::Listening(address)
 }
@@ -641,10 +645,11 @@ impl Phones {
                 let asked = crate::phone_data::Asked { path, range };
                 crate::phone_data::file(Rc::clone(&self.server), client, pane, folder, session, asked, cx);
             }
-            FromPhone::Conversation { pane, before } => {
+            FromPhone::Conversation { pane, before, agent: subagent } => {
                 let agent = find(&pane, cx).and_then(|(_, _, found)| found.agent);
                 let (_, session) = reading(&pane, cx);
-                crate::phone_data::conversation(Rc::clone(&self.server), client, pane, agent, session, before, cx);
+                let asked = crate::phone_data::PageAsked { before, agent: subagent };
+                crate::phone_data::conversation(Rc::clone(&self.server), client, pane, agent, session, asked, cx);
             }
             _ => {}
         }
@@ -963,6 +968,8 @@ fn list_json(cx: &App) -> Option<String> {
                 waiting,
                 details: pane.details,
                 servers: servers_of(&id, cx),
+                model: cx.global::<PhoneState>().statuses.get(&id).and_then(|status| status.model.clone()),
+                context: cx.global::<PhoneState>().statuses.get(&id).and_then(|status| status.context),
             }
         }));
     }
@@ -1053,6 +1060,49 @@ fn watch_servers(node: Option<Arc<akyba_tailscale::Node>>, cx: &mut App) -> Task
             cx.update(|cx| {
                 if cx.global::<PhoneState>().servers != found {
                     cx.global_mut::<PhoneState>().servers = found;
+                }
+            });
+        }
+    })
+}
+
+/// How often panes' models and context are looked at.
+const STATUSES_EVERY: Duration = Duration::from_secs(3);
+
+/// Keeps each pane's model and how full its context is, for the pane list: from what Akyba's
+/// status line kept for its session, else its transcript's last answer. Phones hear of a change
+/// with the next list.
+fn watch_statuses(cx: &mut App) -> Task<()> {
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(STATUSES_EVERY).await;
+            let sessions = cx.update(|cx| {
+                workspace::all()
+                    .into_iter()
+                    .flat_map(|(window, workspace)| {
+                        let workspace = workspace.read(cx);
+                        workspace
+                            .phone_panes(cx)
+                            .into_iter()
+                            .filter_map(|pane| {
+                                Some((pane_id(window, pane.tab), workspace.phone_reading(pane.tab, cx).1?))
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .collect::<Vec<_>>()
+            });
+            let found: HashMap<String, akyba_core::phone::status::Status> = cx
+                .background_spawn(async move {
+                    sessions
+                        .into_iter()
+                        .map(|(pane, session)| (pane, crate::phone_agents::pane_status(&session)))
+                        .filter(|(_, status)| status.model.is_some() || status.context.is_some())
+                        .collect()
+                })
+                .await;
+            cx.update(|cx| {
+                if cx.global::<PhoneState>().statuses != found {
+                    cx.global_mut::<PhoneState>().statuses = found;
                 }
             });
         }

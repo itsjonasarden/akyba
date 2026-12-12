@@ -10,6 +10,8 @@ use std::rc::Rc;
 use akyba_core::agents::Agent;
 use akyba_core::git;
 use akyba_core::phone::protocol::{DiffScope, ToPhone};
+use akyba_core::phone::status::Status;
+use akyba_core::phone::subagents::Subagent;
 use akyba_core::phone::{changes, conversation};
 use akyba_phone::{ClientId, Server};
 use gpui_kit::{App, AppContext as _};
@@ -96,12 +98,24 @@ fn conversation_file(session: &SessionFile) -> Option<(PathBuf, bool)> {
     }
 }
 
-/// A conversation's turns, read from its file. Blocks.
-fn read_turns(path: &std::path::Path, codex: bool) -> Vec<conversation::Turn> {
+/// A conversation's turns, read from its file, and the model that answered last (Claude Code's).
+/// Blocks.
+fn read_turns(path: &std::path::Path, codex: bool) -> (Vec<conversation::Turn>, Option<String>) {
     let lines: Vec<String> = std::fs::File::open(path)
         .map(|file| std::io::BufRead::lines(std::io::BufReader::new(file)).map_while(Result::ok).collect())
         .unwrap_or_default();
-    if codex { conversation::codex(lines.into_iter()) } else { conversation::claude(lines.into_iter()) }
+    if codex {
+        (conversation::codex(lines.into_iter()), None)
+    } else {
+        conversation::claude_with_model(lines.into_iter())
+    }
+}
+
+/// Which page of a conversation a phone asks for: before a turn, and a subagent's instead of the
+/// pane's own.
+pub struct PageAsked {
+    pub before: Option<String>,
+    pub agent: Option<String>,
 }
 
 fn agent_name(agent: Option<Agent>) -> Option<&'static str> {
@@ -116,15 +130,24 @@ pub fn conversation(
     pane: String,
     agent: Option<Agent>,
     session: Option<SessionFile>,
-    before: Option<String>,
+    asked: PageAsked,
     cx: &mut App,
 ) {
+    let PageAsked { before, agent: subagent } = asked;
+    let agent_id = subagent.clone();
     let read = cx.background_spawn(async move {
-        let turns = session
-            .as_ref()
-            .and_then(conversation_file)
-            .map(|(path, codex)| read_turns(&path, codex))
-            .unwrap_or_default();
+        let file = session.as_ref().and_then(conversation_file);
+        let turns = match (file, subagent) {
+            (Some((path, false)), Some(id)) => crate::phone_agents::conversation_of(&path, &id).unwrap_or_default(),
+            (Some((path, codex)), None) => {
+                let (mut turns, _) = read_turns(&path, codex);
+                if !codex {
+                    conversation::link_agents(&mut turns, &crate::phone_agents::links(&path));
+                }
+                turns
+            }
+            _ => Vec::new(),
+        };
         conversation::page(turns, before.as_deref())
     });
     cx.spawn(async move |_| {
@@ -138,6 +161,7 @@ pub fn conversation(
                 turns: found.turns,
                 earlier: found.earlier,
                 truncated_turns: found.truncated_turns,
+                agent_id,
             },
         );
     })
@@ -333,8 +357,9 @@ pub fn follow(
 ) -> gpui_kit::Task<()> {
     cx.spawn(async move |cx| {
         let mut file: Option<(PathBuf, bool)> = None;
-        let mut seen: Option<std::time::SystemTime> = None;
+        let mut watch = Watch::default();
         let mut sent: Option<std::collections::HashMap<String, conversation::Turn>> = None;
+        let mut shown: (Status, Vec<Subagent>) = (Status::default(), Vec::new());
         loop {
             if file.is_none()
                 && let Some(found) = cx.update(|cx| session(cx))
@@ -342,30 +367,18 @@ pub fn follow(
                 file = cx.background_spawn(async move { conversation_file(&found) }).await;
             }
             let path = file.clone();
-            let changed = cx
+            let (looked, back) = cx
                 .background_spawn(async move {
-                    let (path, codex) = path?;
-                    let modified = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok();
-                    (modified != seen).then(|| (modified, read_turns(&path, codex)))
+                    let looked = watch.look(path.as_ref());
+                    (looked, watch)
                 })
                 .await;
-            match (changed, &mut sent) {
-                (Some((modified, turns)), Some(sent)) => {
-                    seen = modified;
-                    let turns: Vec<conversation::Turn> =
-                        turns.into_iter().map(|turn| conversation::trimmed(turn).0).collect();
-                    let updates = conversation::upserts(sent, &turns);
-                    if !updates.is_empty() {
-                        for turn in &updates {
-                            sent.insert(turn.id.clone(), turn.clone());
-                        }
-                        send(&server, client, &ToPhone::ChatUpdate { pane: pane.clone(), turns: updates });
-                    }
-                }
-                (changed, sent @ None) => {
+            watch = back;
+            match (&mut sent, looked) {
+                (sent @ None, looked) => {
                     // The first look: the newest page, whatever there is yet.
-                    let (modified, turns) = changed.unwrap_or_default();
-                    seen = modified;
+                    let looked = looked.unwrap_or_default();
+                    let turns = looked.turns.unwrap_or_default();
                     let all: std::collections::HashMap<String, conversation::Turn> = turns
                         .iter()
                         .cloned()
@@ -383,12 +396,88 @@ pub fn follow(
                             turns: newest.turns,
                             earlier: newest.earlier,
                             truncated_turns: newest.truncated_turns,
+                            model: looked.status.model.clone(),
+                            context: looked.status.context,
+                            agents: looked.agents.clone(),
                         },
                     );
+                    shown = (looked.status, looked.agents);
                 }
-                (None, Some(_)) => {}
+                (Some(sent), Some(looked)) => {
+                    let turns: Vec<conversation::Turn> = looked
+                        .turns
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|turn| conversation::trimmed(turn).0)
+                        .collect();
+                    let updates = conversation::upserts(sent, &turns);
+                    for turn in &updates {
+                        sent.insert(turn.id.clone(), turn.clone());
+                    }
+                    let status = (looked.status != shown.0).then(|| looked.status.clone());
+                    let agents = (looked.agents != shown.1).then(|| looked.agents.clone());
+                    if !updates.is_empty() || status.is_some() || agents.is_some() {
+                        send(
+                            &server,
+                            client,
+                            &ToPhone::ChatUpdate {
+                                pane: pane.clone(),
+                                turns: updates,
+                                model: status.as_ref().and_then(|status| status.model.clone()),
+                                context: status.as_ref().and_then(|status| status.context),
+                                agents,
+                            },
+                        );
+                    }
+                    shown = (looked.status, looked.agents);
+                }
+                (Some(_), None) => {}
             }
             cx.background_executor().timer(FOLLOW_EVERY).await;
         }
     })
+}
+
+/// What a followed conversation was when last looked at, to tell what changed.
+#[derive(Default)]
+struct Watch {
+    seen: Option<std::time::SystemTime>,
+    turns: Vec<conversation::Turn>,
+    model: Option<String>,
+    agents: crate::phone_agents::Agents,
+    links: std::collections::HashMap<String, String>,
+}
+
+/// One look at a followed conversation: its turns when they (or which call started which subagent)
+/// changed, its status and its subagents.
+#[derive(Default)]
+struct Looked {
+    turns: Option<Vec<conversation::Turn>>,
+    status: Status,
+    agents: Vec<Subagent>,
+}
+
+impl Watch {
+    /// Looks at the conversation's file, its subagents and its status. Blocks.
+    fn look(&mut self, file: Option<&(PathBuf, bool)>) -> Option<Looked> {
+        let (path, codex) = file?;
+        let modified = std::fs::metadata(path).and_then(|meta| meta.modified()).ok();
+        let changed = modified != self.seen || self.seen.is_none();
+        if changed {
+            self.seen = modified;
+            (self.turns, self.model) = read_turns(path, *codex);
+        }
+        if *codex {
+            return Some(Looked { turns: changed.then(|| self.turns.clone()), ..Looked::default() });
+        }
+        let (agents, links) = self.agents.read(path, &self.turns);
+        let relinked = links != self.links;
+        self.links = links;
+        let turns = (changed || relinked).then(|| {
+            let mut turns = self.turns.clone();
+            conversation::link_agents(&mut turns, &self.links);
+            turns
+        });
+        Some(Looked { turns, status: crate::phone_agents::status_with(path, self.model.as_deref()), agents })
+    }
 }

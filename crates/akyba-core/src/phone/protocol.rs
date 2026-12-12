@@ -89,6 +89,9 @@ pub enum FromPhone {
         pane: String,
         #[serde(default)]
         before: Option<String>,
+        /// A subagent's own conversation instead of the pane's, by its id in `agents`.
+        #[serde(default)]
+        agent: Option<String>,
     },
     /// Follows a pane's conversation live (`follow: true`): the newest page now, then each turn
     /// that's new or changed. `false`, or detaching the pane, stops it.
@@ -190,6 +193,9 @@ pub enum ToPhone {
         turns: Vec<Turn>,
         earlier: Option<String>,
         truncated_turns: Vec<String>,
+        /// The subagent whose conversation this is, when asked for one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agent_id: Option<String>,
     },
     /// The newest page of a conversation a phone started following: the same as `conversation`.
     Chat {
@@ -198,10 +204,27 @@ pub enum ToPhone {
         turns: Vec<Turn>,
         earlier: Option<String>,
         truncated_turns: Vec<String>,
+        /// The model (`Opus 5.5`) and the context used, in percent, when known.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        context: Option<u8>,
+        /// The subagents it started: running first, then newest.
+        agents: Vec<super::subagents::Subagent>,
     },
     /// Turns new or changed in a followed conversation, oldest first: each replaces the turn with
-    /// its id, or comes after the rest.
-    ChatUpdate { pane: String, turns: Vec<Turn> },
+    /// its id, or comes after the rest. `model`, `context` and `agents` come when they changed, the
+    /// whole of each.
+    ChatUpdate {
+        pane: String,
+        turns: Vec<Turn>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        context: Option<u8>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agents: Option<Vec<super::subagents::Subagent>>,
+    },
     /// A picture from the conversation: its kind and base64, or why not (`not_found`, `too_big`).
     Image {
         pane: String,
@@ -269,6 +292,11 @@ pub struct Pane {
     /// The dev servers it runs, opened from the phone through the tailnet.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub servers: Vec<Server>,
+    /// Its agent's model (`Opus 5.5`) and context used, in percent, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<u8>,
 }
 
 /// A dev server a pane runs: its port on the Mac, and where the phone opens it.
@@ -600,6 +628,8 @@ mod tests {
                 }),
                 details: Details::default(),
                 servers: Vec::new(),
+                model: Some("Opus 5.5".into()),
+                context: Some(10),
             }],
         };
         assert_eq!(
@@ -607,7 +637,7 @@ mod tests {
             concat!(
                 r#"{"type":"panes","repos":[{"id":"/code/acme-web","name":"acme-web"}],"#,
                 r#""panes":[{"id":"1-2","repo":"/code/acme-web","name":"ABC-123","state":"needs_you","agent":"claude","#,
-                r#""waiting":{"kind":"permission","text":"Bash: pnpm db:migrate"},"details":{}}]}"#
+                r#""waiting":{"kind":"permission","text":"Bash: pnpm db:migrate"},"details":{},"model":"Opus 5.5","context":10}]}"#
             )
         );
         assert_eq!(serde_json::to_string(&ToPhone::Unpaired).expect("serialises"), r#"{"type":"unpaired"}"#);
@@ -635,11 +665,15 @@ mod tests {
         );
         assert_eq!(
             read(r#"{"type":"conversation","pane":"1-2","before":"t-118"}"#),
-            Some(FromPhone::Conversation { pane: "1-2".into(), before: Some("t-118".into()) })
+            Some(FromPhone::Conversation { pane: "1-2".into(), before: Some("t-118".into()), agent: None })
         );
         assert_eq!(
             read(r#"{"type":"conversation","pane":"1-2"}"#),
-            Some(FromPhone::Conversation { pane: "1-2".into(), before: None })
+            Some(FromPhone::Conversation { pane: "1-2".into(), before: None, agent: None })
+        );
+        assert_eq!(
+            read(r#"{"type":"conversation","pane":"1-2","agent":"a7f"}"#),
+            Some(FromPhone::Conversation { pane: "1-2".into(), before: None, agent: Some("a7f".into()) })
         );
     }
 
@@ -690,16 +724,19 @@ mod tests {
                 at: None,
                 images: Vec::new(),
                 call: None,
+                agent: None,
             }],
             earlier: None,
             truncated_turns: Vec::new(),
+            agent_id: None,
         };
         assert_eq!(
             serde_json::to_value(conversation).expect("json"),
             serde_json::json!({"type": "conversation", "pane": "1-2", "agent": "codex", "earlier": null,
                 "truncated_turns": [], "turns": [{"id": "c-2", "who": "you", "text": "Fix the login redirect", "at": null}]})
         );
-        let update = ToPhone::ChatUpdate { pane: "1-2".into(), turns: Vec::new() };
+        let update =
+            ToPhone::ChatUpdate { pane: "1-2".into(), turns: Vec::new(), model: None, context: None, agents: None };
         assert_eq!(
             serde_json::to_value(update).expect("json"),
             serde_json::json!({"type": "chat_update", "pane": "1-2", "turns": []})

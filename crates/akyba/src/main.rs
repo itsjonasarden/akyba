@@ -30,6 +30,7 @@ mod migrate;
 mod notify;
 mod palette;
 mod phone;
+mod phone_agents;
 mod phone_data;
 mod phone_sim;
 mod phone_upload;
