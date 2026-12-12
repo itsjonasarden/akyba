@@ -42,6 +42,17 @@ pub fn choices(screen: &[String]) -> Vec<Choice> {
     if found.len() >= 2 { found } else { best }
 }
 
+/// The answer a phone picked, if the screen still offers it: from the answers on screen while the
+/// agent waits for the user, or from Claude's selector when no hook said it waits (a hook asking
+/// to confirm a command, a question, a plan to approve), which is how the phone was shown them.
+pub fn offered(screen: &[String], waiting: bool, key: &str) -> Option<Choice> {
+    let mut on_screen = if waiting { choices(screen) } else { Vec::new() };
+    if on_screen.is_empty() {
+        on_screen = selector(screen).map(|(_, found)| found).unwrap_or_default();
+    }
+    on_screen.into_iter().find(|choice| choice.key == key)
+}
+
 /// Claude Code's selector at the bottom of the screen, when it asks something: the question above
 /// it (empty when the line there isn't one) and its answers. It counts only with the `❯` cursor on
 /// one of the answers, so a numbered list in an agent's reply never does. For a prompt whose hook
@@ -232,5 +243,24 @@ mod tests {
         assert_eq!(choices(&screen("Step 1 of 3\n2025. a year")), []);
         let found = choices(&screen("1. old\n2. list\n\n1. Yes\n2. No"));
         assert_eq!(found.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Yes", "No"]);
+    }
+
+    #[test]
+    fn a_selector_is_answered_without_a_hook_having_said_so() {
+        let screen: Vec<String> = [
+            " Hook PreToolUse:Bash requires confirmation for this command:",
+            " Do you want to proceed?",
+            " ❯ 1. Yes",
+            "   2. No",
+            "",
+            " tab to amend · esc to cancel",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(offered(&screen, false, "1").map(|choice| choice.label), Some("Yes".into()));
+        assert_eq!(offered(&screen, true, "2").map(|choice| choice.label), Some("No".into()));
+        assert_eq!(offered(&screen, false, "3"), None);
+        let reply: Vec<String> = ["Steps:", "1. Build", "2. Test"].map(String::from).to_vec();
+        assert_eq!(offered(&reply, false, "1"), None);
     }
 }

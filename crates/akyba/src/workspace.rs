@@ -2721,13 +2721,9 @@ impl Workspace {
     /// you: what typing it there would do. False when the answer isn't on the screen any more.
     pub fn choose(&mut self, tab: TabId, key: &str, cx: &mut Context<Self>) -> bool {
         let Some(view) = self.terminals.get(&tab).cloned() else { return false };
-        if view.read(cx).state != AgentState::NeedsYou {
-            return false;
-        }
+        let waiting = view.read(cx).state == AgentState::NeedsYou;
         let screen = view.read(cx).terminal().screen_text();
-        let Some(choice) = akyba_core::choices::choices(&screen).into_iter().find(|choice| choice.key == key) else {
-            return false;
-        };
+        let Some(choice) = akyba_core::choices::offered(&screen, waiting, key) else { return false };
         view.update(cx, |view, _| view.write(choice.bytes()));
         self.waits.remove(&tab);
         cx.notify();
