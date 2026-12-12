@@ -201,6 +201,7 @@ fn serve(cx: &mut App) -> Status {
         pushes: RefCell::default(),
         follows: RefCell::default(),
         simulators: RefCell::default(),
+        controls: RefCell::default(),
     });
     let listening = Rc::clone(&phones);
     let listen = cx.spawn(async move |cx| {
@@ -329,6 +330,8 @@ struct Phones {
     follows: RefCell<HashMap<(ClientId, String), Task<()>>>,
     /// The simulators phones watch, by phone and simulator; dropping one stops its frames.
     simulators: RefCell<HashMap<(ClientId, String), Task<()>>>,
+    /// The simulators phones touch, by simulator.
+    controls: RefCell<HashMap<String, crate::phone_sim::Control>>,
 }
 
 /// What pushes remember: each pane's state when last looked at, and each phone's Live Activity.
@@ -588,6 +591,7 @@ impl Phones {
             FromPhone::Chat { pane, follow } => self.follow_chat(client, pane, follow, cx),
             FromPhone::Simulators => crate::phone_sim::simulators(Rc::clone(&self.server), client, cx),
             FromPhone::Sim { udid, watch, width } => self.watch_simulator(client, udid, watch, width, cx),
+            FromPhone::SimInput { udid, input } => self.touch_simulator(client, udid, &input, cx),
             FromPhone::Commands { pane } => {
                 let agent = find(&pane, cx).and_then(|(_, _, found)| found.agent);
                 let (folder, _) = reading(&pane, cx);
@@ -602,6 +606,23 @@ impl Phones {
                 let (_, session) = reading(&pane, cx);
                 crate::phone_data::conversation(Rc::clone(&self.server), client, pane, agent, session, before, cx);
             }
+        }
+    }
+
+    /// Passes a phone's touch to a simulator, starting its control on the first one.
+    fn touch_simulator(
+        &self,
+        client: ClientId,
+        udid: String,
+        input: &akyba_core::phone::simulators::Input,
+        cx: &mut App,
+    ) {
+        let mut controls = self.controls.borrow_mut();
+        let control = controls
+            .entry(udid.clone())
+            .or_insert_with(|| crate::phone_sim::Control::start(Rc::clone(&self.server), udid, cx));
+        if let Err(why) = control.input(client, input) {
+            self.send(client, &ToPhone::Failed { message: why.into() });
         }
     }
 

@@ -15,7 +15,7 @@ use crate::agents::Agent;
 use crate::waiting;
 
 /// What a phone asks.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FromPhone {
     /// The first thing a paired phone says on connecting: its token. Nothing else is heard until
@@ -105,6 +105,12 @@ pub enum FromPhone {
         watch: bool,
         #[serde(default)]
         width: Option<u32>,
+    },
+    /// Touches a simulator: a tap, swipe, touch, button or text, in its points. Needs `AXe`.
+    SimInput {
+        udid: String,
+        #[serde(flatten)]
+        input: super::simulators::Input,
     },
 }
 
@@ -462,6 +468,13 @@ mod tests {
         assert_eq!(read(r#"{"type":"detach","pane":"1-2"}"#), Some(FromPhone::Detach { pane: "1-2".into() }));
         assert_eq!(read(r#"{"type":"commands","pane":"1-2"}"#), Some(FromPhone::Commands { pane: "1-2".into() }));
         assert_eq!(read(r#"{"type":"simulators"}"#), Some(FromPhone::Simulators));
+        assert_eq!(
+            read(r#"{"type":"sim_input","udid":"AAAA-1111","action":"tap","x":10,"y":20}"#),
+            Some(FromPhone::SimInput {
+                udid: "AAAA-1111".into(),
+                input: super::super::simulators::Input::Tap { x: 10.0, y: 20.0 }
+            })
+        );
         assert_eq!(
             read(r#"{"type":"sim","udid":"AAAA-1111","watch":true,"width":900}"#),
             Some(FromPhone::Sim { udid: "AAAA-1111".into(), watch: true, width: Some(900) })

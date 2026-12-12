@@ -121,3 +121,148 @@ impl Drop for Scratch {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+/// The install line the phone shows when `AXe` isn't on the Mac; Akyba never installs it.
+const INSTALL_AXE: &str = "Install AXe to control the simulator: brew install cameroncooke/axe/axe";
+
+/// What goes to a simulator's `axe`: a line for `axe serve`, or text to type.
+enum Command {
+    Serve(String),
+    Type(String),
+}
+
+/// One simulator under the phone's fingers: a thread that runs `axe serve` for it, and passes back
+/// what went wrong to the phone that asked. Dropping it ends the thread, which closes `axe`.
+pub struct Control {
+    commands: std::sync::mpsc::Sender<(ClientId, Command)>,
+    /// The simulator's screen in points, once the thread has read it: points past it are refused.
+    size: Screen,
+    _failures: Task<()>,
+}
+
+/// A simulator's screen in points, shared with its control thread.
+type Screen = std::sync::Arc<std::sync::Mutex<Option<(f64, f64)>>>;
+
+impl Control {
+    /// Starts controlling `udid`: the thread checks it's booted and that `AXe` is there first, and
+    /// answers every input with why not when either isn't.
+    pub fn start(server: Rc<Server>, udid: String, cx: &mut App) -> Self {
+        let (commands, received) = std::sync::mpsc::channel::<(ClientId, Command)>();
+        let (failed, failures) = async_channel::unbounded::<(ClientId, String)>();
+        let path = crate::lsp::login_path();
+        let size = Screen::default();
+        let known = std::sync::Arc::clone(&size);
+        let _ = std::thread::Builder::new()
+            .name("akyba-simulator".into())
+            .spawn(move || control(&udid, &path, &known, &received, &failed));
+        let task = cx.spawn(async move |_| {
+            while let Ok((client, message)) = failures.recv().await {
+                send(&server, client, &ToPhone::Failed { message });
+            }
+        });
+        Self { commands, size, _failures: task }
+    }
+
+    /// Passes the phone's input on, checked against the simulator's screen first.
+    pub fn input(&self, client: ClientId, input: &simulators::Input) -> Result<(), &'static str> {
+        let (width, height) = self.size.lock().ok().and_then(|size| *size).unwrap_or((f64::MAX, f64::MAX));
+        let command = match simulators::axe_line(input, width, height)? {
+            Some(line) => Command::Serve(line),
+            None => match input {
+                simulators::Input::Type { text } => Command::Type(text.clone()),
+                _ => return Ok(()),
+            },
+        };
+        let _ = self.commands.send((client, command));
+        Ok(())
+    }
+}
+
+/// The control thread: `axe serve` for `udid` while commands come, each command's failure passed
+/// back. Blocks until the [`Control`] is dropped.
+fn control(
+    udid: &str,
+    path: &str,
+    size: &Screen,
+    received: &std::sync::mpsc::Receiver<(ClientId, Command)>,
+    failed: &async_channel::Sender<(ClientId, String)>,
+) {
+    use std::io::{BufRead as _, Write as _};
+    let refuse_all = |why: &str| {
+        while let Ok((client, _)) = received.recv() {
+            let _ = failed.send_blocking((client, why.to_owned()));
+        }
+    };
+    let Some(simulator) = list().into_iter().find(|simulator| simulator.udid == udid) else {
+        return refuse_all("That simulator isn't running any more.");
+    };
+    if let Ok(mut known) = size.lock() {
+        *known = Some((simulator.width, simulator.height));
+    }
+    let spawned = std::process::Command::new("axe")
+        .args(["serve", "--udid", udid])
+        .env("PATH", path)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let Ok(mut serve) = spawned else { return refuse_all(INSTALL_AXE) };
+    let (Some(mut stdin), Some(stdout)) = (serve.stdin.take(), serve.stdout.take()) else { return };
+    // Who sent the line each answer is for, in order: serve answers each line with one line.
+    let waiting: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<ClientId>>> = std::sync::Arc::default();
+    let answers = std::sync::Arc::clone(&waiting);
+    let told = failed.clone();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
+            let Ok(answer) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+            // The ready line answers nothing.
+            if answer.get("command").is_none() {
+                continue;
+            }
+            let client = answers.lock().ok().and_then(|mut waiting| waiting.pop_front());
+            if answer.get("didError").and_then(serde_json::Value::as_bool) == Some(true)
+                && let Some(client) = client
+            {
+                let message = answer
+                    .pointer("/error/message")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("The simulator didn't take that.");
+                let _ = told.send_blocking((client, message.to_owned()));
+            }
+        }
+    });
+    while let Ok((client, command)) = received.recv() {
+        match command {
+            Command::Serve(line) => {
+                if let Ok(mut waiting) = waiting.lock() {
+                    waiting.push_back(client);
+                }
+                if writeln!(stdin, "{line}").is_err() {
+                    let _ = failed.send_blocking((client, "The simulator's control stopped.".to_owned()));
+                    break;
+                }
+            }
+            Command::Type(text) => {
+                let typed = std::process::Command::new("axe")
+                    .args(["type", "--stdin", "--udid", udid])
+                    .env("PATH", path)
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .and_then(|mut child| {
+                        if let Some(mut input) = child.stdin.take() {
+                            input.write_all(text.as_bytes())?;
+                        }
+                        child.wait()
+                    });
+                if !typed.is_ok_and(|status| status.success()) {
+                    let _ = failed.send_blocking((client, "The simulator didn't take that text.".to_owned()));
+                }
+            }
+        }
+    }
+    drop(stdin);
+    let _ = serve.kill();
+    let _ = serve.wait();
+}

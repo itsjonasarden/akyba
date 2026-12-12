@@ -355,6 +355,23 @@ screen changes, at most 15 a second (about 4 a second as it reads them now). Rea
 itself with `xcrun simctl io`, never from the Mac's screen; nothing needs allowing. `watch:false`, or
 the connection closing, stops them. A simulator that isn't booted gets `failed`.
 
+Touching a simulator, in its points (`width` × `height` from `simulators`), needs `control`:
+
+```json
+{ "type": "sim_input", "udid": "AAAA-1111", "action": "tap", "x": 200, "y": 400 }
+{ "type": "sim_input", "udid": "AAAA-1111", "action": "swipe", "x": 200, "y": 700, "x2": 200, "y2": 200, "duration": 0.3 }
+{ "type": "sim_input", "udid": "AAAA-1111", "action": "touch", "x": 50, "y": 60, "phase": "down" }
+{ "type": "sim_input", "udid": "AAAA-1111", "action": "button", "button": "home" }
+{ "type": "sim_input", "udid": "AAAA-1111", "action": "type", "text": "hello" }
+```
+
+- `button`: `home`, `lock`, `side-button` or `siri`. `duration` is in seconds, at most 10; `phase` is
+  `down` or `up`. A point off the screen is refused.
+- The Mac passes them to AXe (`axe serve`, one for each simulator, kept open), and text to
+  `axe type`. Nothing comes back when it worked; when it didn't, `failed` with why, and without AXe
+  "Install AXe to control the simulator: brew install cameroncooke/axe/axe". Akyba never installs
+  it.
+
 ## Following a conversation
 
 `{"type":"chat","pane","follow":true}` follows a pane's conversation live:
