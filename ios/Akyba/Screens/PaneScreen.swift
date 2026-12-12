@@ -38,7 +38,7 @@ struct PaneScreen: View {
                     .padding(.bottom, Spacing.between)
             }
             Group {
-                if pane?.agent != nil {
+                if pane?.agent != nil && !chatUnavailable {
                     ChatView(pane: model.paneID, session: session,
                              openFile: { path in session.openFile(path, in: model.paneID) },
                              openPage: { page = PageLink(url: $0) },
@@ -90,7 +90,6 @@ struct PaneScreen: View {
                 writing: $writing,
                 send: send,
                 stop: { if model.mayStop { session.stop(model.paneID) } },
-                commands: pane?.agent == nil ? nil : { showCommands() },
                 attach: pane?.agent == nil ? nil : { picking = true }
             )
             .padding(.horizontal, Spacing.edge)
@@ -114,6 +113,15 @@ struct PaneScreen: View {
             Task { await send(item) }
         }
         .fullScreenCover(item: $page) { PageView(url: $0.url) }
+        // Typing "/" first in the box lists the agent's commands, as Claude Code and Codex do.
+        .onChange(of: model.draft) { _, draft in
+            if draft == "/", pane?.agent != nil { showCommands() }
+        }
+        .task(id: model.paneID) {
+            chatUnavailable = false
+            try? await Task.sleep(for: .seconds(6))
+            if session.conversations[model.paneID] == nil, session.status == .connected { chatUnavailable = true }
+        }
         .onChange(of: session.openedURL) { _, url in
             guard let url else { return }
             session.openedURL = nil
@@ -141,6 +149,7 @@ struct PaneScreen: View {
                 model.draft = command.name + " "
                 writing = true
             }
+            .onDisappear { if model.draft == "/" { writing = true } }
         }
         .onChange(of: session.notice) { _, notice in
             if notice != nil { Task { try? await Task.sleep(for: .seconds(4)); session.notice = nil } }
@@ -148,6 +157,8 @@ struct PaneScreen: View {
     }
 
     @State private var commandsWanted = false
+    /// The Mac didn't answer for the conversation (an older Akyba): the terminal instead.
+    @State private var chatUnavailable = false
     @State private var picking = false
     @State private var picked: PhotosPickerItem?
     @State private var showsCommands = false
@@ -467,8 +478,6 @@ private struct Composer: View {
     var writing: FocusState<Bool>.Binding
     let send: () -> Void
     let stop: () -> Void
-    /// The agent's slash commands, for an agent's pane.
-    var commands: (() -> Void)?
     /// A photo or video for the agent.
     var attach: (() -> Void)?
 
@@ -483,16 +492,6 @@ private struct Composer: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text("Photo or video"))
-            }
-            if let commands {
-                Button(action: commands) {
-                    Text(verbatim: "/")
-                        .font(.custom("JetBrainsMonoRoman-Regular", size: 18, relativeTo: .body))
-                        .foregroundStyle(theme.palette.inkMuted.color)
-                        .frame(width: Size.target, height: Size.target)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("Commands"))
             }
             TextField(text: $text, prompt: Text(placeholder).foregroundStyle(theme.palette.inkFaint.color), axis: .vertical) { Text(placeholder) }
                 .textStyle(.body)
