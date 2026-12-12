@@ -134,3 +134,109 @@ needsYou}}`, sent at once when something newly needs you, else at most every 10 
 
 Anything that can't be done gets `failed` `{message}`, in words to show the person ("It isn't
 asking for permission any more.").
+
+## Usage
+
+`usage` comes after the first `panes`, and again whenever a limit changes (the Mac reads them
+every minute):
+
+```json
+{
+  "type": "usage",
+  "limits": [
+    { "agent": "claude", "label": "Session", "used": 42.5, "resets_at": 1797724800 },
+    { "agent": "claude", "label": "Week", "used": 12.0, "resets_at": 1798000000 },
+    { "agent": "codex", "label": "Week", "used": 7.0, "resets_at": null }
+  ]
+}
+```
+
+- `label` is Akyba's own ("Session", "Week", or a model with its own weekly limit); show it as
+  given. `used` is a percent, 0–100. `resets_at` is Unix seconds, or `null` when the agent didn't
+  say.
+- An agent whose limits can't be read is left out; `limits: []` means none are known.
+
+## A pane's changes
+
+| Phone sends                             | Akyba answers          |
+| --------------------------------------- | ---------------------- |
+| `{"type":"changes","pane","scope"}`     | `changes`, or `failed` |
+| `{"type":"diff","pane","path","scope"}` | `diff`, or `failed`    |
+
+`scope` is `uncommitted` (the default) or `branch` (everything since the branch left its base), the
+Changes tab's two views. Both are read from the pane's own folder.
+
+```json
+{
+  "type": "changes",
+  "pane": "4294967297-2",
+  "scope": "uncommitted",
+  "branch": "abc-123-fix-login",
+  "files": [
+    { "path": "src/lists/filter.ts", "state": "modified", "added": 12, "removed": 3 },
+    {
+      "path": "src/new-name.ts",
+      "state": "renamed",
+      "from": "src/old-name.ts",
+      "added": 1,
+      "removed": 1
+    },
+    { "path": "assets/logo.png", "state": "modified", "added": 0, "removed": 0, "binary": true }
+  ],
+  "truncated": false
+}
+```
+
+- `state`: `added`, `modified`, `deleted`, `renamed` or `untracked`. `from` only on `renamed`;
+  `binary` only when true. At most 500 files; `truncated` says there were more.
+
+```json
+{
+  "type": "diff",
+  "pane": "4294967297-2",
+  "path": "src/lists/filter.ts",
+  "scope": "uncommitted",
+  "hunks": [
+    {
+      "header": "@@ -10,6 +10,9 @@ export function filter(",
+      "lines": [
+        { "kind": "context", "old": 10, "new": 10, "text": "  const rows = load();" },
+        { "kind": "removed", "old": 11, "new": null, "text": "  return rows;" },
+        { "kind": "added", "old": null, "new": 11, "text": "  return rows.filter(keep);" }
+      ]
+    }
+  ],
+  "binary": false,
+  "truncated": false
+}
+```
+
+- At most 2,000 lines or 256 KB, cut at a hunk; `truncated` when it was. A line is at most 1,000
+  characters, cut with "…".
+
+## A pane's conversation
+
+`{"type":"conversation","pane","before"}` asks for a page: `before` is `null` for the newest, or
+the `earlier` of the last page to go back.
+
+```json
+{
+  "type": "conversation",
+  "pane": "4294967297-2",
+  "agent": "claude",
+  "turns": [
+    { "id": "u1", "who": "you", "text": "Fix the failing filter test", "at": 1797724700 },
+    { "id": "a1-1", "who": "tool", "text": "Read: src/lists/filter.ts", "at": 1797724702 },
+    { "id": "a4-0", "who": "agent", "text": "The test expected the old order.", "at": 1797724720 }
+  ],
+  "earlier": "u1",
+  "truncated_turns": []
+}
+```
+
+- `who`: `you`, `agent` or `tool`. A tool call is one line: its name and what it works on (the
+  command, the file). Tool results and the agent's thinking are left out.
+- 40 turns a page, oldest first. `id` is stable for the session, so pages can be joined. A turn's
+  text is at most 4,000 characters; the ones cut are in `truncated_turns`.
+- Read from Claude Code's transcript or Codex's rollout. A pane with no agent session yet gets no
+  turns. Nothing is pushed: ask again when the pane's `state` changes in `panes`.

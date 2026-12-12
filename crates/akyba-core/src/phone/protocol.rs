@@ -8,6 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::changes::{ChangedFile, Hunk};
+use super::conversation::Turn;
 use crate::agent_state::AgentState;
 use crate::agents::Agent;
 use crate::waiting;
@@ -63,10 +65,40 @@ pub enum FromPhone {
     SendCheckFailure { pane: String, check: String },
     /// A new pane in a repo (by its id from `panes`), with an agent started in it or a plain shell.
     NewPane { repo: String, agent: Option<String> },
+    /// The pane's changed files, uncommitted or since its branch began.
+    Changes {
+        pane: String,
+        #[serde(default)]
+        scope: DiffScope,
+    },
+    /// One changed file's diff.
+    Diff {
+        pane: String,
+        path: String,
+        #[serde(default)]
+        scope: DiffScope,
+    },
+    /// A page of the pane's conversation: the newest, or the one before the turn `before`.
+    Conversation {
+        pane: String,
+        #[serde(default)]
+        before: Option<String>,
+    },
+}
+
+/// Which changes a phone asks about, as the Changes tab's two views.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffScope {
+    /// What isn't committed yet.
+    #[default]
+    Uncommitted,
+    /// Everything since the branch left its base.
+    Branch,
 }
 
 /// What Akyba tells a phone.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToPhone {
     /// The token was good, or the phone was just allowed: everything else may follow. `mac` is
@@ -93,6 +125,45 @@ pub enum ToPhone {
     Opened { pane: String },
     /// What the phone asked for didn't happen, and why, in words for the person.
     Failed { message: String },
+    /// The plan limits Akyba reads for Claude and Codex: after the first `panes`, and when they
+    /// change.
+    Usage { limits: Vec<UsageLimit> },
+    /// A pane's changed files, at most `changes::MOST_FILES`; `truncated` when there were more.
+    Changes { pane: String, scope: DiffScope, branch: Option<String>, files: Vec<ChangedFile>, truncated: bool },
+    /// One file's diff, cut at a hunk when it's long (`truncated`).
+    Diff { pane: String, path: String, scope: DiffScope, hunks: Vec<Hunk>, binary: bool, truncated: bool },
+    /// A page of the pane's conversation, oldest first; `earlier` is the `before` for the page
+    /// before it, `null` at the start.
+    Conversation {
+        pane: String,
+        agent: Option<&'static str>,
+        turns: Vec<Turn>,
+        earlier: Option<String>,
+        truncated_turns: Vec<String>,
+    },
+}
+
+/// One plan limit, as the Mac's status bar shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct UsageLimit {
+    /// `claude` or `codex`.
+    pub agent: &'static str,
+    /// Akyba's own label ("Session", "Week", or a model with its own weekly limit), shown as given.
+    pub label: String,
+    /// Percent used, 0–100.
+    pub used: f64,
+    /// When it starts again, in Unix seconds.
+    pub resets_at: Option<i64>,
+}
+
+impl UsageLimit {
+    /// `agent`'s limits as Akyba reads them.
+    pub fn of(agent: &'static str, limits: &[crate::usage::Limit]) -> Vec<Self> {
+        limits
+            .iter()
+            .map(|limit| Self { agent, label: limit.label.clone(), used: limit.percent, resets_at: limit.resets_at })
+            .collect()
+    }
 }
 
 /// A repo open on the Mac.
@@ -414,6 +485,86 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&attached).expect("serialises"),
             r#"{"type":"attached","pane":"1-2","cols":44,"rows":30,"yours":true}"#
+        );
+    }
+
+    #[test]
+    fn reads_requests_for_a_panes_changes_and_conversation() {
+        let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
+        assert_eq!(
+            read(r#"{"type":"changes","pane":"1-2"}"#),
+            Some(FromPhone::Changes { pane: "1-2".into(), scope: DiffScope::Uncommitted })
+        );
+        assert_eq!(
+            read(r#"{"type":"diff","pane":"1-2","path":"src/a.ts","scope":"branch"}"#),
+            Some(FromPhone::Diff { pane: "1-2".into(), path: "src/a.ts".into(), scope: DiffScope::Branch })
+        );
+        assert_eq!(
+            read(r#"{"type":"conversation","pane":"1-2","before":"t-118"}"#),
+            Some(FromPhone::Conversation { pane: "1-2".into(), before: Some("t-118".into()) })
+        );
+        assert_eq!(
+            read(r#"{"type":"conversation","pane":"1-2"}"#),
+            Some(FromPhone::Conversation { pane: "1-2".into(), before: None })
+        );
+    }
+
+    #[test]
+    fn writes_usage_changes_diffs_and_conversations() {
+        let limits =
+            vec![crate::usage::Limit { label: "Session".into(), percent: 42.5, resets_at: Some(1_797_724_800) }];
+        let usage = serde_json::to_value(ToPhone::Usage { limits: UsageLimit::of("claude", &limits) }).expect("json");
+        assert_eq!(
+            usage,
+            serde_json::json!({"type": "usage", "limits": [
+                {"agent": "claude", "label": "Session", "used": 42.5, "resets_at": 1_797_724_800}]})
+        );
+        let changes = ToPhone::Changes {
+            pane: "1-2".into(),
+            scope: DiffScope::Uncommitted,
+            branch: Some("abc-123-fix-login".into()),
+            files: vec![ChangedFile {
+                path: "src/a.ts".into(),
+                state: "modified",
+                from: None,
+                added: 2,
+                removed: 1,
+                binary: false,
+            }],
+            truncated: false,
+        };
+        assert_eq!(
+            serde_json::to_value(changes).expect("json"),
+            serde_json::json!({"type": "changes", "pane": "1-2", "scope": "uncommitted",
+                "branch": "abc-123-fix-login", "truncated": false,
+                "files": [{"path": "src/a.ts", "state": "modified", "added": 2, "removed": 1}]})
+        );
+        let diff = ToPhone::Diff {
+            pane: "1-2".into(),
+            path: "src/a.ts".into(),
+            scope: DiffScope::Branch,
+            hunks: vec![Hunk {
+                header: "@@ -1 +1 @@".into(),
+                lines: vec![super::super::changes::Line { kind: "added", old: None, new: Some(1), text: "x".into() }],
+            }],
+            binary: false,
+            truncated: false,
+        };
+        assert_eq!(
+            serde_json::to_value(diff).expect("json")["hunks"][0]["lines"][0],
+            serde_json::json!({"kind": "added", "old": null, "new": 1, "text": "x"})
+        );
+        let conversation = ToPhone::Conversation {
+            pane: "1-2".into(),
+            agent: Some("codex"),
+            turns: vec![Turn { id: "c-2".into(), who: "you", text: "Fix the login redirect".into(), at: None }],
+            earlier: None,
+            truncated_turns: Vec::new(),
+        };
+        assert_eq!(
+            serde_json::to_value(conversation).expect("json"),
+            serde_json::json!({"type": "conversation", "pane": "1-2", "agent": "codex", "earlier": null,
+                "truncated_turns": [], "turns": [{"id": "c-2", "who": "you", "text": "Fix the login redirect", "at": null}]})
         );
     }
 
