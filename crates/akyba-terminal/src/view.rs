@@ -60,7 +60,11 @@ pub enum TerminalViewEvent {
 }
 
 /// What a watcher of a terminal hears (see [`TerminalView::watch`]).
+/// How much scrollback a phone gets when it opens a pane, so it scrolls back natively.
+pub const PHONE_HISTORY: usize = 3_000;
+
 #[derive(Debug, Clone, Copy)]
+
 pub enum Tap<'a> {
     /// Bytes the screen took in, after the ones before them.
     Output(&'a [u8]),
@@ -365,13 +369,15 @@ impl TerminalView {
     /// Follows this terminal from now on: returns the bytes that draw its screen as it is and the
     /// size they're drawn at; `watcher` then hears every byte after them. Both in one step, so
     /// nothing is missed or heard twice.
+    /// Starts telling `watcher` everything the pane shows, and returns the bytes that draw it now:
+    /// the last [`PHONE_HISTORY`] lines of scrollback, the screen, the cursor and the modes.
     pub fn watch(&mut self, watcher: Watcher) -> (Vec<u8>, GridSize) {
         // A synchronized update half-received is held by the parser, not on the screen, and its
         // first half was told to no one: shown now, the copy has it and the rest follows.
         if self.terminal.sync_deadline().is_some() {
             self.terminal.flush_sync();
         }
-        let screen = crate::replay::replay(self.terminal.term());
+        let screen = crate::replay::replay_with_history(self.terminal.term(), PHONE_HISTORY);
         self.watchers.push(watcher);
         (screen, self.terminal.size())
     }

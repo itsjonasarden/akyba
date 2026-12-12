@@ -24,8 +24,14 @@ const STYLE: Flags = Flags::INVERSE
     .union(Flags::STRIKEOUT)
     .union(Flags::ALL_UNDERLINES);
 
-/// The bytes that draw `term` again in an empty terminal of its size.
+/// The bytes that draw `term` again in an empty terminal of its size, with all its scrollback.
 pub fn replay<T: EventListener>(term: &Term<T>) -> Vec<u8> {
+    replay_with_history(term, usize::MAX)
+}
+
+/// The same, with at most the last `history` lines of scrollback above the screen: a phone needs
+/// enough to scroll back through, not all ten thousand.
+pub fn replay_with_history<T: EventListener>(term: &Term<T>, history: usize) -> Vec<u8> {
     // A full reset first, so a client that showed something else starts clean.
     let mut out = String::from("\x1bc");
     let alternate = term.mode().contains(TermMode::ALT_SCREEN);
@@ -33,7 +39,8 @@ pub fn replay<T: EventListener>(term: &Term<T>) -> Vec<u8> {
         out.push_str("\x1b[?1049h");
     }
     let grid = term.grid();
-    let first = if alternate { Line(0) } else { term.topmost_line() };
+    let kept = i32::try_from(history.min(term.history_size())).unwrap_or(i32::MAX);
+    let first = if alternate { Line(0) } else { Line(-kept).max(term.topmost_line()) };
     let last = term.bottommost_line();
     let last_column = term.last_column();
     let mut pen = Pen::default();
@@ -309,6 +316,21 @@ mod tests {
     fn rebuilds_scrollback() {
         let lines = numbered("line", 40);
         round_trip(SMALL, lines.as_bytes());
+    }
+
+    #[test]
+    fn keeps_only_the_last_of_a_long_scrollback_when_asked() {
+        let original = term(SMALL, numbered("line", 40).as_bytes());
+        let copy = term(SMALL, &replay_with_history(&original, 10));
+        assert_eq!(copy.history_size(), 10);
+        // The screen and the ten lines above it are the same; what's older isn't there.
+        for line in -10..=original.bottommost_line().0 {
+            for column in 0..original.columns() {
+                let point = alacritty_terminal::index::Point::new(Line(line), Column(column));
+                assert_eq!(copy.grid()[point].c, original.grid()[point].c, "line {line}");
+            }
+        }
+        assert_eq!(copy.grid().cursor.point, original.grid().cursor.point);
     }
 
     #[test]
