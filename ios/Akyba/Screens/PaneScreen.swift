@@ -26,10 +26,13 @@ struct PaneScreen: View {
         let pane = session.pane(model.paneID)
         VStack(spacing: 0) {
             Header(title: pane?.name ?? "", subtitle: pane.map(subtitle), titleMenu: { switcher }) {
-                MenuButton(testName: "pane", accessibilityLabel: String(localized: "This pane")) { paneMenu(pane) } label: {
-                    AkybaIcon(name: "ellipsis", size: IconSize.control)
-                        .foregroundStyle(theme.palette.ink.color)
-                        .frame(width: Size.target, height: Size.target)
+                // Only when there's something in it: a ⋯ that opens onto nothing is a button too many.
+                if !paneMenu(pane).isEmpty {
+                    MenuButton(testName: "pane", accessibilityLabel: String(localized: "This pane")) { paneMenu(pane) } label: {
+                        AkybaIcon(name: "ellipsis", size: IconSize.control)
+                            .foregroundStyle(theme.palette.ink.color)
+                            .frame(width: Size.target, height: Size.target)
+                    }
                 }
             }
             if let pane {
@@ -266,9 +269,6 @@ struct PaneScreen: View {
         if !work.isEmpty {
             entries.append(.header(String(localized: "This work")))
             entries += work
-        }
-        if entries.isEmpty {
-            entries.append(.info(title: pane.name, words: String(localized: "Nothing else here yet.")))
         }
         return entries
     }
