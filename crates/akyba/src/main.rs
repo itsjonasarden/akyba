@@ -77,14 +77,9 @@ actions!(akyba, [Quit, CheckForUpdates]);
 pub static LOGIN_PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// One static file per weight the design system uses: GPUI draws a variable font only at its default
-/// weight. Instanced from the variable fonts with fontTools (OFL 1.1; neither declares a Reserved
-/// Font Name). Rajdhani is Cyberdeck's interface font, as Google Fonts ships it (OFL 1.1, no Reserved
-/// Font Name).
-const FONTS: [&[u8]; 9] = [
-    include_bytes!("../assets/fonts/Urbanist-Light.ttf"),
-    include_bytes!("../assets/fonts/Urbanist-Regular.ttf"),
-    include_bytes!("../assets/fonts/Urbanist-Medium.ttf"),
-    include_bytes!("../assets/fonts/Urbanist-SemiBold.ttf"),
+/// weight. JetBrains Mono is instanced from its variable font with fontTools; Rajdhani, the
+/// interface font, is as Google Fonts ships it. Both are OFL 1.1 with no Reserved Font Name.
+const FONTS: [&[u8]; 5] = [
     include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
     include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf"),
     include_bytes!("../assets/fonts/Rajdhani-Medium.ttf"),
