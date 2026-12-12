@@ -817,13 +817,29 @@ impl SettingsView {
             rows.push(
                 Row::new(
                     Section::Phone,
-                    phone.name,
+                    phone.name.clone(),
                     format!(
                         "Allowed {}. Removing it lets it go at once; it can ask again.",
                         crate::worktrees_view::ago(now - phone.paired_at)
                     ),
                     chrome::button(SharedString::from(format!("phone-remove-{}", phone.id)), "Remove", None, false)
-                        .on_click(move |_, _, cx| crate::phone::remove(&id, cx)),
+                        .on_click({
+                            let name = phone.name.clone();
+                            move |_, window, cx| {
+                                // The iPhone asks the same when it removes a Mac.
+                                let id = id.clone();
+                                chrome::confirm(
+                                    format!("Remove {name}?"),
+                                    format!(
+                                        "This Mac forgets it. To come back, {name} has to ask again and be allowed."
+                                    ),
+                                    "Remove",
+                                    move |_, cx| crate::phone::remove(&id, cx),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        }),
                 )
                 .under("Allowed phones"),
             );

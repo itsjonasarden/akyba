@@ -642,6 +642,73 @@ pub fn primary_ink() -> gpui_kit::Hsla {
     theme::color(color::BLUE)
 }
 
+/// A button for an action that costs something (closing a pane, removing a phone): the same outline,
+/// in red, its words red too, so it reads as the one to think twice about.
+pub fn danger_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let Buttons::Outline = look().buttons;
+    div()
+        .id(id)
+        .relative()
+        .group("danger-button")
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(len(CONTROL_HEIGHT))
+        .px(len(space::SPACE_4))
+        .cursor_pointer()
+        .text_scale(text::LABEL)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme::color(color::RED))
+        .child(cut_surface(
+            theme::color(color::RED),
+            theme::color(color::RED).opacity(0.08),
+            1.,
+            control_cut(),
+            Cut::TopRight,
+        ))
+        .child(hover_outline("danger-button"))
+        .child(label.into())
+}
+
+/// Asks before something that can't be taken back, saying what it costs, as the iPhone's sheet
+/// does: `title` the question ("Close ABC-123?"), `cost` what goes, then Cancel and `action` in
+/// red. `confirmed` runs once the action is picked.
+pub fn confirm(
+    title: impl Into<SharedString>,
+    cost: impl Into<SharedString>,
+    action: &'static str,
+    confirmed: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    use gpui_kit::component::WindowExt as _;
+    let (title, cost) = (title.into(), cost.into());
+    let confirmed = std::rc::Rc::new(confirmed);
+    window.open_dialog(cx, move |dialog, _, _| {
+        let confirmed = confirmed.clone();
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap(len(space::SPACE_5))
+            .child(div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(cost.clone()))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(len(space::SPACE_3))
+                    .child(
+                        button("confirm-cancel", "Cancel", None, false)
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(danger_button("confirm-action", action).on_click(move |_, window, cx| {
+                        window.close_dialog(cx);
+                        confirmed(window, cx);
+                    })),
+            );
+        self::dialog(dialog, title.clone(), akyba_design::size::DIALOG_SMALL, content)
+    });
+}
+
 /// A headline in two weights, the point in semibold: "No terminals **yet**".
 /// Akyba's mark, the app icon's two slabs, `height` tall in the ink colour. The second slab is
 /// drawn at half strength in the file itself, so the mark keeps the icon's white and grey.

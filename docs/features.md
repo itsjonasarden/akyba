@@ -70,7 +70,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 ## Terminals
 
 - Every terminal is a pane of its own, with its session's name at the top; there are no tabs
-  inside panes. Each pane's ⋯ starts with "This work": its ticket, its pull request with the checks in
+  inside panes. Closing a pane where an agent runs asks first, saying what stops. Each pane's ⋯ starts with "This work": its ticket, its pull request with the checks in
   words, the preview, review comments, files other worktrees also change, its team, its attempt, the
   same work in other repos, its servers and the checks run there, each opening what it names. Then
   it opens a new terminal or agent and holds what else applies to the pane, with ✕ beside it to
@@ -145,7 +145,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   Changes) reviews everything that differs from a branch, tag or commit, uncommitted work too.
 - **Undo a turn**: Akyba saves a worktree's files when its agent starts a turn and when it ends it
   (in git, under its own `refs/akyba/`, touching no branch and running no hook). The pane's ↶ puts
-  back exactly the files that turn changed, however it changed them; ↷ redoes it.
+  back exactly the files that turn changed, however it changed them, after asking (it says which
+  files go back); ↷ redoes it.
 - **Pictures of the app** (the pane's ⋯): the pages of a pane's running server, drawn at a desktop's
   size and a phone's by a Chromium browser already on your Mac. Each set is kept with its branch and
   time, so two lie side by side. "Preview the app" shows a pane's running page in the editor panel,
@@ -209,6 +210,7 @@ words sealed so only the phone reads them, and a Live Activity on the Lock Scree
 Island counts the agents that need you, work and have their turn. While a phone has a pane open,
 the agent draws for the phone's width, and the pane shows a
 phone mark here; when the phone goes to the background or closes it, the pane is the Mac's size again.
+Removing a phone (Settings → Phone) asks first, as the phone does when it removes a Mac.
 
 ## Tickets (optional)
 

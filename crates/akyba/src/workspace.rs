@@ -37,8 +37,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     Action, AnyElement, AppContext as _, Bounds, ClickEvent, Context, CursorStyle, DragMoveEvent, Entity, FocusHandle,
     Focusable as _, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    PathPromptOptions, Pixels, Point, PromptLevel, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, actions, div, point, prelude::FluentBuilder as _, px, relative,
+    PathPromptOptions, Pixels, Point, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Task, Window, actions, div, point, prelude::FluentBuilder as _, px, relative,
 };
 
 use crate::changes_view::{ChangesEvent, ChangesView};
@@ -3642,17 +3642,59 @@ impl Workspace {
             view.update(cx, |view, _| view.kill());
             return;
         };
-        // The tab's name is often the title Claude gave its session, which reads oddly as the
-        // question; it goes in the sentence below instead.
-        let message = "Close this tab?";
-        let detail = format!("{program} is still running in “{}” and will be stopped.", self.tab_name(tab, cx));
-        let answer = window.prompt(PromptLevel::Warning, message, Some(&detail), &["Close", "Cancel"], cx);
-        cx.spawn(async move |_, cx| {
-            if answer.await == Ok(0) {
-                view.update(cx, |view, _| view.kill());
-            }
-        })
-        .detach();
+        self.confirm_close(tab, &program, window, cx);
+    }
+
+    /// Asks before closing a pane where something runs, with the iPhone's words: its ticket (the
+    /// session's title reads oddly as a question), and that its agent stops but its worktree stays.
+    fn confirm_close(&self, tab: TabId, program: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.terminals.get(&tab).cloned() else { return };
+        let title = match self.ticket_of(tab, cx) {
+            Some(ticket) => format!("Close {}?", ticket.key()),
+            None => "Close this pane?".to_owned(),
+        };
+        let who = if self.agent_in(tab).is_some() { "Its agent".to_owned() } else { program.to_owned() };
+        // A worktree of its own stays; the repo's own checkout just keeps its files.
+        let in_worktree = self.checkouts.get(&tab).is_some_and(|checkout| !self.projects.contains(&checkout.root));
+        let cost = if in_worktree {
+            format!("{who} stops. The worktree stays on this Mac.")
+        } else {
+            format!("{who} stops. Its files stay as they are.")
+        };
+        chrome::confirm(title, cost, "Close pane", move |_, cx| view.update(cx, |view, _| view.kill()), window, cx);
+    }
+
+    /// Asks before undoing an agent's last turn, saying which files go back. Redoing it asks
+    /// nothing: it only puts back what the agent did.
+    fn confirm_undo(&self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(turn) = self.turns.get(&tab) else { return };
+        let count = turn.files.len();
+        let s = if count == 1 { "" } else { "s" };
+        let shown = turn.files.iter().take(4).cloned().collect::<Vec<_>>().join(", ");
+        let more = if count > 4 { format!(" and {} more", count - 4) } else { String::new() };
+        let cost = format!(
+            "{count} file{s} go back to how they were before it ({shown}{more}). The agent isn't told; tell it, so it doesn't count on them."
+        );
+        let workspace = cx.weak_entity();
+        chrome::confirm(
+            "Undo the last turn?",
+            cost,
+            "Undo",
+            move |_, cx| {
+                let _ = workspace.update(cx, |this, cx| this.undo_turn(tab, cx));
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// For a spike: opens a confirmation on the focused pane (`close` or `undo`), as its button would.
+    pub fn spike_confirm(&mut self, which: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.focused_tab() else { return };
+        match which {
+            "undo" => self.confirm_undo(tab, window, cx),
+            _ => self.confirm_close(tab, "zsh", window, cx),
+        }
     }
 
     /// A name typed by hand, else (when the setting is on) the session's or terminal's title,
@@ -4162,7 +4204,10 @@ impl Workspace {
                     chrome::icon_button(("undo-turn", cell.id.key()), icon, true)
                         .when(turn.busy, |button| button.opacity(0.4))
                         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                        .on_click(cx.listener(move |this, _, _, cx| this.undo_turn(tab, cx))),
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let undone = this.turns.get(&tab).is_some_and(|turn| turn.undone);
+                            if undone { this.undo_turn(tab, cx) } else { this.confirm_undo(tab, window, cx) }
+                        })),
                 )
                 .into_any_element(),
         )

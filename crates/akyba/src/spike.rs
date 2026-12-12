@@ -50,6 +50,8 @@
 //!   `AKYBA_PHONE_ANSWER_AFTER` seconds, else 4); `AKYBA_PHONE_FORGET=6` removes every allowed phone
 //!   after 6 seconds.
 //! - `AKYBA_MAXIMIZE_PANE=1` maximises the focused pane, over the grid and the panels.
+//! - `AKYBA_CONFIRM=close|undo` asks, after 2 seconds, what closing the focused pane or undoing its
+//!   agent's last turn would (`undo` only once the agent changed files).
 //! - `AKYBA_MENU=new-agent|pane|repo|pr|comments` opens that button's menu (`pr` and `comments` on the
 //!   first pane with a pull request, or with review comments) after 2 seconds (`AKYBA_MENU_PICK=2`
 //!   picks its third line instead).
@@ -268,6 +270,13 @@ fn maximize_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
     }
     if std::env::var_os("AKYBA_MAXIMIZE_EDITOR").is_some() {
         cx.defer_in(window, |workspace, _, cx| workspace.maximize_editor(cx));
+    }
+    if let Ok(which) = std::env::var("AKYBA_CONFIRM") {
+        cx.spawn_in(window, async move |workspace, cx| {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            let _ = workspace.update_in(cx, |workspace, window, cx| workspace.spike_confirm(&which, window, cx));
+        })
+        .detach();
     }
     if let Ok(name) = std::env::var("AKYBA_MENU") {
         let pick = var("AKYBA_MENU_PICK");
