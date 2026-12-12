@@ -1,9 +1,10 @@
 import ActivityKit
+import AppIntents
 import Foundation
 
 /// The Live Activity: how the agents on one Mac are doing, on the Lock Screen and in the Dynamic
-/// Island, and the one that needs you most.
-struct AgentsActivity: ActivityAttributes {
+/// Island, and the one that needs you most. Lives while agents work; ends when none does.
+nonisolated struct AgentsActivity: ActivityAttributes {
     /// The Mac's name.
     let mac: String
 
@@ -24,18 +25,50 @@ struct AgentsActivity: ActivityAttributes {
     }
 }
 
-extension AgentsActivity.ContentState {
-    /// A one-line summary: "1 needs you · 2 working".
-    var summary: String {
-        var parts: [String] = []
-        if needsYou > 0 { parts.append(String(localized: "\(needsYou) needs you")) }
-        if working > 0 { parts.append(String(localized: "\(working) working")) }
-        if yourTurn > 0 { parts.append(String(localized: "\(yourTurn) your turn")) }
-        return parts.isEmpty ? String(localized: "No agents running") : parts.joined(separator: " · ")
-    }
-
+nonisolated extension AgentsActivity.ContentState {
     /// Opens the pane the activity is about.
     var url: URL? {
         focus.flatMap { URL(string: "akyba://pane/\($0.paneID)") }
+    }
+
+    /// The headline: the pane that needs you, or how many work.
+    var headline: String {
+        if let focus, focus.needsYou { return String(localized: "\(focus.name) needs you") }
+        if working > 0 { return String(localized: "^[\(working) agent](inflect: true) working") }
+        if let focus { return String(localized: "\(focus.name): your turn") }
+        return String(localized: "Nothing running")
+    }
+}
+
+/// Answers the pane the Live Activity (or a notification) is about, from outside the app: Yes or No.
+/// iOS runs it in the app, after the person unlocks; the app connects to the Mac and answers.
+struct AnswerIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "Answer an agent"
+    static let openAppWhenRun = false
+
+    @Parameter(title: "Mac") var mac: String
+    @Parameter(title: "Pane") var pane: String
+    @Parameter(title: "Allow") var allow: Bool
+
+    init() {}
+
+    init(mac: String, pane: String, allow: Bool) {
+        self.mac = mac
+        self.pane = pane
+        self.allow = allow
+    }
+
+    func perform() async throws -> some IntentResult {
+        await Answering.answer(mac: mac, pane: pane, allow: allow)
+        return .result()
+    }
+}
+
+/// Where the app answers from outside: set by the app at launch; the widget never runs it.
+enum Answering {
+    @MainActor static var handler: ((String, String, Bool) async -> Void)?
+
+    static func answer(mac: String, pane: String, allow: Bool) async {
+        await handler?(mac, pane, allow)
     }
 }

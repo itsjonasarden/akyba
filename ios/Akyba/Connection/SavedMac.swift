@@ -60,6 +60,22 @@ final class MacList {
         return session
     }
 
+    /// Answers a pane's agent from outside the app (the Live Activity, a notification): connects to
+    /// the Mac it's on, by name, and allows or refuses, waiting a little for the connection.
+    func answer(mac name: String, pane: String, allow: Bool) async {
+        let mac = macs.first { session(for: $0).macName == name || $0.name == name } ?? macs.first
+        guard let mac else { return }
+        let connection = session(for: mac)
+        connection.start()
+        for _ in 0..<40 where connection.status != MacSession.Status.connected {
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        guard connection.status == MacSession.Status.connected else { return }
+        connection.answer(pane, allow: allow)
+        // Give the message time to leave before iOS suspends the app again.
+        try? await Task.sleep(for: .milliseconds(500))
+    }
+
     @discardableResult
     func add(name: String, address: String) -> SavedMac {
         let mac = SavedMac(name: name, address: address)

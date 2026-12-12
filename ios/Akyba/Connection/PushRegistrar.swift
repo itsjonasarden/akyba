@@ -110,6 +110,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        // An agent that needs you can be answered from the notification: Yes or No, after unlocking.
+        let yes = UNNotificationAction(identifier: Constants.yes, title: String(localized: "Yes"), options: [.authenticationRequired])
+        let no = UNNotificationAction(identifier: Constants.no, title: String(localized: "No"), options: [.authenticationRequired, .destructive])
+        UNUserNotificationCenter.current().setNotificationCategories([
+            UNNotificationCategory(identifier: "akyba.needs-you", actions: [yes, no], intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: String(localized: "An agent needs you")),
+            UNNotificationCategory(identifier: "akyba.agent", actions: [], intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: String(localized: "An agent is done")),
+        ])
         return true
     }
 
@@ -117,14 +124,26 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         Task { @MainActor in Self.registrar?.registered(token: deviceToken) }
     }
 
-    /// A tap on a notification opens its pane.
+    /// A tap on a notification opens its pane; Yes or No on it answers the agent.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        guard let pane = response.notification.request.content.userInfo["pane"] as? String,
-              let url = URL(string: "akyba://pane/\(pane)") else { return }
-        await MainActor.run { UIApplication.shared.open(url) }
+        let info = response.notification.request.content.userInfo
+        guard let pane = info["pane"] as? String else { return }
+        switch response.actionIdentifier {
+        case Constants.yes, Constants.no:
+            let mac = info["mac"] as? String ?? ""
+            await Answering.answer(mac: mac, pane: pane, allow: response.actionIdentifier == Constants.yes)
+        default:
+            guard let url = URL(string: "akyba://pane/\(pane)") else { return }
+            await MainActor.run { UIApplication.shared.open(url) }
+        }
+    }
+
+    private enum Constants {
+        static let yes = "yes"
+        static let no = "no"
     }
 
     /// With the app open, its own screens say it; no banner.
