@@ -11,6 +11,8 @@ struct ChatView: View {
     let openFile: (String) -> Void
     /// A local server's page, opened inside the app.
     let openPage: (URL) -> Void
+    /// A picture, full screen.
+    let openImage: (Data, String) -> Void
 
     var body: some View {
         let conversation = session.conversations[pane]
@@ -23,9 +25,9 @@ struct ChatView: View {
                 }
                 ForEach(Self.groups(conversation?.turns ?? [])) { group in
                     switch group.kind {
-                    case .you: YouTurn(turn: group.turns[0])
+                    case .you: YouTurn(turn: group.turns[0], pictures: pictures)
                     case .agent: MarkdownText(text: group.turns[0].text)
-                    case .tools: ToolSteps(turns: group.turns, openFile: openFile)
+                    case .tools: ToolSteps(turns: group.turns, openFile: openFile, pictures: pictures)
                     }
                 }
                 if conversation == nil {
@@ -51,6 +53,10 @@ struct ChatView: View {
         })
         .onAppear { session.follow(pane) }
         .onDisappear { session.unfollow(pane) }
+    }
+
+    private var pictures: Pictures {
+        Pictures(pane: pane, session: session, open: openImage)
     }
 
     struct Group: Identifiable {
@@ -86,6 +92,7 @@ struct ChatView: View {
 private struct YouTurn: View {
     @Environment(\.theme) private var theme
     let turn: Conversation.Turn
+    let pictures: Pictures
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.chip) {
@@ -93,11 +100,7 @@ private struct YouTurn: View {
                 .textStyle(.body)
                 .foregroundStyle(theme.palette.ink.color)
                 .textSelection(.enabled)
-            ForEach(turn.images, id: \.self) { name in
-                Label { Text(name) } icon: { AkybaIcon(name: "image", size: IconSize.inline) }
-                    .textStyle(.secondary)
-                    .foregroundStyle(theme.palette.inkMuted.color)
-            }
+            if !turn.images.isEmpty { pictures.row(turn.images) }
         }
         .padding(.horizontal, Spacing.iconGap)
         .padding(.top, 9)
@@ -115,6 +118,7 @@ private struct ToolSteps: View {
     @State private var open = false
     let turns: [Conversation.Turn]
     let openFile: (String) -> Void
+    let pictures: Pictures
 
     var body: some View {
         let hidden = open ? 0 : max(0, turns.count - 5)
@@ -129,6 +133,7 @@ private struct ToolSteps: View {
             }
             ForEach(turns.suffix(turns.count - hidden)) { turn in
                 ToolRow(turn: turn, openFile: openFile)
+                if !turn.images.isEmpty { pictures.row(turn.images).padding(.leading, 28) }
             }
         }
     }
@@ -383,9 +388,13 @@ struct MarkdownText: View {
 enum OpenedFiles {
     static func write(_ file: PaneFile) -> URL? {
         guard let data = file.data else { return nil }
+        return write(data, name: (file.path as NSString).lastPathComponent)
+    }
+
+    static func write(_ data: Data, name: String) -> URL? {
         let folder = FileManager.default.temporaryDirectory.appending(path: "opened", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let url = folder.appending(path: (file.path as NSString).lastPathComponent)
+        let url = folder.appending(path: name.isEmpty ? "File" : name)
         do {
             try data.write(to: url, options: .atomic)
             return url
@@ -423,5 +432,49 @@ private struct DiffLines: View {
             .padding(.vertical, Spacing.chip)
         }
         .background(Color.tone(Tone.track))
+    }
+}
+
+/// A turn's pictures as small tiles; each is asked for when it shows, and opens full screen.
+struct Pictures {
+    let pane: String
+    let session: MacSession
+    let open: (Data, String) -> Void
+
+    func row(_ images: [Conversation.Turn.ImageRef]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: Spacing.between) {
+                ForEach(images) { image in Tile(image: image, pane: pane, session: session, open: open) }
+            }
+        }
+    }
+
+    private struct Tile: View {
+        @Environment(\.theme) private var theme
+        let image: Conversation.Turn.ImageRef
+        let pane: String
+        let session: MacSession
+        let open: (Data, String) -> Void
+
+        var body: some View {
+            let data = session.images[image.id]
+            Button {
+                if let data { open(data, image.name) }
+            } label: {
+                ZStack {
+                    Color.tone(Tone.track)
+                    if let data, let picture = UIImage(data: data) {
+                        Image(uiImage: picture).resizable().scaledToFill()
+                    } else {
+                        AkybaIcon(name: "image", size: IconSize.control).foregroundStyle(theme.palette.inkFaint.color)
+                    }
+                }
+                .frame(width: 96, height: 96)
+                .clipShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(image.name))
+            .onAppear { session.askImage(image.id, in: pane) }
+        }
     }
 }

@@ -33,6 +33,12 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     case file(pane: String, path: String)
     /// The slash commands a pane's agent knows.
     case commands(pane: String)
+    /// A picture from a turn, by its id.
+    case image(pane: String, id: String)
+    /// Starts sending a photo or video to a pane; its bytes follow once the Mac is ready.
+    case upload(pane: String, upload: String, name: String, mime: String, size: Int, insert: String)
+    case uploadDone(upload: String, sha256: String)
+    case uploadCancel(upload: String)
     /// The simulators running on the Mac.
     case simulators
     /// Starts or stops a simulator's screen, scaled to `width` pixels.
@@ -46,7 +52,7 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
 nonisolated extension PhoneMessage: Encodable {
     private enum Keys: String, CodingKey {
         case type, token, name, pane, cols, rows, text, allow, check, repo, agent
-        case device, activity, key, scope, path, before, code, follow, udid, watch, width
+        case device, activity, key, scope, path, before, code, follow, udid, watch, width, id, upload, mime, size, insert, sha256
         case activityStart = "activity_start"
     }
 
@@ -134,6 +140,25 @@ nonisolated extension PhoneMessage: Encodable {
         case .commands(let pane):
             try container.encode("commands", forKey: .type)
             try container.encode(pane, forKey: .pane)
+        case .image(let pane, let id):
+            try container.encode("image", forKey: .type)
+            try container.encode(pane, forKey: .pane)
+            try container.encode(id, forKey: .id)
+        case .upload(let pane, let upload, let name, let mime, let size, let insert):
+            try container.encode("upload", forKey: .type)
+            try container.encode(pane, forKey: .pane)
+            try container.encode(upload, forKey: .upload)
+            try container.encode(name, forKey: .name)
+            try container.encode(mime, forKey: .mime)
+            try container.encode(size, forKey: .size)
+            try container.encode(insert, forKey: .insert)
+        case .uploadDone(let upload, let sha256):
+            try container.encode("upload_done", forKey: .type)
+            try container.encode(upload, forKey: .upload)
+            try container.encode(sha256, forKey: .sha256)
+        case .uploadCancel(let upload):
+            try container.encode("upload_cancel", forKey: .type)
+            try container.encode(upload, forKey: .upload)
         case .simulators:
             try container.encode("simulators", forKey: .type)
         case .sim(let udid, let watch, let width):
@@ -174,6 +199,10 @@ nonisolated enum MacMessage: Equatable, Sendable {
     case commands(SlashCommands)
     /// The running simulators, and whether the Mac can touch them (AXe installed).
     case simulators([Simulator], control: Bool)
+    case image(PaneImage)
+    case uploadReady(upload: String)
+    case uploaded(upload: String, path: String, attached: Int)
+    case uploadFailed(upload: String, message: String)
     /// A message this app doesn't know: a newer Akyba. Ignored.
     case unknown
 }
@@ -234,6 +263,16 @@ nonisolated extension MacMessage: Decodable {
             self = .file(try PaneFile(from: decoder))
         case "commands":
             self = .commands(try SlashCommands(from: decoder))
+        case "image":
+            self = .image(try PaneImage(from: decoder))
+        case "upload_ready":
+            self = .uploadReady(upload: try UploadAnswer(from: decoder).upload)
+        case "uploaded":
+            let answer = try UploadAnswer(from: decoder)
+            self = .uploaded(upload: answer.upload, path: answer.path ?? "", attached: answer.attached ?? 0)
+        case "upload_failed":
+            let answer = try UploadAnswer(from: decoder)
+            self = .uploadFailed(upload: answer.upload, message: answer.message ?? "")
         case "simulators":
             let list = try SimulatorList(from: decoder)
             self = .simulators(list.simulators, control: list.control ?? false)
@@ -577,8 +616,8 @@ nonisolated struct Conversation: Decodable, Equatable, Sendable {
         /// Your words, or the agent's in markdown; for a tool, its one line.
         let text: String
         let at: Date?
-        /// Images you sent with the message, by name.
-        var images: [String] = []
+        /// Pictures with the turn: ones you sent, or ones a tool showed the agent. Asked for by id.
+        var images: [ImageRef] = []
         /// A tool call: which tool ("Read", "Edit", "Bash"…), its line, and what it worked on.
         var tool: String?
         var title: String?
@@ -603,7 +642,20 @@ nonisolated struct Conversation: Decodable, Equatable, Sendable {
             case id, who, text, at, images, tool, title, path, command, added, removed, status, output, diff
         }
 
-        private struct Image: Decodable { let name: String }
+        struct ImageRef: Decodable, Equatable, Hashable, Sendable, Identifiable {
+            let id: String
+            let name: String
+            let mime: String?
+
+            private enum CodingKeys: String, CodingKey { case id, name, mime }
+
+            init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                name = try container.decodeIfPresent(String.self, forKey: .name) ?? "Image"
+                id = try container.decodeIfPresent(String.self, forKey: .id) ?? name
+                mime = try container.decodeIfPresent(String.self, forKey: .mime)
+            }
+        }
 
         init(id: String, who: Who, text: String, at: Date? = nil) {
             self.id = id
@@ -618,7 +670,7 @@ nonisolated struct Conversation: Decodable, Equatable, Sendable {
             who = (try? container.decode(Who.self, forKey: .who)) ?? .agent
             text = try container.decodeIfPresent(String.self, forKey: .text) ?? ""
             at = try container.decodeIfPresent(Double.self, forKey: .at).map(Date.init(timeIntervalSince1970:))
-            images = ((try? container.decodeIfPresent([Image].self, forKey: .images)) ?? []).map(\.name)
+            images = (try? container.decodeIfPresent([ImageRef].self, forKey: .images)) ?? []
             tool = try container.decodeIfPresent(String.self, forKey: .tool)
             title = try container.decodeIfPresent(String.self, forKey: .title)
             path = try container.decodeIfPresent(String.self, forKey: .path)
@@ -768,4 +820,31 @@ nonisolated struct SimInput: Encodable, Equatable, Sendable {
         try container.encodeIfPresent(button, forKey: .button)
         try container.encodeIfPresent(text, forKey: .text)
     }
+}
+
+/// A turn's picture, or why not.
+nonisolated struct PaneImage: Decodable, Equatable, Sendable {
+    let pane: String
+    let id: String
+    let mime: String?
+    let data: Data?
+    let error: String?
+
+    private enum CodingKeys: String, CodingKey { case pane, id, mime, data, error }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        pane = try container.decode(String.self, forKey: .pane)
+        id = try container.decode(String.self, forKey: .id)
+        mime = try container.decodeIfPresent(String.self, forKey: .mime)
+        data = try container.decodeIfPresent(String.self, forKey: .data).flatMap { Data(base64Encoded: $0) }
+        error = try container.decodeIfPresent(String.self, forKey: .error)
+    }
+}
+
+private nonisolated struct UploadAnswer: Decodable {
+    let upload: String
+    let path: String?
+    let attached: Int?
+    let message: String?
 }

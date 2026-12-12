@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 import UIKit
@@ -47,6 +48,17 @@ final class MacSession {
     var openedFile: PaneFile?
     /// Each pane's agent's slash commands.
     private(set) var commands: [String: SlashCommands] = [:]
+    /// Pictures from the conversation, by id, as they arrive.
+    private(set) var images: [String: Data] = [:]
+    /// The photo or video being sent, and how far along.
+    private(set) var sending: Sending?
+
+    struct Sending: Equatable {
+        let id: String
+        let name: String
+        var progress: Double
+    }
+
     /// The simulators running on the Mac, as last asked for; nil until it answers.
     var simulators: [Simulator]?
     /// Whether the Mac can pass touches to them.
@@ -56,6 +68,10 @@ final class MacSession {
     /// The pane opened last at this phone's request, to go to.
     var openedPane: String?
 
+    /// Pictures asked for and not yet come.
+    @ObservationIgnored private var askedImages: Set<String> = []
+    /// Uploads' bytes, kept until the Mac has them.
+    @ObservationIgnored private var outgoing: [String: Data] = [:]
     /// Panes whose conversation this phone follows, to follow again after a reconnect.
     @ObservationIgnored private var following: Set<String> = []
     /// Panes whose next conversation page is an earlier one, to put before the rest.
@@ -192,6 +208,17 @@ final class MacSession {
             openedFile = file
         case .commands(let list):
             commands[list.pane] = list
+        case .image(let image):
+            if let data = image.data { images[image.id] = data }
+        case .uploadReady(let upload):
+            sendBytes(of: upload)
+        case .uploaded(let upload, _, _):
+            if sending?.id == upload { sending = nil }
+            outgoing[upload] = nil
+        case .uploadFailed(let upload, let message):
+            if sending?.id == upload { sending = nil }
+            outgoing[upload] = nil
+            notice = message.isEmpty ? String(localized: "That couldn't be sent.") : message
         case .simulators(let list, let control):
             simulators = list
             simulatorsControl = control
@@ -236,6 +263,49 @@ final class MacSession {
             return
         }
         send(.commands(pane: pane))
+    }
+
+    // MARK: Pictures and uploads
+
+    func askImage(_ id: String, in pane: String) {
+        guard images[id] == nil, !askedImages.contains(id) else { return }
+        askedImages.insert(id)
+        send(.image(pane: pane, id: id))
+    }
+
+    /// Sends a photo or video to a pane: the Mac saves it in the project and, for a photo,
+    /// attaches it for the agent; for a video it gives the agent its path.
+    func upload(_ data: Data, name: String, mime: String, to pane: String) {
+        let id = UUID().uuidString.prefix(8).lowercased()
+        outgoing[id] = data
+        sending = Sending(id: id, name: name, progress: 0)
+        let insert = mime.hasPrefix("video/") ? "path" : "attach"
+        send(.upload(pane: pane, upload: id, name: name, mime: mime, size: data.count, insert: insert))
+    }
+
+    func cancelUpload() {
+        guard let id = sending?.id else { return }
+        outgoing[id] = nil
+        sending = nil
+        send(.uploadCancel(upload: id))
+    }
+
+    /// The bytes in frames of 256 KB, then the checksum that tells the Mac they all came.
+    private func sendBytes(of upload: String) {
+        guard let data = outgoing[upload], let socket else { return }
+        Task {
+            let chunk = 256 * 1024
+            var offset = 0
+            while offset < data.count {
+                guard self.outgoing[upload] != nil else { return }
+                let end = min(offset + chunk, data.count)
+                await socket.send(bytes: Frame.make(pane: "up:" + upload, bytes: data[offset..<end]))
+                offset = end
+                if self.sending?.id == upload { self.sending?.progress = Double(offset) / Double(max(data.count, 1)) }
+            }
+            let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            await socket.send(.uploadDone(upload: upload, sha256: digest))
+        }
     }
 
     // MARK: Simulators

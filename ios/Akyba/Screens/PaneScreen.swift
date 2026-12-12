@@ -1,3 +1,4 @@
+import PhotosUI
 import QuickLook
 import SwiftUI
 
@@ -40,7 +41,8 @@ struct PaneScreen: View {
                 if pane?.agent != nil {
                     ChatView(pane: model.paneID, session: session,
                              openFile: { path in session.openFile(path, in: model.paneID) },
-                             openPage: { page = PageLink(url: $0) })
+                             openPage: { page = PageLink(url: $0) },
+                             openImage: { data, name in preview = OpenedFiles.write(data, name: name) })
                         .panel(ring: ring(pane?.state))
                 } else {
                     TerminalSurface(pane: model.paneID, session: session, palette: theme.palette)
@@ -60,6 +62,15 @@ struct PaneScreen: View {
                     .padding(.bottom, Spacing.between)
                     .accessibilitySortPriority(2)
             }
+            if let sending = session.sending {
+                HStack(spacing: Spacing.between) {
+                    ProgressView(value: sending.progress).tint(theme.palette.blue.color)
+                    Button(String(localized: "Cancel")) { session.cancelUpload() }.buttonStyle(.akyba)
+                }
+                .padding(.horizontal, Spacing.edge)
+                .padding(.bottom, Spacing.between)
+                .accessibilityLabel(Text("Sending \(sending.name)"))
+            }
             if let banner = model.banner ?? session.notice.map({ Model.Banner(icon: "circle-x", words: $0, tint: .red) }) {
                 BannerLine(banner: banner)
                     .padding(.horizontal, Spacing.edge)
@@ -72,7 +83,8 @@ struct PaneScreen: View {
                 writing: $writing,
                 send: send,
                 stop: { if model.mayStop { session.stop(model.paneID) } },
-                commands: pane?.agent == nil ? nil : { showCommands() }
+                commands: pane?.agent == nil ? nil : { showCommands() },
+                attach: pane?.agent == nil ? nil : { picking = true }
             )
             .padding(.horizontal, Spacing.edge)
             .padding(.bottom, Spacing.between)
@@ -88,6 +100,12 @@ struct PaneScreen: View {
             if UserDefaults.standard.bool(forKey: "akybaShowCommands") { showCommands() }
         }
         .quickLookPreview($preview)
+        .photosPicker(isPresented: $picking, selection: $picked, matching: .any(of: [.images, .videos]))
+        .onChange(of: picked) { _, item in
+            guard let item else { return }
+            picked = nil
+            Task { await send(item) }
+        }
         .fullScreenCover(item: $page) { PageView(url: $0.url) }
         .onChange(of: session.openedFile) { _, file in
             guard let file else { return }
@@ -118,6 +136,8 @@ struct PaneScreen: View {
     }
 
     @State private var commandsWanted = false
+    @State private var picking = false
+    @State private var picked: PhotosPickerItem?
     @State private var showsCommands = false
 
     /// The agent's slash commands, from the bottom; one goes into the message box. Known ones show
@@ -125,6 +145,23 @@ struct PaneScreen: View {
     private func showCommands() {
         if session.commands[model.paneID] != nil { showsCommands = true } else { commandsWanted = true }
         session.askCommands(model.paneID)
+    }
+
+    /// A picked photo goes at once; a big video over mobile data asks first.
+    private func send(_ item: PhotosPickerItem) async {
+        guard let ready = await MediaPick.load(item) else {
+            session.notice = String(localized: "That couldn't be read.")
+            return
+        }
+        let pane = model.paneID
+        if ready.mime.hasPrefix("video/"), ready.data.count > 50_000_000, await MediaPick.onCellular() {
+            let size = ByteCountFormatter.string(fromByteCount: Int64(ready.data.count), countStyle: .file)
+            menus.confirm(String(localized: "Send \(size) over mobile data?"), words: String(localized: "It's a big video. On Wi-Fi it goes faster and costs nothing."), action: String(localized: "Send")) {
+                session.upload(ready.data, name: ready.name, mime: ready.mime, to: pane)
+            }
+        } else {
+            session.upload(ready.data, name: ready.name, mime: ready.mime, to: pane)
+        }
     }
 
     private func subtitle(_ pane: Pane) -> String {
@@ -420,10 +457,21 @@ private struct Composer: View {
     let stop: () -> Void
     /// The agent's slash commands, for an agent's pane.
     var commands: (() -> Void)?
+    /// A photo or video for the agent.
+    var attach: (() -> Void)?
 
     var body: some View {
         let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         HStack(alignment: .bottom, spacing: 0) {
+            if let attach {
+                Button(action: attach) {
+                    AkybaIcon(name: "image", size: IconSize.inline)
+                        .foregroundStyle(theme.palette.inkMuted.color)
+                        .frame(width: Size.target, height: Size.target)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("Photo or video"))
+            }
             if let commands {
                 Button(action: commands) {
                     Text(verbatim: "/")
