@@ -3,8 +3,6 @@ import SwiftUI
 extension MacScreen {
     @MainActor @Observable
     final class Model {
-        /// The repo a new pane is being opened in, while the sheet is up.
-        var newPaneRepo: Repo?
         /// A pane opened without a tap: by a script (`-akybaOpenPane 1`, the second pane), or
         /// after this phone asked for a new one.
         var opened: PaneLink?
@@ -17,10 +15,6 @@ extension MacScreen {
             }
             openedForTesting = true
             opened = PaneLink(id: panes[index].id)
-        }
-
-        func noticeShown(_ session: MacSession) -> Binding<Bool> {
-            Binding(get: { session.notice != nil }, set: { shown in if !shown { session.notice = nil } })
         }
     }
 }

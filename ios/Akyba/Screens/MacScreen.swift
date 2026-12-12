@@ -1,40 +1,33 @@
 import SwiftUI
 
-/// One Mac: whether it's connected, and its repos and panes. Tap a pane to open it.
+/// One Mac: its panes, grouped by repo. Tap a pane to open it; a repo's + starts an agent or a
+/// terminal there.
 struct MacScreen: View {
     @Environment(\.theme) private var theme
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dismiss) private var dismiss
+    @Environment(MacList.self) private var macs
+    @Environment(Menus.self) private var menus
     @State private var model = Model()
     let session: MacSession
 
     var body: some View {
-        List {
-            ConnectionBanner(session: session)
-
-            ForEach(session.repos) { repo in
-                Section {
-                    ForEach(session.panes.filter { $0.repo == repo.id }) { pane in
-                        NavigationLink(value: PaneLink(id: pane.id)) {
-                            PaneRow(pane: pane)
-                        }
-                        .listRowBackground(theme.palette.surfaceRaised.color)
-                    }
-                } header: {
-                    RepoHeader(name: repo.name) { model.newPaneRepo = repo }
+        VStack(spacing: 0) {
+            Header(title: session.macName ?? session.mac.name, subtitle: subtitle, titleMenu: nil) {
+                MenuButton(accessibilityLabel: String(localized: "More")) { macMenu } label: {
+                    AkybaIcon(name: "ellipsis", size: IconSize.control)
+                        .foregroundStyle(theme.palette.ink.color)
+                        .frame(width: Size.target, height: Size.target)
                 }
             }
+            content
         }
-        .scrollContentBackground(.hidden)
-        .background(theme.palette.ground.color)
-        .navigationTitle(session.macName ?? session.mac.name)
-        .navigationDestination(for: PaneLink.self) { link in
-            PaneScreen(session: session, paneID: link.id)
-        }
+        .akybaScreen()
         .navigationDestination(item: $model.opened) { link in
             PaneScreen(session: session, paneID: link.id)
         }
         .onChange(of: session.panes) { _, panes in model.openForTesting(panes) }
-        // A tap on the Live Activity opens the pane it's about.
+        // A tap on the Live Activity or a notification opens the pane it's about.
         .onOpenURL { url in
             if url.scheme == "akyba", url.host == "pane", let pane = url.pathComponents.last, session.pane(pane) != nil {
                 model.opened = PaneLink(id: pane)
@@ -46,18 +39,18 @@ struct MacScreen: View {
                 session.openedPane = nil
             }
         }
-        .sheet(item: $model.newPaneRepo) { repo in
-            NewPaneSheet(repo: repo) { agent in
-                session.newPane(in: repo.id, agent: agent)
-                model.newPaneRepo = nil
+        .onAppear { session.start() }
+        .task {
+            // For screenshots driven by a script: `-akybaShowMenu new|mac|remove`.
+            try? await Task.sleep(for: .seconds(3))
+            switch UserDefaults.standard.string(forKey: "akybaShowMenu") {
+            case "new":
+                menus.openOnAppear = "new"
+            case "remove":
+                if case .item(let item) = macMenu.first { item.action() }
+            default: break
             }
         }
-        .alert(String(localized: "Couldn't do that"), isPresented: model.noticeShown(session)) {
-            Button(String(localized: "OK")) { session.notice = nil }
-        } message: {
-            Text(session.notice ?? "")
-        }
-        .onAppear { session.start() }
         .onChange(of: scenePhase) { _, phase in
             // In the background the panes are the Mac's again; back in front, this phone's.
             switch phase {
@@ -72,6 +65,64 @@ struct MacScreen: View {
             }
         }
     }
+
+    private var subtitle: String? {
+        switch session.status {
+        case .connected:
+            let repos = Set(session.panes.map(\.repo)).count
+            let panes = session.panes.count
+            return panes == 1 && repos == 1 ? String(localized: "1 pane in 1 repo")
+                : repos == 1 ? String(localized: "\(panes) panes in 1 repo")
+                : String(localized: "\(panes) panes in \(repos) repos")
+        case .connecting: return String(localized: "Connecting…")
+        case .offline: return String(localized: "Reconnecting · last known")
+        case .waitingForAllow, .refused: return nil
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch session.status {
+        case .waitingForAllow:
+            Message(icon: "smartphone", tint: theme.palette.orange.color, title: String(localized: "Allow this phone on \(session.mac.name)"), words: String(localized: "Akyba on \(session.mac.name) is asking, in front of its other windows. You only do this once.")) {
+                Button(String(localized: "Cancel")) { dismiss() }.buttonStyle(.akyba)
+            }
+        case .refused:
+            Message(icon: "square-x", tint: theme.palette.red.color, title: String(localized: "\(session.mac.name) didn't allow this phone"), words: String(localized: "Ask again, and choose Allow on your Mac.")) {
+                Button(String(localized: "Ask again"), action: session.askAgain).buttonStyle(.akybaPrimary)
+            }
+        default:
+            if session.panes.isEmpty, session.status == .connected {
+                Message(icon: "square-terminal", tint: theme.palette.inkFaint.color, title: String(localized: "Nothing running on \(session.macName ?? session.mac.name)"), words: String(localized: "Start an agent in one of its repos.")) {
+                    EmptyView()
+                }
+            } else {
+                ScrollView {
+                    VStack(spacing: Spacing.between) {
+                        SectionLabel(text: String(localized: "Panes"))
+                        ForEach(session.repos) { repo in
+                            RepoCard(repo: repo, panes: session.panes.filter { $0.repo == repo.id }, open: { model.opened = PaneLink(id: $0) }) { agent in
+                                session.newPane(in: repo.id, agent: agent)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, Spacing.edge)
+                    .padding(.top, Spacing.between)
+                }
+            }
+        }
+    }
+
+    private var macMenu: [Menus.Entry] {
+        [
+            .item(.init(icon: "square-minus", title: String(localized: "Remove this Mac"), role: .destructive) {
+                let name = session.macName ?? session.mac.name
+                menus.confirm(String(localized: "Remove \(name)?"), words: String(localized: "This phone forgets it. To come back, \(name) has to allow it again."), action: String(localized: "Remove")) {
+                    macs.remove(session.mac)
+                    dismiss()
+                }
+            }),
+        ]
+    }
 }
 
 /// Where a pane row leads.
@@ -79,129 +130,134 @@ struct PaneLink: Hashable {
     let id: String
 }
 
-private struct ConnectionBanner: View {
+/// A repo's panes, under its name and its +.
+private struct RepoCard: View {
     @Environment(\.theme) private var theme
-    let session: MacSession
+    let repo: Repo
+    let panes: [Pane]
+    let open: (String) -> Void
+    let new: (Agent?) -> Void
 
     var body: some View {
-        switch session.status {
-        case .connected:
-            EmptyView()
-        case .connecting:
-            BannerText(text: String(localized: "Connecting to your Mac…"), tint: theme.palette.inkMuted.color)
-        case .waitingForAllow:
-            BannerText(text: String(localized: "Allow this phone on your Mac: Akyba is asking there."), tint: theme.palette.statusNeedsYou.color)
-        case .refused:
-            VStack(alignment: .leading, spacing: Space.step3) {
-                BannerText(text: String(localized: "Your Mac didn't allow this phone."), tint: theme.palette.red.color)
-
-                BarButton(title: String(localized: "Ask again"), primary: false, action: session.askAgain)
+        VStack(spacing: 0) {
+            HStack {
+                Text(repo.name)
+                    .textStyle(.name)
+                    .foregroundStyle(theme.palette.ink.color)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
+                MenuButton(testName: "new", accessibilityLabel: String(localized: "New in \(repo.name)")) {
+                    [
+                        .item(.init(icon: "bot", title: Agent.claude.displayName) { new(.claude) }),
+                        .item(.init(icon: "bot", title: Agent.codex.displayName) { new(.codex) }),
+                        .separator(),
+                        .item(.init(icon: "square-terminal", title: String(localized: "Terminal")) { new(nil) }),
+                    ]
+                } label: {
+                    AkybaIcon(name: "plus", size: IconSize.control)
+                        .foregroundStyle(theme.palette.ink.color)
+                        .frame(width: Size.target, height: Size.target)
+                }
             }
-        case .offline(let reason):
-            BannerText(text: String(localized: "Can't reach your Mac (\(reason)). Trying again…"), tint: theme.palette.inkMuted.color)
+            .padding(.leading, Spacing.edge)
+            // The + glyph's own edge in line with the rows' pull requests and counts under it.
+            .padding(.trailing, Spacing.edge - (Size.target - IconSize.control) / 2 - 2)
+            .frame(minHeight: 48)
+            ForEach(panes) { pane in
+                Hairline()
+                Button { open(pane.id) } label: { PaneRow(pane: pane) }
+                    .buttonStyle(.plain)
+            }
         }
+        .panel()
     }
 }
 
-private struct BannerText: View {
-    let text: String
-    let tint: Color
-
-    var body: some View {
-        Text(text)
-            .textStyle(.body)
-            .foregroundStyle(tint)
-            .listRowBackground(Color.clear)
-    }
-}
-
-private struct RepoHeader: View {
-    @Environment(\.theme) private var theme
-    let name: String
-    let newPane: () -> Void
-
-    var body: some View {
-        HStack {
-            Text(name)
-                .textStyle(.meta)
-                .foregroundStyle(theme.palette.inkMuted.color)
-
-            Spacer()
-
-            Button(String(localized: "New terminal or agent in \(name)"), systemImage: "plus", action: newPane)
-                .labelStyle(.iconOnly)
-        }
-    }
-}
-
-private struct PaneRow: View {
+/// A pane in a list: its state's mark, its name, what it waits for (or its agent), and its pull
+/// request and comments.
+struct PaneRow: View {
     @Environment(\.theme) private var theme
     let pane: Pane
 
     var body: some View {
-        HStack(spacing: Space.step3) {
-            StatusDot(state: pane.state)
-
-            VStack(alignment: .leading, spacing: Space.step0) {
+        let waiting = pane.waiting.map(\.text).flatMap { $0.isEmpty ? nil : $0 }
+        // The mark and the work centred on the whole row, as the chevron on a Mac's card.
+        HStack(spacing: Spacing.iconGap) {
+            StateMark(state: pane.state)
+            VStack(alignment: .leading, spacing: 1) {
                 Text(pane.name)
                     .textStyle(.name)
                     .foregroundStyle(theme.palette.ink.color)
                     .lineLimit(1)
-
-                Text(subtitle)
-                    .textStyle(.meta)
-                    .foregroundStyle(pane.state == .needsYou ? theme.palette.statusNeedsYou.color : theme.palette.inkMuted.color)
-                    .lineLimit(2)
+                Text(waiting ?? pane.agent?.displayName ?? String(localized: "Terminal"))
+                    .textStyle(.secondary)
+                    .foregroundStyle(pane.state == .needsYou && waiting != nil ? theme.palette.orange.color : theme.palette.inkMuted.color)
+                    .lineLimit(1)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: Spacing.between) {
+                if let pullRequest = pane.details.pullRequest {
+                    PullRequestMark(pullRequest: pullRequest, size: 14)
+                }
+                if pane.details.reviewComments > 0 {
+                    HStack(spacing: 6) {
+                        AkybaIcon(name: "message-square", size: 14)
+                        Text("\(pane.details.reviewComments)")
+                    }
+                }
+            }
+            .textStyle(.secondary)
+            .foregroundStyle(theme.palette.inkMuted.color)
+            .frame(minHeight: 22)
         }
-        .padding(.vertical, Space.step1)
+        // Rajdhani's line box holds more room above its capitals than its plain words need below,
+        // so equal padding looks taller on top: give the bottom the difference.
+        .padding(.horizontal, Spacing.edge)
+        .padding(.top, 11)
+        .padding(.bottom, 13)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(accessibility))
     }
 
-    private var subtitle: String {
-        if let waiting = pane.waiting, !waiting.text.isEmpty {
-            return waiting.text
-        }
-        var parts = [pane.agent?.displayName ?? String(localized: "Terminal"), pane.state.words]
+    private var accessibility: String {
+        var words = [pane.name, pane.state.words]
+        if let waiting = pane.waiting, !waiting.text.isEmpty { words.append(waiting.text) }
         if let pullRequest = pane.details.pullRequest {
-            parts.append("#\(pullRequest.number)")
+            words.append(String(localized: "pull request \(pullRequest.number)") + (pullRequest.checks == .failed ? ", " + String(localized: "checks failed") : ""))
         }
-        return parts.joined(separator: " · ")
+        return words.joined(separator: ", ")
     }
 }
 
-/// Opens a terminal or starts an agent in a repo.
-private struct NewPaneSheet: View {
+/// A pull request: its icon says its state and its number stays grey. Open green, draft grey,
+/// merged purple, closed red with its crossed icon, and an open one whose checks failed red.
+struct PullRequestMark: View {
     @Environment(\.theme) private var theme
-    let repo: Repo
-    let open: (Agent?) -> Void
+    let pullRequest: PullRequest
+    var size: CGFloat = IconSize.inline
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.step4) {
-            Text(String(localized: "New in \(repo.name)"))
-                .textStyle(.title)
-                .foregroundStyle(theme.palette.ink.color)
-
-            ForEach(Agent.allCases, id: \.self) { agent in
-                BarButton(title: String(localized: "Start \(agent.displayName)"), primary: agent == .claude) { open(agent) }
-            }
-
-            BarButton(title: String(localized: "Open a terminal"), primary: false) { open(nil) }
+        let (icon, tint) = Self.look(pullRequest, palette: theme.palette)
+        HStack(spacing: 6) {
+            AkybaIcon(name: icon, size: size).foregroundStyle(tint)
+            Text(verbatim: "#\(pullRequest.number)").foregroundStyle(theme.palette.inkMuted.color)
         }
-        .padding(Space.step6)
-        .presentationDetents([.height(280)])
     }
-}
 
-#Preview {
-    NavigationStack {
-        MacScreen(session: .preview(
-            panes: [
-                Pane(id: "1-1", repo: "/code/acme-web", name: "ABC-123", state: .needsYou, agent: .claude,
-                     waiting: Waiting(kind: .permission, text: "Bash: pnpm db:migrate"), details: Details()),
-                Pane(id: "1-2", repo: "/code/acme-web", name: "fix-login", state: .working, agent: .codex,
-                     waiting: nil, details: Details()),
-            ],
-            repos: [Repo(id: "/code/acme-web", name: "acme-web")]
-        ))
+    /// The icon and its colour, the one rule every place that shows a pull request follows.
+    static func look(_ pullRequest: PullRequest, palette: Palette) -> (icon: String, tint: Color) {
+        switch pullRequest.state {
+        case "draft": ("git-pull-request-draft", pullRequest.checks == .failed ? palette.red.color : palette.inkFaint.color)
+        case "merged": ("git-merge", palette.termMagenta.color)
+        case "closed": ("git-pull-request-closed", palette.red.color)
+        default: ("git-pull-request", pullRequest.checks == .failed ? palette.red.color : palette.termGreen.color)
+        }
+    }
+
+    /// "1 check failed", "3 checks failed".
+    static func failedWords(_ pullRequest: PullRequest) -> String {
+        let count = max(pullRequest.failed.count, 1)
+        return count == 1 ? String(localized: "1 check failed") : String(localized: "\(count) checks failed")
     }
 }

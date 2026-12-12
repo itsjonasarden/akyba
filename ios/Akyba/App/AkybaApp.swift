@@ -4,35 +4,22 @@ import SwiftUI
 struct AkybaApp: App {
     @UIApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var macs = MacList()
-    @AppStorage("theme") private var theme = Theme.cyberdeck.rawValue
+    @State private var menus = Menus()
+    @AppStorage("appearance") private var appearance = Appearance.system.rawValue
 
     var body: some Scene {
         WindowGroup {
-            let theme = Theme(rawValue: theme) ?? .cyberdeck
             MacsScreen()
+                .menuHost()
                 .environment(macs)
-                .environment(\.theme, theme)
+                .environment(menus)
+                .environment(\.theme, .cyberdeck)
+                .preferredColorScheme((Appearance(rawValue: appearance) ?? .system).scheme)
                 .onAppear {
-                    Self.styleNavigationBars(theme)
                     AppDelegate.registrar = macs.pushes
                     macs.pushes.start()
+                    Answering.handler = { [macs] mac, pane, allow in await macs.answer(mac: mac, pane: pane, allow: allow) }
                 }
-                .onChange(of: theme) { _, theme in Self.styleNavigationBars(theme) }
         }
-    }
-
-    /// Navigation titles in the theme's typeface; SwiftUI has no way to say so per view.
-    private static func styleNavigationBars(_ theme: Theme) {
-        let appearance = UINavigationBarAppearance()
-        appearance.configureWithTransparentBackground()
-        let ink = theme.palette.ink.uiColor
-        if let title = UIFont(name: theme.strongFontName, size: 17) {
-            appearance.titleTextAttributes = [.font: title, .foregroundColor: ink]
-        }
-        if let large = UIFont(name: theme.strongFontName, size: 32) {
-            appearance.largeTitleTextAttributes = [.font: large, .foregroundColor: ink]
-        }
-        UINavigationBar.appearance().standardAppearance = appearance
-        UINavigationBar.appearance().scrollEdgeAppearance = appearance
     }
 }
