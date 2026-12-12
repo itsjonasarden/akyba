@@ -1,0 +1,19 @@
+[package]
+name = "akyba-tailscale"
+description = "Akyba's own Tailscale node, embedded with libtailscale: a separate login from any Tailscale the Mac runs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Links libtailscale, built by scripts/libtailscale.sh. Without it, every node reports that Akyba
+# was built without Tailscale, so the rest of Akyba builds and tests without Go.
+embedded = []
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

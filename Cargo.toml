@@ -15,6 +15,7 @@ akyba-bridge = { path = "crates/akyba-bridge" }
 akyba-core = { path = "crates/akyba-core" }
 akyba-design = { path = "crates/akyba-design" }
 akyba-phone = { path = "crates/akyba-phone" }
+akyba-tailscale = { path = "crates/akyba-tailscale" }
 akyba-terminal = { path = "crates/akyba-terminal" }
 
 # GPUI moves weekly; versions are pinned exactly and upgraded on purpose (docs/rust-stack.md).

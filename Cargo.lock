@@ -262,6 +262,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "akyba-tailscale"
+version = "0.2.10"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "akyba-terminal"
 version = "0.2.10"
 dependencies = [
