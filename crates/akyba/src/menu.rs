@@ -52,17 +52,18 @@ impl Fact {
 }
 
 /// The menu's lines, under the button that opened it, its right edge on the button's: `facts`
-/// first, under "This work", then `items`. `pick` gets the chosen action; `dismiss` is called
+/// first (under `label`, as the pane's ⋯ puts them under "This work"), then `items`. `pick` gets the chosen action; `dismiss` is called
 /// for a click outside, and after a fact is opened.
 pub fn render(
     id: &'static str,
+    label: Option<&'static str>,
     facts: Vec<Fact>,
     items: Vec<Item>,
     pick: impl Fn(Box<dyn Action>, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
     dismiss: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
     cx: &gpui_kit::App,
 ) -> AnyElement {
-    let list = lines_with(id, facts, items, pick, dismiss, cx);
+    let list = lines_with(id, label, facts, items, pick, dismiss, cx);
     // A point at the button's bottom right, from which the menu hangs, drawn above everything.
     div()
         .absolute()
@@ -102,7 +103,7 @@ pub fn lines(
     dismiss: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
     cx: &gpui_kit::App,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    lines_with(id, Vec::new(), items, pick, dismiss, cx)
+    lines_with(id, None, Vec::new(), items, pick, dismiss, cx)
 }
 
 /// A section's label: small words above its lines.
@@ -156,9 +157,10 @@ fn fact_line(index: usize, fact: Fact, close: Close) -> AnyElement {
     }
 }
 
-/// The menu's lines: `facts` under "This work", if there are any, then `items`.
+/// The menu's lines: `facts` (under `label`, when there is one), then `items`.
 pub fn lines_with(
     id: &'static str,
+    label: Option<&'static str>,
     facts: Vec<Fact>,
     items: Vec<Item>,
     pick: impl Fn(Box<dyn Action>, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
@@ -179,7 +181,7 @@ pub fn lines_with(
         .occlude()
         .on_mouse_down_out(move |_, window, cx| outside(window, cx));
     if !facts.is_empty() {
-        list = list.child(section_label("This work"));
+        list = list.children(label.map(section_label));
         for (index, fact) in facts.into_iter().enumerate() {
             list = list.child(fact_line(index, fact, dismiss.clone()));
         }

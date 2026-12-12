@@ -50,7 +50,8 @@
 //!   `AKYBA_PHONE_ANSWER_AFTER` seconds, else 4); `AKYBA_PHONE_FORGET=6` removes every allowed phone
 //!   after 6 seconds.
 //! - `AKYBA_MAXIMIZE_PANE=1` maximises the focused pane, over the grid and the panels.
-//! - `AKYBA_MENU=new-agent|pane|repo` opens that button's menu after 2 seconds (`AKYBA_MENU_PICK=2`
+//! - `AKYBA_MENU=new-agent|pane|repo|pr|comments` opens that button's menu (`pr` and `comments` on the
+//!   first pane with a pull request, or with review comments) after 2 seconds (`AKYBA_MENU_PICK=2`
 //!   picks its third line instead).
 //! - `AKYBA_SCREENSHOT=path.png` saves what the window draws after `AKYBA_SCREENSHOT_AFTER`
 //!   seconds (needs the `capture` feature); `AKYBA_QUIT_AFTER` quits after that many seconds.

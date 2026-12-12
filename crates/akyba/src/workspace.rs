@@ -113,6 +113,9 @@ actions!(
         ShowWaiting,
         RunCheck,
         EditPrBody,
+        SendFailedChecks,
+        SendReviewComments,
+        OpenPullRequest,
         ShowPictures,
         ShowPreview,
         ShowContext,
@@ -478,6 +481,10 @@ enum OpenMenu {
     NewAgent,
     Pane(CellId),
     Repo,
+    /// A pane's pull request chip: what it is and how its checks went, then what can be done.
+    PullRequest(CellId),
+    /// A pane's review comment count: how many, then what can be done.
+    Comments(CellId),
 }
 
 /// More ways to start agents, under New agent's arrow.
@@ -798,11 +805,11 @@ fn checks_in_words(pr: &PullRequest) -> Option<String> {
     })
 }
 
-/// A pane's pull request: its icon in the colour of its state, its number, opening it on GitHub. The
-/// checks show only as the icon turning red when they failed; the tooltip says them in words.
-fn pull_request_chip(cell: CellId, pr: &PullRequest) -> impl IntoElement {
+/// A pane's pull request: its icon in the colour of its state and its number. The checks show only as
+/// the icon turning red when they failed; the tooltip says them in words. A click opens its menu
+/// (`pressed` while it's open): what failed, then sending it to the agent or opening it on GitHub.
+fn pull_request_chip(cell: CellId, pr: &PullRequest, pressed: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
     let (icon, state_color) = pull_request_icon(pr);
-    let url = pr.url.clone();
     let checks = checks_in_words(pr).map(|words| format!("\n{words}")).unwrap_or_default();
     let tip = format!("{} · {}{checks}", pr.state.label(), pr.title);
     div()
@@ -819,13 +826,11 @@ fn pull_request_chip(cell: CellId, pr: &PullRequest) -> impl IntoElement {
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::color(color::INK_MUTED))
         .hover(|s| s.bg(theme::fill_hover()))
+        .when(pressed, |chip| chip.bg(theme::fill_pressed()))
         .child(chrome::icon(icon, icon::MD, theme::color(state_color)))
         // The number stays grey: the icon says the state, and turns red when checks failed.
         .child(format!("#{}", pr.number))
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        .on_click(move |_, _, _| {
-            let _ = std::process::Command::new("open").arg(&url).spawn();
-        })
 }
 
 /// Where the pane's pull request is deployed: its icon, opening it (the tooltip says which), or the
@@ -4044,48 +4049,34 @@ impl Workspace {
         self.send_to_agent(&checkout, &message, window, cx);
     }
 
-    /// When the pane's pull request's checks failed: a button that hands them to its agent.
-    fn render_fix_ci(&self, cell: &Cell, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let tab = cell.active;
-        let pr = self.pull_request_of(tab).filter(|pr| pr.checks.state() == Some(ChecksState::Failed))?;
-        let names = pr.checks.failed.iter().map(|check| check.name.as_str()).collect::<Vec<_>>().join(", ");
-        let tip = format!("Send the failed checks ({names}) to this pane's agent, to find out why and fix them.");
-        Some(
-            chrome::icon_button(("fix-ci", cell.id.key()), "wrench", true)
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                .on_click(cx.listener(move |this, _, window, cx| this.fix_ci(tab, window, cx)))
-                .into_any_element(),
-        )
-    }
-
-    /// When reviewers left things open on the pane's pull request: how many, and a button that hands
-    /// them to its agent.
+    /// When reviewers left things open on the pane's pull request: how many. A click opens its menu:
+    /// who left them, then sending them to the agent or opening the pull request.
     fn render_review_notes(&self, cell: &Cell, cx: &mut Context<Self>) -> Option<AnyElement> {
         let tab = cell.active;
         let count = self.review_notes.get(&tab)?.count();
         let s = if count == 1 { "" } else { "s" };
-        let tip = format!("{count} open review comment{s} on the pull request: send them to this pane's agent.");
-        Some(
-            div()
-                .id(("review-notes", cell.id.key()))
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(len(space::SPACE_1))
-                .h(len(TAB_HEIGHT))
-                .px(len(space::SPACE_2))
-                .rounded(theme::corner(radius::RADIUS_SM))
-                .cursor_pointer()
-                .text_scale(text::META)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme::color(color::INK_MUTED))
-                .hover(|s| s.bg(theme::fill_hover()))
-                .child(chrome::icon("message-square", icon::SM, theme::color(color::INK_MUTED)))
-                .child(count.to_string())
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                .on_click(cx.listener(move |this, _, window, cx| this.send_review_notes(tab, window, cx)))
-                .into_any_element(),
-        )
+        let tip = format!("{count} open review comment{s} on the pull request");
+        let which = OpenMenu::Comments(cell.id);
+        let chip = div()
+            .id(("review-notes", cell.id.key()))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(len(space::SPACE_1))
+            .h(len(TAB_HEIGHT))
+            .px(len(space::SPACE_2))
+            .rounded(theme::corner(radius::RADIUS_SM))
+            .cursor_pointer()
+            .text_scale(text::META)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme::color(color::INK_MUTED))
+            .hover(|s| s.bg(theme::fill_hover()))
+            .when(self.open_menu == Some(which), |chip| chip.bg(theme::fill_pressed()))
+            .child(chrome::icon("message-square", icon::SM, theme::color(color::INK_MUTED)))
+            .child(count.to_string())
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(which, cx)));
+        Some(self.with_menu(which, chip, cx).into_any_element())
     }
 
     /// While a phone has the pane open in front, at its own size: a phone mark, so a narrow pane
@@ -4236,9 +4227,13 @@ impl Workspace {
                     .map(|others| overlap_chip(cell_id, others)),
             )
             .children(self.teams.get(&tab).and_then(|team| team_unread_chip(cell_id, tab, team, cx)))
-            .children(self.pull_request_of(tab).map(|pr| pull_request_chip(cell_id, pr)))
+            .children(self.pull_request_of(tab).map(|pr| {
+                let which = OpenMenu::PullRequest(cell_id);
+                let chip = pull_request_chip(cell_id, pr, self.open_menu == Some(which))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(which, cx)));
+                self.with_menu(which, chip, cx)
+            }))
             .children(self.pull_request_of(tab).and_then(|pr| preview_chip(cell_id, pr)))
-            .children(self.render_fix_ci(cell, cx))
             .children(self.render_review_notes(cell, cx))
     }
 
@@ -4262,18 +4257,28 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.open_menu = None;
-        if let OpenMenu::Pane(cell) = which {
+        if let OpenMenu::Pane(cell) | OpenMenu::PullRequest(cell) | OpenMenu::Comments(cell) = which {
             self.update_layout(window, cx, |layout| layout.focus_cell(cell));
         }
         cx.notify();
         window.dispatch_action(action, cx);
     }
 
-    /// For a spike: opens a menu by name (`new-agent`, `pane`, `repo`) and picks its `pick`th line.
+    /// For a spike: opens a menu by name (`new-agent`, `pane`, `repo`, or `pr` and `comments`
+    /// on the first pane that has them) and picks its `pick`th line.
     pub fn spike_menu(&mut self, name: &str, pick: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let first = |has: &dyn Fn(TabId) -> bool| self.layout.cells().find(|cell| has(cell.active)).map(|cell| cell.id);
         let which = match name {
             "new-agent" => OpenMenu::NewAgent,
             "repo" => OpenMenu::Repo,
+            "pr" => match first(&|tab| self.pull_request_of(tab).is_some()) {
+                Some(cell) => OpenMenu::PullRequest(cell),
+                None => return,
+            },
+            "comments" => match first(&|tab| self.review_notes.get(&tab).is_some_and(|notes| notes.count() > 0)) {
+                Some(cell) => OpenMenu::Comments(cell),
+                None => return,
+            },
             _ => match self.layout.focused {
                 Some(cell) => OpenMenu::Pane(cell),
                 None => return,
@@ -4281,29 +4286,95 @@ impl Workspace {
         };
         self.open_menu = Some(which);
         cx.notify();
-        let items = match which {
-            OpenMenu::NewAgent => new_agent_menu(),
-            OpenMenu::Pane(cell) => self.menu_for_pane(cell),
-            OpenMenu::Repo => repo_menu(),
-        };
+        let items = self.menu_items(which);
         if let Some(action) = pick.and_then(|index| items.into_iter().flatten().nth(index)).map(|(_, _, action)| action)
         {
             self.pick_from_menu(which, action, window, cx);
         }
     }
 
+    /// A menu's actions.
+    fn menu_items(&self, which: OpenMenu) -> Vec<menu::Item> {
+        let tab = |cell: CellId| self.layout.cell(cell).map(|cell| cell.active);
+        match which {
+            OpenMenu::NewAgent => new_agent_menu(),
+            OpenMenu::Pane(cell) => self.menu_for_pane(cell),
+            OpenMenu::Repo => repo_menu(),
+            OpenMenu::PullRequest(cell) => {
+                let failed = tab(cell)
+                    .and_then(|tab| self.pull_request_of(tab))
+                    .is_some_and(|pr| pr.checks.state() == Some(ChecksState::Failed));
+                let mut items: Vec<menu::Item> = Vec::new();
+                if failed {
+                    items.push(Some(("wrench", "Send them to the agent", Box::new(SendFailedChecks))));
+                }
+                items.push(Some(("external-link", "Open on GitHub", Box::new(OpenPullRequest))));
+                items
+            }
+            OpenMenu::Comments(_) => vec![
+                Some(("wrench", "Send them to the agent", Box::new(SendReviewComments))),
+                Some(("external-link", "Open on GitHub", Box::new(OpenPullRequest))),
+            ],
+        }
+    }
+
+    /// What a menu says before its actions: the pane's work in its ⋯, the pull request or the
+    /// comments in theirs.
+    fn menu_facts(&self, which: OpenMenu, cx: &mut Context<Self>) -> (Option<&'static str>, Vec<menu::Fact>) {
+        let tab = |cell: CellId| self.layout.cell(cell).map(|cell| cell.active);
+        match which {
+            OpenMenu::Pane(cell) => (Some("This work"), self.work_facts(cell, cx)),
+            OpenMenu::PullRequest(cell) => {
+                let facts = tab(cell).and_then(|tab| self.pull_request_of(tab)).map(|pr| {
+                    let (name, tint) = pull_request_icon(pr);
+                    let mark = chrome::icon(name, icon::SM, theme::color(tint));
+                    if pr.checks.state() == Some(ChecksState::Failed) {
+                        let count = pr.checks.failed.len();
+                        let s = if count == 1 { "" } else { "s" };
+                        let names = pr.checks.failed.iter().map(|check| check.name.as_str()).collect::<Vec<_>>();
+                        menu::Fact::new(mark, format!("#{} · {count} check{s} failed", pr.number))
+                            .detail(names.join(", "))
+                    } else {
+                        let fact = menu::Fact::new(mark, format!("#{} · {}", pr.number, pr.state.label()));
+                        match checks_in_words(pr) {
+                            Some(checks) => fact.detail(format!("{}\n{checks}", pr.title)),
+                            None => fact.detail(pr.title.clone()),
+                        }
+                    }
+                });
+                (None, facts.into_iter().collect())
+            }
+            OpenMenu::Comments(cell) => {
+                let facts = tab(cell).and_then(|tab| self.review_notes.get(&tab)).map(|notes| {
+                    let count = notes.count();
+                    let s = if count == 1 { "" } else { "s" };
+                    let mut people: Vec<&str> = notes
+                        .threads
+                        .iter()
+                        .filter_map(|thread| thread.comments.first().map(|(author, _)| author.as_str()))
+                        .chain(notes.changes_requested.iter().map(|(author, _)| author.as_str()))
+                        .collect();
+                    people.sort_unstable();
+                    people.dedup();
+                    let fact = menu::Fact::new(faint("message-square"), format!("{count} open review comment{s}"));
+                    if people.is_empty() { fact } else { fact.detail(format!("From {}", people.join(", "))) }
+                });
+                (None, facts.into_iter().collect())
+            }
+            OpenMenu::NewAgent | OpenMenu::Repo => (None, Vec::new()),
+        }
+    }
+
+    /// The pane in front's tab: what a pane's menu acts on once it focused the pane.
+    fn focused_tab(&self) -> Option<TabId> {
+        self.layout.focused.and_then(|cell| self.layout.cell(cell)).map(|cell| cell.active)
+    }
+
     /// A button with its menu hanging under it while it's open.
     fn with_menu(&self, which: OpenMenu, button: impl IntoElement, cx: &mut Context<Self>) -> impl IntoElement {
         let menu = (self.open_menu == Some(which)).then(|| {
-            let items = match which {
-                OpenMenu::NewAgent => new_agent_menu(),
-                OpenMenu::Pane(cell) => self.menu_for_pane(cell),
-                OpenMenu::Repo => repo_menu(),
-            };
-            let facts = match which {
-                OpenMenu::Pane(cell) => self.work_facts(cell, cx),
-                OpenMenu::NewAgent | OpenMenu::Repo => Vec::new(),
-            };
+            let items = self.menu_items(which);
+            let (label, facts) = self.menu_facts(which, cx);
             let workspace = cx.weak_entity();
             let pick = move |action: Box<dyn Action>, window: &mut Window, cx: &mut gpui_kit::App| {
                 let _ = workspace.update(cx, |this, cx| this.pick_from_menu(which, action, window, cx));
@@ -4316,7 +4387,7 @@ impl Workspace {
                     cx.notify();
                 });
             };
-            menu::render("menu", facts, items, pick, dismiss, cx)
+            menu::render("menu", label, facts, items, pick, dismiss, cx)
         });
         div().relative().flex_none().child(button).children(menu)
     }
@@ -5060,6 +5131,21 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &crate::files_view::NewFile, window, cx| this.ask_new(false, window, cx)))
             .on_action(cx.listener(|this, _: &crate::files_view::NewFolder, window, cx| this.ask_new(true, window, cx)))
             .on_action(cx.listener(|this, _: &EditPrBody, window, cx| this.edit_pr_body(window, cx)))
+            .on_action(cx.listener(|this, _: &SendFailedChecks, window, cx| {
+                if let Some(tab) = this.focused_tab() {
+                    this.fix_ci(tab, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SendReviewComments, window, cx| {
+                if let Some(tab) = this.focused_tab() {
+                    this.send_review_notes(tab, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &OpenPullRequest, _, _| {
+                if let Some(pr) = this.focused_tab().and_then(|tab| this.pull_request_of(tab)) {
+                    let _ = std::process::Command::new("open").arg(&pr.url).spawn();
+                }
+            }))
             .on_action(cx.listener(|this, _: &ShowPictures, window, cx| this.show_pictures(window, cx)))
             .on_action(cx.listener(|this, _: &ShowPreview, window, cx| this.show_preview(window, cx)))
             .on_action(cx.listener(|this, _: &TeachRepo, window, cx| {

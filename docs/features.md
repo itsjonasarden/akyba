@@ -170,9 +170,10 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   one it's named after (`241`, `#241`, `PR 241`), else one that names its ticket, the last one
   linked in it, its branch's, or, checked out on no branch, the one ending at its commit. Its icon
   says its state (open green, draft grey, merged purple, closed red) and turns red when its checks
-  fail; the number stays grey, and the tooltip and the pane's ⋯ say the checks in words. When they
-  fail, the wrench hands them to the pane's agent. Open review threads count beside it (💬 2): click
-  to hand them to the agent too. When the repo deploys pull requests, ↗ opens this one's preview
+  fail; the number stays grey, and the tooltip and the pane's ⋯ say the checks in words. Click it
+  for a menu: which checks failed, "Send them to the agent" and "Open on GitHub". Open review
+  threads count beside it (💬 2); click for who left them, "Send them to the agent" and "Open on
+  GitHub". When the repo deploys pull requests, ↗ opens this one's preview
   (faint while it deploys). "Edit the pull request's description" (the pane's ⋯) edits it
   against the repo's template, or hands the writing to the agent.
 - **Status bar**: first the toggles for the sidebar, the editor and the tickets, and Settings; then
