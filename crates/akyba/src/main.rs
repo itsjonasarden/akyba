@@ -5,6 +5,7 @@ mod agents_view;
 mod app_view;
 mod assets;
 mod best_of_view;
+mod bonjour;
 mod broadcast_view;
 mod changes_view;
 mod chrome;

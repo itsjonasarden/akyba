@@ -17,6 +17,15 @@ Mac's loopback only, for the iPhone simulator.
 - Akyba pings a quiet connection every 25 seconds. A phone that falls too far behind is let go; it
   reconnects and starts again.
 
+## Finding a Mac
+
+While its phone server is on and Akyba's tailnet is running, a Mac advertises `_akyba._tcp` on
+Bonjour, on the local network only (not loopback, not VPN or Tailscale interfaces). The instance
+name is the Mac's name, the port 7377, and the TXT record `host=` the tailnet name to connect to;
+the address Bonjour resolves is never used. It says goodbye when the server or the tailnet stops,
+and when Akyba quits. The QR code in Settings → Phone holds the same as a link:
+`akyba://add?host=<tailnet name>&port=7377&name=<Mac's name>&code=<pairing code>`, percent-encoded.
+
 ## Pairing
 
 Until a phone shows a good token, Akyba hears only `hello` and `pair`, and answers anything else

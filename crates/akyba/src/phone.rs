@@ -69,6 +69,8 @@ struct Running {
     /// Akyba's own Tailscale node, while it runs: phones on the person's tailnet come in through it.
     _node: Option<Arc<akyba_tailscale::Node>>,
     _tasks: Vec<Task<()>>,
+    /// Says goodbye on Bonjour when Akyba quits.
+    _quit: gpui_kit::Subscription,
 }
 
 /// A phone allowed to connect, for Settings.
@@ -185,6 +187,7 @@ fn serve(cx: &mut App) -> Status {
         mac,
         devices,
         code,
+        advert: RefCell::default(),
         trusted: RefCell::default(),
         asking: RefCell::default(),
         watching: Rc::default(),
@@ -206,11 +209,22 @@ fn serve(cx: &mut App) -> Status {
             cx.update(|cx| {
                 listing.send_list_if_changed(cx);
                 listing.push_tick(cx);
+                listing.advertise(cx);
                 // A QR code showing an expired code is drawn again, with the next one.
                 if listing.code.borrow().stale(crate::worktrees_view::now()) {
                     cx.refresh_windows();
                 }
             });
+        }
+    });
+    // Quitting says goodbye on Bonjour before Akyba is gone; dropping would be too late.
+    let quitting = Rc::clone(&phones);
+    let quit = cx.on_app_quit(move |_| {
+        let advert = quitting.advert.borrow_mut().take();
+        async move {
+            if let Some(advert) = advert {
+                advert.goodbye();
+            }
         }
     });
     let mut tasks = vec![listen, list];
@@ -226,7 +240,7 @@ fn serve(cx: &mut App) -> Status {
     } else {
         tailnet(&mac_for_node, phones.server.address(), &mut tasks, cx)
     };
-    cx.global_mut::<PhoneState>().running = Some(Running { phones, _node: node, _tasks: tasks });
+    cx.global_mut::<PhoneState>().running = Some(Running { phones, _node: node, _tasks: tasks, _quit: quit });
     Status::Listening(address)
 }
 
@@ -288,6 +302,8 @@ struct Phones {
     devices: Rc<RefCell<Devices>>,
     /// The code Settings shows; a phone pairing with it needs no Allow.
     code: Rc<RefCell<pairing::PairingCode>>,
+    /// This Mac on Bonjour, while the tailnet runs.
+    advert: RefCell<Option<crate::bonjour::Advert>>,
     /// Connections that showed a good token, with the id of the phone it's theirs.
     trusted: RefCell<HashMap<ClientId, String>>,
     /// The connection asking to be allowed, and the name it gave, while the Mac asks the person.
@@ -425,6 +441,24 @@ impl Phones {
             spike_answer(self, client, cx);
         } else {
             self.send(client, &ToPhone::Failed { message: "Akyba has no window open to ask in.".into() });
+        }
+    }
+
+    /// Advertises this Mac on Bonjour while the tailnet runs, and stops when it doesn't. The server
+    /// being off drops all of this, and the advert with it.
+    fn advertise(&self, cx: &App) {
+        let host = match &cx.global::<PhoneState>().tailscale {
+            akyba_tailscale::State::Running { name, .. } => Some(name.clone()),
+            _ => None,
+        };
+        let mut advert = self.advert.borrow_mut();
+        match (host, advert.is_some()) {
+            (Some(host), false) => match crate::bonjour::Advert::start(&self.mac, &host, akyba_phone::DEFAULT_PORT) {
+                Ok(started) => *advert = Some(started),
+                Err(error) => eprintln!("Phone: {error}"),
+            },
+            (None, true) => *advert = None,
+            _ => {}
         }
     }
 
