@@ -54,6 +54,22 @@ struct ProtocolTests {
         #expect(try write(.newPane(repo: "/code/acme-web", agent: .codex)) == #"{"agent":"codex","repo":"\/code\/acme-web","type":"new_pane"}"#)
     }
 
+    @Test func writesPushRegistration() throws {
+        let data = try JSONEncoder().encode(PhoneMessage.registerPush(device: "h1", activity: nil, activityStart: "h2", key: "k"))
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: String])
+        #expect(object == ["type": "register_push", "device": "h1", "activity_start": "h2", "key": "k"])
+    }
+
+    /// Sealed by the same AES-GCM format the Mac uses (crates/akyba-core/src/phone/push.rs opens
+    /// this very string in its tests).
+    @Test func opensWhatTheMacSealed() throws {
+        let key = try #require(Data(base64Encoded: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="))
+        let sealed = "BwcHBwcHBwcHBwcHdEjWPQFq9c7krD6yon3W8Mgy6VGy1e98m98tpX2xRzkLZoUX9SyRsDjc4L+BOugUiGjdLLDFcivkh5TAQZrhnyHc0girikuyJOEXMInzffqgWmhN38k5VZtfRSMvaAnvWraLAj4h+zO78qcY"
+        let alert = try #require(SealedAlert.open(sealed, key: key))
+        #expect(alert == SealedAlert(pane: "1-2", kind: "needs_you", title: "ABC-123 needs you", body: "Bash: pnpm db:migrate"))
+        #expect(SealedAlert.open(sealed, key: Data(count: 32)) == nil)
+    }
+
     @Test func framesAndReadsAPanesBytes() {
         let frame = Frame.make(pane: "12-3", bytes: Array("\u{1b}[1mhi".utf8))
         let read = Frame.read(frame)

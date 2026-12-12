@@ -1,0 +1,137 @@
+import ActivityKit
+import Foundation
+import UIKit
+import UserNotifications
+
+/// Registers this phone for pushes with Akyba's relay, and hands the handles to each Mac: for
+/// notifications, for the Live Activity running now, and for starting one while the app is closed.
+@MainActor @Observable
+final class PushRegistrar {
+    private enum Constants {
+        /// The relay, until it has a home of its own: `-akybaRelayURL` names it (on this Mac:
+        /// `node relay/dev.mjs`, http://127.0.0.1:8787).
+        static let relayKey = "akybaRelayURL"
+        #if DEBUG
+        static let environment = "sandbox"
+        #else
+        static let environment = "production"
+        #endif
+    }
+
+    /// The handles as the relay gave them, to send to Macs as they connect.
+    private(set) var device: String?
+    private(set) var activityStart: String?
+    @ObservationIgnored private var sessions: [MacSession] = []
+    @ObservationIgnored private var watchingStart = false
+
+    private var relay: URL? {
+        UserDefaults.standard.string(forKey: Constants.relayKey).flatMap(URL.init(string:))
+    }
+
+    /// Asks for permission to notify, then registers with Apple; the token arrives in
+    /// `registered(token:)`.
+    func start() {
+        guard relay != nil else { return }
+        Task {
+            let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+            if granted {
+                UIApplication.shared.registerForRemoteNotifications()
+            }
+        }
+        watchActivityStartTokens()
+    }
+
+    /// A Mac connected: it gets every handle there is, and the key.
+    func connected(_ session: MacSession) {
+        if !sessions.contains(where: { $0 === session }) { sessions.append(session) }
+        session.registerPush(device: device, activity: nil, activityStart: activityStart, key: PushKey.current())
+    }
+
+    func registered(token: Data) {
+        let hex = token.map { String(format: "%02x", $0) }.joined()
+        Task {
+            guard let handle = await register(hex, kind: "device") else { return }
+            device = handle
+            for session in sessions {
+                session.registerPush(device: handle, activity: nil, activityStart: nil, key: PushKey.current())
+            }
+        }
+    }
+
+    /// The running Live Activity's push token: Macs update it while the app is closed.
+    func activityToken(_ token: Data) {
+        let hex = token.map { String(format: "%02x", $0) }.joined()
+        Task {
+            guard let handle = await register(hex, kind: "activity") else { return }
+            for session in sessions {
+                session.registerPush(device: nil, activity: handle, activityStart: nil, key: nil)
+            }
+        }
+    }
+
+    /// Lets Macs start a Live Activity while the app is closed.
+    private func watchActivityStartTokens() {
+        guard !watchingStart else { return }
+        watchingStart = true
+        Task {
+            for await token in Activity<AgentsActivity>.pushToStartTokenUpdates {
+                let hex = token.map { String(format: "%02x", $0) }.joined()
+                guard let handle = await register(hex, kind: "activity-start") else { continue }
+                activityStart = handle
+                for session in sessions {
+                    session.registerPush(device: nil, activity: nil, activityStart: handle, key: nil)
+                }
+            }
+        }
+    }
+
+    private func register(_ token: String, kind: String) async -> String? {
+        guard let relay else { return nil }
+        var request = URLRequest(url: relay.appending(path: "register"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.httpBody = try? JSONEncoder().encode(["token": token, "environment": Constants.environment, "kind": kind])
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let answer = try? JSONDecoder().decode([String: String].self, from: data) else {
+            return nil
+        }
+        return answer["handle"]
+    }
+}
+
+/// Where UIKit tells the app about its push token and notification taps.
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    /// Set by the app once it has made its registrar.
+    @MainActor static var registrar: PushRegistrar?
+
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        Task { @MainActor in Self.registrar?.registered(token: deviceToken) }
+    }
+
+    /// A tap on a notification opens its pane.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        guard let pane = response.notification.request.content.userInfo["pane"] as? String,
+              let url = URL(string: "akyba://pane/\(pane)") else { return }
+        await MainActor.run { UIApplication.shared.open(url) }
+    }
+
+    /// With the app open, its own screens say it; no banner.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        []
+    }
+}

@@ -40,6 +40,8 @@ final class MacList {
     @ObservationIgnored private var sessions: [UUID: MacSession] = [:]
     @ObservationIgnored private let tokens: TokenStoring
     @ObservationIgnored private let defaults: UserDefaults
+    /// Registers this phone for pushes, for every session.
+    @ObservationIgnored let pushes = PushRegistrar()
 
     init(tokens: TokenStoring = KeychainTokenStore(), defaults: UserDefaults = .standard) {
         self.tokens = tokens
@@ -53,6 +55,7 @@ final class MacList {
     func session(for mac: SavedMac) -> MacSession {
         if let session = sessions[mac.id] { return session }
         let session = MacSession(mac: mac, tokens: tokens)
+        session.pushes = pushes
         sessions[mac.id] = session
         return session
     }

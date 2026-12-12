@@ -294,6 +294,17 @@ mod tests {
         assert_eq!(alert_payload("not a key", &alert), None);
     }
 
+    /// The same sealed words the iPhone app's tests open (`PushTests`): one format on both sides.
+    #[test]
+    fn opens_the_vector_the_phone_opens_too() {
+        let sealed = "BwcHBwcHBwcHBwcHdEjWPQFq9c7krD6yon3W8Mgy6VGy1e98m98tpX2xRzkLZoUX9SyRsDjc4L+BOugUiGjdLLDFcivkh5TAQZrhnyHc0girikuyJOEXMInzffqgWmhN38k5VZtfRSMvaAnvWraLAj4h+zO78qcY";
+        let opened = open(KEY, sealed).expect("opens");
+        assert_eq!(
+            String::from_utf8(opened).expect("text"),
+            r#"{"pane":"1-2","kind":"needs_you","title":"ABC-123 needs you","body":"Bash: pnpm db:migrate"}"#
+        );
+    }
+
     #[test]
     fn describes_the_live_activity_as_the_app_reads_it() {
         let panes = [

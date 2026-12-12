@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct AkybaApp: App {
+    @UIApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var macs = MacList()
     @AppStorage("theme") private var theme = Theme.cyberdeck.rawValue
 
@@ -11,7 +12,11 @@ struct AkybaApp: App {
             MacsScreen()
                 .environment(macs)
                 .environment(\.theme, theme)
-                .onAppear { Self.styleNavigationBars(theme) }
+                .onAppear {
+                    Self.styleNavigationBars(theme)
+                    AppDelegate.registrar = macs.pushes
+                    macs.pushes.start()
+                }
                 .onChange(of: theme) { _, theme in Self.styleNavigationBars(theme) }
         }
     }

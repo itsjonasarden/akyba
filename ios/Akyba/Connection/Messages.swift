@@ -18,11 +18,16 @@ enum PhoneMessage: Equatable, Sendable {
     case sendReviewComments(pane: String)
     case sendCheckFailure(pane: String, check: String)
     case newPane(repo: String, agent: Agent?)
+    case registerPush(device: String?, activity: String?, activityStart: String?, key: String?)
+    case away
+    case here
 }
 
 extension PhoneMessage: Encodable {
     private enum Keys: String, CodingKey {
         case type, token, name, pane, cols, rows, text, allow, check, repo, agent
+        case device, activity, key
+        case activityStart = "activity_start"
     }
 
     func encode(to encoder: Encoder) throws {
@@ -74,6 +79,16 @@ extension PhoneMessage: Encodable {
             try container.encode("new_pane", forKey: .type)
             try container.encode(repo, forKey: .repo)
             try container.encode(agent?.rawValue, forKey: .agent)
+        case .registerPush(let device, let activity, let activityStart, let key):
+            try container.encode("register_push", forKey: .type)
+            try container.encodeIfPresent(device, forKey: .device)
+            try container.encodeIfPresent(activity, forKey: .activity)
+            try container.encodeIfPresent(activityStart, forKey: .activityStart)
+            try container.encodeIfPresent(key, forKey: .key)
+        case .away:
+            try container.encode("away", forKey: .type)
+        case .here:
+            try container.encode("here", forKey: .type)
         }
     }
 }

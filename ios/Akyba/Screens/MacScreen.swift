@@ -61,9 +61,14 @@ struct MacScreen: View {
         .onChange(of: scenePhase) { _, phase in
             // In the background the panes are the Mac's again; back in front, this phone's.
             switch phase {
-            case .background: session.releaseAll()
-            case .active: session.reclaimAll()
-            default: break
+            case .background:
+                session.releaseAll()
+                session.away()
+            case .active:
+                session.reclaimAll()
+                session.here()
+            default:
+                break
             }
         }
     }

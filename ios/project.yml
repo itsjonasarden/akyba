@@ -31,12 +31,14 @@ targets:
     dependencies:
       - package: SwiftTerm
       - target: AkybaWidgets
+      - target: AkybaNotifications
     info:
       path: Akyba/Info.plist
       properties:
         CFBundleDisplayName: Akyba
         UILaunchScreen: {}
         NSSupportsLiveActivities: true
+        AkybaKeychainGroup: $(AppIdentifierPrefix)dev.akyba.phone.shared
         # Taps on the Live Activity open a pane: akyba://pane/<id>.
         CFBundleURLTypes:
           - CFBundleURLName: dev.akyba.phone
@@ -60,6 +62,12 @@ targets:
         # Mac's loopback from the simulator): plain WebSocket inside an encrypted tunnel.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+    entitlements:
+      path: Akyba/Akyba.entitlements
+      properties:
+        aps-environment: development
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)dev.akyba.phone.shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.akyba.phone
@@ -80,6 +88,29 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.akyba.phone.widgets
+        GENERATE_INFOPLIST_FILE: NO
+  AkybaNotifications:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Notifications
+      - path: Shared/SealedAlert.swift
+    info:
+      path: Notifications/Info.plist
+      properties:
+        CFBundleDisplayName: Akyba
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+        AkybaKeychainGroup: $(AppIdentifierPrefix)dev.akyba.phone.shared
+    entitlements:
+      path: Notifications/Notifications.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)dev.akyba.phone.shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.akyba.phone.notifications
         GENERATE_INFOPLIST_FILE: NO
   AkybaTests:
     type: bundle.unit-test

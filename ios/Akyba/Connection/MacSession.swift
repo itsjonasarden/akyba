@@ -44,6 +44,8 @@ final class MacSession {
 
     @ObservationIgnored private let tokens: TokenStoring
     @ObservationIgnored private let activity = ActivityController()
+    /// Registers this phone for pushes; told when the Mac welcomes it.
+    @ObservationIgnored weak var pushes: PushRegistrar?
     @ObservationIgnored private var socket: Socket?
     @ObservationIgnored private var loop: Task<Void, Never>?
     /// Who draws each open pane's bytes.
@@ -125,6 +127,8 @@ final class MacSession {
         case .welcome(let name):
             macName = name
             status = .connected
+            pushes?.connected(self)
+            activity.pushes = pushes
             // Open again what was open before the connection dropped.
             for (pane, size) in open {
                 send(.attach(pane: pane, cols: size.cols, rows: size.rows))
@@ -196,6 +200,20 @@ final class MacSession {
         for (pane, size) in open {
             send(.resize(pane: pane, cols: size.cols, rows: size.rows))
         }
+    }
+
+    /// Where this Mac pushes to while the app isn't open, and the key that seals what it says.
+    func registerPush(device: String?, activity: String?, activityStart: String?, key: Data?) {
+        send(.registerPush(device: device, activity: activity, activityStart: activityStart, key: key?.base64EncodedString()))
+    }
+
+    /// The app went to the background: the Mac pushes to it from now on.
+    func away() {
+        send(.away)
+    }
+
+    func here() {
+        send(.here)
     }
 
     func type(_ bytes: some Collection<UInt8>, into pane: String) {

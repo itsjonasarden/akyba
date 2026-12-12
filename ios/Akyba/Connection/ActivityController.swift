@@ -6,6 +6,8 @@ import Foundation
 @MainActor
 final class ActivityController {
     private var activity: Activity<AgentsActivity>?
+    /// Told the running activity's push token, so Macs can update it while the app is closed.
+    weak var pushes: PushRegistrar?
 
     func update(mac: String, panes: [Pane]) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
@@ -14,7 +16,19 @@ final class ActivityController {
         let content = ActivityContent(state: state, staleDate: nil)
         switch (activity, active) {
         case (nil, true):
-            activity = try? Activity.request(attributes: AgentsActivity(mac: mac), content: content)
+            // With a push token when the app may receive pushes; without, it still runs while
+            // the app does.
+            let attributes = AgentsActivity(mac: mac)
+            let started = (try? Activity.request(attributes: attributes, content: content, pushType: .token))
+                ?? (try? Activity.request(attributes: attributes, content: content))
+            activity = started
+            if let started {
+                Task { [weak self] in
+                    for await token in started.pushTokenUpdates {
+                        self?.pushes?.activityToken(token)
+                    }
+                }
+            }
         case (let current?, true):
             Task { await current.update(content) }
         case (let current?, false):

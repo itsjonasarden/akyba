@@ -110,5 +110,24 @@ with `unpaired`. Binary frames are ignored.
 | `send_check_failure` `{pane, check}` | sends a failed check run to the pane's agent                                                    |
 | `new_pane` `{repo, agent}`           | opens a pane in that repo (`agent`: `claude`, `codex` or `null` for a shell); `opened` `{pane}` |
 
+## Pushes
+
+While the app isn't open, the Mac reaches the phone through Akyba's relay (`relay/`) and Apple.
+
+| Phone sends                                                   | What happens                                                                                                |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `register_push` `{device?, activity?, activity_start?, key?}` | the relay's handles and the push key, kept for the phone; a field left out stays, an empty one is forgotten |
+| `away`                                                        | the app went to the background: push to it from now on                                                      |
+| `here`                                                        | the app is in front again                                                                                   |
+
+- A handle comes from the relay's `POST /register` `{token, environment, kind}` (`kind`: `device`,
+  `activity` or `activity-start`); it's the push token sealed with the relay's secret.
+- `key`: 32 random bytes, base64, the same for every Mac. Notifications carry `sealed`: the
+  words (`{pane, kind, title, body}`) sealed with it, AES-256-GCM, nonce + ciphertext + tag in
+  base64 (CryptoKit's `SealedBox(combined:)`). What Apple shows otherwise is only "An agent needs
+  you." (or is done, or failed). `pane` and `kind` are in the clear.
+- The Live Activity's `content-state` is `{needsYou, working, yourTurn, focus: {paneID, name, text,
+needsYou}}`, sent at once when something newly needs you, else at most every 10 seconds.
+
 Anything that can't be done gets `failed` `{message}`, in words to show the person ("It isn't
 asking for permission any more.").

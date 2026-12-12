@@ -196,7 +196,10 @@ runs (while it's being built, only the iPhone simulator on this Mac can connect)
 repos and panes of every window, what each agent waits for, and what each pane's header shows (its
 ticket and status, pull request and checks, preview link, check runs); opens a pane, live, at the phone's
 size; types and pastes into it; allows or refuses an agent's permission; sends failed GitHub checks, review comments or a failed
-check to the agent with one tap; and opens new terminals and agents. While a phone has a pane open, the agent draws for the phone's width, and the pane shows a
+check to the agent with one tap; and opens new terminals and agents. When the app isn't open, the phone hears when an agent needs you, finishes or fails, with the
+words sealed so only the phone reads them, and a Live Activity on the Lock Screen and in the Dynamic
+Island counts the agents that need you, work and have their turn. While a phone has a pane open,
+the agent draws for the phone's width, and the pane shows a
 phone mark here; when the phone goes to the background or closes it, the pane is the Mac's size again.
 
 ## Tickets (optional)
