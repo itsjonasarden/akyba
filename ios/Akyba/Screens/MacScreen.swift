@@ -9,6 +9,8 @@ struct MacScreen: View {
     @Environment(MacList.self) private var macs
     @Environment(Menus.self) private var menus
     @State private var model = Model()
+    @State private var simulatorWanted = false
+    @State private var simulator: Simulator?
     let session: MacSession
 
     var body: some View {
@@ -40,9 +42,27 @@ struct MacScreen: View {
             }
         }
         .onAppear { session.start() }
+        // One simulator opens at once; with several, they're listed; with none, it says so.
+        .onChange(of: session.simulators) { _, list in
+            guard simulatorWanted, let list else { return }
+            simulatorWanted = false
+            switch list.count {
+            case 0: session.notice = String(localized: "No simulator is running on \(session.macName ?? session.mac.name).")
+            case 1: simulator = list[0]
+            default:
+                menus.showSheet([.header(String(localized: "Simulators"))] + list.map { found in
+                    .item(.init(icon: "smartphone", title: found.name, detail: found.runtime ?? "") { simulator = found })
+                })
+            }
+        }
+        .fullScreenCover(item: $simulator) { SimulatorScreen(session: session, simulator: $0) }
         .task {
             // For screenshots driven by a script: `-akybaShowMenu new|mac|remove`.
             try? await Task.sleep(for: .seconds(3))
+            if UserDefaults.standard.bool(forKey: "akybaOpenSimulator") {
+                simulatorWanted = true
+                session.askSimulators()
+            }
             switch UserDefaults.standard.string(forKey: "akybaShowMenu") {
             case "new":
                 menus.openOnAppear = "new"
@@ -114,6 +134,10 @@ struct MacScreen: View {
 
     private var macMenu: [Menus.Entry] {
         [
+            .item(.init(icon: "smartphone", title: String(localized: "Simulator")) {
+                simulatorWanted = true
+                session.askSimulators()
+            }),
             .item(.init(icon: "square-minus", title: String(localized: "Remove this Mac"), role: .destructive) {
                 let name = session.macName ?? session.mac.name
                 menus.confirm(String(localized: "Remove \(name)?"), words: String(localized: "This phone forgets it. To come back, \(name) has to allow it again."), action: String(localized: "Remove")) {

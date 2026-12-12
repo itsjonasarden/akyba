@@ -47,6 +47,10 @@ final class MacSession {
     var openedFile: PaneFile?
     /// Each pane's agent's slash commands.
     private(set) var commands: [String: SlashCommands] = [:]
+    /// The simulators running on the Mac, as last asked for; nil until it answers.
+    var simulators: [Simulator]?
+    /// Whether the Mac can pass touches to them.
+    private(set) var simulatorsControl = false
     /// The last thing the Mac couldn't do, in its words, until it's read.
     var notice: String?
     /// The pane opened last at this phone's request, to go to.
@@ -188,6 +192,9 @@ final class MacSession {
             openedFile = file
         case .commands(let list):
             commands[list.pane] = list
+        case .simulators(let list, let control):
+            simulators = list
+            simulatorsControl = control
         case .unknown:
             break
         }
@@ -229,6 +236,28 @@ final class MacSession {
             return
         }
         send(.commands(pane: pane))
+    }
+
+    // MARK: Simulators
+
+    func askSimulators() {
+        simulators = nil
+        send(.simulators)
+    }
+
+    /// Shows a simulator's screen: each frame, a JPEG, goes to `frame` until `unwatch`.
+    func watch(_ simulator: Simulator, width: Int, frame: @escaping (Data) -> Void) {
+        outputs["sim:" + simulator.udid] = frame
+        send(.sim(udid: simulator.udid, watch: true, width: width))
+    }
+
+    func unwatch(_ simulator: Simulator) {
+        outputs["sim:" + simulator.udid] = nil
+        send(.sim(udid: simulator.udid, watch: false, width: 0))
+    }
+
+    func input(_ input: SimInput) {
+        send(.simInput(input))
     }
 
     // MARK: Changes and conversation

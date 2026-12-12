@@ -33,6 +33,12 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     case file(pane: String, path: String)
     /// The slash commands a pane's agent knows.
     case commands(pane: String)
+    /// The simulators running on the Mac.
+    case simulators
+    /// Starts or stops a simulator's screen, scaled to `width` pixels.
+    case sim(udid: String, watch: Bool, width: Int)
+    /// A touch, a button or text for a simulator.
+    case simInput(SimInput)
     case away
     case here
 }
@@ -40,7 +46,7 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
 nonisolated extension PhoneMessage: Encodable {
     private enum Keys: String, CodingKey {
         case type, token, name, pane, cols, rows, text, allow, check, repo, agent
-        case device, activity, key, scope, path, before, code, follow
+        case device, activity, key, scope, path, before, code, follow, udid, watch, width
         case activityStart = "activity_start"
     }
 
@@ -128,6 +134,15 @@ nonisolated extension PhoneMessage: Encodable {
         case .commands(let pane):
             try container.encode("commands", forKey: .type)
             try container.encode(pane, forKey: .pane)
+        case .simulators:
+            try container.encode("simulators", forKey: .type)
+        case .sim(let udid, let watch, let width):
+            try container.encode("sim", forKey: .type)
+            try container.encode(udid, forKey: .udid)
+            try container.encode(watch, forKey: .watch)
+            try container.encode(width, forKey: .width)
+        case .simInput(let input):
+            try input.encode(to: encoder)
         case .away:
             try container.encode("away", forKey: .type)
         case .here:
@@ -157,6 +172,8 @@ nonisolated enum MacMessage: Equatable, Sendable {
     case chatUpdate(pane: String, turns: [Conversation.Turn])
     case file(PaneFile)
     case commands(SlashCommands)
+    /// The running simulators, and whether the Mac can touch them (AXe installed).
+    case simulators([Simulator], control: Bool)
     /// A message this app doesn't know: a newer Akyba. Ignored.
     case unknown
 }
@@ -217,6 +234,9 @@ nonisolated extension MacMessage: Decodable {
             self = .file(try PaneFile(from: decoder))
         case "commands":
             self = .commands(try SlashCommands(from: decoder))
+        case "simulators":
+            let list = try SimulatorList(from: decoder)
+            self = .simulators(list.simulators, control: list.control ?? false)
         default:
             self = .unknown
         }
@@ -690,5 +710,62 @@ nonisolated extension Conversation {
             if let index = turns.firstIndex(where: { $0.id == turn.id }) { turns[index] = turn } else { turns.append(turn) }
         }
         return Conversation(pane: pane, agent: agent, turns: turns, earlier: earlier, truncatedTurns: truncatedTurns)
+    }
+}
+
+/// A simulator running on the Mac, and its screen's size in points.
+nonisolated struct Simulator: Decodable, Equatable, Hashable, Identifiable, Sendable {
+    let udid: String
+    let name: String
+    let runtime: String?
+    let width: Double
+    let height: Double
+    var id: String { udid }
+
+    private enum CodingKeys: String, CodingKey { case udid, name, runtime, width, height }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        udid = try container.decode(String.self, forKey: .udid)
+        name = try container.decode(String.self, forKey: .name)
+        runtime = try container.decodeIfPresent(String.self, forKey: .runtime)
+        width = try container.decodeIfPresent(Double.self, forKey: .width) ?? 402
+        height = try container.decodeIfPresent(Double.self, forKey: .height) ?? 874
+    }
+}
+
+private nonisolated struct SimulatorList: Decodable {
+    let simulators: [Simulator]
+    let control: Bool?
+}
+
+/// What the phone does to a simulator, in its points: a tap, a swipe, a hardware button, text.
+nonisolated struct SimInput: Encodable, Equatable, Sendable {
+    enum Action: String, Encodable, Sendable { case tap, swipe, button, type }
+
+    let udid: String
+    let action: Action
+    var x: Double?
+    var y: Double?
+    var x2: Double?
+    var y2: Double?
+    var duration: Double?
+    var button: String?
+    var text: String?
+
+    private enum CodingKeys: String, CodingKey { case type, udid, action, x, y, x2, y2, duration, button, text }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode("sim_input", forKey: .type)
+        try container.encode(udid, forKey: .udid)
+        try container.encode(action, forKey: .action)
+        try container.encodeIfPresent(x, forKey: .x)
+        try container.encodeIfPresent(y, forKey: .y)
+        try container.encodeIfPresent(x2, forKey: .x2)
+        try container.encodeIfPresent(y2, forKey: .y2)
+        try container.encodeIfPresent(duration, forKey: .duration)
+        try container.encodeIfPresent(button, forKey: .button)
+        try container.encodeIfPresent(text, forKey: .text)
     }
 }
