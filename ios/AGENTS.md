@@ -18,6 +18,24 @@ Always read [general.md](ai-rules/general.md). Then load what the task touches, 
 | Words people see                            | [localization.md](ai-rules/localization.md)                                                |
 | Tokens, the Keychain, logs, anything secret | [security.md](ai-rules/security.md)                                                        |
 
+## Building and running
+
+```sh
+cd ios && xcodegen        # the Xcode project, from project.yml (not checked in)
+node ../scripts/ios-tokens.mjs   # after changing design/tokens.json
+xcodebuild -project Akyba.xcodeproj -scheme Akyba -skipPackagePluginValidation \
+  -destination 'platform=iOS Simulator,name=…' test
+```
+
+- Against a real Akyba on this Mac: run Akyba with `AKYBA_PHONE=1` (it listens on 127.0.0.1 only;
+  `AKYBA_PHONE_ANSWER=allow` allows the phone by itself), then launch the app in the simulator
+  with `-akybaAddMac 127.0.0.1:7377 -akybaOpenMac YES` (and `-akybaOpenPane 0` to open a pane).
+  Use `AKYBA_FAKE_AGENTS=1` and a made-up project for screenshots, never a real one.
+- Look at it with `xcrun simctl io <device> screenshot`: the simulator's screen only. Boot the
+  simulator with `simctl`, not Simulator.app, so no window takes the keyboard.
+- SwiftTerm runs a small build plugin; `-skipPackagePluginValidation` lets command-line builds
+  run it (Xcode asks once).
+
 ## The contract with the Mac
 
 What the phone and Akyba say to each other is described in

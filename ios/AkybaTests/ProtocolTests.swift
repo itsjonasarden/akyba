@@ -1,0 +1,65 @@
+import Foundation
+import Testing
+@testable import Akyba
+
+/// The messages as docs/phone-protocol.md shows them, so the app and the Mac agree.
+struct ProtocolTests {
+    @Test func readsThePaneListWithDetails() throws {
+        let json = """
+        {"type":"panes","repos":[{"id":"/code/acme-web","name":"acme-web"}],
+         "panes":[{"id":"4294967297-2","repo":"/code/acme-web","name":"ABC-123","state":"needs_you",
+           "agent":"claude","waiting":{"kind":"permission","text":"Bash: pnpm db:migrate"},
+           "details":{"pull_request":{"number":42,"title":"Apple Pay","url":"https://github.com/acme/acme-web/pull/42",
+             "state":"open","checks":"failed","failed":["test"],"preview":{"name":"pr-42","url":"https://pr-42.acme.dev"}},
+             "checks":[{"name":"lint","state":"passed"}],"review_comments":2}},
+          {"id":"4294967297-3","repo":"/code/acme-web","name":"zsh","state":"shell","agent":null,"waiting":null,"details":{}}]}
+        """
+        let message = try JSONDecoder().decode(MacMessage.self, from: Data(json.utf8))
+        guard case .panes(let repos, let panes) = message else {
+            Issue.record("not a pane list: \(message)")
+            return
+        }
+        #expect(repos == [Repo(id: "/code/acme-web", name: "acme-web")])
+        #expect(panes.count == 2)
+        #expect(panes[0].state == .needsYou)
+        #expect(panes[0].agent == .claude)
+        #expect(panes[0].waiting == Waiting(kind: .permission, text: "Bash: pnpm db:migrate"))
+        #expect(panes[0].details.pullRequest?.checks == .failed)
+        #expect(panes[0].details.pullRequest?.preview?.url == URL(string: "https://pr-42.acme.dev"))
+        #expect(panes[0].details.reviewComments == 2)
+        #expect(panes[1].agent == nil)
+        #expect(panes[1].details == Details())
+    }
+
+    @Test func readsPairingAndPaneMessages() throws {
+        let read = { (json: String) in try JSONDecoder().decode(MacMessage.self, from: Data(json.utf8)) }
+        #expect(try read(#"{"type":"welcome","mac":"Studio"}"#) == .welcome(mac: "Studio"))
+        #expect(try read(#"{"type":"paired","token":"ab12"}"#) == .paired(token: "ab12"))
+        #expect(try read(#"{"type":"unpaired"}"#) == .unpaired)
+        #expect(try read(#"{"type":"attached","pane":"1-2","cols":44,"rows":30,"yours":true}"#)
+            == .attached(pane: "1-2", cols: 44, rows: 30, yours: true))
+        #expect(try read(#"{"type":"something_newer","x":1}"#) == .unknown)
+    }
+
+    @Test func writesWhatTheMacReads() throws {
+        let write = { (message: PhoneMessage) in
+            String(decoding: try JSONSerialization.data(
+                withJSONObject: try JSONSerialization.jsonObject(with: JSONEncoder().encode(message)),
+                options: [.sortedKeys]
+            ), as: UTF8.self)
+        }
+        #expect(try write(.hello(token: "ab12")) == #"{"token":"ab12","type":"hello"}"#)
+        #expect(try write(.attach(pane: "1-2", cols: 44, rows: 30)) == #"{"cols":44,"pane":"1-2","rows":30,"type":"attach"}"#)
+        #expect(try write(.fixCI(pane: "1-2")) == #"{"pane":"1-2","type":"fix_ci"}"#)
+        #expect(try write(.newPane(repo: "/code/acme-web", agent: .codex)) == #"{"agent":"codex","repo":"\/code\/acme-web","type":"new_pane"}"#)
+    }
+
+    @Test func framesAndReadsAPanesBytes() {
+        let frame = Frame.make(pane: "12-3", bytes: Array("\u{1b}[1mhi".utf8))
+        let read = Frame.read(frame)
+        #expect(read?.pane == "12-3")
+        #expect(read.map { Array($0.bytes) } == Array("\u{1b}[1mhi".utf8))
+        #expect(Frame.read(Data()) == nil)
+        #expect(Frame.read(Data([5, 0x61])) == nil)
+    }
+}

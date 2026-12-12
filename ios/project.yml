@@ -1,0 +1,79 @@
+# Akyba for iPhone. The Xcode project is generated from this file: `cd ios && xcodegen`.
+name: Akyba
+options:
+  bundleIdPrefix: dev.akyba
+  deploymentTarget:
+    iOS: '18.0'
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: '6.0'
+    SWIFT_STRICT_CONCURRENCY: complete
+    MARKETING_VERSION: '0.1.0'
+    CURRENT_PROJECT_VERSION: '1'
+    DEVELOPMENT_TEAM: ''
+packages:
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm
+    exactVersion: 1.99.6
+targets:
+  Akyba:
+    type: application
+    platform: iOS
+    sources:
+      - Akyba
+      # Akyba's own typefaces, from the Mac app, not copied.
+      - path: ../crates/akyba/assets/fonts
+        buildPhase: resources
+        includes:
+          - '*.ttf'
+    dependencies:
+      - package: SwiftTerm
+    info:
+      path: Akyba/Info.plist
+      properties:
+        CFBundleDisplayName: Akyba
+        UILaunchScreen: {}
+        UIAppFonts:
+          - JetBrainsMono-Regular.ttf
+          - JetBrainsMono-Bold.ttf
+          - Rajdhani-Medium.ttf
+          - Rajdhani-SemiBold.ttf
+          - Rajdhani-Bold.ttf
+          - Urbanist-Regular.ttf
+          - Urbanist-Medium.ttf
+          - Urbanist-SemiBold.ttf
+          - Urbanist-Light.ttf
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # Akyba on the Mac is reached over Tailscale (and, while that's being built, on this
+        # Mac's loopback from the simulator): plain WebSocket inside an encrypted tunnel.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.akyba.phone
+        TARGETED_DEVICE_FAMILY: '1,2'
+        GENERATE_INFOPLIST_FILE: NO
+  AkybaTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - AkybaTests
+    dependencies:
+      - target: Akyba
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: dev.akyba.phone.tests
+schemes:
+  Akyba:
+    build:
+      targets:
+        Akyba: all
+        AkybaTests: [test]
+    test:
+      targets:
+        - AkybaTests
