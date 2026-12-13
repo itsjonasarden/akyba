@@ -298,9 +298,13 @@ impl PullRequestsView {
             .child(
                 div().flex().flex_1().min_w_0().flex_col().gap(len(space::SPACE_1)).child(about).child(
                     div()
+                        .min_w_0()
                         .text_scale(text::LABEL)
                         .text_color(theme::color(color::INK))
+                        // Two lines at most, the second ending in … when the title is longer, so a
+                        // narrow sidebar never cuts a word off at its edge.
                         .line_clamp(2)
+                        .text_ellipsis()
                         .child(pr.title.clone()),
                 ),
             )
