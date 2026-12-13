@@ -150,7 +150,31 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: dev.akyba.phone.tests
+  AkybaUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - AkybaUITests
+    dependencies:
+      - target: Akyba
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: dev.akyba.phone.uitests
+        TEST_TARGET_NAME: Akyba
+        # XCTest's own classes aren't on the main actor; UI tests run there anyway.
+        SWIFT_VERSION: '5.0'
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+        SWIFT_STRICT_CONCURRENCY: minimal
 schemes:
+  AkybaUITests:
+    build:
+      targets:
+        Akyba: all
+        AkybaUITests: [test]
+    test:
+      targets:
+        - AkybaUITests
   Akyba:
     build:
       targets:

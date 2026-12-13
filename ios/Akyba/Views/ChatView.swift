@@ -161,6 +161,7 @@ private struct ToolSteps: View {
                             .panel()
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("subagent")
                     .padding(.vertical, 4)
                 } else {
                     ToolRow(turn: turn, openFile: openFile)

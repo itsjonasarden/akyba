@@ -211,6 +211,8 @@ final class MacSession {
             // An older Mac doesn't say: both are offered, Claude Code first.
             self.agents = agents ?? Agent.allCases
             self.defaultAgent = defaultAgent ?? self.agents.first ?? .claude
+            // For the agents test: `-akybaDefaultAgent codex` starts that one from New agent.
+            if let forced = UserDefaults.standard.string(forKey: "akybaDefaultAgent").flatMap(Agent.init(rawValue:)) { self.defaultAgent = forced }
             self.panes = MacSession.dressedForTesting(panes)
             activity.update(mac: macName ?? mac.name, panes: panes)
         case .attached(let pane, let cols, let rows, let yours), .resized(let pane, let cols, let rows, let yours):
