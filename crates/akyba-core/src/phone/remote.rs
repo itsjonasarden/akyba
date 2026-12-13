@@ -135,6 +135,20 @@ pub struct Choice {
     pub label: String,
 }
 
+/// The panes that newly ask for the person between two lists: needing them, failed, or done. A
+/// pane new in the list doesn't count (the link just came up, or it just opened).
+pub fn calling(before: &[Pane], after: &[Pane]) -> Vec<(String, AgentState)> {
+    let calls = |state: AgentState| matches!(state, AgentState::NeedsYou | AgentState::Error | AgentState::YourTurn);
+    after
+        .iter()
+        .filter_map(|pane| {
+            let was = before.iter().find(|old| old.id == pane.id)?.state();
+            let now = pane.state();
+            (now != was && calls(now)).then(|| (pane.id.clone(), now))
+        })
+        .collect()
+}
+
 /// Reads one text message; None for one that isn't JSON or has no `type` this Mac knows.
 pub fn read(text: &str) -> Option<FromMac> {
     serde_json::from_str(text).ok()
@@ -205,6 +219,25 @@ mod tests {
         assert_eq!(read(&stats), Some(FromMac::Stats(Stats { cpu: Some(23), ..Stats::default() })));
         assert_eq!(read(r#"{"type":"chat_update","pane":"1-2","turns":[]}"#), Some(FromMac::Other));
         assert_eq!(read("not json"), None);
+    }
+
+    #[test]
+    fn calls_only_on_a_change_to_a_calling_state() {
+        let pane = |id: &str, state: &str| Pane {
+            id: id.into(),
+            repo: "/r".into(),
+            name: id.into(),
+            state: state.into(),
+            agent: None,
+            waiting: None,
+            group: None,
+            model: None,
+            context: None,
+        };
+        let before = [pane("a", "working"), pane("b", "needs_you"), pane("c", "working")];
+        let after = [pane("a", "needs_you"), pane("b", "needs_you"), pane("c", "working"), pane("d", "your_turn")];
+        assert_eq!(calling(&before, &after), [("a".to_owned(), AgentState::NeedsYou)]);
+        assert_eq!(calling(&[], &after), []);
     }
 
     #[test]

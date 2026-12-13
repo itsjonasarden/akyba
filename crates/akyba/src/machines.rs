@@ -203,6 +203,27 @@ pub fn show(key: u64, repo: &str, shown: bool, cx: &mut App) {
     open_panes(key, cx);
 }
 
+/// The window showing linked Macs' panes came to the front (`true`) or left it: they take this
+/// Mac's size again, or go back to their own, as a phone's panes do when it goes to the background.
+pub fn in_front(front: bool, cx: &mut App) {
+    let Some(machines) = cx.try_global::<Machines>() else { return };
+    let mut said = Vec::new();
+    for machine in &machines.list {
+        for (pane, open) in &machine.terminals {
+            let message = if front {
+                let size = open.view.read(cx).terminal().size();
+                FromPhone::Resize { pane: pane.clone(), cols: size.cols, rows: size.rows }
+            } else {
+                FromPhone::Release { pane: pane.clone() }
+            };
+            said.push((machine.key, message));
+        }
+    }
+    for (key, message) in said {
+        send(key, &message, cx);
+    }
+}
+
 /// The states of every pane on every linked Mac, for the title bar's counts.
 pub fn states(cx: &App) -> Vec<AgentState> {
     cx.try_global::<Machines>().map_or_else(Vec::new, |machines| {
@@ -322,10 +343,14 @@ fn heard(key: u64, message: FromMac, cx: &mut App) {
     }
     match message {
         FromMac::Panes { repos, panes, .. } => {
-            with(key, cx, |machine, _| {
+            let calls = with(key, cx, |machine, _| {
+                let calls = remote::calling(&machine.panes, &panes);
                 machine.repos = repos;
                 machine.panes = panes;
-            });
+                calls
+            })
+            .unwrap_or_default();
+            tell_person(key, &calls, cx);
             open_panes(key, cx);
         }
         FromMac::Closed { pane } => {
@@ -342,6 +367,26 @@ fn heard(key: u64, message: FromMac, cx: &mut App) {
         _ => return,
     }
     cx.refresh_windows();
+}
+
+/// A macOS notification for each of the other Mac's panes that newly needs the person, named
+/// with the Mac, while Akyba is in the background and notifications are on: as for this Mac's.
+fn tell_person(key: u64, calls: &[(String, AgentState)], cx: &App) {
+    if calls.is_empty() || cx.active_window().is_some() || !settings::load().notifications {
+        return;
+    }
+    let Some(machine) = machine(key, cx) else { return };
+    for (id, state) in calls {
+        let Some(pane) = machine.panes.iter().find(|pane| pane.id == *id) else { continue };
+        let on = &machine.saved.name;
+        let (title, fallback, sound) = match state {
+            AgentState::NeedsYou => (format!("{} on {on} needs you", pane.name), "Waiting for your answer", true),
+            AgentState::Error => (format!("{} on {on} stopped", pane.name), "The turn failed", true),
+            _ => (format!("{} on {on} is done", pane.name), "Your turn", false),
+        };
+        let body = pane.waiting.as_ref().map(|waiting| waiting.text.clone()).filter(|text| !text.is_empty());
+        crate::notify::post(&format!("machine-{key}-{id}"), &title, body.as_deref().unwrap_or(fallback), sound);
+    }
 }
 
 /// A pane's screen, as it comes: to the terminal showing it here.

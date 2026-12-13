@@ -1474,6 +1474,13 @@ impl Workspace {
     /// What changes outside Akyba without telling it, read again on timers: the tracker's tickets,
     /// branches and pull requests, and the servers panes run.
     fn keep_fresh(window: &mut Window, cx: &mut Context<Self>) {
+        // A linked Mac's panes are this Mac's size only while this window is in front.
+        cx.observe_window_activation(window, |this, window, cx| {
+            if this.remote.is_some() {
+                crate::machines::in_front(window.is_window_active(), cx);
+            }
+        })
+        .detach();
         // Following the system: redraw when macOS switches between light and dark.
         cx.observe_window_appearance(window, |this, _, cx| {
             if this.settings.appearance == AppearanceSetting::System {
