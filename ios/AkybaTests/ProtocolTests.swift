@@ -138,6 +138,24 @@ struct ProtocolTests {
         #expect(try write(.pauseAutomation(id: "a1", on: false)) == #"{"id":"a1","on":false,"type":"pause_automation"}"#)
     }
 
+    @Test func readsTheMachineAndItsStats() throws {
+        func read(_ json: String) throws -> MacMessage { try JSONDecoder().decode(MacMessage.self, from: Data(json.utf8)) }
+        #expect(try read(#"{"type":"welcome","mac":"Studio","machine":{"id":"a1","model":"Mac mini","os":"macOS 26.1"}}"#)
+            == .welcome(mac: "Studio", machine: Machine(id: "a1", model: "Mac mini", os: "macOS 26.1")))
+        guard case .stats(let stats) = try read(#"{"type":"stats","cpu":23,"cores":10,"memory":{"used":12400000000,"total":32000000000},"network":{"in":182000,"out":40000},"thermal":"serious","extra":1}"#) else {
+            Issue.record("not stats")
+            return
+        }
+        #expect(stats.cpu == 23)
+        #expect(stats.network?.incoming == 182000)
+        #expect(stats.disk == nil)
+        #expect(stats.thermal == .serious)
+        #expect(StatsLine.gigabytes(12_400_000_000) == "12.4")
+        #expect(StatsLine.gigabytes(32_000_000_000) == "32")
+        let data = try JSONEncoder().encode(PhoneMessage.stats(watch: true))
+        #expect(String(decoding: try JSONSerialization.data(withJSONObject: try JSONSerialization.jsonObject(with: data), options: [.sortedKeys]), as: UTF8.self) == #"{"type":"stats","watch":true}"#)
+    }
+
     @Test func writesPushRegistration() throws {
         let data = try JSONEncoder().encode(PhoneMessage.registerPush(device: "h1", activity: nil, activityStart: "h2", key: "k"))
         let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: String])

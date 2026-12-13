@@ -100,6 +100,9 @@ private struct MacCard: View {
                         .foregroundStyle(theme.palette.inkMuted.color)
                 } else {
                     Counts(panes: session.panes)
+                    if session.status == .connected, let stats = session.stats {
+                        StatsLine(stats: stats)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -110,8 +113,48 @@ private struct MacCard: View {
         .padding(.vertical, Spacing.iconGap + 2)
         .frame(maxWidth: .infinity, alignment: .leading)
         .panel()
-        .onAppear { session.start() }
+        .onAppear {
+            session.start()
+            session.watchStats(true)
+        }
+        .onDisappear { session.watchStats(false) }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// How busy and how warm a Mac is, on one quiet line: "CPU 23% · 12 of 32 GB", and its heat in
+/// words only when it runs hot (orange) or slows itself down (red).
+struct StatsLine: View {
+    @Environment(\.theme) private var theme
+    let stats: MachineStats
+
+    var body: some View {
+        HStack(spacing: Spacing.chip) {
+            if let cpu = stats.cpu { Text("CPU \(Int(cpu.rounded()))%") }
+            if let used = stats.memory?.used, let total = stats.memory?.total {
+                if stats.cpu != nil { Text(verbatim: "·") }
+                Text("\(Self.gigabytes(used)) of \(Self.gigabytes(total)) GB")
+            }
+            switch stats.thermal {
+            case .serious:
+                Text(verbatim: "·")
+                Text("Hot").foregroundStyle(theme.palette.orange.color)
+            case .critical:
+                Text(verbatim: "·")
+                Text("Too hot, slowing down").foregroundStyle(theme.palette.red.color)
+            default:
+                EmptyView()
+            }
+        }
+        .textStyle(.secondary)
+        .foregroundStyle(theme.palette.inkFaint.color)
+        .lineLimit(1)
+    }
+
+    /// "12" or "12.4": one decimal under 100 GB.
+    static func gigabytes(_ bytes: Double) -> String {
+        let value = bytes / 1_000_000_000
+        return value < 100 ? String(format: "%.1f", value).replacingOccurrences(of: ".0", with: "") : String(Int(value.rounded()))
     }
 }
 

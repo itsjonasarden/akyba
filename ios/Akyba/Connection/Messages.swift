@@ -59,6 +59,8 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     case simulators
     /// The Mac's automations: agents it starts on a schedule.
     case automations
+    /// Starts or stops the Mac's stats (CPU, memory, network, disk, heat).
+    case stats(watch: Bool)
     /// Runs an automation now, as its Run now on the Mac does.
     case runAutomation(id: String)
     /// Pauses an automation (on: false) or resumes it.
@@ -225,6 +227,9 @@ nonisolated extension PhoneMessage: Encodable {
             try container.encode("simulators", forKey: .type)
         case .automations:
             try container.encode("automations", forKey: .type)
+        case .stats(let watch):
+            try container.encode("stats", forKey: .type)
+            try container.encode(watch, forKey: .watch)
         case .runAutomation(let id):
             try container.encode("run_automation", forKey: .type)
             try container.encode(id, forKey: .id)
@@ -249,7 +254,8 @@ nonisolated extension PhoneMessage: Encodable {
 
 /// What the Mac tells the phone.
 nonisolated enum MacMessage: Equatable, Sendable {
-    case welcome(mac: String)
+    /// The Mac's name, and which machine it is when it says.
+    case welcome(mac: String, machine: Machine? = nil)
     case paired(token: String)
     case refused
     case unpaired
@@ -275,6 +281,8 @@ nonisolated enum MacMessage: Equatable, Sendable {
     case simulators([Simulator], control: Bool)
     /// The Mac's automations, as it lists them.
     case automations([Automation])
+    /// How busy and how warm the Mac is.
+    case stats(MachineStats)
     case image(PaneImage)
     case uploadReady(upload: String)
     case uploaded(upload: String, path: String, attached: Int)
@@ -285,7 +293,7 @@ nonisolated enum MacMessage: Equatable, Sendable {
 
 nonisolated extension MacMessage: Decodable {
     private enum Keys: String, CodingKey {
-        case type, mac, token, repos, panes, pane, cols, rows, yours, message, agents
+        case type, mac, token, repos, panes, pane, cols, rows, yours, message, agents, machine
         case defaultAgent = "default_agent"
     }
 
@@ -293,7 +301,7 @@ nonisolated extension MacMessage: Decodable {
         let container = try decoder.container(keyedBy: Keys.self)
         switch try container.decode(String.self, forKey: .type) {
         case "welcome":
-            self = .welcome(mac: try container.decode(String.self, forKey: .mac))
+            self = .welcome(mac: try container.decode(String.self, forKey: .mac), machine: try? container.decodeIfPresent(Machine.self, forKey: .machine))
         case "paired":
             self = .paired(token: try container.decode(String.self, forKey: .token))
         case "refused":
@@ -356,6 +364,8 @@ nonisolated extension MacMessage: Decodable {
         case "upload_failed":
             let answer = try UploadAnswer(from: decoder)
             self = .uploadFailed(upload: answer.upload, message: answer.message ?? "")
+        case "stats":
+            self = .stats(try MachineStats(from: decoder))
         case "automations":
             self = .automations(try AutomationList(from: decoder).items)
         case "simulators":
@@ -1267,5 +1277,66 @@ private nonisolated struct AutomationList: Decodable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         items = try container.decodeIfPresent([Automation].self, forKey: .items) ?? []
+    }
+}
+
+/// Which Mac this is: an id of its own (two Macs can share a name), its model and system.
+nonisolated struct Machine: Decodable, Equatable, Sendable {
+    let id: String
+    var model: String?
+    var os: String?
+}
+
+/// How busy and how warm a Mac is. Any part it couldn't read is nil.
+nonisolated struct MachineStats: Decodable, Equatable, Sendable {
+    enum Thermal: String, Decodable, Sendable { case nominal, fair, serious, critical }
+
+    struct Amount: Decodable, Equatable, Sendable {
+        var used: Double?
+        var free: Double?
+        var total: Double?
+    }
+
+    /// Bytes a second, in and out.
+    struct Traffic: Decodable, Equatable, Sendable {
+        var incoming: Double?
+        var outgoing: Double?
+
+        private enum CodingKeys: String, CodingKey {
+            case incoming = "in"
+            case outgoing = "out"
+        }
+    }
+
+    /// In use across all cores, in percent.
+    var cpu: Double?
+    var cores: Int?
+    var memory: Amount?
+    var network: Traffic?
+    var disk: Amount?
+    var thermal: Thermal?
+    var uptime: Double?
+
+    private enum CodingKeys: String, CodingKey { case cpu, cores, memory, network, disk, thermal, uptime }
+
+    init(cpu: Double? = nil, cores: Int? = nil, memory: Amount? = nil, network: Traffic? = nil, disk: Amount? = nil, thermal: Thermal? = nil, uptime: Double? = nil) {
+        self.cpu = cpu
+        self.cores = cores
+        self.memory = memory
+        self.network = network
+        self.disk = disk
+        self.thermal = thermal
+        self.uptime = uptime
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        cpu = try? container.decodeIfPresent(Double.self, forKey: .cpu)
+        cores = try? container.decodeIfPresent(Int.self, forKey: .cores)
+        memory = try? container.decodeIfPresent(Amount.self, forKey: .memory)
+        network = try? container.decodeIfPresent(Traffic.self, forKey: .network)
+        disk = try? container.decodeIfPresent(Amount.self, forKey: .disk)
+        thermal = try? container.decodeIfPresent(Thermal.self, forKey: .thermal)
+        uptime = try? container.decodeIfPresent(Double.self, forKey: .uptime)
     }
 }

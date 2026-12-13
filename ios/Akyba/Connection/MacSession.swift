@@ -46,6 +46,12 @@ final class MacSession {
     private(set) var conversations: [String: Conversation] = [:]
     /// Each repo's tickets, by repo id, as last read.
     private(set) var tickets: [String: TicketList] = [:]
+    /// Which machine the Mac is, when it said.
+    private(set) var machine: Machine?
+    /// The Mac's stats while something on screen shows them; nil when it hasn't sent any.
+    private(set) var stats: MachineStats?
+    /// How many views show the stats; they're asked for while there's at least one.
+    private var statsWatchers = 0
     /// The Mac's automations, as last read; nil before the first answer.
     private(set) var automations: [Automation]?
     /// Each repo's open pull requests, by repo id, as last read.
@@ -191,8 +197,10 @@ final class MacSession {
 
     private func handle(_ message: MacMessage) {
         switch message {
-        case .welcome(let name):
+        case .welcome(let name, let machine):
             macName = name
+            self.machine = machine
+            if statsWatchers > 0 { send(.stats(watch: true)) }
             status = .connected
             pushes?.connected(self)
             activity.pushes = pushes
@@ -232,6 +240,8 @@ final class MacSession {
             pullRequests[list.repo] = list
         case .automations(let list):
             automations = list
+        case .stats(let stats):
+            self.stats = stats
         case .failed(let message):
             notice = message
         case .changes(let changes):
@@ -593,6 +603,14 @@ final class MacSession {
     /// Moves a pane to a group; nil is Ungrouped.
     func movePane(_ pane: String, to group: String?) {
         send(.movePane(pane: pane, group: group))
+    }
+
+    /// Shows the Mac's stats on one more view, or one fewer; they flow while any shows them.
+    func watchStats(_ on: Bool) {
+        let before = statsWatchers
+        statsWatchers = max(0, statsWatchers + (on ? 1 : -1))
+        if before == 0, statsWatchers > 0 { send(.stats(watch: true)) }
+        if before > 0, statsWatchers == 0 { send(.stats(watch: false)) }
     }
 
     /// Reads the Mac's automations again; what was read before shows meanwhile.
