@@ -46,6 +46,8 @@ final class MacSession {
     private(set) var conversations: [String: Conversation] = [:]
     /// Each repo's tickets, by repo id, as last read.
     private(set) var tickets: [String: TicketList] = [:]
+    /// Each repo's open pull requests, by repo id, as last read.
+    private(set) var pullRequests: [String: PullRequestList] = [:]
     /// The agents installed on the Mac, in its order.
     private(set) var agents: [Agent] = Agent.allCases
     /// The agent the Mac starts when nobody says which (Settings → New agents start).
@@ -224,6 +226,8 @@ final class MacSession {
             openedPane = pane
         case .tickets(let list):
             tickets[list.repo] = list
+        case .pullRequests(let list):
+            pullRequests[list.repo] = list
         case .failed(let message):
             notice = message
         case .changes(let changes):
@@ -565,8 +569,36 @@ final class MacSession {
         send(.sendCheckFailure(pane: pane, check: check))
     }
 
-    func newPane(in repo: String, agent: Agent?) {
-        send(.newPane(repo: repo, agent: agent))
+    func newPane(in repo: String, agent: Agent?, group: String? = nil) {
+        send(.newPane(repo: repo, agent: agent, group: group))
+    }
+
+    /// Makes a group, and moves `pane` into it when one is given; the Mac answers with the panes.
+    func newGroup(_ name: String, in repo: String, moving pane: String? = nil) {
+        send(.newGroup(repo: repo, name: name, pane: pane))
+    }
+
+    func renameGroup(_ group: String, to name: String) {
+        send(.renameGroup(group: group, name: name))
+    }
+
+    func deleteGroup(_ group: String) {
+        send(.deleteGroup(group: group))
+    }
+
+    /// Moves a pane to a group; nil is Ungrouped.
+    func movePane(_ pane: String, to group: String?) {
+        send(.movePane(pane: pane, group: group))
+    }
+
+    /// Reads a repo's pull requests again; what was read before shows meanwhile.
+    func askPullRequests(_ repo: String) {
+        send(.pullRequests(repo: repo))
+    }
+
+    /// Starts an agent on a pull request; the new pane opens when the Mac says it's there.
+    func startPullRequest(_ number: Int, in repo: String, agent: Agent? = nil, group: String? = nil) {
+        send(.startPullRequest(repo: repo, number: number, agent: agent, group: group))
     }
 
     /// Reads a repo's tickets again; what was read before shows meanwhile.

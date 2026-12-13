@@ -1,0 +1,187 @@
+import SwiftUI
+
+/// A repo's open pull requests, folded at the bottom of its card as the Mac's sidebar has them. A
+/// pull request an agent already works on opens its pane; a tap on any other starts the agent the
+/// Mac starts by default, with the repository's first message; a long press offers the others.
+struct PullRequestsSection: View {
+    @Environment(\.theme) private var theme
+    let repo: Repo
+    let session: MacSession
+    @Binding var folded: Bool
+    let open: (String) -> Void
+    let otherAgents: [Agent]
+
+    var body: some View {
+        let list = session.pullRequests[repo.id]
+        VStack(spacing: 0) {
+            Button {
+                folded.toggle()
+                if !folded { session.askPullRequests(repo.id) }
+            } label: {
+                HStack(spacing: Spacing.iconGap) {
+                    AkybaIcon(name: folded ? "chevron-right" : "chevron-down", size: IconSize.inline)
+                        .foregroundStyle(theme.palette.inkFaint.color)
+                    AkybaIcon(name: "git-pull-request", size: IconSize.inline)
+                        .foregroundStyle(theme.palette.inkMuted.color)
+                    Text("Pull requests")
+                        .textStyle(.name)
+                        .foregroundStyle(theme.palette.inkMuted.color)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let list {
+                        Text(verbatim: "\(list.items.count)")
+                            .textStyle(.secondary)
+                            .foregroundStyle(theme.palette.inkFaint.color)
+                    }
+                }
+                .padding(.horizontal, Spacing.edge)
+                .frame(minHeight: Size.row)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if !folded {
+                if let error = list?.error {
+                    Hairline()
+                    note(error, tint: theme.palette.red.color)
+                } else if let list, list.items.isEmpty {
+                    Hairline()
+                    note(String(localized: "No open pull requests."), tint: theme.palette.inkFaint.color)
+                } else if list == nil {
+                    Hairline()
+                    note(String(localized: "Reading pull requests…"), tint: theme.palette.inkFaint.color)
+                }
+                ForEach(list?.items ?? []) { item in
+                    Hairline()
+                    Button { tapped(item) } label: { PullRequestRow(item: item, working: item.pane.flatMap(session.pane)) }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            ForEach(otherAgents, id: \.self) { agent in
+                                Button { session.startPullRequest(item.number, in: repo.id, agent: agent) } label: {
+                                    Label { Text("Start with \(agent.displayName)") } icon: { Image(agent.icon) }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+        // The count shows while folded, as on the Mac, so the list is read once on the way in.
+        .onAppear { if list == nil { session.askPullRequests(repo.id) } }
+    }
+
+    private func note(_ words: String, tint: Color) -> some View {
+        Text(words)
+            .textStyle(.secondary)
+            .foregroundStyle(tint)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Spacing.edge)
+            .frame(minHeight: Size.row)
+    }
+
+    private func tapped(_ item: PullRequestList.Item) {
+        if let pane = item.pane, session.pane(pane) != nil {
+            open(pane)
+        } else {
+            session.startPullRequest(item.number, in: repo.id)
+        }
+    }
+}
+
+/// A pull request: its number and title, then its checks, author, age and whether it's a draft,
+/// and the pane on it if one is.
+private struct PullRequestRow: View {
+    @Environment(\.theme) private var theme
+    let item: PullRequestList.Item
+    let working: Pane?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.iconGap) {
+            VStack(alignment: .leading, spacing: 2) {
+                (Text(verbatim: "#\(item.number)  ").foregroundStyle(theme.palette.inkMuted.color)
+                    + Text(item.title).foregroundStyle(theme.palette.ink.color))
+                    .textStyle(.name)
+                    .lineLimit(2)
+                HStack(spacing: Spacing.between) {
+                    if let check = checkIcon {
+                        AkybaIcon(name: check.icon, size: IconSize.inline).foregroundStyle(check.tint)
+                    }
+                    Text(item.author)
+                    if let updated = item.updated {
+                        Text(updated, format: .relative(presentation: .named, unitsStyle: .abbreviated))
+                    }
+                    if item.draft { Text("draft").foregroundStyle(theme.palette.inkFaint.color) }
+                }
+                .textStyle(.secondary)
+                .foregroundStyle(theme.palette.inkMuted.color)
+                .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let working {
+                StateMark(state: working.state)
+                    .accessibilityLabel(Text("An agent works on it"))
+            }
+        }
+        .padding(.horizontal, Spacing.edge)
+        .padding(.top, 11)
+        .padding(.bottom, 13)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The checks' icon in the colour that says how they went, as on the Mac.
+    private var checkIcon: (icon: String, tint: Color)? {
+        switch item.checks {
+        case .passing: ("square-check", theme.palette.termGreen.color)
+        case .failing: ("square-x", theme.palette.red.color)
+        case .pending: ("square-dot", theme.palette.inkMuted.color)
+        case .none: nil
+        }
+    }
+}
+
+/// Asks for a group's name: a new group, or a new name for one.
+struct GroupNameSheet: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @FocusState private var focused: Bool
+    let naming: Naming
+    let session: MacSession
+
+    var body: some View {
+        let renaming = naming.group != nil
+        VStack(alignment: .leading, spacing: Spacing.between) {
+            Text(renaming ? "Rename the group" : "New group")
+                .textStyle(.name)
+                .foregroundStyle(theme.palette.ink.color)
+            AkybaField(text: $text, prompt: String(localized: "Name"))
+                .focused($focused)
+                .submitLabel(.done)
+                .onSubmit(save)
+            Button(renaming ? String(localized: "Rename") : String(localized: "Make group"), action: save)
+                .buttonStyle(.akybaPrimary)
+                .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+                .padding(.top, Spacing.between)
+        }
+        .padding(Spacing.edge)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(theme.palette.ground.color)
+        .presentationDetents([.height(220)])
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(0)
+        .presentationBackground(theme.palette.ground.color)
+        .onAppear {
+            text = naming.current
+            focused = true
+        }
+    }
+
+    private func save() {
+        let name = text.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        if let group = naming.group {
+            session.renameGroup(group, to: name)
+        } else {
+            session.newGroup(name, in: naming.repo, moving: naming.pane)
+        }
+        dismiss()
+    }
+}

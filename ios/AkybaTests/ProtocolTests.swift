@@ -54,6 +54,58 @@ struct ProtocolTests {
         #expect(try write(.newPane(repo: "/code/acme-web", agent: .codex)) == #"{"agent":"codex","repo":"\/code\/acme-web","type":"new_pane"}"#)
     }
 
+    @Test func readsGroupsAndPullRequests() throws {
+        func read(_ json: String) throws -> MacMessage { try JSONDecoder().decode(MacMessage.self, from: Data(json.utf8)) }
+        let list = """
+        {"type":"panes","repos":[{"id":"/code/acme-web","name":"acme-web","pull_requests":true,
+           "groups":[{"id":"g1","name":"Billing"},{"id":"g2","name":"Webhooks and payments"}]}],
+         "panes":[{"id":"1-2","repo":"/code/acme-web","name":"ABC-236","state":"working","agent":"claude","waiting":null,"details":{},"group":"g1"},
+          {"id":"1-3","repo":"/code/acme-web","name":"zsh","state":"shell","agent":null,"waiting":null,"details":{}}]}
+        """
+        guard case .panes(let repos, let panes, _, _) = try read(list) else {
+            Issue.record("not a pane list")
+            return
+        }
+        #expect(repos[0].groups == [PaneGroup(id: "g1", name: "Billing"), PaneGroup(id: "g2", name: "Webhooks and payments")])
+        #expect(repos[0].pullRequests)
+        #expect(panes[0].group == "g1")
+        #expect(panes[1].group == nil)
+        // An older Mac says nothing of either.
+        #expect(try JSONDecoder().decode(Repo.self, from: Data(#"{"id":"/r","name":"r"}"#.utf8)) == Repo(id: "/r", name: "r"))
+
+        let pulls = """
+        {"type":"pull_requests","repo":"/code/acme-web","items":[
+          {"number":171,"title":"Retry failed webhooks with backoff","author":"sam-acme","branch":"retry-webhooks","draft":false,"checks":"passing","updated":1765630000,"pane":"1-2"},
+          {"number":163,"title":"Dark mode for the admin pages","author":"kim-acme","branch":"admin-dark","draft":true,"checks":"something_new","updated":"2026-12-11T10:00:00Z"}]}
+        """
+        guard case .pullRequests(let found) = try read(pulls) else {
+            Issue.record("not pull requests")
+            return
+        }
+        #expect(found.items.map(\.number) == [171, 163])
+        #expect(found.items[0].checks == .passing)
+        #expect(found.items[0].pane == "1-2")
+        #expect(found.items[1].draft)
+        #expect(found.items[1].checks == .none)
+        #expect(found.items[1].updated != nil)
+    }
+
+    @Test func writesGroupAndPullRequestMessages() throws {
+        let write = { (message: PhoneMessage) in
+            String(decoding: try JSONSerialization.data(
+                withJSONObject: try JSONSerialization.jsonObject(with: JSONEncoder().encode(message)),
+                options: [.sortedKeys]
+            ), as: UTF8.self)
+        }
+        #expect(try write(.newPane(repo: "/r", agent: nil, group: "g1")) == #"{"agent":null,"group":"g1","repo":"\/r","type":"new_pane"}"#)
+        #expect(try write(.newGroup(repo: "/r", name: "Billing", pane: "1-2")) == #"{"name":"Billing","pane":"1-2","repo":"\/r","type":"new_group"}"#)
+        #expect(try write(.renameGroup(group: "g1", name: "Invoices")) == #"{"group":"g1","name":"Invoices","type":"rename_group"}"#)
+        #expect(try write(.deleteGroup(group: "g1")) == #"{"group":"g1","type":"delete_group"}"#)
+        #expect(try write(.movePane(pane: "1-2", group: nil)) == #"{"group":null,"pane":"1-2","type":"move_pane"}"#)
+        #expect(try write(.pullRequests(repo: "/r")) == #"{"repo":"\/r","type":"pull_requests"}"#)
+        #expect(try write(.startPullRequest(repo: "/r", number: 171, agent: .codex, group: "g2")) == #"{"agent":"codex","group":"g2","number":171,"repo":"\/r","type":"start_pull_request"}"#)
+    }
+
     @Test func writesPushRegistration() throws {
         let data = try JSONEncoder().encode(PhoneMessage.registerPush(device: "h1", activity: nil, activityStart: "h2", key: "k"))
         let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: String])

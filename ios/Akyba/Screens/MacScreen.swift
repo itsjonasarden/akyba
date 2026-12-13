@@ -12,6 +12,9 @@ struct MacScreen: View {
     @State private var simulatorWanted = false
     @State private var simulator: Simulator?
     @State private var ticketsOf: Repo?
+    @State private var naming: Naming?
+    /// Which groups are folded, and which pull request lists open, by repo: kept on this phone.
+    @AppStorage("akybaFolded") private var foldedWords = ""
     let session: MacSession
 
     var body: some View {
@@ -57,6 +60,9 @@ struct MacScreen: View {
             }
         }
         .fullScreenCover(item: $simulator) { SimulatorScreen(session: session, simulator: $0) }
+        .sheet(item: $naming) { naming in
+            GroupNameSheet(naming: naming, session: session)
+        }
         .sheet(item: $ticketsOf) { repo in
             TicketsSheet(repo: repo, session: session) { model.opened = PaneLink(id: $0) }
         }
@@ -127,15 +133,24 @@ struct MacScreen: View {
                     VStack(spacing: Spacing.between) {
                         SectionLabel(text: String(localized: "Panes"))
                         ForEach(session.repos) { repo in
-                            RepoCard(repo: repo, panes: session.panes.filter { $0.repo == repo.id }, defaultAgent: session.defaultAgent, otherAgents: session.otherAgents, open: { model.opened = PaneLink(id: $0) }, tickets: { ticketsOf = repo }) { agent in
-                                session.newPane(in: repo.id, agent: agent)
-                            }
+                            RepoCard(repo: repo, panes: session.panes.filter { $0.repo == repo.id }, defaultAgent: session.defaultAgent, otherAgents: session.otherAgents,
+                                     session: session, open: { model.opened = PaneLink(id: $0) }, tickets: { ticketsOf = repo }, name: { naming = $0 }, new: { agent, group in
+                                session.newPane(in: repo.id, agent: agent, group: group)
+                            }, folded: foldedBinding)
                         }
                     }
                     .padding(.horizontal, Spacing.edge)
                     .padding(.top, Spacing.between)
                 }
             }
+        }
+    }
+
+    private var foldedBinding: Binding<Set<String>> {
+        Binding {
+            Set(foldedWords.split(separator: "\n").map(String.init))
+        } set: {
+            foldedWords = $0.sorted().joined(separator: "\n")
         }
     }
 
@@ -161,7 +176,8 @@ struct PaneLink: Hashable {
     let id: String
 }
 
-/// A repo's panes, under its name and its +.
+/// A repo's panes, under its name and its +. With groups, the panes sit under their group's
+/// line, Ungrouped first, as the Mac's sidebar lists them; its pull requests fold at the bottom.
 private struct RepoCard: View {
     @Environment(\.theme) private var theme
     let repo: Repo
@@ -169,10 +185,15 @@ private struct RepoCard: View {
     /// The agent New agent starts, and the others a long press offers.
     let defaultAgent: Agent
     let otherAgents: [Agent]
+    let session: MacSession
     let open: (String) -> Void
     /// The repo's tickets, when a tracker is connected.
     let tickets: () -> Void
-    let new: (Agent?) -> Void
+    /// Asks for a group's name: a new one (moving the pane given), or a new name for one.
+    let name: (Naming) -> Void
+    /// A new pane: its agent (nil is a terminal) and its group (nil is Ungrouped).
+    let new: (Agent?, String?) -> Void
+    @Binding var folded: Set<String>
 
     var body: some View {
         VStack(spacing: 0) {
@@ -182,36 +203,180 @@ private struct RepoCard: View {
                     .foregroundStyle(theme.palette.ink.color)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
-                // Everything that starts something, under one +: the Mac's agents, a terminal, and
-                // an agent on a ticket when a tracker is connected.
-                MenuButton(testName: "new", accessibilityLabel: String(localized: "New in \(repo.name)")) {
-                    // The default agent starts without asking; a long press offers the other.
-                    var entries: [Menus.Entry] = [
-                        .item(.init(icon: defaultAgent.icon, title: String(localized: "New agent"),
-                                    more: otherAgents.map { agent in Menus.Tile(icon: agent.icon, label: String(localized: "New \(agent.displayName) agent")) { new(agent) } }) { new(defaultAgent) }),
-                        .item(.init(icon: "square-terminal", title: String(localized: "Terminal")) { new(nil) }),
-                    ]
-                    if repo.tracker != nil {
-                        entries.append(.item(.init(icon: "tag", title: String(localized: "From a ticket"), action: tickets)))
-                    }
-                    return entries
-                } label: {
-                    AkybaIcon(name: "plus", size: IconSize.control)
-                        .foregroundStyle(theme.palette.ink.color)
-                        .frame(width: Size.target, height: Size.target)
-                }
+                NewButton(label: String(localized: "New in \(repo.name)"), testName: "new", defaultAgent: defaultAgent, otherAgents: otherAgents,
+                          tickets: repo.tracker == nil ? nil : tickets) { new($0, nil) }
             }
             .padding(.leading, Spacing.edge)
             // The + glyph's own edge in line with the rows' pull requests and counts under it.
             .padding(.trailing, Spacing.edge - (Size.target - IconSize.control) / 2 - 2)
             .frame(minHeight: 48)
-            ForEach(panes) { pane in
+            if repo.groups.isEmpty {
+                rows(panes)
+            } else {
+                let ungrouped = panes.filter { pane in pane.group == nil || !repo.groups.contains { $0.id == pane.group } }
+                if !ungrouped.isEmpty {
+                    section(id: nil, name: String(localized: "Ungrouped"), icon: "inbox", panes: ungrouped)
+                }
+                ForEach(repo.groups) { group in
+                    section(id: group.id, name: group.name, icon: "layers", panes: panes.filter { $0.group == group.id })
+                }
+            }
+            if repo.pullRequests {
                 Hairline()
-                Button { open(pane.id) } label: { PaneRow(pane: pane) }
-                    .buttonStyle(.plain)
+                PullRequestsSection(repo: repo, session: session, folded: foldBinding(Self.pullRequestsKey(repo)), open: open, otherAgents: otherAgents)
             }
         }
         .panel()
+    }
+
+    /// Pull requests start folded, so their key marks them open rather than folded.
+    static func pullRequestsKey(_ repo: Repo) -> String { repo.id + "\u{1}pull requests open" }
+
+    private func foldBinding(_ key: String) -> Binding<Bool> {
+        let isPullRequests = key == Self.pullRequestsKey(repo)
+        return Binding {
+            isPullRequests ? !folded.contains(key) : folded.contains(key)
+        } set: { fold in
+            if fold != isPullRequests { folded.insert(key) } else { folded.remove(key) }
+        }
+    }
+
+    @ViewBuilder private func section(id: String?, name: String, icon: String, panes: [Pane]) -> some View {
+        let key = repo.id + "\u{1}" + (id ?? "")
+        let isFolded = folded.contains(key)
+        Hairline()
+        GroupLine(name: name, icon: icon, panes: panes, folded: isFolded, defaultAgent: defaultAgent, otherAgents: otherAgents,
+                  toggle: { foldBinding(key).wrappedValue.toggle() }, new: { new($0, id) })
+            .contextMenu {
+                if let id {
+                    Button { self.name(Naming(repo: repo.id, group: id, current: name)) } label: { Label(String(localized: "Rename"), image: "pencil") }
+                    Button(role: .destructive) { session.deleteGroup(id) } label: { Label(String(localized: "Delete group"), image: "trash") }
+                }
+            }
+        if !isFolded { rows(panes, in: id) }
+    }
+
+    @ViewBuilder private func rows(_ panes: [Pane], in group: String? = nil) -> some View {
+        ForEach(panes) { pane in
+            Hairline()
+            Button { open(pane.id) } label: { PaneRow(pane: pane) }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    // Moving between groups, as a pane's menu does on the Mac.
+                    if pane.group != nil, !repo.groups.isEmpty {
+                        Button { session.movePane(pane.id, to: nil) } label: { Label(String(localized: "Ungrouped"), image: "inbox") }
+                    }
+                    ForEach(repo.groups.filter { $0.id != pane.group }) { other in
+                        Button { session.movePane(pane.id, to: other.id) } label: { Label(other.name, image: "layers") }
+                    }
+                    Button { name(Naming(repo: repo.id, pane: pane.id)) } label: { Label(String(localized: "New group…"), image: "plus") }
+                }
+        }
+    }
+}
+
+/// What a group's name is being asked for: a new group (with the pane to move into it), or a new
+/// name for one.
+struct Naming: Identifiable {
+    let repo: String
+    var group: String?
+    var pane: String?
+    var current = ""
+    var id: String { repo + (group ?? "") + (pane ?? "") }
+}
+
+/// The + that starts something: the Mac's agents, a terminal, and an agent on a ticket when a
+/// tracker is connected. The default agent starts without asking; a long press offers the others.
+private struct NewButton: View {
+    @Environment(\.theme) private var theme
+    let label: String
+    var testName: String?
+    let defaultAgent: Agent
+    let otherAgents: [Agent]
+    var tickets: (() -> Void)?
+    let new: (Agent?) -> Void
+
+    var body: some View {
+        MenuButton(testName: testName, accessibilityLabel: label) {
+            var entries: [Menus.Entry] = [
+                .item(.init(icon: defaultAgent.icon, title: String(localized: "New agent"),
+                            more: otherAgents.map { agent in Menus.Tile(icon: agent.icon, label: String(localized: "New \(agent.displayName) agent")) { new(agent) } }) { new(defaultAgent) }),
+                .item(.init(icon: "square-terminal", title: String(localized: "Terminal")) { new(nil) }),
+            ]
+            if let tickets {
+                entries.append(.item(.init(icon: "tag", title: String(localized: "From a ticket"), action: tickets)))
+            }
+            return entries
+        } label: {
+            AkybaIcon(name: "plus", size: IconSize.control)
+                .foregroundStyle(theme.palette.ink.color)
+                .frame(width: Size.target, height: Size.target)
+        }
+    }
+}
+
+/// A group's line: its chevron, icon and name, then its panes' states and how many, and its own +.
+/// A tap folds or unfolds it.
+private struct GroupLine: View {
+    @Environment(\.theme) private var theme
+    let name: String
+    let icon: String
+    let panes: [Pane]
+    let folded: Bool
+    let defaultAgent: Agent
+    let otherAgents: [Agent]
+    let toggle: () -> Void
+    let new: (Agent?) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: toggle) {
+                HStack(spacing: Spacing.iconGap) {
+                    AkybaIcon(name: folded ? "chevron-right" : "chevron-down", size: IconSize.inline)
+                        .foregroundStyle(theme.palette.inkFaint.color)
+                    AkybaIcon(name: icon, size: IconSize.inline)
+                        .foregroundStyle(theme.palette.inkMuted.color)
+                    Text(name)
+                        .textStyle(.name)
+                        .foregroundStyle(theme.palette.inkMuted.color)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    GroupMarks(panes: panes)
+                }
+                .padding(.leading, Spacing.edge)
+                .frame(minHeight: Size.row)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(folded ? String(localized: "\(name), \(panes.count) panes, folded") : String(localized: "\(name), \(panes.count) panes")))
+            NewButton(label: String(localized: "New in \(name)"), defaultAgent: defaultAgent, otherAgents: otherAgents, new: new)
+                .padding(.trailing, Spacing.edge - (Size.target - IconSize.control) / 2 - 2)
+        }
+    }
+}
+
+/// A group's panes at a glance, as the Mac's group rows show them: one mark per state that wants
+/// attention or works (with how many when more than one), then the count.
+private struct GroupMarks: View {
+    @Environment(\.theme) private var theme
+    let panes: [Pane]
+
+    var body: some View {
+        HStack(spacing: Spacing.between) {
+            ForEach([AgentState.needsYou, .yourTurn, .working], id: \.self) { state in
+                let count = panes.filter { $0.state == state }.count
+                if count > 0 {
+                    HStack(spacing: Spacing.chip) {
+                        StateMark(state: state)
+                        if count > 1 { Text(verbatim: "\(count)") }
+                    }
+                }
+            }
+            Text(verbatim: "\(panes.count)")
+                .foregroundStyle(theme.palette.inkFaint.color)
+        }
+        .textStyle(.secondary)
+        .foregroundStyle(theme.palette.inkMuted.color)
     }
 }
 

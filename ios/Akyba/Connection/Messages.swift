@@ -18,7 +18,19 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     case fixCI(pane: String)
     case sendReviewComments(pane: String)
     case sendCheckFailure(pane: String, check: String)
-    case newPane(repo: String, agent: Agent?)
+    /// A new pane in a repo, in one of its groups when `group` says which (none is Ungrouped).
+    case newPane(repo: String, agent: Agent?, group: String? = nil)
+    /// Makes a group in a repo, and moves `pane` into it when one is given.
+    case newGroup(repo: String, name: String, pane: String? = nil)
+    case renameGroup(group: String, name: String)
+    /// Deletes a group; its panes go back to Ungrouped, as on the Mac.
+    case deleteGroup(group: String)
+    /// Moves a pane to a group; nil is Ungrouped.
+    case movePane(pane: String, group: String?)
+    /// A repo's open pull requests, read with the Mac's gh.
+    case pullRequests(repo: String)
+    /// Starts an agent on a pull request, as the Mac's own Start does.
+    case startPullRequest(repo: String, number: Int, agent: Agent?, group: String? = nil)
     /// A repo's tickets, from the tracker the Mac has connected.
     case tickets(repo: String)
     /// Starts an agent on a ticket, as the Mac's own Start does.
@@ -56,7 +68,7 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
 nonisolated extension PhoneMessage: Encodable {
     private enum Keys: String, CodingKey {
         case type, token, name, pane, cols, rows, text, allow, check, repo, agent
-        case submit
+        case submit, group, number
         case device, activity, key, scope, path, before, code, follow, udid, watch, width, id, upload, mime, size, insert, sha256, offset, length
         case activityStart = "activity_start"
     }
@@ -108,10 +120,37 @@ nonisolated extension PhoneMessage: Encodable {
             try container.encode("send_check_failure", forKey: .type)
             try container.encode(pane, forKey: .pane)
             try container.encode(check, forKey: .check)
-        case .newPane(let repo, let agent):
+        case .newPane(let repo, let agent, let group):
             try container.encode("new_pane", forKey: .type)
             try container.encode(repo, forKey: .repo)
             try container.encode(agent?.rawValue, forKey: .agent)
+            try container.encodeIfPresent(group, forKey: .group)
+        case .newGroup(let repo, let name, let pane):
+            try container.encode("new_group", forKey: .type)
+            try container.encode(repo, forKey: .repo)
+            try container.encode(name, forKey: .name)
+            try container.encodeIfPresent(pane, forKey: .pane)
+        case .renameGroup(let group, let name):
+            try container.encode("rename_group", forKey: .type)
+            try container.encode(group, forKey: .group)
+            try container.encode(name, forKey: .name)
+        case .deleteGroup(let group):
+            try container.encode("delete_group", forKey: .type)
+            try container.encode(group, forKey: .group)
+        case .movePane(let pane, let group):
+            try container.encode("move_pane", forKey: .type)
+            try container.encode(pane, forKey: .pane)
+            // Null, said out loud, is Ungrouped.
+            try container.encode(group, forKey: .group)
+        case .pullRequests(let repo):
+            try container.encode("pull_requests", forKey: .type)
+            try container.encode(repo, forKey: .repo)
+        case .startPullRequest(let repo, let number, let agent, let group):
+            try container.encode("start_pull_request", forKey: .type)
+            try container.encode(repo, forKey: .repo)
+            try container.encode(number, forKey: .number)
+            try container.encodeIfPresent(agent, forKey: .agent)
+            try container.encodeIfPresent(group, forKey: .group)
         case .tickets(let repo):
             try container.encode("tickets", forKey: .type)
             try container.encode(repo, forKey: .repo)
@@ -209,6 +248,8 @@ nonisolated enum MacMessage: Equatable, Sendable {
     case diff(FileDiff)
     case conversation(Conversation)
     case tickets(TicketList)
+    /// A repo's open pull requests.
+    case pullRequests(PullRequestList)
     /// The newest page of a followed pane's conversation, then `chatUpdate` as it grows.
     case chat(Conversation)
     /// New or changed turns of a followed pane, to put in by id.
@@ -277,6 +318,8 @@ nonisolated extension MacMessage: Decodable {
             self = .conversation(try Conversation(from: decoder))
         case "tickets":
             self = .tickets(try TicketList(from: decoder))
+        case "pull_requests":
+            self = .pullRequests(try PullRequestList(from: decoder))
         case "chat":
             self = .chat(try Conversation(from: decoder))
         case "chat_update":
@@ -324,11 +367,106 @@ nonisolated enum Agent: String, Codable, Equatable, Sendable, CaseIterable {
 }
 
 /// A repo open on the Mac.
-nonisolated struct Repo: Decodable, Equatable, Sendable, Identifiable {
+nonisolated struct Repo: Equatable, Sendable, Identifiable {
     let id: String
     let name: String
     /// The tracker its tickets come from ("ClickUp"), when one is connected.
     var tracker: String?
+    /// Its groups of panes, in the Mac's order. Ungrouped isn't one: it's every pane without a group.
+    var groups: [PaneGroup] = []
+    /// Whether the Mac can list its pull requests (gh is signed in).
+    var pullRequests = false
+}
+
+nonisolated extension Repo: Decodable {
+    private enum CodingKeys: String, CodingKey {
+        case id, name, tracker, groups
+        case pullRequests = "pull_requests"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        tracker = try container.decodeIfPresent(String.self, forKey: .tracker)
+        groups = (try? container.decodeIfPresent([PaneGroup].self, forKey: .groups)) ?? []
+        pullRequests = (try? container.decodeIfPresent(Bool.self, forKey: .pullRequests)) ?? false
+    }
+}
+
+/// A group of panes the user made on the Mac or here.
+nonisolated struct PaneGroup: Decodable, Equatable, Hashable, Sendable, Identifiable {
+    let id: String
+    let name: String
+}
+
+/// A repo's open pull requests, as the Mac's Pull requests section lists them.
+nonisolated struct PullRequestList: Decodable, Equatable, Sendable {
+    let repo: String
+    let items: [Item]
+    /// gh's own words when they couldn't be read.
+    var error: String?
+
+    struct Item: Decodable, Equatable, Sendable, Identifiable {
+        enum Checks: String, Decodable, Sendable { case passing, failing, pending, none }
+
+        let number: Int
+        let title: String
+        let author: String
+        let branch: String
+        var draft = false
+        var checks: Checks = .none
+        /// When it last changed.
+        var updated: Date?
+        /// The pane already on it.
+        var pane: String?
+        var id: Int { number }
+
+        private enum CodingKeys: String, CodingKey { case number, title, author, branch, draft, checks, updated, pane }
+
+        init(number: Int, title: String, author: String, branch: String, draft: Bool = false, checks: Checks = .none, updated: Date? = nil, pane: String? = nil) {
+            self.number = number
+            self.title = title
+            self.author = author
+            self.branch = branch
+            self.draft = draft
+            self.checks = checks
+            self.updated = updated
+            self.pane = pane
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            number = try container.decode(Int.self, forKey: .number)
+            title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
+            author = try container.decodeIfPresent(String.self, forKey: .author) ?? ""
+            branch = try container.decodeIfPresent(String.self, forKey: .branch) ?? ""
+            draft = (try? container.decodeIfPresent(Bool.self, forKey: .draft)) ?? false
+            checks = (try? container.decodeIfPresent(Checks.self, forKey: .checks)) ?? .none
+            // Seconds since 1970, or an ISO date as gh writes them.
+            if let seconds = try? container.decodeIfPresent(Double.self, forKey: .updated) {
+                updated = Date(timeIntervalSince1970: seconds)
+            } else if let text = try? container.decodeIfPresent(String.self, forKey: .updated) {
+                updated = ISO8601DateFormatter().date(from: text)
+            }
+            pane = try container.decodeIfPresent(String.self, forKey: .pane)
+        }
+    }
+
+    init(repo: String, items: [Item], error: String? = nil) {
+        self.repo = repo
+        self.items = items
+        self.error = error
+    }
+
+    private enum CodingKeys: String, CodingKey { case repo, items, error }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        repo = try container.decode(String.self, forKey: .repo)
+        items = try container.decodeIfPresent([Item].self, forKey: .items) ?? []
+        error = try container.decodeIfPresent(String.self, forKey: .error)
+    }
 }
 
 /// A repo's tickets, as the Mac's Tickets panel lists them.
@@ -412,13 +550,15 @@ nonisolated struct Pane: Decodable, Equatable, Sendable, Identifiable {
     /// The model its agent runs ("Opus 5.5") and how full its context is, in percent.
     var model: String?
     var context: Double?
+    /// The group it's in, by id; nil is Ungrouped.
+    var group: String?
 
     struct Server: Decodable, Equatable, Hashable, Sendable {
         let port: Int
         let url: URL
     }
 
-    private enum CodingKeys: String, CodingKey { case id, repo, name, state, agent, waiting, details, servers, model, context }
+    private enum CodingKeys: String, CodingKey { case id, repo, name, state, agent, waiting, details, servers, model, context, group }
 
     init(id: String, repo: String, name: String, state: AgentState, agent: Agent?, waiting: Waiting?, details: Details, servers: [Server] = []) {
         self.id = id
@@ -443,6 +583,7 @@ nonisolated struct Pane: Decodable, Equatable, Sendable, Identifiable {
         servers = (try? container.decodeIfPresent([Server].self, forKey: .servers)) ?? []
         model = try? container.decodeIfPresent(String.self, forKey: .model)
         context = try? container.decodeIfPresent(Double.self, forKey: .context)
+        group = try? container.decodeIfPresent(String.self, forKey: .group)
     }
 
     /// Where a link to this Mac's localhost opens from the phone: the pane's server on that port.
