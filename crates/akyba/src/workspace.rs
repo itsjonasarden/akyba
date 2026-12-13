@@ -1666,7 +1666,7 @@ impl Workspace {
 
     /// Reviewing a change opens it in the editor panel; new changes refresh an open review.
     fn follow_changes(changes: &Entity<ChangesView>, window: &mut Window, cx: &mut Context<Self>) -> Subscription {
-        cx.subscribe_in(changes, window, |this, changes, event: &ChangesEvent, _, cx| match event {
+        cx.subscribe_in(changes, window, |this, changes, event: &ChangesEvent, window, cx| match event {
             ChangesEvent::Open { files, scope, path } => {
                 let repo = changes.read(cx).repo().to_owned();
                 this.editor.update(cx, |editor, cx| editor.review(files.clone(), *scope, path, &repo, cx));
@@ -1675,6 +1675,10 @@ impl Workspace {
             }
             ChangesEvent::Updated { files, scope } => {
                 this.editor.update(cx, |editor, cx| editor.refresh_review(files.clone(), *scope, cx));
+            }
+            ChangesEvent::Resolve { message } => {
+                let repo = changes.read(cx).repo().to_owned();
+                this.send_to_agent(&repo, message, window, cx);
             }
         })
     }

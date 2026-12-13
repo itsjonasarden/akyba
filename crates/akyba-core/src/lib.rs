@@ -13,6 +13,7 @@ pub mod choices;
 pub mod clickup;
 pub mod codex_sessions;
 pub mod codex_usage;
+pub mod conflicts;
 pub mod dbt;
 pub mod file_icon;
 pub mod files;

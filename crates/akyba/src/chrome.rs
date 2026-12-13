@@ -410,6 +410,12 @@ pub fn selection() -> impl IntoElement {
     cut_surface(theme::color(color::INK), theme::tone(tone::CONTROL), 1., control_cut(), Cut::TopRight)
 }
 
+/// A notice's outline, under its children: a 1px edge in `edge` round no fill, its top right corner
+/// cut as a button's is, drawn as one stroke.
+pub fn notice_outline(edge: gpui_kit::Hsla) -> impl IntoElement {
+    cut_surface(edge, gpui_kit::transparent_black(), 1., control_cut(), Cut::TopRight)
+}
+
 /// The hover, under a clickable line's children: a quieter `selection`, shown only while
 /// the pointer is over the hover group `group`.
 pub fn hover_outline(group: &'static str) -> impl IntoElement {

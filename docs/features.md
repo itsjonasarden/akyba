@@ -176,6 +176,11 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - **Changes**: every changed file, for your uncommitted work or the whole branch, with a diff for
   each and checkboxes to stage them. "Review this branch", under them, reviews everything the branch
   has that the default branch hasn't, uncommitted work too.
+- **Conflicts**: when a merge, rebase, cherry-pick or revert stops on conflicts, Changes says so at
+  its top ("Conflicts in 3 files", and what stopped) and lists those files first. Resolve with your
+  agent asks the agent working in that checkout, or a new one there, to resolve them keeping what
+  both sides meant, run the tests and continue; Akyba never continues or aborts it itself. The
+  phone shows the same and can ask too.
 - **Several changes at once**: ⌘-click and ⇧-click pick several files in Changes; a right click on one of
   them stages, unstages or reverts them all (reverting asks first, naming how
   many), and Copy paths puts their paths on the clipboard.

@@ -43,10 +43,14 @@ pub enum ChangesEvent {
     Open { files: Vec<DiffFile>, scope: Scope, path: String },
     /// The changes were read again; an open review should show the new ones.
     Updated { files: Vec<DiffFile>, scope: Scope },
+    /// Ask the agent working in the checkout to resolve its conflicts, with this message.
+    Resolve { message: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Group {
+    /// Files a merge, rebase, cherry-pick or revert stopped on: first, as they need you.
+    Conflicted,
     Tracked,
     Untracked,
 }
@@ -54,6 +58,7 @@ enum Group {
 impl Group {
     fn label(self) -> &'static str {
         match self {
+            Self::Conflicted => "Conflicts",
             Self::Tracked => "Tracked",
             Self::Untracked => "Untracked",
         }
@@ -90,6 +95,8 @@ pub struct ChangesView {
     reviewing_branch: bool,
     /// The last staging that failed, until the next one works.
     problem: Option<String>,
+    /// Conflicts a merge, rebase, cherry-pick or revert stopped on, while there are any.
+    conflicts: Option<akyba_core::conflicts::Conflicts>,
 }
 
 impl EventEmitter<ChangesEvent> for ChangesView {}
@@ -115,6 +122,7 @@ impl ChangesView {
             loaded: false,
             reviewing_branch: false,
             problem: None,
+            conflicts: None,
         };
         view.reload(cx);
         view
@@ -125,7 +133,7 @@ impl ChangesView {
         let repo = self.repo.clone();
         let branch_too = self.reviewing_branch;
         cx.spawn(async move |this, cx| {
-            let (patch, files, changes, commits_past_base, branch) = cx
+            let (patch, files, changes, commits_past_base, branch, conflicts) = cx
                 .background_spawn(async move {
                     let patch = git::patch(&repo, Scope::Uncommitted);
                     let files = DiffFile::parse(&patch).unwrap_or_default();
@@ -136,13 +144,15 @@ impl ChangesView {
                         let files = DiffFile::parse(&patch).unwrap_or_default();
                         (patch, files)
                     });
-                    (patch, files, changes, git::commits_past_base(&repo), branch)
+                    let conflicts = akyba_core::conflicts::read(&repo);
+                    (patch, files, changes, git::commits_past_base(&repo), branch, conflicts)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.files = files;
                 this.changes = changes;
                 this.commits_past_base = commits_past_base;
+                this.conflicts = conflicts;
                 this.loaded = true;
                 this.rebuild_items();
                 if patch != this.patches.0 {
@@ -162,8 +172,16 @@ impl ChangesView {
     }
 
     fn group_of(&self, file: &DiffFile) -> Group {
+        if self.is_conflicted(file) {
+            return Group::Conflicted;
+        }
         let untracked = self.changes.get(file.path().as_ref() as &str).is_some_and(|change| change.untracked);
         if untracked { Group::Untracked } else { Group::Tracked }
+    }
+
+    fn is_conflicted(&self, file: &DiffFile) -> bool {
+        let path = file.path();
+        self.conflicts.as_ref().is_some_and(|conflicts| conflicts.files.iter().any(|conflicted| *conflicted == *path))
     }
 
     fn files_in(&self, group: Group) -> Vec<usize> {
@@ -172,7 +190,7 @@ impl ChangesView {
 
     fn rebuild_items(&mut self) {
         let mut items = Vec::new();
-        for group in [Group::Tracked, Group::Untracked] {
+        for group in [Group::Conflicted, Group::Tracked, Group::Untracked] {
             let files = self.files_in(group);
             if files.is_empty() {
                 continue;
@@ -185,6 +203,59 @@ impl ChangesView {
         self.items = items;
         let order = self.order();
         self.picked.retain_in(&order);
+    }
+
+    /// A merge, rebase, cherry-pick or revert that stopped on conflicts: how many files, what
+    /// stopped, and one action, which asks the agent working here (or a new one) to resolve them.
+    /// Orange, as what needs you is; no fill, so the list under it stays the page.
+    fn render_conflicts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let conflicts = self.conflicts.clone()?;
+        let count = conflicts.files.len();
+        let title = if count == 1 { "Conflicts in 1 file".to_owned() } else { format!("Conflicts in {count} files") };
+        let orange = theme::color(color::ORANGE);
+        let agent = crate::agent_choice::current(cx);
+        let message = conflicts.message();
+        // The mark sits on the title's line, left of it; the words and the button start where the
+        // title does.
+        let mark_room = len(space::SPACE_2) + px(icon::SM);
+        Some(
+            div()
+                .flex_none()
+                .relative()
+                .mx(len(space::SPACE_1))
+                .mt(len(space::SPACE_2))
+                .mb(len(space::SPACE_1))
+                .px(len(space::SPACE_3))
+                .py(len(space::SPACE_3))
+                .flex()
+                .flex_col()
+                .gap(len(space::SPACE_1))
+                .child(chrome::notice_outline(orange))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(len(space::SPACE_2))
+                        .text_scale(text::LABEL)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(orange)
+                        .child(chrome::icon("git-merge", icon::SM, orange))
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .pl(mark_room)
+                        .text_scale(text::META)
+                        .text_color(theme::color(color::INK_MUTED))
+                        .child(conflicts.said.clone()),
+                )
+                .child(div().flex().pl(mark_room).pt(len(space::SPACE_2)).child(
+                    chrome::button("resolve-conflicts", format!("Resolve with {}", agent.name()), None, true).on_click(
+                        cx.listener(move |_, _, _, cx| cx.emit(ChangesEvent::Resolve { message: message.clone() })),
+                    ),
+                ))
+                .into_any_element(),
+        )
     }
 
     /// Picks `paths` as ⌘-clicks would, and the right click's menu at `menu` (for spikes).
@@ -457,6 +528,7 @@ impl ChangesView {
         };
         let selected = self.picked.contains(&path);
         let (icon, icon_color) = match file.status() {
+            _ if self.is_conflicted(file) => ("git-merge", color::ORANGE),
             DiffFileStatus::Added => ("square-plus", color::TERM_GREEN),
             DiffFileStatus::Deleted => ("square-minus", color::RED),
             DiffFileStatus::Renamed | DiffFileStatus::Copied => ("square-arrow-right", color::AMBER_TEXT),
@@ -620,6 +692,7 @@ impl Render for ChangesView {
             .size_full()
             .flex()
             .flex_col()
+            .children(self.render_conflicts(cx))
             .child(list)
             .children(self.render_menu(cx))
             .children(self.problem.clone().map(|problem| {
