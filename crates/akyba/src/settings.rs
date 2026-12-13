@@ -129,7 +129,7 @@ pub struct Panels {
     pub sidebar: bool,
     /// The editor, above the grid (⌘E).
     pub editor: bool,
-    /// The tracker's issues, on the right (⌘I).
+    /// The side panel on the right (⌘I): your issues, and the simulator on its tab.
     pub tickets: bool,
 }
 

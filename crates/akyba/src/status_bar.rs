@@ -285,7 +285,7 @@ impl StatusBar {
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleEditor), cx))
                 .into_any_element(),
         ];
-        // Only with a tracker connected: without one there's nothing to show.
+        // Only with something to show there: a tracker connected, or a simulator chosen.
         if let Some(tickets) = tickets {
             toggles.push(
                 toggle("toggle-tickets", "panel-right", tickets)
