@@ -1,8 +1,10 @@
 //! New agent (⌘⇧N): name the work and Akyba starts an agent on it in a worktree of its own; with
 //! a tracker connected, the same field searches your open tickets, grouped by status, and picking one
 //! starts an agent on it the way the project's ticket settings say. Return with nothing typed
-//! starts the agent here, with no task.
+//! starts the agent here, with no task. The agent is the one Settings says new agents start;
+//! ⌥Return starts the other one instead.
 
+use akyba_core::agents::Agent;
 use akyba_core::git;
 use akyba_core::tracker::{self, Stage, Ticket};
 use akyba_design::{color, radius, space};
@@ -19,6 +21,36 @@ use crate::workspace::Workspace;
 use akyba_design::icon;
 use akyba_design::text;
 
+gpui_kit::actions!(new_agent, [StartOtherAgent]);
+
+/// What Return and ⌥Return act on: the workspace and the dialog's field.
+type Confirm = (WeakEntity<Workspace>, Entity<InputState>);
+
+thread_local! {
+    /// The New agent dialog while it's open: ⌥Return reaches the app, not the dialog's content (the
+    /// dialog keeps the focus), so the app finds the dialog here.
+    static OPEN: std::cell::RefCell<Option<(gpui_kit::AnyWindowHandle, Confirm)>> = std::cell::RefCell::default();
+}
+
+/// ⌥Return starts the agent that isn't the default: bound in dialogs only, so it's Option-Return
+/// everywhere else, and acting only while the New agent dialog is open.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([gpui_kit::KeyBinding::new("alt-enter", StartOtherAgent, Some("Dialog"))]);
+    cx.on_action(|_: &StartOtherAgent, cx| {
+        let (Some((window, open)), Some(agent)) = (OPEN.with_borrow(Clone::clone), other_agent(cx)) else { return };
+        // The key arrives while its window is being updated: the start waits until it's free.
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| confirmed(&open, agent, window, cx));
+        });
+    });
+}
+
+/// The ready agent that isn't the one new agents start, when there's one.
+fn other_agent(cx: &App) -> Option<Agent> {
+    let default = crate::agent_choice::current(cx);
+    crate::agent_choice::ready(cx).into_iter().find(|agent| *agent != default)
+}
+
 /// Opens the dialog. `connected` says whether a tracker is, given by the caller: the workspace opens
 /// this from inside its own update, where reading it would abort.
 pub fn open(workspace: WeakEntity<Workspace>, connected: bool, window: &mut Window, cx: &mut App) {
@@ -33,6 +65,7 @@ pub fn open(workspace: WeakEntity<Workspace>, connected: bool, window: &mut Wind
     cx.defer(move |cx| {
         let _ = refresh.update(cx, Workspace::refresh_tickets);
     });
+    let handle = window.window_handle();
     window.open_dialog(cx, move |dialog, _, cx| {
         let Some(workspace) = workspace.upgrade() else { return dialog };
         let query = search.read(cx).value().to_string();
@@ -56,7 +89,6 @@ pub fn open(workspace: WeakEntity<Workspace>, connected: bool, window: &mut Wind
             // Room around the field inside the dialog, which clips at its edge, so the focus ring is
             // whole.
             .child(div().px(px(3.)).child(crate::chrome::input(&search))) // off-scale: the focus ring, 3px outside the field
-            .children(kind_row(cx))
             .children(also_in_row(&workspace, cx))
             .children(note.map(|note| {
                 div()
@@ -66,21 +98,14 @@ pub fn open(workspace: WeakEntity<Workspace>, connected: bool, window: &mut Wind
                     .child(note)
             }))
             .child(list(&workspace, &rows, cx))
-            .child(footer(&query, state.connected(), cx));
-        crate::chrome::dialog(dialog, "New agent", akyba_design::size::DIALOG_MEDIUM, content).on_ok(
-            move |_, window, cx| {
-                let (workspace, search) = &confirm;
-                let Some(workspace) = workspace.upgrade() else { return true };
-                let query = search.read(cx).value().to_string();
-                if query.trim().is_empty() {
-                    start(&workspace, None, window, cx);
-                    return false;
-                }
-                let Some(pick) = picks(&workspace, &query, cx).into_iter().next() else { return false };
-                start(&workspace, Some(&pick), window, cx);
+            .child(footer(state.connected(), other_agent(cx)));
+        OPEN.with_borrow_mut(|open| *open = Some((handle, confirm.clone())));
+        crate::chrome::dialog(dialog, "New agent", akyba_design::size::DIALOG_MEDIUM, content)
+            .on_ok(move |_, window, cx| {
+                confirmed(&confirm, crate::agent_choice::current(cx), window, cx);
                 false
-            },
-        )
+            })
+            .on_close(|_, _, _| OPEN.with_borrow_mut(|open| *open = None))
     });
 }
 
@@ -143,40 +168,35 @@ fn picks(workspace: &Entity<Workspace>, query: &str, cx: &App) -> Vec<Pick> {
     picks
 }
 
-/// Starts `pick` with the agent picked; with no pick, the agent on its own, here.
-fn start(workspace: &Entity<Workspace>, pick: Option<&Pick>, window: &mut Window, cx: &mut App) {
-    let agent = Some(crate::agent_choice::current(cx));
+/// Return (with the default agent) or ⌥Return (with the other): the top row, or with nothing typed
+/// the agent on its own, here.
+fn confirmed((workspace, search): &Confirm, agent: Agent, window: &mut Window, cx: &mut App) {
+    let Some(workspace) = workspace.upgrade() else { return };
+    let query = search.read(cx).value().to_string();
+    if query.trim().is_empty() {
+        start(&workspace, None, agent, window, cx);
+        return;
+    }
+    if let Some(pick) = picks(&workspace, &query, cx).into_iter().next() {
+        start(&workspace, Some(&pick), agent, window, cx);
+    }
+}
+
+/// Starts `pick` with `agent`; with no pick, the agent on its own, here.
+fn start(workspace: &Entity<Workspace>, pick: Option<&Pick>, agent: Agent, window: &mut Window, cx: &mut App) {
+    let agent = Some(agent);
     workspace.update(cx, |workspace, cx| match pick {
         Some(Pick::Ticket(ticket)) => workspace.start_ticket(ticket, agent, window, cx),
         Some(Pick::Name(name)) => workspace.start_named(name, agent, window, cx),
         None => workspace.start_here(agent, window, cx),
     });
+    OPEN.with_borrow_mut(|open| *open = None);
     window.close_dialog(cx);
 }
 
-/// The agent the pane runs (Claude Code | Codex), remembered for every later start; nothing with
-/// only one on the Mac.
-fn kind_row(cx: &App) -> Option<impl IntoElement + use<>> {
-    let track = crate::agent_choice::switch("new-agent-agent", cx)?;
-    Some(
-        div()
-            .flex()
-            .items_center()
-            .gap(len(space::SPACE_2))
-            .pt(len(space::SPACE_3))
-            .child(div().text_scale(text::LABEL).text_color(theme::color(color::INK_MUTED)).child("Agent"))
-            .child(track),
-    )
-}
-
-/// One quiet line at the foot: what Return does now, and, without a tracker, where tickets come from.
-fn footer(query: &str, connected: bool, cx: &App) -> impl IntoElement {
-    let agent = crate::agent_choice::current(cx).name();
-    let does = if query.trim().is_empty() {
-        format!("↩ starts {agent} here, with no task")
-    } else {
-        "↩ starts the first row".to_owned()
-    };
+/// One quiet line at the foot: Return starts (the default agent), ⌥Return the other one by its
+/// mark when there is one; without a tracker, where tickets come from.
+fn footer(connected: bool, other: Option<Agent>) -> impl IntoElement {
     div()
         .flex()
         .items_center()
@@ -185,7 +205,13 @@ fn footer(query: &str, connected: bool, cx: &App) -> impl IntoElement {
         .pt(len(space::SPACE_3))
         .text_scale(text::META)
         .text_color(theme::color(color::INK_FAINT))
-        .child(div().min_w_0().truncate().child(does))
+        .child(div().flex().items_center().gap(len(space::SPACE_2)).child("↩ start").children(other.map(|agent| {
+            div().flex().items_center().gap(len(space::SPACE_2)).child("· ⌥↩").child(crate::chrome::agent_mark(
+                agent,
+                icon::SM,
+                theme::color(color::INK_FAINT),
+            ))
+        })))
         .when(!connected, |footer| footer.child(div().flex_none().child("Tickets: connect a tracker in Settings")))
 }
 
@@ -271,7 +297,7 @@ fn name_row(workspace: &Entity<Workspace>, name: &str, cx: &App) -> impl IntoEle
         )
         .on_click(move |_, window, cx| {
             if let Some(workspace) = handle.upgrade() {
-                start(&workspace, Some(&pick), window, cx);
+                start(&workspace, Some(&pick), crate::agent_choice::current(cx), window, cx);
             }
         })
 }
@@ -315,7 +341,13 @@ fn row(workspace: &Entity<Workspace>, ticket: &Ticket, several: bool) -> impl In
         }))
         .on_click(move |_, window, cx| {
             if let Some(workspace) = workspace.upgrade() {
-                start(&workspace, Some(&Pick::Ticket(Box::new(picked.clone()))), window, cx);
+                start(
+                    &workspace,
+                    Some(&Pick::Ticket(Box::new(picked.clone()))),
+                    crate::agent_choice::current(cx),
+                    window,
+                    cx,
+                );
             }
         })
 }

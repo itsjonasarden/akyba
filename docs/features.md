@@ -27,7 +27,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - **New agent** (⌘⇧N): press Return to start your agent right away, in a new pane with no task
   (Open a terminal, under the arrow beside New agent, opens a plain one). Or name the work (`fix-login`) and Akyba makes a worktree for it on a branch of
   that name, sets it up with the [worktree recipe](worktree-recipe.md), and starts your agent there.
-  With both agents on your Mac, a Claude Code | Codex switch picks which, and remembers it.
+  It starts the agent Settings → Agents says new agents start; with both on your Mac, ⌥Return starts the other one.
 - **Send to several agents** (the arrow beside New agent): one message, typed into every pane you
   pick. Panes with an agent are picked to begin with; a pane with only a shell starts your agent with
   it, and a busy one (a server, a build) is left alone.

@@ -24,6 +24,7 @@
 | ⌘.           | Quick fixes, Find references, Rename                 |
 | ⌘,           | Settings                                             |
 | ⌘⇧N          | New agent, in a worktree of its own                  |
+| ⌥↩           | In New agent: start the other agent                  |
 | ⌘⌥B          | Show or hide your tickets (with a tracker)           |
 | ⌘⇧B          | Best of N: one task, several agents                  |
 | ⌘⌥S          | Send to several agents                               |

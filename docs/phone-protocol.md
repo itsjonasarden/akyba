@@ -85,12 +85,15 @@ with `unpaired`. Binary frames are ignored.
       }
     }
   ],
-  "agents": ["claude", "codex"]
+  "agents": ["claude", "codex"],
+  "default_agent": "claude"
 }
 ```
 
 - `agents`: the agents this Mac can start (installed and signed in), in the order its own menus
   offer them; the phone offers only these.
+- `default_agent`: the one a new agent is unless asked otherwise (Settings → Agents, "New agents
+  start"; else the first one ready).
 - `state`: `shell`, `idle`, `working`, `needs_you`, `your_turn` or `error`.
 - `agent`: `claude`, `codex` or `null`. `waiting` is `null` unless the agent waits; its `kind` is
   `permission`, `question`, `done` or `failed`.

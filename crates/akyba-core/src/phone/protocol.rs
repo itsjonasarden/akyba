@@ -190,6 +190,9 @@ pub enum ToPhone {
         panes: Vec<Pane>,
         /// The agents this Mac can start (`claude`, `codex`), in the order its own menus offer them.
         agents: Vec<&'static str>,
+        /// The one a new agent is unless asked otherwise: Settings' "New agents start", else the
+        /// first one ready.
+        default_agent: &'static str,
     },
     /// The pane is the phone's to watch; its screen follows, drawn at this size. `yours` when the
     /// size is this phone's (it set it), not the Mac's.
@@ -717,13 +720,14 @@ mod tests {
                 context: Some(10),
             }],
             agents: vec!["claude", "codex"],
+            default_agent: "claude",
         };
         assert_eq!(
             serde_json::to_string(&panes).expect("serialises"),
             concat!(
                 r#"{"type":"panes","repos":[{"id":"/code/acme-web","name":"acme-web"}],"#,
                 r#""panes":[{"id":"1-2","repo":"/code/acme-web","name":"ABC-123","state":"needs_you","agent":"claude","#,
-                r#""waiting":{"kind":"permission","text":"Bash: pnpm db:migrate"},"details":{},"model":"Opus 5.5","context":10}],"agents":["claude","codex"]}"#
+                r#""waiting":{"kind":"permission","text":"Bash: pnpm db:migrate"},"details":{},"model":"Opus 5.5","context":10}],"agents":["claude","codex"],"default_agent":"claude"}"#
             )
         );
         assert_eq!(serde_json::to_string(&ToPhone::Unpaired).expect("serialises"), r#"{"type":"unpaired"}"#);

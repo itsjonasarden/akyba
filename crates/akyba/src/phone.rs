@@ -1039,7 +1039,8 @@ fn list_json(cx: &App) -> Option<String> {
         }));
     }
     let agents = crate::agent_choice::ready(cx).into_iter().map(protocol::agent_name).collect();
-    serde_json::to_string(&ToPhone::Panes { repos, panes, agents }).ok()
+    let default_agent = protocol::agent_name(crate::agent_choice::current(cx));
+    serde_json::to_string(&ToPhone::Panes { repos, panes, agents, default_agent }).ok()
 }
 
 /// What a pane waits for, as phones show it: what its hooks said, with the answers on its screen;

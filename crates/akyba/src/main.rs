@@ -97,6 +97,7 @@ const FONTS: [&[u8]; 5] = [
 
 fn bind_keys(cx: &mut App) {
     akyba_terminal::view::bind_keys(cx);
+    ticket_picker::bind_keys(cx);
     // Copy, paste and quit are macOS's own and stay where they are; the rest the user can change.
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
