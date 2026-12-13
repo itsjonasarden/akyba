@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import PhotosUI
 import QuickLook
 import SwiftUI
@@ -45,7 +46,11 @@ struct PaneScreen: View {
                     ChatView(pane: model.paneID, session: session,
                              openFile: { path in session.openFile(path, in: model.paneID) },
                              openPage: { page = PageLink(url: $0) },
-                             openImage: { data, name in preview = OpenedFiles.write(data, name: name) },
+                             openImage: { data, name in
+                                 // A picture opens as a sheet a swipe puts away; one that isn't (a PDF) in Quick Look.
+                                 guard let file = OpenedFiles.write(data, name: name) else { return }
+                                 if UIImage(data: data) != nil { picture = OpenedPicture(data: data, name: name, file: file) } else { preview = file }
+                             },
                              openAgent: { agentsShown = $0 })
                         .panel(ring: ring(pane?.state))
                 } else {
@@ -163,6 +168,26 @@ struct PaneScreen: View {
         .onChange(of: session.commands[model.paneID]) { _, list in
             if list != nil, commandsWanted { commandsWanted = false; showsCommands = true }
         }
+        .sheet(item: $picture) { PictureSheet(picture: $0) }
+        // A picture dragged in (a screenshot's thumbnail, a photo from another app) goes to the
+        // agent as one picked from the library does.
+        .onDrop(of: [.image], isTargeted: $dropping) { providers in
+            guard pane?.agent != nil else { return false }
+            for provider in providers {
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                    guard let data else { return }
+                    let mime = UTType(provider.registeredTypeIdentifiers.first ?? "")?.preferredMIMEType ?? "image/png"
+                    let ext = UTType(mimeType: mime)?.preferredFilenameExtension ?? "png"
+                    Task { @MainActor in session.upload(data, name: provider.suggestedName.map { $0 + "." + ext } ?? "Screenshot.\(ext)", mime: mime, to: model.paneID) }
+                }
+            }
+            return true
+        }
+        .overlay {
+            if dropping {
+                Rectangle().strokeBorder(theme.palette.blue.color, lineWidth: 2).ignoresSafeArea().allowsHitTesting(false)
+            }
+        }
         .sheet(isPresented: $listsAgents) {
             SubagentsSheet(pane: model.paneID, agents: session.conversations[model.paneID]?.agents ?? [], session: session) { path in
                 listsAgents = false
@@ -196,6 +221,8 @@ struct PaneScreen: View {
     @State private var commandsWanted = false
     /// The subagents listed, or one opened from the conversation.
     @State private var listsAgents = false
+    @State private var picture: OpenedPicture?
+    @State private var dropping = false
     @State private var agentsShown: Subagent?
     /// The Mac didn't answer for the conversation (an older Akyba): the terminal instead.
     @State private var chatUnavailable = false
