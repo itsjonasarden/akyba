@@ -259,6 +259,10 @@ impl SettingsView {
             InputState::new(window, cx).placeholder(default.antigravity).default_value(agent_commands.antigravity)
         });
         search.update(cx, |search, cx| search.focus(window, cx));
+        // Spikes search for a setting (`AKYBA_SETTINGS_QUERY=antigravity`).
+        if let Ok(query) = std::env::var("AKYBA_SETTINGS_QUERY") {
+            search.update(cx, |search, cx| search.set_value(query, window, cx));
+        }
         let subscriptions = vec![
             cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
