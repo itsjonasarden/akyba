@@ -4844,6 +4844,9 @@ impl Workspace {
                     .id(("body", cell_id.key()))
                     .pt(len(space::SPACE_3))
                     .pl(len(space::SPACE_4))
+                    // Clear of the right border too: a terminal sized for a phone, wider than the
+                    // pane, fills its area to the last pixel, and its colours would touch the line.
+                    .pr(len(space::SPACE_2))
                     .pb(len(space::SPACE_1))
                     .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<DraggedTab>, _, cx| {
                         this.track_drop(cell_id, event, cx);
