@@ -665,6 +665,18 @@ impl Phones {
                 pull_requests(Rc::clone(&self.server), client, repo, cx);
                 return;
             }
+            FromPhone::Automations => {
+                automations(Rc::clone(&self.server), client, None, cx);
+                return;
+            }
+            FromPhone::RunAutomation { id } => {
+                run_automation(Rc::clone(&self.server), client, id, cx);
+                return;
+            }
+            FromPhone::PauseAutomation { id, on } => {
+                automations(Rc::clone(&self.server), client, Some((id, on)), cx);
+                return;
+            }
             FromPhone::StartPullRequest { repo, number, agent, group } => {
                 let agent = agent
                     .as_deref()
@@ -1369,6 +1381,82 @@ fn pull_requests(server: Rc<Server>, client: ClientId, repo: String, cx: &mut Ap
                 })
                 .collect();
             send_json(&server, client, &ToPhone::PullRequests { repo, items, error: None });
+        });
+    })
+    .detach();
+}
+
+/// Sends every automation, read off the main thread; with `pause`, pauses or resumes one first.
+fn automations(server: Rc<Server>, client: ClientId, pause: Option<(String, bool)>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let (book, found) = cx
+            .background_spawn(async move {
+                let Some((id, on)) = pause else { return (crate::routines_view::read_book(), true) };
+                crate::routines_view::change_book(|book| {
+                    let found =
+                        book.routines.iter_mut().find(|routine| routine.id == id).map(|routine| routine.on = on);
+                    (book.clone(), found.is_some())
+                })
+                .unwrap_or_default()
+            })
+            .await;
+        cx.update(|cx| {
+            if !found {
+                send_json(
+                    &server,
+                    client,
+                    &ToPhone::Failed { message: "That automation isn't there any more.".into() },
+                );
+            }
+            send_json(&server, client, &ToPhone::Automations { items: automation_rows(&book, cx) });
+        });
+    })
+    .detach();
+}
+
+/// The automations as a phone lists them, each with its newest run and the pane that run opened.
+fn automation_rows(book: &akyba_core::routines::Book, cx: &App) -> Vec<protocol::AutomationRow> {
+    let now = crate::worktrees_view::now();
+    let open = workspace::all();
+    book.routines
+        .iter()
+        .map(|routine| {
+            let last = book.runs.iter().rev().find(|run| run.routine == routine.id).map(|run| protocol::LastRun {
+                due: run.due,
+                state: if run.ran.is_some() { "ran" } else { "missed" },
+                ran: run.ran,
+                pane: open.iter().find_map(|(window, workspace)| {
+                    workspace.read(cx).pane_of_run(&routine.id, run.due).map(|tab| pane_id(*window, tab))
+                }),
+            });
+            protocol::AutomationRow {
+                id: routine.id.clone(),
+                name: routine.name.clone(),
+                repo: routine.folder.display().to_string(),
+                schedule: routine.schedule.describe(),
+                agent: protocol::agent_name(routine.agent),
+                on: routine.on,
+                fresh_worktree: routine.fresh_worktree,
+                next: routine.on.then(|| akyba_core::routines::next_time(routine, now)).flatten(),
+                last,
+            }
+        })
+        .collect()
+}
+
+/// Runs an automation now, as its Run now does, and answers with the pane it opened.
+fn run_automation(server: Rc<Server>, client: ClientId, id: String, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let book = cx.background_spawn(async { crate::routines_view::read_book() }).await;
+        cx.update(|cx| {
+            let message = match book.routine(&id).cloned() {
+                None => ToPhone::Failed { message: "That automation isn't there any more.".into() },
+                Some(routine) => match crate::routines_view::run_routine(routine, crate::worktrees_view::now(), cx) {
+                    Some((window, tab)) => ToPhone::Opened { pane: pane_id(window, tab) },
+                    None => ToPhone::Failed { message: "Akyba has no window open to run it in.".into() },
+                },
+            };
+            send_json(&server, client, &message);
         });
     })
     .detach();
