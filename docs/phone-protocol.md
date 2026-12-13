@@ -736,3 +736,11 @@ the Mac's own words, by its id: a Mac that can't read a newer schedule's shape s
 read-only, and never saves the automation back. `open` is the pane each one's last run still has
 open, by its id. `run_automation` and
 `pause_automation` work as for the phone.
+
+## Another Mac's usage
+
+`{"type":"usage","watch":true}` asks for this Mac's plans: `usage` `{plans}` comes at once and
+again whenever they change, until `watch` is false or the connection ends. Each plan is
+`{agent, account, name?, limits: [{label, percent, resets_at?}]}`: `account` is `main` for the
+agent's own login, `name` tells accounts apart when there are several, `percent` is 0–100 and
+`resets_at` Unix seconds.

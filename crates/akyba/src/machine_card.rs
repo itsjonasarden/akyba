@@ -89,6 +89,37 @@ pub fn card(machine: &Machine) -> impl IntoElement {
         .gap(len(space::SPACE_3))
         .child(title)
         .child(rows)
+        .children(usage(machine))
+}
+
+/// The Mac's plans: each agent's account, its limits as the usage cards show them.
+fn usage(machine: &Machine) -> Option<impl IntoElement> {
+    let plans = crate::usage::plans_there(machine.usage.as_deref().unwrap_or_default());
+    if plans.is_empty() {
+        return None;
+    }
+    let plans = plans.into_iter().map(|plan| {
+        let whose = match &plan.name {
+            Some(name) => format!("{} · {name}", plan.agent.name()),
+            None => plan.agent.name().to_owned(),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(len(space::SPACE_2))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(len(space::SPACE_2))
+                    .text_scale(text::META)
+                    .text_color(ink(0.62))
+                    .child(crate::chrome::agent_mark(plan.agent, icon::SM, ink(0.62)))
+                    .child(whose),
+            )
+            .child(crate::usage::limit_rows(&plan.limits))
+    });
+    Some(div().flex().flex_col().gap(len(space::SPACE_5)).pt(len(space::SPACE_2)).children(plans))
 }
 
 #[expect(clippy::cast_precision_loss, reason = "a share to draw")]

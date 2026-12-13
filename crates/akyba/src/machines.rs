@@ -41,6 +41,8 @@ pub struct Machine {
     pub repos: Vec<remote::Repo>,
     pub panes: Vec<remote::Pane>,
     pub stats: Option<Stats>,
+    /// Its accounts' plans and how much of each is used, as it last said.
+    pub usage: Option<Vec<akyba_core::usage::Plan>>,
     /// Its automations with their runs, once asked for (Automations shows them).
     pub automations: Option<akyba_core::phone::remote::AutomationsThere>,
     /// What it is (`Mac mini`), as it said.
@@ -224,6 +226,7 @@ pub fn add(linked: Linked, code: Option<String>, cx: &mut App) {
             model: None,
             listeners: Vec::new(),
             automations: None,
+            usage: None,
             code,
             link: None,
             shown: HashSet::new(),
@@ -406,6 +409,9 @@ fn heard(key: u64, message: FromMac, cx: &mut App) {
         }
         FromMac::Stats(stats) => {
             with(key, cx, |machine, _| machine.stats = Some(stats));
+        }
+        FromMac::Usage { plans } => {
+            with(key, cx, |machine, _| machine.usage = Some(plans));
         }
         FromMac::Failed { message } => {
             // Not tagged with what it answers: whoever listens shows it if it was waiting.

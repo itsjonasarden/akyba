@@ -96,6 +96,11 @@ pub enum FromMac {
         #[serde(default)]
         open: std::collections::HashMap<String, String>,
     },
+    /// Each account's plan there and how much of each limit is used.
+    Usage {
+        #[serde(default)]
+        plans: Vec<crate::usage::Plan>,
+    },
     /// A repo's issues from its tracker there, assigned to you there.
     Tickets {
         repo: String,

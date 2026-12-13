@@ -161,6 +161,7 @@ impl Greeting {
                 Step::Welcomed { name: mac.clone(), machine: machine.clone() },
                 Step::Stand(Standing::Linked),
                 Step::Send(FromPhone::Stats { watch: true }),
+                Step::Send(FromPhone::Usage { watch: true }),
             ],
             FromMac::Refused => vec![Step::Stand(Standing::Refused)],
             FromMac::Unpaired => {
@@ -215,6 +216,7 @@ mod tests {
         let welcomed = greeting.heard(&FromMac::Welcome { mac: "Studio".into(), machine: None });
         assert!(welcomed.contains(&Step::Stand(Standing::Linked)));
         assert!(welcomed.contains(&Step::Send(FromPhone::Stats { watch: true })));
+        assert!(welcomed.contains(&Step::Send(FromPhone::Usage { watch: true })));
     }
 
     #[test]

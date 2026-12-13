@@ -18,14 +18,28 @@ const REQUEST_ID: &str = "akyba-usage";
 const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// One limit's window.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Limit {
     /// "Session", "Week", or the model with its own weekly limit ("Fable").
     pub label: String,
     /// 0–100.
     pub percent: f64,
     /// When the window starts again, in Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resets_at: Option<i64>,
+}
+
+/// One account's plan with its limits, as a Mac tells another (Machines).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Plan {
+    /// `claude`, `codex` or `antigravity`.
+    pub agent: String,
+    /// The account's id there: `main` for the agent's own login.
+    pub account: String,
+    /// Its name, when the agent has more than one account there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub limits: Vec<Limit>,
 }
 
 /// Asks Claude Code for the plan's usage, of the account in `home` (its `CLAUDE_CONFIG_DIR`) or,

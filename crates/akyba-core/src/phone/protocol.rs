@@ -254,6 +254,8 @@ pub enum FromPhone {
     /// Stages, reverts or puts back one change of a review under a root: `patch` is that hunk as a
     /// one-hunk unified diff.
     Hunk { root: String, op: super::repo_files::HunkOp, patch: String },
+    /// Starts or stops sending the Mac's plans' usage (Machines).
+    Usage { watch: bool },
     /// Every automation with its runs, as the Mac keeps them (Machines).
     AutomationBook,
     /// Adds an automation, or replaces the one with its id: the Mac's own shape, schedule and all.
@@ -441,6 +443,9 @@ pub enum ToPhone {
         #[serde(skip_serializing_if = "Option::is_none")]
         text: Option<String>,
     },
+    /// Each account's plan and how much of each limit is used: at once on `usage`, again when it
+    /// changes.
+    Usage { plans: Vec<crate::usage::Plan> },
     /// Every automation with its newest runs, as the Mac keeps them; again after each change.
     /// `described` is each one's schedule in the Mac's words, by its id, for a Mac that can't read
     /// the schedule's shape; `open` is the pane its last run still has open, by its id.
@@ -938,6 +943,23 @@ mod tests {
             Some(FromPhone::Pair { name: "Studio".into(), code: None, kind: super::super::pairing::DeviceKind::Mac })
         );
         assert_eq!(read(r#"{"type":"stats","watch":true}"#), Some(FromPhone::Stats { watch: true }));
+    }
+
+    #[test]
+    fn carries_a_macs_plans() {
+        let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
+        assert_eq!(read(r#"{"type":"usage","watch":true}"#), Some(FromPhone::Usage { watch: true }));
+        let plans = vec![crate::usage::Plan {
+            agent: "claude".into(),
+            account: "main".into(),
+            name: None,
+            limits: vec![crate::usage::Limit { label: "Session".into(), percent: 42., resets_at: Some(1_797_000_000) }],
+        }];
+        let sent = serde_json::to_string(&ToPhone::Usage { plans }).expect("serialises");
+        assert_eq!(
+            sent,
+            r#"{"type":"usage","plans":[{"agent":"claude","account":"main","limits":[{"label":"Session","percent":42.0,"resets_at":1797000000}]}]}"#
+        );
     }
 
     #[test]

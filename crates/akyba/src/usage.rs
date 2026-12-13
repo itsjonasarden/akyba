@@ -357,6 +357,22 @@ pub fn plans(settings: &crate::settings::Settings, cx: &App) -> Vec<Plan> {
         .collect()
 }
 
+/// A linked Mac's plans as this Mac's are kept, the agents it names that this Mac knows.
+pub fn plans_there(plans: &[akyba_core::usage::Plan]) -> Vec<Plan> {
+    plans
+        .iter()
+        .filter_map(|plan| {
+            Some(Plan {
+                agent: akyba_core::phone::protocol::agent_named(&plan.agent)?,
+                account: plan.account.clone(),
+                name: plan.name.clone(),
+                limits: plan.limits.clone(),
+            })
+        })
+        .filter(|plan| !plan.limits.is_empty())
+        .collect()
+}
+
 /// The limit an account has used up, in words ("5-hour limit"), once its usage says so.
 pub fn used_up(agent: Agent, account: &str, settings: &crate::settings::Settings, cx: &App) -> Option<String> {
     let plans = plans(settings, cx);
@@ -373,7 +389,12 @@ pub fn most_used(limits: &[Limit]) -> Option<&Limit> {
 /// An agent's plans as a card, as the status bar's popover shows them: the agent's mark and name,
 /// then each account's windows (under its name, when there are several), when each resets and a
 /// meter. Clicking it reads them again.
-pub fn card(agent: Agent, plans: &[Plan]) -> impl IntoElement {
+pub fn card(agent: Agent, plans: &[Plan], on: Option<&str>) -> impl IntoElement {
+    // Another Mac's plans say whose they are.
+    let name = match on {
+        Some(mac) => format!("{} on {mac}", agent.name()),
+        None => agent.name().to_owned(),
+    };
     let title = div()
         .flex()
         .items_center()
@@ -381,7 +402,7 @@ pub fn card(agent: Agent, plans: &[Plan]) -> impl IntoElement {
         .text_scale(text::META)
         .text_color(white(0.62))
         .child(crate::chrome::agent_mark(agent, akyba_design::icon::SM, white(0.62)))
-        .child(agent.name());
+        .child(name);
     crate::agents_view::surface("usage")
         .w(px(akyba_design::size::ROW * 10.))
         .gap(len(space::SPACE_3))
@@ -401,7 +422,7 @@ pub fn card(agent: Agent, plans: &[Plan]) -> impl IntoElement {
 }
 
 /// Each limit of a plan: its name, when it resets, how much is used, and a meter.
-fn limit_rows(limits: &[Limit]) -> impl IntoElement {
+pub fn limit_rows(limits: &[Limit]) -> impl IntoElement {
     let now = unix_now();
     let resets = |limit: &Limit| limit.resets_at.map(|at| usage::resets_in(at, now)).unwrap_or_default();
     let mut rows = div().relative().flex().flex_col().gap(len(space::SPACE_3));

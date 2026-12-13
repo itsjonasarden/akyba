@@ -162,15 +162,25 @@ impl StatusBar {
             return Vec::new();
         }
         let settings = workspace.settings().clone();
-        let focused = workspace.focused_account();
-        let plans = crate::usage::plans(&settings, cx);
+        // While a linked Mac's repository shows, its plans: its agents do the work there.
+        let there = workspace.remote_repo().and_then(|(key, _)| {
+            let machine = crate::machines::get(key, cx)?;
+            Some((machine.saved.name.clone(), crate::usage::plans_there(machine.usage.as_deref()?)))
+        });
+        let focused = if there.is_some() { None } else { workspace.focused_account() };
+        let (on, plans) = match there {
+            Some((mac, plans)) => (Some(mac), plans),
+            None => (None, crate::usage::plans(&settings, cx)),
+        };
         let mut items = Vec::new();
         for agent in Agent::ALL {
             let mine: Vec<crate::usage::Plan> = plans.iter().filter(|plan| plan.agent == agent).cloned().collect();
-            let shown = focused
-                .as_ref()
-                .filter(|(focused, _)| *focused == agent)
-                .map_or_else(|| crate::accounts::default_for(agent, &settings), |(_, account)| account.clone());
+            let shown = match (&focused, &on) {
+                (Some((focused, account)), _) if *focused == agent => account.clone(),
+                // Another Mac's default is its own: its main account, else the first.
+                (_, Some(_)) => akyba_core::accounts::MAIN.to_owned(),
+                _ => crate::accounts::default_for(agent, &settings),
+            };
             let shown = if mine.iter().any(|plan| plan.account == shown) {
                 shown
             } else {
@@ -181,7 +191,7 @@ impl StatusBar {
                 if plan.account != shown && limit.percent < 80. {
                     continue;
                 }
-                items.push(self.usage_item(plan, limit.percent, &mine, cx));
+                items.push(self.usage_item(plan, limit.percent, (&mine, on.as_deref()), cx));
             }
         }
         items
@@ -193,7 +203,7 @@ impl StatusBar {
         &self,
         plan: &crate::usage::Plan,
         percent: f64,
-        agent_plans: &[crate::usage::Plan],
+        (agent_plans, on): (&[crate::usage::Plan], Option<&str>),
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let agent = plan.agent;
@@ -216,7 +226,7 @@ impl StatusBar {
                         .snap_to_window_with_margin(px(8.))
                         .child(
                             // The gap is padding: an anchored card's own margin isn't kept.
-                            div().pb(len(space::SPACE_2)).child(crate::usage::card(agent, agent_plans)),
+                            div().pb(len(space::SPACE_2)).child(crate::usage::card(agent, agent_plans, on)),
                         ),
                 )
                 .with_priority(1),

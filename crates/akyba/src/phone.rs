@@ -213,6 +213,7 @@ fn serve(cx: &mut App) -> Status {
         controls: RefCell::default(),
         uploads: RefCell::default(),
         file_watches: RefCell::default(),
+        usage_watches: RefCell::default(),
         machine: machine(cx),
         stats: Rc::default(),
     });
@@ -350,6 +351,8 @@ struct Phones {
     controls: RefCell<HashMap<String, crate::phone_sim::Control>>,
     /// The roots other Macs watch for changes, by client; dropping one stops it.
     file_watches: RefCell<HashMap<(ClientId, String), crate::phone_files::Watching>>,
+    /// The clients told of this Mac's plans' usage, each by a task that sends it when it changes.
+    usage_watches: RefCell<HashMap<ClientId, Task<()>>>,
     /// Which Mac this is, for `welcome`; its model and system arrive a moment after the start.
     machine: Rc<RefCell<Option<Machine>>>,
     /// Who watches the Mac's stats, and the look that reads them while anyone does.
@@ -422,6 +425,7 @@ impl Phones {
         self.uploads.borrow_mut().retain(|(phone, _), _| *phone != client);
         self.watch_stats(client, false, cx);
         self.file_watches.borrow_mut().retain(|(watcher, _), _| *watcher != client);
+        self.usage_watches.borrow_mut().remove(&client);
         let sized: Vec<String> =
             self.owners.borrow().iter().filter(|(_, owner)| **owner == client).map(|(pane, _)| pane.clone()).collect();
         for pane in sized {
@@ -536,6 +540,16 @@ impl Phones {
 
     /// Starts or stops sending a connection the Mac's stats. The first watcher starts the look;
     /// the last one leaving drops it.
+    /// Starts or stops telling a client of this Mac's plans' usage.
+    fn watch_usage(&self, client: ClientId, watch: bool, cx: &mut App) {
+        if watch {
+            let task = watch_usage(Rc::clone(&self.server), client, cx);
+            self.usage_watches.borrow_mut().insert(client, task);
+        } else {
+            self.usage_watches.borrow_mut().remove(&client);
+        }
+    }
+
     fn watch_stats(&self, client: ClientId, watch: bool, cx: &mut App) {
         let mut watching = self.stats.borrow_mut();
         if !watch {
@@ -832,6 +846,7 @@ impl Phones {
             FromPhone::Sim { udid, watch, width } => self.watch_simulator(client, udid, watch, width, cx),
             FromPhone::SimInput { udid, input } => self.touch_simulator(client, udid, &input, cx),
             FromPhone::Stats { watch } => self.watch_stats(client, watch, cx),
+            FromPhone::Usage { watch } => self.watch_usage(client, watch, cx),
             message if is_about_files(&message) => self.answer_files(client, message, cx),
             FromPhone::ClosePane { pane } => match find(&pane, cx) {
                 // The shell ends, and the pane with it, as when it's closed here.
@@ -2110,4 +2125,30 @@ fn automation_book(server: Rc<Server>, client: ClientId, change: Option<BookChan
         });
     })
     .detach();
+}
+
+/// Sends a client this Mac's plans' usage, at once and again each time it changes (Machines).
+fn watch_usage(server: Rc<Server>, client: ClientId, cx: &mut App) -> Task<()> {
+    cx.spawn(async move |cx| {
+        let mut last: Option<Vec<akyba_core::usage::Plan>> = None;
+        loop {
+            let plans = cx.update(|cx| {
+                let settings = crate::settings::load();
+                crate::usage::plans(&settings, cx)
+                    .into_iter()
+                    .map(|plan| akyba_core::usage::Plan {
+                        agent: protocol::agent_name(plan.agent).to_owned(),
+                        account: plan.account,
+                        name: plan.name,
+                        limits: plan.limits,
+                    })
+                    .collect::<Vec<_>>()
+            });
+            if last.as_ref() != Some(&plans) {
+                send_json(&server, client, &ToPhone::Usage { plans: plans.clone() });
+                last = Some(plans);
+            }
+            cx.background_executor().timer(std::time::Duration::from_secs(15)).await;
+        }
+    })
 }
