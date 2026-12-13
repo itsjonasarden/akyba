@@ -164,9 +164,9 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::action("Set Up This Worktree", SetUpWorktree),
             MenuItem::separator(),
             MenuItem::action("What the Agent Is Told…", ShowContext),
-            MenuItem::action("Teach the Repo…", TeachRepo),
+            MenuItem::action("Teach the Repository…", TeachRepo),
         ]),
-        Menu::new("Repo").items([
+        Menu::new("Repository").items([
             MenuItem::action("Worktrees…", ShowWorktrees),
             MenuItem::action("Pull Requests", ShowPullRequests),
             MenuItem::action("Compare Attempts…", CompareAttempts),

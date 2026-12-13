@@ -396,7 +396,7 @@ impl Render for CompareView {
         };
         let Some(groups) = &self.groups else { return quiet("Reading the attempts…").into_any_element() };
         let Some(read) = groups.get(self.picked) else {
-            return quiet("No attempts in this repo. Best of N (⌘⇧P) starts some.").into_any_element();
+            return quiet("No attempts in this repository. Best of N (⌘⇧P) starts some.").into_any_element();
         };
         let mut tasks = chrome::track();
         for (index, other) in groups.iter().enumerate() {

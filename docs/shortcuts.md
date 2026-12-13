@@ -18,7 +18,7 @@
 | ⌘⌥G          | Scroll panes sideways, on or off                     |
 | ⌘⇧A          | Jump to the next agent that needs you                |
 | ⌘B / ⌘J      | Toggle the sidebar / the editor                      |
-| ⌘O           | Add a repo                                           |
+| ⌘O           | Add a repository                                     |
 | ⌘S           | Save the open file                                   |
 | ⌘+ / ⌘− / ⌘0 | Text in terminals and files bigger / smaller / usual |
 | ⌘-click      | Go to definition; open a link in a terminal          |

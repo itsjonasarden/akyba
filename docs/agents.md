@@ -21,7 +21,7 @@ own (`cdsk`, say). Akyba types what it needs after it (a first message, `--resum
 | Search sessions, Best of N, routines, Also in | ✓                              | ✓                                             | ✓                                      |
 | Limits at the foot of the sidebar             | the session, the week, a model | every window the plan has (for Pro, the week) | every quota the plan has (`agy usage`) |
 | Status line                                   | Akyba's own, with its share    | Codex's own items                             | –                                      |
-| Teach the repo, what the agent is told        | ✓                              | ✓                                             | its `AGENTS.md`                        |
+| Teach the repository, what the agent is told  | ✓                              | ✓                                             | its `AGENTS.md`                        |
 | Which prompt changed a file, in the review    | ✓                              | –                                             | –                                      |
 | Agent teams                                   | ✓                              | –                                             | –                                      |
 
@@ -60,13 +60,13 @@ Akyba asks Codex for the plan's limits as Codex's `/status` does (`codex app-ser
 no session and spends nothing), and shows every window the plan reports: for some plans the 5-hour
 one and the week, for others, Pro among them, only the week. When Codex can't be asked (offline,
 say), its limits aren't shown, as Claude's aren't. Akyba reads Codex's sessions in
-`~/.codex/sessions` for Search sessions and Teach the repo. It doesn't use Codex's hooks, which
+`~/.codex/sessions` for Search sessions and Teach the repository. It doesn't use Codex's hooks, which
 Codex runs only once each is trusted.
 
 ## One instruction file for both
 
 Both agents read `AGENTS.md`: Codex always, Claude Code (from 2.1.277) when there's no `CLAUDE.md` or
-`CLAUDE.local.md` in the folder or above it. So a repo for both keeps its instructions in `AGENTS.md`
+`CLAUDE.local.md` in the folder or above it. So a repository for both keeps its instructions in `AGENTS.md`
 alone; a `CLAUDE.md` beside it stops Claude Code reading it.
 
 ## Antigravity
@@ -82,6 +82,6 @@ stays in the pane's scrollback and the wheel scrolls it.
 Its conversation, for the phone and Search sessions, is read from
 `~/.gemini/antigravity-cli/brain/<conversation>/`. Antigravity doesn't write down the folder a
 conversation ran in, so Akyba remembers it for the ones it starts; one it didn't start resumes in
-the repo you search from. The plan's limits come from `agy usage --json`, as its own `/usage`.
+the repository you search from. The plan's limits come from `agy usage --json`, as its own `/usage`.
 Its subagents are named in its state but keep no conversation of their own, so the phone shows
 none.

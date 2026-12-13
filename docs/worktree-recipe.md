@@ -1,13 +1,13 @@
 # Worktree recipe
 
 A fresh worktree has the code but nothing git ignores: no dependencies, no builds. With no setup
-at all, Akyba guesses the steps from the repo's own files: the lockfile says how to install
+at all, Akyba guesses the steps from the repository's own files: the lockfile says how to install
 (`pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`, `bun.lock`, `uv.lock`, `poetry.lock`,
 `Gemfile.lock`, `composer.lock`, `mix.lock`, `go.sum`), and `dev` scripts (at the top, or one per app
 in `apps/`, `services/`, `packages/`) or `bin/dev` say how to start it.
 
-To change the steps, "Create worktree recipe" (the repo's ⋯) saves the guess to
-`.akyba/worktree.json`, to adjust and commit with the repo:
+To change the steps, "Create worktree recipe" (the repository's ⋯) saves the guess to
+`.akyba/worktree.json`, to adjust and commit with the repository:
 
 ```json
 {

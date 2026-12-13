@@ -858,8 +858,8 @@ impl SettingsView {
         if connected.keeps_to_repo() {
             rows.push(Row::new(
                 Section::Repos,
-                format!("Only this repo's {name} issues"),
-                "An issue from another repository can't start work here, so the repo shows its own. Off shows every issue assigned to you.",
+                format!("Only this repository's {name} issues"),
+                "An issue from another repository can't start work here, so the repository shows its own. Off shows every issue assigned to you.",
                 chrome::switch("scope-this-repo", !scope.everywhere, {
                     let (workspace, project, scope) = (self.workspace.clone(), project.to_path_buf(), scope.clone());
                     move |on: &bool, _, cx| {

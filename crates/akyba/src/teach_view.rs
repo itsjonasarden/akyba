@@ -219,6 +219,6 @@ pub fn open(
 ) {
     let view = cx.new(|cx| TeachView::new(workspace, checkout, asked, window, cx));
     window.open_dialog(cx, move |dialog, _, _| {
-        chrome::dialog(dialog, "Teach the repo", akyba_design::size::DIALOG_LARGE, view.clone())
+        chrome::dialog(dialog, "Teach the repository", akyba_design::size::DIALOG_LARGE, view.clone())
     });
 }

@@ -252,12 +252,12 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Pictures of the app", "camera", Box::new(ShowPictures)),
         ("Preview the app", "globe", Box::new(ShowPreview)),
         ("What the agent is told", "book-open", Box::new(ShowContext)),
-        ("Teach the repo: keep a correction for every session", "sprout", Box::new(TeachRepo)),
+        ("Teach the repository: keep a correction for every session", "sprout", Box::new(TeachRepo)),
         ("Database diagram", "database", Box::new(ShowSchema)),
         ("dbt lineage", "workflow", Box::new(ShowLineage)),
         ("Problems", "circle-x", Box::new(ShowProblems)),
         ("Save the file", "file-code", Box::new(SaveFile)),
-        ("Add a repo", "folder", Box::new(OpenProject)),
+        ("Add a repository", "folder", Box::new(OpenProject)),
         ("Settings", "settings", Box::new(OpenSettings)),
         ("Connect a phone", "smartphone", Box::new(ConnectPhone)),
         ("Check for updates", "square-arrow-right", Box::new(crate::CheckForUpdates)),
@@ -564,7 +564,7 @@ fn pane_menu(maximized: bool, pull_request: bool) -> Vec<menu::Item> {
         Some(("wrench", "Set up this worktree", Box::new(SetUpWorktree))),
         None,
         Some(("book-open", "What the agent is told", Box::new(ShowContext))),
-        Some(("sprout", "Teach the repo: keep a correction", Box::new(TeachRepo))),
+        Some(("sprout", "Teach the repository: keep a correction", Box::new(TeachRepo))),
     ];
     items.extend(rest);
     items
@@ -1150,14 +1150,14 @@ fn overlap_chip(cell: CellId, others: &[(PathBuf, Vec<String>)]) -> impl IntoEle
 /// What a pane says when its repo has no recipe yet.
 fn no_recipe() -> String {
     format!(
-        "Akyba couldn't tell how this repo is set up or started. Add {} to the repo, for example:\n  {{ \"setup\": [\"pnpm install\"], \"run\": {{ \"web\": \"pnpm dev\" }} }}",
+        "Akyba couldn't tell how this repository is set up or started. Add {} to the repository, for example:\n  {{ \"setup\": [\"pnpm install\"], \"run\": {{ \"web\": \"pnpm dev\" }} }}",
         recipe::FILE
     )
 }
 
 /// What a pane says before steps Akyba guessed.
 fn guessed() -> String {
-    "Akyba guessed these steps from the repo's files. \"Create worktree recipe\" (⌘⇧P) saves them to adjust and commit."
+    "Akyba guessed these steps from the repository's files. \"Create worktree recipe\" (⌘⇧P) saves them to adjust and commit."
         .to_owned()
 }
 
@@ -2362,7 +2362,8 @@ impl Workspace {
                     (dir, made)
                 }
                 Err(why) => {
-                    problem = Some(format!("No worktree for {key}, so the agent works in the repo itself: {why}"));
+                    problem =
+                        Some(format!("No worktree for {key}, so the agent works in the repository itself: {why}"));
                     (repo.to_owned(), false)
                 }
             }
@@ -3535,11 +3536,13 @@ impl Workspace {
         }
         for (folder, repo) in self.links.get(&tab).into_iter().flatten() {
             let (workspace, folder) = (cx.weak_entity(), folder.clone());
-            facts.push(menu::Fact::new(faint("link-2"), repo.clone()).detail("The same work in another repo").open(
-                move |window, cx| {
-                    let _ = workspace.update(cx, |this, cx| this.go_to_folder(&folder, window, cx));
-                },
-            ));
+            facts.push(
+                menu::Fact::new(faint("link-2"), repo.clone()).detail("The same work in another repository").open(
+                    move |window, cx| {
+                        let _ = workspace.update(cx, |this, cx| this.go_to_folder(&folder, window, cx));
+                    },
+                ),
+            );
         }
         for server in self.servers.get(&tab).into_iter().flatten() {
             let url = format!("http://localhost:{}", server.port);
@@ -3960,7 +3963,7 @@ impl Workspace {
                 self.with_menu(
                     OpenMenu::Repo,
                     chrome::corner_button("repo-menu", "ellipsis", self.open_menu == Some(OpenMenu::Repo))
-                        .tooltip(chrome::tip("This repo: worktrees, attempts, history"))
+                        .tooltip(chrome::tip("This repository: worktrees, attempts, history"))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(OpenMenu::Repo, cx))),
                     cx,
                 ),
@@ -4848,7 +4851,7 @@ impl Workspace {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Add Repo".into()),
+            prompt: Some("Add Repository".into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let paths = match paths.await {
@@ -5995,7 +5998,9 @@ impl Workspace {
                                 .invisible()
                                 .group_hover(group, gpui_kit::Styled::visible)
                                 .child(chrome::icon("x", icon::XS, theme::color(color::INK_MUTED)))
-                                .tooltip(chrome::tip("Close this repo here (its terminals move to the one showing)"))
+                                .tooltip(chrome::tip(
+                                    "Close this repository here (its terminals move to the one showing)",
+                                ))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
                                     this.remove_project(&removed, window, cx);
@@ -6023,7 +6028,7 @@ impl Workspace {
                 .size(len(titlebar_control()))
                 .min_w(len(titlebar_control()))
                 .child(chrome::icon("plus", icon::SM, theme::color(color::INK_MUTED)))
-                .tooltip(chrome::tip_for("Add repo", OpenProject))
+                .tooltip(chrome::tip_for("Add repository", OpenProject))
                 .on_click(cx.listener(|_, _, window, cx| Self::open_project(window, cx))),
         )
     }

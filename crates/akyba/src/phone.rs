@@ -611,7 +611,12 @@ impl Phones {
                         self.send(client, &ToPhone::Opened { pane });
                         self.send_list_if_changed(cx);
                     }
-                    None => self.send(client, &ToPhone::Failed { message: "That repo isn't open on the Mac.".into() }),
+                    None => {
+                        self.send(
+                            client,
+                            &ToPhone::Failed { message: "That repository isn't open on the Mac.".into() },
+                        );
+                    }
                 }
             }
             message => self.answer_data(client, message, cx),

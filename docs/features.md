@@ -2,7 +2,7 @@
 
 The [README](../README.md) has the short version. Here is all of it, by where you meet it.
 Every feature has a button: the arrow beside **New agent** holds the other ways to start agents,
-each pane's **⋯** what applies to it, a right click on the repo's tab (or on Files) its worktrees and history, and
+each pane's **⋯** what applies to it, a right click on the repository's tab (or on Files) its worktrees and history, and
 the menu bar lists them all. ⌘⇧P finds any of them by name.
 
 ## Agents
@@ -49,9 +49,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   in it, how far its tasks are, and unread messages; while messages wait unread, the header shows
   how many in blue. It opens the members, the shared task list with
   who has each task, and the messages they've sent each other.
-- **Work across repos**: with more than one repo in the window, New agent's "Also in" gives the work
-  a worktree in each picked repo, on the same branch, and the agent reaches them all (`--add-dir`,
-  which both agents take). A pane in such a worktree lists each other repo's in its ⋯.
+- **Work across repositories**: with more than one repository in the window, New agent's "Also in" gives the work
+  a worktree in each picked repository, on the same branch, and the agent reaches them all (`--add-dir`,
+  which both agents take). A pane in such a worktree lists each other repository's in its ⋯.
 - macOS notifies you while Akyba is in the background, and a small Akyba in the menu bar shows how
   many are waiting.
 - **Your plans' limits** in the status bar, Claude's, Codex's and Antigravity's: each agent's mark and
@@ -76,7 +76,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - Every terminal is a pane of its own, with its session's name at the top; there are no tabs
   inside panes. Closing a pane where an agent runs asks first, saying what stops. Each pane's ⋯ starts with "This work": its ticket, its pull request with the checks in
   words, the preview, review comments, files other worktrees also change, its team, its attempt, the
-  same work in other repos, its servers and the checks run there, each opening what it names. Then
+  same work in other repositories, its servers and the checks run there, each opening what it names. Then
   it opens a new terminal or agent and holds what else applies to the pane, with ✕ beside it to
   close it; ⌘D and ⌘⇧D split right and down. Drag a
   pane by its name onto another's edge to move it there, or onto its middle to swap the two.
@@ -94,7 +94,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   Finder) and copied images paste as paths.
 - ⌘-click a link to open it, a pull request linked as `#123` too.
 - Each pane lists the servers its agent runs in its ⋯, named after their app and port (`web :5173`);
-  click one to open it. The repo's Docker Compose services (`postgres :5432`) sit in the bar at the bottom.
+  click one to open it. The repository's Docker Compose services (`postgres :5432`) sit in the bar at the bottom.
 - **Groups**, under the folder's header in the sidebar (it folds under its chevron): put panes together however you like, whatever branch each works
   on. The + beside Groups makes one; a pane's ⋯ (or a right click on its header) adds it to a group,
   a new one, or takes it out. Panes in no group are under Ungrouped, first in the list. Pick a group
@@ -103,22 +103,22 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   Ungrouped, never closed). ⌘⌃↓ and ⌘⌃↑ (or Terminal → Next Group) go through them. New agent
   starts in the group showing, or in a new group named after the work.
 - **Pull requests**, under the files when `gh` is signed in (folded until you open it) (also New agent's arrow →
-  From a pull request, and Repo → Pull Requests): the repo's open pull requests with their checks,
+  From a pull request, and Repository → Pull Requests): the repository's open pull requests with their checks,
   author, when they last changed and whether they're drafts. Start checks one's branch out in a
   worktree of its own and starts your agent there, in a pane named after it, in the group showing or
-  a new group, with a first message asking it to review the pull request (Settings → the repo's
+  a new group, with a first message asking it to review the pull request (Settings → the repository's
   settings changes it, or empty starts it with none); ⌥-click starts the other agent. One a pane already works on says Open.
-- Several repos in one window, as tabs in the title bar (the + after them, or ⌘O, adds one). Each
-  repo has its own groups and open files, as a browser tab has its own page: click a repo and its terminals and files show,
-  while the others' keep running out of sight. A repo whose agent waits for you shows a dot on its
+- Several repositories in one window, as tabs in the title bar (the + after them, or ⌘O, adds one). Each
+  repository has its own groups and open files, as a browser tab has its own page: click a repository and its terminals and files show,
+  while the others' keep running out of sight. A repository whose agent waits for you shows a dot on its
   tab, and ⌘⇧A goes to it. The branch it's on is at the bottom right, with what waits to be pushed
   and pulled.
-- Turn on Follow (the target beside the repo's name), and the sidebar follows the focused pane into
+- Turn on Follow (the target beside the repository's name), and the sidebar follows the focused pane into
   its worktree.
 
 ## Worktrees
 
-- **Worktrees** (a right click on the repo's tab): every worktree of the repo with its branch, last commit, pull
+- **Worktrees** (a right click on the repository's tab): every worktree of the repository with its branch, last commit, pull
   request and whether its work is merged (squash merges too). The finished ones, with nothing
   uncommitted, no open pull request and nothing running in them, go with one click, at once: the
   folder moves aside and its files are deleted in the background. One you're not working on now can
@@ -135,7 +135,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - ⌘P finds any file by a few letters of its name or path; ⌘⇧P finds any command.
 - A file tree with an icon for each kind of file and git badges; what git ignores is shown faint.
   Right-click to make a file or folder there, rename one, or move it to the Trash (New file and
-  New folder are in the repo's right-click menu too); drag a file or folder onto another folder to move it.
+  New folder are in the repository's right-click menu too); drag a file or folder onto another folder to move it.
 - Syntax highlighting for about 60 languages, saved with your project's own formatter (Prettier,
   Biome, oxfmt or rustfmt).
 - Files an agent changes reload by themselves; if you have unsaved edits, Akyba asks first.
@@ -159,7 +159,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   in one message, each with its file, lines and code; with no agent there, a new pane starts one.
 - **One change at a time**: click a line in the review to pick its change, then stage just that one,
   or revert it, leaving the file's other changes as they are. A revert can be undone.
-- **Compare with anything**: "Compare with a branch or commit" (the repo's right-click menu) reviews everything that differs from a branch, tag or commit, uncommitted work too.
+- **Compare with anything**: "Compare with a branch or commit" (the repository's right-click menu) reviews everything that differs from a branch, tag or commit, uncommitted work too.
 - **Undo a turn**: Akyba saves a worktree's files when its agent starts a turn and when it ends it
   (in git, under its own `refs/akyba/`, touching no branch and running no hook). The pane's ↶ puts
   back exactly the files that turn changed, however it changed them, after asking (it says which
@@ -173,10 +173,10 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   there's no `CLAUDE.md`), rules, skills, commands, subagents, hooks and MCP servers. For Codex:
   `AGENTS.override.md` or `AGENTS.md` in each folder, yours, and skills in `.agents/skills`. Long
   instruction files get a word, and anything said in more than one file comes first.
-- **Teach the repo** (the pane's ⋯): the pane's recent prompts, corrections ("no, don't…",
+- **Teach the repository** (the pane's ⋯): the pane's recent prompts, corrections ("no, don't…",
   "always…") first; pick one, say it as a lesson, and add it under `## Lessons` in `AGENTS.md` (which
   both agents read) or `CLAUDE.md`, where it shows in Changes to review.
-- **Overlaps**: when two panes' worktrees of one repo change the same files, both panes show ⚠ and
+- **Overlaps**: when two panes' worktrees of one repository change the same files, both panes show ⚠ and
   how many in their header, and their ⋯ says with which worktrees.
 - **What was asked** (Claude Code): each file in the review says what you asked that changed it,
   read from the session's transcript on your Mac.
@@ -192,9 +192,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   to open the pull request on GitHub; right-click it for a menu: which checks failed, "Send them to
   the agent" and "Open on GitHub". Open review
   threads count beside it (💬 2); click for who left them, "Send them to the agent" and "Open on
-  GitHub". When the repo deploys pull requests, ↗ opens this one's preview
+  GitHub". When the repository deploys pull requests, ↗ opens this one's preview
   (faint while it deploys). "Edit the pull request's description" (the pane's ⋯) edits it
-  against the repo's template, or hands the writing to the agent.
+  against the repository's template, or hands the writing to the agent.
 - **Status bar**: first the toggles for the sidebar, the editor and the tickets, and Settings; then
   errors and warnings, your plans' limits, the cursor, the language, and the branch with how many
   commits wait to be pushed and pulled.
@@ -224,7 +224,7 @@ Phone with the iPhone's camera (or Add a Mac in the app): it adds this Mac and l
 without asking. Its code works for ten minutes and one phone, and is kept only in memory. A phone on the same
 network also finds this Mac in Add a Mac: Akyba says it's there over Bonjour while the tailnet
 runs, and the phone still connects through the tailnet. An allowed phone sees the
-repos and panes of every window, what each agent waits for, and what each pane's header shows (its
+repositories and panes of every window, what each agent waits for, and what each pane's header shows (its
 ticket and status, pull request and checks, preview link, check runs); opens a pane, live, at the phone's
 size; types and pastes into it; allows or refuses an agent's permission; sends failed GitHub checks, review comments or a failed
 check to the agent with one tap; and opens new terminals and agents. When the app isn't open, the phone hears when an agent needs you, finishes or fails, with the
@@ -244,8 +244,8 @@ token opens the page that makes one. With more than one connected, the panel has
 tracker and New agent names each ticket's tracker; the same key in two trackers stays two tickets (Jira shows your
 open issues, by project and issue type, the square blue while one is in progress). GitHub Issues uses `gh`'s sign-in (`gh auth login`) and shows
 the open issues assigned to you in every repository; an issue's branch is its number and title
-(`12-filter-on-every-list-page`). Each repo can keep to its own tickets in each tracker (Settings → Integrations): Jira's
-projects and only the open sprint, Linear's teams and only the open cycle, ClickUp's spaces, and on GitHub the repo's own issues, which is
+(`12-filter-on-every-list-page`). Each repository can keep to its own tickets in each tracker (Settings → Integrations): Jira's
+projects and only the open sprint, Linear's teams and only the open cycle, ClickUp's spaces, and on GitHub the repository's own issues, which is
 where it starts; with nothing chosen, everything assigned to you shows. Pick
 one, and Akyba opens a pane (in its own worktree if you like) and starts your agent on it. Without a
 tracker, New agent starts work you name, and the rest doesn't show up.

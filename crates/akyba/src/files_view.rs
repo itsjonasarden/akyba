@@ -160,7 +160,7 @@ impl FilesView {
     pub fn ask_new(&mut self, folder: Option<PathBuf>, is_dir: bool, window: &mut Window, cx: &mut Context<Self>) {
         let folder = folder.unwrap_or_else(|| self.folder_for(None));
         let shown = folder.strip_prefix(self.tree.root()).unwrap_or(&folder).display().to_string();
-        let place = if shown.is_empty() { "the repo's top".to_owned() } else { shown };
+        let place = if shown.is_empty() { "the repository's top".to_owned() } else { shown };
         let (title, button) = if is_dir { ("New folder", "Create folder") } else { ("New file", "Create file") };
         let files = cx.weak_entity();
         ask_name(title, format!("In {place}"), String::new(), button, window, cx, move |name, _, cx| {
