@@ -80,6 +80,11 @@ pub struct ChangesView {
 impl EventEmitter<ChangesEvent> for ChangesView {}
 
 impl ChangesView {
+    /// How many files are changed, for the sidebar's count.
+    pub fn count(&self) -> usize {
+        self.changes.len()
+    }
+
     pub fn repo(&self) -> &Path {
         &self.repo
     }

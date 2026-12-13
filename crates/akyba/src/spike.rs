@@ -16,7 +16,7 @@
 //!   that place (0-based) and prints its answers; `AKYBA_PROBLEMS=1` lists the
 //!   servers' errors and warnings; `AKYBA_PALETTE=files|commands` opens a palette, with
 //!   `AKYBA_PALETTE_QUERY` typed in it; `AKYBA_TICKET_PICKER=1` opens New agent (with
-//!   `AKYBA_NEW_AGENT_QUERY` typed in it);
+//!   `AKYBA_NEW_AGENT_QUERY` typed in it, and `AKYBA_GROUP_CHIP=1` opening its group chip);
 //!   `AKYBA_TICKET_FILTERS=1` opens the Tickets panel's filters.
 //! - `AKYBA_DROP=path` drops that file on the middle of the window, as Finder would (with
 //!   `AKYBA_DROP_HOLD=1`, holds it there without letting go, to see what lights up);

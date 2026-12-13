@@ -163,7 +163,7 @@ impl FilesView {
         let place = if shown.is_empty() { "the repo's top".to_owned() } else { shown };
         let (title, button) = if is_dir { ("New folder", "Create folder") } else { ("New file", "Create file") };
         let files = cx.weak_entity();
-        ask_name(title, format!("In {place}"), String::new(), button, window, cx, move |name, cx| {
+        ask_name(title, format!("In {place}"), String::new(), button, window, cx, move |name, _, cx| {
             let path = files::new_entry(&folder, &name)?;
             let files = files.clone();
             cx.spawn(async move |cx| {
@@ -190,7 +190,7 @@ impl FilesView {
 
     fn ask_rename(from: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let name = from.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        ask_name("Rename", name.clone(), name, "Rename", window, cx, move |name, cx| {
+        ask_name("Rename", name.clone(), name, "Rename", window, cx, move |name, _, cx| {
             let to = files::renamed(&from, &name)?;
             let from = from.clone();
             cx.background_spawn(async move {
@@ -426,14 +426,14 @@ impl Render for DraggedEntry {
 
 /// Asks for a name in a dialog: `done` gets it, and the dialog stays open with what's wrong when
 /// it says no.
-fn ask_name(
+pub fn ask_name(
     title: &'static str,
     note: String,
     initial: String,
     button: &'static str,
     window: &mut Window,
     cx: &mut App,
-    done: impl Fn(String, &mut App) -> Result<(), String> + 'static,
+    done: impl Fn(String, &mut Window, &mut App) -> Result<(), String> + 'static,
 ) {
     let input = cx.new(|cx| InputState::new(window, cx).default_value(initial));
     input.update(cx, |input, cx| input.focus(window, cx));
@@ -444,7 +444,7 @@ fn ask_name(
             let (input, problem, done) = (input.clone(), problem.clone(), done.clone());
             move |window: &mut Window, cx: &mut App| {
                 let name = input.read(cx).value().to_string();
-                match done(name, cx) {
+                match done(name, window, cx) {
                     Ok(()) => window.close_dialog(cx),
                     Err(why) => {
                         *problem.borrow_mut() = Some(why);

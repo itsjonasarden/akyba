@@ -22,9 +22,20 @@ pub struct SavedGrid {
     /// The grids of the other repos that had panes.
     #[serde(default)]
     pub pages: Vec<SavedPage>,
-    /// The repo that was showing, when it wasn't the one it's saved under.
+    /// The repo (or group) that was showing, when it wasn't the one it's saved under.
     #[serde(default)]
     pub shown: Option<PathBuf>,
+    /// The groups made of the panes, each repo's; a group's grid is among `pages`, by its key.
+    #[serde(default)]
+    pub groups: Vec<SavedGroup>,
+}
+
+/// A group of panes: where its grid is kept, its repo, its name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedGroup {
+    pub key: PathBuf,
+    pub repo: PathBuf,
+    pub name: String,
 }
 
 /// One repo's own grid, put aside while another repo showed.

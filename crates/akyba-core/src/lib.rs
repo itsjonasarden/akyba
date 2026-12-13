@@ -23,6 +23,7 @@ pub mod git;
 pub mod git_graph;
 pub mod github_issues;
 pub mod grid_scroll;
+pub mod groups;
 pub mod hunks;
 pub mod image_zoom;
 pub mod imports;

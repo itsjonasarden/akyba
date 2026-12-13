@@ -12,6 +12,7 @@
 | ⌘1 … ⌘9      | Focus pane 1 to 9                                    |
 | ⌘⌥ + arrows  | Move focus between panes                             |
 | ⌘⇧[ / ⌘⇧]    | Previous / next pane                                 |
+| ⌘⌃↑ / ⌘⌃↓    | Previous / next group                                |
 | ⌘⇧↩          | Maximise the focused pane                            |
 | ⌘⌃=          | Even out the panes: every row and pane the same size |
 | ⌘⌥G          | Scroll panes sideways, on or off                     |

@@ -10,10 +10,10 @@ use crate::files_view::{NewFile, NewFolder};
 use crate::workspace::{
     BestOfN, CloseTab, CommandPalette, CompareAttempts, CompareWith, CreateRecipe, EvenOutPanes, FocusDown, FocusLeft,
     FocusPane1, FocusPane2, FocusPane3, FocusPane4, FocusPane5, FocusPane6, FocusPane7, FocusPane8, FocusPane9,
-    FocusRight, FocusUp, GoToFile, NewTab, NextAttention, NextTab, OpenProject, OpenSettings, OpenTicketPicker,
-    PreviousTab, SaveFile, SearchSessions, SendToSeveral, ShowHistory, ShowImpact, ShowRoutines, ShowWorktrees,
-    SplitDown, SplitRight, TextBigger, TextReset, TextSmaller, ToggleEditor, ToggleGridScroll, ToggleMaximize,
-    ToggleSidebar, ToggleTickets,
+    FocusRight, FocusUp, GoToFile, NewTab, NextAttention, NextGroup, NextTab, OpenProject, OpenSettings,
+    OpenTicketPicker, PreviousGroup, PreviousTab, SaveFile, SearchSessions, SendToSeveral, ShowHistory, ShowImpact,
+    ShowRoutines, ShowWorktrees, SplitDown, SplitRight, TextBigger, TextReset, TextSmaller, ToggleEditor,
+    ToggleGridScroll, ToggleMaximize, ToggleSidebar, ToggleTickets,
 };
 
 /// One shortcut a user can change.
@@ -52,6 +52,8 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!("focus-right", "Pane to the right", "Moving around", ["cmd-alt-right"], FocusRight),
     shortcut!("focus-up", "Pane above", "Moving around", ["cmd-alt-up"], FocusUp),
     shortcut!("focus-down", "Pane below", "Moving around", ["cmd-alt-down"], FocusDown),
+    shortcut!("next-group", "Next group", "Moving around", ["cmd-ctrl-down"], NextGroup),
+    shortcut!("previous-group", "Previous group", "Moving around", ["cmd-ctrl-up"], PreviousGroup),
     shortcut!("focus-1", "Pane 1", "Moving around", ["cmd-1"], FocusPane1),
     shortcut!("focus-2", "Pane 2", "Moving around", ["cmd-2"], FocusPane2),
     shortcut!("focus-3", "Pane 3", "Moving around", ["cmd-3"], FocusPane3),

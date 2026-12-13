@@ -6,12 +6,12 @@
 
 use akyba_core::agents::Agent;
 use akyba_core::git;
-use akyba_core::tracker::{self, Stage, Ticket};
+use akyba_core::tracker::{Stage, Ticket};
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::{
-    App, AppContext as _, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    App, AppContext as _, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px, rgb,
 };
 
@@ -54,7 +54,10 @@ fn other_agent(cx: &App) -> Option<Agent> {
 /// Opens the dialog. `connected` says whether a tracker is, given by the caller: the workspace opens
 /// this from inside its own update, where reading it would abort.
 pub fn open(workspace: WeakEntity<Workspace>, connected: bool, window: &mut Window, cx: &mut App) {
-    let placeholder = if connected { "Name the work, or search your tickets" } else { "Name the work, like fix-login" };
+    let _ = connected;
+    let placeholder = "What should the agent work on?";
+    // A spike opens the group chip's list (`AKYBA_GROUP_CHIP=1`).
+    CHOOSING.set(std::env::var_os("AKYBA_GROUP_CHIP").is_some());
     // Screenshots type their name up front.
     let typed = std::env::var("AKYBA_NEW_AGENT_QUERY").unwrap_or_default();
     let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(typed));
@@ -63,10 +66,16 @@ pub fn open(workspace: WeakEntity<Workspace>, connected: bool, window: &mut Wind
     // updating it again from there aborts.
     let refresh = workspace.clone();
     cx.defer(move |cx| {
-        let _ = refresh.update(cx, Workspace::refresh_tickets);
+        let _ = refresh.update(cx, |workspace, cx| {
+            // Each time it opens, the work starts in the group showing until a new one is picked.
+            workspace.choose_destination(crate::workspace::Destination::GroupShowing, cx);
+            workspace.refresh_tickets(cx);
+        });
     });
     let handle = window.window_handle();
-    window.open_dialog(cx, move |dialog, _, cx| {
+    window.open_dialog(cx, move |dialog, window, cx| {
+        // Holding ⌥ swaps the top row's mark to the other agent, which ⌥Return starts.
+        let alt = window.modifiers().alt;
         let Some(workspace) = workspace.upgrade() else { return dialog };
         let query = search.read(cx).value().to_string();
         let rows = picks(&workspace, &query, cx);
@@ -88,7 +97,13 @@ pub fn open(workspace: WeakEntity<Workspace>, connected: bool, window: &mut Wind
             .flex_col()
             // Room around the field inside the dialog, which clips at its edge, so the focus ring is
             // whole.
-            .child(div().px(px(3.)).child(crate::chrome::input(&search))) // off-scale: the focus ring, 3px outside the field
+            .on_modifiers_changed(|_, window, _| window.refresh())
+            // The field, and the rows under it, on the dialog's one inset and the field's width.
+            .child(div().relative().child(crate::chrome::input(&search).px(len(FIELD_INSET))).child(group_chip(
+                &workspace,
+                (),
+                cx,
+            )))
             .children(also_in_row(&workspace, cx))
             .children(note.map(|note| {
                 div()
@@ -97,8 +112,7 @@ pub fn open(workspace: WeakEntity<Workspace>, connected: bool, window: &mut Wind
                     .text_color(theme::color(color::INK_MUTED))
                     .child(note)
             }))
-            .child(list(&workspace, &rows, cx))
-            .child(footer(state.connected(), other_agent(cx)));
+            .child(list(&workspace, &rows, alt, cx));
         OPEN.with_borrow_mut(|open| *open = Some((handle, confirm.clone())));
         crate::chrome::dialog(dialog, "New agent", akyba_design::size::DIALOG_MEDIUM, content)
             .on_ok(move |_, window, cx| {
@@ -107,6 +121,73 @@ pub fn open(workspace: WeakEntity<Workspace>, connected: bool, window: &mut Wind
             })
             .on_close(|_, _, _| OPEN.with_borrow_mut(|open| *open = None))
     });
+}
+
+thread_local! {
+    /// Whether the group chip's list is open.
+    static CHOOSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The group the work starts in, as a quiet chip at the field's end ("in Billing ⌄"); clicking it
+/// lists the repo's groups and New group…. Picking a group shows it; New group… gives the work a
+/// group of its own, named after it.
+fn group_chip(workspace: &Entity<Workspace>, (): (), cx: &App) -> impl IntoElement + use<> {
+    use crate::workspace::Destination;
+    let (showing, new) = workspace.read(cx).group_choice();
+    let label = if new { "in a new group".to_owned() } else { format!("in {showing}") };
+    let open = CHOOSING.get();
+    let list = open.then(|| {
+        let mark = |name: &'static str| crate::chrome::icon(name, icon::SM, theme::color(color::INK_MUTED));
+        let mut facts = Vec::new();
+        for (group, name, ungrouped) in workspace.read(cx).group_choices() {
+            let weak = workspace.downgrade();
+            facts.push(crate::menu::Fact::new(mark(if ungrouped { "inbox" } else { "layers" }), name).act(
+                move |window, cx| {
+                    CHOOSING.set(false);
+                    let _ = weak.update(cx, |workspace, cx| {
+                        workspace.choose_destination(Destination::GroupShowing, cx);
+                        workspace.go_to_group(group.clone(), window, cx);
+                    });
+                },
+            ));
+        }
+        let weak = workspace.downgrade();
+        facts.push(crate::menu::Fact::new(mark("plus"), "New group…").act(move |window, cx| {
+            CHOOSING.set(false);
+            let _ = weak.update(cx, |workspace, cx| workspace.choose_destination(Destination::NewGroup, cx));
+            window.refresh();
+        }));
+        crate::menu::render_in_dialog(
+            "group-chip-menu",
+            facts,
+            |window, _| {
+                CHOOSING.set(false);
+                window.refresh();
+            },
+            cx,
+        )
+    });
+    // Plain words and a chevron at the field's end, on the field's own padding: part of the field,
+    // not a second control.
+    div().absolute().top_0().bottom_0().right(len(FIELD_INSET)).flex().items_center().child(
+        div()
+            .id("group-chip")
+            .relative()
+            .flex()
+            .items_center()
+            .gap(len(space::SPACE_1))
+            .cursor_pointer()
+            .text_scale(text::LABEL)
+            .text_color(theme::color(if open { color::INK } else { color::INK_MUTED }))
+            .hover(|s| s.text_color(theme::color(color::INK)))
+            .child(label)
+            .child(crate::chrome::icon("chevron-down", icon::SM, theme::color(color::INK_FAINT)))
+            .on_click(|_, window, _| {
+                CHOOSING.set(!CHOOSING.get());
+                window.refresh();
+            })
+            .children(list),
+    )
 }
 
 /// The window's other repos, to start the agent in them too: the work gets a worktree in each on
@@ -194,90 +275,25 @@ fn start(workspace: &Entity<Workspace>, pick: Option<&Pick>, agent: Agent, windo
     window.close_dialog(cx);
 }
 
-/// One quiet line at the foot: Return starts (the default agent), ⌥Return the other one by its
-/// mark when there is one; without a tracker, where tickets come from.
-fn footer(connected: bool, other: Option<Agent>) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(len(space::SPACE_4))
-        .pt(len(space::SPACE_3))
-        .text_scale(text::META)
-        .text_color(theme::color(color::INK_FAINT))
-        .child(div().flex().items_center().gap(len(space::SPACE_2)).child("↩ start").children(other.map(|agent| {
-            div().flex().items_center().gap(len(space::SPACE_2)).child("· ⌥↩").child(crate::chrome::agent_mark(
-                agent,
-                icon::SM,
-                theme::color(color::INK_FAINT),
-            ))
-        })))
-        .when(!connected, |footer| footer.child(div().flex_none().child("Tickets: connect a tracker in Settings")))
-}
-
-fn list(workspace: &Entity<Workspace>, picks: &[Pick], cx: &App) -> impl IntoElement {
-    // The rows' text lines up with the labels above; their hover reaches out past it.
-    let mut rows = div()
-        .id("tickets")
-        .flex()
-        .flex_col()
-        .max_h(px(440.))
-        .overflow_y_scroll()
-        .mt(len(space::SPACE_2))
-        .mx(len(-space::SPACE_3));
-    let tickets: Vec<Ticket> = picks
-        .iter()
-        .filter_map(|pick| if let Pick::Ticket(ticket) = pick { Some((**ticket).clone()) } else { None })
-        .collect();
-    let named = picks.iter().find_map(|pick| if let Pick::Name(name) = pick { Some(name.clone()) } else { None });
-    let named_first = matches!(picks.first(), Some(Pick::Name(_)));
-    let several = workspace.read(cx).tracker().several();
-    if named_first && let Some(name) = &named {
-        rows = rows.child(name_row(workspace, name, cx));
-    }
-    for (status, group) in tracker::by_status(&tickets) {
-        rows = rows.child(
-            div()
-                .pt(len(space::SPACE_3))
-                .pb(len(space::SPACE_1))
-                .px(len(space::SPACE_3))
-                .text_scale(text::MICRO)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme::color(color::INK_FAINT))
-                .child(status.to_uppercase()),
-        );
-        for ticket in group {
-            rows = rows.child(row(workspace, ticket, several));
-        }
-    }
-    if !named_first && let Some(name) = &named {
-        rows = rows.child(div().h(len(space::SPACE_2))).child(name_row(workspace, name, cx));
+fn list(workspace: &Entity<Workspace>, picks: &[Pick], alt: bool, cx: &App) -> impl IntoElement {
+    // The field's width, its text on the field's inset; as far below the field as the title is
+    // above it.
+    let mut rows = div().id("tickets").flex().flex_col().max_h(px(440.)).overflow_y_scroll().mt(len(space::SPACE_3));
+    for (index, pick) in picks.iter().enumerate() {
+        let top = index == 0;
+        rows = match pick {
+            Pick::Name(name) => rows.child(name_row(workspace, name, top && alt, top, cx).into_any_element()),
+            Pick::Ticket(ticket) => rows.child(row(workspace, ticket, top && alt, top, cx).into_any_element()),
+        };
     }
     rows
 }
 
 /// Work named by hand: where its worktree will be, so the name's effect is plain before Return.
-fn name_row(workspace: &Entity<Workspace>, name: &str, cx: &App) -> impl IntoElement {
-    let repo = workspace
-        .read(cx)
-        .project_path()
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let folder = format!("{repo}-{}", git::branch_for(name));
+fn name_row(workspace: &Entity<Workspace>, name: &str, alt: bool, top: bool, cx: &App) -> impl IntoElement {
     let handle = workspace.downgrade();
     let pick = Pick::Name(name.to_owned());
-    div()
-        .id("named-work")
-        .flex()
-        .items_center()
-        .gap(len(space::SPACE_3))
-        .px(len(space::SPACE_3))
-        .py(len(space::SPACE_2))
-        .rounded(theme::corner(radius::RADIUS_SM))
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::fill_hover()))
-        .child(crate::chrome::icon("git-branch", icon::MD, theme::color(color::INK_MUTED)))
+    result_row("named-work", alt, top, cx)
         .child(
             div()
                 .flex_1()
@@ -287,67 +303,75 @@ fn name_row(workspace: &Entity<Workspace>, name: &str, cx: &App) -> impl IntoEle
                 .truncate()
                 .child(format!("Start “{name}”")),
         )
-        .child(
-            div()
-                .flex_none()
-                .font_family(akyba_design::font::MONO)
-                .text_scale(text::META)
-                .text_color(theme::color(color::INK_FAINT))
-                .child(format!("new worktree {folder}")),
-        )
-        .on_click(move |_, window, cx| {
+        .children(return_keys(top, cx))
+        .on_click(move |event, window, cx| {
             if let Some(workspace) = handle.upgrade() {
-                start(&workspace, Some(&pick), crate::agent_choice::current(cx), window, cx);
+                start(&workspace, Some(&pick), clicked_agent(event, cx), window, cx);
             }
         })
 }
 
-/// A ticket's row; with several trackers connected, the tracker's name is its quiet detail.
-fn row(workspace: &Entity<Workspace>, ticket: &Ticket, several: bool) -> impl IntoElement {
-    let workspace = workspace.downgrade();
-    let picked = ticket.clone();
+/// How far the field's text sits from its edge, and so the rows' too.
+const FIELD_INSET: f32 = space::SPACE_3;
+
+/// A result, a control high: the agent's mark first (the other agent's while ⌥ is held, on the
+/// top row), the words after; the top one, which Return starts, lit.
+fn result_row(id: impl Into<gpui_kit::ElementId>, alt: bool, top: bool, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let default = crate::agent_choice::current(cx);
+    let agent = if alt { other_agent(cx).unwrap_or(default) } else { default };
     div()
-        .id(gpui_kit::SharedString::from(format!("ticket-{}-{}", ticket.source, ticket.id)))
+        .id(id)
         .flex()
         .items_center()
         .gap(len(space::SPACE_3))
-        .px(len(space::SPACE_3))
-        .py(len(space::SPACE_2))
+        .h(len(crate::chrome::CONTROL_HEIGHT))
+        .px(len(FIELD_INSET))
         .rounded(theme::corner(radius::RADIUS_SM))
         .cursor_pointer()
+        .when(top, |row| row.bg(theme::fill_hover()))
         .hover(|s| s.bg(theme::fill_hover()))
-        .child(status_dot(ticket))
+        .child(crate::chrome::agent_mark(agent, icon::SM, theme::color(color::INK_MUTED)))
+}
+
+/// The top row's key: Return.
+fn return_keys(top: bool, _: &App) -> Option<impl IntoElement + use<>> {
+    top.then(|| div().flex_none().text_scale(text::META).text_color(theme::color(color::INK_MUTED)).child("↩"))
+}
+
+/// The agent a click starts: the other one with ⌥.
+fn clicked_agent(event: &gpui_kit::ClickEvent, cx: &App) -> Agent {
+    let default = crate::agent_choice::current(cx);
+    if event.modifiers().alt { other_agent(cx).unwrap_or(default) } else { default }
+}
+
+/// A ticket's row; with several trackers connected, the tracker's name is its quiet detail.
+fn row(workspace: &Entity<Workspace>, ticket: &Ticket, alt: bool, top: bool, cx: &App) -> impl IntoElement {
+    let workspace = workspace.downgrade();
+    let picked = ticket.clone();
+    result_row(gpui_kit::SharedString::from(format!("ticket-{}-{}", ticket.source, ticket.id)), alt, top, cx)
         .child(
             div()
-                .flex_none()
-                .w(px(84.))
-                .font_family(akyba_design::font::MONO)
-                .text_scale(text::META)
-                .text_color(theme::color(color::INK_MUTED))
-                .truncate()
-                .child(ticket.key().to_owned()),
-        )
-        .child(
-            div()
+                .flex()
                 .flex_1()
                 .min_w_0()
+                .items_baseline()
+                .gap(len(space::SPACE_2))
                 .text_scale(text::BODY)
-                .text_color(theme::color(color::INK))
-                .truncate()
-                .child(ticket.title.clone()),
+                // Keys in the monospaced face, so the titles after them line up.
+                .child(
+                    div()
+                        .flex_none()
+                        .font_family(akyba_design::font::MONO)
+                        .text_scale(text::LABEL)
+                        .text_color(theme::color(color::INK_FAINT))
+                        .child(ticket.key().to_owned()),
+                )
+                .child(div().min_w_0().truncate().text_color(theme::color(color::INK)).child(ticket.title.clone())),
         )
-        .children(if several { Some(ticket.source.clone()) } else { ticket.list.clone() }.map(|detail| {
-            div().flex_none().text_scale(text::META).text_color(theme::color(color::INK_FAINT)).child(detail)
-        }))
-        .on_click(move |_, window, cx| {
+        .children(return_keys(top, cx))
+        .on_click(move |event, window, cx| {
             if let Some(workspace) = workspace.upgrade() {
-                start(
-                    &workspace,
-                    Some(&Pick::Ticket(Box::new(picked.clone()))),
-                    crate::agent_choice::current(cx),
-                    window,
-                    cx,
-                );
+                start(&workspace, Some(&Pick::Ticket(Box::new(picked.clone()))), clicked_agent(event, cx), window, cx);
             }
         })
 }

@@ -94,8 +94,15 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - ⌘-click a link to open it, a pull request linked as `#123` too.
 - Each pane lists the servers its agent runs in its ⋯, named after their app and port (`web :5173`);
   click one to open it. The repo's Docker Compose services (`postgres :5432`) sit in the bar at the bottom.
+- **Groups**, atop the sidebar: put panes together however you like, whatever branch each works
+  on. The + beside Groups makes one; a pane's ⋯ (or a right click on its header) adds it to a group,
+  a new one, or takes it out. Panes in no group are under Ungrouped, first in the list. Pick a group
+  and the grid shows only its panes, in the layout you left them in; each row shows its agents'
+  states and how many panes it has, and under the pointer, Rename and Delete (its panes go to
+  Ungrouped, never closed). ⌘⌃↓ and ⌘⌃↑ (or Terminal → Next Group) go through them. New agent
+  starts in the group showing, or in a new group named after the work.
 - Several repos in one window, as tabs in the title bar (the + after them, or ⌘O, adds one). Each
-  repo has its own grid and open files, as a browser tab has its own page: click a repo and its terminals and files show,
+  repo has its own groups and open files, as a browser tab has its own page: click a repo and its terminals and files show,
   while the others' keep running out of sight. A repo whose agent waits for you shows a dot on its
   tab, and ⌘⇧A goes to it. After the tabs, the branch the repo showing is on (and the worktree,
   when the sidebar follows a pane into one).

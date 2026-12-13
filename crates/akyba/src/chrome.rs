@@ -455,6 +455,15 @@ pub fn tab(id: impl Into<ElementId>, selected: bool) -> gpui_kit::Stateful<gpui_
 }
 
 /// A row of tabs: bare, as each tab carries its own bar.
+/// One segment of a segmented control in a `track`: the track and its segments a control high
+/// together, so the controls beside it line up.
+pub fn segment(id: impl Into<ElementId>, selected: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
+    track_item(id, selected)
+        .h(len(CONTROL_HEIGHT - 2. * space::SPACE_1))
+        .px(len(space::SPACE_3))
+        .gap(len(space::SPACE_1))
+}
+
 pub fn tab_row() -> gpui_kit::Div {
     let Tabs::Underline = look().tabs;
     div().flex().flex_none().items_center().gap(len(space::SPACE_0))
@@ -875,10 +884,10 @@ pub fn dialog(
         .child(frame)
 }
 
-/// The sidebar: its header (the folder it shows), the Files/Changes switch, the tab's content, and
-/// an optional footer (the focused agent's card), all on a card like the panes'.
+/// The sidebar: the repo's groups, the Files/Changes switch with the folder's tools, the tab's
+/// content, and an optional footer (the plans' limits), all on a card like the panes'.
 pub fn sidebar(
-    header: impl IntoElement,
+    groups: impl IntoElement,
     switch: impl IntoElement,
     content: impl IntoElement,
     footer: Option<AnyElement>,
@@ -887,56 +896,71 @@ pub fn sidebar(
     panel()
         .gap(len(space::SPACE_1))
         .pb(len(space::SPACE_1))
-        .child(header)
+        .child(groups)
+        // Between two sections of the card: from the card's inner edge to its inner edge, past its
+        // padding but never over its 1px border.
+        .child(div().h(px(1.)).mx(len(-space::SPACE_1) + px(1.)).bg(line::inside()))
         .child(switch)
         .child(div().relative().flex_1().min_h_0().overflow_hidden().child(content))
         .children(footer)
         .into_any_element()
 }
 
-/// The sidebar's header: the folder it shows, its branch and path below, and an action. Its two
-/// lines are as tall as a control together, so the folder's mark and the buttons sit as far from
-/// the card's top as from its sides.
-pub fn sidebar_header(name: &str, detail: &str, action: impl IntoElement) -> impl IntoElement {
+/// The repo's groups atop the sidebar: a quiet title with its action (a new group), then a row
+/// each, scrolling past eight.
+pub fn group_list(
+    title: &str,
+    action: impl IntoElement,
+    rows: Vec<gpui_kit::Stateful<gpui_kit::Div>>,
+) -> impl IntoElement {
     div()
         .flex()
-        .items_center()
-        .gap(len(space::SPACE_3))
-        // The folder's mark, not a button: nothing happens on a click, so nothing on hover either.
+        .flex_col()
+        .gap(len(space::SPACE_0))
         .child(
             div()
                 .flex()
-                .flex_none()
                 .items_center()
-                .justify_center()
-                .size(len(CONTROL_HEIGHT))
-                .rounded(theme::corner(radius::RADIUS_SM))
-                .bg(theme::fill_control())
-                .child(icon("folder", icon::MD, theme::color(color::INK))),
+                .justify_between()
+                .pl(len(space::SPACE_2))
+                .text_scale(text::META)
+                .text_color(theme::color(color::INK_FAINT))
+                .child(title.to_owned())
+                .child(action),
         )
         .child(
             div()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_scale(text::SUBTITLE)
-                        .line_height(px(16.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme::color(color::INK))
-                        .truncate()
-                        .child(name.to_owned()),
-                )
-                .child(
-                    div()
-                        .text_scale(text::MICRO)
-                        .line_height(px(12.))
-                        .text_color(theme::color(color::INK_FAINT))
-                        .truncate()
-                        .child(detail.to_owned()),
-                ),
+                .id("groups")
+                .flex()
+                .flex_col()
+                .gap(len(space::SPACE_0))
+                .max_h(px(akyba_design::size::ROW * 8.))
+                .overflow_y_scroll()
+                .children(rows),
         )
-        .child(action)
+}
+
+/// A group in the sidebar's list: its mark, its name, and on its right its agents' states and pane
+/// count. Picked, it's pressed, as a tab is; the rest show the pointer.
+pub fn group_row(id: impl Into<gpui_kit::ElementId>, selected: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(len(space::SPACE_2))
+        .h(px(akyba_design::size::ROW))
+        .px(len(space::SPACE_2))
+        .rounded(theme::corner(radius::RADIUS_SM))
+        .cursor_pointer()
+        .text_scale(text::LABEL)
+        .font_weight(gpui_kit::FontWeight::MEDIUM)
+        .map(|row| {
+            if selected {
+                row.bg(theme::fill_pressed()).text_color(theme::color(color::INK))
+            } else {
+                row.text_color(theme::color(color::INK_MUTED)).hover(|s| s.bg(theme::fill_hover()))
+            }
+        })
 }
 
 /// The grid's edge lit in an agent's colour when that agent is scrolled out of sight on that

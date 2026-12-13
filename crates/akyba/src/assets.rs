@@ -98,6 +98,10 @@ const ICONS: &[(&str, &[u8])] = &[
     ("icons/file-plus.svg", include_bytes!("../assets/icons/file-plus.svg")),
     ("icons/folder-plus.svg", include_bytes!("../assets/icons/folder-plus.svg")),
     ("icons/pencil.svg", include_bytes!("../assets/icons/pencil.svg")),
+    ("icons/layers.svg", include_bytes!("../assets/icons/layers.svg")),
+    ("icons/files.svg", include_bytes!("../assets/icons/files.svg")),
+    ("icons/diff.svg", include_bytes!("../assets/icons/diff.svg")),
+    ("icons/inbox.svg", include_bytes!("../assets/icons/inbox.svg")),
     // Akyba's own mark, outside `icons/` so no theme sharpens it.
     ("brand/akyba.svg", include_bytes!("../assets/brand/akyba.svg")),
     // The agents' makers' marks (Simple Icons, CC0): filled shapes, drawn as they are.

@@ -72,11 +72,11 @@ use crate::app_view::AppView;
 use crate::files_view as akyba_files;
 use crate::workspace::{
     BestOfN, CloseTab, CommandPalette, CompareAttempts, CompareWith, ConnectPhone, Copy, CreateRecipe, EditPrBody,
-    EvenOutPanes, GoToFile, NewTab, NextAttention, NextTab, OpenProject, OpenSettings, OpenTicketPicker, Paste,
-    PreviousTab, RunCheck, SaveFile, SearchSessions, SendToSeveral, SetUpWorktree, ShowContext, ShowHistory,
-    ShowImpact, ShowLineage, ShowPictures, ShowPreview, ShowProblems, ShowRoutines, ShowSchema, ShowWaiting,
-    ShowWorktrees, SplitDown, SplitRight, StartApp, TeachRepo, TextBigger, TextReset, TextSmaller, ToggleEditor,
-    ToggleGridScroll, ToggleMaximize, ToggleSidebar, ToggleTickets,
+    EvenOutPanes, GoToFile, NewTab, NextAttention, NextGroup, NextTab, OpenProject, OpenSettings, OpenTicketPicker,
+    Paste, PreviousGroup, PreviousTab, RunCheck, SaveFile, SearchSessions, SendToSeveral, SetUpWorktree, ShowContext,
+    ShowHistory, ShowImpact, ShowLineage, ShowPictures, ShowPreview, ShowProblems, ShowRoutines, ShowSchema,
+    ShowWaiting, ShowWorktrees, SplitDown, SplitRight, StartApp, TeachRepo, TextBigger, TextReset, TextSmaller,
+    ToggleEditor, ToggleGridScroll, ToggleMaximize, ToggleSidebar, ToggleTickets,
 };
 
 actions!(akyba, [Quit, CheckForUpdates]);
@@ -138,6 +138,9 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::action("Even Out Panes", EvenOutPanes),
             MenuItem::action("Scroll Panes Sideways", ToggleGridScroll),
             MenuItem::action("Next Agent Needing You", NextAttention),
+            MenuItem::separator(),
+            MenuItem::action("Next Group", NextGroup),
+            MenuItem::action("Previous Group", PreviousGroup),
         ]),
         // Every feature has a place here, so none is found only by typing in the command palette.
         Menu::new("Agents").items([

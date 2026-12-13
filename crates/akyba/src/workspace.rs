@@ -48,7 +48,7 @@ use crate::editor_view::EditorView;
 use crate::files_view::{FilesEvent, FilesView};
 use crate::menu;
 use crate::review_comments::{SendToAgent, Touched};
-use crate::session::{self, SavedGrid, SavedPage, SavedTab};
+use crate::session::{self, SavedGrid, SavedGroup, SavedPage, SavedTab};
 use crate::settings::{self, AppearanceSetting, Panels, Settings};
 use crate::status_bar::StatusBar;
 use crate::theme::TypeScale as _;
@@ -127,6 +127,8 @@ actions!(
         CompareAttempts,
         SearchSessions,
         ShowRoutines,
+        NextGroup,
+        PreviousGroup,
     ]
 );
 
@@ -221,6 +223,8 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Even out the panes", "columns-2", Box::new(EvenOutPanes)),
         ("Scroll panes sideways, on or off", "gallery-horizontal-end", Box::new(ToggleGridScroll)),
         ("Go to the next agent that needs you", "bot", Box::new(NextAttention)),
+        ("Next group", "arrow-down", Box::new(NextGroup)),
+        ("Previous group", "arrow-up", Box::new(PreviousGroup)),
         ("New agent", "square-plus", Box::new(OpenTicketPicker)),
         ("Send to several agents", "send", Box::new(SendToSeveral)),
         ("Best of N: one task, several agents", "git-fork", Box::new(BestOfN)),
@@ -343,11 +347,12 @@ pub struct Workspace {
     projects: Vec<PathBuf>,
     /// The selected repo: where new tabs and ticket worktrees go, and whose ticket settings apply.
     project: PathBuf,
-    /// The repo whose grid is showing. Each repo has its own, as a browser tab has its own page.
+    /// The group whose grid is showing: a repo's Ungrouped (the repo's own path) or a group made of
+    /// its panes. Each has its own grid, as a browser tab has its own page.
     page: PathBuf,
     /// The grid showing.
     layout: Layout,
-    /// The other repos' grids, put aside while another shows; their terminals keep running.
+    /// The other groups' grids, put aside while another shows; their terminals keep running.
     pages: HashMap<PathBuf, Layout>,
     terminals: HashMap<TabId, Entity<TerminalView>>,
     /// Names typed by hand; they win over the terminal's own title.
@@ -458,6 +463,14 @@ pub struct Workspace {
     check_runs: HashMap<PathBuf, Vec<CheckRun>>,
     /// What reviewers left open on each tab's pull request.
     review_notes: HashMap<TabId, ReviewNotes>,
+    /// The groups the person made, of every repo here, in the order they were made.
+    groups: Vec<Group>,
+    /// The group each repo showed last, shown again when the repo is picked.
+    last_group: HashMap<PathBuf, PathBuf>,
+    /// Where the next work started from New agent goes: the group showing, or one of its own.
+    next_work_in: Destination,
+    /// The sidebar's tab row's width and its tabs', as last laid out: how many view buttons fit.
+    sidebar_row: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
 }
 
 /// A check run in a checkout, and how it went (`None` while it runs).
@@ -549,8 +562,10 @@ fn pane_menu(maximized: bool, pull_request: bool) -> Vec<menu::Item> {
 }
 
 /// What applies to the repo the sidebar shows: its worktrees and its history.
-fn repo_menu() -> Vec<menu::Item> {
-    vec![
+/// The repo's ⋯. The project's own views (a database diagram, dbt lineage) are here when it has
+/// them, as are History and Impact, so none is lost when the sidebar is too narrow for its button.
+fn repo_menu(schema: bool, lineage: bool) -> Vec<menu::Item> {
+    let mut items: Vec<menu::Item> = vec![
         Some(("file-plus", "New file", Box::new(crate::files_view::NewFile))),
         Some(("folder-plus", "New folder", Box::new(crate::files_view::NewFolder))),
         None,
@@ -561,7 +576,14 @@ fn repo_menu() -> Vec<menu::Item> {
         Some(("git-branch", "History", Box::new(ShowHistory))),
         Some(("waypoints", "Impact of the changes", Box::new(ShowImpact))),
         Some(("git-compare", "Compare with a branch or commit", Box::new(CompareWith))),
-    ]
+    ];
+    if schema {
+        items.push(Some(("database", "Database diagram", Box::new(ShowSchema))));
+    }
+    if lineage {
+        items.push(Some(("workflow", "dbt lineage", Box::new(ShowLineage))));
+    }
+    items
 }
 
 /// A branch checked out in a repository (or worktree), named by its top folder.
@@ -569,6 +591,68 @@ fn repo_menu() -> Vec<menu::Item> {
 struct Checkout {
     root: PathBuf,
     branch: String,
+}
+
+/// A group's agents' states, small: each state that asks for something (needs you, your turn,
+/// working, an error) once, with how many when more than one, so the group's name keeps the room.
+fn state_summary(states: &[AgentState]) -> gpui_kit::Div {
+    let mut summary = div().flex().items_center().gap(len(space::SPACE_2));
+    for state in [AgentState::NeedsYou, AgentState::YourTurn, AgentState::Working, AgentState::Error] {
+        let count = states.iter().filter(|known| **known == state).count();
+        if count == 0 {
+            continue;
+        }
+        summary = summary.child(
+            div().flex().items_center().gap(len(space::SPACE_0)).child(chrome::state_mark(state)).children(
+                (count > 1).then(|| {
+                    div().text_scale(text::META).text_color(theme::color(color::INK_FAINT)).child(count.to_string())
+                }),
+            ),
+        );
+    }
+    summary
+}
+
+/// One of the sidebar's views in its switch: its id, its name, a tooltip when the name is short,
+/// a count when there is one, and the view.
+type Segment = (&'static str, &'static str, Option<&'static str>, Option<usize>, SidebarTab);
+
+/// A group the person made of a repo's panes. Its grid sits among the repos' own, keyed by
+/// `group_key`.
+#[derive(Clone)]
+struct Group {
+    key: PathBuf,
+    repo: PathBuf,
+    name: String,
+}
+
+/// Made-up session names for screenshots' made-up agents.
+const FAKE_SESSIONS: [&str; 9] = [
+    "Round VAT half up",
+    "Which branch to deploy",
+    "Filter on list pages",
+    "Webhook retries",
+    "Invoice PDF layout",
+    "Admin dark mode",
+    "Flaky checkout test",
+    "Search index rebuild",
+    "Upgrade the router",
+];
+
+/// Where work started from New agent goes.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Destination {
+    /// The group showing.
+    #[default]
+    GroupShowing,
+    /// A group of its own, named after the work.
+    NewGroup,
+}
+
+/// Where a group's grid is kept: a name inside its repo's path that no folder has, so grids stay
+/// keyed by path, a repo's Ungrouped by the repo itself.
+fn group_key(repo: &Path, number: u64) -> PathBuf {
+    repo.join(format!(".akyba-group-{number}"))
 }
 
 /// What a tab's pull request can be found from.
@@ -1330,6 +1414,10 @@ impl Workspace {
             open_menu: None,
             menu_dismissed: None,
             review_notes: HashMap::new(),
+            groups: Vec::new(),
+            last_group: HashMap::new(),
+            next_work_in: Destination::default(),
+            sidebar_row: std::rc::Rc::default(),
             check_runs: HashMap::new(),
             roots,
             root: project.clone(),
@@ -1574,18 +1662,30 @@ impl Workspace {
         self.after_layout_change(window, cx);
     }
 
-    /// Shows `project` in the sidebar, and its own grid in place of the one showing.
+    /// Shows `project`: the group it showed last, else its Ungrouped.
     fn switch_to(&mut self, project: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if self.page != project {
-            // Each repo keeps its own open files, as it keeps its own grid.
-            let next = self.editors.remove(&project).unwrap_or_else(|| Self::new_editor(window, cx));
+        let group = self
+            .last_group
+            .get(&project)
+            .filter(|group| self.groups.iter().any(|known| known.key == **group))
+            .cloned()
+            .unwrap_or(project);
+        self.show_group(group, window, cx);
+    }
+
+    /// Shows `group`'s grid in place of the one showing, and makes its repo the selected one.
+    pub fn show_group(&mut self, group: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page != group {
+            // Each group keeps its own open files, as it keeps its own grid.
+            let next = self.editors.remove(&group).unwrap_or_else(|| Self::new_editor(window, cx));
             let hidden = std::mem::replace(&mut self.editor, next);
             self.editors.insert(self.page.clone(), hidden);
             let editor = self.editor.clone();
             self.status_bar.update(cx, |bar, cx| bar.set_editor(editor, cx));
         }
-        self.show_page(&project);
-        self.project = project;
+        self.show_page(&group);
+        self.project = self.repo_of_group(&group);
+        self.last_group.insert(self.project.clone(), group);
         if !self.roots.contains_key(&self.project) {
             let views = Self::root_views(&self.project, window, cx);
             self.roots.insert(self.project.clone(), views);
@@ -1594,6 +1694,228 @@ impl Workspace {
         let root = self.root.clone();
         self.status_bar.update(cx, |bar, cx| bar.set_root(&root, cx));
         cx.notify();
+    }
+
+    /// The repo a group is of: itself for a repo's Ungrouped.
+    fn repo_of_group(&self, group: &Path) -> PathBuf {
+        if let Some(known) = self.groups.iter().find(|known| known.key == group) {
+            return known.repo.clone();
+        }
+        self.projects.iter().find(|repo| *repo == group).cloned().unwrap_or_else(|| self.project.clone())
+    }
+
+    /// Every group's grid: the one showing, then those put aside.
+    fn group_grids(&self) -> Vec<(PathBuf, &Layout)> {
+        std::iter::once((self.page.clone(), &self.layout))
+            .chain(self.pages.iter().map(|(group, grid)| (group.clone(), grid)))
+            .collect()
+    }
+
+    /// A repo's groups in the sidebar's order: its Ungrouped, then its groups as they were made.
+    fn groups_of(&self, repo: &Path) -> Vec<PathBuf> {
+        std::iter::once(repo.to_owned())
+            .chain(self.groups.iter().filter(|group| group.repo == repo).map(|group| group.key.clone()))
+            .collect()
+    }
+
+    /// A group's name; a repo's Ungrouped is "Ungrouped".
+    fn group_name(&self, group: &Path) -> String {
+        self.groups
+            .iter()
+            .find(|known| known.key == group)
+            .map_or_else(|| "Ungrouped".to_owned(), |known| known.name.clone())
+    }
+
+    /// The group whose grid holds `tab`.
+    fn group_of(&self, tab: TabId) -> Option<PathBuf> {
+        self.group_grids().into_iter().find(|(_, grid)| grid.tabs().any(|t| t == tab)).map(|(group, _)| group)
+    }
+
+    /// Next and previous pane, and next and previous group, from the keyboard and the menu bar.
+    fn on_cycle_actions<E: gpui_kit::InteractiveElement>(root: E, cx: &mut Context<Self>) -> E {
+        root.on_action(
+            cx.listener(|this, _: &NextTab, window, cx| this.update_layout(window, cx, |l| l.cycle_pane(true))),
+        )
+        .on_action(cx.listener(|this, _: &PreviousTab, window, cx| {
+            this.update_layout(window, cx, |l| l.cycle_pane(false));
+        }))
+        .on_action(cx.listener(|this, _: &NextGroup, window, cx| this.cycle_group(true, window, cx)))
+        .on_action(cx.listener(|this, _: &PreviousGroup, window, cx| this.cycle_group(false, window, cx)))
+    }
+
+    /// The pane's group, in its ⋯ (and on a right click): the other groups to move it to, a new one,
+    /// and out of its group when it's in one.
+    fn group_facts(&self, cell: CellId, cx: &mut Context<Self>) -> Vec<menu::Fact> {
+        let Some(tab) = self.layout.cell(cell).map(|cell| cell.active) else { return Vec::new() };
+        let mark = |name: &'static str| chrome::icon(name, icon::SM, theme::color(color::INK_MUTED));
+        let weak = cx.weak_entity();
+        let mut facts = vec![menu::Fact::heading("Add to group")];
+        for group in self.groups_of(&self.project).into_iter().skip(1).filter(|group| *group != self.page) {
+            let (weak, name) = (weak.clone(), self.group_name(&group));
+            facts.push(menu::Fact::new(mark("layers"), name).act(move |window, cx| {
+                let _ = weak.update(cx, |this, cx| this.move_to_group(tab, group.clone(), window, cx));
+            }));
+        }
+        let made = weak.clone();
+        facts.push(menu::Fact::new(mark("plus"), "New group…").act(move |window, cx| {
+            let _ = made.update(cx, |_, cx| {
+                Self::ask_group_name(
+                    move |this, group, window, cx| this.move_to_group(tab, group, window, cx),
+                    window,
+                    cx,
+                );
+            });
+        }));
+        if self.page != self.project {
+            let ungrouped = self.project.clone();
+            facts.push(menu::Fact::new(mark("x"), "Remove from group").act(move |window, cx| {
+                let _ = weak.update(cx, |this, cx| this.move_to_group(tab, ungrouped.clone(), window, cx));
+            }));
+        }
+        facts
+    }
+
+    /// The selected repo's groups for New agent's chip: each one's key, name, and whether it's the
+    /// repo's Ungrouped.
+    pub fn group_choices(&self) -> Vec<(PathBuf, String, bool)> {
+        self.groups_of(&self.project)
+            .into_iter()
+            .map(|group| {
+                let name = self.group_name(&group);
+                let ungrouped = group == self.project;
+                (group, name, ungrouped)
+            })
+            .collect()
+    }
+
+    /// The group New agent starts in (its name), and whether the work gets a group of its own.
+    pub fn group_choice(&self) -> (String, bool) {
+        (self.group_name(&self.page), self.next_work_in == Destination::NewGroup)
+    }
+
+    /// Sets where New agent starts the work: in the group showing, or a new one.
+    pub fn choose_destination(&mut self, destination: Destination, cx: &mut Context<Self>) {
+        self.next_work_in = destination;
+        cx.notify();
+    }
+
+    /// When New agent chose a group of its own for the work: makes it, named `name`, and shows it,
+    /// so the work starts there.
+    fn group_for_work(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.next_work_in) == Destination::NewGroup {
+            let name = akyba_core::groups::name(name).unwrap_or_else(|| "New group".to_owned());
+            let group = self.new_group(name, cx);
+            self.show_group(group, window, cx);
+        }
+    }
+
+    /// Shows the selected repo's next (or previous) group.
+    fn cycle_group(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let groups = self.groups_of(&self.project);
+        if let Some(group) = akyba_core::groups::next(&groups, &self.page, forward) {
+            self.go_to_group(group, window, cx);
+        }
+    }
+
+    /// Shows `group`, as picking it in the sidebar does.
+    pub fn go_to_group(&mut self, group: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_group(group, window, cx);
+        self.after_layout_change(window, cx);
+    }
+
+    /// Makes a group of the selected repo's, named `name`, and gives its key.
+    pub fn new_group(&mut self, name: String, cx: &mut Context<Self>) -> PathBuf {
+        let repo = self.project.clone();
+        // One of as many numbers as there are groups, and one more, is free.
+        let most = u64::try_from(self.groups.len()).unwrap_or(u64::MAX - 1) + 1;
+        let key = (1..=most)
+            .map(|number| group_key(&repo, number))
+            .find(|key| !self.groups.iter().any(|known| known.key == *key))
+            .expect("one of n + 1 numbers is free among n groups");
+        self.groups.push(Group { key: key.clone(), repo, name });
+        self.save_session(cx);
+        cx.notify();
+        key
+    }
+
+    /// Asks for a name, then makes a group of it and runs `then` with its key.
+    fn ask_group_name(
+        then: impl Fn(&mut Self, PathBuf, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let weak = cx.weak_entity();
+        let then = std::rc::Rc::new(then);
+        crate::files_view::ask_name(
+            "New group",
+            "Panes from any branch can share a group.".to_owned(),
+            String::new(),
+            "Create group",
+            window,
+            cx,
+            move |typed, window, cx| {
+                let name = akyba_core::groups::name(&typed).ok_or("Give the group a name.")?;
+                let then = then.clone();
+                let _ = weak.update(cx, |this, cx| {
+                    let group = this.new_group(name, cx);
+                    then(this, group, window, cx);
+                });
+                Ok(())
+            },
+        );
+    }
+
+    /// Moves `tab` into `group`'s grid, beside what's there; out of sight when that group isn't
+    /// the one showing.
+    pub fn move_to_group(&mut self, tab: TabId, group: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(from) = self.group_of(tab) else { return };
+        if from == group {
+            return;
+        }
+        if from == self.page {
+            self.layout.remove_tab(tab);
+        } else if let Some(grid) = self.pages.get_mut(&from) {
+            grid.remove_tab(tab);
+            if grid.is_empty() {
+                self.pages.remove(&from);
+            }
+        }
+        let grid = if group == self.page { &mut self.layout } else { self.pages.entry(group).or_default() };
+        if grid.is_empty() {
+            grid.add_tab(tab, None);
+        } else {
+            grid.split_right(tab, None);
+        }
+        self.after_layout_change(window, cx);
+    }
+
+    /// Renames a group.
+    fn rename_group(&mut self, group: &Path, name: String, cx: &mut Context<Self>) {
+        if let Some(known) = self.groups.iter_mut().find(|known| known.key == group) {
+            known.name = name;
+        }
+        self.save_session(cx);
+        cx.notify();
+    }
+
+    /// Deletes a group: its panes go to its repo's Ungrouped, still running.
+    fn delete_group(&mut self, group: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let repo = self.repo_of_group(group);
+        if self.page == group {
+            self.show_group(repo.clone(), window, cx);
+        }
+        if let Some(left) = self.pages.remove(group) {
+            let grid = if repo == self.page { &mut self.layout } else { self.pages.entry(repo).or_default() };
+            for tab in left.tabs() {
+                if grid.is_empty() {
+                    grid.add_tab(tab, None);
+                } else {
+                    grid.split_right(tab, None);
+                }
+            }
+        }
+        self.groups.retain(|known| known.key != group);
+        self.after_layout_change(window, cx);
     }
 
     /// An editor panel, for a repo's open files. The panel can take the grid's room; the workbench
@@ -1655,14 +1977,19 @@ impl Workspace {
         if self.projects.len() < 2 {
             return;
         }
+        let showing = self.repo_of_group(&self.page) == project;
+        let tasks = self.groups_of(project);
         self.projects.retain(|p| p != project);
-        if self.page == project || self.project == project {
+        self.groups.retain(|group| group.repo != project);
+        if showing || self.project == project {
             let first = self.projects[0].clone();
             self.switch_to(first, window, cx);
         }
-        if let Some(left) = self.pages.remove(project) {
-            for tab in left.tabs() {
-                self.layout.add_tab(tab, None);
+        for task in tasks {
+            if let Some(left) = self.pages.remove(&task) {
+                for tab in left.tabs() {
+                    self.layout.add_tab(tab, None);
+                }
             }
         }
         self.after_layout_change(window, cx);
@@ -1844,6 +2171,7 @@ impl Workspace {
     /// Starts an agent (or, with `None`, only a shell) on `ticket` in a new pane: in its own
     /// worktree when the project asks Akyba to make one, running the project's ticket command.
     pub fn start_ticket(&mut self, ticket: &Ticket, agent: Option<Agent>, window: &mut Window, cx: &mut Context<Self>) {
+        self.group_for_work(&format!("{} {}", ticket.key(), ticket.title), window, cx);
         let make_worktree = self.settings.project(&self.project).create_worktree;
         let repo = self.project.clone();
         self.start_work(&repo, (ticket.key(), &ticket.title), agent, make_worktree, window, cx);
@@ -1897,6 +2225,7 @@ impl Workspace {
     /// Starts `agent` in a new pane with no task and no worktree, where new terminals open; with
     /// `None`, the pane is a plain terminal.
     pub fn start_here(&mut self, agent: Option<Agent>, window: &mut Window, cx: &mut Context<Self>) {
+        self.group_for_work("", window, cx);
         if let Some(tab) = self.open_terminal(Placement::New, window, cx)
             && let Some(agent) = agent
         {
@@ -1907,6 +2236,7 @@ impl Workspace {
     /// Starts an agent (or only a shell) on work named by hand (`fix-login`), with no tracker:
     /// always in a worktree of its own, which is the point of naming it.
     pub fn start_named(&mut self, name: &str, agent: Option<Agent>, window: &mut Window, cx: &mut Context<Self>) {
+        self.group_for_work(name, window, cx);
         let repo = self.project.clone();
         self.start_work(&repo, (name, name), agent, true, window, cx);
     }
@@ -1942,13 +2272,10 @@ impl Workspace {
             (repo.to_owned(), false)
         };
         let tab = self.spawn_terminal(&cwd, window, cx)?;
-        // On the grid showing, as the Tickets panel starts it; a phone's start in another repo goes
-        // on that repo's own.
-        let layout = if repo == self.project || repo == self.page {
-            &mut self.layout
-        } else {
-            self.pages.entry(repo.to_owned()).or_default()
-        };
+        // In the group showing, as the Tickets panel starts it; a phone's start in another repo goes
+        // in that repo's Ungrouped.
+        let layout =
+            if repo == self.project { &mut self.layout } else { self.pages.entry(repo.to_owned()).or_default() };
         if layout.is_empty() {
             layout.add_tab(tab, None);
         } else {
@@ -2804,7 +3131,7 @@ impl Workspace {
     pub fn go_to_tab(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let page = self.pages.iter().find(|(_, grid)| grid.tabs().any(|t| t == tab)).map(|(page, _)| page.clone());
         if let Some(page) = page {
-            self.switch_to(page, window, cx);
+            self.show_group(page, window, cx);
         }
         self.unseen.remove(&tab);
         self.update_layout(window, cx, |layout| layout.activate_tab(tab));
@@ -3367,11 +3694,18 @@ impl Workspace {
                     .collect()
             })
             .unwrap_or_default();
-        let tabs: Vec<TabId> = self.layout.tabs().collect();
+        // Every tab's, in every task's grid, the samples over again past the fourth.
+        let mut put_aside: Vec<(&PathBuf, &Layout)> = self.pages.iter().collect();
+        put_aside.sort_by_key(|(task, _)| (*task).clone());
+        let tabs: Vec<TabId> =
+            self.layout.tabs().chain(put_aside.into_iter().flat_map(|(_, grid)| grid.tabs())).collect();
         let mut pull_requests = 0;
-        for (index, (tab, (state, progress, message, pull_request))) in tabs.into_iter().zip(samples).enumerate() {
+        for (index, (tab, (state, progress, message, pull_request))) in
+            tabs.into_iter().zip(samples.into_iter().cycle()).enumerate()
+        {
             let state = states.get(index).copied().flatten().unwrap_or(state);
             if let Some((number, state)) = pull_request {
+                let number = number + 10 * (index as u64 / 4);
                 let url = format!("https://github.com/acme/acme-shop/pull/{number}");
                 let title = "Round VAT half up".to_owned();
                 // Made-up checks too: one pane's failed, one's running, the rest passed.
@@ -3409,8 +3743,11 @@ impl Workspace {
                     );
                 }
             }
+            // Each its own made-up session name, as Claude Code titles its terminal.
+            let session = FAKE_SESSIONS[index % FAKE_SESSIONS.len()];
             if let Some(view) = self.terminals.get(&tab) {
                 view.update(cx, |view, _| {
+                    view.title = Some(format!("✳ {session}"));
                     view.set_reported(state);
                     view.progress = progress;
                     view.message = Some(message.to_owned());
@@ -3442,18 +3779,86 @@ impl Workspace {
 
     /// Files / Changes, at the top of the sidebar.
     fn render_sidebar_switch(&self, cx: &mut Context<Self>) -> AnyElement {
-        let tab = |label: &'static str, target: SidebarTab, cx: &mut Context<Self>| {
-            chrome::tab(label, self.sidebar_tab == target).flex_1().px(len(space::SPACE_4)).child(label).on_click(
-                cx.listener(move |this, _, _, cx| {
-                    this.sidebar_tab = target;
-                    cx.notify();
-                }),
+        let changes = self.current_root().changes.read(cx).count();
+        let segments = [
+            ("files-tab", "Files", None, None, SidebarTab::Files),
+            ("changes-tab", "Changes", None, Some(changes), SidebarTab::Changes),
+        ];
+        Self::sidebar_switch(self.sidebar_tab, &segments, self.render_sidebar_tools(cx), &self.sidebar_row, cx)
+    }
+
+    /// How many of the project's view buttons fit in the sidebar's row beside its tabs, as last
+    /// measured: what's left after the tabs, the follow button and the ⋯, a control each.
+    fn sidebar_room(&self) -> usize {
+        let (row, track) = self.sidebar_row.get();
+        let mut free = row - track - space::SPACE_2 - 2. * chrome::CONTROL_HEIGHT;
+        let mut room = 0;
+        while free >= chrome::CONTROL_HEIGHT {
+            free -= chrome::CONTROL_HEIGHT;
+            room += 1;
+        }
+        room
+    }
+
+    /// The sidebar's views as one segmented control at the left, each its name (and a count when
+    /// there is one); the folder's tools at the right, a control high, centred with it.
+    fn sidebar_switch(
+        showing: SidebarTab,
+        segments: &[Segment],
+        tools: AnyElement,
+        measured: &std::rc::Rc<std::cell::Cell<(f32, f32)>>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // The row's width and the tabs', measured as they're laid out, so the tools know their room;
+        // a change draws the row again.
+        let measure = |which: fn(&mut (f32, f32)) -> &mut f32| {
+            let measured = measured.clone();
+            gpui_kit::canvas(
+                move |bounds, window, _| {
+                    let width = bounds.size.width / px(1.);
+                    let mut both = measured.get();
+                    if (*which(&mut both) - width).abs() > 0.5 {
+                        *which(&mut both) = width;
+                        measured.set(both);
+                        window.refresh();
+                    }
+                },
+                |_, (), _, _| {},
             )
+            .absolute()
+            .size_full()
         };
-        chrome::tab_row()
-            .child(tab("Files", SidebarTab::Files, cx))
-            .child(tab("Changes", SidebarTab::Changes, cx))
+        let mut track = chrome::track();
+        for &(id, label, tip, count, target) in segments {
+            let on = showing == target;
+            track = track.child(
+                chrome::segment(id, on)
+                    .child(label)
+                    .children(count.filter(|count| *count > 0).map(|count| {
+                        div().text_scale(text::META).text_color(theme::color(color::INK_FAINT)).child(count.to_string())
+                    }))
+                    // A short name says the rest in its tooltip.
+                    .when_some(tip, |segment, tip| segment.tooltip(chrome::tip(tip)))
+                    .on_click(cx.listener(move |this, _, window, cx| this.show_sidebar_tab(target, window, cx))),
+            );
+        }
+        div()
+            .relative()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(len(space::SPACE_2))
+            .h(len(chrome::CONTROL_HEIGHT))
+            .child(measure(|both| &mut both.0))
+            .child(track.relative().child(measure(|both| &mut both.1)))
+            .child(tools)
             .into_any_element()
+    }
+
+    /// Shows one of the sidebar's views.
+    fn show_sidebar_tab(&mut self, target: SidebarTab, _: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar_tab = target;
+        cx.notify();
     }
 
     pub fn settings(&self) -> &Settings {
@@ -3678,8 +4083,15 @@ impl Workspace {
         if restored {
             self.layout = Layout::from_shape(&saved.shape, &tabs);
         }
+        // The groups made here, of the repos still here.
+        for group in &saved.groups {
+            if self.projects.contains(&group.repo) && !self.groups.iter().any(|known| known.key == group.key) {
+                self.groups.push(Group { key: group.key.clone(), repo: group.repo.clone(), name: group.name.clone() });
+            }
+        }
         for page in &saved.pages {
-            if !self.projects.contains(&page.project) {
+            // A repo's grid, or one of its groups'.
+            if !self.projects.contains(&page.project) && !self.groups.iter().any(|known| known.key == page.project) {
                 continue;
             }
             let tabs = self.restore_tabs(&page.tabs, &page.project, window, cx);
@@ -3691,8 +4103,11 @@ impl Workspace {
         if !restored {
             return false;
         }
-        if let Some(shown) = saved.shown.filter(|shown| self.projects.contains(shown)) {
-            self.switch_to(shown, window, cx);
+        if let Some(shown) = saved
+            .shown
+            .filter(|shown| self.projects.contains(shown) || self.groups.iter().any(|known| known.key == *shown))
+        {
+            self.show_group(shown, window, cx);
         }
         self.after_layout_change(window, cx);
         true
@@ -3732,25 +4147,30 @@ impl Workspace {
     fn save_session(&self, cx: &gpui_kit::App) {
         let home = &self.projects[0];
         let empty = Layout::default();
-        let grid_of = |project: &Path| if self.page == project { Some(&self.layout) } else { self.pages.get(project) };
-        let home_grid = grid_of(home).unwrap_or(&empty);
-        let pages: Vec<SavedPage> = self.projects[1..]
-            .iter()
-            .filter_map(|project| {
-                let grid = grid_of(project).filter(|grid| !grid.is_empty())?;
-                Some(SavedPage {
-                    project: project.clone(),
-                    shape: grid.shape(),
-                    tabs: self.saved_tabs(grid, project, cx),
-                })
+        let home_grid = if self.page == *home { &self.layout } else { self.pages.get(home).unwrap_or(&empty) };
+        // Every other group's grid, the other repos' Ungrouped included.
+        let pages: Vec<SavedPage> = self
+            .group_grids()
+            .into_iter()
+            .filter(|(group, grid)| group != home && !grid.is_empty())
+            .map(|(group, grid)| SavedPage {
+                shape: grid.shape(),
+                tabs: self.saved_tabs(grid, &self.repo_of_group(&group), cx),
+                project: group,
             })
             .collect();
-        let grid = (!home_grid.is_empty() || !pages.is_empty()).then(|| SavedGrid {
+        let groups: Vec<SavedGroup> = self
+            .groups
+            .iter()
+            .map(|group| SavedGroup { key: group.key.clone(), repo: group.repo.clone(), name: group.name.clone() })
+            .collect();
+        let grid = (!home_grid.is_empty() || !pages.is_empty() || !groups.is_empty()).then(|| SavedGrid {
             projects: self.projects[1..].to_vec(),
             shape: home_grid.shape(),
             tabs: self.saved_tabs(home_grid, home, cx),
             pages,
             shown: (self.page != *home).then(|| self.page.clone()),
+            groups,
         });
         session::save(home, grid);
     }
@@ -4088,9 +4508,9 @@ impl Workspace {
 
     pub fn phone_panes(&self, cx: &gpui_kit::App) -> Vec<PhonePane> {
         let mut panes = Vec::new();
-        for repo in &self.projects {
-            let layout = if *repo == self.page { Some(&self.layout) } else { self.pages.get(repo) };
-            for tab in layout.into_iter().flat_map(Layout::tabs) {
+        for (task, layout) in self.group_grids() {
+            let repo = &self.repo_of_group(&task);
+            for tab in layout.tabs() {
                 let Some(view) = self.terminals.get(&tab) else { continue };
                 panes.push(PhonePane {
                     tab,
@@ -4714,7 +5134,13 @@ impl Workspace {
         match which {
             OpenMenu::NewAgent => new_agent_menu(),
             OpenMenu::Pane(cell) => self.menu_for_pane(cell),
-            OpenMenu::Repo => repo_menu(),
+            OpenMenu::Repo => {
+                let views = self.roots.get(&self.root);
+                repo_menu(
+                    views.is_some_and(|views| views.has_schema),
+                    views.is_some_and(|views| views.dbt_project.is_some()),
+                )
+            }
             OpenMenu::PullRequest(cell) => {
                 let failed = tab(cell)
                     .and_then(|tab| self.pull_request_of(tab))
@@ -4738,7 +5164,12 @@ impl Workspace {
     fn menu_facts(&self, which: OpenMenu, cx: &mut Context<Self>) -> (Option<&'static str>, Vec<menu::Fact>) {
         let tab = |cell: CellId| self.layout.cell(cell).map(|cell| cell.active);
         match which {
-            OpenMenu::Pane(cell) => (Some("This work"), self.work_facts(cell, cx)),
+            OpenMenu::Pane(cell) => {
+                let mut facts = self.work_facts(cell, cx);
+                let label = (!facts.is_empty()).then_some("This work");
+                facts.extend(self.group_facts(cell, cx));
+                (label, facts)
+            }
             OpenMenu::PullRequest(cell) => {
                 let facts = tab(cell).and_then(|tab| self.pull_request_of(tab)).map(|pr| {
                     let (name, tint) = pull_request_icon(pr);
@@ -5294,18 +5725,102 @@ impl Workspace {
             .child(self.with_menu(OpenMenu::NewAgent, more, cx))
     }
 
-    /// The sidebar's header: the folder it shows (the selected repo, or a ticket's worktree when
-    /// following a pane in one), and the follow switch.
-    fn render_sidebar_header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        let short = match home.as_deref().and_then(|home| self.root.strip_prefix(home).ok()) {
-            Some(rest) => format!("~/{}", rest.display()),
-            None => self.root.display().to_string(),
-        };
-        let name = self.root.file_name().map_or_else(|| "/".to_owned(), |name| name.to_string_lossy().into_owned());
-        let branch = self.roots.get(&self.root).and_then(|views| views.branch.clone());
-        let ports = self.ports.get(&self.root).map(|port| format!("ports {port}–{}", port + ports::BLOCK - 1));
-        let detail = [branch, ports, Some(short.clone())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    /// The selected repo's groups, atop the sidebar: its Ungrouped first, then the groups made, each
+    /// with its agents' states and how many panes it has. Picking one shows its panes alone; under
+    /// the pointer, a group's pencil renames it and its bin deletes it (its panes go to Ungrouped).
+    fn render_groups(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut rows = Vec::new();
+        for (index, group) in self.groups_of(&self.project).into_iter().enumerate() {
+            let selected = group == self.page;
+            let grid = if selected { Some(&self.layout) } else { self.pages.get(&group) };
+            let tabs: Vec<TabId> = grid.into_iter().flat_map(Layout::tabs).collect();
+            let ungrouped = group == self.project;
+            let name = self.group_name(&group);
+            let states: Vec<AgentState> = tabs.iter().map(|tab| self.tab_state(*tab, cx)).collect();
+            let marks = state_summary(&states);
+            let hover = gpui_kit::SharedString::from(format!("group-{index}"));
+            let actions = (!ungrouped).then(|| {
+                let (renamed, deleted, old) = (group.clone(), group.clone(), name.clone());
+                // Over the marks, under the pointer: no room kept for them otherwise.
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right(len(space::SPACE_1))
+                    .flex()
+                    .items_center()
+                    .invisible()
+                    .group_hover(hover.clone(), gpui_kit::Styled::visible)
+                    .child(
+                        chrome::icon_button(("rename-group", index), "pencil", true)
+                            .tooltip(chrome::tip("Rename group"))
+                            .on_click(cx.listener(move |_, _, window, cx| {
+                                cx.stop_propagation();
+                                Self::ask_rename_group(renamed.clone(), old.clone(), window, cx);
+                            })),
+                    )
+                    .child(
+                        chrome::icon_button(("delete-group", index), "trash", true)
+                            .tooltip(chrome::tip("Delete group: its panes go to Ungrouped"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.delete_group(&deleted, window, cx);
+                            })),
+                    )
+            });
+            let picked = group.clone();
+            rows.push(
+                chrome::group_row(("group", index), selected)
+                    .group(hover.clone())
+                    .child(chrome::icon(
+                        if ungrouped { "inbox" } else { "layers" },
+                        icon::SM,
+                        theme::color(color::INK_MUTED),
+                    ))
+                    .relative()
+                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    // The agents' states and the pane count, one column at the right of every row;
+                    // a group's Rename and Delete take its place under the pointer.
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(len(space::SPACE_2))
+                            .when(!ungrouped, |column| column.group_hover(hover.clone(), gpui_kit::Styled::invisible))
+                            .child(marks)
+                            .child(
+                                div()
+                                    .text_scale(text::META)
+                                    .text_color(theme::color(color::INK_FAINT))
+                                    .child(tabs.len().to_string()),
+                            ),
+                    )
+                    .children(actions)
+                    .on_click(cx.listener(move |this, _, window, cx| this.go_to_group(picked.clone(), window, cx))),
+            );
+        }
+        let add = chrome::icon_button("new-group", "plus", true).tooltip(chrome::tip("New group")).on_click(
+            cx.listener(|_, _, window, cx| {
+                Self::ask_group_name(Self::go_to_group, window, cx);
+            }),
+        );
+        chrome::group_list("Groups", add, rows).into_any_element()
+    }
+
+    /// Asks for a group's new name.
+    fn ask_rename_group(group: PathBuf, old: String, window: &mut Window, cx: &mut Context<Self>) {
+        let weak = cx.weak_entity();
+        crate::files_view::ask_name("Rename group", String::new(), old, "Rename", window, cx, move |typed, _, cx| {
+            let name = akyba_core::groups::name(&typed).ok_or("Give the group a name.")?;
+            let _ = weak.update(cx, |this, cx| this.rename_group(&group, name, cx));
+            Ok(())
+        });
+    }
+
+    /// The sidebar's tools, beside its Files and Changes: the database diagram and dbt lineage when
+    /// the folder has them, following the focused pane, and the repo's ⋯.
+    fn render_sidebar_tools(&self, cx: &mut Context<Self>) -> AnyElement {
         let follow = chrome::icon_button("follow-pane", if self.follow_pane { "locate-fixed" } else { "locate" }, true)
             .when(self.follow_pane, |button| button.bg(theme::fill_pressed()))
             .tooltip(chrome::tip("Follow the focused terminal: the sidebar shows the folder it works in"))
@@ -5314,22 +5829,43 @@ impl Workspace {
                 this.sync_root(window, cx);
                 cx.notify();
             }));
-        // The database diagram, when this folder describes a database.
-        let schema = self.roots.get(&self.root).is_some_and(|views| views.has_schema).then(|| {
-            chrome::icon_button("show-schema", "database", true)
-                .tooltip(chrome::tip("Database diagram: the tables and how they connect"))
-                .on_click(cx.listener(|this, _, _, cx| this.show_schema(cx)))
-        });
-        // The dbt lineage graph, when this folder holds a dbt project.
-        let lineage = self.roots.get(&self.root).is_some_and(|views| views.dbt_project.is_some()).then(|| {
-            chrome::icon_button("show-lineage", "workflow", true)
-                .tooltip(chrome::tip_for("dbt lineage: which models build on which", ShowLineage))
-                .on_click(cx.listener(|this, _, _, cx| this.show_lineage(cx)))
-        });
-        chrome::sidebar_header(
-            &name,
-            &detail,
-            div().flex().items_center().children(lineage).children(schema).child(follow).child(
+        // The project's views that open in the main area, the project's own first (the database
+        // diagram, dbt lineage), then History and Impact: as many as the row has room for beside the
+        // tabs; the rest are in the ⋯.
+        let views = self.roots.get(&self.root);
+        let mut buttons = Vec::new();
+        if views.is_some_and(|views| views.has_schema) {
+            buttons.push(
+                chrome::icon_button("show-schema", "database", true)
+                    .tooltip(chrome::tip("Database diagram: the tables and how they connect"))
+                    .on_click(cx.listener(|this, _, _, cx| this.show_schema(cx))),
+            );
+        }
+        if views.is_some_and(|views| views.dbt_project.is_some()) {
+            buttons.push(
+                chrome::icon_button("show-lineage", "workflow", true)
+                    .tooltip(chrome::tip_for("dbt lineage: which models build on which", ShowLineage))
+                    .on_click(cx.listener(|this, _, _, cx| this.show_lineage(cx))),
+            );
+        }
+        buttons.push(
+            chrome::icon_button("show-history", "git-branch", true)
+                .tooltip(chrome::tip_for("History", ShowHistory))
+                .on_click(cx.listener(|this, _, _, cx| this.show_history(cx))),
+        );
+        buttons.push(
+            chrome::icon_button("show-impact", "waypoints", true)
+                .tooltip(chrome::tip_for("Impact of the changes", ShowImpact))
+                .on_click(cx.listener(|_, _, window, cx| window.dispatch_action(Box::new(ShowImpact), cx))),
+        );
+        let room = self.sidebar_room();
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .children(buttons.into_iter().take(room))
+            .child(follow)
+            .child(
                 self.with_menu(
                     OpenMenu::Repo,
                     chrome::corner_button("repo-menu", "ellipsis", self.open_menu == Some(OpenMenu::Repo))
@@ -5337,9 +5873,8 @@ impl Workspace {
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(OpenMenu::Repo, cx))),
                     cx,
                 ),
-            ),
-        )
-        .into_any_element()
+            )
+            .into_any_element()
     }
 
     /// The window's repos, after the panel toggles in the title bar's one toolbar: the selected
@@ -5348,12 +5883,20 @@ impl Workspace {
     fn render_repo_tabs(&self, mut track: gpui_kit::Div, cx: &mut Context<Self>) -> gpui_kit::Div {
         let removable = self.projects.len() > 1;
         for (index, project) in self.projects.iter().enumerate() {
-            let selected = *project == self.page;
+            let selected = *project == self.project;
             // A repo out of sight whose agents wait for you says so, as a browser tab's title does.
-            let waiting = self.pages.get(project).and_then(|grid| {
-                let states: Vec<AgentState> = grid.tabs().map(|tab| self.tab_state(tab, cx)).collect();
-                [AgentState::NeedsYou, AgentState::YourTurn].into_iter().find(|state| states.contains(state))
-            });
+            let waiting = (!selected)
+                .then(|| {
+                    let states: Vec<AgentState> = self
+                        .groups_of(project)
+                        .iter()
+                        .filter_map(|task| self.pages.get(task))
+                        .flat_map(Layout::tabs)
+                        .map(|tab| self.tab_state(tab, cx))
+                        .collect();
+                    [AgentState::NeedsYou, AgentState::YourTurn].into_iter().find(|state| states.contains(state))
+                })
+                .flatten();
             let name = project.file_name().map_or_else(|| "/".to_owned(), |name| name.to_string_lossy().into_owned());
             let picked = project.clone();
             let removed = project.clone();
@@ -5430,13 +5973,13 @@ impl Workspace {
         let switch = self.render_sidebar_switch(cx);
         let root = self.current_root();
         let (files, changes) = (root.files.clone(), root.changes.clone());
-        let header = self.render_sidebar_header(cx);
         // The Claude plan's limits; what each agent is doing shows in its own pane.
         let footer =
             self.settings.show_usage.then(|| crate::usage::render(cx).map(IntoElement::into_any_element)).flatten();
+        let groups = self.render_groups(cx);
         let sidebar = match self.sidebar_tab {
-            SidebarTab::Files => chrome::sidebar(header, switch, files, footer),
-            SidebarTab::Changes => chrome::sidebar(header, switch, changes, footer),
+            SidebarTab::Files => chrome::sidebar(groups, switch, files, footer),
+            SidebarTab::Changes => chrome::sidebar(groups, switch, changes, footer),
         };
         let work = div().size_full().when(panels.sidebar, |main| main.pl(half_gap)).child(
             v_resizable("main")
@@ -5670,12 +6213,7 @@ impl Render for Workspace {
                     this.close_tab(tab, window, cx);
                 }
             }))
-            .on_action(
-                cx.listener(|this, _: &NextTab, window, cx| this.update_layout(window, cx, |l| l.cycle_pane(true))),
-            )
-            .on_action(cx.listener(|this, _: &PreviousTab, window, cx| {
-                this.update_layout(window, cx, |l| l.cycle_pane(false));
-            }))
+            .map(|root| Self::on_cycle_actions(root, cx))
             .on_action(cx.listener(|this, _: &FocusLeft, window, cx| {
                 this.update_layout(window, cx, |l| l.focus_direction(Direction::Left));
             }))

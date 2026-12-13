@@ -31,17 +31,41 @@ pub struct Fact {
     pub words: SharedString,
     pub detail: Option<SharedString>,
     pub open: Option<Open>,
+    /// A section's title among the facts (`Fact::heading`), not a fact.
+    pub heading: bool,
+    /// A choice to make (`Fact::act`), lit under the pointer as a menu's actions are, rather than
+    /// a fact about the work outlined.
+    pub choice: bool,
 }
 
 impl Fact {
     pub fn new(mark: impl IntoElement, words: impl Into<SharedString>) -> Self {
-        Self { mark: mark.into_any_element(), words: words.into(), detail: None, open: None }
+        Self {
+            mark: mark.into_any_element(),
+            words: words.into(),
+            detail: None,
+            open: None,
+            heading: false,
+            choice: false,
+        }
+    }
+
+    /// A section's title among the facts, as "This work" is above them all.
+    pub fn heading(words: &'static str) -> Self {
+        Self { heading: true, ..Self::new(div(), words) }
     }
 
     #[must_use]
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
         self.detail = Some(detail.into());
         self
+    }
+
+    /// What the line does when it's a choice (a group to move to, a way to start): lit as the
+    /// menu's actions are.
+    #[must_use]
+    pub fn act(self, act: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static) -> Self {
+        Self { choice: true, ..self.open(act) }
     }
 
     #[must_use]
@@ -63,6 +87,30 @@ pub fn render(
     dismiss: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
     cx: &gpui_kit::App,
 ) -> AnyElement {
+    render_layer(id, label, facts, items, pick, dismiss, 1, cx)
+}
+
+/// A menu from a button inside a dialog: drawn over the dialog too.
+pub fn render_in_dialog(
+    id: &'static str,
+    facts: Vec<Fact>,
+    dismiss: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+    cx: &gpui_kit::App,
+) -> AnyElement {
+    render_layer(id, None, facts, Vec::new(), |_, _, _| {}, dismiss, 10, cx)
+}
+
+#[expect(clippy::too_many_arguments, reason = "render's, and the layer it's drawn on")]
+fn render_layer(
+    id: &'static str,
+    label: Option<&'static str>,
+    facts: Vec<Fact>,
+    items: Vec<Item>,
+    pick: impl Fn(Box<dyn Action>, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+    dismiss: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+    layer: usize,
+    cx: &gpui_kit::App,
+) -> AnyElement {
     let list = lines_with(id, label, facts, items, pick, dismiss, cx);
     // A point at the button's bottom right, from which the menu hangs, drawn above everything.
     div()
@@ -76,7 +124,7 @@ pub fn render(
                     .snap_to_window_with_margin(px(8.))
                     .child(list.mt(len(space::SPACE_1))),
             )
-            .with_priority(1),
+            .with_priority(layer),
         )
         .into_any_element()
 }
@@ -120,7 +168,17 @@ fn section_label(words: &'static str) -> impl IntoElement {
 /// A fact's line: its mark, its words and second line; outlined under the pointer when it opens
 /// something.
 fn fact_line(index: usize, fact: Fact, close: Close) -> AnyElement {
-    let Fact { mark, words, detail, open } = fact;
+    let Fact { mark, words, detail, open, heading, choice } = fact;
+    if heading {
+        return div()
+            .px(len(space::SPACE_2))
+            .pt(len(space::SPACE_2))
+            .pb(len(space::SPACE_0))
+            .text_scale(text::META)
+            .text_color(theme::color(color::INK_FAINT))
+            .child(words)
+            .into_any_element();
+    }
     let line = div()
         .id(("menu-fact", index))
         .flex()
@@ -146,6 +204,15 @@ fn fact_line(index: usize, fact: Fact, close: Close) -> AnyElement {
                 })),
         );
     match open {
+        Some(open) if choice => line
+            .cursor_pointer()
+            .rounded(theme::corner(radius::RADIUS_SM))
+            .hover(|s| s.bg(theme::fill_hover()))
+            .on_click(move |_, window, cx| {
+                open(window, cx);
+                close(window, cx);
+            })
+            .into_any_element(),
         Some(open) => line
             .cursor_pointer()
             .relative()
@@ -188,8 +255,12 @@ pub fn lines_with(
         for (index, fact) in facts.into_iter().enumerate() {
             list = list.child(fact_line(index, fact, dismiss.clone()));
         }
-        list = list
-            .child(div().h(px(1.)).mx(len(space::SPACE_2)).my(len(space::SPACE_1)).bg(crate::chrome::line::inside()));
+        // A line between the facts and the actions, only when actions follow.
+        if !items.is_empty() {
+            list = list.child(
+                div().h(px(1.)).mx(len(space::SPACE_2)).my(len(space::SPACE_1)).bg(crate::chrome::line::inside()),
+            );
+        }
     }
     for (index, item) in items.into_iter().enumerate() {
         let Some((icon, label, action)) = item else {
