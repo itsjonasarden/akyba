@@ -7391,7 +7391,7 @@ impl Workspace {
                         .h(len(titlebar_control()))
                         .px(len(space::SPACE_3))
                         .text_color(theme::color(if selected { color::INK } else { color::INK_MUTED }))
-                        .when_some(waiting.filter(|_| !selected), |item, state| item.child(status_dot(state)))
+                        .when_some(waiting, |item, state| item.child(status_dot(state)))
                         .child(repo_name)
                         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                         .on_click(
