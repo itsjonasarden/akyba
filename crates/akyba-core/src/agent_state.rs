@@ -34,10 +34,16 @@ impl AgentState {
 
     /// What the pane is, given what the agent last reported and whether its screen still shows it at
     /// work: a turn Claude calls done while its subagents or background agents keep going is still
-    /// working, until the signs go.
+    /// working, until the signs go. So is a Claude that reports nothing at all (no OSC 7501 and no
+    /// hook reached Akyba, as a session in Code Mode was seen to), which would otherwise stay a grey
+    /// shell while its spinner turns.
     #[must_use]
     pub fn on_screen(self, working_on_screen: bool) -> Self {
-        if working_on_screen && matches!(self, Self::YourTurn | Self::Idle) { Self::Working } else { self }
+        if working_on_screen && matches!(self, Self::YourTurn | Self::Idle | Self::Shell) {
+            Self::Working
+        } else {
+            self
+        }
     }
 
     /// Maps Claude Code's OSC 7501 report to a tab state. Unknown future states read as working.
@@ -176,6 +182,24 @@ mod tests {
         assert_eq!(AgentState::YourTurn.on_screen(working_on_screen(&finished)), AgentState::YourTurn);
         assert_eq!(AgentState::NeedsYou.on_screen(true), AgentState::NeedsYou, "a question still needs you");
         assert_eq!(AgentState::Error.on_screen(true), AgentState::Error);
+    }
+
+    #[test]
+    fn a_claude_that_reports_nothing_still_shows_it_works() {
+        // Claude Code 2.1.346 in Code Mode at work, with no state report reaching Akyba.
+        let working = lines(concat!(
+            "✻ Waddling… (1m 4s · ↓ 3.1k tokens · thinking · esc to interrupt)\n",
+            "\n",
+            "────────────────────────────────────────\n",
+            "❯ \n",
+            "────────────────────────────────────────\n",
+            "  Code Mode (experimental) is on\n",
+            "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 agent",
+        ));
+        assert!(working_on_screen(&working));
+        assert_eq!(AgentState::Shell.on_screen(working_on_screen(&working)), AgentState::Working);
+        let shell = lines("~/code/acme-web main\n❯ ls\nREADME.md  src\n❯ ");
+        assert_eq!(AgentState::Shell.on_screen(working_on_screen(&shell)), AgentState::Shell);
     }
 
     #[test]
