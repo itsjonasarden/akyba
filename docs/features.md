@@ -223,13 +223,13 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   (Settings → Agents turns that off). They need Xcode, nothing else. **New simulator**, in the same
   menu, makes a fresh iPhone for the pane ("Akyba · acme-web") and deletes it when the pane closes.
 - **The live simulator** (Show the simulator, in the Simulator menu or Pane → Show the Simulator; it
-  opens when you choose one): in the right panel, on its own Simulator tab beside the tickets (with
+  opens when you choose one): in the right panel, on its own Simulator tab beside Your issues (with
   no tracker, the panel holds just the simulator), as wide as the panel at the phone's proportions.
   It follows focus: the simulator of the last focused pane that has one, so a plain terminal in
   front leaves it showing; the pin keeps it on one simulator whatever has focus. Where the agent's
   finger goes shows as it happens: a tap as a blue ring that fades, a swipe as a short line. You can
   use it too: click to tap, drag to swipe, and type while it has focus; the house is Home, and ×
-  closes the view (the simulator keeps running), back to the tickets.
+  closes the view (the simulator keeps running), back to Your issues.
 - **What the agent is told** (the pane's ⋯): everything the pane's agent is given, found as it finds
   it. For Claude Code: instruction files (`CLAUDE.md`, `CLAUDE.local.md`, and `AGENTS.md` where
   there's no `CLAUDE.md`), rules, skills, commands, subagents, hooks and MCP servers. For Codex:
@@ -306,7 +306,7 @@ allows another once, as it allows a phone.
 ## Issues (optional)
 
 Connect a tracker in Settings → Integrations, or several at once, and New agent (⌘⇧N) also searches the
-issues assigned to you; ⌘I shows them as a panel on the right, with filters for what the tracker
+issues assigned to you; they're listed in the side panel on the right (⌘I, Your issues), with filters for what the tracker
 has: status, priority, due date, its grouping (ClickUp's spaces, GitHub's repositories), list and
 tag. ClickUp and Linear take a personal API key, and Jira your site, email and an API token; Create a
 token opens the page that makes one. With more than one connected, the panel has a section per
