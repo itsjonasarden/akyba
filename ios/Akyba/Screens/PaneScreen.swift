@@ -514,7 +514,8 @@ private struct AnswerCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // On the answers' words, which sit inside their buttons by the button's padding.
                 .padding(.horizontal, Spacing.edge)
-                .padding(.top, 2)
+                // The line's own room above its capitals would make the top look deeper than the sides.
+                .padding(.top, -5)
         }
         VStack(spacing: Spacing.between) {
             ForEach(Array(choices.enumerated()), id: \.element) { index, choice in
