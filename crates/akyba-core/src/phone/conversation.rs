@@ -361,12 +361,39 @@ pub fn link_agents<S: std::hash::BuildHasher>(
     }
 }
 
+/// A message you typed while the agent was working, as the user entry it stands for: Claude Code
+/// hands such a message over mid-turn and records it as a `queued_command` attachment, with your
+/// text and pictures as its prompt. Messages from other sessions (`peer`) and task notifications are
+/// queued the same way but aren't yours, so they stay out.
+fn queued_prompt(entry: &Value) -> Option<Value> {
+    let attachment = entry.get("attachment")?;
+    let yours = attachment.pointer("/origin/kind").and_then(Value::as_str) == Some("human")
+        || attachment.get("humanTurn").and_then(Value::as_bool) == Some(true);
+    if attachment.get("type").and_then(Value::as_str) != Some("queued_command")
+        || attachment.get("commandMode").and_then(Value::as_str) != Some("prompt")
+        || !yours
+    {
+        return None;
+    }
+    let message = serde_json::json!({ "role": "user", "content": attachment.get("prompt")?.clone() });
+    let mut user = entry.clone();
+    let fields = user.as_object_mut()?;
+    fields.remove("attachment");
+    fields.insert("type".to_owned(), Value::from("user"));
+    fields.insert("message".to_owned(), message);
+    Some(user)
+}
+
 fn claude_reading(lines: impl Iterator<Item = String>, pictures: &mut Reading) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
     // Where each tool call is, by its id, for its result to find.
     let mut calls: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for line in lines {
-        let Ok(entry) = serde_json::from_str::<Value>(&line) else { continue };
+        let Ok(mut entry) = serde_json::from_str::<Value>(&line) else { continue };
+        if entry.get("type").and_then(Value::as_str) == Some("attachment") {
+            let Some(queued) = queued_prompt(&entry) else { continue };
+            entry = queued;
+        }
         if !pictures.sidechain && entry.get("isSidechain").and_then(Value::as_bool) == Some(true) {
             continue;
         }
@@ -827,6 +854,36 @@ mod tests {
         assert_eq!(
             picture(rollout.lines().map(str::to_owned), true, "c-0/1"),
             Some(Picture::File("/code/acme-web/mock.jpg".into()))
+        );
+    }
+
+    #[test]
+    fn what_you_type_while_the_agent_works_is_said_where_it_arrived() {
+        let transcript = r#"{"type":"user","uuid":"u1","timestamp":"2026-12-12T10:00:00Z","message":{"role":"user","content":"Add a filter to the orders page"}}
+{"type":"assistant","uuid":"a1","timestamp":"2026-12-12T10:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu1","name":"Read","input":{"file_path":"/code/acme-web/src/orders.ts"}}]}}
+{"type":"attachment","uuid":"q1","timestamp":"2026-12-12T10:00:02Z","attachment":{"type":"queued_command","prompt":"Keep the old sort too","commandMode":"prompt","origin":{"kind":"human"},"humanTurn":true}}
+{"type":"attachment","uuid":"q2","timestamp":"2026-12-12T10:00:03Z","attachment":{"type":"queued_command","prompt":[{"type":"text","text":"Like this one"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBOR"}}],"commandMode":"prompt","origin":{"kind":"human"},"humanTurn":true}}
+{"type":"attachment","uuid":"q3","timestamp":"2026-12-12T10:00:04Z","attachment":{"type":"queued_command","prompt":"A message from another session","commandMode":"prompt","origin":{"kind":"peer"}}}
+{"type":"attachment","uuid":"q4","timestamp":"2026-12-12T10:00:05Z","attachment":{"type":"queued_command","prompt":"<task-notification>done</task-notification>","commandMode":"task-notification","origin":{"kind":"task-notification"}}}
+{"type":"attachment","uuid":"n1","attachment":{"type":"edited_text_file","filename":"/code/acme-web/src/orders.ts"}}
+{"type":"assistant","uuid":"a2","timestamp":"2026-12-12T10:00:06Z","message":{"role":"assistant","content":[{"type":"text","text":"Both sorts stay."}]}}"#;
+        let turns = claude(transcript.lines().map(str::to_owned));
+        let said: Vec<(&str, &str)> =
+            turns.iter().map(|turn| (turn.who, turn.text.as_str())).filter(|(who, _)| *who != "tool").collect();
+        assert_eq!(
+            said,
+            [
+                ("you", "Add a filter to the orders page"),
+                ("you", "Keep the old sort too"),
+                ("you", "Like this one"),
+                ("agent", "Both sorts stay."),
+            ]
+        );
+        let with_picture = turns.iter().find(|turn| turn.id == "q2").expect("the queued message with a picture");
+        assert_eq!(with_picture.images.len(), 1);
+        assert_eq!(
+            picture(transcript.lines().map(str::to_owned), false, "q2/0"),
+            Some(Picture::Inline { mime: "image/png".into(), data: "iVBOR".into() })
         );
     }
 
