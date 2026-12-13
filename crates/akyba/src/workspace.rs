@@ -3786,6 +3786,52 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Under the files, as Changes has its footer: the folder and its ports at the left, cut short
+    /// when long; at the right, Follow, and the database diagram and dbt lineage when it has them.
+    fn render_files_footer(&self, cx: &mut Context<Self>) -> AnyElement {
+        let name = self.root.file_name().map_or_else(|| "/".to_owned(), |name| name.to_string_lossy().into_owned());
+        let ports =
+            self.ports.get(&self.root).map(|port| format!("ports {port}–{}", port + akyba_core::ports::BLOCK - 1));
+        let views = self.roots.get(&self.root);
+        let schema = views.is_some_and(|views| views.has_schema).then(|| {
+            chrome::icon_button("show-schema", "database", true)
+                .tooltip(chrome::tip("Database diagram: the tables and how they connect"))
+                .on_click(cx.listener(|this, _, _, cx| this.show_schema(cx)))
+        });
+        let lineage = views.is_some_and(|views| views.dbt_project.is_some()).then(|| {
+            chrome::icon_button("show-lineage", "workflow", true)
+                .tooltip(chrome::tip_for("dbt lineage: which models build on which", ShowLineage))
+                .on_click(cx.listener(|this, _, _, cx| this.show_lineage(cx)))
+        });
+        let follow = chrome::icon_button("follow-pane", if self.follow_pane { "locate-fixed" } else { "locate" }, true)
+            .when(self.follow_pane, |button| button.bg(theme::fill_pressed()))
+            .tooltip(chrome::tip("Follow the focused terminal: the sidebar shows the folder it works in"))
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_follow_pane(window, cx)));
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(len(space::SPACE_2))
+            .p(len(space::SPACE_1))
+            .pl(len(space::SPACE_3))
+            .border_t_1()
+            .border_color(chrome::line::inside())
+            .child(chrome::icon("folder", icon::MD, theme::color(color::INK_FAINT)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_scale(text::META)
+                    .text_color(theme::color(color::INK_MUTED))
+                    .child([Some(name), ports].into_iter().flatten().collect::<Vec<_>>().join(" · ")),
+            )
+            .child(follow)
+            .children(schema)
+            .children(lineage)
+            .into_any_element()
+    }
+
     /// Shows Changes in the sidebar, for spikes.
     pub fn show_changes(&mut self, cx: &mut Context<Self>) {
         self.sidebar_tab = SidebarTab::Changes;
@@ -3798,13 +3844,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Whether the sidebar follows the focused pane into its folder.
-    pub fn follows_pane(&self) -> bool {
-        self.follow_pane
-    }
-
     /// Follows the focused pane into its folder, or stops.
-    pub fn toggle_follow_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_follow_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.follow_pane = !self.follow_pane;
         self.sync_root(window, cx);
         cx.notify();
@@ -5869,7 +5910,16 @@ impl Workspace {
         let (files, changes) = (root.files.clone(), root.changes.clone());
         let groups = self.render_groups(cx);
         let sidebar = match self.sidebar_tab {
-            SidebarTab::Files => chrome::sidebar(groups, switch, files),
+            SidebarTab::Files => chrome::sidebar(
+                groups,
+                switch,
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(div().flex_1().min_h_0().child(files))
+                    .child(self.render_files_footer(cx)),
+            ),
             SidebarTab::Changes => chrome::sidebar(groups, switch, changes),
         };
         let work = div().size_full().when(panels.sidebar, |main| main.pl(half_gap)).child(

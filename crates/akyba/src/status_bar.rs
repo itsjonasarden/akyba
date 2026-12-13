@@ -239,8 +239,6 @@ impl StatusBar {
         let Some(workspace) = self.workspace.upgrade() else { return Vec::new() };
         let (sidebar, editor, tickets) = workspace.read(cx).panels_shown();
         let scrolls = workspace.read(cx).grid_scrolls();
-        let follows = workspace.read(cx).follows_pane();
-        let weak = self.workspace.clone();
         let toggle = |id: &'static str, icon: &str, on: bool| {
             Self::item(id)
                 .justify_center()
@@ -281,14 +279,6 @@ impl StatusBar {
             toggle("toggle-grid-scroll", "gallery-horizontal-end", scrolls)
                 .tooltip(chrome::tip_for("Scroll panes sideways, on or off", ToggleGridScroll))
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleGridScroll), cx))
-                .into_any_element(),
-        );
-        toggles.push(
-            toggle("follow-pane", if follows { "locate-fixed" } else { "locate" }, follows)
-                .tooltip(chrome::tip("Follow the focused terminal: the sidebar shows the folder it works in"))
-                .on_click(move |_, window, cx| {
-                    let _ = weak.update(cx, |workspace, cx| workspace.toggle_follow_pane(window, cx));
-                })
                 .into_any_element(),
         );
         toggles.push(chrome::track_separator().into_any_element());

@@ -107,7 +107,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   while the others' keep running out of sight. A repo whose agent waits for you shows a dot on its
   tab, and ⌘⇧A goes to it. The branch it's on is at the bottom right, with what waits to be pushed
   and pulled.
-- Turn on Follow (the target with the panel toggles, bottom left), and the sidebar follows the focused pane into
+- Turn on Follow (the target under the files, beside the folder's name and ports; the database diagram and dbt lineage sit there too when the repo has them), and the sidebar follows the focused pane into
   its worktree.
 
 ## Worktrees
