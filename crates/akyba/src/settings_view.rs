@@ -167,7 +167,7 @@ struct Repo {
     codex_command: Entity<InputState>,
     antigravity_command: Entity<InputState>,
     /// The first message an agent started on one of its pull requests gets.
-    pull_request_message: Entity<InputState>,
+    pull_request_message: Entity<gpui_kit::component::input::TextareaState>,
 }
 
 pub struct SettingsView {
@@ -291,8 +291,10 @@ impl SettingsView {
         let command = cx.new(|cx| InputState::new(window, cx).default_value(settings.ticket_command));
         let codex_command = cx.new(|cx| InputState::new(window, cx).default_value(settings.codex_command));
         let antigravity_command = cx.new(|cx| InputState::new(window, cx).default_value(settings.antigravity_command));
+        // A box that wraps and grows, so the whole message shows.
         let pull_request_message = cx.new(|cx| {
-            InputState::new(window, cx)
+            gpui_kit::component::input::TextareaState::new(window, cx)
+                .auto_grow(3, 8)
                 .placeholder("Starts the agent with no message")
                 .default_value(settings.pull_request_message)
         });
@@ -312,12 +314,19 @@ impl SettingsView {
                 |project, value| project.antigravity_command = value,
                 cx,
             ),
-            Self::saves_ticket_command(
-                &repo.pull_request_message,
-                &repo.path,
-                |project, value| project.pull_request_message = value,
-                cx,
-            ),
+            {
+                let project = repo.path.clone();
+                cx.subscribe(&repo.pull_request_message, move |this, input, event: &InputEvent, cx| {
+                    if !matches!(event, InputEvent::Change) {
+                        return;
+                    }
+                    let value = input.read(cx).value().to_string();
+                    let project = project.clone();
+                    this.change(cx, |settings| {
+                        settings.projects.entry(project).or_default().pull_request_message = value;
+                    });
+                })
+            },
         ]);
         repo
     }
@@ -1132,7 +1141,7 @@ impl SettingsView {
                 Section::Repos,
                 "When starting a pull request",
                 "The first message the agent gets, whichever agent it is. {number}, {title}, {branch} and {url} become the pull request's. Empty starts it with no message.",
-                crate::chrome::input(&repo.pull_request_message),
+                gpui_kit::component::input::Textarea::new(&repo.pull_request_message),
             )
             .wide(),
             Row::new(
