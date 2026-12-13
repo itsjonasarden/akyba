@@ -32,7 +32,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - **Several accounts** per agent (Settings → Agents → Add account): a second Claude Code or Codex
   login, Work beside Personal, say. Each has a folder of Akyba's, so its login stays its own, and it
   shares your settings, commands, plugins and sessions with the main one unless you choose otherwise.
-  New agents start on the agent's default account; a pane resumes on the account it ran on.
+  New agents start on the agent's default account; a pane resumes on the account it ran on, and so
+  does a session resumed from Search sessions. An automation can run on an account of its own
+  (its Account row), and a pane's ⋯ says which account its agent runs on.
   Antigravity signs in once per Mac, so it has one. When an agent stops at its account's limit, its
   pane offers to continue on another of the agent's accounts (never by itself): a new pane in the same
   folder carries on, resuming the same session when both accounts share their sessions.

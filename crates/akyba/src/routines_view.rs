@@ -197,6 +197,13 @@ enum Selected {
     Draft,
 }
 
+/// A dropdown of the automation's settings.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Dropdown {
+    Repos,
+    Accounts,
+}
+
 /// The picked automation's settings that aren't typed.
 #[derive(Clone)]
 struct Form {
@@ -205,6 +212,8 @@ struct Form {
     /// Every this many hours from its time; `None` once a day.
     every: Option<u32>,
     agent: Agent,
+    /// The agent's account, by its id; none, its default when it runs.
+    account: Option<String>,
     fresh_worktree: bool,
     folder: PathBuf,
 }
@@ -228,8 +237,9 @@ pub struct RoutinesView {
     problem: Option<String>,
     /// The ⋯ menu is open.
     menu: bool,
-    /// The repository dropdown is open, and what's typed to find one in it.
-    repos_open: bool,
+    /// The dropdown open, if one is: the repository's or the account's.
+    open: Option<Dropdown>,
+    /// What's typed to find a repository in its dropdown.
     repo_search: Entity<InputState>,
     _edits: [Subscription; 4],
 }
@@ -272,6 +282,7 @@ impl RoutinesView {
             days: Day::ALL.to_vec(),
             every: None,
             agent: crate::agent_choice::current(cx),
+            account: None,
             // A spike shows it on (`AKYBA_AUTOMATIONS_FRESH=1`).
             fresh_worktree: std::env::var_os("AKYBA_AUTOMATIONS_FRESH").is_some(),
             folder: folder.clone(),
@@ -289,8 +300,14 @@ impl RoutinesView {
             filling: false,
             problem: None,
             menu: false,
-            // A spike shows it open (`AKYBA_AUTOMATIONS_REPOS=1`).
-            repos_open: std::env::var_os("AKYBA_AUTOMATIONS_REPOS").is_some(),
+            // A spike shows one open (`AKYBA_AUTOMATIONS_REPOS=1`, `AKYBA_AUTOMATIONS_ACCOUNTS=1`).
+            open: if std::env::var_os("AKYBA_AUTOMATIONS_REPOS").is_some() {
+                Some(Dropdown::Repos)
+            } else if std::env::var_os("AKYBA_AUTOMATIONS_ACCOUNTS").is_some() {
+                Some(Dropdown::Accounts)
+            } else {
+                None
+            },
             repo_search,
             _edits: edits,
         };
@@ -352,6 +369,7 @@ impl RoutinesView {
                 days: routine.schedule.days.clone(),
                 every: routine.schedule.every,
                 agent: routine.agent,
+                account: routine.account.clone(),
                 fresh_worktree: routine.fresh_worktree,
                 folder: routine.folder.clone(),
             },
@@ -359,6 +377,7 @@ impl RoutinesView {
                 days: Day::ALL.to_vec(),
                 every: None,
                 agent: crate::agent_choice::current(cx),
+                account: None,
                 fresh_worktree: std::env::var_os("AKYBA_AUTOMATIONS_FRESH").is_some(),
                 folder: self.folder.clone(),
             },
@@ -420,6 +439,7 @@ impl RoutinesView {
             routine.prompt = prompt;
             routine.schedule = schedule;
             routine.agent = form.agent;
+            routine.account = form.account;
             routine.fresh_worktree = form.fresh_worktree;
             routine.folder = form.folder;
         };
@@ -462,6 +482,7 @@ impl RoutinesView {
             on: true,
             agent: self.form.agent,
             fresh_worktree: self.form.fresh_worktree,
+            account: self.form.account.clone(),
         };
         self.selected = Some(Selected::Automation(id));
         Self::change(move |book| book.routines.push(routine), window, cx);
@@ -626,6 +647,7 @@ impl RoutinesView {
         let mut rows = div().flex().flex_col().gap(len(space::SPACE_1));
         rows = rows.child(slab("What the agent is asked", None, Textarea::new(&self.prompt).into_any_element(), true));
         rows = rows.child(slab("Agent", None, self.render_agents(cx), false));
+        rows = rows.children(self.render_accounts(cx).map(|accounts| slab("Account", None, accounts, false)));
         rows = rows.child(slab("Repository", None, self.render_repos(cx), false));
         let next = if routine.as_ref().is_some_and(|routine| !routine.on) {
             "Paused".to_owned()
@@ -639,6 +661,7 @@ impl RoutinesView {
                 on: true,
                 agent: self.form.agent,
                 fresh_worktree: false,
+                account: None,
             };
             routines::next_time(&probe, now).map_or_else(String::new, |next| {
                 let label = routines::local_label(next);
@@ -783,8 +806,69 @@ impl RoutinesView {
         let view = cx.weak_entity();
         chrome::choice("automation-agent", &values, chosen, None, move |index, _, cx| {
             let agent = ready[index];
-            let _ = view.update(cx, |this, cx| this.set(|form| form.agent = agent, cx));
+            let _ = view.update(cx, |this, cx| {
+                this.set(
+                    |form| {
+                        // Accounts are the agent's own: another agent starts on its default.
+                        if form.agent != agent {
+                            form.account = None;
+                        }
+                        form.agent = agent;
+                    },
+                    cx,
+                );
+            });
         })
+    }
+
+    /// The account the agent runs on, as a dropdown, when it has more than one: its default (named,
+    /// so you see which it is now), or one of them for good.
+    fn render_accounts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let settings = crate::settings::load();
+        let accounts = crate::accounts::of(self.form.agent, &settings);
+        if accounts.len() < 2 {
+            return None;
+        }
+        let default = crate::accounts::default_for(self.form.agent, &settings);
+        let default_name = accounts.iter().find(|choice| choice.id == default).map(|choice| choice.name.clone());
+        let default_label = format!("Default ({})", default_name.unwrap_or_default());
+        let chosen = self.form.account.as_ref().and_then(|id| accounts.iter().find(|choice| &choice.id == id));
+        let label = chosen.map_or_else(|| default_label.clone(), |choice| choice.name.clone());
+        let field = chrome::dropdown("automation-account", label, self.open == Some(Dropdown::Accounts)).on_click(
+            cx.listener(|this, _, _, cx| {
+                this.open = if this.open == Some(Dropdown::Accounts) { None } else { Some(Dropdown::Accounts) };
+                cx.notify();
+            }),
+        );
+        if self.open != Some(Dropdown::Accounts) {
+            return Some(field.into_any_element());
+        }
+        let options = std::iter::once((None, default_label))
+            .chain(accounts.into_iter().map(|choice| (Some(choice.id), choice.name)));
+        let rows = options
+            .enumerate()
+            .map(|(index, (id, name))| {
+                let picked = id == self.form.account;
+                chrome::dropdown_row(("automation-account-row", index), name, picked)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open = None;
+                        let id = id.clone();
+                        this.set(|form| form.account = id, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        let view = cx.weak_entity();
+        Some(
+            field
+                .child(chrome::dropdown_list("automation-accounts", None, rows, move |_, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.open = None;
+                        cx.notify();
+                    });
+                }))
+                .into_any_element(),
+        )
     }
 
     /// The automation's repository, as a dropdown of those Akyba knows; past a few, a field on top
@@ -794,13 +878,17 @@ impl RoutinesView {
         if !repos.contains(&self.form.folder) {
             repos.insert(0, self.form.folder.clone());
         }
-        let field = chrome::dropdown("automation-repository", folder_name(&self.form.folder), self.repos_open)
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.repos_open = !this.repos_open;
-                this.repo_search.update(cx, |search, cx| search.set_value("", window, cx));
-                cx.notify();
-            }));
-        if !self.repos_open {
+        let field = chrome::dropdown(
+            "automation-repository",
+            folder_name(&self.form.folder),
+            self.open == Some(Dropdown::Repos),
+        )
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.open = if this.open == Some(Dropdown::Repos) { None } else { Some(Dropdown::Repos) };
+            this.repo_search.update(cx, |search, cx| search.set_value("", window, cx));
+            cx.notify();
+        }));
+        if self.open != Some(Dropdown::Repos) {
             return field.into_any_element();
         }
         let many = repos.len() > 6;
@@ -813,7 +901,7 @@ impl RoutinesView {
                 let chosen = repo == self.form.folder;
                 chrome::dropdown_row(("automation-repository-row", index), folder_name(&repo), chosen)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.repos_open = false;
+                        this.open = None;
                         let folder = repo.clone();
                         this.set(|form| form.folder = folder, cx);
                     }))
@@ -825,7 +913,7 @@ impl RoutinesView {
         field
             .child(chrome::dropdown_list("automation-repositories", search, rows, move |_, cx| {
                 let _ = view.update(cx, |this, cx| {
-                    this.repos_open = false;
+                    this.open = None;
                     cx.notify();
                 });
             }))

@@ -2640,7 +2640,7 @@ impl Workspace {
             })
             .flatten();
         let cwd = fresh.as_ref().map_or_else(|| folder.clone(), |(dir, _, _)| dir.clone());
-        self.opening_for = Some((routine.agent, None));
+        self.opening_for = Some((routine.agent, routine.account.clone()));
         let tab = self.spawn_terminal(&cwd, window, cx)?;
         self.place_new(tab);
         self.names.insert(tab, routine.name.clone());
@@ -2716,7 +2716,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let Some(command) = crate::session::resume_command(agent, id) else { return };
-        self.opening_for = Some((agent, None));
+        // On the account it ran on, when Akyba saw it start on an added one.
+        self.opening_for = Some((agent, crate::accounts::account_of_session(id)));
         let Some(tab) = self.spawn_terminal(folder, window, cx) else { return };
         self.place_new(tab);
         self.type_into(tab, &command, cx);
@@ -3829,6 +3830,13 @@ impl Workspace {
     fn work_facts(&self, cell: CellId, cx: &mut Context<Self>) -> Vec<menu::Fact> {
         let mut facts = Vec::new();
         let Some(tab) = self.layout.cell(cell).map(|cell| cell.active) else { return facts };
+        // The account the agent runs on, once the agent has more than one to tell apart.
+        if let Some((agent, account)) = self.account_in(tab)
+            && let Some(name) = crate::accounts::shown_name(agent, &account, &self.settings)
+        {
+            let mark = chrome::agent_mark(agent, icon::SM, theme::color(color::INK_MUTED));
+            facts.push(menu::Fact::new(mark, name).detail(format!("The {} account it runs on", agent.name())));
+        }
         if let Some(ticket) = self.ticket_of(tab, cx) {
             facts.push(
                 menu::Fact::new(ticket_picker::status_dot(ticket), format!("{} · {}", ticket.key(), ticket.status))
@@ -4476,6 +4484,10 @@ impl Workspace {
         }
         if self.sessions.get(&tab) != session_before.as_ref() {
             self.save_session(cx);
+            // A session on an added account is remembered there, for resuming it from anywhere.
+            if let (Some((_, session)), Some(account)) = (self.sessions.get(&tab), self.accounts.get(&tab)) {
+                crate::accounts::remember_session(session.clone(), account.clone(), cx);
+            }
         }
         if matches!(call.event(), "SessionStart" | "TaskCreated" | "TaskCompleted" | "TeammateIdle") {
             self.refresh_teams(cx);
@@ -4588,7 +4600,9 @@ impl Workspace {
         // A pane opened for an agent on an added account has the account's folder in its shell's
         // environment, so the agent finds its login there without anything typed.
         if let Some((agent, account)) = opening {
-            let account = account.unwrap_or_else(|| self.next_account(agent));
+            // An account removed since (an automation's, a restored pane's) starts on the default.
+            let known = |id: &String| crate::accounts::of(agent, &self.settings).iter().any(|choice| &choice.id == id);
+            let account = account.filter(known).unwrap_or_else(|| self.next_account(agent));
             if let (Some(folder), Some(variable)) =
                 (crate::accounts::folder(agent, &account, &self.settings), akyba_core::accounts::variable(agent))
             {
@@ -4879,6 +4893,9 @@ impl Workspace {
                 if let Some(id) = found
                     && !this.sessions.contains_key(&tab)
                 {
+                    if let Some(account) = this.accounts.get(&tab).cloned() {
+                        crate::accounts::remember_session(id.clone(), account, cx);
+                    }
                     this.sessions.insert(tab, (Agent::Codex, id));
                     this.save_session(cx);
                 }

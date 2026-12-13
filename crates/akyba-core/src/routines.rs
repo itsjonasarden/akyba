@@ -262,6 +262,9 @@ pub struct Routine {
     /// Each run gets a worktree of its own, made for it and removed after it when it left nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fresh_worktree: bool,
+    /// The agent's account it runs on, by its id; none, the agent's default at the time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 /// The work a run in a fresh worktree is named after: the routine's name and its local time, which
@@ -442,6 +445,7 @@ mod tests {
             on: true,
             agent: crate::agents::Agent::Claude,
             fresh_worktree: false,
+            account: None,
         }
     }
 

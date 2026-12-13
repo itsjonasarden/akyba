@@ -63,6 +63,43 @@ pub fn shares_sessions(agent: Agent, id: &str, settings: &Settings) -> bool {
     id == MAIN || find(agent, id, settings).is_some_and(|account| account.share_settings)
 }
 
+/// The file that remembers which added account each session ran on, so resuming it (Search
+/// sessions, an automation's run) runs it there again.
+fn sessions_file() -> Option<PathBuf> {
+    settings::data_dir().map(|dir| dir.join("session-accounts.json"))
+}
+
+/// How many sessions' accounts are kept: the most recent.
+const SESSIONS_KEPT: usize = 500;
+
+/// Remembers that `session` runs on the added account `id`, the newest last; the main account's
+/// aren't written, as that's what a session not found ran on. Off the main thread.
+pub fn remember_session(session: String, id: String, cx: &mut App) {
+    if id == MAIN {
+        return;
+    }
+    cx.background_spawn(async move {
+        let Some(file) = sessions_file() else { return };
+        let mut known: Vec<(String, String)> =
+            std::fs::read_to_string(&file).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        known.retain(|(seen, _)| *seen != session);
+        known.push((session, id));
+        let drop = known.len().saturating_sub(SESSIONS_KEPT);
+        known.drain(..drop);
+        if let Ok(text) = serde_json::to_string(&known) {
+            let _ = std::fs::write(file, text);
+        }
+    })
+    .detach();
+}
+
+/// The added account `session` ran on, when Akyba saw it start there.
+pub fn account_of_session(session: &str) -> Option<String> {
+    let text = std::fs::read_to_string(sessions_file()?).ok()?;
+    let known: Vec<(String, String)> = serde_json::from_str(&text).ok()?;
+    known.into_iter().rev().find(|(seen, _)| seen == session).map(|(_, id)| id)
+}
+
 /// Where Akyba keeps the accounts' folders.
 pub fn dir() -> Option<PathBuf> {
     settings::data_dir().map(|dir| dir.join("accounts"))
