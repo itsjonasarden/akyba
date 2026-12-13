@@ -34,6 +34,9 @@
 //!   has, without looking.
 //! - `AKYBA_SESSIONS_QUERY=text` types that into Search sessions (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`
 //!   and `AKYBA_ANTIGRAVITY_HOME` point it at made-up sessions).
+//! - `AKYBA_FAKE_PULL_REQUESTS=1` lists made-up open pull requests in the sidebar's Pull requests (`AKYBA_PULL_REQUESTS_OPEN=1` opens it) (their
+//!   branches start where the repo is); `AKYBA_START_PR=168` starts one as soon as the list shows, and
+//!   `AKYBA_PR_MENU=168` opens its right-click choices.
 //! - `AKYBA_ROUTINES=1` lets routines run in an automated run (they never do otherwise).
 //! - `AKYBA_TEAM=1` opens the first pane's agent team after 6 seconds.
 //! - `AKYBA_START_NAMED=fix-login` starts work by name, also in the other repos `AKYBA_ALSO_IN` names.
@@ -311,6 +314,9 @@ fn review_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
     }
     if std::env::var("AKYBA_SIDEBAR_TAB").is_ok_and(|tab| tab == "changes") {
         cx.defer_in(window, |workspace, _, cx| workspace.show_changes(cx));
+    }
+    if std::env::var_os("AKYBA_PULL_REQUESTS_OPEN").is_some() {
+        cx.defer_in(window, Workspace::open_pull_requests);
     }
     if std::env::var_os("AKYBA_REPO_MENU").is_some() {
         cx.defer_in(window, |workspace, _, cx| {

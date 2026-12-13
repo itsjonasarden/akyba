@@ -84,7 +84,7 @@ impl Checks {
     }
 
     /// Reads `statusCheckRollup`: check runs (GitHub Actions and apps) and commit statuses.
-    fn from_rollup(rollup: &[serde_json::Value]) -> Self {
+    pub fn from_rollup(rollup: &[serde_json::Value]) -> Self {
         let mut checks = Self::default();
         for check in rollup {
             let text = |key: &str| check.get(key).and_then(serde_json::Value::as_str).unwrap_or_default();

@@ -129,6 +129,20 @@ fn render_layer(
         .into_any_element()
 }
 
+/// Facts that act, at `position` in the window, where a right click opened them.
+pub fn facts_at(
+    id: &'static str,
+    facts: Vec<Fact>,
+    position: gpui_kit::Point<gpui_kit::Pixels>,
+    dismiss: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+    cx: &gpui_kit::App,
+) -> AnyElement {
+    let list = lines_with(id, None, facts, Vec::new(), |_, _, _| {}, dismiss, cx);
+    deferred(anchored().position(position).snap_to_window_with_margin(px(8.)).child(list))
+        .with_priority(1)
+        .into_any_element()
+}
+
 /// The menu's lines at `position` in the window, where a right click opened it.
 pub fn render_at(
     id: &'static str,

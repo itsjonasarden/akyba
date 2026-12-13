@@ -101,6 +101,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("icons/layers.svg", include_bytes!("../assets/icons/layers.svg")),
     ("icons/files.svg", include_bytes!("../assets/icons/files.svg")),
     ("icons/diff.svg", include_bytes!("../assets/icons/diff.svg")),
+    ("icons/arrow-up-right.svg", include_bytes!("../assets/icons/arrow-up-right.svg")),
     ("icons/inbox.svg", include_bytes!("../assets/icons/inbox.svg")),
     // Akyba's own mark, outside `icons/` so no theme sharpens it.
     ("brand/akyba.svg", include_bytes!("../assets/brand/akyba.svg")),

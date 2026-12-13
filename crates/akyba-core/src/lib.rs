@@ -34,6 +34,7 @@ pub mod linear;
 pub mod links;
 pub mod lsp;
 pub mod multi_repo;
+pub mod open_pull_requests;
 pub mod overlap;
 pub mod past_sessions;
 pub mod phone;

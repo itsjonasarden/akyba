@@ -127,6 +127,7 @@ actions!(
         CompareAttempts,
         SearchSessions,
         ShowRoutines,
+        ShowPullRequests,
         NextGroup,
         PreviousGroup,
     ]
@@ -225,6 +226,7 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Go to the next agent that needs you", "bot", Box::new(NextAttention)),
         ("Next group", "arrow-down", Box::new(NextGroup)),
         ("Previous group", "arrow-up", Box::new(PreviousGroup)),
+        ("Pull requests: start an agent on one", "git-pull-request", Box::new(ShowPullRequests)),
         ("New agent", "square-plus", Box::new(OpenTicketPicker)),
         ("Send to several agents", "send", Box::new(SendToSeveral)),
         ("Best of N: one task, several agents", "git-fork", Box::new(BestOfN)),
@@ -473,6 +475,8 @@ pub struct Workspace {
     toggled_sections: HashMap<PathBuf, HashSet<&'static str>>,
     /// Where a right click on the repo's tab or on Files opened the repo's actions.
     repo_menu_at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
+    /// The Pull requests section, made once gh is known to be signed in, for the repo selected then.
+    pull_requests_view: Option<Entity<crate::pull_requests_view::PullRequestsView>>,
 }
 
 /// A check run in a checkout, and how it went (`None` while it runs).
@@ -519,10 +523,13 @@ enum OpenMenu {
     Comments(CellId),
 }
 
-/// More ways to start agents, under New agent's arrow.
-fn new_agent_menu() -> Vec<menu::Item> {
+/// More ways to start agents, under New agent's arrow; from a pull request when `gh` is signed in.
+fn new_agent_menu(github: bool) -> Vec<menu::Item> {
     vec![
         Some(("square-plus", "New agent", Box::new(OpenTicketPicker))),
+        github.then(|| {
+            ("git-pull-request", "From a pull request", Box::new(ShowPullRequests) as Box<dyn gpui_kit::Action>)
+        }),
         Some(("square-terminal", "Open a terminal", Box::new(NewTab))),
         None,
         Some(("git-fork", "Best of N: one task, several agents", Box::new(BestOfN))),
@@ -1416,6 +1423,7 @@ impl Workspace {
             next_work_in: Destination::default(),
             repo_menu_at: None,
             toggled_sections: HashMap::new(),
+            pull_requests_view: None,
             check_runs: HashMap::new(),
             roots,
             root: project.clone(),
@@ -1680,6 +1688,7 @@ impl Workspace {
         self.root = self.project.clone();
         let root = self.root.clone();
         self.status_bar.update(cx, |bar, cx| bar.set_root(&root, cx));
+        self.refresh_pull_requests_view(window, cx);
         cx.notify();
     }
 
@@ -1728,6 +1737,107 @@ impl Workspace {
         }))
         .on_action(cx.listener(|this, _: &NextGroup, window, cx| this.cycle_group(true, window, cx)))
         .on_action(cx.listener(|this, _: &PreviousGroup, window, cx| this.cycle_group(false, window, cx)))
+        .on_action(cx.listener(|this, _: &ShowPullRequests, window, cx| this.show_pull_requests(window, cx)))
+    }
+
+    /// The repo's open pull requests under the files, foldable: a header (a chevron, "Pull requests"
+    /// and the count) that folds it, and the list, as tall as its pull requests up to eight.
+    fn render_pull_requests_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let view = self.pull_requests_view.clone().filter(|_| crate::github::known_ready())?;
+        let count = view.read(cx).count();
+        let open = self.section_open("pull-requests");
+        // A pull request is its title and a line under it.
+        let rows = f32::from(u8::try_from(count.unwrap_or(1).clamp(1, 8)).unwrap_or(8));
+        let header = chrome::section_header("pull-requests-section", open, "Pull requests", count)
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_section("pull-requests", cx)));
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .flex_col()
+                .child(header)
+                .when(open, |section| {
+                    section.child(div().flex_none().h(px(akyba_design::size::ROW * 2. * rows)).child(view))
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// Opens the sidebar's Pull requests, for spikes.
+    pub fn open_pull_requests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_pull_requests(window, cx);
+    }
+
+    /// The Pull requests section of the sidebar open, for the selected repo, the sidebar showing.
+    fn show_pull_requests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.panels.sidebar = true;
+        if !self.section_open("pull-requests") {
+            self.toggle_section("pull-requests", cx);
+        }
+        self.refresh_pull_requests_view(window, cx);
+        cx.notify();
+    }
+
+    /// Makes the Pull requests tab again when it shows another repo's (or none yet).
+    fn refresh_pull_requests_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Made as soon as gh is known to be signed in, so the tab's count shows before it's opened.
+        if !crate::github::known_ready()
+            || self.pull_requests_view.as_ref().is_some_and(|view| view.read(cx).repo == self.project)
+        {
+            return;
+        }
+        let (workspace, repo) = (cx.weak_entity(), self.project.clone());
+        self.pull_requests_view =
+            Some(cx.new(|cx| crate::pull_requests_view::PullRequestsView::new(workspace, repo, window, cx)));
+    }
+
+    /// The pane already working on `pr`: one named after it, or on its branch.
+    pub fn pane_for_pull_request(&self, pr: &akyba_core::open_pull_requests::OpenPullRequest) -> Option<TabId> {
+        let named = format!("#{} ", pr.number);
+        let branch = akyba_core::open_pull_requests::branch(pr);
+        self.all_tabs().into_iter().find(|tab| {
+            self.names.get(tab).is_some_and(|name| name.starts_with(&named))
+                || self
+                    .checkouts
+                    .get(tab)
+                    .is_some_and(|checkout| checkout.branch == pr.branch || checkout.branch == branch)
+        })
+    }
+
+    /// Starts `agent` on an open pull request: its branch, fetched off the main thread, checked out
+    /// in a worktree of its own, in a pane named after it, in the group showing or a new one named
+    /// after it, as chosen.
+    pub fn start_pull_request(
+        &mut self,
+        pr: akyba_core::open_pull_requests::OpenPullRequest,
+        agent: Agent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let repo = self.project.clone();
+        let branch = akyba_core::open_pull_requests::branch(&pr);
+        cx.spawn_in(window, async move |this, cx| {
+            let fetched = {
+                let (repo, branch) = (repo.clone(), branch.clone());
+                cx.background_spawn(async move { crate::github::fetch_pull_request(&repo, pr.number, &branch) }).await
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Err(why) = fetched {
+                    notify::post(
+                        &format!("pull-request-{}", pr.number),
+                        &format!("#{} didn't start", pr.number),
+                        &why,
+                        false,
+                    );
+                    return;
+                }
+                let name = format!("#{} {}", pr.number, pr.title);
+                let Some(tab) = this.start_work(&repo, (&branch, &pr.title), None, true, window, cx) else { return };
+                this.names.insert(tab, name);
+                this.type_into(tab, &agent.start(None, settings::shell_quote), cx);
+            });
+        })
+        .detach();
     }
 
     /// The pane's group, in its ⋯ (and on a right click): the other groups to move it to, a new one,
@@ -1747,6 +1857,7 @@ impl Workspace {
         facts.push(menu::Fact::new(mark("plus"), "New group…").act(move |window, cx| {
             let _ = made.update(cx, |_, cx| {
                 Self::ask_group_name(
+                    String::new(),
                     move |this, group, window, cx| this.move_to_group(tab, group, window, cx),
                     window,
                     cx,
@@ -1826,7 +1937,8 @@ impl Workspace {
     }
 
     /// Asks for a name, then makes a group of it and runs `then` with its key.
-    fn ask_group_name(
+    pub fn ask_group_name(
+        initial: String,
         then: impl Fn(&mut Self, PathBuf, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1836,7 +1948,7 @@ impl Workspace {
         crate::files_view::ask_name(
             "New group",
             "Panes from any branch can share a group.".to_owned(),
-            String::new(),
+            initial,
             "Create group",
             window,
             cx,
@@ -2821,7 +2933,13 @@ impl Workspace {
             })
             .collect();
         cx.spawn(async move |this, cx| {
-            let (checkouts, pull_requests, notes) = cx.background_spawn(async move { read_checkouts(tabs) }).await;
+            let (checkouts, pull_requests, notes) = cx
+                .background_spawn(async move {
+                    // Whether gh is signed in, asked once, so the Pull requests tab knows to show.
+                    crate::github::ready();
+                    read_checkouts(tabs)
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 let stale = this.checkout_refresh == Refresh::RunningStale;
                 this.checkout_refresh = Refresh::Idle;
@@ -5160,7 +5278,7 @@ impl Workspace {
     fn menu_items(&self, which: OpenMenu) -> Vec<menu::Item> {
         let tab = |cell: CellId| self.layout.cell(cell).map(|cell| cell.active);
         match which {
-            OpenMenu::NewAgent => new_agent_menu(),
+            OpenMenu::NewAgent => new_agent_menu(crate::github::known_ready()),
             OpenMenu::Pane(cell) => self.menu_for_pane(cell),
             OpenMenu::Repo => {
                 let views = self.roots.get(&self.root);
@@ -5799,7 +5917,7 @@ impl Workspace {
         let add = chrome::icon_button("new-group", "plus", true).tooltip(chrome::tip("New group")).on_click(
             cx.listener(|_, _, window, cx| {
                 cx.stop_propagation();
-                Self::ask_group_name(Self::go_to_group, window, cx);
+                Self::ask_group_name(String::new(), Self::go_to_group, window, cx);
             }),
         );
         let header = chrome::section_header("groups-header", open, "Groups", Some(rows.len()))
@@ -5933,7 +6051,8 @@ impl Workspace {
             SidebarTab::Changes => changes.into_any_element(),
         };
         let header = self.render_sidebar_header(cx);
-        let sidebar = chrome::sidebar(header, groups, switch, Some(content));
+        // The folder's files or changes, then the pull requests under them when gh is signed in.
+        let sidebar = chrome::sidebar(header, groups, switch, Some(content), self.render_pull_requests_section(cx));
         let work = div().size_full().when(panels.sidebar, |main| main.pl(half_gap)).child(
             v_resizable("main")
                 .with_handle_appearance(chrome::quiet_resize_handle())

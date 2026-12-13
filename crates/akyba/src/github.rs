@@ -5,6 +5,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use akyba_core::github_issues;
+use akyba_core::open_pull_requests::{self, OpenPullRequest};
 use akyba_core::pull_request::{self, GH_FIELDS, GH_LIST_FIELDS, PullRequest};
 use akyba_core::tracker::Ticket;
 
@@ -59,6 +60,105 @@ pub fn review_notes(root: &Path, pr: &PullRequest) -> Option<pull_request::Revie
         ],
     )?;
     pull_request::parse_review_notes(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// Whether `gh` is there and signed in, asked once (off the main thread: it runs `gh`). A spike's
+/// made-up pull requests (`AKYBA_FAKE_PULL_REQUESTS=1`) count as signed in.
+pub fn ready() -> bool {
+    made_up() || *READY.get_or_init(|| gh(&GitHubIssues::home(), &["auth", "status"]).is_some())
+}
+
+/// What `ready` found, without asking (for the main thread): false until it has been asked.
+pub fn known_ready() -> bool {
+    made_up() || READY.get().copied().unwrap_or(false)
+}
+
+static READY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+fn made_up() -> bool {
+    std::env::var_os("AKYBA_FAKE_PULL_REQUESTS").is_some()
+}
+
+/// The repo's open pull requests, newest first (`None` when `gh` can't say).
+pub fn open_pull_requests(root: &Path) -> Option<Vec<OpenPullRequest>> {
+    if made_up() {
+        return Some(made_up_pull_requests());
+    }
+    let output =
+        gh(root, &["pr", "list", "--state", "open", "--limit", "50", "--json", open_pull_requests::GH_FIELDS])?;
+    Some(open_pull_requests::parse(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// Puts a pull request's commits on the local branch `branch`, unless it's there already: from
+/// GitHub's `pull/<number>/head`, which forks' pull requests have too. Made-up ones have no
+/// remote: their branch starts where the repo is.
+pub fn fetch_pull_request(root: &Path, number: u64, branch: &str) -> Result<(), String> {
+    let git = |args: &[&str]| {
+        Command::new("git").current_dir(root).args(args).output().ok().filter(|out| out.status.success())
+    };
+    if git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_some() {
+        return Ok(());
+    }
+    let fetched = if made_up() {
+        git(&["branch", branch])
+    } else {
+        git(&["fetch", "origin", &format!("pull/{number}/head:{branch}")])
+    };
+    fetched.map(|_| ()).ok_or_else(|| format!("Couldn't fetch pull request #{number}: is origin on GitHub?"))
+}
+
+/// Made-up open pull requests, for screenshots.
+fn made_up_pull_requests() -> Vec<OpenPullRequest> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|since| i64::try_from(since.as_secs()).ok())
+        .unwrap_or(0);
+    let checks = |passed: usize, running: &[&str], failed: &[&str]| pull_request::Checks {
+        passed,
+        running: running.iter().map(|name| (*name).to_owned()).collect(),
+        failed: failed.iter().map(|name| pull_request::Check { name: (*name).to_owned(), url: None }).collect(),
+    };
+    let pr = |number, title: &str, author: &str, branch: &str, draft, checks, ago: i64| OpenPullRequest {
+        number,
+        title: title.to_owned(),
+        url: format!("https://github.com/acme/acme-web/pull/{number}"),
+        author: author.to_owned(),
+        branch: branch.to_owned(),
+        draft,
+        checks,
+        updated: Some(now - ago),
+    };
+    vec![
+        pr(
+            171,
+            "Retry failed webhooks with backoff",
+            "sam-acme",
+            "abc-251-webhooks",
+            false,
+            checks(4, &[], &[]),
+            1_500,
+        ),
+        pr(
+            168,
+            "Filter on every list page",
+            "riley-acme",
+            "abc-244-list-filters",
+            false,
+            checks(2, &["e2e"], &[]),
+            7_200,
+        ),
+        pr(
+            166,
+            "Round VAT half up on invoices",
+            "dev-acme",
+            "abc-236-vat-rounding",
+            false,
+            checks(3, &[], &["test"]),
+            18_000,
+        ),
+        pr(163, "Dark mode for the admin pages", "kim-acme", "abc-229-admin-dark", true, checks(0, &[], &[]), 172_800),
+    ]
 }
 
 /// Every branch's pull request in the repository at `root` (the newest 200), in one call.

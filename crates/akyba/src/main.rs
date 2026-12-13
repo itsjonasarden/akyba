@@ -38,6 +38,7 @@ mod pictures_view;
 mod pr_body_view;
 mod preview_view;
 mod problems_view;
+mod pull_requests_view;
 mod queue_view;
 mod references_view;
 mod review_comments;
@@ -74,9 +75,9 @@ use crate::workspace::{
     BestOfN, CloseTab, CommandPalette, CompareAttempts, CompareWith, ConnectPhone, Copy, CreateRecipe, EditPrBody,
     EvenOutPanes, GoToFile, NewTab, NextAttention, NextGroup, NextTab, OpenProject, OpenSettings, OpenTicketPicker,
     Paste, PreviousGroup, PreviousTab, RunCheck, SaveFile, SearchSessions, SendToSeveral, SetUpWorktree, ShowContext,
-    ShowHistory, ShowImpact, ShowLineage, ShowPictures, ShowPreview, ShowProblems, ShowRoutines, ShowSchema,
-    ShowWaiting, ShowWorktrees, SplitDown, SplitRight, StartApp, TeachRepo, TextBigger, TextReset, TextSmaller,
-    ToggleEditor, ToggleGridScroll, ToggleMaximize, ToggleSidebar, ToggleTickets,
+    ShowHistory, ShowImpact, ShowLineage, ShowPictures, ShowPreview, ShowProblems, ShowPullRequests, ShowRoutines,
+    ShowSchema, ShowWaiting, ShowWorktrees, SplitDown, SplitRight, StartApp, TeachRepo, TextBigger, TextReset,
+    TextSmaller, ToggleEditor, ToggleGridScroll, ToggleMaximize, ToggleSidebar, ToggleTickets,
 };
 
 actions!(akyba, [Quit, CheckForUpdates]);
@@ -167,6 +168,7 @@ pub fn set_menus(cx: &mut App) {
         ]),
         Menu::new("Repo").items([
             MenuItem::action("Worktrees…", ShowWorktrees),
+            MenuItem::action("Pull Requests", ShowPullRequests),
             MenuItem::action("Compare Attempts…", CompareAttempts),
             MenuItem::action("Create Worktree Recipe", CreateRecipe),
             MenuItem::separator(),

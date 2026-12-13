@@ -876,12 +876,14 @@ pub fn dialog(
 }
 
 /// The sidebar: the folder's header, the repo's groups, then the Files / Changes tabs and what the
-/// one picked shows, each set off by a line, on a card like the panes'.
+/// one picked shows, and a section under them (the pull requests), each set off by a line, on a
+/// card like the panes'.
 pub fn sidebar(
     header: impl IntoElement,
     groups: impl IntoElement,
     switch: impl IntoElement,
     content: Option<AnyElement>,
+    below: Option<AnyElement>,
 ) -> AnyElement {
     // A card like the panes, so the file names sit on a solid surface whatever the desktop is.
     panel()
@@ -892,7 +894,15 @@ pub fn sidebar(
         .child(groups)
         .child(section_line())
         .child(switch)
-        .children(content.map(|content| div().relative().flex_1().min_h_0().overflow_hidden().child(content)))
+        .map(|card| match content {
+            Some(content) => card.child(div().relative().flex_1().min_h_0().overflow_hidden().child(content)),
+            // Folded, the files leave their room to what's under them.
+            None => card.child(div().flex_1()),
+        })
+        // A section under the content (the pull requests), set off by the same line.
+        .children(below.map(|below| {
+            div().flex().flex_none().flex_col().gap(len(space::SPACE_1)).child(section_line()).child(below)
+        }))
         .into_any_element()
 }
 
