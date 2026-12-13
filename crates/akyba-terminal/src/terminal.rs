@@ -18,6 +18,7 @@ use alacritty_terminal::vte::ansi::Processor;
 
 use crate::palette;
 use crate::pty::{Pty, PtyEvent};
+use crate::remote::{Remote, RemoteEnds, ToRemote};
 use crate::signals::{Signal, SignalTap};
 
 pub const SCROLLBACK_LINES: usize = 10_000;
@@ -93,13 +94,28 @@ impl EngineEvents {
     }
 }
 
+/// Where a terminal's program runs: in a shell here, or on another Mac.
+enum Backend {
+    Local(Pty),
+    Remote(Remote),
+}
+
+impl Backend {
+    fn write(&self, bytes: impl Into<Vec<u8>>) {
+        match self {
+            Self::Local(pty) => pty.write(bytes),
+            Self::Remote(remote) => remote.ask(ToRemote::Input(bytes.into())),
+        }
+    }
+}
+
 pub struct Terminal {
     term: Term<EngineEvents>,
     processor: Processor,
     tap: SignalTap,
     links: LinkScanner,
     events: EngineEvents,
-    pty: Pty,
+    pty: Backend,
     size: GridSize,
     /// The program asked to hear when the terminal turns light or dark (mode 2031), and the last
     /// scheme it was told.
@@ -114,23 +130,35 @@ impl Terminal {
         extra_env: &[(&str, &str)],
     ) -> anyhow::Result<(Self, async_channel::Receiver<PtyEvent>)> {
         let (pty, output) = Pty::spawn(cwd, size.cols, size.rows, extra_env)?;
+        Ok((Self::with(Backend::Local(pty), size), output))
+    }
+
+    /// A terminal for a pane on another Mac, drawn here at `size` until the other Mac says its
+    /// own. The app feeds the output in and carries the requests over the link.
+    pub fn remote(size: GridSize) -> (Self, async_channel::Receiver<PtyEvent>, RemoteEnds) {
+        let (remote, output, ends) = Remote::new();
+        (Self::with(Backend::Remote(remote), size), output, ends)
+    }
+
+    fn with(pty: Backend, size: GridSize) -> Self {
         let events = EngineEvents::default();
         let config = Config { scrolling_history: SCROLLBACK_LINES, ..Config::default() };
         let term = Term::new(config, &size, events.clone());
-        let tap = SignalTap::default();
-        Ok((
-            Self {
-                term,
-                processor: Processor::new(),
-                tap,
-                links: LinkScanner::default(),
-                events,
-                pty,
-                size,
-                scheme_reports: None,
-            },
-            output,
-        ))
+        Self {
+            term,
+            processor: Processor::new(),
+            tap: SignalTap::default(),
+            links: LinkScanner::default(),
+            events,
+            pty,
+            size,
+            scheme_reports: None,
+        }
+    }
+
+    /// Whether the program runs on another Mac.
+    pub fn is_remote(&self) -> bool {
+        matches!(self.pty, Backend::Remote(_))
     }
 
     /// The colour scheme, light or dark, as programs ask for it: once (`CSI ? 996 n`), or every time
@@ -233,7 +261,10 @@ impl Terminal {
         }
         self.size = size;
         self.term.resize(size);
-        self.pty.resize(size.cols, size.rows);
+        match &self.pty {
+            Backend::Local(pty) => pty.resize(size.cols, size.rows),
+            Backend::Remote(remote) => remote.ask(ToRemote::Resize(size)),
+        }
     }
 
     pub fn write(&mut self, bytes: impl Into<Vec<u8>>) {
@@ -345,16 +376,27 @@ impl Terminal {
         }
     }
 
+    /// The process group in the foreground here; none for a program on another Mac.
     pub fn foreground_pid(&self) -> Option<i32> {
-        self.pty.foreground_pid()
+        match &self.pty {
+            Backend::Local(pty) => pty.foreground_pid(),
+            Backend::Remote(_) => None,
+        }
     }
 
     pub fn shell_pid(&self) -> Option<u32> {
-        self.pty.shell_pid()
+        match &self.pty {
+            Backend::Local(pty) => pty.shell_pid(),
+            Backend::Remote(_) => None,
+        }
     }
 
+    /// Ends the shell here. A program on another Mac goes on; this terminal only stops showing it.
     pub fn kill(&mut self) {
-        self.pty.kill();
+        match &mut self.pty {
+            Backend::Local(pty) => pty.kill(),
+            Backend::Remote(remote) => remote.ask(ToRemote::Detach),
+        }
     }
 }
 
