@@ -225,8 +225,11 @@ impl ChangesView {
                 .mx(len(space::SPACE_1))
                 .mt(len(space::SPACE_2))
                 .mb(len(space::SPACE_1))
+                // What you see is SPACE_3 on all four sides, measured: the capitals sit 1.5px into
+                // their line box, and the button's box ends 1px short of what it paints.
                 .px(len(space::SPACE_3))
-                .py(len(space::SPACE_3))
+                .pt(px(6.5)) // off-scale: SPACE_3 less the capitals' 1.5px inside their line box
+                .pb(px(9.)) // off-scale: SPACE_3 and the 1px the button paints past its box
                 .flex()
                 .flex_col()
                 .gap(len(space::SPACE_1))
@@ -236,7 +239,9 @@ impl ChangesView {
                         .flex()
                         .items_center()
                         .gap(len(space::SPACE_2))
+                        .flex_none()
                         .text_scale(text::LABEL)
+                        .line_height(px(text::LABEL.line_height))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(orange)
                         .child(chrome::icon("git-merge", icon::SM, orange))
@@ -244,12 +249,14 @@ impl ChangesView {
                 )
                 .child(
                     div()
+                        .flex_none()
                         .pl(mark_room)
                         .text_scale(text::META)
+                        .line_height(px(text::META.line_height))
                         .text_color(theme::color(color::INK_MUTED))
                         .child(conflicts.said.clone()),
                 )
-                .child(div().flex().pl(mark_room).pt(len(space::SPACE_2)).child(
+                .child(div().flex().flex_none().pl(mark_room).pt(len(space::SPACE_2)).child(
                     chrome::button("resolve-conflicts", format!("Resolve with {}", agent.name()), None, true).on_click(
                         cx.listener(move |_, _, _, cx| cx.emit(ChangesEvent::Resolve { message: message.clone() })),
                     ),
