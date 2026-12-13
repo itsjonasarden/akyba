@@ -2,7 +2,8 @@
 //!
 //! - `AKYBA_PANES=N` opens N panes instead of one shell (0: the empty grid), `AKYBA_COMMAND`
 //!   types a command into each.
-//! - `AKYBA_PERF=1` prints how long terminal frames take, every second.
+//! - `AKYBA_PERF=1` prints how long terminal frames take, every second. `AKYBA_STATE_LOG=<file>`
+//!   appends what moved each pane's state there (Claude's reports, hooks, the screen's signs).
 //! - `AKYBA_OPEN_SETTINGS=1` opens the Settings dialog on start; `AKYBA_OPEN_FILE=path` opens a file
 //!   in the editor (`AKYBA_SAVE=1` saves it after a moment; `AKYBA_ZOOM_PICTURE=8` zooms a picture 8 times); `AKYBA_REVIEW=1` shows the Changes tab and reviews the first change
 //!   (`AKYBA_REVIEW_COMMENT="12:text"` comments on its line 12; `AKYBA_REVIEW_SEND=1` sends it;

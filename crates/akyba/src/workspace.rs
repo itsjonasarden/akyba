@@ -1004,6 +1004,17 @@ fn faint(name: &'static str) -> impl IntoElement {
     chrome::icon(name, icon::SM, theme::color(color::INK_MUTED))
 }
 
+/// With `AKYBA_STATE_LOG=<file>`, notes each hook that arrives beside the terminal's own state log.
+fn log_hook(call: &HookCall) {
+    use std::io::Write as _;
+    let Some(path) = std::env::var_os("AKYBA_STATE_LOG") else { return };
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let kind = call.field("notification_type").or_else(|| call.field("agent_type")).unwrap_or_default();
+        let _ = writeln!(file, "{}.{:03} hook event {} {kind}", at.as_secs(), at.subsec_millis(), call.event());
+    }
+}
+
 /// A pull request's icon and its colour, wherever it shows (the header, the pane's ⋯): open green,
 /// or red once its checks failed; draft grey, merged purple, closed red with GitHub's crossed icon.
 fn pull_request_icon(pr: &PullRequest) -> (&'static str, akyba_design::Token) {
@@ -4211,6 +4222,7 @@ impl Workspace {
             crate::usage::refresh(false, cx);
             self.refresh_spent(cx);
         }
+        log_hook(&call);
         let state = match call.event() {
             "UserPromptSubmit" | "PostToolUse" => Some(AgentState::Working),
             // Antigravity's session before its first turn (Claude Code says so itself).

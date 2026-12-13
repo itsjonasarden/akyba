@@ -115,6 +115,8 @@ pub struct TerminalView {
     pub pull_request_link: Option<String>,
     /// Claude reports its state itself (OSC 7501); hook-based state is then ignored.
     has_program_status: bool,
+    /// What the hooks last said, kept while Claude's own report rules, for when it clears it.
+    hook_reported: AgentState,
     scroll_remainder: f32,
     geometry: Rc<Cell<Option<Geometry>>>,
     drag: Drag,
@@ -183,6 +185,7 @@ impl TerminalView {
             cwd: cwd.to_owned(),
             pull_request_link: None,
             has_program_status: false,
+            hook_reported: AgentState::Shell,
             scroll_remainder: 0.0,
             geometry: Rc::default(),
             drag: Drag::None,
@@ -219,8 +222,18 @@ impl TerminalView {
                 TerminalEvent::Bell => cx.emit(TerminalViewEvent::Bell),
                 TerminalEvent::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
                 TerminalEvent::Status(status) => {
-                    self.has_program_status = true;
-                    self.reported_state = AgentState::from_program_status(&status);
+                    state_log(|| format!("osc 7501 state={} msg={:?}", status.state, status.msg));
+                    if status.state == "clear" {
+                        // Claude clears its report as it exits, and also for a moment as a turn
+                        // starts that no prompt began (a background task or a message woke it).
+                        // The hooks say which: until Claude reports again, they decide, and a
+                        // session that ended says so through them and the shell's prompt.
+                        self.has_program_status = false;
+                        self.reported_state = self.hook_reported;
+                    } else {
+                        self.has_program_status = true;
+                        self.reported_state = AgentState::from_program_status(&status);
+                    }
                     self.message = status.msg;
                     self.progress = status.progress;
                     self.settle(true, cx);
@@ -252,6 +265,12 @@ impl TerminalView {
         // screen's signs of it go.
         let working = akyba_core::agent_state::working_on_screen(&self.terminal.screen_text());
         if working != self.working_on_screen {
+            state_log(|| {
+                let screen = self.terminal.screen_text();
+                let bottom: Vec<&str> =
+                    screen.iter().rev().filter(|line| !line.trim().is_empty()).take(14).map(String::as_str).collect();
+                format!("screen working={working}; bottom, last line first: {bottom:?}")
+            });
             self.working_on_screen = working;
             self.settle(false, cx);
         }
@@ -294,6 +313,8 @@ impl TerminalView {
     /// State reported by a Claude Code hook. Used only when Claude doesn't report its state to the
     /// terminal itself (OSC 7501 is the more precise of the two).
     pub fn hook_state(&mut self, state: AgentState, cx: &mut Context<Self>) {
+        state_log(|| format!("hook -> {state:?} (ignored: {})", self.has_program_status));
+        self.hook_reported = state;
         if self.has_program_status || self.reported_state == state {
             return;
         }
@@ -306,6 +327,9 @@ impl TerminalView {
     /// every report when `always` (a status report also carries a new message and progress).
     fn settle(&mut self, always: bool, cx: &mut Context<Self>) {
         let state = self.reported_state.on_screen(self.working_on_screen);
+        if state != self.state {
+            state_log(|| format!("shown {:?} -> {state:?}", self.state));
+        }
         if always || state != self.state {
             self.state = state;
             cx.emit(TerminalViewEvent::StateChanged);
@@ -677,5 +701,17 @@ impl Render for TerminalView {
             .child(div().absolute().inset_0().drag_over::<gpui_kit::ExternalPaths>(|style, _, _, _| {
                 style.bg(crate::element::hsla(crate::palette::selection(), crate::palette::selection_opacity() / 2.))
             }))
+    }
+}
+
+/// With `AKYBA_STATE_LOG=<file>`, appends what moved a pane's state to that file, with the time:
+/// Claude's own reports, hooks, the screen's working signs (with the lines they were read from)
+/// and the state shown. For finding why a pane isn't the colour its agent is.
+fn state_log(line: impl FnOnce() -> String) {
+    use std::io::Write as _;
+    let Some(path) = std::env::var_os("AKYBA_STATE_LOG") else { return };
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{}.{:03} {}", at.as_secs(), at.subsec_millis(), line());
     }
 }

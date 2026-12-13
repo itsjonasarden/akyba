@@ -67,13 +67,25 @@ impl AgentState {
 /// running, so it would keep every pane working.
 pub fn working_on_screen(screen: &[String]) -> bool {
     crate::choices::bottom(screen, WORKING_LINES).iter().any(|line| {
-        let line = line.to_lowercase();
-        line.contains("esc to interrupt") || counts_background_tasks(&line)
+        let lower = line.to_lowercase();
+        lower.contains("esc to interrupt") || counts_background_tasks(&lower) || is_spinner_line(line)
     })
 }
 
-/// How far up from the bottom the working signs are looked for.
-const WORKING_LINES: usize = 8;
+/// Claude's spinner line as it first shows, before it adds its timer and "esc to interrupt": a
+/// spinner glyph at the line's start, then one word and an ellipsis ("✻ Kerfuffling…"). A finished
+/// turn's line ("✻ Worked for 5s") has none.
+fn is_spinner_line(line: &str) -> bool {
+    let mut chars = line.chars();
+    let (Some(glyph), Some(' ')) = (chars.next(), chars.next()) else { return false };
+    let rest = chars.as_str();
+    let word = rest.split('…').next().unwrap_or_default();
+    is_spinner(glyph) && rest.contains('…') && !word.is_empty() && word.chars().all(char::is_alphabetic)
+}
+
+/// How far up from the bottom the working signs are looked for: the spinner sits over the prompt's
+/// box, a tip line, the model line and the footer, which can take nine lines.
+const WORKING_LINES: usize = 12;
 
 /// Whether a footer line counts background tasks still running: "1 background task".
 fn counts_background_tasks(line: &str) -> bool {
@@ -185,6 +197,25 @@ mod tests {
     }
 
     #[test]
+    fn a_turn_woken_by_a_task_shows_working_from_its_first_spinner() {
+        // Claude Code 2.1.346 starting a turn a background task woke, as it draws itself.
+        let starting = lines(concat!(
+            "✻ Kerfuffling…\n",
+            "  ⎿ \u{a0}Tip: Use git worktrees to run multiple Claude sessions in parallel.\n",
+            "────────────────────────────────────────\n",
+            "❯\n",
+            "────────────────────────────────────────\n",
+            "  Opus 5.5  ·  █░░░░░░░░░░░ 5%\n",
+            "  ⏵⏵ auto mode on (shift+tab to cycle)",
+        ));
+        assert!(working_on_screen(&starting));
+        let finished = lines("✻ Worked for 5s · done 7:52 PM\n❯\n  ⏵⏵ auto mode on (shift+tab to cycle)");
+        assert!(!working_on_screen(&finished));
+        assert!(!is_spinner_line("✻ Two words…"));
+        assert!(is_spinner_line("✳ Waddling… (12s · esc to interrupt)"));
+    }
+
+    #[test]
     fn a_claude_that_reports_nothing_still_shows_it_works() {
         // Claude Code 2.1.346 in Code Mode at work, with no state report reaching Akyba.
         let working = lines(concat!(
@@ -227,7 +258,7 @@ mod tests {
 
     #[test]
     fn signs_far_up_the_screen_or_in_prose_dont_count() {
-        let old = lines("✻ Thinking… (esc to interrupt)\n1\n2\n3\n4\n5\n6\n7\n8\n> ");
+        let old = lines("✻ Thinking… (esc to interrupt)\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n> ");
         assert!(!working_on_screen(&old), "only the bottom of the screen");
         assert!(!working_on_screen(&lines("We could run 2 agents on this.\n> ")));
     }
