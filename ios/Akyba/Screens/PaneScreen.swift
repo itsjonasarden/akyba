@@ -60,6 +60,15 @@ struct PaneScreen: View {
                 }
             }
             .id(model.paneID)
+            // Typing a command lists the matching ones over the bottom of the conversation, right
+            // above the box, as the agent's own prompt does; a tap fills it in, to send or add to.
+            .overlay(alignment: .bottom) {
+                if pane?.agent != nil, let typed = CommandSuggestions.typed(model.draft) {
+                    CommandSuggestions(commands: session.commands[model.paneID]?.commands ?? [], typed: typed) { command in
+                        model.draft = command.name + " "
+                    }
+                }
+            }
             .padding(.horizontal, Spacing.edge)
             .padding(.bottom, Spacing.between)
             .layoutPriority(-1)
@@ -101,15 +110,6 @@ struct PaneScreen: View {
                 AttachedRow(attachments: attached)
                     .padding(.horizontal, Spacing.edge)
                     .padding(.bottom, Spacing.between)
-            }
-            // Typing a command lists the matching ones right above the box, as the agent's own
-            // prompt does; a tap fills it in, to send or to add to ("/build ABC-123").
-            if pane?.agent != nil, let typed = CommandSuggestions.typed(model.draft) {
-                CommandSuggestions(commands: session.commands[model.paneID]?.commands ?? [], typed: typed) { command in
-                    model.draft = command.name + " "
-                }
-                .padding(.horizontal, Spacing.edge)
-                .padding(.bottom, Spacing.chip)
             }
             Composer(
                 text: $model.draft,
