@@ -15,7 +15,7 @@ panels (sidebar, editor, tickets) were showing, so Akyba opens with the same one
   in Claude itself and copies what you select; hold Shift or Option to select with Akyba instead.
   Dropping files (a screenshot, say) on a terminal types their paths, so the agent attaches them;
   the terminal they'll land in lights up while you drag.
-- **Agents**: which agents Akyba found (Claude Code, Codex: installed and logged in) and which one
+- **Agents**: which agents Akyba found (Claude Code, Codex, Antigravity: installed and logged in) and which one
   new agents start. Akyba's status line under Claude Code's prompt (model, context, the task list's
   step, the session's limit), in Akyba and in any other terminal; turning it on keeps the one you
   had, to put back. What starts each agent, `claude` and `codex` or an alias of your own (`cdsk`, say):

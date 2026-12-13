@@ -9,7 +9,7 @@ the menu bar lists them all. ⌘⇧P finds any of them by name.
 
 Akyba runs [Claude Code](https://claude.com/claude-code) and
 [Codex](https://developers.openai.com/codex), side by side if you have both; see
-[Claude Code and Codex](agents.md) for how it works with each.
+[Claude Code, Codex and Antigravity](agents.md) for how it works with each.
 
 Each pane shows whether its agent is working, waiting for you, done or failed.
 

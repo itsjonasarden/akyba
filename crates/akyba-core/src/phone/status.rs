@@ -70,10 +70,11 @@ pub fn read(text: &str) -> Option<Status> {
 pub fn last_model(text: &str) -> Option<String> {
     text.lines().rev().filter(|line| line.contains("\"model\"")).find_map(|line| {
         let entry: Value = serde_json::from_str(line).ok()?;
-        // Claude Code names it on each answer, Codex on each turn it starts.
+        // Claude Code names it on each answer, Codex on each turn it starts, Antigravity on each step.
         let model = match entry.get("type")?.as_str()? {
             "assistant" => entry.pointer("/message/model")?,
             "turn_context" => entry.pointer("/payload/model")?,
+            "PLANNER_RESPONSE" => entry.get("model")?,
             _ => return None,
         }
         .as_str()?;

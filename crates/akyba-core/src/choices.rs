@@ -116,14 +116,17 @@ pub fn selector(screen: &[String]) -> Option<(String, Vec<Choice>)> {
 fn unnumbered(bottom: &[String]) -> Option<(String, Vec<Choice>)> {
     let hint = bottom.iter().rposition(|line| {
         let line = line.to_lowercase();
-        line.contains("enter to") || line.contains("to confirm") || line.contains("to select")
+        line.contains("enter to")
+            || line.contains("to confirm")
+            || line.contains("to select")
+            || (line.contains("enter") && (line.contains("confirm") || line.contains("continue")))
     })?;
     let cursor = bottom[..hint].iter().rposition(|line| on_cursor(line))?;
     // The answers: the lines around the cursor, up to a blank line on either side.
     let start = bottom[..cursor].iter().rposition(|line| unboxed(line).is_empty()).map_or(0, |at| at + 1);
     let end = bottom[cursor..hint].iter().position(|line| unboxed(line).is_empty()).map_or(hint, |at| cursor + at);
     let labels: Vec<&str> =
-        bottom[start..end].iter().map(|line| unboxed(line).trim_start_matches(['❯', '›']).trim()).collect();
+        bottom[start..end].iter().map(|line| unboxed(line).trim_start_matches(['❯', '›', '>']).trim()).collect();
     if labels.len() < 2 || labels.iter().any(|label| label.is_empty() || numbered(label).is_some()) {
         return None;
     }
@@ -154,9 +157,10 @@ fn unboxed(line: &str) -> &str {
     line.trim_matches(|c: char| c.is_whitespace() || matches!(c, '│' | '|' | '┃' | '╭' | '╮' | '╰' | '╯' | '─'))
 }
 
-/// Whether the selector's cursor is on this line: `❯ 2. No` (Claude Code), `› 1. Yes` (Codex).
+/// Whether the selector's cursor is on this line: `❯ 2. No` (Claude Code), `› 1. Yes` (Codex),
+/// `> Yes` (Antigravity).
 fn on_cursor(line: &str) -> bool {
-    unboxed(line).starts_with(['❯', '›'])
+    unboxed(line).starts_with(['❯', '›', '>'])
 }
 
 /// A line's number and the words after it, if it's an answer: "❯ 1. Yes" or "│   2. No │".
@@ -236,6 +240,19 @@ mod tests {
         assert_eq!(selector(&moved).expect("the trust question").1[0].bytes(), b"\x1b[A\r");
         // The prompt where you type has a ❯ too, and no key hint under it.
         assert!(selector(&screen("╭────╮\n│ ❯ fix the badge │\n╰────╯\n  ? for shortcuts")).is_none());
+    }
+
+    #[test]
+    fn finds_antigravitys_trust_question() {
+        let (_, found) = selector(&screen(
+            "Do you trust the contents of this project?\n\nAntigravity CLI requires permission to read, edit, and execute files here.\n\n> Yes, I trust this folder\n  No, exit\n\n  ↑/↓ Navigate · enter Confirm",
+        ))
+        .expect("Antigravity's question");
+        let labels: Vec<&str> = found.iter().map(|choice| choice.label.as_str()).collect();
+        assert_eq!(labels, ["Yes, I trust this folder", "No, exit"]);
+        assert_eq!(found[0].bytes(), b"\r");
+        // Its prompt, where you type, isn't one.
+        assert!(selector(&screen("> Auto mode: edits & safe commands auto-approved\n\n? for shortcuts")).is_none());
     }
 
     #[test]

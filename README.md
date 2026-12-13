@@ -39,8 +39,8 @@ keeps the files and diffs they touch one click away. It isn't an IDE; it's where
 
 - **Who needs you.** A pane rings orange when its agent waits for you and green when it's done. The
   title bar counts them, and you can answer a permission without going to the pane.
-- **Claude Code and Codex.** Akyba finds which you have; with both, pick one per agent, or give the
-  same task to both and compare (Best of N). Each resumes after a restart, as it was.
+- **Claude Code, Codex and Antigravity.** Akyba finds which you have; pick one per agent, or give
+  the same task to several and compare (Best of N). Each resumes after a restart, as it was.
 - **Worktrees that just work.** New agent (⌘⇧N) makes a worktree on its own branch, installs what it
   needs and starts the agent. Finished worktrees go with one click.
 - **Review without leaving.** Every change with its diff, comments that go straight to the agent,
@@ -93,7 +93,7 @@ code, see [Develop](docs/develop.md).
 ## More
 
 - [Everything Akyba does](docs/features.md)
-- [Claude Code and Codex](docs/agents.md): how Akyba works with each, and what differs
+- [Claude Code, Codex and Antigravity](docs/agents.md): how Akyba works with each, and what differs
 - [Worktree recipe](docs/worktree-recipe.md): set up, run and check a worktree
 - [Settings](docs/settings.md) · [Shortcuts](docs/shortcuts.md) · [FAQ](docs/faq.md)
 - [Develop](docs/develop.md): build it, change it, [the rules](AGENTS.md)

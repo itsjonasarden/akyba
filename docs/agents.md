@@ -1,28 +1,29 @@
-# Claude Code and Codex
+# Claude Code, Codex and Antigravity
 
-Akyba runs [Claude Code](https://claude.com/claude-code) and
-[Codex](https://developers.openai.com/codex). It finds which of them your Mac has, installed and
-logged in (`claude auth status`, `codex login status`); Settings → Agents shows what it found. With
-only one, Akyba uses it and asks nothing. With both, New agent, Best of N and the routine form have
-a **Claude Code | Codex** switch that remembers your last pick.
+Akyba runs [Claude Code](https://claude.com/claude-code), [Codex](https://developers.openai.com/codex)
+and [Antigravity](https://antigravity.google). It finds which of them your Mac has, installed and
+logged in (`claude auth status`, `codex login status`, `agy login --status`); Settings → Agents shows
+what it found. With only one, Akyba uses it and asks nothing. With more, New agent starts the one
+Settings → Agents names, and Best of N and the routine form pick each agent by its mark.
 
-Settings → Agents also says what starts each one: `claude` and `codex`, or an alias of your own
-(`cdsk`, say). Akyba types what it needs after it (a first message, `--resume …`, Codex's
-`-p akyba`), so everything it starts or resumes runs your way.
+Settings → Agents also says what starts each one: `claude`, `codex` and `agy`, or an alias of your
+own (`cdsk`, say). Akyba types what it needs after it (a first message, `--resume …`, Codex's
+`-p akyba`, Antigravity's `--settings`), so everything it starts or resumes runs your way.
 
 ## What each gives Akyba
 
-|                                               | Claude Code                    | Codex                                         |
-| --------------------------------------------- | ------------------------------ | --------------------------------------------- |
-| Working, needs you, your turn                 | ✓                              | ✓                                             |
-| What it waits for, answered from the queue    | ✓                              | ✓ (in sessions Akyba starts)                  |
-| Resume after a restart                        | `claude --resume …`            | `codex -p akyba --no-alt-screen resume …`     |
-| Search sessions, Best of N, routines, Also in | ✓                              | ✓                                             |
-| Limits at the foot of the sidebar             | the session, the week, a model | every window the plan has (for Pro, the week) |
-| Status line                                   | Akyba's own, with its share    | Codex's own items                             |
-| Teach the repo, what the agent is told        | ✓                              | ✓                                             |
-| Which prompt changed a file, in the review    | ✓                              | –                                             |
-| Agent teams                                   | ✓                              | –                                             |
+|                                               | Claude Code                    | Codex                                         | Antigravity                  |
+| --------------------------------------------- | ------------------------------ | --------------------------------------------- | ---------------------------- |
+| Working, needs you, your turn                 | ✓                              | ✓                                             | ✓                            |
+| What it waits for, answered from the queue    | ✓                              | ✓ (in sessions Akyba starts)                  | ✓ (in sessions Akyba starts) |
+| Resume after a restart                        | `claude --resume …`            | `codex -p akyba --no-alt-screen resume …`     | `agy --conversation …`       |
+| Its conversation on the phone                 | ✓                              | ✓                                             | ✓                            |
+| Search sessions, Best of N, routines, Also in | ✓                              | ✓                                             | Best of N, routines, Also in |
+| Limits at the foot of the sidebar             | the session, the week, a model | every window the plan has (for Pro, the week) | –                            |
+| Status line                                   | Akyba's own, with its share    | Codex's own items                             | –                            |
+| Teach the repo, what the agent is told        | ✓                              | ✓                                             | its `AGENTS.md`              |
+| Which prompt changed a file, in the review    | ✓                              | –                                             | –                            |
+| Agent teams                                   | ✓                              | –                                             | –                            |
 
 ## Claude Code
 
@@ -67,3 +68,17 @@ Codex runs only once each is trusted.
 Both agents read `AGENTS.md`: Codex always, Claude Code (from 2.1.277) when there's no `CLAUDE.md` or
 `CLAUDE.local.md` in the folder or above it. So a repo for both keeps its instructions in `AGENTS.md`
 alone; a `CLAUDE.md` beside it stops Claude Code reading it.
+
+## Antigravity
+
+Antigravity says what it's doing through a title command, a script it runs whenever its session
+changes, with the session's state as JSON. The Antigravity sessions Akyba starts get one for that
+session only, `agy --settings '{…}'`, which Antigravity never saves; your own settings aren't
+touched. Akyba's script, `plugin/bin/agy-title`, tells the pane what the session does (working,
+waiting for a confirmation, done), its conversation and the model, and names the tab after the
+conversation. The same settings draw Antigravity inline (`altScreenMode: never`), so what it said
+stays in the pane's scrollback and the wheel scrolls it.
+
+Its conversation, for the phone, is read from `~/.gemini/antigravity-cli/brain/<conversation>/`.
+Its subagents are named in its state but keep no conversation of their own, so the phone shows
+none.

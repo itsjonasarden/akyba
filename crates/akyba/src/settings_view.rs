@@ -145,9 +145,11 @@ pub struct SettingsView {
     site_token: Entity<InputState>,
     command: Entity<InputState>,
     codex_command: Entity<InputState>,
-    /// What starts Claude Code and Codex (Settings → Agents).
+    antigravity_command: Entity<InputState>,
+    /// What starts each agent (Settings → Agents).
     start_claude: Entity<InputState>,
     start_codex: Entity<InputState>,
+    start_antigravity: Entity<InputState>,
     /// The shortcut waiting for its new keys, and what takes them before any shortcut fires.
     recording: Option<(&'static str, Subscription)>,
     /// What the last shortcut change did besides itself ("Taken from Close tab").
@@ -164,12 +166,12 @@ impl SettingsView {
     /// the project's commands and what starts each agent come from the caller.
     fn new(
         workspace: WeakEntity<Workspace>,
-        commands: (String, String),
+        commands: (String, String, String),
         agent_commands: AgentCommands,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (ticket_command, codex_command) = commands;
+        let (ticket_command, codex_command, antigravity_command) = commands;
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
         let token = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("pk_…"));
         let linear_key = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("lin_api_…"));
@@ -178,11 +180,15 @@ impl SettingsView {
         let site_token = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("API token"));
         let command = cx.new(|cx| InputState::new(window, cx).default_value(ticket_command));
         let codex_command = cx.new(|cx| InputState::new(window, cx).default_value(codex_command));
+        let antigravity_command = cx.new(|cx| InputState::new(window, cx).default_value(antigravity_command));
         let default = AgentCommands::default();
         let start_claude =
             cx.new(|cx| InputState::new(window, cx).placeholder(default.claude).default_value(agent_commands.claude));
         let start_codex =
             cx.new(|cx| InputState::new(window, cx).placeholder(default.codex).default_value(agent_commands.codex));
+        let start_antigravity = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(default.antigravity).default_value(agent_commands.antigravity)
+        });
         search.update(cx, |search, cx| search.focus(window, cx));
         let subscriptions = vec![
             cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
@@ -190,50 +196,13 @@ impl SettingsView {
                     cx.notify();
                 }
             }),
-            // The ticket command saves as it is typed.
-            cx.subscribe(&command, |this, input, event: &InputEvent, cx| {
-                if !matches!(event, InputEvent::Change) {
-                    return;
-                }
-                let value = input.read(cx).value().to_string();
-                let _ = this.workspace.update(cx, |workspace, cx| {
-                    let project = workspace.project_path().to_owned();
-                    workspace.change_settings(
-                        |settings| settings.projects.entry(project).or_default().ticket_command = value,
-                        cx,
-                    );
-                });
-            }),
-            cx.subscribe(&codex_command, |this, input, event: &InputEvent, cx| {
-                if !matches!(event, InputEvent::Change) {
-                    return;
-                }
-                let value = input.read(cx).value().to_string();
-                let _ = this.workspace.update(cx, |workspace, cx| {
-                    let project = workspace.project_path().to_owned();
-                    workspace.change_settings(
-                        |settings| settings.projects.entry(project).or_default().codex_command = value,
-                        cx,
-                    );
-                });
-            }),
-            // An emptied field starts the agent by its own name again.
-            cx.subscribe(&start_claude, |this, input, event: &InputEvent, cx| {
-                if !matches!(event, InputEvent::Change) {
-                    return;
-                }
-                let value = input.read(cx).value().trim().to_owned();
-                let value = if value.is_empty() { AgentCommands::default().claude } else { value };
-                this.change(cx, |settings| settings.agent_commands.claude = value);
-            }),
-            cx.subscribe(&start_codex, |this, input, event: &InputEvent, cx| {
-                if !matches!(event, InputEvent::Change) {
-                    return;
-                }
-                let value = input.read(cx).value().trim().to_owned();
-                let value = if value.is_empty() { AgentCommands::default().codex } else { value };
-                this.change(cx, |settings| settings.agent_commands.codex = value);
-            }),
+            // The ticket commands save as they're typed.
+            Self::saves_ticket_command(&command, |project, value| project.ticket_command = value, cx),
+            Self::saves_ticket_command(&codex_command, |project, value| project.codex_command = value, cx),
+            Self::saves_ticket_command(&antigravity_command, |project, value| project.antigravity_command = value, cx),
+            Self::saves_agent_command(&start_claude, Agent::Claude, cx),
+            Self::saves_agent_command(&start_codex, Agent::Codex, cx),
+            Self::saves_agent_command(&start_antigravity, Agent::Antigravity, cx),
         ];
         let observed = workspace.upgrade().map(|workspace| cx.observe(&workspace, |_, _, cx| cx.notify()));
         // Phones allowed or removed, the server started or stopped: Settings → Phone shows it.
@@ -254,8 +223,10 @@ impl SettingsView {
             site_token,
             command,
             codex_command,
+            antigravity_command,
             start_claude,
             start_codex,
+            start_antigravity,
             recording: None,
             note: None,
             status_line: crate::status_line::is_installed(),
@@ -531,6 +502,52 @@ impl SettingsView {
                     settings.codex_status_line = on;
                 }),
             ),
+        ]
+    }
+
+    /// Saves the project's command for starting an agent on a ticket as it's typed.
+    fn saves_ticket_command(
+        input: &Entity<InputState>,
+        set: fn(&mut crate::settings::ProjectSettings, String),
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.subscribe(input, move |this, input, event: &InputEvent, cx| {
+            if !matches!(event, InputEvent::Change) {
+                return;
+            }
+            let value = input.read(cx).value().to_string();
+            let _ = this.workspace.update(cx, |workspace, cx| {
+                let project = workspace.project_path().to_owned();
+                workspace.change_settings(|settings| set(settings.projects.entry(project).or_default(), value), cx);
+            });
+        })
+    }
+
+    /// Saves what starts `agent` as it's typed; an emptied field starts it by its own name again.
+    fn saves_agent_command(input: &Entity<InputState>, agent: Agent, cx: &mut Context<Self>) -> Subscription {
+        cx.subscribe(input, move |this, input, event: &InputEvent, cx| {
+            if !matches!(event, InputEvent::Change) {
+                return;
+            }
+            let value = input.read(cx).value().trim().to_owned();
+            let value = if value.is_empty() { agent.program().to_owned() } else { value };
+            this.change(cx, |settings| settings.agent_commands.set(agent, value));
+        })
+    }
+
+    /// What starts Antigravity, when it's on this Mac.
+    fn antigravity(&self, cx: &mut Context<Self>) -> Vec<Row> {
+        if !crate::agent_choice::ready(cx).contains(&Agent::Antigravity) {
+            return Vec::new();
+        }
+        vec![
+            Row::new(
+                Section::Agents,
+                "Start Antigravity with",
+                "What every Antigravity agent Akyba starts or resumes is started with: agy, or your own alias. Akyba types what it needs after it, settings for that session only (--settings), so it hears what Antigravity does. Your own Antigravity settings aren't touched.",
+                crate::chrome::input(&self.start_antigravity),
+            )
+            .wide(),
         ]
     }
 
@@ -962,6 +979,13 @@ impl SettingsView {
             .wide(),
             Row::new(
                 Section::Integrations,
+                "Starting Antigravity on a ticket",
+                "The same for Antigravity: agy -i \"Work on {ticket}: {title}\".",
+                crate::chrome::input(&self.antigravity_command),
+            )
+            .wide(),
+            Row::new(
+                Section::Integrations,
                 "A worktree per ticket",
                 "Akyba makes a git worktree next to the project, on a branch named after the ticket, and opens the pane there. Off when the command sets up its own.",
                 worktree,
@@ -984,6 +1008,8 @@ impl SettingsView {
         rows.extend(self.claude(&settings, cx).into_iter().map(|row| row.under(Agent::Claude.name())));
         rows.push(Self::found(Agent::Codex, cx));
         rows.extend(self.codex(&settings, cx).into_iter().map(|row| row.under(Agent::Codex.name())));
+        rows.push(Self::found(Agent::Antigravity, cx));
+        rows.extend(self.antigravity(cx).into_iter().map(|row| row.under(Agent::Antigravity.name())));
         rows.extend(SHORTCUTS.iter().map(|shortcut| self.shortcut_row(shortcut, &settings, cx)));
         rows.extend(self.phone(&settings, cx));
         rows.extend(self.integrations(cx));
@@ -1347,7 +1373,7 @@ impl Render for SettingsView {
 /// read.
 pub fn open(
     workspace: WeakEntity<Workspace>,
-    commands: (String, String),
+    commands: (String, String, String),
     agent_commands: AgentCommands,
     section: Option<Section>,
     window: &mut Window,

@@ -103,6 +103,7 @@ const ICONS: &[(&str, &[u8])] = &[
     // The agents' makers' marks (Simple Icons, CC0): filled shapes, drawn as they are.
     ("brand/claude.svg", include_bytes!("../assets/brand/claude.svg")),
     ("brand/codex.svg", include_bytes!("../assets/brand/codex.svg")),
+    ("brand/antigravity.svg", include_bytes!("../assets/brand/antigravity.svg")),
 ];
 
 pub struct Assets;

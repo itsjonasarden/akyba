@@ -55,12 +55,12 @@ pub fn icon(name: &str, size: f32, color: gpui_kit::Hsla) -> impl IntoElement {
     svg().path(SharedString::from(format!("icons-sharp/{name}.svg"))).size(px(size)).flex_none().text_color(color)
 }
 
-/// An agent's mark: its maker's logo, `size` square, in one colour. Claude Code's and Codex's are
-/// filled shapes, so no theme sharpens them as it does the icons.
+/// An agent's mark: its maker's logo, `size` square, in one colour. All three are filled shapes, so no theme sharpens them as it does the icons.
 pub fn agent_mark(agent: akyba_core::agents::Agent, size: f32, color: gpui_kit::Hsla) -> impl IntoElement {
     let path = match agent {
         akyba_core::agents::Agent::Claude => "brand/claude.svg",
         akyba_core::agents::Agent::Codex => "brand/codex.svg",
+        akyba_core::agents::Agent::Antigravity => "brand/antigravity.svg",
     };
     svg().path(path).size(px(size)).flex_none().text_color(color)
 }

@@ -5,11 +5,13 @@ they touch. Keep your own editor for the rest.
 
 **Does it change my Claude Code or Codex setup?** No. Akyba loads its small plugin only for the
 `claude` sessions started inside it, and runs the Codex sessions it starts with a profile of its own
-beside your config (see [Claude Code and Codex](agents.md)). The Claude status line in Settings is
+beside your config (see [Claude Code, Codex and Antigravity](agents.md)). The Claude status line in Settings is
 the one thing that reaches other terminals, and only if you turn it on.
 
 **Which agents does it work with?** Claude Code and Codex, each fully: states, approvals, resume,
-sessions, limits. Any other program runs in its terminals too, without the signals.
+sessions, limits. Antigravity too: states, approvals, resume and its conversation on the phone
+(see [what each gives](agents.md)). Any other program runs in its terminals too, without the
+signals.
 
 **What leaves my Mac?** Akyba has no server and collects nothing. It asks GitHub for new
 versions and, through your own `gh`, for pull requests; Claude Code for your plan's usage (Codex's it

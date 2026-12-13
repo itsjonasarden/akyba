@@ -84,10 +84,13 @@ pub fn install_codex_profile() -> bool {
     now == text || std::fs::write(&file, text).is_ok()
 }
 
-/// A command as Akyba types it: Codex with Akyba's profile, once it's in place.
+/// A command as Akyba types it: Codex with Akyba's profile, once it's in place; Antigravity with
+/// settings for that session, which tell Akyba what it does.
 pub fn with_profile(command: &str, cx: &App) -> String {
     let ready = cx.try_global::<Agents>().is_some_and(|agents| agents.codex_profile);
-    if ready { agents::with_codex_profile(command) } else { command.to_owned() }
+    let command = if ready { agents::with_codex_profile(command) } else { command.to_owned() };
+    let title = crate::workspace::plugin_dir().map(|dir| dir.join("bin/agy-title").to_string_lossy().into_owned());
+    agents::with_antigravity_settings(&command, &agents::antigravity_settings(title.as_deref()))
 }
 
 /// What's typed to run `command`, written as Akyba writes agents' commands (`claude …`): the

@@ -36,6 +36,11 @@ pub fn open(
             let user_home = std::env::var_os("HOME").map(PathBuf::from);
             instructions::gather_codex(&checkout, folder, Agent::Codex.home().as_deref(), user_home.as_deref())
         }
+        // Antigravity reads the repo's AGENTS.md as Codex does.
+        Agent::Antigravity => {
+            let user_home = std::env::var_os("HOME").map(PathBuf::from);
+            instructions::gather_codex(&checkout, folder, None, user_home.as_deref())
+        }
     };
     let repeats = instructions::repeats(&sources);
     window.open_dialog(cx, move |dialog, _, _| {

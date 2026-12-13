@@ -1,0 +1,19 @@
+#!/bin/sh
+# Antigravity runs this whenever its session changes (its title command, which Akyba gives the
+# sessions it starts), with the session's state as JSON on stdin. A change in what it's doing goes
+# to the Akyba window the session runs in; what this prints is the terminal's title.
+state=$(cat)
+field() { printf '%s' "$state" | /usr/bin/plutil -extract "$1" raw -o - - 2>/dev/null; }
+if [ -n "$AKYBA_SOCKET" ] && [ -S "$AKYBA_SOCKET" ]; then
+  # Sent only when what it does changes, not on every update of the context's size.
+  seen="${TMPDIR:-/tmp}/akyba-agy-${AKYBA_PANE_ID}"
+  now="$(field agent_state) $(field tool_confirmation_pending) $(field conversation_id)"
+  if [ "$now" != "$(cat "$seen" 2>/dev/null)" ]; then
+    printf '%s' "$now" > "$seen"
+    printf '%s' "$state" | curl --silent --max-time 2 --unix-socket "$AKYBA_SOCKET" \
+      --header 'Content-Type: application/json' --data-binary @- \
+      "http://akyba/hook?pane=${AKYBA_PANE_ID}&agent=agy" > /dev/null 2>&1 &
+  fi
+fi
+title=$(field conversation_title)
+printf '%s\n' "${title:-Antigravity}"

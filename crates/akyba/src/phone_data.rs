@@ -89,25 +89,27 @@ pub fn diff(
 
 /// Where a session's conversation is: Claude Code's transcript, or the Codex rollout with that id.
 /// Finding a rollout looks through Codex's folders: off the main thread.
-fn conversation_file(session: &SessionFile) -> Option<(PathBuf, bool)> {
+fn conversation_file(session: &SessionFile) -> Option<(PathBuf, Agent)> {
     match session {
-        SessionFile::Claude(path) => Some((path.clone(), false)),
-        SessionFile::Codex(id) => {
-            Agent::Codex.home().and_then(|home| akyba_core::codex_sessions::rollout(&home, id)).map(|path| (path, true))
-        }
+        SessionFile::Claude(path) => Some((path.clone(), Agent::Claude)),
+        SessionFile::Antigravity(path) => Some((path.clone(), Agent::Antigravity)),
+        SessionFile::Codex(id) => Agent::Codex
+            .home()
+            .and_then(|home| akyba_core::codex_sessions::rollout(&home, id))
+            .map(|path| (path, Agent::Codex)),
     }
 }
 
 /// A conversation's turns, read from its file, and the model that answered last.
 /// Blocks.
-fn read_turns(path: &std::path::Path, codex: bool) -> (Vec<conversation::Turn>, Option<String>) {
+fn read_turns(path: &std::path::Path, agent: Agent) -> (Vec<conversation::Turn>, Option<String>) {
     let lines: Vec<String> = std::fs::File::open(path)
         .map(|file| std::io::BufRead::lines(std::io::BufReader::new(file)).map_while(Result::ok).collect())
         .unwrap_or_default();
-    if codex {
-        conversation::codex_with_model(lines.into_iter())
-    } else {
-        conversation::claude_with_model(lines.into_iter())
+    match agent {
+        Agent::Claude => conversation::claude_with_model(lines.into_iter()),
+        Agent::Codex => conversation::codex_with_model(lines.into_iter()),
+        Agent::Antigravity => conversation::antigravity(lines.into_iter()),
     }
 }
 
@@ -138,10 +140,12 @@ pub fn conversation(
     let read = cx.background_spawn(async move {
         let file = session.as_ref().and_then(conversation_file);
         let turns = match (file, subagent) {
-            (Some((path, false)), Some(id)) => crate::phone_agents::conversation_of(&path, &id).unwrap_or_default(),
-            (Some((path, codex)), None) => {
-                let (mut turns, _) = read_turns(&path, codex);
-                if !codex {
+            (Some((path, Agent::Claude)), Some(id)) => {
+                crate::phone_agents::conversation_of(&path, &id).unwrap_or_default()
+            }
+            (Some((path, agent)), None) => {
+                let (mut turns, _) = read_turns(&path, agent);
+                if agent == Agent::Claude {
                     conversation::link_agents(&mut turns, &crate::phone_agents::links(&path));
                 }
                 turns
@@ -256,7 +260,7 @@ pub fn commands(
         match agent {
             Some(Agent::Codex) => commands::codex(),
             Some(Agent::Claude) => claude_commands(folder.as_deref()).unwrap_or_default(),
-            None => Vec::new(),
+            Some(Agent::Antigravity) | None => Vec::new(),
         }
     });
     cx.spawn(async move |_| {
@@ -313,7 +317,8 @@ pub fn image(
     use akyba_core::phone::{conversation::Picture, file};
     let wanted = id.clone();
     let read = cx.background_spawn(async move {
-        let (path, codex) = session.as_ref().and_then(conversation_file).ok_or(file::Refused::NotFound)?;
+        let (path, agent) = session.as_ref().and_then(conversation_file).ok_or(file::Refused::NotFound)?;
+        let codex = agent == Agent::Codex;
         let lines: Vec<String> = std::fs::File::open(path)
             .map(|file| std::io::BufRead::lines(std::io::BufReader::new(file)).map_while(Result::ok).collect())
             .map_err(|_| file::Refused::NotFound)?;
@@ -356,7 +361,7 @@ pub fn follow(
     cx: &mut App,
 ) -> gpui_kit::Task<()> {
     cx.spawn(async move |cx| {
-        let mut file: Option<(PathBuf, bool)> = None;
+        let mut file: Option<(PathBuf, Agent)> = None;
         let mut watch = Watch::default();
         let mut sent: Option<std::collections::HashMap<String, conversation::Turn>> = None;
         let mut shown: (Status, Vec<Subagent>) = (Status::default(), Vec::new());
@@ -459,16 +464,17 @@ struct Looked {
 
 impl Watch {
     /// Looks at the conversation's file, its subagents and its status. Blocks.
-    fn look(&mut self, file: Option<&(PathBuf, bool)>) -> Option<Looked> {
-        let (path, codex) = file?;
+    fn look(&mut self, file: Option<&(PathBuf, Agent)>) -> Option<Looked> {
+        let (path, agent) = file?;
         let modified = std::fs::metadata(path).and_then(|meta| meta.modified()).ok();
         let changed = modified != self.seen || self.seen.is_none();
         if changed {
             self.seen = modified;
-            (self.turns, self.model) = read_turns(path, *codex);
+            (self.turns, self.model) = read_turns(path, *agent);
         }
-        if *codex {
-            // Codex has no subagents or status line; its model is the one its last turn ran on.
+        if *agent != Agent::Claude {
+            // Codex and Antigravity have no subagents or status line here; the model is the one the
+            // last turn ran on.
             let status =
                 Status { model: self.model.as_deref().map(akyba_core::phone::status::display_name), context: None };
             return Some(Looked { turns: changed.then(|| self.turns.clone()), status, ..Looked::default() });

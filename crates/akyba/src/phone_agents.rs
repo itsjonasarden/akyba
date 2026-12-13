@@ -33,10 +33,11 @@ fn tail_model(transcript: &Path) -> Option<String> {
     status::last_model(&String::from_utf8_lossy(&tail))
 }
 
-/// A pane's status, for the pane list: for Codex, the model its last turn ran on.
+/// A pane's status, for the pane list: for Codex and Antigravity, the model the last turn ran on.
 pub fn pane_status(session: &SessionFile) -> Status {
     match session {
         SessionFile::Claude(transcript) => status::status(kept(transcript), tail_model(transcript).as_deref()),
+        SessionFile::Antigravity(transcript) => status::status(None, tail_model(transcript).as_deref()),
         SessionFile::Codex(id) => {
             let rollout =
                 akyba_core::agents::Agent::Codex.home().and_then(|home| akyba_core::codex_sessions::rollout(&home, id));

@@ -1,4 +1,5 @@
-//! The coding agents Akyba runs in its panes, Claude Code and Codex, and what differs between them:
+//! The coding agents Akyba runs in its panes, Claude Code, Codex and Antigravity, and what differs
+//! between them:
 //! the program, how it starts with a first message, how a session resumes, where it keeps its
 //! sessions. Which of them a Mac has is found, not set: on the login `PATH`, and logged in.
 
@@ -14,10 +15,11 @@ pub enum Agent {
     #[default]
     Claude,
     Codex,
+    Antigravity,
 }
 
 impl Agent {
-    pub const ALL: [Self; 2] = [Self::Claude, Self::Codex];
+    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Antigravity];
 
     /// Its name, as people know it.
     #[must_use]
@@ -25,6 +27,7 @@ impl Agent {
         match self {
             Self::Claude => "Claude Code",
             Self::Codex => "Codex",
+            Self::Antigravity => "Antigravity",
         }
     }
 
@@ -34,6 +37,7 @@ impl Agent {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Antigravity => "agy",
         }
     }
 
@@ -53,9 +57,11 @@ impl Agent {
     /// quoted for the shell by `quote`.
     #[must_use]
     pub fn start(self, prompt: Option<&str>, quote: impl Fn(&str) -> String) -> String {
-        match prompt {
-            Some(prompt) => format!("{} {}", self.program(), quote(prompt)),
-            None => self.program().to_owned(),
+        match (self, prompt) {
+            // Antigravity takes a first message that keeps the session open with `-i`.
+            (Self::Antigravity, Some(prompt)) => format!("agy -i {}", quote(prompt)),
+            (_, Some(prompt)) => format!("{} {}", self.program(), quote(prompt)),
+            (_, None) => self.program().to_owned(),
         }
     }
 
@@ -65,6 +71,7 @@ impl Agent {
         match self {
             Self::Claude => format!("claude --resume {session}"),
             Self::Codex => format!("codex resume {session}"),
+            Self::Antigravity => format!("agy --conversation {session}"),
         }
     }
 
@@ -73,10 +80,11 @@ impl Agent {
     #[must_use]
     pub fn answer_keys(self, allow: bool) -> &'static [u8] {
         match (self, allow) {
-            (Self::Claude, true) => b"\r",
-            (Self::Claude, false) => b"\x1b",
             (Self::Codex, true) => b"y",
             (Self::Codex, false) => b"d",
+            // Antigravity's cursor starts on "Yes", as Claude Code's does.
+            (Self::Claude | Self::Antigravity, true) => b"\r",
+            (Self::Claude | Self::Antigravity, false) => b"\x1b",
         }
     }
 
@@ -87,6 +95,7 @@ impl Agent {
         match self {
             Self::Claude => "claude -n {ticket}",
             Self::Codex => "codex",
+            Self::Antigravity => "agy",
         }
     }
 
@@ -97,8 +106,11 @@ impl Agent {
         let (variable, folder) = match self {
             Self::Claude => ("CLAUDE_CONFIG_DIR", ".claude"),
             Self::Codex => ("CODEX_HOME", ".codex"),
+            // No variable moves it.
+            Self::Antigravity => ("", ".gemini/antigravity-cli"),
         };
         std::env::var_os(variable)
+            .filter(|_| !variable.is_empty())
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(folder)))
     }
@@ -108,6 +120,7 @@ impl Agent {
         match self {
             Self::Claude => &["auth", "status"],
             Self::Codex => &["login", "status"],
+            Self::Antigravity => &["login", "--status"],
         }
     }
 
@@ -124,6 +137,8 @@ impl Agent {
                 .and_then(|status| status.get("loggedIn")?.as_bool())
                 .unwrap_or(false),
             Self::Codex => success && output.contains("Logged in"),
+            // Its status check answers by its exit code alone.
+            Self::Antigravity => success,
         }
     }
 }
@@ -221,6 +236,66 @@ pub fn codex_turn_as_hook(notification: &serde_json::Value) -> Option<serde_json
     }))
 }
 
+/// The settings Akyba gives each Antigravity session it starts, for that session only (`agy
+/// --settings`, never saved): its title command, `title`, which tells Akyba what the session is
+/// doing, and drawing inline, so the session's history stays in the pane's scrollback and the
+/// wheel scrolls it.
+#[must_use]
+pub fn antigravity_settings(title: Option<&str>) -> String {
+    let mut settings = serde_json::json!({ "altScreenMode": "never" });
+    if let Some(title) = title {
+        settings["title"] = serde_json::json!({ "type": "command", "command": title });
+    }
+    settings.to_string()
+}
+
+/// `command` with Antigravity's session settings, when it starts Antigravity (`agy …`) and doesn't
+/// give settings of its own.
+#[must_use]
+pub fn with_antigravity_settings(command: &str, settings: &str) -> String {
+    let Some(rest) = command.strip_prefix("agy") else { return command.to_owned() };
+    if !(rest.is_empty() || rest.starts_with(' ')) || rest.split_whitespace().any(|word| word == "--settings") {
+        return command.to_owned();
+    }
+    format!("agy --settings '{}'{rest}", settings.replace('\'', "'\\''"))
+}
+
+/// What an Antigravity session says about itself (the input of its title command), as the hook
+/// it amounts to: waiting for a confirmation is a `PermissionRequest`, working a `PostToolUse`,
+/// idle after a turn a `Stop`, idle before the first a `SessionStart`. With it go the
+/// conversation (`session_id`) and its transcript, which Antigravity keeps in its home folder,
+/// `home`. Nothing else of what it says (the account, for one) is kept.
+#[must_use]
+pub fn antigravity_state_as_hook(state: &serde_json::Value, home: Option<&Path>) -> Option<serde_json::Value> {
+    use serde_json::Value;
+    let field = |name: &str| state.get(name).and_then(Value::as_str).unwrap_or_default();
+    let conversation = field("conversation_id");
+    let event = if state.get("tool_confirmation_pending").and_then(Value::as_bool) == Some(true) {
+        "PermissionRequest"
+    } else {
+        match field("agent_state") {
+            "working" | "tool_use" | "reviewing" => "PostToolUse",
+            "idle" if conversation.is_empty() => "SessionStart",
+            "idle" => "Stop",
+            _ => return None,
+        }
+    };
+    let transcript = home.filter(|_| !conversation.is_empty()).map(|home| {
+        home.join("brain")
+            .join(conversation)
+            .join(".system_generated/logs/transcript.jsonl")
+            .to_string_lossy()
+            .into_owned()
+    });
+    Some(serde_json::json!({
+        "hook_event_name": event,
+        "session_id": (!conversation.is_empty()).then_some(conversation),
+        "transcript_path": transcript,
+        "tool_name": "Antigravity",
+        "session_title": state.get("conversation_title"),
+    }))
+}
+
 /// What Akyba found of an agent on this Mac.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Found {
@@ -302,6 +377,38 @@ mod tests {
         assert_eq!(with_own_command("codex -p akyba 'Fix it'", "cx --yolo"), "cx --yolo -p akyba 'Fix it'");
         assert_eq!(with_own_command("claude 'Fix it'", ""), "claude 'Fix it'");
         assert_eq!(with_own_command("aider 'Fix it'", "cdsk"), "aider 'Fix it'");
+    }
+
+    #[test]
+    fn antigravity_says_what_it_does_through_its_title_command() {
+        let settings = antigravity_settings(Some("/Applications/Akyba.app/Contents/Resources/plugin/bin/agy-title"));
+        assert!(settings.contains("\"altScreenMode\":\"never\""));
+        assert_eq!(with_antigravity_settings("agy -i 'Fix it'", "{\"a\":1}"), "agy --settings '{\"a\":1}' -i 'Fix it'");
+        assert_eq!(with_antigravity_settings("agy --settings x", "{}"), "agy --settings x", "its own stay");
+        assert_eq!(with_antigravity_settings("agyx", "{}"), "agyx");
+        let home = Path::new("/Users/sam/.gemini/antigravity-cli");
+        let state = |json: &str| {
+            antigravity_state_as_hook(&serde_json::from_str(json).expect("json"), Some(home))
+                .map(|hook| hook["hook_event_name"].as_str().unwrap_or_default().to_owned())
+        };
+        assert_eq!(state(r#"{"agent_state":"initializing"}"#), None);
+        assert_eq!(state(r#"{"agent_state":"idle","conversation_id":""}"#).as_deref(), Some("SessionStart"));
+        assert_eq!(state(r#"{"agent_state":"working","conversation_id":"c1"}"#).as_deref(), Some("PostToolUse"));
+        assert_eq!(
+            state(r#"{"agent_state":"working","conversation_id":"c1","tool_confirmation_pending":true}"#).as_deref(),
+            Some("PermissionRequest")
+        );
+        let stop = antigravity_state_as_hook(
+            &serde_json::json!({"agent_state": "idle", "conversation_id": "c1", "email": "sam@acme.test"}),
+            Some(home),
+        )
+        .expect("a stop");
+        assert_eq!(stop["hook_event_name"], "Stop");
+        assert_eq!(
+            stop["transcript_path"],
+            "/Users/sam/.gemini/antigravity-cli/brain/c1/.system_generated/logs/transcript.jsonl"
+        );
+        assert!(!stop.to_string().contains("acme.test"), "the account stays out");
     }
 
     #[test]

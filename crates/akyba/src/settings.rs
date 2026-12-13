@@ -76,11 +76,16 @@ pub struct Settings {
 pub struct AgentCommands {
     pub claude: String,
     pub codex: String,
+    pub antigravity: String,
 }
 
 impl Default for AgentCommands {
     fn default() -> Self {
-        Self { claude: Agent::Claude.program().to_owned(), codex: Agent::Codex.program().to_owned() }
+        Self {
+            claude: Agent::Claude.program().to_owned(),
+            codex: Agent::Codex.program().to_owned(),
+            antigravity: Agent::Antigravity.program().to_owned(),
+        }
     }
 }
 
@@ -89,6 +94,15 @@ impl AgentCommands {
         match agent {
             Agent::Claude => &self.claude,
             Agent::Codex => &self.codex,
+            Agent::Antigravity => &self.antigravity,
+        }
+    }
+
+    pub fn set(&mut self, agent: Agent, command: String) {
+        match agent {
+            Agent::Claude => self.claude = command,
+            Agent::Codex => self.codex = command,
+            Agent::Antigravity => self.antigravity = command,
         }
     }
 }
@@ -171,6 +185,8 @@ pub struct ProjectSettings {
     pub ticket_command: String,
     /// The same, to start Codex.
     pub codex_command: String,
+    /// The same, to start Antigravity.
+    pub antigravity_command: String,
     /// Akyba makes a git worktree per ticket and opens the pane in it. Off when the command sets
     /// up its own (a skill that creates worktrees, for example).
     pub create_worktree: bool,
@@ -184,6 +200,7 @@ impl Default for ProjectSettings {
         Self {
             ticket_command: Agent::Claude.ticket_command().to_owned(),
             codex_command: Agent::Codex.ticket_command().to_owned(),
+            antigravity_command: Agent::Antigravity.ticket_command().to_owned(),
             create_worktree: true,
             ticket_scope: std::collections::BTreeMap::new(),
         }
@@ -196,6 +213,7 @@ impl ProjectSettings {
         match agent {
             Agent::Claude => &self.ticket_command,
             Agent::Codex => &self.codex_command,
+            Agent::Antigravity => &self.antigravity_command,
         }
     }
 

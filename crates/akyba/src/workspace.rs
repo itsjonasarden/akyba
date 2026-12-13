@@ -183,6 +183,7 @@ pub struct PhonePane {
 pub enum SessionFile {
     Claude(PathBuf),
     Codex(String),
+    Antigravity(PathBuf),
 }
 
 /// A one-tap action a phone asks for on a pane, as the pane's header offers it.
@@ -1537,7 +1538,7 @@ impl Workspace {
         let project = self.settings.project(&self.project);
         settings_view::open(
             cx.weak_entity(),
-            (project.ticket_command, project.codex_command),
+            (project.ticket_command, project.codex_command, project.antigravity_command),
             self.settings.agent_commands.clone(),
             section,
             window,
@@ -3493,6 +3494,13 @@ impl Workspace {
                 None => return call.done(),
             }
         }
+        if Agent::of_program(&call.agent) == Some(Agent::Antigravity) {
+            let home = Agent::Antigravity.home();
+            match akyba_core::agents::antigravity_state_as_hook(&call.input, home.as_deref()) {
+                Some(input) => call.input = input,
+                None => return call.done(),
+            }
+        }
         let Some(tab) = call.pane.parse().ok().map(TabId) else { return call.done() };
         let Some(view) = self.terminals.get(&tab).cloned() else { return call.done() };
         let session_before = self.sessions.get(&tab).cloned();
@@ -3537,6 +3545,8 @@ impl Workspace {
         }
         let state = match call.event() {
             "UserPromptSubmit" | "PostToolUse" => Some(AgentState::Working),
+            // Antigravity's session before its first turn (Claude Code says so itself).
+            "SessionStart" => Some(AgentState::Idle),
             "PermissionRequest" => Some(AgentState::NeedsYou),
             "Stop" => Some(AgentState::YourTurn),
             "StopFailure" => Some(AgentState::Error),
@@ -3837,7 +3847,8 @@ impl Workspace {
                 }
                 self.find_codex_session(tab, cx);
             }
-            Some(Agent::Claude) => {}
+            // Claude Code reports its state itself, Antigravity through its title command.
+            Some(Agent::Claude | Agent::Antigravity) => {}
             None => {
                 let recently = self.program_checked.get(&tab).is_some_and(|at| at.elapsed() < Duration::from_secs(3));
                 let Some(pid) = view.read(cx).foreground_pid().filter(|_| !recently) else { return };
@@ -4060,6 +4071,7 @@ impl Workspace {
         let folder = self.terminals.get(&tab).map(|view| view.read(cx).cwd.clone());
         let session = match self.sessions.get(&tab) {
             Some((Agent::Codex, id)) => Some(SessionFile::Codex(id.clone())),
+            Some((Agent::Antigravity, _)) => self.transcripts.get(&tab).cloned().map(SessionFile::Antigravity),
             _ => self.transcripts.get(&tab).cloned().map(SessionFile::Claude),
         };
         (folder, session)

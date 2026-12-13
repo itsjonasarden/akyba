@@ -747,6 +747,105 @@ fn codex_reading(lines: impl Iterator<Item = String>, pictures: &mut Reading) ->
     turns
 }
 
+/// An Antigravity tool call's argument: Antigravity writes each one as JSON (`"\"ls src\""`), so
+/// the string inside, else the value as it is.
+fn antigravity_argument(arguments: &Value, name: &str) -> Option<String> {
+    let value = arguments.get(name)?.as_str()?;
+    Some(serde_json::from_str::<String>(value).unwrap_or_else(|_| value.to_owned()))
+}
+
+/// An Antigravity tool call as the same tools Claude names: a command is `Bash`, a new file a
+/// `Write`, a read a `Read`; anything else by its own name.
+fn antigravity_call(name: &str, arguments: &Value) -> Call {
+    let path = antigravity_argument(arguments, "Path").or_else(|| antigravity_argument(arguments, "TargetFile"));
+    let file_name = path.as_deref().map(|path| path.rsplit('/').next().unwrap_or(path).to_owned());
+    match name {
+        "run_command" => {
+            let command = antigravity_argument(arguments, "CommandLine").unwrap_or_default();
+            let mut call =
+                Call::new("Bash", cut(&format!("Bash: {}", command.lines().next().unwrap_or_default()), TOOL_CHARS).0);
+            call.command = Some(cut(&command, COMMAND_CHARS).0);
+            call
+        }
+        "write_file" => {
+            let content = antigravity_argument(arguments, "Content").unwrap_or_default();
+            let mut call = Call::new("Write", cut(&format!("Write: {}", file_name.unwrap_or_default()), TOOL_CHARS).0);
+            (call.path, call.added, call.removed) = (path, Some(line_count(&content)), Some(0));
+            diff_lines(&mut call.diff, "added", &content);
+            call
+        }
+        "read_file" => {
+            let mut call = Call::new("Read", cut(&format!("Read: {}", file_name.unwrap_or_default()), TOOL_CHARS).0);
+            call.path = path;
+            call
+        }
+        _ => {
+            let mut call = Call::new(name, name.to_owned());
+            call.path = path;
+            call
+        }
+    }
+}
+
+/// What a step's result says: for a command, its output after "Command output:".
+fn antigravity_output(content: &str) -> String {
+    content.split_once("Command output:").map_or(content, |(_, output)| output).trim().replace('\r', "")
+}
+
+/// An Antigravity conversation, from its `transcript.jsonl`: what you asked (inside
+/// `<USER_REQUEST>`), the agent's answers and its tool steps, each finished by the result that
+/// follows it; and the model it last ran on.
+pub fn antigravity(lines: impl Iterator<Item = String>) -> (Vec<Turn>, Option<String>) {
+    let mut turns: Vec<Turn> = Vec::new();
+    let mut model = None;
+    // The calls still waiting for their results, oldest first.
+    let mut waiting: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+    for line in lines {
+        let Ok(entry) = serde_json::from_str::<Value>(&line) else { continue };
+        let field = |key: &str| entry.get(key).and_then(Value::as_str);
+        let step = entry.get("step_index").and_then(Value::as_u64).unwrap_or_default();
+        let at = field("created_at").and_then(iso_to_unix);
+        let content = field("content").unwrap_or_default();
+        match field("type") {
+            Some("USER_INPUT") => {
+                let asked = content
+                    .split_once("<USER_REQUEST>")
+                    .and_then(|(_, rest)| rest.split_once("</USER_REQUEST>"))
+                    .map_or(content, |(asked, _)| asked)
+                    .trim();
+                if !asked.is_empty() {
+                    turns.push(Turn::said(format!("a-{step}"), "you", asked.to_owned(), at));
+                }
+            }
+            Some("PLANNER_RESPONSE") => {
+                if let Some(name) = field("model") {
+                    model = Some(name.to_owned());
+                }
+                if !content.trim().is_empty() {
+                    turns.push(Turn::said(format!("a-{step}"), "agent", content.trim().to_owned(), at));
+                }
+                for (index, call) in entry.get("tool_calls").and_then(Value::as_array).into_iter().flatten().enumerate()
+                {
+                    let name = call.get("name").and_then(Value::as_str).unwrap_or("tool");
+                    let call = antigravity_call(name, call.get("args").unwrap_or(&Value::Null));
+                    waiting.push_back(turns.len());
+                    turns.push(Turn::tool(format!("a-{step}-{index}"), at, call));
+                }
+            }
+            Some("GENERIC") => {
+                if let Some(at) = waiting.pop_front()
+                    && let Some(call) = turns[at].call.as_mut()
+                {
+                    let failed = entry.get("exit_code").and_then(Value::as_i64).is_some_and(|code| code != 0);
+                    call.finish(failed, &antigravity_output(content));
+                }
+            }
+            _ => {}
+        }
+    }
+    (turns, model)
+}
+
 /// The turns that are new or changed since `before` (a tool call finishing changes it), in order:
 /// what a phone following a pane is sent.
 pub fn upserts<S: std::hash::BuildHasher>(
@@ -980,6 +1079,26 @@ mod tests {
         assert_eq!(calls[0].status, "ok");
         assert_eq!(calls[1].command.as_deref(), Some("pnpm test --filter 'acme'"));
         assert_eq!((calls[1].status, calls[1].output.as_deref()), ("ok", Some("2 passed")));
+    }
+
+    #[test]
+    fn antigravity_steps_are_you_the_agent_and_its_tools() {
+        let transcript = r#"{"step_index":0,"type":"USER_INPUT","created_at":"2026-12-13T10:47:32Z","content":"<USER_REQUEST>\nList src, then add notes.txt\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: now.\n</ADDITIONAL_METADATA>"}
+{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-12-13T10:47:32Z","model":"gemini-4-hydrogen-high","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"ls src\"","WaitMsBeforeAsync":"5000"}}]}
+{"step_index":2,"type":"GENERIC","exit_code":0,"content":"Created At: now\nCommand exited with code 0.\n\nCommand output:\norders.ts\r\nbadge.ts\r\n"}
+{"step_index":3,"type":"PLANNER_RESPONSE","model":"gemini-4-hydrogen-high","tool_calls":[{"name":"write_file","args":{"Content":"\"hi\"","Path":"\"/code/acme-web/notes.txt\""}}]}
+{"step_index":4,"type":"GENERIC","content":"Created file."}
+{"step_index":5,"type":"PLANNER_RESPONSE","model":"gemini-4-hydrogen-high","content":"Done: src has 2 files."}"#;
+        let (turns, model) = antigravity(transcript.lines().map(str::to_owned));
+        assert_eq!(model.as_deref(), Some("gemini-4-hydrogen-high"));
+        let said: Vec<(&str, &str)> =
+            turns.iter().filter(|turn| turn.call.is_none()).map(|turn| (turn.who, turn.text.as_str())).collect();
+        assert_eq!(said, [("you", "List src, then add notes.txt"), ("agent", "Done: src has 2 files.")]);
+        let calls: Vec<&Call> = turns.iter().filter_map(|turn| turn.call.as_ref()).collect();
+        assert_eq!((calls[0].command.as_deref(), calls[0].status), (Some("ls src"), "ok"));
+        assert_eq!(calls[0].output.as_deref(), Some("orders.ts\nbadge.ts"));
+        assert_eq!((calls[1].tool.as_str(), calls[1].path.as_deref()), ("Write", Some("/code/acme-web/notes.txt")));
+        assert_eq!(calls[1].diff.first().map(|line| line.text.as_str()), Some("hi"));
     }
 
     #[test]
