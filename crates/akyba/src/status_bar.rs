@@ -255,7 +255,7 @@ impl StatusBar {
         if let Some(tickets) = tickets {
             toggles.push(
                 toggle("toggle-tickets", "panel-right", tickets)
-                    .tooltip(chrome::tip_for("Show or hide your issues", ToggleTickets))
+                    .tooltip(chrome::tip_for("Show or hide the side panel", ToggleTickets))
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleTickets), cx))
                     .into_any_element(),
             );

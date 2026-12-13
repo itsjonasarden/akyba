@@ -64,7 +64,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!("text-reset", "Actual size", "Everyday", ["cmd-0"], TextReset),
     shortcut!("toggle-sidebar", "Sidebar", "Show or hide", ["cmd-b"], ToggleSidebar),
     shortcut!("toggle-editor", "Editor", "Show or hide", ["cmd-e"], ToggleEditor),
-    shortcut!("toggle-tickets", "Your issues", "Show or hide", ["cmd-i"], ToggleTickets),
+    shortcut!("toggle-tickets", "Side panel", "Show or hide", ["cmd-i"], ToggleTickets),
     shortcut!("toggle-pull-requests", "Pull requests", "Show or hide", ["cmd-r"], TogglePullRequests),
     shortcut!("new-agent", "New agent, in a worktree of its own", "Agents", ["cmd-shift-n"], OpenTicketPicker),
     shortcut!("start-on-issue", "New agent on one of your issues", "Agents", ["cmd-shift-i"], StartOnIssue),

@@ -192,7 +192,7 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action("Toggle Sidebar", ToggleSidebar),
             MenuItem::action("Toggle Editor", ToggleEditor),
-            MenuItem::action("Your Issues", ToggleTickets),
+            MenuItem::action("Toggle Side Panel", ToggleTickets),
             MenuItem::action("Pull Requests", TogglePullRequests),
             MenuItem::separator(),
             MenuItem::action("Bigger Text", TextBigger),

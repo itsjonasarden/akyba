@@ -245,7 +245,7 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Automations: agents on a schedule", "calendar-clock", Box::new(ShowRoutines)),
         ("Show or hide the sidebar", "panel-left", Box::new(ToggleSidebar)),
         ("Show or hide the editor", "panel-top", Box::new(ToggleEditor)),
-        ("Show or hide your issues", "panel-right", Box::new(ToggleTickets)),
+        ("Show or hide the side panel", "panel-right", Box::new(ToggleTickets)),
         ("Show or hide pull requests", "git-pull-request", Box::new(TogglePullRequests)),
         ("New agent on one of your issues", "square-plus", Box::new(StartOnIssue)),
         ("Bigger text in terminals and files", "zoom-in", Box::new(TextBigger)),

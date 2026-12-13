@@ -20,12 +20,12 @@ Everyday:
 
 Show or hide:
 
-| Keys | Does                                                  |
-| ---- | ----------------------------------------------------- |
-| ⌘B   | The sidebar                                           |
-| ⌘E   | The editor                                            |
-| ⌘I   | Your issues (with a tracker)                          |
-| ⌘R   | Pull requests: open the sidebar's section, or fold it |
+| Keys | Does                                                                     |
+| ---- | ------------------------------------------------------------------------ |
+| ⌘B   | The sidebar                                                              |
+| ⌘E   | The editor                                                               |
+| ⌘I   | The side panel, on the tab it last showed (your issues or the simulator) |
+| ⌘R   | Pull requests: open the sidebar's section, or fold it                    |
 
 Agents:
 
