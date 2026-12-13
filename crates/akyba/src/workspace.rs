@@ -566,6 +566,10 @@ pub struct Workspace {
     booted_simulators: Option<Vec<Simulator>>,
     /// How many of each tab's simulator tool calls are under way: its chip is blue meanwhile.
     simulator_busy: HashMap<TabId, usize>,
+    /// The tabs a fresh simulator is being made for (New simulator), until it boots.
+    making_simulator: HashSet<TabId>,
+    /// The simulators Akyba made, by UDID: deleted when their pane closes.
+    made_simulators: HashSet<String>,
     /// The groups the person made, of every repo here, in the order they were made.
     groups: Vec<Group>,
     /// The group each repo showed last, shown again when the repo is picked.
@@ -1497,6 +1501,7 @@ impl Workspace {
         // Pane sizes change by dragging, which saves nothing on its own; quitting saves them, and
         // that this window was open, so the next start opens it again.
         cx.on_app_quit(|this, cx| {
+            this.delete_made_simulators();
             this.save_session(cx);
             this.remember_panels(cx);
             session::remember_open_window(&this.projects[0]);
@@ -1564,6 +1569,8 @@ impl Workspace {
             simulators: HashMap::new(),
             booted_simulators: None,
             simulator_busy: HashMap::new(),
+            making_simulator: HashSet::new(),
+            made_simulators: HashSet::new(),
             groups: Vec::new(),
             last_group: HashMap::new(),
             next_work_in: Destination::default(),
@@ -4575,8 +4582,58 @@ impl Workspace {
         .detach();
     }
 
+    /// Deletes the simulators Akyba made, as it quits; a crash leaves them to the next start.
+    fn delete_made_simulators(&mut self) {
+        for udid in self.made_simulators.drain() {
+            crate::simulator::delete_owned(&udid);
+        }
+    }
+
+    /// Makes a fresh simulator for `tab` and gives it to its agent once it has booted; it's deleted
+    /// when the pane closes.
+    fn new_simulator(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        if !self.making_simulator.insert(tab) {
+            return;
+        }
+        self.open_menu = None;
+        let checkout = self.checkouts.get(&tab).map(|checkout| checkout.root.clone());
+        let folder = checkout.unwrap_or_else(|| self.root.clone());
+        let repo = git::main_worktree(&folder).unwrap_or(folder);
+        let name = repo.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let made = cx.background_spawn(async move { crate::simulator::create_fresh(&name) });
+        cx.spawn(async move |this, cx| {
+            let made = made.await;
+            let _ = this.update(cx, |this, cx| {
+                this.making_simulator.remove(&tab);
+                match made {
+                    Ok((udid, name)) => {
+                        this.made_simulators.insert(udid.clone());
+                        if this.terminals.contains_key(&tab) {
+                            this.set_simulator(tab, Some((udid, name)), cx);
+                        } else {
+                            // The pane closed while it booted.
+                            this.made_simulators.remove(&udid);
+                            cx.background_spawn(async move { crate::simulator::delete_owned(&udid) }).detach();
+                        }
+                    }
+                    Err(why) => this.note(tab, &why, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// Gives `tab`'s agent `chosen` (a UDID and name), taking it from any other tab, or none.
     fn set_simulator(&mut self, tab: TabId, chosen: Option<(String, String)>, cx: &mut Context<Self>) {
+        // A simulator Akyba made for this pane, given up for another, is deleted.
+        if let Some((held, _)) = self.simulators.get(&tab).cloned()
+            && chosen.as_ref().map(|(udid, _)| udid) != Some(&held)
+            && self.made_simulators.remove(&held)
+        {
+            cx.background_spawn(async move { crate::simulator::delete_owned(&held) }).detach();
+        }
         if let Some((udid, name)) = chosen {
             self.simulators.retain(|_, (held, _)| *held != udid);
             self.simulators.insert(tab, (udid, name));
@@ -4617,6 +4674,13 @@ impl Workspace {
         .detach();
     }
 
+    /// For a spike: makes a fresh simulator for the pane in front, as New simulator would.
+    pub fn spike_new_simulator(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.focused_tab() {
+            self.new_simulator(tab, cx);
+        }
+    }
+
     /// For a spike: gives the pane in front the booted simulator `udid`, once it's read.
     pub fn spike_simulator(&mut self, udid: String, cx: &mut Context<Self>) {
         let Some(tab) = self.focused_tab() else { return };
@@ -4635,9 +4699,11 @@ impl Workspace {
     /// The pane's simulator, when one is chosen: its name, blue while the agent uses it. A click
     /// opens the Simulator menu.
     fn render_simulator_chip(&self, cell: &Cell, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (_, name) = self.simulators.get(&cell.active)?;
+        let making = self.making_simulator.contains(&cell.active).then(|| "Making a simulator…".to_owned());
+        let name = self.simulators.get(&cell.active).map(|(_, name)| name.clone()).or(making)?;
         let which = OpenMenu::Simulator(cell.id);
-        let tint = if self.simulator_busy.contains_key(&cell.active) { color::BLUE } else { color::INK_MUTED };
+        let busy = self.simulator_busy.contains_key(&cell.active) || self.making_simulator.contains(&cell.active);
+        let tint = if busy { color::BLUE } else { color::INK_MUTED };
         Some(
             div()
                 .id(("simulator-chip", cell.id.key()))
@@ -4655,7 +4721,7 @@ impl Workspace {
                 .hover(|s| s.bg(theme::fill_hover()))
                 .when(self.open_menu == Some(which), |chip| chip.bg(theme::fill_pressed()))
                 .child(chrome::icon("smartphone", icon::SM, theme::color(tint)))
-                .child(name.clone())
+                .child(name)
                 .tooltip(chrome::tip_for("The simulator this pane's agent can use", ChooseSimulator))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if this.open_menu != Some(which) {
@@ -4697,6 +4763,15 @@ impl Workspace {
             }
         }
         // A crossed square, the size the tick and the phone read at (a bare × reads smaller).
+        let workspace = cx.weak_entity();
+        let making = self.making_simulator.contains(&tab);
+        facts.push(
+            menu::Fact::new(faint("square-plus"), if making { "Making a simulator…" } else { "New simulator" })
+                .detail("A fresh iPhone, deleted when the pane closes")
+                .act(move |_, cx| {
+                    let _ = workspace.update(cx, |this, cx| this.new_simulator(tab, cx));
+                }),
+        );
         let mark = if chosen.is_none() { tick().into_any_element() } else { faint("circle-x").into_any_element() };
         let workspace = cx.weak_entity();
         facts.push(menu::Fact::new(mark, "None").detail("The agent can't touch a simulator").act(move |_, cx| {
@@ -5210,6 +5285,12 @@ impl Workspace {
         self.terminals.remove(&tab);
         self.accounts.remove(&tab);
         self.pane_accounts.remove(&tab);
+        // A simulator Akyba made for the pane goes with it; one the person chose stays.
+        if let Some((udid, _)) = self.simulators.remove(&tab)
+            && self.made_simulators.remove(&udid)
+        {
+            cx.background_spawn(async move { crate::simulator::delete_owned(&udid) }).detach();
+        }
         self.unseen.remove(&tab);
         self.names.remove(&tab);
         self.checkouts.remove(&tab);

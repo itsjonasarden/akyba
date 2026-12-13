@@ -246,6 +246,8 @@ fn main() {
         theme::apply(&settings::load(), cx);
         theme::set_text_size(settings::load().text_size, cx);
         agent_choice::start(cx);
+        // Simulators an Akyba that crashed made for its panes, deleted by their UDIDs.
+        cx.background_spawn(async { simulator::clean_leftovers() }).detach();
         usage::start(cx);
         routines_view::start(cx);
         phone::start(settings::load().phone, cx);

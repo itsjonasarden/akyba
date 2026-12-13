@@ -343,3 +343,73 @@ fn press(udid: &str, received: &std::sync::mpsc::Receiver<simulators::Input>, fa
         }
     }
 }
+
+/// The simulators Akyba made for panes, by UDID, with the Akyba that made each (its process id),
+/// in its data folder: what a crash left behind is deleted at the next start, by UDID, never by
+/// name, so the person's own simulators are never touched.
+fn owned_file() -> Option<PathBuf> {
+    crate::settings::data_dir().map(|dir| dir.join("simulators.json"))
+}
+
+fn owned() -> Vec<(String, u32)> {
+    owned_file()
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .and_then(|text| serde_json::from_str::<Vec<(String, u32)>>(&text).ok())
+        .unwrap_or_default()
+}
+
+fn save_owned(list: &[(String, u32)]) {
+    let Some(file) = owned_file() else { return };
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(file, serde_json::to_string(list).unwrap_or_default());
+}
+
+/// Makes a fresh simulator for a pane in `repo` ("Akyba · acme-web": the newest plain iPhone on the
+/// newest iOS installed), boots it without opening Simulator, and remembers it as Akyba's. Its
+/// UDID and name, or why not. Blocks for as long as the boot takes.
+pub fn create_fresh(repo: &str) -> Result<(String, String), String> {
+    let runtimes = run("/usr/bin/xcrun", &["simctl", "list", "-j", "runtimes"])
+        .ok_or("Xcode's simctl didn't answer. Is Xcode installed?")?;
+    let (kind, runtime) = tools::fresh_device(&runtimes).ok_or("Xcode has no iPhone simulator installed.")?;
+    let name = tools::fresh_name(repo);
+    let created = run("/usr/bin/xcrun", &["simctl", "create", &name, &kind, &runtime])
+        .ok_or("Xcode couldn't make a simulator.")?;
+    let udid = created.trim().to_owned();
+    let mut list = owned();
+    list.push((udid.clone(), std::process::id()));
+    save_owned(&list);
+    simctl(&["boot", &udid], None)?;
+    simctl(&["bootstatus", &udid, "-b"], None)?;
+    Ok((udid, name))
+}
+
+/// Shuts down and deletes a simulator Akyba made; one it didn't make is left alone.
+pub fn delete_owned(udid: &str) {
+    let mut list = owned();
+    if !list.iter().any(|(owned, _)| owned == udid) {
+        return;
+    }
+    let _ = simctl(&["shutdown", udid], None);
+    if simctl(&["delete", udid], None).is_ok() {
+        list.retain(|(owned, _)| owned != udid);
+        save_owned(&list);
+    }
+}
+
+/// Deletes the simulators an Akyba that's no longer running made and left behind.
+pub fn clean_leftovers() {
+    let alive = |pid: u32| {
+        Command::new("/bin/kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    for (udid, pid) in owned() {
+        if !alive(pid) {
+            delete_owned(&udid);
+        }
+    }
+}
