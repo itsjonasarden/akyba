@@ -87,9 +87,14 @@ pub enum FromMac {
         #[serde(default)]
         error: Option<String>,
     },
-    /// Every automation with its runs, as that Mac keeps them.
+    /// Every automation with its newest runs, as that Mac keeps them: read one by one, since a
+    /// newer Mac may keep a schedule this one can't read.
     AutomationBook {
-        book: crate::routines::Book,
+        book: serde_json::Value,
+        #[serde(default)]
+        described: std::collections::HashMap<String, String>,
+        #[serde(default)]
+        open: std::collections::HashMap<String, String>,
     },
     /// A repo's issues from its tracker there, assigned to you there.
     Tickets {
@@ -150,6 +155,55 @@ pub struct Repo {
     pub name: String,
     #[serde(default)]
     pub groups: Vec<Group>,
+}
+
+/// A linked Mac's automations as this Mac can read them: those it can edit in a book, and those
+/// whose schedule it can't read (a newer Mac's) by their id, name, folder and the Mac's words for
+/// the schedule.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AutomationsThere {
+    pub book: crate::routines::Book,
+    pub unreadable: Vec<Unreadable>,
+    /// The pane each one's last run still has open there, by its id.
+    pub open: std::collections::HashMap<String, String>,
+}
+
+/// An automation whose schedule this Mac can't read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unreadable {
+    pub id: String,
+    pub name: String,
+    pub folder: String,
+    pub on: bool,
+    pub described: String,
+}
+
+/// Reads a linked Mac's book, each automation on its own.
+#[must_use]
+pub fn automations<S: std::hash::BuildHasher, T: std::hash::BuildHasher>(
+    book: &serde_json::Value,
+    described: &std::collections::HashMap<String, String, S>,
+    open: std::collections::HashMap<String, String, T>,
+) -> AutomationsThere {
+    let mut there = AutomationsThere { open: open.into_iter().collect(), ..Default::default() };
+    there.book.runs = book.get("runs").cloned().and_then(|runs| serde_json::from_value(runs).ok()).unwrap_or_default();
+    let routines = book.get("routines").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    for routine in routines {
+        if let Ok(read) = serde_json::from_value::<crate::routines::Routine>(routine.clone()) {
+            there.book.routines.push(read);
+        } else {
+            let text = |key: &str| routine.get(key).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
+            let id = text("id");
+            there.unreadable.push(Unreadable {
+                described: described.get(&id).cloned().unwrap_or_default(),
+                name: text("name"),
+                folder: text("folder"),
+                on: routine.get("on").and_then(serde_json::Value::as_bool).unwrap_or(true),
+                id,
+            });
+        }
+    }
+    there
 }
 
 /// An open pull request of one of its repos, as it lists them.
@@ -372,6 +426,22 @@ pub fn retry_after(attempt: u32) -> std::time::Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_automations_it_cant_read_apart() {
+        let book = serde_json::json!({
+            "routines": [
+                {"id": "r1", "name": "Nightly", "folder": "/code/acme-api", "prompt": "Test", "schedule": {"kind": "daily", "at": "02:00"}},
+                {"id": "r2", "name": "Moon", "folder": "/code/acme-api", "prompt": "Test", "schedule": {"phase": "full"}, "on": false}
+            ],
+            "runs": []
+        });
+        let described = std::collections::HashMap::from([("r2".to_owned(), "At every full moon".to_owned())]);
+        let there = automations(&book, &described, std::collections::HashMap::new());
+        assert_eq!(there.book.routines.len(), 1);
+        assert_eq!(there.unreadable[0].described, "At every full moon");
+        assert!(!there.unreadable[0].on);
+    }
     use crate::phone::protocol::{self, Details, ToPhone};
 
     #[test]

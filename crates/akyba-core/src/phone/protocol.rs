@@ -441,8 +441,14 @@ pub enum ToPhone {
         #[serde(skip_serializing_if = "Option::is_none")]
         text: Option<String>,
     },
-    /// Every automation with its runs, as the Mac keeps them; again after each change.
-    AutomationBook { book: crate::routines::Book },
+    /// Every automation with its newest runs, as the Mac keeps them; again after each change.
+    /// `described` is each one's schedule in the Mac's words, by its id, for a Mac that can't read
+    /// the schedule's shape; `open` is the pane its last run still has open, by its id.
+    AutomationBook {
+        book: crate::routines::Book,
+        described: std::collections::HashMap<String, String>,
+        open: std::collections::HashMap<String, String>,
+    },
     /// A root's git state, at once on `git_state` and again when files change under a watched root.
     GitState {
         root: String,
@@ -948,7 +954,12 @@ mod tests {
         );
         assert_eq!(read(r#"{"type":"automation_book"}"#), Some(FromPhone::AutomationBook));
         let book = crate::routines::Book { routines: vec![automation], ..Default::default() };
-        let sent = serde_json::to_string(&ToPhone::AutomationBook { book: book.clone() }).expect("serialises");
+        let sent = serde_json::to_string(&ToPhone::AutomationBook {
+            book: book.clone(),
+            described: std::collections::HashMap::new(),
+            open: std::collections::HashMap::new(),
+        })
+        .expect("serialises");
         let back: serde_json::Value = serde_json::from_str(&sent).expect("json");
         assert_eq!(back["type"], "automation_book");
         assert_eq!(serde_json::from_value::<crate::routines::Book>(back["book"].clone()).expect("a book"), book);

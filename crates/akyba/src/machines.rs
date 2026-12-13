@@ -42,7 +42,7 @@ pub struct Machine {
     pub panes: Vec<remote::Pane>,
     pub stats: Option<Stats>,
     /// Its automations with their runs, once asked for (Automations shows them).
-    pub automations: Option<akyba_core::routines::Book>,
+    pub automations: Option<akyba_core::phone::remote::AutomationsThere>,
     /// What it is (`Mac mini`), as it said.
     pub model: Option<String>,
     /// The views listening to each of its roots; the root is watched while any listens.
@@ -420,8 +420,9 @@ fn heard(key: u64, message: FromMac, cx: &mut App) {
         FromMac::FileWritten { root, path, version, text } => {
             tell_listeners(key, Some(&root), &RootNews::Written { path, version, text }, cx);
         }
-        FromMac::AutomationBook { book } => {
-            with(key, cx, |machine, _| machine.automations = Some(book));
+        FromMac::AutomationBook { book, described, open } => {
+            let there = akyba_core::phone::remote::automations(&book, &described, open);
+            with(key, cx, |machine, _| machine.automations = Some(there));
         }
         FromMac::Tickets { repo, tracker, tickets, loading, error } => {
             let issues = Issues { tracker, tickets, loading, error };

@@ -2077,7 +2077,37 @@ fn automation_book(server: Rc<Server>, client: ClientId, change: Option<BookChan
                 crate::routines_view::read_book()
             })
             .await;
-        send_json(&server, client, &ToPhone::AutomationBook { book });
+        cx.update(|cx| {
+            // In this Mac's words, for a Mac that can't read a schedule's shape.
+            let described =
+                book.routines.iter().map(|routine| (routine.id.clone(), routine.schedule.describe())).collect();
+            // The pane each one's last run still has open.
+            let open = book
+                .routines
+                .iter()
+                .filter_map(|routine| {
+                    let run = book.runs.iter().rev().find(|run| run.routine == routine.id && run.ran.is_some())?;
+                    crate::workspace::all().into_iter().find_map(|(window, workspace)| {
+                        let tab = workspace.read(cx).pane_of_run(&routine.id, run.due)?;
+                        Some((routine.id.clone(), pane_id(window, tab)))
+                    })
+                })
+                .collect();
+            let book = book.with_newest_runs(20);
+            let message = ToPhone::AutomationBook { book, described, open };
+            // A spike plays a newer Mac (`AKYBA_FAKE_NEWER_SCHEDULE=1`): its first schedule in a shape
+            // this version doesn't know.
+            if std::env::var_os("AKYBA_FAKE_NEWER_SCHEDULE").is_some()
+                && let Ok(mut json) = serde_json::to_value(&message)
+            {
+                json["book"]["routines"][0]["schedule"] = serde_json::json!({ "phase": "full" });
+                let first = json["book"]["routines"][0]["id"].as_str().unwrap_or_default().to_owned();
+                json["described"][first] = serde_json::json!("Mondays and Thursdays at 07:30");
+                server.send_text(client, json.to_string());
+                return;
+            }
+            send_json(&server, client, &message);
+        });
     })
     .detach();
 }

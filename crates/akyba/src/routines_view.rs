@@ -10,6 +10,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use akyba_core::agents::Agent;
+use akyba_core::phone::remote::AutomationsThere;
 use akyba_core::routines::{self, Book, Day, Routine, Run, Schedule};
 use akyba_design::{color, icon, space};
 use gpui_kit::component::Sizable as _;
@@ -195,6 +196,8 @@ actions!(automations, [PauseAutomation, DuplicateAutomation, OpenLastRun, Delete
 enum Selected {
     Automation(String),
     Draft,
+    /// A linked Mac's automation whose schedule this Mac can't read (that Mac is newer), by its id.
+    Unreadable(String),
 }
 
 /// The picked automation's settings that aren't typed.
@@ -238,7 +241,7 @@ pub struct RoutinesView {
     /// Mac's key (Machines).
     on: Option<u64>,
     /// Each linked Mac's automations, by its key and name, as it last sent them.
-    linked: Vec<(u64, String, Book)>,
+    linked: Vec<(u64, String, AutomationsThere)>,
     /// Keeps `linked` current while the window is open.
     _machines: Subscription,
     /// The linked Macs asked for their automations.
@@ -324,15 +327,18 @@ impl RoutinesView {
                 for _ in 0..80 {
                     cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
                     let done = this.update_in(cx, |this, window, cx| {
-                        let Some((key, id)) = this
-                            .linked
-                            .first()
-                            .and_then(|(key, _, book)| Some((*key, book.routines.first()?.id.clone())))
+                        let Some((key, there)) = this.linked.first().map(|(key, _, there)| (*key, there.clone()))
                         else {
                             return false;
                         };
+                        let picked = if what == "unreadable" {
+                            there.unreadable.first().map(|unreadable| Selected::Unreadable(unreadable.id.clone()))
+                        } else {
+                            there.book.routines.first().map(|routine| Selected::Automation(routine.id.clone()))
+                        };
+                        let Some(picked) = picked else { return false };
                         this.on = Some(key);
-                        this.select(Some(Selected::Automation(id)), window, cx);
+                        this.select(Some(picked), window, cx);
                         if what == "pause" {
                             this.pick(&PauseAutomation, window, cx);
                         }
@@ -362,7 +368,7 @@ impl RoutinesView {
     fn book_here(&self) -> Option<&Book> {
         match self.on {
             None => self.book.as_ref(),
-            Some(key) => self.linked.iter().find(|(known, ..)| *known == key).map(|(_, _, book)| book),
+            Some(key) => self.linked.iter().find(|(known, ..)| *known == key).map(|(_, _, there)| &there.book),
         }
     }
 
@@ -374,7 +380,7 @@ impl RoutinesView {
                 // Still there, or the first one; a draft stays a draft.
                 let first = this.book.as_ref().and_then(|book| book.routines.first()).map(|routine| routine.id.clone());
                 let keep = match &this.selected {
-                    Some(Selected::Draft) => true,
+                    Some(Selected::Draft | Selected::Unreadable(_)) => true,
                     Some(Selected::Automation(id)) => this.routine(id).is_some(),
                     None => false,
                 };
@@ -407,8 +413,8 @@ impl RoutinesView {
                 let delete = akyba_core::phone::protocol::FromPhone::DeleteAutomation { id: gone.id.clone() };
                 crate::machines::tell(key, &delete, cx);
             }
-            if let Some((_, _, book)) = self.linked.iter_mut().find(|(known, ..)| *known == key) {
-                *book = after;
+            if let Some((_, _, there)) = self.linked.iter_mut().find(|(known, ..)| *known == key) {
+                there.book = after;
             }
             cx.notify();
             return;
@@ -521,7 +527,7 @@ impl RoutinesView {
         };
         // Another Mac's is saved there.
         if let Some(key) = self.on {
-            let book = self.linked.iter_mut().find(|(known, ..)| *known == key).map(|(_, _, book)| book);
+            let book = self.linked.iter_mut().find(|(known, ..)| *known == key).map(|(_, _, there)| &mut there.book);
             if let Some(routine) = book.and_then(|book| book.routines.iter_mut().find(|r| r.id == id)) {
                 saved(routine);
                 let save = akyba_core::phone::protocol::FromPhone::SaveAutomation { automation: routine.clone() };
@@ -673,8 +679,8 @@ impl RoutinesView {
                 None,
             ));
         }
-        for (key, name, book) in &self.linked {
-            list = list.child(self.render_linked(*key, name, book, cx));
+        for (key, name, there) in &self.linked {
+            list = list.child(self.render_linked(*key, name, there, cx));
         }
         div()
             .flex_none()
@@ -708,7 +714,8 @@ impl RoutinesView {
 
     /// A linked Mac's automations under its name, as this Mac's are listed, then a draft there and
     /// New automation on it.
-    fn render_linked(&self, key: u64, name: &str, book: &Book, cx: &mut Context<Self>) -> AnyElement {
+    fn render_linked(&self, key: u64, name: &str, there: &AutomationsThere, cx: &mut Context<Self>) -> AnyElement {
+        let book = &there.book;
         let mut section = div().flex().flex_col().child(
             div()
                 .flex()
@@ -724,6 +731,24 @@ impl RoutinesView {
         );
         for (index, routine) in book.routines.iter().enumerate() {
             section = section.child(self.render_item(index, routine, (Some(key), book), cx));
+        }
+        // Those whose schedule this Mac can't read: listed in that Mac's words, opened read-only.
+        for (index, unreadable) in there.unreadable.iter().enumerate() {
+            let selected = self.on == Some(key) && self.selected == Some(Selected::Unreadable(unreadable.id.clone()));
+            let id = unreadable.id.clone();
+            section = section.child(
+                list_line(
+                    ("automation-unreadable", index + usize::try_from(key % 1000).unwrap_or(0) * 1000),
+                    selected,
+                    unreadable.name.clone(),
+                    format!("{} · {}", unreadable.described, folder_name(Path::new(&unreadable.folder))),
+                    (!unreadable.on).then_some(("paused", color::INK_FAINT)),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.on = Some(key);
+                    this.select(Some(Selected::Unreadable(id.clone())), window, cx);
+                })),
+            );
         }
         if self.on == Some(key) && self.selected == Some(Selected::Draft) {
             section = section.child(list_line(
@@ -755,6 +780,11 @@ impl RoutinesView {
                     })),
             )
             .into_any_element()
+    }
+
+    /// The pane a linked Mac's automation's last run still has open there.
+    fn open_there(&self, key: u64, id: &str) -> Option<String> {
+        self.linked.iter().find(|(known, ..)| *known == key).and_then(|(_, _, there)| there.open.get(id).cloned())
     }
 
     /// A linked Mac's repositories, by their folders there.
@@ -804,6 +834,9 @@ impl RoutinesView {
 
     /// The picked automation, or the draft: its name, Run now and ⋯, its settings, its runs.
     fn render_detail(&self, cx: &mut Context<Self>) -> AnyElement {
+        if let (Some(key), Some(Selected::Unreadable(id))) = (self.on, &self.selected) {
+            return self.render_unreadable(key, id);
+        }
         let draft = self.selected == Some(Selected::Draft);
         let routine = match &self.selected {
             Some(Selected::Automation(id)) => self.routine(id).cloned(),
@@ -889,6 +922,52 @@ impl RoutinesView {
         detail.into_any_element()
     }
 
+    /// A linked Mac's automation this Mac can't read: its name and schedule in that Mac's words,
+    /// what to do to edit it, and Run now, which works whatever its shape.
+    fn render_unreadable(&self, key: u64, id: &str) -> AnyElement {
+        let Some(unreadable) = self
+            .linked
+            .iter()
+            .find(|(known, ..)| *known == key)
+            .and_then(|(_, _, there)| there.unreadable.iter().find(|unreadable| unreadable.id == id))
+        else {
+            return div().into_any_element();
+        };
+        let run_id = unreadable.id.clone();
+        let line = |words: String, ink| div().text_scale(text::LABEL).text_color(theme::color(ink)).child(words);
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(len(space::SPACE_3))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(len(space::SPACE_3))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_scale(text::TITLE)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(unreadable.name.clone()),
+                    )
+                    .child(chrome::button("automation-run", "Run now", None, false).on_click(move |_, _, cx| {
+                        let run = akyba_core::phone::protocol::FromPhone::RunAutomation { id: run_id.clone() };
+                        crate::machines::tell(key, &run, cx);
+                    })),
+            )
+            .child(line(
+                format!("{} · {}", unreadable.described, folder_name(Path::new(&unreadable.folder))),
+                color::INK_MUTED,
+            ))
+            .child(line("Update Akyba on this Mac to edit it.".to_owned(), color::INK_MUTED))
+            .into_any_element()
+    }
+
     /// The routine's last run that ran, newest first.
     fn last_run(&self, routine: &Routine) -> Option<Run> {
         self.book_here()?.runs.iter().rev().find(|run| run.routine == routine.id && run.ran.is_some()).cloned()
@@ -896,9 +975,9 @@ impl RoutinesView {
 
     /// Whether the last run can be opened: its pane is still open, or its session can be resumed.
     fn last_run_opens(&self, routine: &Routine, cx: &App) -> bool {
-        // Another Mac's runs are opened from its panes, in its repository's tab.
-        if self.on.is_some() {
-            return false;
+        // Another Mac's opens while its pane there is open.
+        if let Some(key) = self.on {
+            return self.open_there(key, &routine.id).is_some();
         }
         let Some(run) = self.last_run(routine) else { return false };
         let pane = self.workspace.upgrade().and_then(|workspace| workspace.read(cx).pane_of_run(&routine.id, run.due));
@@ -907,6 +986,13 @@ impl RoutinesView {
 
     /// Goes to the last run's pane, or resumes its session in a new one, as its line under Runs does.
     fn open_last_run(&self, routine: &Routine, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(key) = self.on {
+            let Some(pane) = self.open_there(key, &routine.id) else { return };
+            let Some(workspace) = self.workspace.upgrade() else { return };
+            window.close_dialog(cx);
+            workspace.update(cx, |workspace, cx| workspace.show_remote_pane(key, &pane, window, cx));
+            return;
+        }
         let Some(run) = self.last_run(routine) else { return };
         let Some(workspace) = self.workspace.upgrade() else { return };
         let pane = workspace.read(cx).pane_of_run(&routine.id, run.due);
@@ -1231,7 +1317,7 @@ impl Render for RoutinesView {
                 .into_any_element();
         };
         let none_anywhere =
-            book.routines.is_empty() && self.linked.iter().all(|(_, _, linked)| linked.routines.is_empty());
+            book.routines.is_empty() && self.linked.iter().all(|(_, _, there)| there.book.routines.is_empty());
         if none_anywhere && self.linked.is_empty() && self.selected != Some(Selected::Draft) {
             return frame.child(Self::render_empty(cx)).into_any_element();
         }
@@ -1245,7 +1331,7 @@ impl Render for RoutinesView {
 }
 
 /// Each linked Mac's automations, by its key and name, as far as it has sent them.
-fn linked_books(cx: &App) -> Vec<(u64, String, Book)> {
+fn linked_books(cx: &App) -> Vec<(u64, String, AutomationsThere)> {
     crate::machines::linked(cx)
         .into_iter()
         .filter_map(|(key, name)| Some((key, name, crate::machines::get(key, cx)?.automations.clone()?)))

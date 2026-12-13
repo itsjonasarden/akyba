@@ -2165,6 +2165,16 @@ impl Workspace {
             .unwrap_or_default()
     }
 
+    /// Shows a linked Mac's pane wherever it is: its repository's tab, its group, the keyboard.
+    pub fn show_remote_pane(&mut self, key: u64, pane: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let repo = crate::machines::get(key, cx)
+            .and_then(|machine| machine.panes.iter().find(|known| known.id == pane))
+            .map(|known| known.repo.clone());
+        let Some(repo) = repo else { return };
+        self.select_remote(key, repo, window, cx);
+        self.focus_remote_pane(pane, window, cx);
+    }
+
     /// Shows one of the linked Mac's panes, in its group, with the keyboard.
     pub fn focus_remote_pane(&mut self, pane: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some((key, _)) = self.remote.clone() else { return };

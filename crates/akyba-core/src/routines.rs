@@ -352,6 +352,19 @@ pub struct Book {
 }
 
 impl Book {
+    /// The book with only each routine's newest `most` runs, to send.
+    #[must_use]
+    pub fn with_newest_runs(&self, most: usize) -> Self {
+        let mut kept: Vec<Run> = Vec::new();
+        for run in self.runs.iter().rev() {
+            if kept.iter().filter(|known| known.routine == run.routine).count() < most {
+                kept.push(run.clone());
+            }
+        }
+        kept.reverse();
+        Self { runs: kept, ..self.clone() }
+    }
+
     /// The book in `file`, or an empty one.
     #[must_use]
     pub fn load(file: &Path) -> Self {
