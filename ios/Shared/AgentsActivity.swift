@@ -37,7 +37,8 @@ nonisolated extension AgentsActivity.ContentState {
             return needsYou > 1 ? String(localized: "\(focus.name) and \(needsYou - 1) more need you") : String(localized: "\(focus.name) needs you")
         }
         if working > 0, yourTurn > 0 { return String(localized: "\(working) working, \(yourTurn) your turn") }
-        if working > 0 { return String(localized: "^[\(working) agent](inflect: true) working") }
+        // Inflected through AttributedString: a plain String keeps the markup as text.
+        if working > 0 { return String(AttributedString(localized: "^[\(working) agent](inflect: true) working").characters) }
         if let focus { return String(localized: "\(focus.name): your turn") }
         return String(localized: "Nothing running")
     }

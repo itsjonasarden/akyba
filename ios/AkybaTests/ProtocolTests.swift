@@ -163,6 +163,11 @@ struct ProtocolTests {
         #expect(asked?["agent"] as? String == "a1")
     }
 
+    @Test func countsWorkingAgentsInWords() {
+        #expect(AgentsActivity.ContentState(needsYou: 0, working: 11, yourTurn: 0, focus: nil).sentence == "11 agents working")
+        #expect(AgentsActivity.ContentState(needsYou: 0, working: 1, yourTurn: 0, focus: nil).sentence == "1 agent working")
+    }
+
     @Test func namesAPictureSoQuickLookShowsIt() {
         let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
         #expect(OpenedFiles.fileName("Image #1", for: png) == "Image #1.png")
