@@ -512,7 +512,8 @@ private struct AnswerCard: View {
                 .textStyle(.body, strong: true)
                 .foregroundStyle(theme.palette.ink.color)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, Spacing.iconGap)
+                // On the answers' words, which sit inside their buttons by the button's padding.
+                .padding(.horizontal, Spacing.edge)
                 .padding(.top, 2)
         }
         VStack(spacing: Spacing.between) {
