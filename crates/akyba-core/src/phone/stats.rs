@@ -2,7 +2,14 @@
 //! busy it is (CPU, memory, network, disk) and how hot (macOS's thermal state). Exact
 //! temperatures need an administrator, so they aren't here.
 
+use std::path::Path;
+use std::time::{Duration, Instant};
+
 use serde::{Deserialize, Serialize};
+
+/// How often stats go out while they move, and while they don't.
+pub const EVERY: Duration = Duration::from_secs(2);
+pub const QUIET_EVERY: Duration = Duration::from_secs(10);
 
 /// Which Mac this is, sent in `welcome`: its id tells two Macs of the same name apart.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,9 +81,181 @@ pub enum Thermal {
     Critical,
 }
 
+impl Thermal {
+    /// From `NSProcessInfoThermalState`'s number (0 nominal … 3 critical).
+    pub fn from_raw(raw: isize) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Nominal),
+            1 => Some(Self::Fair),
+            2 => Some(Self::Serious),
+            3 => Some(Self::Critical),
+            _ => None,
+        }
+    }
+}
+
+/// Reads the Mac's stats, keeping what the next look compares against (CPU time, bytes sent).
+/// Slow enough to belong on a background thread.
+pub struct Sampler {
+    system: sysinfo::System,
+    networks: sysinfo::Networks,
+    disks: sysinfo::Disks,
+    /// When the network was last read, to turn bytes into bytes a second.
+    last: Option<Instant>,
+}
+
+impl Default for Sampler {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Sampler {
+    pub fn new() -> Self {
+        let mut system = sysinfo::System::new();
+        // CPU use is the difference between two looks; the first one only sets the start.
+        system.refresh_cpu_usage();
+        Self {
+            system,
+            networks: sysinfo::Networks::new_with_refreshed_list(),
+            disks: sysinfo::Disks::new_with_refreshed_list(),
+            last: Some(Instant::now()),
+        }
+    }
+
+    /// One look; `thermal` comes from the app, which asks macOS for it.
+    pub fn sample(&mut self, thermal: Option<Thermal>) -> Stats {
+        self.system.refresh_cpu_usage();
+        self.system.refresh_memory();
+        self.networks.refresh();
+        self.disks.refresh();
+        let now = Instant::now();
+        let seconds = self.last.map(|last| now.duration_since(last).as_secs_f64()).filter(|s| *s > 0.1);
+        self.last = Some(now);
+        let cpus = self.system.cpus().len();
+        let total = self.system.total_memory();
+        let (received, sent) = self
+            .networks
+            .iter()
+            .filter(|(name, _)| !name.starts_with("lo"))
+            .fold((0, 0), |(received, sent), (_, data)| (received + data.received(), sent + data.transmitted()));
+        // The startup disk; on APFS its free space is the whole container's, as Finder shows.
+        let disk = self.disks.iter().find(|disk| disk.mount_point() == Path::new("/"));
+        Stats {
+            cpu: (cpus > 0).then(|| percent(self.system.global_cpu_usage())),
+            cores: u16::try_from(cpus).ok().filter(|cores| *cores > 0),
+            memory: (total > 0).then(|| Memory { used: self.system.used_memory(), total }),
+            network: seconds
+                .map(|seconds| Network { received: per_second(received, seconds), sent: per_second(sent, seconds) }),
+            disk: disk.map(|disk| Disk { free: disk.available_space(), total: disk.total_space() }),
+            thermal,
+            uptime: Some(sysinfo::System::uptime()).filter(|uptime| *uptime > 0),
+        }
+    }
+}
+
+#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped to 0–100 first")]
+fn percent(value: f32) -> u8 {
+    value.round().clamp(0.0, 100.0) as u8
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "a rate, rounded"
+)]
+fn per_second(bytes: u64, seconds: f64) -> u64 {
+    (bytes as f64 / seconds).round().max(0.0) as u64
+}
+
+/// Whether a new look is worth sending: something a person would see change on the card, or the
+/// quiet interval has passed since the last one sent.
+pub fn worth_sending(last: Option<&Stats>, next: &Stats, since: Duration) -> bool {
+    let Some(last) = last else { return true };
+    if since >= QUIET_EVERY || last.thermal != next.thermal {
+        return true;
+    }
+    let moved = |a: Option<u64>, b: Option<u64>, by: u64| match (a, b) {
+        (Some(a), Some(b)) => a.abs_diff(b) >= by,
+        (a, b) => a.is_some() != b.is_some(),
+    };
+    let memory_step = next.memory.map_or(u64::MAX, |memory| memory.total / 100);
+    moved(last.cpu.map(u64::from), next.cpu.map(u64::from), 3)
+        || moved(last.memory.map(|m| m.used), next.memory.map(|m| m.used), memory_step)
+        || moved(last.network.map(|n| n.received + n.sent), next.network.map(|n| n.received + n.sent), 64 * 1024)
+}
+
+/// This Mac's id for `welcome`: read from `file`, or made and kept there the first time. None
+/// when it can't be kept, so it never changes between connections.
+pub fn machine_id(file: &Path) -> Option<String> {
+    if let Ok(id) = std::fs::read_to_string(file) {
+        let id = id.trim();
+        if id.len() == 16 && id.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Some(id.to_owned());
+        }
+    }
+    let id = super::pairing::random_hex(8)?;
+    std::fs::write(file, &id).ok()?;
+    Some(id)
+}
+
+/// The Mac's model in Apple's words (`Mac mini`) from `system_profiler SPHardwareDataType -json`.
+pub fn model_from_profiler(json: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    let name = value.get("SPHardwareDataType")?.get(0)?.get("machine_name")?.as_str()?.trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// The system's name and version (`macOS 26.1`).
+pub fn os_name() -> Option<String> {
+    sysinfo::System::os_version().map(|version| format!("macOS {version}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sends_what_moved_and_otherwise_now_and_then() {
+        let calm = Stats { cpu: Some(20), memory: Some(Memory { used: 10_000, total: 100_000 }), ..Default::default() };
+        assert!(worth_sending(None, &calm, Duration::ZERO));
+        assert!(!worth_sending(Some(&calm), &Stats { cpu: Some(21), ..calm.clone() }, EVERY));
+        assert!(worth_sending(Some(&calm), &Stats { cpu: Some(30), ..calm.clone() }, EVERY));
+        assert!(worth_sending(Some(&calm), &calm, QUIET_EVERY));
+        assert!(worth_sending(Some(&calm), &Stats { thermal: Some(Thermal::Serious), ..calm.clone() }, EVERY));
+        let more = Stats { memory: Some(Memory { used: 12_000, total: 100_000 }), ..calm.clone() };
+        assert!(worth_sending(Some(&calm), &more, EVERY));
+    }
+
+    #[test]
+    fn keeps_one_machine_id() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let file = folder.path().join("machine-id");
+        let id = machine_id(&file).expect("an id");
+        assert_eq!(id.len(), 16);
+        assert_eq!(machine_id(&file), Some(id));
+    }
+
+    #[test]
+    fn reads_the_model_and_the_thermal_state() {
+        let json = r#"{"SPHardwareDataType":[{"machine_name":"Mac mini","machine_model":"Mac16,10"}]}"#;
+        assert_eq!(model_from_profiler(json), Some("Mac mini".into()));
+        assert_eq!(model_from_profiler("{}"), None);
+        assert_eq!(Thermal::from_raw(2), Some(Thermal::Serious));
+        assert_eq!(Thermal::from_raw(9), None);
+    }
+
+    #[test]
+    fn samples_this_mac() {
+        let mut sampler = Sampler::new();
+        std::thread::sleep(Duration::from_millis(250));
+        let stats = sampler.sample(None);
+        assert!(stats.cores.is_some_and(|cores| cores > 0));
+        assert!(stats.memory.is_some_and(|memory| memory.used <= memory.total));
+        assert!(stats.disk.is_some_and(|disk| disk.free <= disk.total));
+        assert!(stats.cpu.is_some_and(|cpu| cpu <= 100));
+    }
 
     #[test]
     fn says_its_stats_as_the_protocol_does() {

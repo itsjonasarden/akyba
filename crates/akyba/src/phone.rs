@@ -17,6 +17,7 @@ use akyba_core::layout::TabId;
 use akyba_core::phone::pairing::{self, Devices};
 use akyba_core::phone::protocol::{self, FromPhone, ToPhone};
 use akyba_core::phone::push;
+use akyba_core::phone::stats::{self, Machine, Stats};
 use akyba_phone::{ClientId, Event, Server};
 use akyba_terminal::terminal::GridSize;
 use akyba_terminal::view::{Tap, TerminalView};
@@ -211,6 +212,8 @@ fn serve(cx: &mut App) -> Status {
         simulators: RefCell::default(),
         controls: RefCell::default(),
         uploads: RefCell::default(),
+        machine: machine(cx),
+        stats: Rc::default(),
     });
     let listening = Rc::clone(&phones);
     let listen = cx.spawn(async move |cx| {
@@ -325,7 +328,7 @@ struct Phones {
     /// Connections that showed a good token, with the id of the phone it's theirs.
     trusted: RefCell<HashMap<ClientId, String>>,
     /// The connection asking to be allowed, and the name it gave, while the Mac asks the person.
-    asking: RefCell<Option<(ClientId, String)>>,
+    asking: RefCell<Option<(ClientId, String, pairing::DeviceKind)>>,
     /// Which phone watches which pane. A pane's watcher stops once its pair is gone from here.
     watching: Rc<RefCell<HashSet<(ClientId, String)>>>,
     /// Which phone a pane is sized for, while one is.
@@ -344,6 +347,20 @@ struct Phones {
     uploads: RefCell<HashMap<(ClientId, String), crate::phone_upload::Upload>>,
     /// The simulators phones touch, by simulator.
     controls: RefCell<HashMap<String, crate::phone_sim::Control>>,
+    /// Which Mac this is, for `welcome`; its model and system arrive a moment after the start.
+    machine: Rc<RefCell<Option<Machine>>>,
+    /// Who watches the Mac's stats, and the look that reads them while anyone does.
+    stats: Rc<RefCell<StatsWatch>>,
+}
+
+/// The stats phones and linked Macs watch: one look serves them all, and stops with the last.
+#[derive(Default)]
+struct StatsWatch {
+    watchers: HashSet<ClientId>,
+    /// What was sent last and when, so a new watcher gets it at once and quiet stats go out
+    /// seldom.
+    last: Option<(Stats, std::time::Instant)>,
+    task: Option<Task<()>>,
 }
 
 /// What pushes remember: each pane's state when last looked at, and each phone's Live Activity.
@@ -365,7 +382,7 @@ impl Phones {
                 let Ok(message) = serde_json::from_str::<FromPhone>(&text) else { return };
                 match message {
                     FromPhone::Hello { token } => self.hello(client, &token, cx),
-                    FromPhone::Pair { name, code, .. } => self.pair(client, &name, code.as_deref(), cx),
+                    FromPhone::Pair { name, code, kind } => self.pair(client, &name, code.as_deref(), kind, cx),
                     message if self.trusted.borrow().contains_key(&client) => self.answer(client, message, cx),
                     _ => self.send(client, &ToPhone::Unpaired),
                 }
@@ -392,7 +409,7 @@ impl Phones {
     fn handle_closed(&self, client: ClientId, cx: &mut App) {
         self.trusted.borrow_mut().remove(&client);
         self.away.borrow_mut().remove(&client);
-        if self.asking.borrow().as_ref().is_some_and(|(asker, _)| *asker == client) {
+        if self.asking.borrow().as_ref().is_some_and(|(asker, ..)| *asker == client) {
             self.asking.borrow_mut().take();
             close_question(cx);
         }
@@ -400,6 +417,7 @@ impl Phones {
         self.follows.borrow_mut().retain(|(phone, _), _| *phone != client);
         self.simulators.borrow_mut().retain(|(phone, _), _| *phone != client);
         self.uploads.borrow_mut().retain(|(phone, _), _| *phone != client);
+        self.watch_stats(client, false, cx);
         let sized: Vec<String> =
             self.owners.borrow().iter().filter(|(_, owner)| **owner == client).map(|(pane, _)| pane.clone()).collect();
         for pane in sized {
@@ -446,21 +464,49 @@ impl Phones {
 
     fn welcome(&self, client: ClientId, device: String, cx: &App) {
         self.trusted.borrow_mut().insert(client, device);
-        self.send(client, &ToPhone::Welcome { mac: self.mac.clone(), machine: None });
+        self.send(client, &ToPhone::Welcome { mac: self.mac.clone(), machine: self.machine.borrow().clone() });
         if let Some(json) = list_json(cx) {
             self.server.send_text(client, json);
         }
     }
 
+    /// Starts or stops sending a connection the Mac's stats. The first watcher starts the look;
+    /// the last one leaving drops it.
+    fn watch_stats(&self, client: ClientId, watch: bool, cx: &mut App) {
+        let mut watching = self.stats.borrow_mut();
+        if !watch {
+            watching.watchers.remove(&client);
+            if watching.watchers.is_empty() {
+                watching.task = None;
+                watching.last = None;
+            }
+            return;
+        }
+        watching.watchers.insert(client);
+        if let Some((last, _)) = &watching.last {
+            self.send(client, &ToPhone::Stats(last.clone()));
+        }
+        if watching.task.is_none() {
+            watching.task = Some(look_at_stats(Rc::clone(&self.server), Rc::clone(&self.stats), cx));
+        }
+    }
+
     /// A phone asks to be allowed: the Mac asks the person, one phone at a time.
-    fn pair(self: &Rc<Self>, client: ClientId, name: &str, code: Option<&str>, cx: &mut App) {
+    fn pair(
+        self: &Rc<Self>,
+        client: ClientId,
+        name: &str,
+        code: Option<&str>,
+        kind: pairing::DeviceKind,
+        cx: &mut App,
+    ) {
         if self.trusted.borrow().contains_key(&client) {
             return;
         }
         // The code from Settings' QR code is the person at the Mac saying yes ahead of time. A wrong
         // or old one asks as usual, and the phone isn't told why.
         if code.is_some_and(|code| self.code.borrow_mut().redeem(code, crate::worktrees_view::now())) {
-            return self.allow(client, &pairing::clean_name(name), cx);
+            return self.allow(client, &pairing::clean_name(name), kind, cx);
         }
         if self.asking.borrow().is_some() {
             return self.send(
@@ -471,7 +517,7 @@ impl Phones {
         let name = pairing::clean_name(name);
         let phones = Rc::clone(self);
         if ask(&name, move |allowed, cx| phones.answered(client, allowed, cx), cx) {
-            *self.asking.borrow_mut() = Some((client, name));
+            *self.asking.borrow_mut() = Some((client, name, kind));
             spike_answer(self, client, cx);
         } else {
             self.send(client, &ToPhone::Failed { message: "Akyba has no window open to ask in.".into() });
@@ -498,20 +544,20 @@ impl Phones {
 
     /// The person at the Mac answered a phone's request.
     fn answered(&self, client: ClientId, allowed: bool, cx: &mut App) {
-        let Some((asker, name)) = self.asking.borrow_mut().take() else { return };
+        let Some((asker, name, kind)) = self.asking.borrow_mut().take() else { return };
         if asker != client {
             return;
         }
         if !allowed {
             return self.send(client, &ToPhone::Refused);
         }
-        self.allow(client, &name, cx);
+        self.allow(client, &name, kind, cx);
     }
 
     /// Allows a phone: its token, kept as a hash; Settings lists it; it's welcomed.
-    fn allow(&self, client: ClientId, name: &str, cx: &mut App) {
+    fn allow(&self, client: ClientId, name: &str, kind: pairing::DeviceKind, cx: &mut App) {
         let now = crate::worktrees_view::now();
-        let token = self.devices.borrow_mut().allow(name, now);
+        let token = self.devices.borrow_mut().allow(name, kind, now);
         let Some(token) = token else {
             return self
                 .send(client, &ToPhone::Failed { message: "The Mac couldn't make a key for the phone.".into() });
@@ -721,6 +767,7 @@ impl Phones {
             FromPhone::Simulators => crate::phone_sim::simulators(Rc::clone(&self.server), client, cx),
             FromPhone::Sim { udid, watch, width } => self.watch_simulator(client, udid, watch, width, cx),
             FromPhone::SimInput { udid, input } => self.touch_simulator(client, udid, &input, cx),
+            FromPhone::Stats { watch } => self.watch_stats(client, watch, cx),
             FromPhone::Upload { pane, upload, name, mime, size, insert } => {
                 let (worktree, _) = reading(&pane, cx);
                 let Some(worktree) = worktree else {
@@ -1627,6 +1674,75 @@ fn start_ticket(repo: &Path, key: &str, agent: akyba_core::agents::Agent, cx: &m
         .ok()
         .flatten()?;
     Some(pane_id(window, tab))
+}
+
+/// Reads the Mac's stats every couple of seconds and sends them to whoever watches, when they
+/// moved or a while has passed. Runs until dropped.
+fn look_at_stats(server: Rc<Server>, watch: Rc<RefCell<StatsWatch>>, cx: &mut App) -> Task<()> {
+    cx.spawn(async move |cx| {
+        let sampler =
+            cx.background_spawn(async { std::sync::Arc::new(std::sync::Mutex::new(stats::Sampler::new())) }).await;
+        // CPU use needs a moment between two looks before the first one means anything.
+        let mut wait = Duration::from_millis(300);
+        loop {
+            cx.background_executor().timer(wait).await;
+            wait = stats::EVERY;
+            let thermal = thermal_state();
+            let sampling = std::sync::Arc::clone(&sampler);
+            let next = cx
+                .background_spawn(async move {
+                    sampling.lock().unwrap_or_else(std::sync::PoisonError::into_inner).sample(thermal)
+                })
+                .await;
+            let mut watching = watch.borrow_mut();
+            let since = watching.last.as_ref().map_or(Duration::MAX, |(_, at)| at.elapsed());
+            if !stats::worth_sending(watching.last.as_ref().map(|(last, _)| last), &next, since) {
+                continue;
+            }
+            let Ok(json) = serde_json::to_string(&ToPhone::Stats(next.clone())) else { continue };
+            for client in &watching.watchers {
+                server.send_text(*client, json.clone());
+            }
+            watching.last = Some((next, std::time::Instant::now()));
+        }
+    })
+}
+
+/// macOS's thermal state: how hard the Mac cools, and whether it slows itself down.
+fn thermal_state() -> Option<stats::Thermal> {
+    // A spike shows a hot Mac (`AKYBA_FAKE_THERMAL=serious`).
+    if let Ok(fake) = std::env::var("AKYBA_FAKE_THERMAL") {
+        return serde_json::from_value(serde_json::Value::String(fake)).ok();
+    }
+    stats::Thermal::from_raw(objc2_foundation::NSProcessInfo::processInfo().thermalState().0)
+}
+
+/// Which Mac this is: its id kept in the data folder, then its model and system, read in the
+/// background (`system_profiler` takes a moment).
+fn machine(cx: &mut App) -> Rc<RefCell<Option<Machine>>> {
+    let id = settings::data_dir().and_then(|dir| stats::machine_id(&dir.join("machine-id")));
+    let machine = Rc::new(RefCell::new(id.map(|id| Machine { id, model: None, os: None })));
+    if machine.borrow().is_some() {
+        let filling = Rc::clone(&machine);
+        cx.spawn(async move |cx| {
+            let (model, os) = cx
+                .background_spawn(async {
+                    let model = std::process::Command::new("system_profiler")
+                        .args(["SPHardwareDataType", "-json"])
+                        .output()
+                        .ok()
+                        .and_then(|output| stats::model_from_profiler(&String::from_utf8_lossy(&output.stdout)));
+                    (model, stats::os_name())
+                })
+                .await;
+            if let Some(machine) = filling.borrow_mut().as_mut() {
+                machine.model = model;
+                machine.os = os;
+            }
+        })
+        .detach();
+    }
+    machine
 }
 
 /// The Mac's name as people know it (Settings → General → About), else its host name.

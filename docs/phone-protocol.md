@@ -670,7 +670,7 @@ they move and every 10 while they don't. `watch:false`, or the connection closin
 
 - `cpu`: in use across all `cores`, in whole percent. `memory` in bytes, `used` as Activity Monitor's
   Memory Used. `network`: bytes a second in and out over every interface but loopback, since the
-  last one. `disk`: the startup disk in bytes, `free` counting purgeable space as Finder does.
+  last one. `disk`: the startup disk in bytes; `free` leaves out space macOS could purge.
   `uptime` in seconds.
 - `thermal` is macOS's thermal state: `nominal`, `fair`, `serious` (the Mac slows itself down) or
   `critical`. Exact temperatures need an administrator and aren't sent.

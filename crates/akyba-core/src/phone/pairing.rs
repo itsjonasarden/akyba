@@ -46,7 +46,7 @@ pub struct Devices {
 
 impl Devices {
     /// Allows a phone: returns the token to give it, which is shown nowhere else.
-    pub fn allow(&mut self, name: &str, now: i64) -> Option<String> {
+    pub fn allow(&mut self, name: &str, kind: DeviceKind, now: i64) -> Option<String> {
         let token = random_hex(32)?;
         let id = random_hex(8)?;
         self.devices.push(Device {
@@ -55,7 +55,7 @@ impl Devices {
             paired_at: now,
             token_hash: hash(&token),
             push: crate::phone::push::Targets::default(),
-            kind: DeviceKind::Phone,
+            kind,
         });
         Some(token)
     }
@@ -162,7 +162,7 @@ fn random_base32(bytes: usize) -> Option<String> {
     Some(out)
 }
 
-fn random_hex(bytes: usize) -> Option<String> {
+pub(crate) fn random_hex(bytes: usize) -> Option<String> {
     let mut buffer = vec![0; bytes];
     getrandom::fill(&mut buffer).ok()?;
     Some(to_hex(&buffer))
@@ -193,7 +193,7 @@ mod tests {
     #[test]
     fn an_allowed_phone_connects_with_its_token_until_removed() {
         let mut devices = Devices::default();
-        let token = devices.allow("Sam's iPhone", 1_700_000_000).expect("a token");
+        let token = devices.allow("Sam's iPhone", DeviceKind::Phone, 1_700_000_000).expect("a token");
         assert_eq!(token.len(), 64);
         let device = devices.with_token(&token).expect("the phone").clone();
         assert_eq!(device.name, "Sam's iPhone");
@@ -207,7 +207,7 @@ mod tests {
     #[test]
     fn keeps_only_the_tokens_hash() {
         let mut devices = Devices::default();
-        let token = devices.allow("phone", 0).expect("a token");
+        let token = devices.allow("phone", DeviceKind::Phone, 0).expect("a token");
         let saved = serde_json::to_string(&devices).expect("serialises");
         assert!(!saved.contains(&token));
         let loaded: Devices = serde_json::from_str(&saved).expect("loads");
@@ -217,8 +217,8 @@ mod tests {
     #[test]
     fn each_phone_gets_its_own_token() {
         let mut devices = Devices::default();
-        let one = devices.allow("one", 0).expect("a token");
-        let two = devices.allow("two", 0).expect("a token");
+        let one = devices.allow("one", DeviceKind::Phone, 0).expect("a token");
+        let two = devices.allow("two", DeviceKind::Phone, 0).expect("a token");
         assert_ne!(one, two);
         assert_eq!(devices.with_token(&two).map(|device| device.name.as_str()), Some("two"));
     }
