@@ -95,7 +95,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - ⌘-click a link to open it, a pull request linked as `#123` too.
 - Each pane lists the servers its agent runs in its ⋯, named after their app and port (`web :5173`);
   click one to open it. The repo's Docker Compose services (`postgres :5432`) sit in the bar at the bottom.
-- **Groups**, under the folder's header in the sidebar (each section there, Groups and Files, folds under its chevron): put panes together however you like, whatever branch each works
+- **Groups**, under the folder's header in the sidebar (it folds under its chevron): put panes together however you like, whatever branch each works
   on. The + beside Groups makes one; a pane's ⋯ (or a right click on its header) adds it to a group,
   a new one, or takes it out. Panes in no group are under Ungrouped, first in the list. Pick a group
   and the grid shows only its panes, in the layout you left them in; each row shows its agents'
@@ -146,14 +146,14 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 ## Review
 
 - **Changes**: every changed file, for your uncommitted work or the whole branch, with a diff for
-  each and checkboxes to stage them.
+  each and checkboxes to stage them. "Review this branch", under them, reviews everything the branch
+  has that the default branch hasn't, uncommitted work too.
 - **Comments for the agent**: the + beside a line in the diff (or a selection of lines) takes a
   comment, as in a pull request review. "Send to the agent" gives them all to the agent working there
   in one message, each with its file, lines and code; with no agent there, a new pane starts one.
 - **One change at a time**: click a line in the review to pick its change, then stage just that one,
   or revert it, leaving the file's other changes as they are. A revert can be undone.
-- **Compare with anything**: "Compare with a branch or commit" (the repo's right-click menu, or the button under
-  Changes) reviews everything that differs from a branch, tag or commit, uncommitted work too.
+- **Compare with anything**: "Compare with a branch or commit" (the repo's right-click menu) reviews everything that differs from a branch, tag or commit, uncommitted work too.
 - **Undo a turn**: Akyba saves a worktree's files when its agent starts a turn and when it ends it
   (in git, under its own `refs/akyba/`, touching no branch and running no hook). The pane's ↶ puts
   back exactly the files that turn changed, however it changed them, after asking (it says which
@@ -174,7 +174,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   how many in their header, and their ⋯ says with which worktrees.
 - **What was asked** (Claude Code): each file in the review says what you asked that changed it,
   read from the session's transcript on your Mac.
-- **History** (click the branch's name, under Changes or in the status bar): every branch as a graph, with tags, authors and dates; click a commit for its diff.
+- **History** (click the branch in the status bar): every branch as a graph, with tags, authors and dates; click a commit for its diff.
 - **Impact**: every file that depends on what changed, nearest first, following imports in
   JavaScript and TypeScript (with `tsconfig` aliases and a monorepo's packages), Rust and Python. In a
   dbt project it follows the lineage down to the exposures (dashboards, apps) that read it.

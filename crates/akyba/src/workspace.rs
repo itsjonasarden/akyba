@@ -1561,7 +1561,7 @@ impl Workspace {
 
     /// Reviewing a change opens it in the editor panel; new changes refresh an open review.
     fn follow_changes(changes: &Entity<ChangesView>, window: &mut Window, cx: &mut Context<Self>) -> Subscription {
-        cx.subscribe_in(changes, window, |this, changes, event: &ChangesEvent, window, cx| match event {
+        cx.subscribe_in(changes, window, |this, changes, event: &ChangesEvent, _, cx| match event {
             ChangesEvent::Open { files, scope, path } => {
                 let repo = changes.read(cx).repo().to_owned();
                 this.editor.update(cx, |editor, cx| editor.review(files.clone(), scope, path, &repo, cx));
@@ -1570,17 +1570,6 @@ impl Workspace {
             }
             ChangesEvent::Updated { files, scope } => {
                 this.editor.update(cx, |editor, cx| editor.refresh_review(files.clone(), scope.clone(), cx));
-            }
-            ChangesEvent::History { repo } => {
-                this.editor.update(cx, |editor, cx| editor.show_history(repo, cx));
-                this.show_editor();
-                cx.notify();
-            }
-            ChangesEvent::Impact { repo } => {
-                this.show_impact(repo, cx);
-            }
-            ChangesEvent::Compare { repo } => {
-                crate::palette::compare(cx.weak_entity(), repo.clone(), window, cx);
             }
         })
     }
@@ -3775,7 +3764,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Whether a section of the sidebar is open for the repo showing: Groups and Files at first,
+    /// Whether a section of the sidebar that folds is open for the repo showing: Groups at first,
     /// the rest folded.
     fn section_open(&self, key: &str) -> bool {
         let at_first = key != "pull-requests";
@@ -3802,20 +3791,7 @@ impl Workspace {
                 }),
             )
         };
-        let open = self.section_open("files");
-        // The chevron that folds the files away, where every section's is.
-        let fold = div()
-            .id("files-fold")
-            .flex()
-            .flex_none()
-            .items_center()
-            .h(len(chrome::CONTROL_HEIGHT))
-            .pl(len(space::SPACE_2))
-            .cursor_pointer()
-            .child(chrome::fold_chevron(open))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_section("files", cx)));
         chrome::tab_row()
-            .child(fold)
             .child(tab("Files", SidebarTab::Files, cx).on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &gpui_kit::MouseDownEvent, _, cx| {
@@ -5957,7 +5933,7 @@ impl Workspace {
             SidebarTab::Changes => changes.into_any_element(),
         };
         let header = self.render_sidebar_header(cx);
-        let sidebar = chrome::sidebar(header, groups, switch, self.section_open("files").then_some(content));
+        let sidebar = chrome::sidebar(header, groups, switch, Some(content));
         let work = div().size_full().when(panels.sidebar, |main| main.pl(half_gap)).child(
             v_resizable("main")
                 .with_handle_appearance(chrome::quiet_resize_handle())

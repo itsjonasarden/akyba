@@ -268,6 +268,15 @@ pub fn merge_base(repo: &Path) -> Option<String> {
     run(repo, &["merge-base", "HEAD", &default_branch]).map(|sha| sha.trim().to_owned())
 }
 
+/// How many commits the current branch has that the default branch hasn't: 0 on the default
+/// branch itself, or when there's no default branch to compare with.
+pub fn commits_past_base(repo: &Path) -> usize {
+    merge_base(repo)
+        .and_then(|base| run(repo, &["rev-list", "--count", &format!("{base}..HEAD")]))
+        .and_then(|count| count.trim().parse().ok())
+        .unwrap_or(0)
+}
+
 /// The main checkout of the repository `dir` is in: itself for a normal checkout, the original
 /// for a linked worktree (`git worktree add`), so a ticket's worktree belongs to its repository.
 pub fn main_worktree(dir: &Path) -> Option<PathBuf> {

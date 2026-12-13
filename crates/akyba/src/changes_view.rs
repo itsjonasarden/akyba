@@ -31,12 +31,6 @@ pub enum ChangesEvent {
     Open { files: Vec<DiffFile>, scope: Scope, path: String },
     /// The changes were read again; an open review should show the new ones.
     Updated { files: Vec<DiffFile>, scope: Scope },
-    /// Show the repository's history.
-    History { repo: PathBuf },
-    /// Show what the changes reach.
-    Impact { repo: PathBuf },
-    /// Pick a branch, tag or commit to compare with.
-    Compare { repo: PathBuf },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -66,7 +60,8 @@ pub struct ChangesView {
     files: Vec<DiffFile>,
     /// What git says about each changed file, by path from the repository's top.
     changes: HashMap<String, Change>,
-    branch: Option<String>,
+    /// Commits on this branch the default branch hasn't, so there's a branch to review.
+    commits_past_base: usize,
     collapsed: HashSet<Group>,
     items: Vec<Item>,
     selected: Option<String>,
@@ -89,7 +84,7 @@ impl ChangesView {
             repo: repo.to_owned(),
             files: Vec::new(),
             changes: HashMap::new(),
-            branch: None,
+            commits_past_base: 0,
             collapsed: HashSet::new(),
             items: Vec::new(),
             selected: None,
@@ -106,20 +101,20 @@ impl ChangesView {
         let repo = self.repo.clone();
         let branch_too = self.reviewing_branch;
         cx.spawn(async move |this, cx| {
-            let (files, changes, branch, branch_files) = cx
+            let (files, changes, commits_past_base, branch_files) = cx
                 .background_spawn(async move {
                     let files = DiffFile::parse(&git::patch(&repo, Scope::Uncommitted)).unwrap_or_default();
                     let changes: HashMap<String, Change> =
                         git::changes(&repo).into_iter().map(|change| (change.path.clone(), change)).collect();
                     let branch_files =
                         branch_too.then(|| DiffFile::parse(&git::patch(&repo, Scope::Branch)).unwrap_or_default());
-                    (files, changes, git::branch(&repo), branch_files)
+                    (files, changes, git::commits_past_base(&repo), branch_files)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.files = files;
                 this.changes = changes;
-                this.branch = branch;
+                this.commits_past_base = commits_past_base;
                 this.loaded = true;
                 this.rebuild_items();
                 cx.emit(ChangesEvent::Updated { files: this.files.clone(), scope: Scope::Uncommitted });
@@ -324,47 +319,29 @@ impl ChangesView {
     }
 
     /// The branch, and its whole diff as a review.
-    fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(len(space::SPACE_2))
-            .p(len(space::SPACE_1))
-            .pl(len(space::SPACE_3))
-            .border_t_1()
-            .border_color(crate::chrome::line::inside())
-            .child(chrome::icon("git-branch", icon::MD, theme::color(color::INK_FAINT)))
-            // The branch opens its history, as the status bar's does.
-            .child(
+    fn render_footer(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        // Only when there's something to review: work not yet committed, or commits of its own.
+        (!self.files.is_empty() || self.commits_past_base > 0).then(|| {
+            // An action, as the sidebar's rows are: its mark and words, lit under the pointer.
+            div().flex_none().pt(len(space::SPACE_1)).border_t_1().border_color(crate::chrome::line::inside()).child(
                 div()
-                    .id("changes-branch")
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
+                    .id("review-branch")
+                    .flex()
+                    .items_center()
+                    .gap(len(space::SPACE_2))
+                    .h(px(akyba_design::size::ROW))
+                    .px(len(space::SPACE_2))
+                    .rounded(theme::corner(akyba_design::radius::RADIUS_SM))
                     .cursor_pointer()
-                    .text_scale(text::META)
-                    .text_color(theme::color(color::INK_MUTED))
-                    .hover(|style| style.text_color(theme::color(color::INK)))
-                    .tooltip(chrome::tip_for("History", crate::workspace::ShowHistory))
-                    .on_click(cx.listener(|this, _, _, cx| cx.emit(ChangesEvent::History { repo: this.repo.clone() })))
-                    .child(self.branch.clone().unwrap_or_else(|| "No branch".to_owned())),
-            )
-            .child(
-                chrome::icon_button("impact", "waypoints", true)
-                    .tooltip(chrome::tip_for("Impact of the changes", crate::workspace::ShowImpact))
-                    .on_click(cx.listener(|this, _, _, cx| cx.emit(ChangesEvent::Impact { repo: this.repo.clone() }))),
-            )
-            .child(
-                chrome::icon_button("branch-diff", "git-pull-request", true)
-                    .tooltip(chrome::tip("Review the whole branch's diff"))
+                    .text_scale(text::LABEL)
+                    .text_color(theme::color(color::INK))
+                    .hover(|style| style.bg(theme::fill_hover()))
+                    .child(chrome::icon("git-pull-request", icon::SM, theme::color(color::INK_MUTED)))
+                    .child("Review this branch")
+                    .tooltip(chrome::tip("Everything this branch changed, committed or not, as a review"))
                     .on_click(cx.listener(|this, _, _, cx| this.review_branch(cx))),
             )
-            .child(
-                chrome::icon_button("compare", "git-compare", true)
-                    .tooltip(chrome::tip("Compare with a branch, tag or commit"))
-                    .on_click(cx.listener(|this, _, _, cx| cx.emit(ChangesEvent::Compare { repo: this.repo.clone() }))),
-            )
+        })
     }
 }
 
@@ -453,6 +430,6 @@ impl Render for ChangesView {
                     .text_color(theme::color(color::RED))
                     .child(problem)
             }))
-            .child(self.render_footer(cx))
+            .children(self.render_footer(cx))
     }
 }

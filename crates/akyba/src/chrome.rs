@@ -876,7 +876,7 @@ pub fn dialog(
 }
 
 /// The sidebar: the folder's header, the repo's groups, then the Files / Changes tabs and what the
-/// one picked shows (none while that's folded), each set off by a line, on a card like the panes'.
+/// one picked shows, each set off by a line, on a card like the panes'.
 pub fn sidebar(
     header: impl IntoElement,
     groups: impl IntoElement,
@@ -964,10 +964,18 @@ pub fn section_header(
         .h(len(CONTROL_HEIGHT))
         .pl(len(space::SPACE_2))
         .cursor_pointer()
-        .text_scale(text::META)
         .child(fold_chevron(open))
-        .child(div().text_color(theme::color(color::INK_MUTED)).child(title.to_owned()))
-        .children(count.map(|count| div().text_color(theme::color(color::INK_FAINT)).child(count.to_string())))
+        // The title as the Files and Changes tabs write theirs; the count quieter.
+        .child(
+            div()
+                .text_scale(text::LABEL)
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .text_color(theme::color(color::INK_MUTED))
+                .child(title.to_owned()),
+        )
+        .children(count.map(|count| {
+            div().text_scale(text::META).text_color(theme::color(color::INK_FAINT)).child(count.to_string())
+        }))
 }
 
 /// The chevron of a section that folds.
