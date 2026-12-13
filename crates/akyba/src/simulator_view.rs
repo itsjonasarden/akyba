@@ -296,6 +296,11 @@ fn placed(room: Bounds<Pixels>, width: f64, height: f64) -> Bounds<Pixels> {
     } else {
         (room_width, room_width / ratio.max(0.01))
     };
+    // A room already the screen's shape, give or take a point of rounding, is filled: the screen
+    // then sits where its room does, to the pixel.
+    if (room_width - w).abs() < 1.5 && (room_height - h).abs() < 1.5 {
+        return room;
+    }
     Bounds::new(
         point(room.origin.x + px((room_width - w) / 2.), room.origin.y + px((room_height - h) / 2.)),
         gpui_kit::size(px(w), px(h)),

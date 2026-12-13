@@ -367,46 +367,43 @@ impl Render for TicketsView {
         let problem = state.problem().map(str::to_owned);
         let connected = state.connected();
         let list = Self::render_list(&tickets, &running, state_name, state.several(), cx);
-        // Beside a simulator, the panel's tabs stand where its title was.
-        let tabs = workspace.update(cx, |workspace, cx| workspace.render_right_tabs(cx));
+        // The panel's tabs when a simulator has one too (as the sidebar's Files | Changes), else the
+        // title.
+        let head = workspace.update(cx, |workspace, cx| workspace.render_right_head(Some("Your issues"), cx));
+        let refresh = chrome::icon_button("tickets-refresh", "refresh-cw", true)
+            .tooltip(chrome::tip("Read the issues again"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                let _ = this.workspace.update(cx, Workspace::refresh_tickets);
+            }));
+        let filter_button = self.render_filter_button(filter.count(), cx);
         chrome::panel()
             .pb(len(space::SPACE_1))
             .gap(len(space::SPACE_1))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(len(space::SPACE_2))
-                    .h(len(chrome::CONTROL_HEIGHT))
-                    .pl(len(space::SPACE_2))
-                    .map(|head| match tabs {
-                        Some(tabs) => head.child(div().flex_1().child(tabs)),
-                        None => head.child(
-                            div().flex_1().text_scale(text::LABEL).font_weight(FontWeight::MEDIUM).child("Your issues"),
-                        ),
-                    })
-                    .when(connected, |head| {
-                        head.child(self.render_filter_button(filter.count(), cx)).child(
-                            chrome::icon_button("tickets-refresh", "refresh-cw", true)
-                                .tooltip(chrome::tip("Read the issues again"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    let _ = this.workspace.update(cx, Workspace::refresh_tickets);
-                                })),
-                        )
-                    }),
-            )
+            .children(head)
+            // The search, with the filter and refresh at its row's end.
             .when(connected, |panel| {
                 panel.child(
                     div()
                         .flex()
+                        .flex_none()
                         .items_center()
-                        .gap(len(space::SPACE_2))
-                        .h(len(chrome::CONTROL_HEIGHT))
-                        .px(len(space::SPACE_2))
-                        .rounded(theme::corner(radius::RADIUS_SM))
-                        .bg(theme::fill_control())
-                        .child(chrome::icon("search", icon::SM, theme::color(color::INK_FAINT)))
-                        .child(div().flex_1().child(Input::new(&self.search).appearance(false))),
+                        .gap(len(space::SPACE_1))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_1()
+                                .min_w_0()
+                                .items_center()
+                                .gap(len(space::SPACE_2))
+                                .h(len(chrome::CONTROL_HEIGHT))
+                                .px(len(space::SPACE_2))
+                                .rounded(theme::corner(radius::RADIUS_SM))
+                                .bg(theme::fill_control())
+                                .child(chrome::icon("search", icon::SM, theme::color(color::INK_FAINT)))
+                                .child(div().flex_1().child(Input::new(&self.search).appearance(false))),
+                        )
+                        .child(filter_button)
+                        .child(refresh),
                 )
             })
             .when(connected && self.filtering, |panel| panel.child(self.render_filters(&all, &filter, cx)))

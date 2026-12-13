@@ -69,7 +69,7 @@ use std::borrow::Cow;
 
 use gpui_kit::{
     App, AppContext as _, Bounds, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowBackgroundAppearance,
-    WindowBounds, WindowOptions, actions, point, px, size,
+    WindowBounds, WindowOptions, actions, point, px,
 };
 
 use crate::app_view::AppView;
@@ -311,7 +311,7 @@ fn open_main_window(project: Option<std::path::PathBuf>, cx: &mut App) {
             // Centred in the title bar, as far in from the side as from the top.
             traffic_light_position: Some(point(px(14.), px(13.))),
         }),
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1600.), px(1000.)), cx))),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, spike::window_size(), cx))),
         // Opaque: the theme paints its own ground over the whole window, so a desktop blur behind
         // it was never seen, and it cost WindowServer a pass on every frame the terminals drew.
         window_background: WindowBackgroundAppearance::Opaque,

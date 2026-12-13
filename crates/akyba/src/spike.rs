@@ -77,10 +77,11 @@
 //! - `AKYBA_SIMULATOR_MARKS="tap:110,140;swipe:330,600,330,520"` draws an agent's touches on the
 //!   shown simulator after `AKYBA_SIMULATOR_MARKS_AFTER` seconds (else 5), as if they landed.
 //! - `AKYBA_NEW_SIMULATOR=1` makes a fresh simulator for the focused pane, as New simulator would.
+//! - `AKYBA_WINDOW=1600x700` opens the window at that size in points (else 1600×1000).
 //! - `AKYBA_SIMULATOR=<udid>[,<udid>…]` gives panes without a simulator those booted ones, in order,
 //!   as their Simulator menus would; `AKYBA_SIMULATOR_PINNED=1` pins the sidebar's,
 //!   `AKYBA_SIMULATOR_HIDDEN=1` closes its view; `AKYBA_RIGHT_TAB=tickets` puts the right panel back on
-//!   the tickets.
+//!   the tickets once a simulator is given.
 //! - `AKYBA_MENU=new-agent|pane|repo|pr|comments|simulator` opens that button's menu (`pr` and `comments` on the
 //!   first pane with a pull request, or with review comments) after 2 seconds (`AKYBA_MENU_PICK=2`
 //!   picks its third line instead).
@@ -313,7 +314,16 @@ fn maximize_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
     }
     if std::env::var("AKYBA_RIGHT_TAB").is_ok_and(|tab| tab == "tickets") {
         cx.spawn_in(window, async move |workspace, cx| {
-            cx.background_executor().timer(Duration::from_secs(5)).await;
+            // Once a simulator is given (its tab opens then), and a second later.
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                match workspace.update(cx, |workspace, _| workspace.simulator_tab_applies()) {
+                    Ok(true) => break,
+                    Ok(false) => {}
+                    Err(_) => return,
+                }
+            }
+            cx.background_executor().timer(Duration::from_secs(2)).await;
             let _ = workspace.update(cx, |workspace, cx| workspace.choose_right_tab(false, cx));
         })
         .detach();
@@ -782,3 +792,13 @@ fn capture<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
 
 #[cfg(not(feature = "capture"))]
 fn capture<T: 'static>(_: &mut Window, _: &mut Context<T>) {}
+
+/// The window's size: `AKYBA_WINDOW=<width>x<height>` in points for a spike, else 1600×1000.
+pub fn window_size() -> gpui_kit::Size<gpui_kit::Pixels> {
+    let asked = std::env::var("AKYBA_WINDOW").ok().and_then(|size| {
+        let (width, height) = size.split_once('x')?;
+        Some((width.trim().parse::<f32>().ok()?, height.trim().parse::<f32>().ok()?))
+    });
+    let (width, height) = asked.unwrap_or((1600., 1000.));
+    gpui_kit::size(gpui_kit::px(width), gpui_kit::px(height))
+}

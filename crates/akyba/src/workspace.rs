@@ -631,7 +631,7 @@ struct SidebarSimulator {
     hidden: bool,
     /// The simulator being read for the view, so a render doesn't read it twice.
     reading: Option<String>,
-    /// The right panel's width and height as last drawn, for the screen's size at the phone's
+    /// The room under the Simulator tab's row as last drawn, for the screen's size at the phone's
     /// proportions.
     room: std::rc::Rc<std::cell::Cell<gpui_kit::Size<Pixels>>>,
 }
@@ -4791,41 +4791,58 @@ impl Workspace {
         }
         let on_simulator = self.on_simulator_tab();
         let tab = |label: &'static str, simulator: bool, cx: &mut Context<Self>| {
+            // As the sidebar's Files | Changes: equal halves of the row, labels centred.
             chrome::tab(label, on_simulator == simulator)
-                .px(len(space::SPACE_3))
+                .flex_1()
+                .px(len(space::SPACE_4))
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| this.choose_right_tab(simulator, cx)))
         };
         Some(
-            chrome::tab_row().child(tab("Your issues", false, cx)).child(tab("Simulator", true, cx)).into_any_element(),
+            // As far under the card's 1pt edge as the sidebar's row stands under its 1pt section
+            // line: the card's padding counts its edge, the sidebar's gap doesn't.
+            chrome::tab_row()
+                .w_full()
+                .mt(px(1.))
+                .child(tab("Your issues", false, cx))
+                .child(tab("Simulator", true, cx))
+                .into_any_element(),
         )
     }
 
     /// The right panel: the tickets, or the simulator on its tab, measured as it's drawn for the
     /// simulator's screen.
     fn render_right_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let room = std::rc::Rc::clone(&self.sidebar_simulator.room);
-        let measure = gpui_kit::canvas(
-            move |bounds, window, _| {
-                if room.replace(bounds.size) != bounds.size {
-                    window.refresh();
-                }
-            },
-            |_, (), _, _| {},
-        )
-        .absolute()
-        .size_full();
         let content = if self.on_simulator_tab() {
             self.render_simulator_card(cx)?
         } else {
             self.tickets_view.clone()?.into_any_element()
         };
-        Some(div().relative().size_full().flex().flex_col().child(measure).child(content).into_any_element())
+        Some(content)
     }
 
-    /// The Simulator tab: the tabs when the tickets have one too, the simulator's name with the pane it
-    /// belongs to as a tag (its iOS in a tooltip), Home, the pin and ×, then the screen as wide as the
-    /// panel at the phone's proportions.
+    /// The right panel's top: its two tabs when both apply, nothing else on their row; else, for the
+    /// tickets alone, their title.
+    pub fn render_right_head(&self, title: Option<&'static str>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.render_right_tabs(cx).or_else(|| {
+            title.map(|title| {
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(len(chrome::CONTROL_HEIGHT))
+                    .pl(len(space::SPACE_2))
+                    .text_scale(text::LABEL)
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(title)
+                    .into_any_element()
+            })
+        })
+    }
+
+    /// The Simulator tab: the tabs when the tickets have one too, a row with the simulator's name and
+    /// the pane it belongs to as a tag (its iOS in a tooltip), Home, the pin and ×, then the screen
+    /// centred in the room under it at the phone's proportions, as large as fits.
     fn render_simulator_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let shown = &self.sidebar_simulator;
         let tab = shown.tab?;
@@ -4838,27 +4855,33 @@ impl Workspace {
             (simulator.name.clone(), simulator.runtime.clone(), ratio, read.said().map(str::to_owned))
         };
         let pinned = shown.pinned;
+        // The room under the row, as last drawn. The screen keeps a margin as wide as the card's
+        // padding, and its 1pt hairline, clear of every edge; in whole points, and even spare on each
+        // axis, so it sits in the middle to the pixel.
         let room = shown.room.get();
-        let tabs = self.render_right_tabs(cx);
-        // The screen fills the card's inside: the panel (measured inside its gap) less the card's
-        // padding and the screen's hairline. It's never taller than the panel leaves it.
-        let inside = (f32::from(room.width) - space::SPACE_1 * 2. - 2.).max(80.);
-        let above = chrome::CONTROL_HEIGHT * if tabs.is_some() { 2. } else { 1. } + space::SPACE_1 * 4. + 4.;
-        let screen = (inside * ratio).min((f32::from(room.height) - above).max(160.));
+        let (room_width, room_height) = (f32::from(room.width).floor(), f32::from(room.height).floor());
+        let (widest, tallest) = (room_width - space::SPACE_1 * 2. - 2., room_height - space::SPACE_1 * 2. - 2.);
+        let (mut screen_width, mut screen_height) = if widest * ratio <= tallest {
+            (widest, (widest * ratio).floor())
+        } else {
+            let width = (tallest / ratio.max(0.01)).floor();
+            (width, (width * ratio).floor())
+        };
+        let odd = |spare: f32| spare.round().rem_euclid(2.) > 0.5;
+        if odd(room_width - screen_width) {
+            screen_width -= 1.;
+        }
+        if odd(room_height - screen_height) {
+            screen_height -= 1.;
+        }
         let home = view.clone();
-        let header = div()
+        let row = div()
             .flex()
             .flex_none()
             .items_center()
             .gap(len(space::SPACE_1))
             .h(len(chrome::CONTROL_HEIGHT))
-            // The phone glyph's outline lines up with the screen's hairline below it: the glyph is
-            // drawn inside its box, and the hairline sits 1pt outside the card's content edge.
-            .child(div().flex_none().ml(px(-2.)).child(chrome::icon(
-                "smartphone",
-                icon::SM,
-                theme::color(color::INK_MUTED),
-            )))
+            .pl(len(space::SPACE_2))
             .child(
                 div()
                     .id("simulator-name")
@@ -4890,20 +4913,36 @@ impl Workspace {
                     .tooltip(chrome::tip_for("Close the simulator view (it keeps running)", ShowSimulator))
                     .on_click(cx.listener(|this, _, _, cx| this.close_simulator_tab(cx))),
             );
-        // As tall as its tabs, header and screen (a panel otherwise fills the column). The screen's
-        // hairline sits as far from the card's edge at the foot as at the sides: the side padding,
-        // plus the hairline's own pixel.
+        // The room under the row, measured as it's drawn, sizes the screen.
+        let measured = std::rc::Rc::clone(&self.sidebar_simulator.room);
+        let measure = gpui_kit::canvas(
+            move |bounds, window, _| {
+                if measured.replace(bounds.size) != bounds.size {
+                    window.refresh();
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let body = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(measure)
+            .child(div().flex_none().w(px(screen_width.max(40.))).h(px(screen_height.max(80.))).child(view));
         let card = chrome::panel()
-            .flex_none()
-            .h_auto()
+            .pb(len(space::SPACE_1))
             .gap(len(space::SPACE_1))
-            .pb(len(space::SPACE_1) + px(1.))
-            .children(tabs)
-            .child(header)
+            .children(self.render_right_head(None, cx))
+            .child(row)
             .children(said.map(|said| {
-                div().px(len(space::SPACE_1)).text_scale(text::META).text_color(theme::color(color::RED)).child(said)
+                div().px(len(space::SPACE_2)).text_scale(text::META).text_color(theme::color(color::RED)).child(said)
             }))
-            .child(div().flex_none().h(px(screen)).child(view));
+            .child(body);
         Some(card.into_any_element())
     }
 
