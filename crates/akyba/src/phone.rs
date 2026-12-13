@@ -1049,11 +1049,20 @@ fn list_json(cx: &App) -> Option<String> {
 }
 
 /// What a pane waits for, as phones show it: what its hooks said, with the answers on its screen;
-/// else, when Claude's selector is on the screen without a hook having said so (a question, a plan
-/// to approve, an older plugin), that question and its answers.
+/// else, when a selector is on the screen without a hook having said so (a question, a plan to
+/// approve, an older plugin, a subagent asking after the turn ended), that question and its answers.
 fn waiting_for(pane: &PhonePane, cx: &App) -> Option<protocol::Waiting> {
     let screen = pane.view.read(cx).terminal().screen_text();
-    if let Some(waiting) = &pane.waiting {
+    // A pane that needs you while its last word was a turn's end has been asked something since
+    // (a subagent's permission, after the main agent's turn ended): the screen says what.
+    let needs_you = pane.view.read(cx).state == akyba_core::agent_state::AgentState::NeedsYou;
+    let stale = needs_you
+        && matches!(
+            &pane.waiting,
+            Some(akyba_core::waiting::Waiting::Done(_) | akyba_core::waiting::Waiting::Failed(_))
+        )
+        && akyba_core::choices::selector(&screen).is_some();
+    if let Some(waiting) = pane.waiting.as_ref().filter(|_| !stale) {
         return Some(protocol::Waiting::of(waiting).with_choices(&screen));
     }
     let (question, choices) = akyba_core::choices::selector(&screen)?;
