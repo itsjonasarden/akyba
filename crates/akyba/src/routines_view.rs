@@ -711,7 +711,7 @@ impl RoutinesView {
     fn render_menu(&self, routine: &Routine, cx: &mut Context<Self>) -> AnyElement {
         let items: Vec<crate::menu::Item> = vec![
             Some((
-                if routine.on { "circle-dot" } else { "rotate-ccw" },
+                if routine.on { "pause" } else { "play" },
                 if routine.on { "Pause" } else { "Resume" },
                 Box::new(PauseAutomation),
             )),
