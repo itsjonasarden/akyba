@@ -1630,11 +1630,6 @@ fn code_line(
                 code.geometry.clone(),
             )
         }));
-    let gutters_width = if code.line_number {
-        code.gutter_width * gutters.iter().flatten().count() as f32
-    } else {
-        px(0.)
-    };
     let indicator = match code.change_indicator {
         DiffChangeIndicator::Signs => div()
             .w_4()
@@ -1658,8 +1653,9 @@ fn code_line(
         code.hover_highlight,
         DiffHoverHighlight::Line | DiffHoverHighlight::Both
     );
-    let add_button =
-        add_annotation_button(file, side, ix, gutters_width + code.rem / 2., &code, cx);
+    // Akyba's patch: the add button sits in the line-number gutter, where a review's comments
+    // start, instead of over the line's first characters.
+    let add_button = add_annotation_button(file, side, ix, code.rem / 4., &code, cx);
     h_flex()
         .id("line-row")
         .group("diff-line")

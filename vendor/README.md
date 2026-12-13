@@ -42,6 +42,7 @@ macOS's fast path and gave WindowServer a blur pass on every frame.
 widgets are built on, copied here so its diff can take the review Akyba draws. The root
 `Cargo.toml` points at it with `[patch.crates-io]` too. Its changes, each marked "Akyba's patch":
 
-- none yet.
+- `src/diff/mod.rs`: a review's add button sits in the line-number gutter, where comments start,
+  instead of over the start of the line's code.
 
 To move to a newer GPUI or gpui-component: copy the new crates here, then re-apply the changes above.
