@@ -7760,6 +7760,11 @@ impl Workspace {
             })
         });
         let Some((pane, permission)) = first else { return };
+        if what == "close" {
+            self.remote_pane = Some((pane, permission));
+            self.close_remote(window, cx);
+            return;
+        }
         if what == "new-agent" {
             crate::ticket_picker::open(cx.weak_entity(), false, window, cx);
             return;
