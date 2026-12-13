@@ -3856,7 +3856,8 @@ impl Workspace {
 
     /// The agents waiting for you, for the list: what each waits for, where it works.
     pub fn waiting_rows(&self, cx: &gpui_kit::App) -> Vec<crate::queue_view::Row> {
-        self.all_tabs()
+        let mut rows: Vec<crate::queue_view::Row> = self
+            .all_tabs()
             .into_iter()
             .filter_map(|tab| {
                 let view = self.terminals.get(&tab)?.read(cx);
@@ -3870,7 +3871,7 @@ impl Workspace {
                     Vec::new()
                 };
                 Some(crate::queue_view::Row {
-                    tab,
+                    at: crate::queue_view::At::Here(tab),
                     name: self.tab_name(tab, cx),
                     place: self.place(tab, cx),
                     state: view.state,
@@ -3878,7 +3879,87 @@ impl Workspace {
                     choices,
                 })
             })
+            .collect();
+        rows.extend(Self::waiting_rows_there(cx));
+        rows
+    }
+
+    /// Every linked Mac's agents that wait for you, after this Mac's in the list.
+    fn waiting_rows_there(cx: &gpui_kit::App) -> Vec<crate::queue_view::Row> {
+        let Some(machines) = cx.try_global::<crate::machines::Machines>() else { return Vec::new() };
+        machines
+            .list
+            .iter()
+            .flat_map(|machine| {
+                machine.panes.iter().filter(|pane| pane.state().asks_for_you()).map(|pane| {
+                    let repo =
+                        machine.repos.iter().find(|repo| repo.id == pane.repo).map_or("", |repo| repo.name.as_str());
+                    let choices = pane
+                        .waiting
+                        .as_ref()
+                        .map(|waiting| {
+                            waiting
+                                .choices
+                                .iter()
+                                .map(|choice| akyba_core::choices::Choice {
+                                    key: choice.key.clone(),
+                                    label: choice.label.clone(),
+                                    moves: None,
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    crate::queue_view::Row {
+                        at: crate::queue_view::At::There(machine.key, pane.id.clone()),
+                        name: pane.name.clone(),
+                        place: format!("{repo} on {}", machine.saved.name),
+                        state: pane.state(),
+                        waiting: pane.waiting.as_ref().map(akyba_core::phone::remote::Waiting::read),
+                        choices,
+                    }
+                })
+            })
             .collect()
+    }
+
+    /// Answers a waiting agent's permission, here or on a linked Mac.
+    pub fn answer_at(&mut self, at: &crate::queue_view::At, allow: bool, cx: &mut Context<Self>) {
+        match at {
+            crate::queue_view::At::Here(tab) => {
+                let _ = self.answer_permission(*tab, allow, cx);
+            }
+            crate::queue_view::At::There(key, pane) => {
+                crate::machines::tell(
+                    *key,
+                    &akyba_core::phone::protocol::FromPhone::Answer { pane: pane.clone(), allow },
+                    cx,
+                );
+            }
+        }
+    }
+
+    /// Picks one of a waiting agent's answers, here or on a linked Mac.
+    pub fn choose_at(&mut self, at: &crate::queue_view::At, key: &str, cx: &mut Context<Self>) {
+        match at {
+            crate::queue_view::At::Here(tab) => {
+                let _ = self.choose(*tab, key, cx);
+            }
+            crate::queue_view::At::There(machine, pane) => {
+                let choose = akyba_core::phone::protocol::FromPhone::Choose { pane: pane.clone(), key: key.to_owned() };
+                crate::machines::tell(*machine, &choose, cx);
+            }
+        }
+    }
+
+    /// Shows a waiting agent's pane, here or on a linked Mac.
+    pub fn go_to(&mut self, at: &crate::queue_view::At, window: &mut Window, cx: &mut Context<Self>) {
+        match at {
+            crate::queue_view::At::Here(tab) => {
+                self.leave_remote(cx);
+                self.go_to_tab(*tab, window, cx);
+            }
+            crate::queue_view::At::There(key, pane) => self.show_remote_pane(*key, pane, window, cx),
+        }
     }
 
     /// Every pane, for Send to several agents: where it works, and what a message would do there.
@@ -7894,6 +7975,8 @@ impl Workspace {
             crate::machines::tell(key, &read, cx);
         } else if what == "changes" {
             self.review_first_change(cx);
+        } else if what == "waiting" {
+            crate::queue_view::open(cx.weak_entity(), window, cx);
         } else if what == "issues" {
             self.open_tickets(window, cx);
         } else if what == "repo-menu" {
@@ -8391,19 +8474,37 @@ impl Workspace {
         )
     }
 
+    /// The next agent that asks for you, after the one in front: this Mac's panes, then each linked
+    /// Mac's, round again.
     fn next_attention(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let order = self.all_tabs();
-        let start =
-            self.layout.focused_tab().and_then(|front| order.iter().position(|t| *t == front)).map_or(0, |i| i + 1);
-        let target = order
-            .iter()
-            .cycle()
-            .skip(start)
-            .take(order.len())
-            .find(|tab| self.tab_state(**tab, cx).asks_for_you())
-            .copied();
-        if let Some(tab) = target {
-            self.go_to_tab(tab, window, cx);
+        use crate::queue_view::At;
+        let mut order: Vec<(At, bool)> =
+            self.all_tabs().into_iter().map(|tab| (At::Here(tab), self.tab_state(tab, cx).asks_for_you())).collect();
+        if let Some(machines) = cx.try_global::<crate::machines::Machines>() {
+            for machine in &machines.list {
+                order.extend(
+                    machine
+                        .panes
+                        .iter()
+                        .map(|pane| (At::There(machine.key, pane.id.clone()), pane.state().asks_for_you())),
+                );
+            }
+        }
+        let front = match (&self.remote, &self.remote_keyboard) {
+            (Some((key, _)), Some(pane)) => {
+                order.iter().position(|(at, _)| matches!(at, At::There(machine, id) if machine == key && id == pane))
+            }
+            (Some(_), None) => None,
+            _ => self
+                .layout
+                .focused_tab()
+                .and_then(|front| order.iter().position(|(at, _)| matches!(at, At::Here(tab) if *tab == front))),
+        };
+        let start = front.map_or(0, |index| index + 1);
+        let target =
+            order.iter().cycle().skip(start).take(order.len()).find(|(_, asks)| *asks).map(|(at, _)| at.clone());
+        if let Some(at) = target {
+            self.go_to(&at, window, cx);
         }
     }
 

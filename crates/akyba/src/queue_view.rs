@@ -22,9 +22,31 @@ use crate::theme::{self, len};
 use crate::workspace::Workspace;
 use akyba_design::text;
 
+/// Where a waiting agent is: a pane here, or a linked Mac's, by its key and the pane's id there.
+#[derive(Clone)]
+pub enum At {
+    Here(TabId),
+    There(u64, String),
+}
+
+impl At {
+    /// A number for the row's elements' ids.
+    fn number(&self) -> u64 {
+        match self {
+            Self::Here(tab) => tab.0,
+            Self::There(key, pane) => {
+                use std::hash::{Hash as _, Hasher as _};
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                (key, pane).hash(&mut hasher);
+                hasher.finish()
+            }
+        }
+    }
+}
+
 /// One agent that waits.
 pub struct Row {
-    pub tab: TabId,
+    pub at: At,
     pub name: String,
     /// Where it works: the folder, and the branch.
     pub place: String,
@@ -57,7 +79,8 @@ pub fn open(workspace: WeakEntity<Workspace>, window: &mut Window, cx: &mut App)
 }
 
 fn render_row(workspace: &WeakEntity<Workspace>, row: Row) -> impl IntoElement {
-    let tab = row.tab;
+    let at = row.at.clone();
+    let number = at.number();
     // The square says the state; words only for what it can't (which tool, a question), and the
     // detail says the rest (the command, the last words, why it failed).
     let (what, detail) = match &row.waiting {
@@ -70,19 +93,15 @@ fn render_row(workspace: &WeakEntity<Workspace>, row: Row) -> impl IntoElement {
     let asks_permission = matches!(row.waiting, Some(Waiting::Permission { .. })) && row.state == AgentState::NeedsYou;
     // Deny and Allow only when the agent's own answers can't be read off its screen.
     let fallback = asks_permission && row.choices.is_empty();
-    let answers = answers(workspace, tab, &row.choices);
+    let answers = answers(workspace, &at, &row.choices);
     let button = |id: &'static str, label: &'static str, primary: bool, act: Act| {
-        let workspace = workspace.clone();
-        chrome::button((id, tab.0), label, None, primary).on_click(move |_, window, cx| {
+        let (workspace, at) = (workspace.clone(), at.clone());
+        chrome::button((id, number), label, None, primary).on_click(move |_, window, cx| {
             let _ = workspace.update(cx, |workspace, cx| match act {
-                Act::Allow => {
-                    workspace.answer_permission(tab, true, cx);
-                }
-                Act::Deny => {
-                    workspace.answer_permission(tab, false, cx);
-                }
+                Act::Allow => workspace.answer_at(&at, true, cx),
+                Act::Deny => workspace.answer_at(&at, false, cx),
                 Act::Go => {
-                    workspace.go_to_tab(tab, window, cx);
+                    workspace.go_to(&at, window, cx);
                     window.close_dialog(cx);
                 }
             });
@@ -152,21 +171,21 @@ fn render_row(workspace: &WeakEntity<Workspace>, row: Row) -> impl IntoElement {
 /// The agent's own answers, numbered as it numbers them, one under another. None looks chosen. An
 /// answer that says no ("No, and tell Claude what to do differently") is typed and then goes to the
 /// pane, where you say why.
-fn answers(workspace: &WeakEntity<Workspace>, tab: TabId, choices: &[Choice]) -> Option<impl IntoElement> {
+fn answers(workspace: &WeakEntity<Workspace>, at: &At, choices: &[Choice]) -> Option<impl IntoElement> {
     if choices.is_empty() {
         return None;
     }
     let mut list = div().flex().flex_col().items_start().gap(len(space::SPACE_1)).pl(len(space::SPACE_5));
     for (index, choice) in choices.iter().enumerate() {
-        let (workspace, key) = (workspace.clone(), choice.key.clone());
+        let (workspace, key, at) = (workspace.clone(), choice.key.clone(), at.clone());
         let says_no = choice.label.to_lowercase().starts_with("no");
-        let id = gpui_kit::SharedString::from(format!("waiting-answer-{}-{index}", tab.0));
+        let id = gpui_kit::SharedString::from(format!("waiting-answer-{}-{index}", at.number()));
         list = list.child(chrome::button(id, format!("{}. {}", index + 1, choice.label), None, false).on_click(
             move |_, window, cx| {
                 let _ = workspace.update(cx, |workspace, cx| {
-                    workspace.choose(tab, &key, cx);
+                    workspace.choose_at(&at, &key, cx);
                     if says_no {
-                        workspace.go_to_tab(tab, window, cx);
+                        workspace.go_to(&at, window, cx);
                         window.close_dialog(cx);
                     }
                 });

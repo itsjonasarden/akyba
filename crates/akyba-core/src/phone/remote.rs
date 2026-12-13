@@ -361,6 +361,23 @@ pub struct Waiting {
     pub choices: Vec<Choice>,
 }
 
+impl Waiting {
+    /// What it waits for, as this Mac keeps it: the Mac's words read back into their kind.
+    #[must_use]
+    pub fn read(&self) -> crate::waiting::Waiting {
+        use crate::waiting::Waiting as Kept;
+        match self.kind.as_str() {
+            "permission" => match self.text.split_once(": ") {
+                Some((tool, detail)) => Kept::Permission { tool: tool.to_owned(), detail: detail.to_owned() },
+                None => Kept::Permission { tool: self.text.clone(), detail: String::new() },
+            },
+            "done" => Kept::Done(Some(self.text.clone()).filter(|text| !text.is_empty())),
+            "failed" => Kept::Failed(self.text.clone()),
+            _ => Kept::Question(self.text.clone()),
+        }
+    }
+}
+
 /// An answer the agent offers, picked with `choose` and its key.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Choice {
@@ -434,6 +451,24 @@ pub fn retry_after(attempt: u32) -> std::time::Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_what_a_pane_waits_for_back() {
+        use crate::waiting::Waiting as Kept;
+        let sent = |kept: &Kept| {
+            let wire = crate::phone::protocol::Waiting::of(kept);
+            Waiting { kind: wire.kind.to_owned(), text: wire.text, choices: Vec::new() }.read()
+        };
+        for kept in [
+            Kept::Permission { tool: "Bash".into(), detail: "npm test".into() },
+            Kept::Question("Which branch?".into()),
+            Kept::Done(Some("All green.".into())),
+            Kept::Done(None),
+            Kept::Failed("Out of credit".into()),
+        ] {
+            assert_eq!(sent(&kept), kept);
+        }
+    }
 
     #[test]
     fn keeps_automations_it_cant_read_apart() {
