@@ -150,7 +150,7 @@ While the app isn't open, the Mac reaches the phone through Akyba's relay (`rela
 - The Live Activity's `content-state` is `{needsYou, working, yourTurn, focus: {paneID, name, text,
 needsYou}}`, sent at once when something newly needs you, else at most every 10 seconds.
 
-`waiting.choices` is the list of answers the agent shows on its screen while it asks (a permission or a question), each `{key, label}` in its own words and order, as Claude Code and Codex number them; `choose` with its key types it. Without it, `answer` allows or refuses.
+`waiting.choices` is the list of answers the agent shows on its screen while it asks (a permission or a question), each `{key, label}` in its own words and order, as Claude Code and Codex number them; `choose` with its key picks it, the way a person would (moving the cursor there and pressing Return when the list has one). A list without numbers (Claude Code asking whether to trust a folder) has keys `pick:1`, `pick:2`…; send them back as they are. Without choices, `answer` allows or refuses.
 
 Anything that can't be done gets `failed` `{message}`, in words to show the person ("It isn't
 asking for permission any more.").

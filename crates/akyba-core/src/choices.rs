@@ -1,20 +1,36 @@
 //! The numbered answers an agent offers on its screen ("1. Yes", "2. Yes, and don't ask again for
 //! pnpm db:*", "3. No"), read so a phone can show them in the agent's own words and order. Claude
 //! Code and Codex both draw their permission and question prompts this way; a key hint after an
-//! answer ("(y)", "(esc)") is the key that picks it, else its number does.
+//! answer ("(y)", "(esc)") is the key that picks it, else its number does. A few prompts (Claude's
+//! "trust this folder?") list their answers without numbers; those are picked by moving the cursor.
 
 /// One answer, and the key that picks it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choice {
-    /// What to type: a number, a letter from the hint, or `esc`.
+    /// What to type: a number, a letter from the hint, or `esc`; `pick:2` for the second answer of a
+    /// list without numbers.
     pub key: String,
     pub label: String,
+    /// For a list with a cursor: how many answers down (up, when negative) this one is from the
+    /// cursor, as the screen it was read from shows it. It's picked by moving there and pressing
+    /// Return, as a person does: some lists only highlight an answer when its number is typed
+    /// (Codex's "Trust this folder?").
+    pub moves: Option<i32>,
 }
 
 impl Choice {
     /// The bytes that pick it in the terminal.
     pub fn bytes(&self) -> Vec<u8> {
-        if self.key.eq_ignore_ascii_case("esc") { vec![0x1b] } else { self.key.as_bytes().to_vec() }
+        if self.key.eq_ignore_ascii_case("esc") {
+            return vec![0x1b];
+        }
+        if let Some(moves) = self.moves {
+            let arrow: &[u8] = if moves < 0 { b"\x1b[A" } else { b"\x1b[B" };
+            let mut bytes = arrow.repeat(moves.unsigned_abs() as usize);
+            bytes.push(b'\r');
+            return bytes;
+        }
+        self.key.as_bytes().to_vec()
     }
 }
 
@@ -37,7 +53,7 @@ pub fn choices(screen: &[String]) -> Vec<Choice> {
         if label.is_empty() {
             continue;
         }
-        found.push(Choice { key: hint.unwrap_or_else(|| number.to_string()), label });
+        found.push(Choice { key: hint.unwrap_or_else(|| number.to_string()), label, moves: None });
     }
     if found.len() >= 2 { found } else { best }
 }
@@ -46,10 +62,9 @@ pub fn choices(screen: &[String]) -> Vec<Choice> {
 /// agent waits for the user, or from Claude's selector when no hook said it waits (a hook asking
 /// to confirm a command, a question, a plan to approve), which is how the phone was shown them.
 pub fn offered(screen: &[String], waiting: bool, key: &str) -> Option<Choice> {
-    let mut on_screen = if waiting { choices(screen) } else { Vec::new() };
-    if on_screen.is_empty() {
-        on_screen = selector(screen).map(|(_, found)| found).unwrap_or_default();
-    }
+    // A list with a cursor first, picked by moving to the answer; else the answers alone, by key.
+    let with_cursor = selector(screen).map(|(_, found)| found).unwrap_or_default();
+    let on_screen = if with_cursor.is_empty() && waiting { choices(screen) } else { with_cursor };
     on_screen.into_iter().find(|choice| choice.key == key)
 }
 
@@ -73,17 +88,55 @@ pub fn selector(screen: &[String]) -> Option<(String, Vec<Choice>)> {
         }
     }
     let run = if run.len() >= 2 { run } else { last };
-    let (&first, _) = run.split_first()?;
+    let Some((&first, _)) = run.split_first() else { return unnumbered(bottom) };
     if !run.iter().any(|&at| on_cursor(&bottom[at])) {
         return None;
     }
-    let found = choices(&bottom[first..]);
+    let mut found = choices(&bottom[first..]);
     if found.len() < 2 {
         return None;
+    }
+    // Where the cursor is among the answers, so each can be reached from it.
+    if found.len() == run.len()
+        && let Some(cursor) = run.iter().position(|&at| on_cursor(&bottom[at]))
+        && let Ok(cursor) = i32::try_from(cursor)
+    {
+        for (index, choice) in (0..).zip(found.iter_mut()) {
+            choice.moves = Some(index - cursor);
+        }
     }
     let above = bottom[..first].iter().rev().map(|line| unboxed(line)).find(|line| !line.is_empty());
     let question = above.filter(|line| line.ends_with('?')).unwrap_or_default().to_owned();
     Some((question, found))
+}
+
+/// A list of answers without numbers, as Claude Code asks whether to trust a folder: "❯ No, exit"
+/// over "  Yes, I trust this folder", the key hint under it. It counts only with that hint ("enter to
+/// confirm"), so the ❯ of the prompt where you type never does. No question is read for it.
+fn unnumbered(bottom: &[String]) -> Option<(String, Vec<Choice>)> {
+    let hint = bottom.iter().rposition(|line| {
+        let line = line.to_lowercase();
+        line.contains("enter to") || line.contains("to confirm") || line.contains("to select")
+    })?;
+    let cursor = bottom[..hint].iter().rposition(|line| on_cursor(line))?;
+    // The answers: the lines around the cursor, up to a blank line on either side.
+    let start = bottom[..cursor].iter().rposition(|line| unboxed(line).is_empty()).map_or(0, |at| at + 1);
+    let end = bottom[cursor..hint].iter().position(|line| unboxed(line).is_empty()).map_or(hint, |at| cursor + at);
+    let labels: Vec<&str> =
+        bottom[start..end].iter().map(|line| unboxed(line).trim_start_matches(['❯', '›']).trim()).collect();
+    if labels.len() < 2 || labels.iter().any(|label| label.is_empty() || numbered(label).is_some()) {
+        return None;
+    }
+    let at = i32::try_from(cursor - start).ok()?;
+    let choices = (0..)
+        .zip(&labels)
+        .map(|(index, label): (i32, _)| Choice {
+            key: format!("pick:{}", index + 1),
+            label: (*label).to_owned(),
+            moves: Some(index - at),
+        })
+        .collect();
+    Some((String::new(), choices))
 }
 
 /// The last `lines` lines that have something on them: an agent drawing inline leaves the rows
@@ -101,9 +154,9 @@ fn unboxed(line: &str) -> &str {
     line.trim_matches(|c: char| c.is_whitespace() || matches!(c, '│' | '|' | '┃' | '╭' | '╮' | '╰' | '╯' | '─'))
 }
 
-/// Whether the selector's cursor is on this line: `❯ 2. No`.
+/// Whether the selector's cursor is on this line: `❯ 2. No` (Claude Code), `› 1. Yes` (Codex).
 fn on_cursor(line: &str) -> bool {
-    unboxed(line).starts_with('❯')
+    unboxed(line).starts_with(['❯', '›'])
 }
 
 /// A line's number and the words after it, if it's an answer: "❯ 1. Yes" or "│   2. No │".
@@ -153,15 +206,50 @@ mod tests {
         assert_eq!(
             found,
             vec![
-                Choice { key: "1".into(), label: "Yes".into() },
+                Choice { key: "1".into(), label: "Yes".into(), moves: None },
                 Choice {
                     key: "2".into(),
-                    label: "Yes, and don't ask again for pnpm db:* commands in /code/acme-web".into()
+                    label: "Yes, and don't ask again for pnpm db:* commands in /code/acme-web".into(),
+                    moves: None,
                 },
-                Choice { key: "esc".into(), label: "No, and tell Claude what to do differently".into() },
+                Choice { key: "esc".into(), label: "No, and tell Claude what to do differently".into(), moves: None },
             ]
         );
         assert_eq!(found[2].bytes(), vec![0x1b]);
+    }
+
+    #[test]
+    fn finds_the_folder_trust_question_and_moves_to_an_answer() {
+        let trust = screen(
+            "Accessing workspace:\n\n/code/acme-web\n\nQuick safety check: Is this a project you created or one you trust?\n\nSecurity guide\n\n❯ No, exit\n  Yes, I trust this folder\n\nenter to confirm · esc to cancel",
+        );
+        let (_, found) = selector(&trust).expect("the trust question");
+        let labels: Vec<&str> = found.iter().map(|choice| choice.label.as_str()).collect();
+        assert_eq!(labels, ["No, exit", "Yes, I trust this folder"]);
+        assert_eq!(found[1].key, "pick:2");
+        assert_eq!(found[1].bytes(), b"\x1b[B\r");
+        assert_eq!(found[0].bytes(), b"\r");
+        assert_eq!(offered(&trust, true, "pick:2").map(|choice| choice.bytes()), Some(b"\x1b[B\r".to_vec()));
+        // With the cursor on the second answer, the first is one line up.
+        let moved =
+            screen("❯ placeholder\n\n  No, exit\n❯ Yes, I trust this folder\n\nenter to confirm · esc to cancel");
+        assert_eq!(selector(&moved).expect("the trust question").1[0].bytes(), b"\x1b[A\r");
+        // The prompt where you type has a ❯ too, and no key hint under it.
+        assert!(selector(&screen("╭────╮\n│ ❯ fix the badge │\n╰────╯\n  ? for shortcuts")).is_none());
+    }
+
+    #[test]
+    fn finds_codexs_question_with_its_own_cursor() {
+        let (_, found) = selector(&screen(
+            "You are in /code/acme-web\n\nDo you trust the contents of this directory?\n\n› 1. Yes, continue\n  2. No, quit\n\n  Press enter to continue",
+        ))
+        .expect("Codex's question");
+        let labels: Vec<&str> = found.iter().map(|choice| choice.label.as_str()).collect();
+        assert_eq!(labels, ["Yes, continue", "No, quit"]);
+        assert_eq!(found[0].key, "1");
+        // Typing 1 only highlights it there: Return confirms, from where the cursor is.
+        assert_eq!(found[0].bytes(), b"\r");
+        assert_eq!(found[1].bytes(), b"\x1b[B\r");
     }
 
     #[test]
