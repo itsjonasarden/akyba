@@ -6,7 +6,10 @@
 //! - `AKYBA_OPEN_SETTINGS=1` opens the Settings dialog on start; `AKYBA_OPEN_FILE=path` opens a file
 //!   in the editor (`AKYBA_SAVE=1` saves it after a moment; `AKYBA_ZOOM_PICTURE=8` zooms a picture 8 times); `AKYBA_REVIEW=1` shows the Changes tab and reviews the first change
 //!   (`AKYBA_REVIEW_COMMENT="12:text"` comments on its line 12; `AKYBA_REVIEW_SEND=1` sends it;
-//!   `AKYBA_REVIEW_PICK=12` clicks line 12, `AKYBA_REVIEW_ACT=stage|revert|undo` presses that).
+//!   `AKYBA_REVIEW_PICK=12` clicks line 12, `AKYBA_REVIEW_ACT=stage|revert|undo` presses that; `AKYBA_REVIEW_MENU=1` opens its ⋯;
+//!   `AKYBA_REVIEW_WRITE=12` opens a comment's box on its line 12;
+//!   `AKYBA_REVIEW_SELECT=12` picks line 12, which shows its +; `AKYBA_REVIEW_SHOW_REVERT=1` shows
+//!   each change's Revert).
 //! - `AKYBA_MORE_REPOS=a:b` adds more repos to the window, as ⌘O would (`AKYBA_SHOW_REPO=a`
 //!   clicks that repo's tab after 3 seconds); `AKYBA_FAKE_AGENTS=1`
 //!   gives the panes made-up agents and pull requests (`AKYBA_FAKE_AGENTS_AFTER=3` after 3 seconds) (`AKYBA_FAKE_STATES=working,needs-you,your-turn`
@@ -325,6 +328,28 @@ fn review_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
             cx.background_executor().timer(Duration::from_millis(1000)).await;
             let _ = workspace.update(cx, |workspace, cx| {
                 workspace.editor().update(cx, |editor, cx| editor.pick_in_review(None, press.as_deref(), cx));
+            });
+        })
+        .detach();
+    }
+    if std::env::var_os("AKYBA_REVIEW_MENU").is_some()
+        || std::env::var("AKYBA_REVIEW_WRITE").is_ok()
+        || std::env::var("AKYBA_REVIEW_SELECT").is_ok()
+    {
+        let write = std::env::var("AKYBA_REVIEW_WRITE").ok().and_then(|line| line.parse().ok());
+        let select: Option<usize> = std::env::var("AKYBA_REVIEW_SELECT").ok().and_then(|line| line.parse().ok());
+        cx.spawn_in(window, async move |workspace, cx| {
+            cx.background_executor().timer(Duration::from_millis(3500)).await;
+            let _ = workspace.update_in(cx, |workspace, window, cx| {
+                workspace.editor().update(cx, |editor, cx| {
+                    // Big enough to see.
+                    editor.maximize(cx);
+                    match (write, select) {
+                        (Some(line), _) => editor.write_on_review(line, window, cx),
+                        (None, Some(line)) => editor.select_in_review(line, cx),
+                        (None, None) => editor.open_review_menu(cx),
+                    }
+                });
             });
         })
         .detach();

@@ -10,7 +10,7 @@ use std::time::Duration;
 use akyba_core::format;
 use akyba_core::git::{self, Scope};
 use akyba_design::{color, radius, space};
-use gpui_kit::component::diff::{Diff, DiffFile, DiffMode, DiffState};
+use gpui_kit::component::diff::{Diff, DiffFile, DiffLinePosition, DiffLineRange, DiffMode, DiffState};
 use gpui_kit::component::input::{Editor, EditorState, InputEvent, InputState};
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
@@ -109,6 +109,18 @@ struct Review {
     state: Entity<DiffState>,
     scope: Option<Scope>,
     label: String,
+    /// The branch reviewed and the one it's measured against, when they're known: "abc-244 → main".
+    branch: Option<String>,
+    base: Option<String>,
+    /// The ⋯ menu is open.
+    menu: bool,
+    /// The file the keys last moved to, for the next and previous file.
+    file: usize,
+    /// The line under the pointer, which C comments on.
+    hovered: Option<DiffLinePosition>,
+    /// Draws the review again when its diff changes on its own: its syntax colours arrive from the
+    /// background after the files do.
+    _redraw: Subscription,
     /// Comments for the agent, on a review of changes still being made (not on an old commit).
     comments: Option<(Entity<ReviewComments>, [Subscription; 2])>,
 }
@@ -847,6 +859,23 @@ impl EditorView {
             Scope::Branch => "Branch changes".to_owned(),
         };
         self.show_review(files, Some(scope), label, path, cx);
+        // The branch and what it's measured against, for the header, read off the main thread.
+        let at = repo.to_owned();
+        cx.spawn(async move |this, cx| {
+            let (branch, base) = cx
+                .background_spawn(async move {
+                    let base = (scope == Scope::Branch).then(|| akyba_core::worktrees::default_branch(&at)).flatten();
+                    (git::branch(&at), base)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(review) = &mut this.review {
+                    (review.branch, review.base) = (branch, base);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         let Some(review) = &mut self.review else { return };
         let same = review.comments.as_ref().is_some_and(|(comments, _)| comments.read(cx).is_for(repo, scope));
         if !same {
@@ -880,7 +909,19 @@ impl EditorView {
             review.state.clone()
         } else {
             let state = cx.new(|cx| DiffState::new(files, cx));
-            self.review = Some(Review { state: state.clone(), scope, label, comments: None });
+            let redraw = cx.observe(&state, |_, _, cx| cx.notify());
+            self.review = Some(Review {
+                state: state.clone(),
+                scope,
+                label,
+                branch: None,
+                base: None,
+                menu: false,
+                file: 0,
+                hovered: None,
+                _redraw: redraw,
+                comments: None,
+            });
             state
         };
         state.update(cx, |state, cx| state.scroll_to_file(path, cx));
@@ -1309,40 +1350,6 @@ impl EditorView {
         )
     }
 
-    /// Unified or split, and stepping through the changes: the review's own controls.
-    fn render_review_controls(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let review = self.review.as_ref().filter(|_| self.front == Front::Review)?;
-        let mode = review.state.read(cx).mode();
-        let state = review.state.clone();
-        let pick = |label: &'static str, target: DiffMode| {
-            let state = state.clone();
-            chrome::track_item(label, mode == target).px(len(space::SPACE_3)).child(label).on_click(move |_, _, cx| {
-                state.update(cx, |state, cx| state.set_mode(target, cx));
-            })
-        };
-        let step = |id: &'static str, icon: &str, next: bool| {
-            let state = state.clone();
-            chrome::icon_button(id, icon, true).on_click(move |_, _, cx| {
-                state.update(cx, |state, cx| if next { state.next_change(cx) } else { state.previous_change(cx) });
-            })
-        };
-        Some(
-            div()
-                .flex()
-                .items_center()
-                .gap(len(space::SPACE_1))
-                .child(step("previous-change", "chevron-up", false))
-                .child(step("next-change", "chevron-down", true))
-                .child(
-                    chrome::track()
-                        .p(len(space::SPACE_0))
-                        .child(pick("Unified", DiffMode::Unified))
-                        .child(pick("Split", DiffMode::Split)),
-                )
-                .into_any_element(),
-        )
-    }
-
     fn render_tab(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let file = &self.files[index];
         let selected = index == self.active && self.front == Front::File;
@@ -1457,29 +1464,393 @@ impl EditorView {
     }
 }
 
-/// The review, with the comments for the agent when it takes them.
-fn render_review(review: &Review, cx: &mut Context<EditorView>) -> AnyElement {
-    let diff = Diff::new(&review.state).size_full();
-    let Some((comments, _)) = &review.comments else { return diff.into_any_element() };
-    let bar = comments.update(cx, |comments, cx| comments.render_bar(cx));
-    let annotations = comments.read(cx).annotations();
-    let (on_add, on_render, on_click, on_header) =
-        (comments.clone(), comments.clone(), comments.clone(), comments.clone());
-    let diff = diff
-        .on_add_annotation(move |range, window, cx| {
-            on_add.update(cx, |comments, cx| comments.start(range.clone(), window, cx));
-        })
-        .on_line_click(move |position, _, _, cx| {
-            on_click.update(cx, |comments, cx| comments.pick(position, cx));
-        })
-        .render_header_title_suffix(move |file, _, cx| {
-            on_header.read(cx).render_asked(file.path()).unwrap_or_else(|| div().into_any_element())
-        })
-        .annotations(annotations)
-        .render_annotation(move |annotation, _, cx| {
-            on_render.update(cx, |comments, cx| comments.render_annotation(annotation, cx))
+gpui_kit::actions!(
+    review,
+    [
+        /// Unified or side by side.
+        ToggleDiffLayout,
+        /// Folds every file, or unfolds them all when they're folded.
+        FoldAllFiles,
+        /// The editor panel takes the window, or gives it back.
+        FillWindow,
+        NextChange,
+        PreviousChange,
+        NextFile,
+        PreviousFile,
+        /// Opens a comment for the agent on the line under the pointer.
+        CommentOnLine,
+        CloseReview
+    ]
+);
+
+/// A review's keys: while the diff has the keyboard, bound after its own so its arrows step
+/// through the changes and files instead of scrolling.
+pub fn bind_keys(cx: &mut gpui_kit::App) {
+    use gpui_kit::KeyBinding;
+    cx.bind_keys([
+        KeyBinding::new("alt-cmd-u", ToggleDiffLayout, Some("Review")),
+        KeyBinding::new("alt-cmd-[", FoldAllFiles, Some("Review")),
+        KeyBinding::new("shift-cmd-enter", FillWindow, Some("Review")),
+        KeyBinding::new("down", NextChange, Some("Review > Diff")),
+        KeyBinding::new("up", PreviousChange, Some("Review > Diff")),
+        KeyBinding::new("shift-down", NextFile, Some("Review > Diff")),
+        KeyBinding::new("shift-up", PreviousFile, Some("Review > Diff")),
+        KeyBinding::new("c", CommentOnLine, Some("Review > Diff")),
+        KeyBinding::new("escape", CloseReview, Some("Review > Diff")),
+    ]);
+}
+
+impl EditorView {
+    /// The review: one line saying what it is, then the diff, with the comments for the agent when
+    /// it takes them.
+    fn render_review(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(review) = &self.review else { return div().into_any_element() };
+        let comments = review.comments.as_ref().map(|(comments, _)| comments.clone());
+        let mut diff = Diff::new(&review.state).size_full().render_header({
+            let comments = comments.clone();
+            let editor = cx.weak_entity();
+            move |file, _, cx| render_file_header(file, comments.as_ref(), editor.clone(), cx)
         });
-    div().flex().flex_col().size_full().children(bar).child(div().flex_1().min_h_0().child(diff)).into_any_element()
+        if let Some(comments) = &comments {
+            let annotations = comments.read(cx).annotations();
+            let (on_add, on_render, on_revert) = (comments.clone(), comments.clone(), comments.clone());
+            let editor = cx.weak_entity();
+            diff = diff
+                .on_add_annotation(move |range, window, cx| {
+                    on_add.update(cx, |comments, cx| comments.start(range.clone(), window, cx));
+                })
+                .on_line_hover(move |position, _, cx| {
+                    let _ = editor.update(cx, |this, _| {
+                        if let Some(review) = &mut this.review {
+                            review.hovered = position.cloned();
+                        }
+                    });
+                })
+                .render_hunk_suffix(move |file, _, label, _, cx| {
+                    on_revert.update(cx, |_, cx| ReviewComments::render_revert(file.path(), label, cx))
+                })
+                .annotations(annotations)
+                .render_annotation(move |annotation, _, cx| {
+                    on_render.update(cx, |comments, cx| comments.render_annotation(annotation, cx))
+                });
+        }
+        div()
+            .id("review")
+            .key_context("Review")
+            .flex()
+            .flex_col()
+            .size_full()
+            .on_action(cx.listener(|this, _: &ToggleDiffLayout, _, cx| this.toggle_diff_layout(cx)))
+            .on_action(cx.listener(|this, _: &FoldAllFiles, _, cx| this.fold_all_files(cx)))
+            .on_action(cx.listener(|this, _: &FillWindow, _, cx| {
+                this.maximized = !this.maximized;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &NextChange, _, cx| this.step_change(true, cx)))
+            .on_action(cx.listener(|this, _: &PreviousChange, _, cx| this.step_change(false, cx)))
+            .on_action(cx.listener(|this, _: &NextFile, _, cx| this.step_file(true, cx)))
+            .on_action(cx.listener(|this, _: &PreviousFile, _, cx| this.step_file(false, cx)))
+            .on_action(cx.listener(|this, _: &CommentOnLine, window, cx| this.comment_on_line(window, cx)))
+            .on_action(cx.listener(|this, _: &CloseReview, _, cx| {
+                this.review = None;
+                this.front = Front::File;
+                cx.notify();
+            }))
+            .child(Self::render_review_header(review, comments.as_ref(), cx))
+            .child(div().flex_1().min_h_0().child(diff))
+            .into_any_element()
+    }
+
+    /// What the review is, where it's from and how big, on one line; sending the comments and the
+    /// review's ⋯ at its end.
+    fn render_review_header(
+        review: &Review,
+        comments: Option<&Entity<ReviewComments>>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let files = review.state.read(cx).files();
+        let (count, added, removed) = files.iter().fold((0, 0, 0), |(count, added, removed), file| {
+            (count + 1, added + file.additions(), removed + file.deletions())
+        });
+        let place = match (&review.branch, &review.base) {
+            (Some(branch), Some(base)) => Some(format!("{branch} → {base}")),
+            (Some(branch), None) => Some(branch.clone()),
+            _ => None,
+        };
+        let waiting = comments.map_or(0, |comments| comments.read(cx).count());
+        let notice = comments.and_then(|comments| comments.update(cx, |comments, cx| comments.render_notice(cx)));
+        let meta =
+            |words: String, ink: gpui_kit::Hsla| div().flex_none().text_scale(text::META).text_color(ink).child(words);
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(len(space::SPACE_3))
+            .h(len(chrome::CONTROL_HEIGHT) + len(space::SPACE_2))
+            .pl(len(space::SPACE_3))
+            .pr(len(space::SPACE_1))
+            .border_b_1()
+            .border_color(crate::chrome::line::inside())
+            .child(
+                // Every word on one baseline: the title, then where it's from and how big.
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_baseline()
+                    .gap(len(space::SPACE_3))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_scale(text::LABEL)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme::color(color::INK))
+                            .child(review.label.clone()),
+                    )
+                    .children(place.map(|place| meta(place, theme::color(color::INK_MUTED)).min_w_0().truncate()))
+                    .child(meta(
+                        if count == 1 { "1 file".to_owned() } else { format!("{count} files") },
+                        theme::color(color::INK_FAINT),
+                    ))
+                    .child(meta(format!("+{added}"), theme::color(color::TERM_GREEN)))
+                    .child(meta(format!("−{removed}"), theme::color(color::RED))),
+            )
+            .children(notice)
+            .children(comments.filter(|_| waiting > 0).map(|comments| {
+                let comments = comments.clone();
+                let words = if waiting == 1 {
+                    "Send 1 comment to the agent".to_owned()
+                } else {
+                    format!("Send {waiting} comments to the agent")
+                };
+                chrome::button("review-send", words, None, true)
+                    .on_click(move |_, _, cx| comments.update(cx, ReviewComments::send))
+            }))
+            .child(
+                div()
+                    .relative()
+                    .child(
+                        chrome::icon_button("review-menu", "ellipsis", true)
+                            .tooltip(chrome::tip("Layout, folding, moving around"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(review) = &mut this.review {
+                                    review.menu = !review.menu;
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .children(review.menu.then(|| Self::render_review_menu(review, cx))),
+            )
+            .into_any_element()
+    }
+
+    /// The review's ⋯: its layout, then folding and the window, then moving around, each with its keys.
+    fn render_review_menu(review: &Review, cx: &mut Context<Self>) -> AnyElement {
+        let unified = review.state.read(cx).mode() == DiffMode::Unified;
+        let focus = gpui_kit::Focusable::focus_handle(review.state.read(cx), cx);
+        let items: Vec<crate::menu::Item> = vec![
+            Some((if unified { "check" } else { "" }, "Unified", Box::new(ToggleDiffLayout))),
+            Some((if unified { "" } else { "check" }, "Side by side", Box::new(ToggleDiffLayout))),
+            None,
+            // Only the layout picked has a mark; the rest line up with it.
+            Some(("", "Fold all files", Box::new(FoldAllFiles))),
+            Some(("", "Fill the window", Box::new(FillWindow))),
+            None,
+            Some(("", "Next change", Box::new(NextChange))),
+            Some(("", "Next file", Box::new(NextFile))),
+            Some(("", "Comment on the line", Box::new(CommentOnLine))),
+            None,
+            Some(("", "Close the review", Box::new(CloseReview))),
+        ];
+        let (picked, dismissed) = (cx.weak_entity(), cx.weak_entity());
+        crate::menu::render(
+            "review-menu-lines",
+            None,
+            Vec::new(),
+            items,
+            move |action, window, cx| {
+                let _ = picked.update(cx, |this, cx| {
+                    if let Some(review) = &mut this.review {
+                        review.menu = false;
+                    }
+                    cx.notify();
+                });
+                // From the diff, so the review's handlers get it.
+                window.focus(&focus, cx);
+                window.dispatch_action(action, cx);
+            },
+            move |_, cx| {
+                let _ = dismissed.update(cx, |this, cx| {
+                    if let Some(review) = &mut this.review {
+                        review.menu = false;
+                    }
+                    cx.notify();
+                });
+            },
+            cx,
+        )
+    }
+
+    fn toggle_diff_layout(&mut self, cx: &mut Context<Self>) {
+        let Some(review) = &self.review else { return };
+        review.state.update(cx, |state, cx| {
+            let mode = if state.mode() == DiffMode::Unified { DiffMode::Split } else { DiffMode::Unified };
+            state.set_mode(mode, cx);
+        });
+    }
+
+    fn fold_all_files(&mut self, cx: &mut Context<Self>) {
+        let Some(review) = &self.review else { return };
+        review.state.update(cx, |state, cx| {
+            let paths: Vec<String> = state.files().iter().map(|file| file.path().to_string()).collect();
+            let fold = !paths.iter().all(|path| state.is_file_collapsed(path));
+            for path in paths {
+                state.set_file_collapsed(&path, fold, cx);
+            }
+        });
+    }
+
+    fn step_change(&mut self, next: bool, cx: &mut Context<Self>) {
+        let Some(review) = &self.review else { return };
+        review.state.update(cx, |state, cx| if next { state.next_change(cx) } else { state.previous_change(cx) });
+    }
+
+    fn step_file(&mut self, next: bool, cx: &mut Context<Self>) {
+        let Some(review) = &mut self.review else { return };
+        let paths: Vec<String> = review.state.read(cx).files().iter().map(|file| file.path().to_string()).collect();
+        if paths.is_empty() {
+            return;
+        }
+        review.file = if next { (review.file + 1).min(paths.len() - 1) } else { review.file.saturating_sub(1) };
+        let path = paths[review.file].clone();
+        review.state.update(cx, |state, cx| state.scroll_to_file(&path, cx));
+    }
+
+    /// Opens a comment on the line under the pointer, or the lines picked, when there's one.
+    fn comment_on_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(review) = &self.review else { return };
+        let Some((comments, _)) = &review.comments else { return };
+        // Typing in a comment's box, C is a letter.
+        if comments.read(cx).writing() {
+            cx.propagate();
+            return;
+        }
+        let range = review.state.read(cx).selected_lines().or_else(|| {
+            review
+                .hovered
+                .as_ref()
+                .map(|line| DiffLineRange::new(line.path().clone(), line.side(), line.line(), line.line()))
+        });
+        let Some(range) = range else { return };
+        comments.update(cx, |comments, cx| comments.start(range, window, cx));
+    }
+
+    /// Where the reviewed files are, for a review that takes comments.
+    fn review_root(&self, cx: &gpui_kit::App) -> Option<PathBuf> {
+        let (comments, _) = self.review.as_ref()?.comments.as_ref()?;
+        Some(comments.read(cx).repo().to_owned())
+    }
+
+    /// Opens the review's ⋯ (for spikes: `AKYBA_REVIEW_MENU`).
+    pub fn open_review_menu(&mut self, cx: &mut Context<Self>) {
+        if let Some(review) = &mut self.review {
+            review.menu = true;
+            cx.notify();
+        }
+    }
+
+    /// Picks line `line` of the review's first file, which shows its + (for spikes: `AKYBA_REVIEW_SELECT`).
+    pub fn select_in_review(&mut self, line: usize, cx: &mut Context<Self>) {
+        let Some(review) = &self.review else { return };
+        let Some(path) = review.state.read(cx).files().first().map(|file| file.path().clone()) else { return };
+        let range = DiffLineRange::new(path, gpui_kit::component::diff::DiffSide::Modified, line, line);
+        review.state.update(cx, |state, cx| state.set_selected_lines(Some(range), cx));
+    }
+
+    /// Opens a comment's box on line `line` of the review's first file (for spikes: `AKYBA_REVIEW_WRITE`).
+    pub fn write_on_review(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(review) = &self.review else { return };
+        let Some((comments, _)) = &review.comments else { return };
+        let Some(path) = review.state.read(cx).files().first().map(|file| file.path().clone()) else { return };
+        let range = DiffLineRange::new(path, gpui_kit::component::diff::DiffSide::Modified, line, line);
+        comments.update(cx, |comments, cx| comments.start(range, window, cx));
+    }
+}
+
+/// A file's header in a review: its folder quiet and its name in ink, what changed, and its own
+/// actions at the end, Stage (for work not committed yet) and Open.
+fn render_file_header(
+    file: &DiffFile,
+    comments: Option<&Entity<ReviewComments>>,
+    editor: gpui_kit::WeakEntity<EditorView>,
+    cx: &mut gpui_kit::App,
+) -> AnyElement {
+    let path = file.path().to_string();
+    let (folder, name) = match path.rsplit_once('/') {
+        Some((folder, name)) => (format!("{folder}/"), name.to_owned()),
+        None => (String::new(), path.clone()),
+    };
+    let quiet = |id: &'static str, words: &'static str| {
+        div()
+            .id(gpui_kit::SharedString::from(format!("{id}-{path}")))
+            .flex_none()
+            .cursor_pointer()
+            .text_scale(text::META)
+            .text_color(theme::color(color::INK_MUTED))
+            .hover(|style| style.text_color(theme::color(color::INK)))
+            .child(words)
+    };
+    let stage = comments.filter(|comments| comments.read(cx).stages()).map(|comments| {
+        let (comments, staged) = (comments.clone(), path.clone());
+        quiet("review-stage", "Stage")
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, _, cx| comments.update(cx, |comments, cx| comments.stage_file(&staged, cx)))
+    });
+    let asked = comments.and_then(|comments| comments.read(cx).render_asked(&path));
+    let opened = path.clone();
+    div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_baseline()
+        .gap(len(space::SPACE_3))
+        .child(
+            div().flex_none().text_scale(text::LABEL).child(
+                div()
+                    .flex()
+                    .child(div().text_color(theme::color(color::INK_MUTED)).child(folder))
+                    .child(div().text_color(theme::color(color::INK)).font_weight(FontWeight::MEDIUM).child(name)),
+            ),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_scale(text::META)
+                .text_color(theme::color(color::TERM_GREEN))
+                .child(format!("+{}", file.additions())),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_scale(text::META)
+                .text_color(theme::color(color::RED))
+                .child(format!("−{}", file.deletions())),
+        )
+        .children(asked)
+        .child(div().flex_1())
+        .children(stage)
+        .child(
+            quiet("review-open", "Open").on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(
+                move |_, window, cx| {
+                    let _ = editor.update(cx, |this, cx| {
+                        let Some(root) = this.review_root(cx) else { return };
+                        this.open(&root.join(&opened), window, cx);
+                    });
+                },
+            ),
+        )
+        .into_any_element()
 }
 
 /// A view of the panel, when it's open.
@@ -1491,7 +1862,7 @@ impl EditorView {
     /// What the tab in front shows: a file, a review, a diagram, the history, the preview…
     fn render_front(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         match self.front {
-            Front::Review => self.review.as_ref().map(|review| render_review(review, cx)),
+            Front::Review => self.review.is_some().then(|| self.render_review(cx)),
             Front::History => shown(self.history.as_ref()),
             Front::Schema => shown(self.schema.as_ref()),
             Front::Preview => shown(self.preview.as_ref()),
@@ -1728,7 +2099,6 @@ impl Render for EditorView {
                     .children(self.render_rename())
                     .children(self.render_language_notice(cx))
                     .children(self.render_problems_button(cx))
-                    .children(self.render_review_controls(cx))
                     .child(
                         chrome::corner_button(
                             "maximize-panel",

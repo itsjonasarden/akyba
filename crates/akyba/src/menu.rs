@@ -14,7 +14,8 @@ use crate::theme::{self, len};
 use akyba_design::icon;
 use akyba_design::text;
 
-/// One line of a menu: an icon, what it does, and the action that does it. `None` is a separator.
+/// One line of a menu: an icon (empty for none), what it does, and the action that does it. `None`
+/// is a separator.
 pub type Item = Option<(&'static str, &'static str, Box<dyn Action>)>;
 
 /// What a click on a fact does: opens what it names (a ticket, a pull request, a log).
@@ -302,7 +303,13 @@ pub fn lines_with(
                 .text_scale(text::LABEL)
                 .font_weight(FontWeight::NORMAL)
                 .text_color(theme::color(color::INK))
-                .child(chrome::icon(icon, icon::MD, theme::color(color::INK_MUTED)))
+                // An empty icon keeps the line's words in step with the others (an unpicked choice beside a
+                // picked one's check).
+                .child(if icon.is_empty() {
+                    div().size(px(icon::MD)).flex_none().into_any_element()
+                } else {
+                    chrome::icon(icon, icon::MD, theme::color(color::INK_MUTED)).into_any_element()
+                })
                 .child(div().flex_1().child(label))
                 // Its shortcut, as macOS menus show it, so the keys are learned by using the menu.
                 .children(shortcut(action.as_ref(), cx).map(|keys| {
@@ -325,5 +332,8 @@ fn shortcut(action: &dyn Action, cx: &gpui_kit::App) -> Option<String> {
     let keymap = keymap.borrow();
     let binding = keymap.bindings_for_action(action).last()?;
     let keystroke = binding.keystrokes().first()?;
-    Some(gpui_kit::component::kbd::Kbd::format(gpui_kit::AsKeystroke::as_keystroke(keystroke)))
+    let keys = gpui_kit::component::kbd::Kbd::format(gpui_kit::AsKeystroke::as_keystroke(keystroke));
+    // Escape as macOS menus write it, not as a symbol few people know, and Return in the thin
+    // arrow the rest of Akyba uses.
+    Some(if keys == "⎋" { "Esc".to_owned() } else { keys.replace(['⏎', '↵'], "↩") })
 }

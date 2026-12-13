@@ -36,4 +36,17 @@
 | ⌘⌥E          | Create a worktree recipe                             |
 | ⌘⇧H          | History                                              |
 
-Every shortcut but copy, paste and quit can be changed in Settings → Keyboard shortcuts.
+In a review:
+
+| Keys    | What it does                    |
+| ------- | ------------------------------- |
+| ↓ / ↑   | Next / previous change          |
+| ⇧↓ / ⇧↑ | Next / previous file            |
+| C       | Comment on the line             |
+| ⌥⌘U     | Unified or side by side         |
+| ⌥⌘[     | Fold all files, or unfold them  |
+| ⇧⌘↩     | Fill the window with the review |
+| Esc     | Close the review                |
+
+Every shortcut but copy, paste, quit and the review's own can be changed in Settings → Keyboard
+shortcuts.

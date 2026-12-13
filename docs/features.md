@@ -154,11 +154,17 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - **Changes**: every changed file, for your uncommitted work or the whole branch, with a diff for
   each and checkboxes to stage them. "Review this branch", under them, reviews everything the branch
   has that the default branch hasn't, uncommitted work too.
-- **Comments for the agent**: the + beside a line in the diff (or a selection of lines) takes a
-  comment, as in a pull request review. "Send to the agent" gives them all to the agent working there
-  in one message, each with its file, lines and code; with no agent there, a new pane starts one.
-- **One change at a time**: click a line in the review to pick its change, then stage just that one,
-  or revert it, leaving the file's other changes as they are. A revert can be undone.
+- **The review**: one line says what it is, the branch and what it's measured against, how many
+  files and lines changed. Each file's header stays at the top while its lines scroll, with Stage
+  (for uncommitted work) and Open. Its ⋯ has unified or side by side (⌥⌘U), fold all files (⌥⌘[),
+  fill the window (⇧⌘↩), next change (↓) and next file (⇧↓), comment on the line (C) and close (Esc).
+- **Comments for the agent**: the + in a line's gutter (or C, or a selection of lines) takes a
+  comment, as in a pull request review; each shows under its line, ruled in blue, to edit or delete.
+  "Send N comments to the agent" gives them all to the agent working there in one message, each with
+  its file, lines and code; with no agent there, a new pane starts one.
+- **One change at a time**: "Revert this change", on a change's `@@` line under the pointer, puts
+  just that change back after asking, leaving the file's other changes as they are. Undo, in the
+  review's header, brings it back.
 - **Undo a turn**: Akyba saves a worktree's files when its agent starts a turn and when it ends it
   (in git, under its own `refs/akyba/`, touching no branch and running no hook). The pane's ↶ puts
   back exactly the files that turn changed, however it changed them, after asking (it says which

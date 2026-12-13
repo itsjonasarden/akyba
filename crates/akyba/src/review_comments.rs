@@ -1,9 +1,9 @@
-//! Comments on a review, for the agent: the + beside a line (or a selection of lines) opens a box
-//! under it, comments gather under their lines as in a pull request review, and "Send to the agent"
+//! Comments on a review, for the agent: the + in a line's gutter (or C) opens a box under it,
+//! comments gather under their lines as in a pull request review, and "Send N comments to the agent"
 //! hands them all over in one message, each with its file, lines and code (`akyba_core::review`).
 //!
-//! Clicking a line picks the change (the hunk) it's in, to stage on its own or revert, leaving the
-//! file's other changes as they are; a revert can be undone until the next one.
+//! Each change (hunk) offers "Revert this change" on its `@@` line, leaving the file's other changes
+//! as they are; it asks first, and can be undone until the next one. A file's header stages it.
 //!
 //! Each file's header says what was asked that changed it (`akyba_core::prompts`), so the intent
 //! sits beside the diff.
@@ -14,9 +14,10 @@ use akyba_core::git::{self, Scope};
 use akyba_core::hunks::{self, Hunk};
 use akyba_core::prompts::{self, Asked};
 use akyba_core::review::{self, Comment};
-use akyba_design::{color, radius, space};
+use akyba_design::{color, space};
 use gpui_kit::component::diff::{DiffAnnotation, DiffLinePosition, DiffLineRange, DiffSide};
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
@@ -55,6 +56,8 @@ struct Written {
 /// The comment being written, under the line it's about.
 struct Writing {
     range: DiffLineRange,
+    /// The comment being changed, when it's one already written.
+    editing: Option<u64>,
     input: Entity<InputState>,
     _events: Subscription,
 }
@@ -216,21 +219,57 @@ impl ReviewComments {
 
     /// Opens a box for a comment on `range`.
     pub fn start(&mut self, range: DiffLineRange, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("What should change here?"));
+        self.open_box(range, None, String::new(), window, cx);
+    }
+
+    /// Where the reviewed files are.
+    pub fn repo(&self) -> &std::path::Path {
+        &self.repo
+    }
+
+    /// Whether a comment is being written, so the review's keys leave its box alone.
+    pub fn writing(&self) -> bool {
+        self.writing.is_some()
+    }
+
+    /// How many comments wait for the agent.
+    pub fn count(&self) -> usize {
+        self.written.len()
+    }
+
+    /// Opens the box under `range`, holding `text` (a written comment's, to change it).
+    fn open_box(
+        &mut self,
+        range: DiffLineRange,
+        editing: Option<u64>,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("What should the agent change here?").default_value(text)
+        });
         input.update(cx, |input, cx| input.focus(window, cx));
         let events = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 this.add(cx);
             }
         });
-        self.writing = Some(Writing { range, input, _events: events });
+        self.writing = Some(Writing { range, editing, input, _events: events });
         cx.notify();
     }
 
     fn add(&mut self, cx: &mut Context<Self>) {
         let Some(writing) = self.writing.take() else { return };
         let text = writing.input.read(cx).value().trim().to_owned();
-        if !text.is_empty() {
+        if let Some(id) = writing.editing {
+            // Changing one: emptied, it goes.
+            if text.is_empty() {
+                self.written.retain(|written| written.id != id);
+            } else if let Some(written) = self.written.iter_mut().find(|written| written.id == id) {
+                written.text = text;
+            }
+        } else if !text.is_empty() {
             self.next += 1;
             self.written.push(Written { id: self.next, range: writing.range, text });
         }
@@ -249,14 +288,14 @@ impl ReviewComments {
         cx.notify();
     }
 
-    fn remove(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.written.retain(|written| written.id != id);
-        cx.notify();
+    fn edit(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(written) = self.written.iter().find(|written| written.id == id) else { return };
+        let (range, text) = (written.range.clone(), written.text.clone());
+        self.open_box(range, Some(id), text, window, cx);
     }
 
-    pub fn discard(&mut self, cx: &mut Context<Self>) {
-        self.written.clear();
-        self.writing = None;
+    fn remove(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.written.retain(|written| written.id != id);
         cx.notify();
     }
 
@@ -296,6 +335,7 @@ impl ReviewComments {
         let mut annotations: Vec<DiffAnnotation> = self
             .written
             .iter()
+            .filter(|written| self.writing.as_ref().is_none_or(|writing| writing.editing != Some(written.id)))
             .map(|written| DiffAnnotation::line(("review-comment", written.id), under(&written.range)))
             .collect();
         if let Some(writing) = &self.writing {
@@ -304,34 +344,44 @@ impl ReviewComments {
         annotations
     }
 
-    /// A comment, or the box for the one being written.
+    /// A comment, or the box for the one being written: set in from the gutter, under its line.
     pub fn render_annotation(&self, annotation: &DiffAnnotation, cx: &mut Context<Self>) -> AnyElement {
-        let card = || {
-            div()
+        // Set in past the two line-number columns, so a note starts where the code does.
+        let gutters = px(64.); // the line-number columns' width, not a spacing step
+        let inset = || div().ml(gutters).mr(len(space::SPACE_3)).my(len(space::SPACE_1)).text_scale(text::LABEL);
+        if annotation.id() == &gpui_kit::ElementId::from("review-writing") {
+            let Some(writing) = &self.writing else { return div().into_any_element() };
+            let action = |id: &'static str, words: &'static str, primary: bool| {
+                div()
+                    .id(id)
+                    .cursor_pointer()
+                    .text_color(if primary { chrome::primary_ink() } else { theme::color(color::INK_MUTED) })
+                    .hover(|style| style.text_color(theme::color(color::INK)))
+                    .child(words)
+            };
+            return inset()
                 .flex()
-                .items_start()
+                .flex_col()
                 .gap(len(space::SPACE_2))
-                .my(len(space::SPACE_1))
-                .mx(len(space::SPACE_3))
                 .p(len(space::SPACE_2))
-                .rounded(theme::corner(radius::RADIUS_SM))
                 .bg(theme::color(color::SURFACE))
                 .border_1()
                 .border_color(crate::chrome::line::inside())
-                .text_scale(text::LABEL)
-        };
-        if annotation.id() == &gpui_kit::ElementId::from("review-writing") {
-            let Some(writing) = &self.writing else { return div().into_any_element() };
-            return card()
-                .items_center()
-                .child(div().flex_1().min_w_0().child(crate::chrome::input(&writing.input)))
+                // One box: the field has no border of its own inside the comment's.
+                .child(gpui_kit::component::input::Input::new(&writing.input).appearance(false))
                 .child(
-                    chrome::button("review-add", "Add comment", None, true)
-                        .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
-                )
-                .child(
-                    chrome::button("review-cancel", "Cancel", None, false)
-                        .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(len(space::SPACE_4))
+                        .child(
+                            action("review-cancel", "Cancel", false)
+                                .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+                        )
+                        .child(
+                            action("review-add", "Comment ↩", true)
+                                .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
+                        ),
                 )
                 .into_any_element();
         }
@@ -343,101 +393,183 @@ impl ReviewComments {
             return div().into_any_element();
         };
         let id = written.id;
-        card()
-            .child(div().flex_1().min_w_0().text_color(theme::color(color::INK)).child(written.text.clone()))
+        let (start, end) =
+            (written.range.start().min(written.range.end()), written.range.start().max(written.range.end()));
+        let lines = if start == end { format!("line {start}") } else { format!("lines {start}–{end}") };
+        let group = gpui_kit::SharedString::from(format!("review-comment-{id}"));
+        let quiet = |key: &'static str, words: &'static str| {
+            div()
+                .id((key, id))
+                .cursor_pointer()
+                .text_color(theme::color(color::INK_MUTED))
+                .hover(|style| style.text_color(theme::color(color::INK)))
+                .child(words)
+        };
+        // A note ruled in blue, as the comments that go to the agent are: who and where, then the words.
+        inset()
+            .id(("review-note", id))
+            .group(group.clone())
+            .flex()
+            .gap(len(space::SPACE_2))
+            .py(len(space::SPACE_2))
+            .px(len(space::SPACE_3))
+            .border_l_2()
+            .border_color(chrome::primary_ink())
+            .bg(chrome::primary_ink().opacity(0.06))
             .child(
-                chrome::icon_button(("review-remove", id), "x", true)
-                    .tooltip(chrome::tip("Remove this comment"))
-                    .on_click(cx.listener(move |this, _, _, cx| this.remove(id, cx))),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div().text_scale(text::META).text_color(chrome::primary_ink()).child(format!("You · {lines}")),
+                    )
+                    .child(div().text_color(theme::color(color::INK)).child(written.text.clone())),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap(len(space::SPACE_3))
+                    .text_scale(text::META)
+                    .invisible()
+                    .group_hover(group, gpui_kit::Styled::visible)
+                    .child(
+                        quiet("review-edit", "Edit")
+                            .on_click(cx.listener(move |this, _, window, cx| this.edit(id, window, cx))),
+                    )
+                    .child(
+                        quiet("review-remove", "Delete")
+                            .on_click(cx.listener(move |this, _, _, cx| this.remove(id, cx))),
+                    ),
             )
             .into_any_element()
     }
 
-    /// Above the review: the picked change and what to do with it, and the comments waiting for the
-    /// agent. Nothing when there's neither.
-    pub fn render_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let strip = |id: &'static str| {
+    /// The end of a change's `@@` line: "Revert this change", under the pointer. It asks first.
+    pub fn render_revert(path: &str, label: &str, cx: &mut Context<Self>) -> AnyElement {
+        let (path, label) = (path.to_owned(), label.to_owned());
+        div()
+            .id(gpui_kit::SharedString::from(format!("revert-{path}-{label}")))
+            .flex_none()
+            .cursor_pointer()
+            .text_color(theme::color(color::INK_MUTED))
+            .hover(|style| style.text_color(theme::color(color::INK)))
+            // A spike shows it, to see one (`AKYBA_REVIEW_SHOW_REVERT=1`).
+            .when(std::env::var_os("AKYBA_REVIEW_SHOW_REVERT").is_none(), |revert| {
+                revert.invisible().group_hover("diff-hunk", gpui_kit::Styled::visible)
+            })
+            .child("Revert this change")
+            .on_click(cx.listener(move |this, _, window, cx| this.ask_to_revert(&path, &label, window, cx)))
+            .into_any_element()
+    }
+
+    /// Finds the change `label` (its `@@` line) heads in `path`, then asks before reverting it.
+    fn ask_to_revert(&mut self, path: &str, label: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((line, removed)) = first_line(label) else { return };
+        let (repo, scope, path) = (self.repo.clone(), self.scope, path.to_owned());
+        let this = cx.weak_entity();
+        let window = window.window_handle();
+        cx.spawn(async move |_, cx| {
+            let hunk =
+                cx.background_spawn(async move { hunks::at(&git::patch(&repo, scope), &path, line, removed) }).await;
+            let Some(hunk) = hunk else { return };
+            let _ = window.update(cx, |_, window, cx| {
+                let file = hunk.path.clone();
+                let picked = hunk.clone();
+                let this = this.clone();
+                chrome::confirm(
+                    "Revert this change?",
+                    format!("Its lines in {file} go back to what they were. Undo puts them back."),
+                    "Revert",
+                    move |_, cx| {
+                        let picked = picked.clone();
+                        let _ = this.update(cx, |this, cx| {
+                            this.picked = Some(picked);
+                            this.act(Action::Revert, cx);
+                        });
+                    },
+                    window,
+                    cx,
+                );
+            });
+        })
+        .detach();
+    }
+
+    /// What the last revert or stage did, and Undo after a revert: for the review's header.
+    pub fn render_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let said = self.said.clone()?;
+        Some(
             div()
-                .id(id)
                 .flex()
                 .flex_none()
-                .items_center()
-                .gap(len(space::SPACE_2))
-                .px(len(space::SPACE_3))
-                .py(len(space::SPACE_1))
-                .border_b_1()
-                .border_color(crate::chrome::line::inside())
-                .text_scale(text::LABEL)
-        };
-        let mut rows = Vec::new();
-        if let Some(hunk) = &self.picked {
-            let (start, end) = hunk.changed_lines();
-            let lines = if start == end { format!("line {start}") } else { format!("lines {start}–{end}") };
-            rows.push(
-                strip("review-change-bar")
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(theme::color(color::INK_MUTED))
-                            .child(format!("The change at {}, {lines}", hunk.path)),
-                    )
-                    .children((self.scope == Scope::Uncommitted).then(|| {
-                        chrome::button("review-stage", "Stage this change", None, false)
-                            .on_click(cx.listener(|this, _, _, cx| this.act(Action::Stage, cx)))
-                    }))
-                    .child(
-                        chrome::button("review-revert", "Revert this change", None, false)
-                            .on_click(cx.listener(|this, _, _, cx| this.act(Action::Revert, cx))),
-                    )
-                    .child(chrome::icon_button("review-unpick", "x", true).tooltip(chrome::tip("Leave it")).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.picked = None;
-                            cx.notify();
-                        }),
-                    ))
-                    .into_any_element(),
-            );
-        } else if let Some(said) = &self.said {
-            rows.push(
-                strip("review-said")
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(theme::color(color::INK_MUTED))
-                            .child(said.clone()),
-                    )
-                    .children(self.reverted.is_some().then(|| {
-                        chrome::button("review-undo", "Undo", None, false)
-                            .on_click(cx.listener(|this, _, _, cx| this.act(Action::Undo, cx)))
-                    }))
-                    .into_any_element(),
-            );
-        }
-        let count = self.written.len();
-        if count > 0 {
-            let what = if count == 1 {
-                "1 comment for the agent".to_owned()
-            } else {
-                format!("{count} comments for the agent")
-            };
-            rows.push(
-                strip("review-comments-bar")
-                    .child(div().flex_1().text_color(theme::color(color::INK_MUTED)).child(what))
-                    .child(
-                        chrome::button("review-discard", "Discard", None, false)
-                            .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
-                    )
-                    .child(
-                        chrome::button("review-send", "Send to the agent", None, true)
-                            .on_click(cx.listener(|this, _, _, cx| this.send(cx))),
-                    )
-                    .into_any_element(),
-            );
-        }
-        (!rows.is_empty()).then(|| div().flex().flex_col().flex_none().children(rows).into_any_element())
+                .items_baseline()
+                .gap(len(space::SPACE_3))
+                .text_scale(text::META)
+                .child(div().text_color(theme::color(color::INK_MUTED)).child(said))
+                .children(self.reverted.is_some().then(|| {
+                    div()
+                        .id("review-undo")
+                        .cursor_pointer()
+                        .text_color(chrome::primary_ink())
+                        .hover(|style| style.text_color(theme::color(color::INK)))
+                        .child("Undo")
+                        .on_click(cx.listener(|this, _, _, cx| this.act(Action::Undo, cx)))
+                }))
+                .into_any_element(),
+        )
+    }
+
+    /// Stages all of `path`'s changes, off the main thread.
+    pub fn stage_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        let (repo, path) = (self.repo.clone(), path.to_owned());
+        cx.spawn(async move |this, cx| {
+            let staged = path.clone();
+            let done = cx.background_spawn(async move { git::stage(&repo, &[staged]) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.said = Some(match done {
+                    Ok(()) => format!("Staged {path}."),
+                    Err(problem) => format!("Couldn't: {problem}"),
+                });
+                this.reverted = None;
+                cx.emit(Touched { repo: this.repo.clone() });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Whether staging makes sense: for work not committed yet.
+    pub fn stages(&self) -> bool {
+        self.scope == Scope::Uncommitted
+    }
+}
+
+/// The first line a hunk's `@@ -a,b +c,d @@` header names, and whether it's a removed one: the new
+/// side's, unless the change only removes lines.
+fn first_line(label: &str) -> Option<(usize, bool)> {
+    let mut fields = label.split_whitespace().skip(1);
+    let (old, new) = (fields.next()?.strip_prefix('-')?, fields.next()?.strip_prefix('+')?);
+    let span = |field: &str| -> Option<(usize, usize)> {
+        let mut parts = field.split(',');
+        let start = parts.next()?.parse().ok()?;
+        Some((start, parts.next().map_or(Some(1), |count| count.parse().ok())?))
+    };
+    let ((old_start, _), (new_start, new_count)) = (span(old)?, span(new)?);
+    Some(if new_count == 0 { (old_start.max(1), true) } else { (new_start, false) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_line;
+
+    #[test]
+    fn a_hunk_header_names_its_first_line() {
+        assert_eq!(first_line("@@ -1,3 +1,3 @@ function filter"), Some((1, false)));
+        assert_eq!(first_line("@@ -12 +14,2 @@"), Some((14, false)));
+        assert_eq!(first_line("@@ -7,2 +6,0 @@"), Some((7, true)));
+        assert_eq!(first_line("not a header"), None);
     }
 }
