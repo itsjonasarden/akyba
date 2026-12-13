@@ -1891,6 +1891,7 @@ fn add_account(workspace: &WeakEntity<Workspace>, agent: Agent, window: &mut Win
                             .child(
                                 div()
                                     .text_scale(text::META)
+                                    .line_height(px(text::META.line_height))
                                     .text_color(theme::color(color::INK_MUTED))
                                     .child("Its settings, commands, plugins and sessions. Only the login is its own."),
                             ),
