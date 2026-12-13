@@ -41,11 +41,11 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   newest first, found by what you asked in it, its title, its folder or its branch. Pick one to
   resume it, with its own agent, in a new pane in its folder, or to go to the pane it's open in.
 - **Automations** (the calendar beside New agent, with an orange dot when one missed its last run;
-  also the arrow beside New agent): agents on a schedule, every day, on weekdays or
-  every few hours. The dialog lists them on the left ("missed" when the last run was, "paused" when
+  also the arrow beside New agent): agents on a schedule: on the days you pick (Mo to Su, each a
+  toggle), once at a time or every 1, 2, 3 or 6 hours from that time until midnight. The dialog lists them on the left ("missed" when the last run was, "paused" when
   so) and shows the one picked on the right, each change saved as it's made: what the agent is
   asked, which agent (of those ready), its repository, its schedule with the next run, and "Run in a
-  fresh worktree". Run now (blue after a missed run) and its ⋯ (Pause, Duplicate, Delete) sit by its
+  fresh worktree". Run now (blue after a missed run) and its ⋯ (Pause, Duplicate, Open the last run, Delete) sit by its
   name, and its own runs under it, with Open while a run's pane is open. While Akyba is open it
   starts each one on time in a pane named after it. With a fresh worktree, each run gets a worktree
   of its own, named after the automation and its time (`morning-check-20261214-0900`) and set up as

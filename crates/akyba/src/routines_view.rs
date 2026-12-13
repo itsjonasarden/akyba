@@ -10,7 +10,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use akyba_core::agents::Agent;
-use akyba_core::routines::{self, Book, Routine, Run, Schedule};
+use akyba_core::routines::{self, Book, Day, Routine, Run, Schedule};
 use akyba_design::{color, icon, space};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
@@ -173,20 +173,19 @@ pub fn tie_session(routine: String, due: i64, session: String, cx: &mut App) {
     cx.background_spawn(async move { change_book(|book| book.tie_session(&routine, due, &session)) }).detach();
 }
 
-/// How an automation's schedule reads in its control.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Daily,
-    Weekdays,
-    Every,
+/// How often on a day it runs: once at its time, or every few hours from it until midnight.
+const OFTEN: [Option<u32>; 5] = [None, Some(1), Some(2), Some(3), Some(6)];
+
+/// The words for how often it runs, in its dropdown.
+fn often_words(every: Option<u32>) -> String {
+    match every {
+        None => "At a time".to_owned(),
+        Some(1) => "Every hour".to_owned(),
+        Some(hours) => format!("Every {hours} hours"),
+    }
 }
 
-const KINDS: [(Kind, &str); 3] =
-    [(Kind::Daily, "Every day"), (Kind::Weekdays, "Weekdays"), (Kind::Every, "Every few hours")];
-const HOURS: [u32; 5] = [1, 2, 4, 6, 12];
-
-/// The schedule's dropdowns: wide enough for "Every few hours", with the time field beside them in
-/// the controls' column.
+/// The schedule's dropdown: wide enough for "Every 6 hours", with the time field beside it.
 const SCHEDULE_WIDTH: f32 = 148.;
 
 actions!(automations, [PauseAutomation, DuplicateAutomation, OpenLastRun, DeleteAutomation]);
@@ -201,8 +200,10 @@ enum Selected {
 /// The picked automation's settings that aren't typed.
 #[derive(Clone)]
 struct Form {
-    kind: Kind,
-    hours: u32,
+    /// The days it runs on, Monday first.
+    days: Vec<Day>,
+    /// Every this many hours from its time; `None` once a day.
+    every: Option<u32>,
     agent: Agent,
     fresh_worktree: bool,
     folder: PathBuf,
@@ -268,8 +269,8 @@ impl RoutinesView {
             search,
         ];
         let form = Form {
-            kind: Kind::Daily,
-            hours: 4,
+            days: Day::ALL.to_vec(),
+            every: None,
             agent: crate::agent_choice::current(cx),
             // A spike shows it on (`AKYBA_AUTOMATIONS_FRESH=1`).
             fresh_worktree: std::env::var_os("AKYBA_AUTOMATIONS_FRESH").is_some(),
@@ -342,31 +343,21 @@ impl RoutinesView {
         };
         self.filling = true;
         let (name, prompt) = routine.as_ref().map_or_else(Default::default, |r| (r.name.clone(), r.prompt.clone()));
-        let at = match routine.as_ref().map(|routine| &routine.schedule) {
-            Some(Schedule::Daily { at, .. }) => at.clone(),
-            _ => "09:00".to_owned(),
-        };
+        let at = routine.as_ref().map_or_else(|| "09:00".to_owned(), |routine| routine.schedule.at.clone());
         self.name.update(cx, |input, cx| input.set_value(name, window, cx));
         self.prompt.update(cx, |input, cx| input.set_value(prompt, window, cx));
         self.at.update(cx, |input, cx| input.set_value(at, window, cx));
         self.form = match &routine {
             Some(routine) => Form {
-                kind: match routine.schedule {
-                    Schedule::Daily { weekdays: false, .. } => Kind::Daily,
-                    Schedule::Daily { weekdays: true, .. } => Kind::Weekdays,
-                    Schedule::Every { .. } => Kind::Every,
-                },
-                hours: match routine.schedule {
-                    Schedule::Every { hours } => hours,
-                    Schedule::Daily { .. } => 4,
-                },
+                days: routine.schedule.days.clone(),
+                every: routine.schedule.every,
                 agent: routine.agent,
                 fresh_worktree: routine.fresh_worktree,
                 folder: routine.folder.clone(),
             },
             None => Form {
-                kind: Kind::Daily,
-                hours: 4,
+                days: Day::ALL.to_vec(),
+                every: None,
                 agent: crate::agent_choice::current(cx),
                 fresh_worktree: std::env::var_os("AKYBA_AUTOMATIONS_FRESH").is_some(),
                 folder: self.folder.clone(),
@@ -384,11 +375,9 @@ impl RoutinesView {
     /// The schedule as the fields have it.
     fn schedule(&self, cx: &App) -> Schedule {
         let at = self.at.read(cx).value().trim().to_owned();
-        match self.form.kind {
-            Kind::Daily => Schedule::Daily { at, weekdays: false },
-            Kind::Weekdays => Schedule::Daily { at, weekdays: true },
-            Kind::Every => Schedule::Every { hours: self.form.hours },
-        }
+        // Monday first, however they were picked.
+        let days = Day::ALL.into_iter().filter(|day| self.form.days.contains(day)).collect();
+        Schedule { days, at, every: self.form.every }
     }
 
     /// What's wrong with the fields, if anything.
@@ -397,6 +386,8 @@ impl RoutinesView {
             Some("Give it a name.")
         } else if self.prompt.read(cx).value().trim().is_empty() {
             Some("Say what the agent is asked.")
+        } else if self.form.days.is_empty() {
+            Some("Pick a day for it to run on.")
         } else if !self.schedule(cx).is_valid() {
             Some("The time reads as hours and minutes, like 09:00.")
         } else {
@@ -654,7 +645,7 @@ impl RoutinesView {
                 if draft { format!("First run: {label}") } else { format!("Next: {label}") }
             })
         };
-        rows = rows.child(slab("Schedule", Some(next), self.render_schedule(cx), false));
+        rows = rows.child(slab("Schedule", Some(next), self.render_schedule(cx), true));
         let view = cx.weak_entity();
         rows = rows.child(slab(
             "Run in a fresh worktree",
@@ -841,34 +832,60 @@ impl RoutinesView {
             .into_any_element()
     }
 
-    /// Every day, weekdays or every few hours, and the time or the hours.
+    /// Its days, as a toggle each (all on to begin with), then how often on those days and the
+    /// time: once at it, or every few hours from it until midnight.
     fn render_schedule(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut days = div().flex().items_center().gap(len(space::SPACE_1));
+        for day in Day::ALL {
+            let on = self.form.days.contains(&day);
+            days = days.child(
+                chrome::track_item(("automation-day", day as usize), on)
+                    .w(len(chrome::CONTROL_HEIGHT))
+                    .child(day.short())
+                    .tooltip(chrome::tip(day.name()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set(
+                            |form| {
+                                if on {
+                                    form.days.retain(|picked| *picked != day);
+                                } else {
+                                    form.days.push(day);
+                                }
+                            },
+                            cx,
+                        );
+                    })),
+            );
+        }
+        // An automation saved every 4 or 12 hours keeps that, among the usual choices.
+        let mut often = OFTEN.to_vec();
+        if !often.contains(&self.form.every) {
+            often.push(self.form.every);
+            often.sort_by_key(|every| every.unwrap_or(0));
+        }
         let view = cx.weak_entity();
-        let kinds = chrome::choice(
-            "automation-kind",
-            &KINDS.map(|(_, label)| chrome::Choice::new(label)),
-            KINDS.iter().position(|(kind, _)| *kind == self.form.kind).unwrap_or(0),
-            Some(px(SCHEDULE_WIDTH)),
-            move |index, _, cx| {
-                let kind = KINDS[index].0;
-                let _ = view.update(cx, |this, cx| this.set(|form| form.kind = kind, cx));
-            },
-        );
-        let when = if self.form.kind == Kind::Every {
-            let view = cx.weak_entity();
-            chrome::choice(
-                "automation-hours",
-                &HOURS.map(|count| chrome::Choice::new(format!("{count} hours"))),
-                HOURS.iter().position(|count| *count == self.form.hours).unwrap_or(0),
-                Some(px(SCHEDULE_WIDTH)),
-                move |index, _, cx| {
-                    let _ = view.update(cx, |this, cx| this.set(|form| form.hours = HOURS[index], cx));
-                },
+        let chosen = often.iter().position(|every| *every == self.form.every).unwrap_or(0);
+        let words: Vec<chrome::Choice> = often.iter().map(|every| chrome::Choice::new(often_words(*every))).collect();
+        let how = chrome::choice("automation-often", &words, chosen, Some(px(SCHEDULE_WIDTH)), move |index, _, cx| {
+            let every = often[index];
+            let _ = view.update(cx, |this, cx| this.set(|form| form.every = every, cx));
+        });
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(len(space::SPACE_3))
+            .child(days)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(len(space::SPACE_2))
+                    .child(how)
+                    .child(div().w(px(72.)).child(chrome::input(&self.at))),
             )
-        } else {
-            div().w(px(72.)).child(chrome::input(&self.at)).into_any_element()
-        };
-        div().flex().items_center().gap(len(space::SPACE_2)).child(kinds).child(when).into_any_element()
+            .into_any_element()
     }
 
     /// The automation's own runs, newest first: when, how it went, and its pane while it's open.

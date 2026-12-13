@@ -19,38 +19,170 @@ pub const GRACE: i64 = 15 * 60;
 /// How many runs the book keeps.
 const KEPT_RUNS: usize = 300;
 
-/// When a routine runs.
+/// A day of the week a routine runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Day {
+    Mon,
+    Tue,
+    Wed,
+    Thu,
+    Fri,
+    Sat,
+    Sun,
+}
+
+impl Day {
+    /// The week, Monday first.
+    pub const ALL: [Self; 7] = [Self::Mon, Self::Tue, Self::Wed, Self::Thu, Self::Fri, Self::Sat, Self::Sun];
+
+    /// Its two letters, as a toggle shows it: "Mo".
+    #[must_use]
+    pub fn short(self) -> &'static str {
+        ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"][self as usize]
+    }
+
+    /// Its three letters, in a list of days: "Mon".
+    #[must_use]
+    pub fn abbreviated(self) -> &'static str {
+        ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][self as usize]
+    }
+
+    /// Its whole name: "Monday".
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][self as usize]
+    }
+
+    fn of(weekday: Weekday) -> Self {
+        Self::ALL[weekday.num_days_from_monday() as usize]
+    }
+}
+
+/// When a routine runs: on its days, at a time, or every few hours from that time until midnight.
+/// Kept as `{"days": ["mon", …], "at": "09:00", "every": 2}` (`every` left out for once a day); the
+/// first shape (`{"kind": "daily", "at", "weekdays"}`, `{"kind": "every", "hours"}`) still reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "StoredSchedule")]
+pub struct Schedule {
+    /// The days it runs on, Monday first.
+    pub days: Vec<Day>,
+    /// Its time (`09:00`), or its first time of the day when it runs every few hours.
+    pub at: String,
+    /// Every this many hours from `at` until midnight; `None` runs once a day, at `at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every: Option<u32>,
+}
+
+/// A schedule as `routines.json` may hold it: as now, or in its first shape.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StoredSchedule {
+    Now {
+        days: Vec<Day>,
+        at: String,
+        #[serde(default)]
+        every: Option<u32>,
+    },
+    First(FirstSchedule),
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-pub enum Schedule {
-    /// Once a day at a time (`09:00`), every day or on weekdays only.
+enum FirstSchedule {
     Daily {
         at: String,
         #[serde(default)]
         weekdays: bool,
     },
-    /// Every few hours, counted from midnight.
-    Every { hours: u32 },
+    Every {
+        hours: u32,
+    },
+}
+
+impl From<StoredSchedule> for Schedule {
+    fn from(stored: StoredSchedule) -> Self {
+        match stored {
+            StoredSchedule::Now { days, at, every } => Self { days, at, every },
+            StoredSchedule::First(FirstSchedule::Daily { at, weekdays }) => {
+                Self { days: if weekdays { Day::ALL[..5].to_vec() } else { Day::ALL.to_vec() }, at, every: None }
+            }
+            // Counted from midnight, as it was.
+            StoredSchedule::First(FirstSchedule::Every { hours }) => {
+                Self { days: Day::ALL.to_vec(), at: "00:00".to_owned(), every: Some(hours) }
+            }
+        }
+    }
 }
 
 impl Schedule {
-    /// The schedule in words: "Every day at 09:00", "Weekdays at 09:00", "Every 4 hours".
+    /// Once a day at `at`, every day.
     #[must_use]
-    pub fn describe(&self) -> String {
-        match self {
-            Self::Daily { at, weekdays: false } => format!("Every day at {at}"),
-            Self::Daily { at, weekdays: true } => format!("Weekdays at {at}"),
-            Self::Every { hours: 1 } => "Every hour".to_owned(),
-            Self::Every { hours } => format!("Every {hours} hours"),
+    pub fn daily(at: &str) -> Self {
+        Self { days: Day::ALL.to_vec(), at: at.to_owned(), every: None }
+    }
+
+    /// Its days in words: "Every day", "Weekdays", "Weekends", or "Mon, Wed, Fri".
+    #[must_use]
+    pub fn days_in_words(&self) -> String {
+        let has = |day: &Day| self.days.contains(day);
+        if Day::ALL.iter().all(has) {
+            "Every day".to_owned()
+        } else if Day::ALL[..5].iter().all(has) && !Day::ALL[5..].iter().any(has) {
+            "Weekdays".to_owned()
+        } else if Day::ALL[5..].iter().all(has) && !Day::ALL[..5].iter().any(has) {
+            "Weekends".to_owned()
+        } else {
+            Day::ALL.iter().filter(|day| has(day)).map(|day| day.abbreviated()).collect::<Vec<_>>().join(", ")
         }
     }
 
-    /// Whether it can ever run: a time that reads, a number of hours from 1 to 24.
+    /// The schedule in words: "Every day at 09:00", "Weekdays at 09:00", "Mon, Thu at 18:00",
+    /// "Every 2 hours", "Weekdays, every hour from 08:00".
+    #[must_use]
+    pub fn describe(&self) -> String {
+        let days = self.days_in_words();
+        match self.every {
+            None => format!("{days} at {}", self.at),
+            Some(hours) => {
+                let every = if hours == 1 { "every hour".to_owned() } else { format!("every {hours} hours") };
+                let from = parse_time(&self.at)
+                    .filter(|time| *time != NaiveTime::MIN)
+                    .map(|_| format!(" from {}", self.at))
+                    .unwrap_or_default();
+                if days == "Every day" {
+                    let mut words = every;
+                    words[..1].make_ascii_uppercase();
+                    format!("{words}{from}")
+                } else {
+                    format!("{days}, {every}{from}")
+                }
+            }
+        }
+    }
+
+    /// Whether it can ever run: a day, a time that reads, and every 1 to 24 hours.
     #[must_use]
     pub fn is_valid(&self) -> bool {
-        match self {
-            Self::Daily { at, .. } => parse_time(at).is_some(),
-            Self::Every { hours } => (1..=24).contains(hours),
+        !self.days.is_empty()
+            && parse_time(&self.at).is_some()
+            && self.every.is_none_or(|hours| (1..=24).contains(&hours))
+    }
+
+    /// Its times on one of its days: `at`, or every few hours from `at` until midnight.
+    fn clock(&self) -> Vec<NaiveTime> {
+        let Some(first) = parse_time(&self.at) else { return Vec::new() };
+        match self.every {
+            None => vec![first],
+            Some(hours) if (1..=24).contains(&hours) => {
+                let step = Duration::hours(i64::from(hours));
+                std::iter::successors(Some(first), |time| {
+                    let (next, wrapped) = time.overflowing_add_signed(step);
+                    (wrapped == 0).then_some(next)
+                })
+                .collect()
+            }
+            Some(_) => Vec::new(),
         }
     }
 
@@ -58,19 +190,11 @@ impl Schedule {
     #[must_use]
     pub fn times<Tz: TimeZone>(&self, after: &DateTime<Tz>, until: &DateTime<Tz>) -> Vec<DateTime<Tz>> {
         let zone = after.timezone();
-        let clock: Vec<NaiveTime> = match self {
-            Self::Daily { at, .. } => parse_time(at).into_iter().collect(),
-            Self::Every { hours } if (1..=24).contains(hours) => {
-                (0..24).step_by(*hours as usize).filter_map(|hour| NaiveTime::from_hms_opt(hour, 0, 0)).collect()
-            }
-            Self::Every { .. } => Vec::new(),
-        };
-        let weekdays_only = matches!(self, Self::Daily { weekdays: true, .. });
+        let clock = self.clock();
         let mut times = Vec::new();
         let mut day = after.date_naive();
         while day <= until.date_naive() {
-            let workday = !matches!(day.weekday(), Weekday::Sat | Weekday::Sun);
-            if workday || !weekdays_only {
+            if self.days.contains(&Day::of(day.weekday())) {
                 for time in &clock {
                     // A time the clocks skip (the spring change) is left out that day.
                     if let Some(at) = zone.from_local_datetime(&day.and_time(*time)).earliest()
@@ -321,19 +445,23 @@ mod tests {
         }
     }
 
+    fn days(days: &[Day], at: &str, every: Option<u32>) -> Schedule {
+        Schedule { days: days.to_vec(), at: at.to_owned(), every }
+    }
+
     #[test]
     fn finds_daily_weekday_and_hourly_times() {
-        let daily = Schedule::Daily { at: "09:00".to_owned(), weekdays: false };
+        let daily = Schedule::daily("09:00");
         // Friday 8:00 to Monday 10:00, an hour ahead of UTC.
         let (friday, monday) = (at("2026-10-16T08:00:00+01:00"), at("2026-10-19T10:00:00+01:00"));
         assert_eq!(daily.times(&friday, &monday).len(), 4);
-        let weekdays = Schedule::Daily { at: "9:00".to_owned(), weekdays: true };
+        let weekdays = days(&Day::ALL[..5], "9:00", None);
         let times = weekdays.times(&friday, &monday);
         assert_eq!(
             times.iter().map(DateTime::to_rfc3339).collect::<Vec<_>>(),
             ["2026-10-16T09:00:00+01:00", "2026-10-19T09:00:00+01:00"]
         );
-        let every = Schedule::Every { hours: 6 };
+        let every = days(&Day::ALL, "00:00", Some(6));
         let times = every.times(&at("2026-10-16T05:00:00+01:00"), &at("2026-10-16T13:00:00+01:00"));
         assert_eq!(
             times.iter().map(DateTime::to_rfc3339).collect::<Vec<_>>(),
@@ -341,15 +469,58 @@ mod tests {
         );
         assert_eq!(weekdays.next(&at("2026-10-17T12:00:00+01:00")), Some(at("2026-10-19T09:00:00+01:00")));
         assert_eq!(weekdays.describe(), "Weekdays at 9:00");
-        assert!(!Schedule::Daily { at: "nine".to_owned(), weekdays: false }.is_valid());
-        assert!(!Schedule::Every { hours: 0 }.is_valid());
+        assert!(!Schedule::daily("nine").is_valid());
+        assert!(!days(&Day::ALL, "00:00", Some(0)).is_valid());
+        assert!(!days(&[], "09:00", None).is_valid());
+    }
+
+    #[test]
+    fn runs_every_few_hours_on_its_days_from_its_time_until_midnight() {
+        // Monday and Wednesday, every 3 hours from 17:00: 17, 20 and 23 on each.
+        let schedule = days(&[Day::Mon, Day::Wed], "17:00", Some(3));
+        let times = schedule.times(&at("2026-10-19T00:00:00+00:00"), &at("2026-10-22T00:00:00+00:00"));
+        assert_eq!(
+            times.iter().map(DateTime::to_rfc3339).collect::<Vec<_>>(),
+            [
+                "2026-10-19T17:00:00+00:00",
+                "2026-10-19T20:00:00+00:00",
+                "2026-10-19T23:00:00+00:00",
+                "2026-10-21T17:00:00+00:00",
+                "2026-10-21T20:00:00+00:00",
+                "2026-10-21T23:00:00+00:00",
+            ]
+        );
+    }
+
+    #[test]
+    fn says_its_days_and_times_in_words() {
+        assert_eq!(Schedule::daily("09:00").describe(), "Every day at 09:00");
+        assert_eq!(days(&Day::ALL[..5], "09:00", None).describe(), "Weekdays at 09:00");
+        assert_eq!(days(&Day::ALL[5..], "10:00", None).describe(), "Weekends at 10:00");
+        assert_eq!(days(&[Day::Mon, Day::Thu], "18:00", None).describe(), "Mon, Thu at 18:00");
+        assert_eq!(days(&Day::ALL, "00:00", Some(2)).describe(), "Every 2 hours");
+        assert_eq!(days(&Day::ALL, "08:00", Some(1)).describe(), "Every hour from 08:00");
+        assert_eq!(days(&Day::ALL[..5], "08:00", Some(6)).describe(), "Weekdays, every 6 hours from 08:00");
+    }
+
+    #[test]
+    fn reads_the_first_shape_of_a_schedule() {
+        let read = |json: &str| serde_json::from_str::<Schedule>(json).expect("a schedule");
+        assert_eq!(read(r#"{"kind":"daily","at":"09:00"}"#), Schedule::daily("09:00"));
+        assert_eq!(read(r#"{"kind":"daily","at":"09:00","weekdays":true}"#), days(&Day::ALL[..5], "09:00", None));
+        assert_eq!(read(r#"{"kind":"every","hours":4}"#), days(&Day::ALL, "00:00", Some(4)));
+        let now = days(&[Day::Sat], "10:30", Some(2));
+        let json = serde_json::to_string(&now).expect("written");
+        assert_eq!(json, r#"{"days":["sat"],"at":"10:30","every":2}"#);
+        assert_eq!(read(&json), now);
+        assert!(!serde_json::to_string(&Schedule::daily("09:00")).expect("written").contains("every"));
     }
 
     #[test]
     fn starts_what_is_due_and_writes_down_what_was_missed() {
         let mut book = Book::default();
-        book.routines.push(routine("deps", Schedule::Daily { at: "09:00".to_owned(), weekdays: false }));
-        book.routines.push(Routine { on: false, ..routine("paused", Schedule::Every { hours: 1 }) });
+        book.routines.push(routine("deps", Schedule::daily("09:00")));
+        book.routines.push(Routine { on: false, ..routine("paused", days(&Day::ALL, "00:00", Some(1))) });
         // The first look only starts the clock.
         assert_eq!(book.check(&at("2026-10-16T08:00:00+00:00")), Vec::new());
         // Closed over the weekend, opened on Monday at 9:05: Saturday and Sunday were missed.
@@ -373,7 +544,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let file = dir.path().join("routines.json");
         let mut book = Book::default();
-        book.routines.push(routine("deps", Schedule::Every { hours: 4 }));
+        book.routines.push(routine("deps", days(&Day::ALL, "00:00", Some(4))));
         book.started("deps", 100, 105);
         book.save(&file).expect("saved");
         assert_eq!(Book::load(&file), book);
