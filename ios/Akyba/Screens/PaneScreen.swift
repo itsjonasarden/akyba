@@ -529,7 +529,8 @@ private struct Composer: View {
                 .focused(writing)
                 .submitLabel(.send)
                 .onSubmit(send)
-                .padding(.leading, Spacing.edge)
+                // Next to the picture button the button's own touch area is the gap.
+                .padding(.leading, attach == nil ? Spacing.edge : 0)
                 .padding(.vertical, 11)
             if working && !hasText {
                 Button(action: stop) {
