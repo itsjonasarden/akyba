@@ -197,13 +197,6 @@ enum Selected {
     Draft,
 }
 
-/// A dropdown of the automation's settings.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Dropdown {
-    Repos,
-    Accounts,
-}
-
 /// The picked automation's settings that aren't typed.
 #[derive(Clone)]
 struct Form {
@@ -237,9 +230,8 @@ pub struct RoutinesView {
     problem: Option<String>,
     /// The ⋯ menu is open.
     menu: bool,
-    /// The dropdown open, if one is: the repository's or the account's.
-    open: Option<Dropdown>,
-    /// What's typed to find a repository in its dropdown.
+    /// The repository dropdown is open, and what's typed to find one in it.
+    repos_open: bool,
     repo_search: Entity<InputState>,
     _edits: [Subscription; 4],
 }
@@ -300,14 +292,8 @@ impl RoutinesView {
             filling: false,
             problem: None,
             menu: false,
-            // A spike shows one open (`AKYBA_AUTOMATIONS_REPOS=1`, `AKYBA_AUTOMATIONS_ACCOUNTS=1`).
-            open: if std::env::var_os("AKYBA_AUTOMATIONS_REPOS").is_some() {
-                Some(Dropdown::Repos)
-            } else if std::env::var_os("AKYBA_AUTOMATIONS_ACCOUNTS").is_some() {
-                Some(Dropdown::Accounts)
-            } else {
-                None
-            },
+            // A spike shows it open (`AKYBA_AUTOMATIONS_REPOS=1`).
+            repos_open: std::env::var_os("AKYBA_AUTOMATIONS_REPOS").is_some(),
             repo_search,
             _edits: edits,
         };
@@ -831,44 +817,18 @@ impl RoutinesView {
         }
         let default = crate::accounts::default_for(self.form.agent, &settings);
         let default_name = accounts.iter().find(|choice| choice.id == default).map(|choice| choice.name.clone());
-        let default_label = format!("Default ({})", default_name.unwrap_or_default());
-        let chosen = self.form.account.as_ref().and_then(|id| accounts.iter().find(|choice| &choice.id == id));
-        let label = chosen.map_or_else(|| default_label.clone(), |choice| choice.name.clone());
-        let field = chrome::dropdown("automation-account", label, self.open == Some(Dropdown::Accounts)).on_click(
-            cx.listener(|this, _, _, cx| {
-                this.open = if this.open == Some(Dropdown::Accounts) { None } else { Some(Dropdown::Accounts) };
-                cx.notify();
-            }),
-        );
-        if self.open != Some(Dropdown::Accounts) {
-            return Some(field.into_any_element());
-        }
-        let options = std::iter::once((None, default_label))
-            .chain(accounts.into_iter().map(|choice| (Some(choice.id), choice.name)));
-        let rows = options
-            .enumerate()
-            .map(|(index, (id, name))| {
-                let picked = id == self.form.account;
-                chrome::dropdown_row(("automation-account-row", index), name, picked)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open = None;
-                        let id = id.clone();
-                        this.set(|form| form.account = id, cx);
-                    }))
-                    .into_any_element()
-            })
-            .collect();
+        let ids: Vec<Option<String>> =
+            std::iter::once(None).chain(accounts.iter().map(|choice| Some(choice.id.clone()))).collect();
+        let values: Vec<chrome::Choice> =
+            std::iter::once(chrome::Choice::new(format!("Default ({})", default_name.unwrap_or_default())))
+                .chain(accounts.into_iter().map(|choice| chrome::Choice::new(choice.name)))
+                .collect();
+        let current = ids.iter().position(|id| *id == self.form.account).unwrap_or(0);
         let view = cx.weak_entity();
-        Some(
-            field
-                .child(chrome::dropdown_list("automation-accounts", None, rows, move |_, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        this.open = None;
-                        cx.notify();
-                    });
-                }))
-                .into_any_element(),
-        )
+        Some(chrome::choice("automation-account", &values, current, None, move |index, _, cx| {
+            let id = ids[index].clone();
+            let _ = view.update(cx, |this, cx| this.set(|form| form.account = id, cx));
+        }))
     }
 
     /// The automation's repository, as a dropdown of those Akyba knows; past a few, a field on top
@@ -878,17 +838,13 @@ impl RoutinesView {
         if !repos.contains(&self.form.folder) {
             repos.insert(0, self.form.folder.clone());
         }
-        let field = chrome::dropdown(
-            "automation-repository",
-            folder_name(&self.form.folder),
-            self.open == Some(Dropdown::Repos),
-        )
-        .on_click(cx.listener(|this, _, window, cx| {
-            this.open = if this.open == Some(Dropdown::Repos) { None } else { Some(Dropdown::Repos) };
-            this.repo_search.update(cx, |search, cx| search.set_value("", window, cx));
-            cx.notify();
-        }));
-        if self.open != Some(Dropdown::Repos) {
+        let field = chrome::dropdown("automation-repository", folder_name(&self.form.folder), self.repos_open)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.repos_open = !this.repos_open;
+                this.repo_search.update(cx, |search, cx| search.set_value("", window, cx));
+                cx.notify();
+            }));
+        if !self.repos_open {
             return field.into_any_element();
         }
         let many = repos.len() > 6;
@@ -901,7 +857,7 @@ impl RoutinesView {
                 let chosen = repo == self.form.folder;
                 chrome::dropdown_row(("automation-repository-row", index), folder_name(&repo), chosen)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open = None;
+                        this.repos_open = false;
                         let folder = repo.clone();
                         this.set(|form| form.folder = folder, cx);
                     }))
@@ -913,7 +869,7 @@ impl RoutinesView {
         field
             .child(chrome::dropdown_list("automation-repositories", search, rows, move |_, cx| {
                 let _ = view.update(cx, |this, cx| {
-                    this.open = None;
+                    this.repos_open = false;
                     cx.notify();
                 });
             }))

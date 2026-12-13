@@ -2739,6 +2739,14 @@ impl Workspace {
         self.after_layout_change(window, cx);
     }
 
+    /// Remembers the account `tab`'s session runs on, when it's an added one, so resuming the
+    /// session from anywhere runs it there.
+    fn remember_session_account(&self, tab: TabId, cx: &mut Context<Self>) {
+        if let (Some((_, session)), Some(account)) = (self.sessions.get(&tab), self.accounts.get(&tab)) {
+            crate::accounts::remember_session(session.clone(), account.clone(), cx);
+        }
+    }
+
     /// The agent in `tab` and the account it was started on, when Akyba started it.
     pub fn account_in(&self, tab: TabId) -> Option<(Agent, String)> {
         Some((self.agent_in(tab)?, self.accounts.get(&tab)?.clone()))
@@ -4499,10 +4507,7 @@ impl Workspace {
         }
         if self.sessions.get(&tab) != session_before.as_ref() {
             self.save_session(cx);
-            // A session on an added account is remembered there, for resuming it from anywhere.
-            if let (Some((_, session)), Some(account)) = (self.sessions.get(&tab), self.accounts.get(&tab)) {
-                crate::accounts::remember_session(session.clone(), account.clone(), cx);
-            }
+            self.remember_session_account(tab, cx);
         }
         if matches!(call.event(), "SessionStart" | "TaskCreated" | "TaskCompleted" | "TeammateIdle") {
             self.refresh_teams(cx);

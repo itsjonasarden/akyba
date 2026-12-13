@@ -255,35 +255,34 @@ fn account_chip(workspace: &Entity<Workspace>, cx: &App) -> Option<impl IntoElem
     let default = crate::accounts::default_for(agent, settings);
     let label = accounts.iter().find(|account| account.id == picked).map(|account| format!("as {}", account.name))?;
     let open = ACCOUNT_CHOOSING.get();
+    // The agent's accounts as a dropdown's list: the one picked checked, the default tagged.
     let list = open.then(|| {
-        let facts = accounts
+        let rows = accounts
             .into_iter()
-            .map(|account| {
-                let mark: gpui_kit::AnyElement = if account.id == picked {
-                    crate::chrome::icon("circle-check", icon::SM, theme::color(color::INK)).into_any_element()
-                } else {
-                    div().size(px(icon::SM)).into_any_element()
-                };
-                let fact = crate::menu::Fact::new(mark, account.name.clone());
-                let fact = if account.id == default { fact.detail("Default") } else { fact };
+            .enumerate()
+            .map(|(index, account)| {
                 let weak = workspace.downgrade();
-                fact.act(move |window, cx| {
+                let is_default = account.id == default;
+                crate::chrome::dropdown_row_with(
+                    ("account-chip-row", index),
+                    None,
+                    account.name.clone(),
+                    account.id == picked,
+                )
+                .children(is_default.then(|| crate::chrome::tag("Default")))
+                .on_click(move |_, window, cx| {
                     ACCOUNT_CHOOSING.set(false);
                     let id = account.id.clone();
                     let _ = weak.update(cx, |workspace, cx| workspace.pick_account(Some((agent, id)), cx));
                     window.refresh();
                 })
+                .into_any_element()
             })
             .collect();
-        crate::menu::render_in_dialog(
-            "account-chip-menu",
-            facts,
-            |window, _| {
-                ACCOUNT_CHOOSING.set(false);
-                window.refresh();
-            },
-            cx,
-        )
+        crate::chrome::dropdown_list("account-chip-list", None, rows, |window, _| {
+            ACCOUNT_CHOOSING.set(false);
+            window.refresh();
+        })
     });
     Some(
         div()
