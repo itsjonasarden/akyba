@@ -4692,9 +4692,17 @@ impl Workspace {
         }
     }
 
-    /// For a spike: gives the pane in front the booted simulator `udid`, once it's read.
-    pub fn spike_simulator(&mut self, udid: String, cx: &mut Context<Self>) {
+    /// For a spike: gives the pane in front the booted simulator `udid`, once it's read, when it
+    /// has none.
+    pub fn spike_simulator(&mut self, udid: &str, cx: &mut Context<Self>) {
         let Some(tab) = self.focused_tab() else { return };
+        if self.simulators.contains_key(&tab) || self.simulators.values().any(|(held, _)| held == udid) {
+            // Held by another pane: it moves to the one in front only when that has none.
+            if self.simulators.contains_key(&tab) {
+                return;
+            }
+        }
+        let udid = udid.to_owned();
         let read = cx.background_spawn(async { crate::simulator::list() });
         cx.spawn(async move |this, cx| {
             let found = read.await.into_iter().find(|simulator| simulator.udid == udid);

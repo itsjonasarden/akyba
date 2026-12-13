@@ -21,7 +21,7 @@ use tungstenite::{Message, WebSocket};
 const AGENTS: [&str; 3] = ["claude", "codex", "antigravity"];
 
 /// The scenarios, in the order they run; their names are the table's columns, the same on the phone.
-const SCENARIOS: [&str; 13] = [
+const SCENARIOS: [&str; 14] = [
     "start",
     "idle",
     "reply",
@@ -34,6 +34,7 @@ const SCENARIOS: [&str; 13] = [
     "name",
     "scroll",
     "ticket",
+    "simulator",
     "resume",
 ];
 
@@ -73,6 +74,8 @@ fn unsupported(agent: &str, scenario: &str) -> Option<&'static str> {
     match (agent, scenario) {
         ("codex", "subagent") => Some("Codex has no subagents"),
         ("antigravity", "subagent") => Some("Antigravity names its subagents but keeps no conversation of theirs"),
+        // Antigravity's tools live in its own setup, where only an installed Akyba puts them.
+        ("antigravity", "simulator") => Some("Antigravity gets the simulator tools from an installed Akyba"),
         _ => None,
     }
 }
@@ -334,7 +337,14 @@ fn free_port() -> Result<u16, String> {
 }
 
 /// Starts Akyba offscreen with its phone server on `port`, over `repo`, in settings of its own.
-fn start_akyba(binary: &Path, repo: &Path, root: &Path, port: u16, fresh: bool) -> Result<Child, String> {
+fn start_akyba(
+    binary: &Path,
+    repo: &Path,
+    root: &Path,
+    port: u16,
+    fresh: bool,
+    simulator: Option<&str>,
+) -> Result<Child, String> {
     let data = root.join("user-data");
     std::fs::create_dir_all(&data).map_err(|error| error.to_string())?;
     if fresh {
@@ -354,7 +364,7 @@ fn start_akyba(binary: &Path, repo: &Path, root: &Path, port: u16, fresh: bool) 
         .open(root.join("akyba.log"))
         .map_err(|error| error.to_string())?;
     let errors = log.try_clone().map_err(|error| error.to_string())?;
-    spawn(binary, repo, &data, port, log, errors, fresh)
+    spawn(binary, repo, &data, port, (log, errors), fresh, simulator)
 }
 
 /// Starts the Akyba binary itself: with no panes at first, or (`fresh` false) with the ones it
@@ -364,13 +374,17 @@ fn spawn(
     repo: &Path,
     data: &Path,
     port: u16,
-    log: std::fs::File,
-    errors: std::fs::File,
+    (log, errors): (std::fs::File, std::fs::File),
     fresh: bool,
+    simulator: Option<&str>,
 ) -> Result<Child, String> {
     let mut command = Command::new(binary);
     if fresh {
         command.env("AKYBA_PANES", "0");
+    }
+    if let Some(udid) = simulator {
+        // Every pane in front is given it, as the Simulator menu would.
+        command.env("AKYBA_SIMULATOR", udid);
     }
     command
         .env("AKYBA_USER_DATA", data)
@@ -410,6 +424,8 @@ struct Spike {
     token: String,
     /// The agents it found the first time, to find again.
     agents: Vec<String>,
+    /// The test's own simulator, given to every pane.
+    simulator: Option<String>,
 }
 
 impl Spike {
@@ -417,7 +433,7 @@ impl Spike {
     fn restart(&mut self) -> Result<Phone, String> {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        self.child = start_akyba(&self.binary, &self.repo, &self.root, self.port, false)?;
+        self.child = start_akyba(&self.binary, &self.repo, &self.root, self.port, false, self.simulator.as_deref())?;
         let log = std::fs::OpenOptions::new()
             .append(true)
             .open(self.root.join("phone.log"))
@@ -508,6 +524,7 @@ impl Run<'_> {
             "name" => self.name(),
             "scroll" => self.scroll(),
             "ticket" => self.ticket(),
+            "simulator" => self.simulator(),
             "resume" => self.resume(),
             _ => Err(Outcome::Fail("unknown scenario".into())),
         };
@@ -856,6 +873,44 @@ impl Run<'_> {
     }
 }
 
+impl Run<'_> {
+    /// The agent drives the test's own simulator, which every pane is given: opens Settings, taps
+    /// General by its label, and says the screen's title.
+    fn simulator(&mut self) -> Result<(), Outcome> {
+        if self.spike.simulator.is_none() {
+            return Err(Outcome::NotSupported("no simulator could be made (Xcode?)".into()));
+        }
+        let pane = self.pane()?;
+        let since = self.phone.seen(&pane);
+        self.phone.say(
+            &pane,
+            "Use the simulator tools: launch com.apple.Preferences with relaunch true, tap the element labelled General, then look at the screen and reply with only its large title.",
+        );
+        self.phone.finish_turn(&pane, since, true).map_err(Outcome::Fail)?;
+        let titled = self.phone.wait_for(Duration::from_secs(60), |phone| {
+            phone.said(&pane, "agent").last().is_some_and(|text| text.contains("General")).then_some(())
+        });
+        titled.ok_or_else(|| Outcome::Fail("the agent didn't say General".into()))
+    }
+}
+
+/// A simulator of the test's own, booted, for every pane: its UDID, or none without Xcode.
+fn made_up_simulator() -> Option<String> {
+    let created = Command::new("xcrun")
+        .args(["simctl", "create", "Akyba agents test", "com.apple.CoreSimulator.SimDeviceType.iPhone-17"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    let udid = String::from_utf8_lossy(&created.stdout).trim().to_owned();
+    let booted = Command::new("xcrun").args(["simctl", "bootstatus", &udid, "-b"]).status();
+    booted.is_ok_and(|status| status.success()).then_some(udid)
+}
+
+fn delete_simulator(udid: &str) {
+    let _ = Command::new("xcrun").args(["simctl", "shutdown", udid]).status();
+    let _ = Command::new("xcrun").args(["simctl", "delete", udid]).status();
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let binary = PathBuf::from(args.next().unwrap_or_else(|| "target/debug/akyba".into()));
@@ -882,7 +937,11 @@ fn run(binary: &Path, agents: &[&str]) -> Result<bool, String> {
     let repo = made_up_repo(&root)?;
     let port = free_port()?;
     eprintln!("Akyba on [::1]:{port}, over {}; logs in {}", repo.display(), root.display());
-    let child = start_akyba(binary, &repo, &root, port, true)?;
+    let simulator = made_up_simulator();
+    if let Some(udid) = &simulator {
+        eprintln!("Simulator {udid} for every pane");
+    }
+    let child = start_akyba(binary, &repo, &root, port, true, simulator.as_deref())?;
     let mut spike = Spike {
         binary: binary.to_owned(),
         repo: repo.clone(),
@@ -891,6 +950,7 @@ fn run(binary: &Path, agents: &[&str]) -> Result<bool, String> {
         child,
         token: String::new(),
         agents: Vec::new(),
+        simulator,
     };
     let result: Result<Vec<(&str, Vec<Outcome>)>, String> = (|| {
         let log = std::fs::File::create(root.join("phone.log")).map_err(|error| error.to_string())?;
@@ -924,6 +984,9 @@ fn run(binary: &Path, agents: &[&str]) -> Result<bool, String> {
     })();
     let _ = spike.child.kill();
     let _ = spike.child.wait();
+    if let Some(udid) = &spike.simulator {
+        delete_simulator(udid);
+    }
     let table = result?;
     print_table(&table);
     Ok(table.iter().any(|(_, outcomes)| outcomes.iter().any(|outcome| matches!(outcome, Outcome::Fail(_)))))
