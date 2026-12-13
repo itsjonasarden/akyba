@@ -620,6 +620,8 @@ struct LinkedRoot {
     changes: Entity<ChangesView>,
     editor: Entity<EditorView>,
     pull_requests: Entity<crate::pull_requests_view::PullRequestsView>,
+    /// The branch checked out there, once its git state has said.
+    branch: Option<String>,
     _events: [Subscription; 3],
     /// Hands what the other Mac says about the root to the views.
     _news: Task<()>,
@@ -720,10 +722,10 @@ enum OpenMenu {
     PullRequest(CellId),
     /// A pane's review comment count: how many, then what can be done.
     Comments(CellId),
-    /// Which simulator a pane's agent may use, from its ⋯ or its simulator chip.
-    Simulator(CellId),
     /// A linked Mac's pane's ⋯, by its id's hash.
     RemotePane(u64),
+    /// Which simulator a pane's agent may use, from its ⋯ or its simulator chip.
+    Simulator(CellId),
 }
 
 /// More ways to start agents, under New agent's arrow; from a pull request when `gh` is signed in.
@@ -7888,7 +7890,7 @@ impl Workspace {
     }
 
     /// A linked Mac's repo's header, as this Mac's: its name with the Mac's after it, faint, its
-    /// branch-less detail, and its ⋯ with what applies there.
+    /// branch, and its ⋯ with what applies there.
     fn render_remote_header(&self, key: u64, repo: &str, cx: &mut Context<Self>) -> AnyElement {
         let machine = crate::machines::get(key, cx);
         let mac = machine.as_ref().map(|machine| machine.saved.name.clone()).unwrap_or_default();
@@ -7903,7 +7905,10 @@ impl Workspace {
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(OpenMenu::Repo, cx))),
             cx,
         );
-        chrome::sidebar_header_tagged(&name, Some(&mac), repo, None, div().flex().items_center().child(more))
+        // Its branch below, as this Mac's; where it is on that Mac over the name.
+        let branch = self.linked.as_ref().and_then(|linked| linked.branch.clone()).unwrap_or_default();
+        let tip = format!("{repo} on {mac}");
+        chrome::sidebar_header_tagged(&name, Some(&mac), &branch, Some(tip), div().flex().items_center().child(more))
             .into_any_element()
     }
 
@@ -8300,6 +8305,7 @@ impl Workspace {
             changes,
             editor,
             pull_requests,
+            branch: None,
             _events: [files_events, changes_events, editor_events],
             _news: news,
         }
@@ -8315,6 +8321,9 @@ impl Workspace {
         match news {
             RootNews::Listed { .. } | RootNews::Changed(_) => files.update(cx, |files, cx| files.heard(news, cx)),
             RootNews::Git(state) => {
+                if let Some(linked) = &mut self.linked {
+                    linked.branch.clone_from(&state.branch);
+                }
                 changes.update(cx, |changes, cx| changes.heard(news, cx));
                 editor.update(cx, |editor, cx| editor.linked_git(state, cx));
             }
@@ -8373,8 +8382,8 @@ impl Workspace {
     fn render_repo_tabs(&self, mut track: gpui_kit::Div, cx: &mut Context<Self>) -> gpui_kit::Div {
         let removable = self.projects.len() > 1;
         for (index, project) in self.projects.iter().enumerate() {
-            let showing = *project == self.project;
-            let selected = showing && self.remote.is_none();
+            let current = *project == self.project;
+            let selected = current && self.remote.is_none();
             // A repo whose agents wait for you says so, as a browser tab's title does, selected or not:
             // the mark stays while it's true, so selecting a tab never changes any tab's width.
             let states: Vec<AgentState> = self
@@ -8382,8 +8391,9 @@ impl Workspace {
                 .iter()
                 .filter_map(|task| self.pages.get(task))
                 .flat_map(Layout::tabs)
-                // The grid showing isn't among the pages put aside.
-                .chain(showing.then(|| self.layout.tabs()).into_iter().flatten())
+                // The grid of the current repo isn't among the pages put aside, even while a linked
+                // Mac's repo shows over it.
+                .chain(current.then(|| self.layout.tabs()).into_iter().flatten())
                 .map(|tab| self.tab_state(tab, cx))
                 .collect();
             let waiting = [AgentState::NeedsYou, AgentState::YourTurn].into_iter().find(|state| states.contains(state));

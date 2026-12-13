@@ -149,6 +149,9 @@ pub const MOST_PATCH: usize = 4 * 1024 * 1024;
 /// patch when asked, and the conflicts a merge or rebase stopped on.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitState {
+    /// The branch checked out, for the sidebar's header.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
     pub patch: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub patch_truncated: bool,
@@ -205,6 +208,7 @@ pub fn git_state(root: &Path, branch: bool) -> GitState {
         (None, false)
     };
     GitState {
+        branch: crate::git::branch(root),
         patch,
         patch_truncated,
         changes: crate::git::changes(root),

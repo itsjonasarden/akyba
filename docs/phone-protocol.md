@@ -710,7 +710,7 @@ a terminal.
 - A file is opened as text up to 2 MB. With `format`, the repo's own formatter runs on the saved
   file, as format-on-save does here, and `text` comes back when it changed it.
 - `op` is `new_file`, `new_folder`, `rename` (`to`: the new name, in the same folder) or `delete`.
-- `git_state` is what the Mac's own Changes list reads: `patch` the uncommitted unified diff,
+- `git_state` is what the Mac's own Changes list reads, with `branch`, the branch checked out: `patch` the uncommitted unified diff,
   `changes` git's list (`{path, untracked, staged}`, `staged` being `no`, `partly` or `yes`),
   `commits_past_base` how far the branch is past its base, `branch_patch` the branch's whole diff
   when `branch` was asked, and `conflicts` (`{operation, said, files}`) while a merge or rebase is
