@@ -16,7 +16,7 @@ Settings → Agents also says what starts each one: `claude` and `codex`, or an 
 | --------------------------------------------- | ------------------------------ | --------------------------------------------- |
 | Working, needs you, your turn                 | ✓                              | ✓                                             |
 | What it waits for, answered from the queue    | ✓                              | ✓ (in sessions Akyba starts)                  |
-| Resume after a restart                        | `claude --resume …`            | `codex -p akyba resume …`                     |
+| Resume after a restart                        | `claude --resume …`            | `codex -p akyba --no-alt-screen resume …`     |
 | Search sessions, Best of N, routines, Also in | ✓                              | ✓                                             |
 | Limits at the foot of the sidebar             | the session, the week, a model | every window the plan has (for Pro, the week) |
 | Status line                                   | Akyba's own, with its share    | Codex's own items                             |
@@ -39,6 +39,10 @@ terminals, and only if you turn it on.
 Codex reports its state in its terminal title (a turning spinner while it works,
 `[ ! ] Action Required` while it waits for you), and Akyba reads that in any pane running `codex`,
 whoever typed it.
+
+The Codex sessions Akyba starts run inline (`--no-alt-screen`), as Codex used to: what it said
+stays in the pane's scrollback, and the wheel scrolls it. In its full-screen view Codex takes no
+mouse, so a pane could only send it arrow keys, which step through earlier prompts.
 
 The Codex sessions Akyba starts run with a profile of Akyba's, `~/.codex/akyba.config.toml`
 (`codex -p akyba`), laid over your own `config.toml`, which Akyba never touches. In it Akyba sets

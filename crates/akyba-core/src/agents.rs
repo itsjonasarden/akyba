@@ -179,12 +179,17 @@ pub fn codex_profile(existing: &str, notify: Option<&str>, status_line: bool) ->
 #[must_use]
 pub fn with_codex_profile(command: &str) -> String {
     let Some(rest) = command.strip_prefix("codex") else { return command.to_owned() };
-    let words: Vec<&str> = rest.split_whitespace().collect();
-    let has_profile = words.iter().any(|word| *word == "-p" || word.starts_with("--profile"));
-    if !(rest.is_empty() || rest.starts_with(' ')) || has_profile {
+    if !(rest.is_empty() || rest.starts_with(' ')) {
         return command.to_owned();
     }
-    format!("codex -p {CODEX_PROFILE}{rest}")
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    let has_profile = words.iter().any(|word| *word == "-p" || word.starts_with("--profile"));
+    let profile = if has_profile { String::new() } else { format!(" -p {CODEX_PROFILE}") };
+    // Inline, as Codex used to draw: in its alternate screen it takes no mouse, so a pane's wheel
+    // can only send arrow keys, which step through earlier prompts instead of scrolling. Inline,
+    // what it said stays in the pane's own scrollback, and the wheel scrolls that.
+    let inline = if words.contains(&"--no-alt-screen") { "" } else { " --no-alt-screen" };
+    format!("codex{profile}{inline}{rest}")
 }
 
 /// `command`, which starts an agent as Akyba writes it (`claude …`, `codex -p akyba resume …`),
@@ -301,10 +306,11 @@ mod tests {
 
     #[test]
     fn starts_codex_with_akybas_profile() {
-        assert_eq!(with_codex_profile("codex 'Fix it'"), "codex -p akyba 'Fix it'");
-        assert_eq!(with_codex_profile("codex"), "codex -p akyba");
-        assert_eq!(with_codex_profile("codex resume 019d"), "codex -p akyba resume 019d");
-        assert_eq!(with_codex_profile("codex -p work"), "codex -p work", "a profile of its own stays");
+        assert_eq!(with_codex_profile("codex 'Fix it'"), "codex -p akyba --no-alt-screen 'Fix it'");
+        assert_eq!(with_codex_profile("codex"), "codex -p akyba --no-alt-screen");
+        assert_eq!(with_codex_profile("codex resume 019d"), "codex -p akyba --no-alt-screen resume 019d");
+        assert_eq!(with_codex_profile("codex -p work"), "codex --no-alt-screen -p work", "a profile of its own stays");
+        assert_eq!(with_codex_profile("codex --no-alt-screen"), "codex -p akyba --no-alt-screen");
         assert_eq!(with_codex_profile("claude 'Fix it'"), "claude 'Fix it'");
         let profile =
             codex_profile("", Some("/Applications/Akyba.app/Contents/Resources/plugin/bin/codex-notify"), false);
