@@ -160,6 +160,10 @@ mod absent {
         pub fn listen(&self, _port: u16) -> io::Result<Listener> {
             Err(absent())
         }
+
+        pub fn dial(&self, _host: &str, _port: u16) -> io::Result<UnixStream> {
+            Err(absent())
+        }
     }
 
     pub struct Listener;

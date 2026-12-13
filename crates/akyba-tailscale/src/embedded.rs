@@ -20,6 +20,7 @@ unsafe extern "C" {
     fn tailscale_status_json(sd: c_int, out: *mut *mut c_char) -> c_int;
     fn tailscale_listen(sd: c_int, network: *const c_char, addr: *const c_char, out: *mut c_int) -> c_int;
     fn tailscale_accept(listener: c_int, out: *mut c_int) -> c_int;
+    fn tailscale_dial(sd: c_int, network: *const c_char, addr: *const c_char, out: *mut c_int) -> c_int;
     fn tailscale_errmsg(sd: c_int, buf: *mut c_char, len: usize) -> c_int;
     fn free(pointer: *mut std::ffi::c_void);
 }
@@ -88,6 +89,23 @@ impl Node {
             return Err(self.error());
         }
         Ok(Listener { handle: listener })
+    }
+
+    /// Connects to `host:port` on the person's tailnet (another Mac's Akyba, for Machines). Only
+    /// this node's tailnet is reached, never one the Mac itself is on.
+    pub fn dial(&self, host: &str, port: u16) -> io::Result<UnixStream> {
+        let network = text("tcp")?;
+        let address = text(&format!("{host}:{port}"))?;
+        let mut connection: c_int = -1;
+        #[expect(unsafe_code, reason = "libtailscale's C interface; the strings outlive the call")]
+        if unsafe { tailscale_dial(self.handle, network.as_ptr(), address.as_ptr(), &raw mut connection) } != 0
+            || connection < 0
+        {
+            return Err(self.error());
+        }
+        // As with accept: libtailscale's end of a socket pair, ours to read, write and close.
+        #[expect(unsafe_code, reason = "the descriptor is new and owned by nothing else")]
+        Ok(unsafe { UnixStream::from_raw_fd(connection) })
     }
 
     fn error(&self) -> io::Error {
