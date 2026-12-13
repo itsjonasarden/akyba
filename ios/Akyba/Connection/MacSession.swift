@@ -46,6 +46,8 @@ final class MacSession {
     private(set) var conversations: [String: Conversation] = [:]
     /// Each repo's tickets, by repo id, as last read.
     private(set) var tickets: [String: TicketList] = [:]
+    /// The Mac's automations, as last read; nil before the first answer.
+    private(set) var automations: [Automation]?
     /// Each repo's open pull requests, by repo id, as last read.
     private(set) var pullRequests: [String: PullRequestList] = [:]
     /// The agents installed on the Mac, in its order.
@@ -228,6 +230,8 @@ final class MacSession {
             tickets[list.repo] = list
         case .pullRequests(let list):
             pullRequests[list.repo] = list
+        case .automations(let list):
+            automations = list
         case .failed(let message):
             notice = message
         case .changes(let changes):
@@ -589,6 +593,23 @@ final class MacSession {
     /// Moves a pane to a group; nil is Ungrouped.
     func movePane(_ pane: String, to group: String?) {
         send(.movePane(pane: pane, group: group))
+    }
+
+    /// Reads the Mac's automations again; what was read before shows meanwhile.
+    func askAutomations() {
+        send(.automations)
+    }
+
+    /// Runs an automation now; its pane opens when the Mac says it's there, and the list is read
+    /// again so its last run shows.
+    func runAutomation(_ id: String) {
+        send(.runAutomation(id: id))
+        send(.automations)
+    }
+
+    /// Pauses or resumes an automation; the Mac answers with the list.
+    func pauseAutomation(_ id: String, on: Bool) {
+        send(.pauseAutomation(id: id, on: on))
     }
 
     /// Reads a repo's pull requests again; what was read before shows meanwhile.

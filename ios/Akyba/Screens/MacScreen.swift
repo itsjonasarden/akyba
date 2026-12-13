@@ -13,6 +13,7 @@ struct MacScreen: View {
     @State private var simulator: Simulator?
     @State private var ticketsOf: Repo?
     @State private var naming: Naming?
+    @State private var automationsShown = false
     /// Which groups are folded, and which pull request lists open, by repo: kept on this phone.
     @AppStorage("akybaFolded") private var foldedWords = ""
     let session: MacSession
@@ -31,6 +32,12 @@ struct MacScreen: View {
         .akybaScreen()
         .navigationDestination(item: $model.opened) { link in
             PaneScreen(session: session, paneID: link.id)
+        }
+        .navigationDestination(isPresented: $automationsShown) {
+            AutomationsScreen(session: session) { pane in
+                automationsShown = false
+                model.opened = PaneLink(id: pane)
+            }
         }
         .onChange(of: session.panes) { _, panes in model.openForTesting(panes) }
         // A tap on the Live Activity or a notification opens the pane it's about.
@@ -76,6 +83,8 @@ struct MacScreen: View {
             switch UserDefaults.standard.string(forKey: "akybaShowMenu") {
             case "new":
                 menus.openOnAppear = "new"
+            case "automations":
+                automationsShown = true
             case "tickets":
                 ticketsOf = session.repos.first { $0.tracker != nil }
             case "remove":
@@ -156,6 +165,7 @@ struct MacScreen: View {
 
     private var macMenu: [Menus.Entry] {
         [
+            .item(.init(icon: "calendar-clock", title: String(localized: "Automations")) { automationsShown = true }),
             .item(.init(icon: "smartphone", title: String(localized: "Simulator")) {
                 simulatorWanted = true
                 session.askSimulators()

@@ -57,6 +57,12 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     case uploadCancel(upload: String)
     /// The simulators running on the Mac.
     case simulators
+    /// The Mac's automations: agents it starts on a schedule.
+    case automations
+    /// Runs an automation now, as its Run now on the Mac does.
+    case runAutomation(id: String)
+    /// Pauses an automation (on: false) or resumes it.
+    case pauseAutomation(id: String, on: Bool)
     /// Starts or stops a simulator's screen, scaled to `width` pixels.
     case sim(udid: String, watch: Bool, width: Int)
     /// A touch, a button or text for a simulator.
@@ -68,7 +74,7 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
 nonisolated extension PhoneMessage: Encodable {
     private enum Keys: String, CodingKey {
         case type, token, name, pane, cols, rows, text, allow, check, repo, agent
-        case submit, group, number
+        case submit, group, number, on
         case device, activity, key, scope, path, before, code, follow, udid, watch, width, id, upload, mime, size, insert, sha256, offset, length
         case activityStart = "activity_start"
     }
@@ -217,6 +223,15 @@ nonisolated extension PhoneMessage: Encodable {
             try container.encode(upload, forKey: .upload)
         case .simulators:
             try container.encode("simulators", forKey: .type)
+        case .automations:
+            try container.encode("automations", forKey: .type)
+        case .runAutomation(let id):
+            try container.encode("run_automation", forKey: .type)
+            try container.encode(id, forKey: .id)
+        case .pauseAutomation(let id, let on):
+            try container.encode("pause_automation", forKey: .type)
+            try container.encode(id, forKey: .id)
+            try container.encode(on, forKey: .on)
         case .sim(let udid, let watch, let width):
             try container.encode("sim", forKey: .type)
             try container.encode(udid, forKey: .udid)
@@ -258,6 +273,8 @@ nonisolated enum MacMessage: Equatable, Sendable {
     case commands(SlashCommands)
     /// The running simulators, and whether the Mac can touch them (AXe installed).
     case simulators([Simulator], control: Bool)
+    /// The Mac's automations, as it lists them.
+    case automations([Automation])
     case image(PaneImage)
     case uploadReady(upload: String)
     case uploaded(upload: String, path: String, attached: Int)
@@ -339,6 +356,8 @@ nonisolated extension MacMessage: Decodable {
         case "upload_failed":
             let answer = try UploadAnswer(from: decoder)
             self = .uploadFailed(upload: answer.upload, message: answer.message ?? "")
+        case "automations":
+            self = .automations(try AutomationList(from: decoder).items)
         case "simulators":
             let list = try SimulatorList(from: decoder)
             self = .simulators(list.simulators, control: list.control ?? false)
@@ -1166,4 +1185,87 @@ private nonisolated struct UploadAnswer: Decodable {
     let path: String?
     let attached: Int?
     let message: String?
+}
+
+/// An agent the Mac starts on a schedule, with the same prompt each time.
+nonisolated struct Automation: Decodable, Equatable, Sendable, Identifiable {
+    let id: String
+    let name: String
+    /// The repo it runs in, by the id panes use.
+    let repo: String
+    /// When it runs, in the Mac's words: "Weekdays at 09:00".
+    let schedule: String
+    let agent: Agent?
+    /// False while paused.
+    var on = true
+    var freshWorktree = false
+    /// When it runs next; nil while paused.
+    var next: Date?
+    var last: Run?
+
+    struct Run: Decodable, Equatable, Sendable {
+        enum State: String, Decodable, Sendable { case ran, missed }
+        let due: Date
+        let state: State
+        var ran: Date?
+        /// The pane it ran in, while that's still open.
+        var pane: String?
+
+        private enum CodingKeys: String, CodingKey { case due, state, ran, pane }
+
+        init(due: Date, state: State, ran: Date? = nil, pane: String? = nil) {
+            self.due = due
+            self.state = state
+            self.ran = ran
+            self.pane = pane
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            due = Date(timeIntervalSince1970: try container.decode(Double.self, forKey: .due))
+            state = (try? container.decode(State.self, forKey: .state)) ?? .ran
+            ran = try container.decodeIfPresent(Double.self, forKey: .ran).map(Date.init(timeIntervalSince1970:))
+            pane = try container.decodeIfPresent(String.self, forKey: .pane)
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, repo, schedule, agent, on, next, last
+        case freshWorktree = "fresh_worktree"
+    }
+
+    init(id: String, name: String, repo: String, schedule: String, agent: Agent?, on: Bool = true, next: Date? = nil, last: Run? = nil) {
+        self.id = id
+        self.name = name
+        self.repo = repo
+        self.schedule = schedule
+        self.agent = agent
+        self.on = on
+        self.next = next
+        self.last = last
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+        repo = try container.decodeIfPresent(String.self, forKey: .repo) ?? ""
+        schedule = try container.decodeIfPresent(String.self, forKey: .schedule) ?? ""
+        agent = try? container.decodeIfPresent(Agent.self, forKey: .agent)
+        on = (try? container.decodeIfPresent(Bool.self, forKey: .on)) ?? true
+        freshWorktree = (try? container.decodeIfPresent(Bool.self, forKey: .freshWorktree)) ?? false
+        next = try container.decodeIfPresent(Double.self, forKey: .next).map(Date.init(timeIntervalSince1970:))
+        last = try? container.decodeIfPresent(Run.self, forKey: .last)
+    }
+}
+
+private nonisolated struct AutomationList: Decodable {
+    var items: [Automation] = []
+
+    private enum CodingKeys: String, CodingKey { case items }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        items = try container.decodeIfPresent([Automation].self, forKey: .items) ?? []
+    }
 }

@@ -106,6 +106,38 @@ struct ProtocolTests {
         #expect(try write(.startPullRequest(repo: "/r", number: 171, agent: .codex, group: "g2")) == #"{"agent":"codex","group":"g2","number":171,"repo":"\/r","type":"start_pull_request"}"#)
     }
 
+    @Test func readsAndRunsAutomations() throws {
+        let json = """
+        {"type":"automations","items":[
+          {"id":"a1","name":"Morning dependency check","repo":"/code/acme-web","schedule":"Weekdays at 09:00","agent":"claude","on":true,"fresh_worktree":true,"next":1765699200,
+           "last":{"due":1765440000,"state":"missed"}},
+          {"id":"a2","name":"Changelog draft","repo":"/code/acme-data","schedule":"Every day at 18:00","agent":"newcomer","on":false,"fresh_worktree":false,
+           "last":{"due":1765472400,"state":"ran","ran":1765472410,"pane":"1-4"}}]}
+        """
+        guard case .automations(let items) = try JSONDecoder().decode(MacMessage.self, from: Data(json.utf8)) else {
+            Issue.record("not automations")
+            return
+        }
+        #expect(items.map(\.id) == ["a1", "a2"])
+        #expect(items[0].freshWorktree)
+        #expect(items[0].next != nil)
+        #expect(items[0].last?.state == .missed)
+        #expect(items[1].agent == nil)
+        #expect(!items[1].on)
+        #expect(items[1].next == nil)
+        #expect(items[1].last?.pane == "1-4")
+
+        let write = { (message: PhoneMessage) in
+            String(decoding: try JSONSerialization.data(
+                withJSONObject: try JSONSerialization.jsonObject(with: JSONEncoder().encode(message)),
+                options: [.sortedKeys]
+            ), as: UTF8.self)
+        }
+        #expect(try write(.automations) == #"{"type":"automations"}"#)
+        #expect(try write(.runAutomation(id: "a1")) == #"{"id":"a1","type":"run_automation"}"#)
+        #expect(try write(.pauseAutomation(id: "a1", on: false)) == #"{"id":"a1","on":false,"type":"pause_automation"}"#)
+    }
+
     @Test func writesPushRegistration() throws {
         let data = try JSONEncoder().encode(PhoneMessage.registerPush(device: "h1", activity: nil, activityStart: "h2", key: "k"))
         let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: String])
