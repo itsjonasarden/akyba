@@ -2,6 +2,7 @@ import SwiftUI
 
 /// The phone's settings: how it looks, what it tells you, and the Macs it knows.
 struct SettingsScreen: View {
+    @Environment(\.openURL) private var openURL
     @Environment(MacList.self) private var macs
     @Environment(Menus.self) private var menus
     @Environment(\.theme) private var theme
@@ -76,12 +77,39 @@ struct SettingsScreen: View {
                         }
                     }
                     .panel()
+
+                    SectionLabel(text: String(localized: "About")).padding(.top, Spacing.edge)
+                    VStack(spacing: 0) {
+                        Button { openURL(Self.privacyPolicy) } label: {
+                            SettingRow(title: String(localized: "Privacy policy"), detail: String(localized: "Nothing leaves your devices but what your Mac and phone send each other")) {
+                                AkybaIcon(name: "external-link", size: IconSize.inline).foregroundStyle(theme.palette.inkFaint.color)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        Hairline()
+                        SettingRow(title: String(localized: "Version"), detail: nil) {
+                            Text(verbatim: Self.version).textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
+                        }
+                    }
+                    .panel()
                 }
                 .padding(.horizontal, Spacing.edge)
                 .padding(.top, Spacing.between)
             }
         }
         .akybaScreen(readable: true)
+    }
+
+    /// Akyba's privacy policy, kept with its source.
+    static let privacyPolicy = URL(string: "https://github.com/itsjonasarden/akyba/blob/main/docs/privacy.md")!
+
+    /// "1.0.0 (3)": the version people see, and the build.
+    static var version: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? ""
+        let build = info?["CFBundleVersion"] as? String ?? ""
+        return build.isEmpty ? short : "\(short) (\(build))"
     }
 }
 
