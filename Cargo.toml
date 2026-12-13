@@ -68,3 +68,4 @@ strip = "symbols"
 gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
 gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
+gpui-component = { path = "vendor/gpui-component" }

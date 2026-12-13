@@ -36,4 +36,12 @@ Akyba once also had a backdrop blur primitive and a patched macOS window blur. B
 nothing drew the first, the theme's backdrop hid the second, and together they kept the layer off
 macOS's fast path and gave WindowServer a blur pass on every frame.
 
-To move to a newer GPUI: copy the new crates here, then re-apply the changes above.
+## gpui-component
+
+`gpui-component` 0.7.3 from crates.io (Apache-2.0, see its `LICENSE-APACHE`), which gpui-kit's
+widgets are built on, copied here so its diff can take the review Akyba draws. The root
+`Cargo.toml` points at it with `[patch.crates-io]` too. Its changes, each marked "Akyba's patch":
+
+- none yet.
+
+To move to a newer GPUI or gpui-component: copy the new crates here, then re-apply the changes above.
