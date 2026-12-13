@@ -404,6 +404,38 @@ pub fn track_item(id: impl Into<ElementId>, pressed: bool) -> gpui_kit::Stateful
         })
 }
 
+/// One of several things that are each on or off (a schedule's days): a square as tall as a
+/// control, the same outline whether on or not, so a row of them reads as one control. On is the
+/// selection's fill with ink words; off is bare with muted words. Square, its corners uncut: at
+/// this size a cut on each would read as noise.
+pub fn toggle_chip(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(len(CONTROL_HEIGHT))
+        .border_1()
+        .border_color(line::control())
+        .cursor_pointer()
+        .text_scale(text::LABEL)
+        .font_weight(FontWeight::MEDIUM)
+        .map(|chip| {
+            if on {
+                chip.bg(theme::tone(tone::CONTROL)).text_color(theme::color(color::INK))
+            } else {
+                chip.text_color(theme::color(color::INK_MUTED))
+                    .hover(|s| s.bg(theme::fill_hover()).text_color(theme::color(color::INK)))
+            }
+        })
+        .child(label.into())
+}
+
 /// The selection, under a selected item's children: an outline in ink round a faint fill,
 /// its top right corner cut, as a list marks the line you're on.
 pub fn selection() -> impl IntoElement {

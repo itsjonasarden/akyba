@@ -839,9 +839,7 @@ impl RoutinesView {
         for day in Day::ALL {
             let on = self.form.days.contains(&day);
             days = days.child(
-                chrome::track_item(("automation-day", day as usize), on)
-                    .w(len(chrome::CONTROL_HEIGHT))
-                    .child(day.short())
+                chrome::toggle_chip(("automation-day", day as usize), day.short(), on)
                     .tooltip(chrome::tip(day.name()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set(
