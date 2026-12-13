@@ -12,6 +12,8 @@ use std::time::Duration;
 use akyba_core::file_icon::{FileIcon, file_icon};
 use akyba_core::files::{self, FileTree, Ignored, Row};
 use akyba_core::git::{self, FileState};
+use akyba_core::phone::protocol::FromPhone;
+use akyba_core::phone::repo_files::Op;
 use akyba_core::selection::Selection;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
@@ -38,6 +40,18 @@ const INDENT: f32 = 14.0;
 const SETTLE: Duration = Duration::from_millis(150);
 
 actions!(files, [NewFile, NewFolder, RenameEntry, TrashEntry, CopyPaths, ClearSelection]);
+
+/// Git's word on a file of another Mac's, as this Mac's git status would say it.
+fn linked_state(state: &str) -> FileState {
+    match state {
+        "added" => FileState::Added,
+        "deleted" => FileState::Deleted,
+        "untracked" => FileState::Untracked,
+        "conflicted" => FileState::Conflicted,
+        "renamed" => FileState::Renamed,
+        _ => FileState::Modified,
+    }
+}
 
 /// Esc picks no files, while the tree has the keyboard.
 pub fn bind_keys(cx: &mut App) {
@@ -66,6 +80,9 @@ pub struct FilesView {
     focus: FocusHandle,
     /// Kept alive for as long as the view watches its root.
     _watcher: Option<notify::RecommendedWatcher>,
+    /// Another Mac's root this tree shows, by the machine's key and the root's path there
+    /// (Machines): its listings come through the link, and what's done to it goes back there.
+    linked: Option<(u64, String)>,
 }
 
 impl EventEmitter<FilesEvent> for FilesView {}
@@ -114,9 +131,81 @@ impl FilesView {
             menu: None,
             focus: cx.focus_handle(),
             _watcher: watcher,
+            linked: None,
         };
         view.refresh_git(cx);
         view
+    }
+
+    /// The tree of another Mac's root (Machines): the same view, its listings and git's word on
+    /// each entry fed by the link (`heard`), never read from this disk.
+    pub fn linked(machine: u64, root: &str, cx: &mut Context<Self>) -> Self {
+        let mut view = Self {
+            tree: FileTree::fed(PathBuf::from(root)),
+            rows: Vec::new(),
+            changes: HashMap::new(),
+            selected: None,
+            picked: Selection::default(),
+            menu: None,
+            focus: cx.focus_handle(),
+            _watcher: None,
+            linked: Some((machine, root.to_owned())),
+        };
+        view.reflow(cx);
+        view
+    }
+
+    /// The rows again; a linked tree asks for the folders it shows without listings.
+    fn reflow(&mut self, cx: &mut Context<Self>) {
+        self.rows = self.tree.rows();
+        let Some((machine, root)) = self.linked.clone() else { return };
+        for dir in self.tree.take_wanted() {
+            let dir = dir.strip_prefix(&root).map(|dir| dir.to_string_lossy().into_owned()).unwrap_or_default();
+            crate::machines::tell(
+                machine,
+                &akyba_core::phone::protocol::FromPhone::ListFiles { root: root.clone(), dir },
+                cx,
+            );
+        }
+    }
+
+    /// What the linked Mac said about this root: a folder listed, or files changed there.
+    pub fn heard(&mut self, news: &crate::machines::RootNews, cx: &mut Context<Self>) {
+        let Some((_, root)) = self.linked.clone() else { return };
+        let root = PathBuf::from(root);
+        match news {
+            crate::machines::RootNews::Listed { dir, entries } => {
+                let folder = if dir.is_empty() { root.clone() } else { root.join(dir) };
+                for entry in entries {
+                    let path = folder.join(&entry.name);
+                    // A folder with changes inside is marked as this Mac's are, by a change under it.
+                    let marked =
+                        if entry.kind == akyba_core::phone::repo_files::Kind::Dir { path.join("…") } else { path };
+                    match entry.state.as_deref() {
+                        Some(state) => {
+                            self.changes.insert(marked, linked_state(state));
+                        }
+                        None => {
+                            self.changes.remove(&marked);
+                        }
+                    }
+                }
+                let listed = entries
+                    .iter()
+                    .map(|entry| {
+                        (entry.name.clone(), entry.kind == akyba_core::phone::repo_files::Kind::Dir, entry.ignored)
+                    })
+                    .collect();
+                self.tree.feed(&folder, listed);
+                self.reflow(cx);
+                cx.notify();
+            }
+            crate::machines::RootNews::Changed(paths) => {
+                let changed: Vec<PathBuf> = paths.iter().map(|path| root.join(path)).collect();
+                self.files_changed(&changed, cx);
+            }
+            _ => {}
+        }
     }
 
     /// Re-reads the folders whose entries changed, and git's view of everything. `changed` holds
@@ -131,7 +220,7 @@ impl FilesView {
             .collect();
         if !folders.is_empty() {
             self.tree.invalidate(Some(&folders.into_iter().collect::<Vec<_>>()));
-            self.rows = self.tree.rows();
+            self.reflow(cx);
             let order = self.order();
             self.picked.retain_in(&order);
         }
@@ -140,6 +229,10 @@ impl FilesView {
     }
 
     fn refresh_git(&mut self, cx: &mut Context<Self>) {
+        // A linked tree hears git's word with its listings.
+        if self.linked.is_some() {
+            return;
+        }
         let root = self.tree.root().to_owned();
         cx.spawn(async move |this, cx| {
             let changes = cx.background_spawn(async move { git::status(&root) }).await;
@@ -166,7 +259,7 @@ impl FilesView {
             for folder in folders {
                 if !self.rows.iter().any(|row| row.path == folder && row.expanded) {
                     self.tree.toggle(&folder);
-                    self.rows = self.tree.rows();
+                    self.reflow(cx);
                 }
             }
             self.picked.toggle(path.clone());
@@ -202,7 +295,7 @@ impl FilesView {
         self.picked.pick(row.path.clone());
         if row.is_dir {
             self.tree.toggle(&row.path);
-            self.rows = self.tree.rows();
+            self.reflow(cx);
         } else {
             cx.emit(FilesEvent::Open(row.path.clone()));
         }
@@ -215,7 +308,8 @@ impl FilesView {
         let root = self.tree.root().to_owned();
         let at = entry.map(|row| (row.path.clone(), row.is_dir)).or_else(|| {
             self.selected.clone().map(|path| {
-                let is_dir = path.is_dir();
+                let is_dir =
+                    self.rows.iter().find(|row| row.path == path).map_or_else(|| path.is_dir(), |row| row.is_dir);
                 (path, is_dir)
             })
         });
@@ -233,9 +327,24 @@ impl FilesView {
         let place = if shown.is_empty() { "the repository's top".to_owned() } else { shown };
         let (title, button) = if is_dir { ("New folder", "Create folder") } else { ("New file", "Create file") };
         let files = cx.weak_entity();
+        let linked = self.linked.clone();
         ask_name(title, format!("In {place}"), String::new(), button, window, cx, move |name, _, cx| {
             let path = files::new_entry(&folder, &name)?;
             let files = files.clone();
+            // Another Mac's: made there, then opened like one made here.
+            if let Some((machine, root)) = &linked {
+                let relative = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().into_owned();
+                let op = if is_dir { Op::NewFolder } else { Op::NewFile };
+                crate::machines::tell(
+                    *machine,
+                    &FromPhone::FileOp { root: root.clone(), op, path: relative, to: None },
+                    cx,
+                );
+                if !is_dir {
+                    let _ = files.update(cx, |_, cx| cx.emit(FilesEvent::Open(path)));
+                }
+                return Ok(());
+            }
             cx.spawn(async move |cx| {
                 let made = path.clone();
                 let done = cx
@@ -258,10 +367,17 @@ impl FilesView {
         });
     }
 
-    fn ask_rename(from: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    fn ask_rename(from: PathBuf, linked: Option<(u64, String)>, window: &mut Window, cx: &mut Context<Self>) {
         let name = from.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         ask_name("Rename", name.clone(), name, "Rename", window, cx, move |name, _, cx| {
             let to = files::renamed(&from, &name)?;
+            if let Some((machine, root)) = &linked {
+                let path = from.strip_prefix(root).unwrap_or(&from).to_string_lossy().into_owned();
+                let op =
+                    FromPhone::FileOp { root: root.clone(), op: Op::Rename, path, to: Some(name.trim().to_owned()) };
+                crate::machines::tell(*machine, &op, cx);
+                return Ok(());
+            }
             let from = from.clone();
             cx.background_spawn(async move {
                 let _ = std::fs::rename(from, to);
@@ -273,9 +389,14 @@ impl FilesView {
 
     /// Moves `paths` to the Trash once asked, one question for them all, so they can come back
     /// from there.
-    fn ask_trash(paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+    fn ask_trash(
+        paths: Vec<PathBuf>,
+        folders: usize,
+        linked: Option<(u64, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(first) = paths.first() else { return };
-        let folders = paths.iter().filter(|path| path.is_dir()).count();
         let title = match (paths.len(), folders) {
             (1, _) => {
                 let name = first.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
@@ -296,6 +417,18 @@ impl FilesView {
             "Move to Trash",
             move |_, cx| {
                 let paths = paths.clone();
+                // Another Mac's go to its own Trash.
+                if let Some((machine, root)) = &linked {
+                    for path in &paths {
+                        let path = path.strip_prefix(root).unwrap_or(path).to_string_lossy().into_owned();
+                        crate::machines::tell(
+                            *machine,
+                            &FromPhone::FileOp { root: root.clone(), op: Op::Delete, path, to: None },
+                            cx,
+                        );
+                    }
+                    return;
+                }
                 cx.background_spawn(async move {
                     for path in &paths {
                         trash(path);
@@ -353,13 +486,15 @@ impl FilesView {
         } else if any.is::<NewFolder>() {
             self.ask_new(folder, true, window, cx);
         } else if any.is::<TrashEntry>() {
-            Self::ask_trash(targets, window, cx);
+            let folders =
+                targets.iter().filter(|path| self.rows.iter().any(|row| row.path == **path && row.is_dir)).count();
+            Self::ask_trash(targets, folders, self.linked.clone(), window, cx);
         } else if any.is::<CopyPaths>() {
             Self::copy_paths(&targets, cx);
         } else if let Some(row) = entry
             && any.is::<RenameEntry>()
         {
-            Self::ask_rename(row.path, window, cx);
+            Self::ask_rename(row.path, self.linked.clone(), window, cx);
         }
         cx.notify();
     }
@@ -481,7 +616,12 @@ impl FilesView {
                 } else {
                     row.path.parent().map(Path::to_owned).unwrap_or_default()
                 };
-                cx.listener(move |_, dragged: &DraggedEntry, _, cx| Self::move_all_into(&dragged.paths, &folder, cx))
+                cx.listener(move |this, dragged: &DraggedEntry, _, cx| {
+                    // Moving across folders is this Mac's: another Mac's tree renames in place only.
+                    if this.linked.is_none() {
+                        Self::move_all_into(&dragged.paths, &folder, cx);
+                    }
+                })
             })
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.click(&row, event.modifiers(), window, cx);
@@ -636,9 +776,11 @@ impl Render for FilesView {
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| this.open_menu(None, event, cx)),
             )
-            .on_drop(
-                cx.listener(move |_, dragged: &DraggedEntry, _, cx| Self::move_all_into(&dragged.paths, &root, cx)),
-            )
+            .on_drop(cx.listener(move |this, dragged: &DraggedEntry, _, cx| {
+                if this.linked.is_none() {
+                    Self::move_all_into(&dragged.paths, &root, cx);
+                }
+            }))
             .child(
                 uniform_list(
                     "file-tree",

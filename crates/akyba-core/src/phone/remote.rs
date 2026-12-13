@@ -79,6 +79,40 @@ pub enum FromMac {
         #[serde(default)]
         truncated: bool,
     },
+    /// A folder of a root, listed.
+    Files {
+        root: String,
+        dir: String,
+        entries: Vec<super::repo_files::Entry>,
+        #[serde(default)]
+        truncated: bool,
+    },
+    /// A file's text, to edit, and its version.
+    FileText {
+        root: String,
+        path: String,
+        text: String,
+        version: String,
+    },
+    /// Saved, at this version; `text` when the formatter changed it.
+    FileWritten {
+        root: String,
+        path: String,
+        version: String,
+        #[serde(default)]
+        text: Option<String>,
+    },
+    /// Paths that changed under a watched root.
+    FilesChanged {
+        root: String,
+        paths: Vec<String>,
+    },
+    /// A root's git state, as a Changes list reads it.
+    GitState {
+        root: String,
+        #[serde(flatten)]
+        state: super::repo_files::GitState,
+    },
     /// Anything a linked Mac doesn't use (pushes, conversations, simulators…).
     #[serde(other)]
     Other,

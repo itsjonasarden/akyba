@@ -97,6 +97,11 @@ pub struct ChangesView {
     problem: Option<String>,
     /// Conflicts a merge, rebase, cherry-pick or revert stopped on, while there are any.
     conflicts: Option<akyba_core::conflicts::Conflicts>,
+    /// Another Mac's root this list shows, by the machine's key and the root's path there
+    /// (Machines): git's state comes through the link, and staging and reverting go back there.
+    linked: Option<(u64, String)>,
+    /// The branch's review was asked for and opens when its patch comes (a linked list).
+    opening_branch: bool,
 }
 
 impl EventEmitter<ChangesEvent> for ChangesView {}
@@ -107,7 +112,21 @@ impl ChangesView {
     }
 
     pub fn new(repo: &Path, cx: &mut Context<Self>) -> Self {
-        let mut view = Self {
+        let mut view = Self::new_empty(repo, cx);
+        view.reload(cx);
+        view
+    }
+
+    /// The Changes of another Mac's root (Machines): the same list, fed by its git state.
+    pub fn linked(machine: u64, root: &str, cx: &mut Context<Self>) -> Self {
+        let mut view = Self::new_empty(Path::new(root), cx);
+        view.linked = Some((machine, root.to_owned()));
+        view.reload(cx);
+        view
+    }
+
+    fn new_empty(repo: &Path, cx: &mut Context<Self>) -> Self {
+        Self {
             repo: repo.to_owned(),
             files: Vec::new(),
             changes: HashMap::new(),
@@ -123,13 +142,46 @@ impl ChangesView {
             reviewing_branch: false,
             problem: None,
             conflicts: None,
-        };
-        view.reload(cx);
-        view
+            linked: None,
+            opening_branch: false,
+        }
+    }
+
+    /// What the linked Mac said about this root: its git state, read there as this Mac reads its own.
+    pub fn heard(&mut self, news: &crate::machines::RootNews, cx: &mut Context<Self>) {
+        match news {
+            crate::machines::RootNews::Git(state) => {
+                let files = DiffFile::parse(&state.patch).unwrap_or_default();
+                let changes = state.changes.iter().map(|change| (change.path.clone(), change.clone())).collect();
+                let branch = state
+                    .branch_patch
+                    .as_ref()
+                    .map(|patch| (patch.clone(), DiffFile::parse(patch).unwrap_or_default()));
+                self.take(
+                    state.patch.clone(),
+                    files,
+                    changes,
+                    state.commits_past_base,
+                    branch,
+                    state.conflicts.clone(),
+                    cx,
+                );
+            }
+            crate::machines::RootNews::Failed(message) if self.loaded => {
+                self.problem = Some(message.clone());
+                cx.notify();
+            }
+            _ => {}
+        }
     }
 
     /// Reads the changes again, off the main thread.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        if let Some((machine, root)) = self.linked.clone() {
+            let ask = akyba_core::phone::protocol::FromPhone::GitState { root, branch: self.reviewing_branch };
+            crate::machines::tell(machine, &ask, cx);
+            return;
+        }
         let repo = self.repo.clone();
         let branch_too = self.reviewing_branch;
         cx.spawn(async move |this, cx| {
@@ -149,26 +201,46 @@ impl ChangesView {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.files = files;
-                this.changes = changes;
-                this.commits_past_base = commits_past_base;
-                this.conflicts = conflicts;
-                this.loaded = true;
-                this.rebuild_items();
-                if patch != this.patches.0 {
-                    this.patches.0 = patch;
-                    cx.emit(ChangesEvent::Updated { files: this.files.clone(), scope: Scope::Uncommitted });
-                }
-                if let Some((patch, files)) = branch
-                    && this.patches.1.as_ref() != Some(&patch)
-                {
-                    this.patches.1 = Some(patch);
-                    cx.emit(ChangesEvent::Updated { files, scope: Scope::Branch });
-                }
-                cx.notify();
+                this.take(patch, files, changes, commits_past_base, branch, conflicts, cx);
             });
         })
         .detach();
+    }
+
+    /// Shows what was read of git, here or on another Mac; an open review is given new files only
+    /// when its patch changed.
+    #[expect(clippy::too_many_arguments, reason = "what one read of git gives")]
+    fn take(
+        &mut self,
+        patch: String,
+        files: Vec<DiffFile>,
+        changes: HashMap<String, Change>,
+        commits_past_base: usize,
+        branch: Option<(String, Vec<DiffFile>)>,
+        conflicts: Option<akyba_core::conflicts::Conflicts>,
+        cx: &mut Context<Self>,
+    ) {
+        self.files = files;
+        self.changes = changes;
+        self.commits_past_base = commits_past_base;
+        self.conflicts = conflicts;
+        self.loaded = true;
+        self.rebuild_items();
+        if patch != self.patches.0 {
+            self.patches.0 = patch;
+            cx.emit(ChangesEvent::Updated { files: self.files.clone(), scope: Scope::Uncommitted });
+        }
+        if let Some((patch, files)) = branch {
+            if std::mem::take(&mut self.opening_branch) {
+                let first = files.first().map(|file| file.path().to_string()).unwrap_or_default();
+                self.patches.1 = Some(patch);
+                cx.emit(ChangesEvent::Open { files, scope: Scope::Branch, path: first });
+            } else if self.patches.1.as_ref() != Some(&patch) {
+                self.patches.1 = Some(patch);
+                cx.emit(ChangesEvent::Updated { files, scope: Scope::Branch });
+            }
+        }
+        cx.notify();
     }
 
     fn group_of(&self, file: &DiffFile) -> Group {
@@ -359,11 +431,26 @@ impl ChangesView {
             "Their changes are lost: tracked files go back to the last commit, new ones move to the Trash."
         };
         let (view, repo) = (cx.weak_entity(), self.repo.clone());
+        let linked = self.linked.clone();
         crate::chrome::confirm(
             title,
             cost,
             "Revert",
             move |_, cx| {
+                // Another Mac reverts its own, the same way.
+                if let Some((machine, root)) = &linked {
+                    let paths = tracked.iter().chain(&untracked).cloned().collect();
+                    crate::machines::tell(
+                        *machine,
+                        &akyba_core::phone::protocol::FromPhone::Revert { root: root.clone(), paths },
+                        cx,
+                    );
+                    let _ = view.update(cx, |this, cx| {
+                        this.picked.clear();
+                        cx.notify();
+                    });
+                    return;
+                }
                 let (view, repo, tracked, untracked) = (view.clone(), repo.clone(), tracked.clone(), untracked.clone());
                 cx.spawn(async move |cx| {
                     let outcome = cx
@@ -443,6 +530,11 @@ impl ChangesView {
 
     /// Stages `paths`, or unstages them when they're all staged already.
     fn toggle_staged(&mut self, paths: Vec<String>, all_staged: bool, cx: &mut Context<Self>) {
+        if let Some((machine, root)) = self.linked.clone() {
+            let ask = akyba_core::phone::protocol::FromPhone::Stage { root, paths, on: !all_staged };
+            crate::machines::tell(machine, &ask, cx);
+            return;
+        }
         let repo = self.repo.clone();
         cx.spawn(async move |this, cx| {
             let outcome = cx
@@ -469,6 +561,11 @@ impl ChangesView {
     /// Opens the branch's whole diff as a review.
     fn review_branch(&mut self, cx: &mut Context<Self>) {
         self.reviewing_branch = true;
+        if self.linked.is_some() {
+            self.opening_branch = true;
+            self.reload(cx);
+            return;
+        }
         let repo = self.repo.clone();
         cx.spawn(async move |this, cx| {
             let files = cx

@@ -186,7 +186,21 @@ pub fn stage_or_revert(
             match stage {
                 Some(true) => akyba_core::git::stage(&folder, &paths),
                 Some(false) => akyba_core::git::unstage(&folder, &paths),
-                None => akyba_core::git::discard(&folder, &paths),
+                // As this Mac's Changes reverts: new files to the Trash, tracked ones to the last commit.
+                None => {
+                    let untracked: Vec<String> = akyba_core::git::changes(&folder)
+                        .into_iter()
+                        .filter(|change| change.untracked && paths.contains(&change.path))
+                        .map(|change| change.path)
+                        .collect();
+                    for path in &untracked {
+                        if let Ok(real) = repo_files::resolve(&folder, path, true) {
+                            crate::files_view::trash(&real);
+                        }
+                    }
+                    let tracked: Vec<String> = paths.iter().filter(|path| !untracked.contains(path)).cloned().collect();
+                    akyba_core::git::discard(&folder, &tracked)
+                }
             }
         }
     });

@@ -51,6 +51,7 @@ impl Section {
         Self::Editor,
         Self::Integrations,
         Self::Phone,
+        Self::Machines,
         Self::Keymap,
     ];
 

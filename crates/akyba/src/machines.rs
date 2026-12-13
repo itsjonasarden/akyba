@@ -43,8 +43,8 @@ pub struct Machine {
     pub stats: Option<Stats>,
     /// What it is (`Mac mini`), as it said.
     pub model: Option<String>,
-    /// The changes of the pane being reviewed, and the diff open, as it last sent them.
-    pub review: Option<Review>,
+    /// The views listening to each of its roots; the root is watched while any listens.
+    listeners: Vec<(String, async_channel::Sender<RootNews>)>,
     /// The pairing code it was added with, used once.
     code: Option<String>,
     link: Option<Rc<Link>>,
@@ -55,22 +55,28 @@ pub struct Machine {
     _run: Task<()>,
 }
 
-/// A linked Mac's pane's changes, and one file's diff when one is open.
-#[derive(Clone, Default)]
-pub struct Review {
-    pub pane: String,
-    pub files: Vec<remote::ChangedFile>,
-    pub truncated: bool,
-    pub diff: Option<Diff>,
-}
-
-/// One file's diff from a linked Mac.
-#[derive(Clone)]
-pub struct Diff {
-    pub path: String,
-    pub hunks: Vec<remote::Hunk>,
-    pub binary: bool,
-    pub truncated: bool,
+/// What a linked Mac said about one of its roots, for the views showing it (Files, Changes and
+/// the editor read through this, as they read this Mac's disk and git).
+#[derive(Clone, Debug)]
+pub enum RootNews {
+    Listed {
+        dir: String,
+        entries: Vec<akyba_core::phone::repo_files::Entry>,
+    },
+    Text {
+        path: String,
+        text: String,
+        version: String,
+    },
+    Written {
+        path: String,
+        version: String,
+        text: Option<String>,
+    },
+    Changed(Vec<String>),
+    Git(Box<akyba_core::phone::repo_files::GitState>),
+    /// Something asked of it couldn't be done, in words.
+    Failed(String),
 }
 
 /// A pane of the other Mac's, open here.
@@ -200,7 +206,7 @@ pub fn add(linked: Linked, code: Option<String>, cx: &mut App) {
             panes: Vec::new(),
             stats: None,
             model: None,
-            review: None,
+            listeners: Vec::new(),
             code,
             link: None,
             shown: HashSet::new(),
@@ -381,25 +387,24 @@ fn heard(key: u64, message: FromMac, cx: &mut App) {
                 }
             });
         }
-        FromMac::Changes { pane, files, truncated } => {
-            with(key, cx, |machine, _| {
-                let diff = machine.review.take().filter(|review| review.pane == pane).and_then(|review| review.diff);
-                // The diff open stays while its file is still changed.
-                let diff = diff.filter(|diff| files.iter().any(|file| file.path == diff.path));
-                machine.review = Some(Review { pane, files, truncated, diff });
-            });
-        }
-        FromMac::Diff { pane, path, hunks, binary, truncated } => {
-            with(key, cx, |machine, _| {
-                if let Some(review) = machine.review.as_mut().filter(|review| review.pane == pane) {
-                    review.diff = Some(Diff { path, hunks, binary, truncated });
-                }
-            });
-        }
         FromMac::Stats(stats) => {
             with(key, cx, |machine, _| machine.stats = Some(stats));
         }
-        FromMac::Failed { message } => eprintln!("Machines: {message}"),
+        FromMac::Failed { message } => {
+            // Not tagged with what it answers: whoever listens shows it if it was waiting.
+            tell_listeners(key, None, &RootNews::Failed(message), cx);
+        }
+        FromMac::Files { root, dir, entries, .. } => {
+            tell_listeners(key, Some(&root), &RootNews::Listed { dir, entries }, cx);
+        }
+        FromMac::FileText { root, path, text, version } => {
+            tell_listeners(key, Some(&root), &RootNews::Text { path, text, version }, cx);
+        }
+        FromMac::FileWritten { root, path, version, text } => {
+            tell_listeners(key, Some(&root), &RootNews::Written { path, version, text }, cx);
+        }
+        FromMac::FilesChanged { root, paths } => tell_listeners(key, Some(&root), &RootNews::Changed(paths), cx),
+        FromMac::GitState { root, state } => tell_listeners(key, Some(&root), &RootNews::Git(Box::new(state)), cx),
         _ => return,
     }
     cx.refresh_windows();
@@ -562,11 +567,42 @@ pub fn tell(key: u64, message: &FromPhone, cx: &App) {
     send(key, message, cx);
 }
 
-/// Closes the diff open for a linked Mac's pane.
-pub fn close_diff(key: u64, cx: &mut App) {
+/// Listens to what a linked Mac says about one of its roots; it's watched (changes come by
+/// themselves) while anyone listens. Dropping the receiver stops listening.
+pub fn listen(key: u64, root: &str, cx: &mut App) -> async_channel::Receiver<RootNews> {
+    let (tell, heard) = async_channel::unbounded();
+    let first = with(key, cx, |machine, _| {
+        machine.listeners.retain(|(_, listener)| !listener.is_closed());
+        let first = !machine.listeners.iter().any(|(watched, _)| watched == root);
+        machine.listeners.push((root.to_owned(), tell));
+        first
+    })
+    .unwrap_or(false);
+    if first {
+        send(key, &FromPhone::WatchFiles { root: root.to_owned(), watch: true }, cx);
+    }
+    heard
+}
+
+/// Stops watching a root once nobody listens to it any more.
+pub fn unlisten(key: u64, root: &str, cx: &mut App) {
+    let unwatched = with(key, cx, |machine, _| {
+        machine.listeners.retain(|(_, listener)| !listener.is_closed());
+        !machine.listeners.iter().any(|(watched, _)| watched == root)
+    })
+    .unwrap_or(false);
+    if unwatched {
+        send(key, &FromPhone::WatchFiles { root: root.to_owned(), watch: false }, cx);
+    }
+}
+
+fn tell_listeners(key: u64, root: Option<&str>, news: &RootNews, cx: &mut App) {
     with(key, cx, |machine, _| {
-        if let Some(review) = machine.review.as_mut() {
-            review.diff = None;
+        machine.listeners.retain(|(_, listener)| !listener.is_closed());
+        for (watched, listener) in &machine.listeners {
+            if root.is_none_or(|root| root == watched) {
+                let _ = listener.try_send(news.clone());
+            }
         }
     });
 }

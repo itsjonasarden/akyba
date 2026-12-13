@@ -73,8 +73,8 @@
 //! - `AKYBA_SIDEBAR_WIDTH=200` starts the sidebar that wide (200 is the narrowest it goes).
 //! - `AKYBA_LINK=[::1]:7392` links to another spike's phone server, as Machines links Macs, but
 //!   straight over loopback; `AKYBA_SHOW_MACHINE_REPO=acme-api` clicks that linked repo's tab
-//!   (`AKYBA_REMOTE_PANE=focus|menu|close|diff:src/a.ts|new-agent|start:fix-login` then
-//!   focuses its first pane, opens its ⋯, asks to close it, opens that file's diff, opens New agent, or starts named work there); `AKYBA_MACHINE_CARD=1` opens the first linked Mac's card;
+//!   (`AKYBA_REMOTE_PANE=focus|menu|close|open:src/a.ts|changes|new-agent|start:fix-login` then
+//!   focuses its first pane, opens its ⋯, asks to close it, opens that file in the editor, reviews its first change, opens New agent, or starts named work there); `AKYBA_MACHINE_CARD=1` opens the first linked Mac's card;
 //!   `AKYBA_FAKE_NEARBY=Office:akyba-office.acme.ts.net` lists made-up Macs on the network.
 //! - `AKYBA_MAXIMIZE_PANE=1` maximises the focused pane, over the grid and the panels.
 //! - `AKYBA_CONFIRM=close|undo` asks, after 2 seconds, what closing the focused pane or undoing its
@@ -159,7 +159,8 @@ fn show_machine_repo(window: &mut Window, cx: &mut Context<Workspace>) {
                 .ok()
                 .flatten();
             if let Some((machine, repo)) = found {
-                let _ = workspace.update(cx, |workspace, cx| workspace.select_remote(machine, repo, cx));
+                let _ =
+                    workspace.update_in(cx, |workspace, window, cx| workspace.select_remote(machine, repo, window, cx));
                 // `AKYBA_REMOTE_PANE=focus|menu` then gives its first pane the keyboard, or opens its ⋯.
                 if let Ok(what) = std::env::var("AKYBA_REMOTE_PANE") {
                     cx.background_executor().timer(Duration::from_secs(2)).await;

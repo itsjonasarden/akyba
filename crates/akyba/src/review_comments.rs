@@ -63,6 +63,8 @@ struct Writing {
 }
 
 pub struct ReviewComments {
+    /// The linked Mac and root, when the changes are another Mac's (Machines).
+    linked: Option<(u64, String)>,
     /// Where the reviewed files are.
     repo: PathBuf,
     /// Which changes are reviewed: staging only makes sense for uncommitted ones.
@@ -88,6 +90,7 @@ impl EventEmitter<Touched> for ReviewComments {}
 impl ReviewComments {
     pub fn new(repo: PathBuf, scope: Scope) -> Self {
         Self {
+            linked: None,
             repo,
             scope,
             picked: None,
@@ -101,8 +104,23 @@ impl ReviewComments {
         }
     }
 
+    /// The comments on another Mac's changes (Machines): staging goes there; picking a change,
+    /// reverting it and what was asked read this Mac's git, so they aren't offered.
+    pub fn linked(mut self, machine: u64, root: String) -> Self {
+        self.linked = Some((machine, root));
+        self
+    }
+
+    /// Whether the changes are another Mac's.
+    pub fn is_linked(&self) -> bool {
+        self.linked.is_some()
+    }
+
     /// Reads what was asked that changed each file, at most every 20 seconds.
     pub fn read_prompts(&mut self, cx: &mut Context<Self>) {
+        if self.linked.is_some() {
+            return;
+        }
         if self.asked_at.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(20)) {
             return;
         }
@@ -154,6 +172,9 @@ impl ReviewComments {
 
     /// Picks the change that `position`'s line is in, reading the diff again so it's current.
     pub fn pick(&mut self, position: &DiffLinePosition, cx: &mut Context<Self>) {
+        if self.linked.is_some() {
+            return;
+        }
         let (repo, scope) = (self.repo.clone(), self.scope);
         let (path, line, removed) =
             (position.path().to_string(), position.line(), position.side() == DiffSide::Original);
@@ -315,7 +336,7 @@ impl ReviewComments {
                     (written.range.start().min(written.range.end()), written.range.start().max(written.range.end()));
                 let removed = written.range.side() == DiffSide::Original;
                 // What's there now is on disk; removed lines are only in the diff, so they go unquoted.
-                let code = if removed {
+                let code = if removed || self.linked.is_some() {
                     Vec::new()
                 } else {
                     std::fs::read_to_string(self.repo.join(&path))
@@ -524,6 +545,14 @@ impl ReviewComments {
 
     /// Stages all of `path`'s changes, off the main thread.
     pub fn stage_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        // Another Mac's is staged there; the review follows when its git state comes back.
+        if let Some((machine, root)) = self.linked.clone() {
+            let stage = akyba_core::phone::protocol::FromPhone::Stage { root, paths: vec![path.to_owned()], on: true };
+            crate::machines::tell(machine, &stage, cx);
+            self.said = Some(format!("Staged {path}."));
+            cx.notify();
+            return;
+        }
         let (repo, path) = (self.repo.clone(), path.to_owned());
         cx.spawn(async move |this, cx| {
             let staged = path.clone();

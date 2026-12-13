@@ -1181,6 +1181,22 @@ pub fn section_line() -> gpui_kit::Div {
 /// on disk, its ports) shows over the name. Its two lines are as tall as a control together, so the
 /// folder's mark and the buttons sit as far from the card's top as from its sides.
 pub fn sidebar_header(name: &str, detail: &str, tip: Option<String>, action: impl IntoElement) -> impl IntoElement {
+    sidebar_header_tagged(name, None, detail, tip, action)
+}
+
+/// The sidebar's header with a faint tag after the name: where the repo lives, when it's another
+/// Mac's (Machines).
+pub fn sidebar_header_tagged(
+    name: &str,
+    tag_words: Option<&str>,
+    detail: &str,
+    tip: Option<String>,
+    action: impl IntoElement,
+) -> impl IntoElement {
+    let name = match tag_words {
+        Some(words) => name_with_tag(name.to_owned(), Some(SharedString::from(words.to_owned()))).into_any_element(),
+        None => div().truncate().child(name.to_owned()).into_any_element(),
+    };
     div()
         .flex()
         .items_center()
@@ -1211,8 +1227,7 @@ pub fn sidebar_header(name: &str, detail: &str, tip: Option<String>, action: imp
                         .line_height(px(16.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme::color(color::INK))
-                        .truncate()
-                        .child(name.to_owned()),
+                        .child(name),
                 )
                 .child(
                     div()

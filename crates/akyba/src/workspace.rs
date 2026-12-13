@@ -600,8 +600,23 @@ pub struct Workspace {
     remote_maximized: Option<String>,
     /// The linked Mac's pane whose terminal has the keyboard, as of the last frame.
     remote_keyboard: Option<String>,
-    /// Asks the linked Mac for the reviewed pane's changes every few seconds while its repo shows.
-    remote_review: Option<Task<()>>,
+    /// The linked Mac's repo's tree, changes and editor, while it shows.
+    linked: Option<LinkedRoot>,
+    /// The linked Mac's group showing, by its id; none: its Ungrouped.
+    remote_group: Option<String>,
+}
+
+/// A linked Mac's repo shown as this Mac's are (Machines): the same tree, changes list and editor,
+/// fed by the link instead of this disk and git.
+struct LinkedRoot {
+    machine: u64,
+    root: String,
+    files: Entity<FilesView>,
+    changes: Entity<ChangesView>,
+    editor: Entity<EditorView>,
+    _events: [Subscription; 3],
+    /// Hands what the other Mac says about the root to the views.
+    _news: Task<()>,
 }
 
 /// How many of a linked Mac's panes sit side by side before the next row starts.
@@ -1665,7 +1680,8 @@ impl Workspace {
             remote_pane: None,
             remote_maximized: None,
             remote_keyboard: None,
-            remote_review: None,
+            linked: None,
+            remote_group: None,
             check_runs: HashMap::new(),
             roots,
             root: project.clone(),
@@ -4175,7 +4191,7 @@ impl Workspace {
     /// Saves the file in front, formatting it if the setting is on.
     pub fn save_file(&mut self, cx: &mut Context<Self>) {
         let (root, format) = (self.root.clone(), self.settings.format_on_save);
-        self.editor.update(cx, |editor, cx| editor.save(&root, format, cx));
+        self.editor().clone().update(cx, |editor, cx| editor.save(&root, format, cx));
     }
 
     /// Shows the Changes tab and reviews its first file once the changes are read (spikes).
@@ -4419,13 +4435,15 @@ impl Workspace {
     }
 
     /// The editor panel, for spikes.
+    /// The editor showing: a linked Mac's repo's own while one shows, else this Mac's.
     pub fn editor(&self) -> &Entity<EditorView> {
-        &self.editor
+        self.linked.as_ref().map_or(&self.editor, |linked| &linked.editor)
     }
 
     pub fn review_first_change(&mut self, cx: &mut Context<Self>) {
         self.sidebar_tab = SidebarTab::Changes;
-        let changes = self.current_root().changes.clone();
+        let changes =
+            self.linked.as_ref().map_or_else(|| self.current_root().changes.clone(), |linked| linked.changes.clone());
         cx.spawn(async move |_, cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
             changes.update(cx, |changes, cx| changes.open(0, cx));
@@ -7376,7 +7394,9 @@ impl Workspace {
                         .when_some(waiting.filter(|_| !selected), |item, state| item.child(status_dot(state)))
                         .child(repo_name)
                         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                        .on_click(cx.listener(move |this, _, _, cx| this.select_remote(key, id.clone(), cx))),
+                        .on_click(
+                            cx.listener(move |this, _, window, cx| this.select_remote(key, id.clone(), window, cx)),
+                        ),
                 );
             }
         }
@@ -7393,7 +7413,7 @@ impl Workspace {
         let mut panes: Vec<(akyba_core::phone::remote::Pane, Option<Entity<TerminalView>>)> = machine
             .panes
             .iter()
-            .filter(|pane| pane.repo == repo)
+            .filter(|pane| pane.repo == repo && pane.group == self.remote_group)
             .map(|pane| (pane.clone(), machine.terminal(&pane.id)))
             .collect();
         if panes.is_empty() {
@@ -7499,11 +7519,7 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
-                    let changed = this.remote_pane.as_ref().is_none_or(|(pane, _)| *pane != for_click);
                     this.remote_pane = Some((for_click.clone(), permission));
-                    if changed {
-                        this.review_remote(cx);
-                    }
                     cx.notify();
                 }),
             )
@@ -7519,236 +7535,164 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The sidebar for a linked Mac's repo: its name and where it is, then its panes there; a
-    /// click on one gives it the keyboard. Its files stay on that Mac.
-    fn render_remote_sidebar(&self, key: u64, repo: &str, cx: &mut Context<Self>) -> AnyElement {
-        let changes = self.render_remote_changes(key, cx);
-        let Some(machine) = crate::machines::get(key, cx) else { return remote_note("") };
-        let Some(shown) = machine.repos.iter().find(|known| known.id == repo) else { return remote_note("") };
-        let detail = format!("on {}", machine.saved.name);
-        let header = chrome::sidebar_header(&shown.name, &detail, div());
-        let panes: Vec<akyba_core::phone::remote::Pane> =
-            machine.panes.iter().filter(|pane| pane.repo == repo).cloned().collect();
-        let rows: Vec<_> = panes
-            .into_iter()
-            .map(|pane| {
-                let selected = self.remote_keyboard.as_ref() == Some(&pane.id);
-                let id = pane.id.clone();
-                chrome::group_row(("remote-pane-row", remote_menu_id(&pane.id)), selected)
-                    .child(status_dot(pane.state()))
-                    .child(div().min_w_0().truncate().child(pane.name.clone()))
-                    .on_click(cx.listener(move |this, _, window, cx| this.focus_remote(key, &id, window, cx)))
-            })
-            .collect();
-        chrome::panel()
-            .gap(len(space::SPACE_1))
-            .pb(len(space::SPACE_1))
-            .child(header)
-            .child(chrome::section_line())
-            .child(div().flex().flex_col().children(rows))
-            .children(changes)
-            .into_any_element()
+    /// A linked Mac's repo's header, as this Mac's: its name with the Mac's after it, faint, its
+    /// branch-less detail, and its ⋯ with what applies there.
+    fn render_remote_header(key: u64, repo: &str, cx: &mut Context<Self>) -> AnyElement {
+        let machine = crate::machines::get(key, cx);
+        let mac = machine.as_ref().map(|machine| machine.saved.name.clone()).unwrap_or_default();
+        let name = machine
+            .as_ref()
+            .and_then(|machine| machine.repos.iter().find(|known| known.id == repo).map(|known| known.name.clone()))
+            .unwrap_or_default();
+        chrome::sidebar_header_tagged(&name, Some(&mac), repo, None, div()).into_any_element()
     }
 
-    /// Asks the linked Mac for the reviewed pane's changes: the pane clicked last, else the repo's
-    /// first.
-    fn review_remote(&mut self, cx: &mut Context<Self>) {
-        let Some((key, repo)) = self.remote.clone() else { return };
-        if self.remote_pane.is_none() {
-            let first = crate::machines::get(key, cx)
-                .and_then(|machine| machine.panes.iter().find(|pane| pane.repo == repo))
-                .map(|pane| {
-                    (pane.id.clone(), pane.waiting.as_ref().is_some_and(|waiting| waiting.kind == "permission"))
-                });
-            self.remote_pane = first;
-        }
-        let Some((pane, _)) = self.remote_pane.clone() else { return };
-        crate::machines::tell(
-            key,
-            &akyba_core::phone::protocol::FromPhone::Changes {
-                pane,
-                scope: akyba_core::phone::protocol::DiffScope::Uncommitted,
-            },
-            cx,
-        );
-    }
-
-    /// The reviewed pane's changed files, under its panes: a click opens one's diff above the panes.
-    fn render_remote_changes(&self, key: u64, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (pane, _) = self.remote_pane.clone()?;
-        let machine = crate::machines::get(key, cx)?;
-        let review = machine.review.clone().filter(|review| review.pane == pane)?;
-        let name =
-            machine.panes.iter().find(|known| known.id == pane).map(|known| known.name.clone()).unwrap_or_default();
-        let open = review.diff.as_ref().map(|diff| diff.path.clone());
-        let heading = div()
+    /// A linked Mac's group's Rename and Delete, over its marks under the pointer, as this Mac's.
+    fn remote_group_actions(
+        key: u64,
+        index: usize,
+        id: String,
+        name: String,
+        hover: &gpui_kit::SharedString,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
+        let (renamed, deleted, old) = (id.clone(), id, name);
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right(len(space::SPACE_1))
             .flex()
             .items_center()
-            .h(len(chrome::CONTROL_HEIGHT))
-            .px(len(space::SPACE_2))
-            .text_scale(text::META)
-            .text_color(theme::color(color::INK_FAINT))
-            .child(format!("Changes in {name}"));
-        let mut list = div().flex().flex_col().child(heading);
-        if review.files.is_empty() {
-            list = list.child(
-                div()
-                    .px(len(space::SPACE_2))
-                    .text_scale(text::BODY)
-                    .text_color(theme::color(color::INK_MUTED))
-                    .child("Nothing uncommitted."),
-            );
-        }
-        for (index, file) in review.files.iter().cloned().enumerate() {
-            let (folder, file_name) = match file.path.rsplit_once('/') {
-                Some((folder, file_name)) => (folder.to_owned(), file_name.to_owned()),
-                None => (String::new(), file.path.clone()),
-            };
-            let (mark, tint) = match file.state.as_str() {
-                "added" | "untracked" => ("square-plus", color::TERM_GREEN),
-                "deleted" => ("square-minus", color::RED),
-                "renamed" => ("square-arrow-right", color::AMBER_TEXT),
-                _ => ("square-dot", color::AMBER_TEXT),
-            };
-            let selected = open.as_deref() == Some(file.path.as_str());
-            let (path, pane) = (file.path.clone(), pane.clone());
-            list = list.child(
-                chrome::group_row(("remote-change", index as u64), selected)
-                    .child(chrome::icon(mark, icon::MD, theme::color(tint)))
+            .invisible()
+            .group_hover(hover.clone(), gpui_kit::Styled::visible)
+            .child(
+                chrome::icon_button(("rename-remote-group", index), "pencil", true)
+                    .tooltip(chrome::tip("Rename group"))
+                    .on_click(cx.listener(move |_, _, window, cx| {
+                        cx.stop_propagation();
+                        let group = renamed.clone();
+                        crate::files_view::ask_name(
+                            "Rename group",
+                            String::new(),
+                            old.clone(),
+                            "Rename",
+                            window,
+                            cx,
+                            move |typed, _, cx| {
+                                let name = akyba_core::groups::name(&typed).ok_or("Give the group a name.")?;
+                                crate::machines::tell(
+                                    key,
+                                    &akyba_core::phone::protocol::FromPhone::RenameGroup { group: group.clone(), name },
+                                    cx,
+                                );
+                                Ok(())
+                            },
+                        );
+                    })),
+            )
+            .child(
+                chrome::icon_button(("delete-remote-group", index), "trash", true)
+                    .tooltip(chrome::tip("Delete group: its panes go to Ungrouped"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        crate::machines::tell(
+                            key,
+                            &akyba_core::phone::protocol::FromPhone::DeleteGroup { group: deleted.clone() },
+                            cx,
+                        );
+                        if this.remote_group.as_ref() == Some(&deleted) {
+                            this.remote_group = None;
+                        }
+                        cx.notify();
+                    })),
+            )
+    }
+
+    /// A linked Mac's repo's groups, as this Mac's are drawn: Ungrouped and each group, the agents'
+    /// states and how many panes; a click shows the group's panes. New, Rename and Delete change
+    /// them there.
+    fn render_remote_groups(&self, key: u64, repo: &str, cx: &mut Context<Self>) -> AnyElement {
+        let Some(machine) = crate::machines::get(key, cx) else { return div().into_any_element() };
+        let panes: Vec<akyba_core::phone::remote::Pane> =
+            machine.panes.iter().filter(|pane| pane.repo == repo).cloned().collect();
+        let known = machine.repos.iter().find(|known| known.id == repo).cloned();
+        let mut groups: Vec<(Option<String>, String)> = vec![(None, "Ungrouped".to_owned())];
+        groups.extend(
+            known.into_iter().flat_map(|known| known.groups.into_iter()).map(|group| (Some(group.id), group.name)),
+        );
+        let mut rows = Vec::new();
+        for (index, (group, name)) in groups.into_iter().enumerate() {
+            let ungrouped = group.is_none();
+            let states: Vec<AgentState> =
+                panes.iter().filter(|pane| pane.group == group).map(akyba_core::phone::remote::Pane::state).collect();
+            let count = states.len();
+            let hover = gpui_kit::SharedString::from(format!("remote-group-{index}"));
+            let actions = group.clone().map(|id| Self::remote_group_actions(key, index, id, name.clone(), &hover, cx));
+            let picked = group.clone();
+            rows.push(
+                chrome::group_row(("remote-group", index), self.remote_group == group)
+                    .group(hover.clone())
+                    .child(chrome::icon(
+                        if ungrouped { "inbox" } else { "layers" },
+                        icon::SM,
+                        theme::color(color::INK_MUTED),
+                    ))
+                    .relative()
+                    .child(div().flex_1().min_w_0().truncate().child(name))
                     .child(
                         div()
                             .flex()
-                            .flex_1()
-                            .min_w_0()
+                            .flex_none()
+                            .items_center()
                             .gap(len(space::SPACE_2))
-                            .child(div().flex_none().child(file_name))
-                            .child(div().min_w_0().truncate().text_color(theme::color(color::INK_FAINT)).child(folder)),
+                            .when(!ungrouped, |column| column.group_hover(hover.clone(), gpui_kit::Styled::invisible))
+                            .child(state_summary(&states))
+                            .child(
+                                div()
+                                    .text_scale(text::META)
+                                    .text_color(theme::color(color::INK_FAINT))
+                                    .child(count.to_string()),
+                            ),
                     )
-                    .child(crate::changes_view::stats(file.added as usize, file.removed as usize))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        crate::machines::tell(
-                            key,
-                            &akyba_core::phone::protocol::FromPhone::Diff {
-                                pane: pane.clone(),
-                                path: path.clone(),
-                                scope: akyba_core::phone::protocol::DiffScope::Uncommitted,
-                            },
-                            cx,
-                        );
+                    .children(actions)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.remote_group.clone_from(&picked);
+                        this.remote_maximized = None;
+                        cx.notify();
                     })),
             );
         }
-        if review.truncated {
-            list = list.child(
-                div()
-                    .px(len(space::SPACE_2))
-                    .text_scale(text::META)
-                    .text_color(theme::color(color::INK_FAINT))
-                    .child("More files changed than show here."),
-            );
-        }
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(len(space::SPACE_1))
-                .child(chrome::section_line())
-                .child(list)
-                .into_any_element(),
-        )
-    }
-
-    /// A linked Mac's file's diff, where the editor is for this Mac's files: its path and counts,
-    /// then each hunk's lines with their numbers, added and removed lines tinted.
-    fn render_remote_diff(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (key, _) = self.remote.clone()?;
-        let machine = crate::machines::get(key, cx)?;
-        let review = machine.review.clone()?;
-        let diff = review.diff?;
-        let counts = review.files.iter().find(|file| file.path == diff.path).map(|file| (file.added, file.removed));
-        let header = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(len(space::SPACE_2))
-            .h(len(TAB_HEIGHT))
-            .pl(len(space::SPACE_2))
-            .text_scale(text::LABEL)
-            .font_weight(FontWeight::MEDIUM)
-            .child(chrome::icon("diff", icon::SM, theme::color(color::INK_MUTED)))
-            .child(div().min_w_0().truncate().child(diff.path.clone()))
-            .children(counts.map(|(added, removed)| crate::changes_view::stats(added as usize, removed as usize)))
-            .child(div().flex_1())
-            .child(
-                chrome::corner_button("remote-diff-close", "x", false).tooltip(chrome::tip("Close the diff")).on_click(
-                    cx.listener(move |_, _, _, cx| {
-                        crate::machines::close_diff(key, cx);
-                        cx.notify();
-                    }),
-                ),
-            );
-        let number = |n: Option<u32>| n.map(|n| n.to_string()).unwrap_or_default();
-        let mut body = div().flex().flex_col().font_family(akyba_design::font::MONO).text_scale(text::CODE);
-        if diff.binary {
-            body = body
-                .child(div().p(len(space::SPACE_3)).text_color(theme::color(color::INK_MUTED)).child("A binary file."));
-        }
-        for hunk in &diff.hunks {
-            body = body.child(
-                div()
-                    .px(len(space::SPACE_3))
-                    .py(len(space::SPACE_1))
-                    .text_color(theme::color(color::INK_FAINT))
-                    .child(hunk.header.clone()),
-            );
-            for line in &hunk.lines {
-                let tint = match line.kind.as_str() {
-                    "added" => Some(theme::color(color::TERM_GREEN).opacity(0.12)),
-                    "removed" => Some(theme::color(color::RED).opacity(0.12)),
-                    _ => None,
-                };
-                body = body.child(
-                    div()
-                        .flex()
-                        .when_some(tint, gpui_kit::Styled::bg)
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(px(44.))
-                                .pr(len(space::SPACE_2))
-                                .text_right()
-                                .text_color(theme::color(color::INK_FAINT))
-                                .child(number(line.old)),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(px(44.))
-                                .pr(len(space::SPACE_2))
-                                .text_right()
-                                .text_color(theme::color(color::INK_FAINT))
-                                .child(number(line.new)),
-                        )
-                        .child(
-                            div().flex_1().min_w_0().text_color(theme::color(color::INK_BODY)).child(line.text.clone()),
-                        ),
+        let open = self.section_open("groups");
+        let repo_id = repo.to_owned();
+        let add = chrome::icon_button("new-remote-group", "plus", true).tooltip(chrome::tip("New group")).on_click(
+            cx.listener(move |_, _, window, cx| {
+                cx.stop_propagation();
+                let repo = repo_id.clone();
+                crate::files_view::ask_name(
+                    "New group",
+                    String::new(),
+                    String::new(),
+                    "Create group",
+                    window,
+                    cx,
+                    move |typed, _, cx| {
+                        let name = akyba_core::groups::name(&typed).ok_or("Give the group a name.")?;
+                        crate::machines::tell(
+                            key,
+                            &akyba_core::phone::protocol::FromPhone::NewGroup { repo: repo.clone(), name, pane: None },
+                            cx,
+                        );
+                        Ok(())
+                    },
                 );
-            }
-        }
-        if diff.truncated {
-            body = body.child(
-                div()
-                    .p(len(space::SPACE_3))
-                    .text_color(theme::color(color::INK_MUTED))
-                    .child("The rest is too long to show here."),
-            );
-        }
-        Some(
-            chrome::panel()
-                .child(header)
-                .child(chrome::well().child(div().id("remote-diff").size_full().overflow_y_scroll().child(body)))
-                .into_any_element(),
-        )
+            }),
+        );
+        let header = chrome::section_header("groups-header", open, "Groups", Some(rows.len()))
+            .child(div().flex_1())
+            .child(add)
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_section("groups", cx)));
+        chrome::group_list(header, open.then_some(rows)).into_any_element()
     }
 
     /// For a spike: gives the linked repo's first pane the keyboard (`focus`), or opens its ⋯.
@@ -7773,17 +7717,12 @@ impl Workspace {
             self.start_named(name, Some(crate::agent_choice::current(cx)), window, cx);
             return;
         }
-        if let Some(path) = what.strip_prefix("diff:") {
-            self.focus_remote(key, &pane, window, cx);
-            crate::machines::tell(
-                key,
-                &akyba_core::phone::protocol::FromPhone::Diff {
-                    pane,
-                    path: path.to_owned(),
-                    scope: akyba_core::phone::protocol::DiffScope::Uncommitted,
-                },
-                cx,
-            );
+        // `open:src/index.ts` opens one of its files; `changes` shows Changes and reviews the first.
+        if let Some(path) = what.strip_prefix("open:") {
+            let read = akyba_core::phone::protocol::FromPhone::ReadFile { root: repo, path: path.to_owned() };
+            crate::machines::tell(key, &read, cx);
+        } else if what == "changes" {
+            self.review_first_change(cx);
         } else if what == "menu" {
             self.remote_pane = Some((pane.clone(), permission));
             self.open_menu = Some(OpenMenu::RemotePane(remote_menu_id(&pane)));
@@ -7801,7 +7740,6 @@ impl Workspace {
             .is_some_and(|known| known.waiting.as_ref().is_some_and(|waiting| waiting.kind == "permission"));
         self.remote_pane = Some((pane.to_owned(), permission));
         window.focus(&terminal.focus_handle(cx), cx);
-        self.review_remote(cx);
         cx.notify();
     }
 
@@ -7888,28 +7826,141 @@ impl Workspace {
     }
 
     /// Shows a linked Mac's repo: its panes open here, sized for this Mac.
-    pub fn select_remote(&mut self, machine: u64, repo: String, cx: &mut Context<Self>) {
+    pub fn select_remote(&mut self, machine: u64, repo: String, window: &mut Window, cx: &mut Context<Self>) {
         if self.remote.as_ref().is_some_and(|(key, id)| *key == machine && *id == repo) {
             return;
         }
         self.leave_remote(cx);
         crate::machines::show(machine, &repo, true, cx);
+        self.linked = Some(Self::linked_root(machine, &repo, window, cx));
         self.remote = Some((machine, repo));
-        // Its changes stay current while it shows: a turn that edits files shows them soon after.
-        self.remote_review = Some(cx.spawn(async move |this, cx| {
-            loop {
-                if this.update(cx, Workspace::review_remote).is_err() {
+        self.remote_group = None;
+        cx.notify();
+    }
+
+    /// The tree, changes and editor of a linked Mac's repo. A file picked in the tree is read
+    /// there and opens in its editor; what that Mac says about the root reaches each view.
+    fn linked_root(machine: u64, root: &str, window: &mut Window, cx: &mut Context<Self>) -> LinkedRoot {
+        let files = cx.new(|cx| FilesView::linked(machine, root, cx));
+        let changes = cx.new(|cx| ChangesView::linked(machine, root, cx));
+        let editor = cx.new(|_| {
+            let mut editor = EditorView::default();
+            editor.link_to(machine, root);
+            editor
+        });
+        let files_events = {
+            let (editor, root) = (editor.clone(), root.to_owned());
+            cx.subscribe_in(&files, window, move |this, _, event: &FilesEvent, window, cx| match event {
+                FilesEvent::Open(path) => {
+                    let path = path.strip_prefix(&root).unwrap_or(path).to_string_lossy().into_owned();
+                    crate::machines::tell(
+                        machine,
+                        &akyba_core::phone::protocol::FromPhone::ReadFile { root: root.clone(), path },
+                        cx,
+                    );
+                    this.show_editor();
+                }
+                FilesEvent::Changed(paths) => editor.update(cx, |editor, cx| editor.files_changed(paths, window, cx)),
+                FilesEvent::GitChanged => {}
+            })
+        };
+        let changes_events = {
+            let editor = editor.clone();
+            cx.subscribe_in(&changes, window, move |this, changes, event: &ChangesEvent, window, cx| match event {
+                ChangesEvent::Open { files, scope, path } => {
+                    let repo = changes.read(cx).repo().to_owned();
+                    editor.update(cx, |editor, cx| editor.review(files.clone(), *scope, path, &repo, cx));
+                    this.show_editor();
+                    cx.notify();
+                }
+                ChangesEvent::Updated { files, scope } => {
+                    editor.update(cx, |editor, cx| editor.refresh_review(files.clone(), *scope, cx));
+                }
+                // The agent working in the repo there resolves them: the pane clicked last, else its first.
+                ChangesEvent::Resolve { .. } => {
+                    if let Some(pane) = this.remote_target_pane(cx) {
+                        crate::machines::tell(
+                            machine,
+                            &akyba_core::phone::protocol::FromPhone::ResolveConflicts { pane },
+                            cx,
+                        );
+                    }
+                    let _ = window;
+                }
+            })
+        };
+        // Review comments go to the agent working in the repo there, as a message.
+        let editor_events = cx.subscribe_in(&editor, window, move |this, _, event: &SendToAgent, _, cx| {
+            if let Some(pane) = this.remote_target_pane(cx) {
+                let paste =
+                    akyba_core::phone::protocol::FromPhone::Paste { pane, text: event.message.clone(), submit: true };
+                crate::machines::tell(machine, &paste, cx);
+            }
+        });
+        let heard = crate::machines::listen(machine, root, cx);
+        let news = cx.spawn_in(window, async move |this, cx| {
+            while let Ok(news) = heard.recv().await {
+                let handled = this.update_in(cx, |this, window, cx| this.linked_news(&news, window, cx));
+                if handled.is_err() {
                     break;
                 }
-                cx.background_executor().timer(Duration::from_secs(5)).await;
             }
-        }));
+        });
+        LinkedRoot {
+            machine,
+            root: root.to_owned(),
+            files,
+            changes,
+            editor,
+            _events: [files_events, changes_events, editor_events],
+            _news: news,
+        }
+    }
+
+    /// What the linked Mac said about the repo showing, handed to the view it's for.
+    fn linked_news(&mut self, news: &crate::machines::RootNews, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::machines::RootNews;
+        let Some(linked) = &self.linked else { return };
+        let (machine, root) = (linked.machine, linked.root.clone());
+        let (files, changes, editor) = (linked.files.clone(), linked.changes.clone(), linked.editor.clone());
+        match news {
+            RootNews::Listed { .. } | RootNews::Changed(_) => files.update(cx, |files, cx| files.heard(news, cx)),
+            RootNews::Git(_) => changes.update(cx, |changes, cx| changes.heard(news, cx)),
+            RootNews::Text { path, text, version } => {
+                editor.update(cx, |editor, cx| {
+                    editor.open_linked(machine, &root, path, text.clone(), version.clone(), window, cx);
+                });
+                self.show_editor();
+            }
+            RootNews::Written { path, version, text } => editor.update(cx, |editor, cx| {
+                editor.written_linked(&root, path, version.clone(), text.clone(), window, cx);
+            }),
+            RootNews::Failed(message) => {
+                editor.update(cx, |editor, cx| editor.linked_failed(message, cx));
+                changes.update(cx, |changes, cx| changes.heard(news, cx));
+            }
+        }
         cx.notify();
+    }
+
+    /// The linked Mac's pane things for the repo go to: the one clicked last, else the repo's
+    /// first in the group showing.
+    fn remote_target_pane(&self, cx: &gpui_kit::App) -> Option<String> {
+        if let Some((pane, _)) = &self.remote_pane {
+            return Some(pane.clone());
+        }
+        let (key, repo) = self.remote.as_ref()?;
+        let machine = crate::machines::get(*key, cx)?;
+        machine.panes.iter().find(|pane| pane.repo == *repo).map(|pane| pane.id.clone())
     }
 
     /// Back to this Mac's repos: the other Mac's panes close here and are its own size again.
     fn leave_remote(&mut self, cx: &mut Context<Self>) {
-        self.remote_review = None;
+        if let Some(linked) = self.linked.take() {
+            let (machine, root) = (linked.machine, linked.root.clone());
+            drop(linked);
+            crate::machines::unlisten(machine, &root, cx);
+        }
         if let Some((machine, repo)) = self.remote.take() {
             crate::machines::show(machine, &repo, false, cx);
             cx.notify();
@@ -8017,12 +8068,10 @@ impl Workspace {
     /// Sidebar | (editor / grid) | tickets, with draggable dividers. The panels stay in the same
     /// place in the tree when toggled, so terminals never restart. A maximised pane covers them all.
     fn render_workbench(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut panels = self.panels.on_screen(self.layout.maximized.is_some());
-        // Another Mac's files stay on that Mac: no editor over its panes, but a diff of its changes
-        // shows there while one is open.
-        let remote_diff = self.remote.as_ref().and_then(|_| self.render_remote_diff(cx));
-        panels.editor = if self.remote.is_some() { remote_diff.is_some() } else { panels.editor };
-        let editor_maximized = self.editor.read(cx).maximized();
+        let panels = self.panels.on_screen(self.layout.maximized.is_some());
+        // Another Mac's repo has an editor of its own, its files read and saved through the link.
+        let editor = self.linked.as_ref().map_or_else(|| self.editor.clone(), |linked| linked.editor.clone());
+        let editor_maximized = editor.read(cx).maximized();
         let half_gap = len(chrome::pane_gap() / 2.);
         let grid = if let Some((machine, repo)) = &self.remote {
             self.render_remote_grid(*machine, repo, cx)
@@ -8044,9 +8093,17 @@ impl Workspace {
         let header = self.render_sidebar_header(cx);
         // The folder's files or changes, then the pull requests under them when gh is signed in.
         // Another Mac's repo shows its panes there instead: its files stay on that Mac.
-        let sidebar = match &self.remote {
-            Some((machine, repo)) => self.render_remote_sidebar(*machine, repo, cx),
-            None => chrome::sidebar(header, groups, switch, Some(content), self.render_pull_requests_section(cx)),
+        let sidebar = match (&self.remote, &self.linked) {
+            (Some((machine, repo)), Some(linked)) => {
+                let content = match self.sidebar_tab {
+                    SidebarTab::Files => linked.files.clone().into_any_element(),
+                    SidebarTab::Changes => linked.changes.clone().into_any_element(),
+                };
+                let header = Self::render_remote_header(*machine, repo, cx);
+                let groups = self.render_remote_groups(*machine, repo, cx);
+                chrome::sidebar(header, groups, switch, Some(content), None)
+            }
+            _ => chrome::sidebar(header, groups, switch, Some(content), self.render_pull_requests_section(cx)),
         };
         let work = div().size_full().when(panels.sidebar, |main| main.pl(half_gap)).child(
             v_resizable("main")
@@ -8062,10 +8119,7 @@ impl Workspace {
                         .size(px(PanelSizes::EDITOR))
                         .size_range(px(120.)..px(4000.))
                         .visible(panels.editor)
-                        .child(div().size_full().pb(half_gap).child(match remote_diff {
-                            Some(diff) => diff,
-                            None => self.editor.clone().into_any_element(),
-                        })),
+                        .child(div().size_full().pb(half_gap).child(editor)),
                 )
                 .child(resizable_panel().visible(!(panels.editor && editor_maximized)).child(
                     div().size_full().flex().flex_col().when(panels.editor, |grid| grid.pt(half_gap)).child(grid),

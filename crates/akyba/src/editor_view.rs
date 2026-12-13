@@ -53,7 +53,21 @@ struct OpenFile {
     image: bool,
     /// How the picture is zoomed and where it's moved to, when it's one.
     picture: Picture,
+    /// Where the file lives when it's another Mac's (Machines): read and saved through the link.
+    linked: Option<LinkedFile>,
     _changes: Subscription,
+}
+
+/// A file of another Mac's: its root and path there, the version read, and a save on its way.
+struct LinkedFile {
+    machine: u64,
+    root: String,
+    relative: String,
+    version: String,
+    /// The text a save sent, until the other Mac says it's written.
+    saving: Option<String>,
+    /// The person chose to take the other Mac's copy: the next read replaces the text.
+    reloading: bool,
 }
 
 /// A picture's view: its own size, the panel it's shown in (as last drawn), the zoom, and a drag
@@ -202,6 +216,8 @@ pub struct EditorView {
     maximized: bool,
     /// Why the last file could not be opened or saved, shown in the strip until the next action.
     problem: Option<String>,
+    /// The linked Mac and root whose files and changes this editor shows (Machines).
+    linked_root: Option<(u64, String)>,
 }
 
 impl EditorView {
@@ -259,6 +275,7 @@ impl EditorView {
             pull: None,
             image,
             picture: Picture { size: picture_size(path), ..Picture::default() },
+            linked: None,
             _changes: changes,
         });
         self.active = self.files.len() - 1;
@@ -784,9 +801,140 @@ impl EditorView {
         Some(notice.into_any_element())
     }
 
+    /// Shows another Mac's files and changes (Machines): what it opens and reviews is read there.
+    pub fn link_to(&mut self, machine: u64, root: &str) {
+        self.linked_root = Some((machine, root.to_owned()));
+    }
+
+    /// Opens a file of another Mac's (Machines), as it came through the link, or takes a new copy of
+    /// one already open: as a change on disk would, it replaces the text unless there are unsaved
+    /// changes, and then asks. Its language server is that Mac's, so none runs here.
+    #[expect(clippy::too_many_arguments, reason = "where the file lives, and what came")]
+    pub fn open_linked(
+        &mut self,
+        machine: u64,
+        root: &str,
+        relative: &str,
+        text: String,
+        version: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path = PathBuf::from(root).join(relative);
+        if let Some(index) = self.files.iter().position(|file| file.path == path) {
+            let file = &mut self.files[index];
+            let reloading = file.linked.as_ref().is_some_and(|linked| linked.reloading);
+            if let Some(linked) = file.linked.as_mut() {
+                linked.version = version;
+                linked.reloading = false;
+            }
+            if text != file.saved {
+                if reloading || file.state.read(cx).value().as_ref() == file.saved {
+                    file.state.update(cx, |state, cx| state.set_value(text.clone(), window, cx));
+                    file.saved = text;
+                    file.changed_on_disk = false;
+                } else {
+                    file.changed_on_disk = true;
+                }
+            }
+            cx.notify();
+            return;
+        }
+        self.problem = None;
+        self.front = Front::File;
+        let language = language_for(&path);
+        let state = cx.new(|cx| {
+            let mut state = EditorState::new(window, cx).language(language).searchable(true);
+            let settings = cx.try_global::<crate::settings::EditorSettings>().cloned().unwrap_or_default();
+            apply_settings(&mut state, &settings, window, cx);
+            state.set_value(text.clone(), window, cx);
+            state
+        });
+        let changes = cx.subscribe(&state, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        self.files.push(OpenFile {
+            path,
+            state,
+            saved: text,
+            changed_on_disk: false,
+            language: None,
+            pull: None,
+            image: false,
+            picture: Picture::default(),
+            linked: Some(LinkedFile {
+                machine,
+                root: root.to_owned(),
+                relative: relative.to_owned(),
+                version,
+                saving: None,
+                reloading: false,
+            }),
+            _changes: changes,
+        });
+        self.active = self.files.len() - 1;
+        cx.notify();
+    }
+
+    /// The other Mac saved a file: what was sent is what's saved now, or the formatter's text.
+    pub fn written_linked(
+        &mut self,
+        root: &str,
+        relative: &str,
+        version: String,
+        formatted: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path = PathBuf::from(root).join(relative);
+        let Some(file) = self.files.iter_mut().find(|file| file.path == path) else { return };
+        let Some(linked) = file.linked.as_mut() else { return };
+        linked.version = version;
+        let sent = linked.saving.take();
+        match formatted {
+            Some(text) => {
+                file.state.update(cx, |state, cx| state.set_value(text.clone(), window, cx));
+                file.saved = text;
+            }
+            None => {
+                if let Some(sent) = sent {
+                    file.saved = sent;
+                }
+            }
+        }
+        file.changed_on_disk = false;
+        self.problem = None;
+        cx.notify();
+    }
+
+    /// Something asked of another Mac failed: a save waiting on it shows why.
+    pub fn linked_failed(&mut self, message: &str, cx: &mut Context<Self>) {
+        let waiting =
+            self.files.iter_mut().filter_map(|file| file.linked.as_mut()).any(|linked| linked.saving.take().is_some());
+        if waiting {
+            self.problem = Some(message.to_owned());
+            cx.notify();
+        }
+    }
+
     /// Files changed on disk: an open copy without unsaved changes reloads; one with them asks.
+    /// Another Mac's open files among them are read again through the link.
     pub fn files_changed(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        for file in &self.files {
+            if let Some(linked) = file.linked.as_ref().filter(|_| paths.contains(&file.path)) {
+                let ask = akyba_core::phone::protocol::FromPhone::ReadFile {
+                    root: linked.root.clone(),
+                    path: linked.relative.clone(),
+                };
+                crate::machines::tell(linked.machine, &ask, cx);
+            }
+        }
         for file in &mut self.files {
+            if file.linked.is_some() {
+                continue;
+            }
             // A picture is drawn from disk, so it's always the newest.
             if file.image || !paths.contains(&file.path) {
                 continue;
@@ -808,6 +956,15 @@ impl EditorView {
     /// Takes the disk's version of the active file, dropping the unsaved changes.
     fn reload_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(file) = self.files.get_mut(self.active) else { return };
+        if let Some(linked) = file.linked.as_mut() {
+            linked.reloading = true;
+            let ask = akyba_core::phone::protocol::FromPhone::ReadFile {
+                root: linked.root.clone(),
+                path: linked.relative.clone(),
+            };
+            crate::machines::tell(linked.machine, &ask, cx);
+            return;
+        }
         if let Ok(text) = std::fs::read_to_string(&file.path) {
             file.state.update(cx, |state, cx| state.set_value(text.clone(), window, cx));
             file.saved = text;
@@ -879,7 +1036,14 @@ impl EditorView {
         let Some(review) = &mut self.review else { return };
         let same = review.comments.as_ref().is_some_and(|(comments, _)| comments.read(cx).is_for(repo, scope));
         if !same {
-            let comments = cx.new(|_| ReviewComments::new(repo.to_owned(), scope));
+            let linked = self.linked_root.clone();
+            let comments = cx.new(|_| {
+                let comments = ReviewComments::new(repo.to_owned(), scope);
+                match linked {
+                    Some((machine, root)) => comments.linked(machine, root),
+                    None => comments,
+                }
+            });
             let sent = cx.subscribe(&comments, |_, _, event: &SendToAgent, cx| {
                 cx.emit(SendToAgent { repo: event.repo.clone(), message: event.message.clone() });
             });
@@ -1087,6 +1251,20 @@ impl EditorView {
         // A picture is never written: its text is empty.
         let Some(file) = self.files.get_mut(self.active).filter(|file| !file.image) else { return };
         let text = file.state.read(cx).value().to_string();
+        // Another Mac's file is saved there, unless it changed there since it was read; its
+        // formatter runs there too.
+        if let Some(linked) = file.linked.as_mut() {
+            let ask = akyba_core::phone::protocol::FromPhone::WriteFile {
+                root: linked.root.clone(),
+                path: linked.relative.clone(),
+                text: text.clone(),
+                version: Some(linked.version.clone()),
+                format,
+            };
+            linked.saving = Some(text);
+            crate::machines::tell(linked.machine, &ask, cx);
+            return;
+        }
         let mut server = None;
         match std::fs::write(&file.path, &text) {
             Ok(()) => {
@@ -1527,6 +1705,10 @@ impl EditorView {
                     });
                 })
                 .render_hunk_suffix(move |file, _, label, _, cx| {
+                    // Reverting one change reads this Mac's git: not offered for another Mac's.
+                    if on_revert.read(cx).is_linked() {
+                        return div().into_any_element();
+                    }
                     on_revert.update(cx, |_, cx| ReviewComments::render_revert(file.path(), label, cx))
                 })
                 .annotations(annotations)
@@ -1844,6 +2026,12 @@ fn render_file_header(
             quiet("review-open", "Open").on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(
                 move |_, window, cx| {
                     let _ = editor.update(cx, |this, cx| {
+                        // Another Mac's file is read there and opens when it comes.
+                        if let Some((machine, root)) = this.linked_root.clone() {
+                            let read = akyba_core::phone::protocol::FromPhone::ReadFile { root, path: opened.clone() };
+                            crate::machines::tell(machine, &read, cx);
+                            return;
+                        }
                         let Some(root) = this.review_root(cx) else { return };
                         this.open(&root.join(&opened), window, cx);
                     });
