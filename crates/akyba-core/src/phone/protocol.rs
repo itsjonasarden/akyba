@@ -348,6 +348,19 @@ pub enum ToPhone {
     /// The simulators booted on the Mac, and whether the phone can touch them (Akyba's simulator
     /// helper is there and Xcode lets it in).
     Simulators { simulators: Vec<super::simulators::Simulator>, control: bool },
+    /// Where an agent's finger just went on a simulator a phone watches, in its points: `kind`
+    /// `tap` (at x, y) or `swipe` (from x, y to x2, y2), `by` the agent. The phone draws it fading.
+    SimTouch {
+        udid: String,
+        kind: &'static str,
+        x: f64,
+        y: f64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        x2: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        y2: Option<f64>,
+        by: &'static str,
+    },
     /// The slash commands the pane's agent takes, for the phone to type in; none without an agent.
     Commands { pane: String, agent: Option<&'static str>, commands: Vec<super::commands::Command> },
     /// A file the phone asked for: its kind, size and bytes in base64; or why not (`not_found`,

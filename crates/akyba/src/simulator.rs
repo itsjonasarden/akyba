@@ -11,7 +11,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use akyba_core::phone::simulators::{self, Simulator};
-use akyba_core::simulator::{self as tools, Target, Tool};
+use akyba_core::simulator::{self as tools, Mark, Target, Tool};
 use serde_json::{Value, json};
 
 /// A program's output when it succeeds.
@@ -181,22 +181,35 @@ fn screenshot(simulator: &Simulator) -> Result<Vec<u8>, String> {
     taken
 }
 
+/// The simulator's screen now, for the Simulator tab: a PNG as the simulator draws it, by UDID.
+pub fn screen_now(udid: &str) -> Result<Vec<u8>, String> {
+    static TAKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let number = TAKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let file = std::env::temp_dir().join(format!("akyba-tab-{}-{number}.png", std::process::id()));
+    let path = file.to_string_lossy().into_owned();
+    let taken = simctl(&["io", udid, "screenshot", "--type=png", &path], None)
+        .map_err(|_| "The simulator isn't running.".to_owned())
+        .and_then(|()| std::fs::read(&file).map_err(|_| "The screen couldn't be read.".to_owned()));
+    let _ = std::fs::remove_file(&file);
+    taken
+}
+
 /// What an agent's `tool` does on the simulator `udid`, as MCP's answer to the agent: done, or
-/// why not. `folder` is the pane's, where a relative app path starts.
-pub fn use_tool(udid: &str, tool: &Tool, folder: &Path) -> Value {
+/// why not; and where its finger went, when it touched the screen, to draw for the person.
+/// `folder` is the pane's, where a relative app path starts.
+pub fn use_tool(udid: &str, tool: &Tool, folder: &Path) -> (Value, Option<Mark>) {
     let Some(simulator) = list().into_iter().find(|simulator| simulator.udid == udid) else {
-        return tools::said(
-            "This pane's simulator isn't running. Start it in Xcode or Simulator, or choose another in the pane's ⋯ menu.",
-            true,
-        );
+        let why = "This pane's simulator isn't running. Start it in Xcode or Simulator, or choose another in the pane's ⋯ menu.";
+        return (tools::said(why, true), None);
     };
-    match act(&simulator, tool, folder) {
-        Ok(answer) => answer,
-        Err(why) => tools::said(&why, true),
+    let mut mark = None;
+    match act(&simulator, tool, folder, &mut mark) {
+        Ok(answer) => (answer, mark),
+        Err(why) => (tools::said(&why, true), None),
     }
 }
 
-fn act(simulator: &Simulator, tool: &Tool, folder: &Path) -> Result<Value, String> {
+fn act(simulator: &Simulator, tool: &Tool, folder: &Path, mark: &mut Option<Mark>) -> Result<Value, String> {
     let udid = simulator.udid.as_str();
     let done = |words: String| Ok(tools::said(&words, false));
     match tool {
@@ -235,10 +248,12 @@ fn act(simulator: &Simulator, tool: &Tool, folder: &Path) -> Result<Value, Strin
                 }
             };
             ask(simulator, &json!({ "do": "tap", "x": x, "y": y }))?;
+            *mark = Some(Mark::Tap { x, y });
             done(format!("Tapped ({x:.0}, {y:.0})."))
         }
         Tool::Swipe { x, y, x2, y2, duration } => {
             ask(simulator, &json!({ "do": "swipe", "x": x, "y": y, "x2": x2, "y2": y2, "duration": duration }))?;
+            *mark = Some(Mark::Swipe { x: *x, y: *y, x2: *x2, y2: *y2 });
             done("Swiped.".to_owned())
         }
         Tool::Type { text, submit } => {
@@ -278,6 +293,53 @@ fn act(simulator: &Simulator, tool: &Tool, folder: &Path) -> Result<Value, Strin
         Tool::OpenUrl { url } => {
             simctl(&["openurl", udid, url], None)?;
             done(format!("Opened {url}."))
+        }
+    }
+}
+
+/// Fingers on one simulator, in order: a thread that passes each input to the simulator's helper
+/// as the one before it finished (a typed word's letters, a finger down then up), and sends back
+/// why one didn't work. The phone's fingers and the Simulator tab's clicks and keys both use it.
+/// Dropping it ends the thread.
+pub struct Fingers {
+    inputs: std::sync::mpsc::Sender<simulators::Input>,
+}
+
+impl Fingers {
+    /// Starts on `udid`, and the receiver of what went wrong. Blocks for nothing: the thread
+    /// reads the simulator's screen first, and answers every input with why not when it isn't
+    /// running.
+    pub fn start(udid: String) -> (Self, async_channel::Receiver<String>) {
+        let (inputs, received) = std::sync::mpsc::channel::<simulators::Input>();
+        let (failed, failures) = async_channel::unbounded::<String>();
+        let _ =
+            std::thread::Builder::new().name("akyba-simulator".into()).spawn(move || press(&udid, &received, &failed));
+        (Self { inputs }, failures)
+    }
+
+    pub fn send(&self, input: simulators::Input) {
+        let _ = self.inputs.send(input);
+    }
+}
+
+/// The fingers' thread: each input to the simulator's helper, each failure passed back.
+fn press(udid: &str, received: &std::sync::mpsc::Receiver<simulators::Input>, failed: &async_channel::Sender<String>) {
+    let Some(simulator) = list().into_iter().find(|simulator| simulator.udid == udid) else {
+        while received.recv().is_ok() {
+            let _ = failed.send_blocking("That simulator isn't running any more.".to_owned());
+        }
+        return;
+    };
+    while let Ok(input) = received.recv() {
+        let done = simulators::helper_command(&input, simulator.width, simulator.height)
+            .map_err(str::to_owned)
+            .and_then(|command| match &input {
+                // Text a US keyboard hasn't goes through the pasteboard, as the agents' does.
+                simulators::Input::Type { text } if !tools::typeable(text) => paste(&simulator, text),
+                _ => ask(&simulator, &command).map(|_| ()),
+            });
+        if let Err(why) = done {
+            let _ = failed.send_blocking(why);
         }
     }
 }

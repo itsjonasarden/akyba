@@ -45,6 +45,14 @@ pub enum Tool {
     },
 }
 
+/// Where an agent's finger went, in the simulator's points: what the person sees drawn over the
+/// live screen as it happens.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Mark {
+    Tap { x: f64, y: f64 },
+    Swipe { x: f64, y: f64, x2: f64, y2: f64 },
+}
+
 /// Where a tap goes: a point in the simulator's points, or an element found by what it says.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Target {
@@ -220,11 +228,56 @@ fn bundle_id(id: &str) -> bool {
     !id.starts_with(['-', '.']) && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
 }
 
+/// The simulator Akyba makes for a pane ("New simulator"): the newest iOS installed (from
+/// `simctl list -j runtimes`) and, among its iPhones, the newest plain one ("iPhone 17" over
+/// "iPhone 17 Pro Max"), else its newest iPhone. Its device type and runtime identifiers.
+#[must_use]
+pub fn fresh_device(runtimes: &str) -> Option<(String, String)> {
+    let runtimes: Value = serde_json::from_str(runtimes).ok()?;
+    let version = |runtime: &Value| -> Vec<u64> {
+        runtime
+            .get("version")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .split('.')
+            .filter_map(|part| part.parse().ok())
+            .collect()
+    };
+    let newest = runtimes
+        .get("runtimes")?
+        .as_array()?
+        .iter()
+        .filter(|runtime| runtime.get("isAvailable").and_then(Value::as_bool) == Some(true))
+        .filter(|runtime| runtime.get("platform").and_then(Value::as_str) == Some("iOS"))
+        .max_by_key(|runtime| version(runtime))?;
+    let iphones: Vec<&Value> = newest
+        .get("supportedDeviceTypes")?
+        .as_array()?
+        .iter()
+        .filter(|kind| kind.get("productFamily").and_then(Value::as_str) == Some("iPhone"))
+        .collect();
+    let plain = |kind: &&Value| {
+        kind.get("name")
+            .and_then(Value::as_str)
+            .and_then(|name| name.strip_prefix("iPhone "))
+            .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
+    };
+    let chosen = iphones.iter().rev().find(|kind| plain(kind)).or_else(|| iphones.last())?;
+    Some((chosen.get("identifier")?.as_str()?.to_owned(), newest.get("identifier")?.as_str()?.to_owned()))
+}
+
+/// The name of the simulator Akyba makes for a pane in `repo`: says whose it is.
+#[must_use]
+pub fn fresh_name(repo: &str) -> String {
+    format!("Akyba · {repo}")
+}
+
 /// Whether the helper can type `text` key by key (a US keyboard's characters); anything else
 /// is pasted instead.
 #[must_use]
 pub fn typeable(text: &str) -> bool {
-    text.chars().all(|c| c.is_ascii_graphic() || matches!(c, ' ' | '\n' | '\t'))
+    // Backspace (\u{8}) too: the person typing in the Simulator tab deletes with it.
+    text.chars().all(|c| c.is_ascii_graphic() || matches!(c, ' ' | '\n' | '\t' | '\u{8}'))
 }
 
 /// One element of the helper's accessibility tree.
@@ -429,8 +482,27 @@ mod tests {
     }
 
     #[test]
+    fn a_fresh_simulator_is_the_newest_plain_iphone_on_the_newest_ios() {
+        let runtimes = r#"{"runtimes":[
+            {"identifier":"rt.iOS-18-6","platform":"iOS","version":"18.6","isAvailable":true,
+             "supportedDeviceTypes":[{"identifier":"dt.iPhone-16","name":"iPhone 16","productFamily":"iPhone"}]},
+            {"identifier":"rt.iOS-26-3","platform":"iOS","version":"26.3.1","isAvailable":true,
+             "supportedDeviceTypes":[
+                {"identifier":"dt.iPhone-17","name":"iPhone 17","productFamily":"iPhone"},
+                {"identifier":"dt.iPhone-17-Pro-Max","name":"iPhone 17 Pro Max","productFamily":"iPhone"},
+                {"identifier":"dt.iPad-Air","name":"iPad Air","productFamily":"iPad"}]},
+            {"identifier":"rt.iOS-27-0","platform":"iOS","version":"27.0","isAvailable":false,"supportedDeviceTypes":[]},
+            {"identifier":"rt.watchOS-12","platform":"watchOS","version":"30.0","isAvailable":true,"supportedDeviceTypes":[]}
+        ]}"#;
+        assert_eq!(fresh_device(runtimes), Some(("dt.iPhone-17".into(), "rt.iOS-26-3".into())));
+        assert_eq!(fresh_device(r#"{"runtimes":[]}"#), None);
+        assert_eq!(fresh_name("acme-web"), "Akyba · acme-web");
+    }
+
+    #[test]
     fn only_a_us_keyboards_characters_are_typed() {
         assert!(typeable("Wi-Fi & (test) #1?\n"));
+        assert!(typeable("\u{8}"), "Backspace");
         assert!(!typeable("héllo"));
         assert!(!typeable("✓"));
     }

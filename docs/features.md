@@ -220,6 +220,11 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   while the agent uses it. The agent gets tools to see the screen (a screenshot and the elements on
   it), tap, swipe, type, press buttons, and open, install and launch its app. They come with Claude
   Code and Codex sessions Akyba starts, and need Xcode, nothing else.
+- **The Simulator tab** (Show the simulator, in the Simulator menu or Pane → Show the Simulator; it
+  opens when you choose one): the pane's simulator live, beside the other editor tabs. Where the
+  agent's finger goes shows as it happens: a tap as a blue ring that fades, a swipe as a short line.
+  You can use it too: click to tap, drag to swipe, and type while the tab has focus; the house in
+  its corner is Home.
 - **What the agent is told** (the pane's ⋯): everything the pane's agent is given, found as it finds
   it. For Claude Code: instruction files (`CLAUDE.md`, `CLAUDE.local.md`, and `AGENTS.md` where
   there's no `CLAUDE.md`), rules, skills, commands, subagents, hooks and MCP servers. For Codex:

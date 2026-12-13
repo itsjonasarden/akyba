@@ -166,6 +166,7 @@ enum Front {
     References,
     Problems,
     Preview,
+    Simulator,
 }
 
 #[derive(Default)]
@@ -184,6 +185,8 @@ pub struct EditorView {
     schema: Option<Entity<SchemaView>>,
     /// The running app's page, once opened.
     preview: Option<Entity<PreviewView>>,
+    /// A pane's iOS simulator, live, once opened.
+    simulator: Option<Entity<crate::simulator_view::SimulatorView>>,
     /// The dbt project's lineage graph, once opened.
     lineage: Option<Entity<LineageView>>,
     /// Where a symbol is used, once asked.
@@ -953,6 +956,68 @@ impl EditorView {
         }
         self.front = Front::Preview;
         cx.notify();
+    }
+
+    /// Opens the Simulator tab on a pane's simulator (none: it says how to choose one), or points
+    /// the open one at it.
+    pub fn show_simulator(
+        &mut self,
+        simulator: Option<akyba_core::phone::simulators::Simulator>,
+        cx: &mut Context<Self>,
+    ) {
+        match &self.simulator {
+            Some(view) => view.update(cx, |view, cx| view.show(simulator, cx)),
+            None => {
+                self.simulator = Some(cx.new(|cx| crate::simulator_view::SimulatorView::new(simulator, cx)));
+            }
+        }
+        self.front = Front::Simulator;
+        cx.notify();
+    }
+
+    /// The Simulator tab, when it's open.
+    pub fn simulator_view(&self) -> Option<&Entity<crate::simulator_view::SimulatorView>> {
+        self.simulator.as_ref()
+    }
+
+    fn render_simulator_tab(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.simulator.as_ref()?;
+        let in_front = self.front == Front::Simulator;
+        Some(
+            chrome::tab("simulator-tab", in_front)
+                .group("simulator-tab")
+                .pl(len(space::SPACE_3))
+                .pr(len(space::SPACE_1))
+                .child(chrome::icon("smartphone", icon::SM, theme::color(color::INK_MUTED)))
+                .child("Simulator")
+                .child(
+                    div()
+                        .id("simulator-close")
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(akyba_design::size::CONTROL_SMALL))
+                        .rounded(theme::corner(radius::RADIUS_XS))
+                        .hover(|s| s.bg(theme::fill_control()))
+                        .child(chrome::icon("x", icon::XS, theme::color(color::INK_MUTED)))
+                        .tooltip(chrome::tip("Close"))
+                        .when(!in_front, |slot| {
+                            slot.invisible().group_hover("simulator-tab", gpui_kit::Styled::visible)
+                        })
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            // Closing it stops it reading the simulator's screen.
+                            this.simulator = None;
+                            this.front = if this.review.is_some() { Front::Review } else { Front::File };
+                            cx.notify();
+                        })),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.front = Front::Simulator;
+                    cx.notify();
+                }))
+                .into_any_element(),
+        )
     }
 
     fn render_preview_tab(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1866,6 +1931,7 @@ impl EditorView {
             Front::History => shown(self.history.as_ref()),
             Front::Schema => shown(self.schema.as_ref()),
             Front::Preview => shown(self.preview.as_ref()),
+            Front::Simulator => shown(self.simulator.as_ref()),
             Front::Lineage => shown(self.lineage.as_ref()),
             Front::References => shown(self.references.as_ref()),
             Front::Problems => shown(self.problems_view.as_ref()),
@@ -2087,6 +2153,7 @@ impl Render for EditorView {
                     .gap(len(space::SPACE_0))
                     .h(len(chrome::CONTROL_HEIGHT))
                     .children(self.render_preview_tab(cx))
+                    .children(self.render_simulator_tab(cx))
                     .children(self.render_schema_tab(cx))
                     .children(self.render_lineage_tab(cx))
                     .children(self.render_history_tab(cx))

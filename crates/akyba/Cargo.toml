@@ -10,7 +10,7 @@ default-run = "akyba"
 
 [features]
 # Lets AKYBA_SCREENSHOT save what the window draws (spikes and tests); never in normal builds.
-capture = ["dep:gpui-pre", "dep:gpui-pre-platform", "dep:image"]
+capture = ["dep:gpui-pre", "dep:gpui-pre-platform"]
 # Akyba's own Tailscale node, so phones reach it from anywhere: links libtailscale, built first by
 # scripts/libtailscale.sh (needs Go). Without it, phones reach Akyba only on this Mac.
 tailscale = ["akyba-tailscale/embedded"]
@@ -97,7 +97,8 @@ gpui-component = { version = "=0.7.3", features = [
 imagesize = "0.14"
 gpui-pre = { version = "=0.3.9", features = ["test-support"], optional = true }
 gpui-pre-platform = { version = "=0.3.9", features = ["test-support"], optional = true }
-image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+# Decodes the Simulator tab's frames into pixels GPUI draws at once (and PNG for captures).
+image = { version = "0.25", default-features = false, features = ["png"] }
 mdns-sd = "0.22.1"
 
 [dev-dependencies]
@@ -150,9 +151,9 @@ block2 = "0.6"
 security-framework = "3"
 
 [package.metadata.cargo-machete]
-# gpui-pre*/image: only switched on by the `capture` feature, to turn on GPUI's window-to-image
+# gpui-pre*: only switched on by the `capture` feature, to turn on GPUI's window-to-image
 # support. gpui-component: named only to enable the editor's tree-sitter languages.
-ignored = ["gpui-pre", "gpui-pre-platform", "image", "gpui-component"]
+ignored = ["gpui-pre", "gpui-pre-platform", "gpui-component"]
 
 [lints]
 workspace = true

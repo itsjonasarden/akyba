@@ -50,6 +50,7 @@ mod sessions_view;
 mod settings;
 mod settings_view;
 mod simulator;
+mod simulator_view;
 mod spike;
 mod status_bar;
 mod status_line;
@@ -78,8 +79,8 @@ use crate::workspace::{
     CopyRepoPath, CreateRecipe, EditPrBody, EvenOutPanes, GoToFile, NewTab, NextAttention, NextGroup, NextTab,
     OpenProject, OpenSettings, OpenTicketPicker, Paste, PreviousGroup, PreviousTab, RunCheck, SaveFile, SearchSessions,
     SendToSeveral, SetUpWorktree, ShowContext, ShowHistory, ShowLineage, ShowPictures, ShowPreview, ShowProblems,
-    ShowPullRequests, ShowRepoInFinder, ShowRoutines, ShowSchema, ShowWaiting, ShowWorktrees, SplitDown, SplitRight,
-    StartApp, StartOnIssue, TeachRepo, TextBigger, TextReset, TextSmaller, ToggleEditor, ToggleGridScroll,
+    ShowPullRequests, ShowRepoInFinder, ShowRoutines, ShowSchema, ShowSimulator, ShowWaiting, ShowWorktrees, SplitDown,
+    SplitRight, StartApp, StartOnIssue, TeachRepo, TextBigger, TextReset, TextSmaller, ToggleEditor, ToggleGridScroll,
     ToggleMaximize, TogglePullRequests, ToggleSidebar, ToggleTickets,
 };
 
@@ -166,6 +167,7 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::action("Preview the App", ShowPreview),
             MenuItem::action("Pictures of the App…", ShowPictures),
             MenuItem::action("Simulator…", ChooseSimulator),
+            MenuItem::action("Show the Simulator", ShowSimulator),
             MenuItem::action("Run a Check…", RunCheck),
             MenuItem::separator(),
             MenuItem::action("Edit the Pull Request's Description…", EditPrBody),

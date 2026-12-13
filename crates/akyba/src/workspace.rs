@@ -124,6 +124,7 @@ actions!(
         OpenPullRequest,
         ShowPictures,
         ChooseSimulator,
+        ShowSimulator,
         ShowPreview,
         ShowContext,
         TeachRepo,
@@ -288,6 +289,7 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Edit the pull request's description", "git-pull-request", Box::new(EditPrBody)),
         ("Pictures of the app", "camera", Box::new(ShowPictures)),
         ("Simulator: the one this pane's agent can use", "smartphone", Box::new(ChooseSimulator)),
+        ("Show the simulator", "smartphone", Box::new(ShowSimulator)),
         ("Preview the app", "globe", Box::new(ShowPreview)),
         ("What the agent is told", "book-open", Box::new(ShowContext)),
         ("Teach the repository: keep a correction for every session", "sprout", Box::new(TeachRepo)),
@@ -4511,9 +4513,16 @@ impl Workspace {
         let folder = self.terminals.get(&tab).map_or_else(|| self.root.clone(), |view| view.read(cx).cwd.clone());
         *self.simulator_busy.entry(tab).or_default() += 1;
         cx.notify();
-        let used = cx.background_spawn(async move { crate::simulator::use_tool(&udid, &tool, &folder) });
+        let used = cx.background_spawn({
+            let udid = udid.clone();
+            async move { crate::simulator::use_tool(&udid, &tool, &folder) }
+        });
         cx.spawn(async move |this, cx| {
-            call.answer(&used.await);
+            let (answer, mark) = used.await;
+            call.answer(&answer);
+            if let Some(mark) = mark {
+                let _ = this.update(cx, |this, cx| this.simulator_marked(&udid, mark, cx));
+            }
             // Blue a moment longer, so a quick tap is seen too.
             cx.background_executor().timer(Duration::from_millis(600)).await;
             let _ = this.update(cx, |this, cx| {
@@ -4527,6 +4536,21 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// Where an agent's finger went on `udid`, for whoever shows that simulator.
+    fn simulator_marked(&mut self, udid: &str, mark: akyba_core::simulator::Mark, cx: &mut Context<Self>) {
+        if let Some(view) = self.editor.read(cx).simulator_view().cloned()
+            && view.read(cx).udid() == Some(udid)
+        {
+            view.update(cx, |view, cx| view.mark(mark, cx));
+        }
+        crate::phone::simulator_touched(udid, mark, cx);
+    }
+
+    /// Each chosen simulator's tab, for phones.
+    pub fn simulator_tabs(&self) -> Vec<(String, TabId)> {
+        self.simulators.iter().map(|(tab, (udid, _))| (udid.clone(), *tab)).collect()
     }
 
     /// Opens the Simulator menu of the pane in front: which simulator its agent may use.
@@ -4553,17 +4577,44 @@ impl Workspace {
 
     /// Gives `tab`'s agent `chosen` (a UDID and name), taking it from any other tab, or none.
     fn set_simulator(&mut self, tab: TabId, chosen: Option<(String, String)>, cx: &mut Context<Self>) {
-        match chosen {
-            Some((udid, name)) => {
-                self.simulators.retain(|_, (held, _)| *held != udid);
-                self.simulators.insert(tab, (udid, name));
-            }
-            None => {
-                self.simulators.remove(&tab);
+        if let Some((udid, name)) = chosen {
+            self.simulators.retain(|_, (held, _)| *held != udid);
+            self.simulators.insert(tab, (udid, name));
+            // Chosen to be seen: the Simulator tab opens on it.
+            self.show_simulator_of(tab, cx);
+        } else {
+            self.simulators.remove(&tab);
+            if self.editor.read(cx).simulator_view().is_some() {
+                self.show_simulator_of(tab, cx);
             }
         }
         self.open_menu = None;
         cx.notify();
+    }
+
+    /// Opens the Simulator tab on the pane in front's simulator.
+    fn show_simulator(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.focused_tab() {
+            self.show_simulator_of(tab, cx);
+        }
+    }
+
+    /// Opens the Simulator tab on `tab`'s simulator, once its screen's size is read.
+    fn show_simulator_of(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        let chosen = self.simulators.get(&tab).map(|(udid, _)| udid.clone());
+        let read = cx.background_spawn(async move {
+            let udid = chosen?;
+            crate::simulator::list().into_iter().find(|simulator| simulator.udid == udid)
+        });
+        cx.spawn(async move |this, cx| {
+            let simulator = read.await;
+            let _ = this.update(cx, |this, cx| {
+                this.editor.update(cx, |editor, cx| editor.show_simulator(simulator, cx));
+                this.show_editor();
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// For a spike: gives the pane in front the booted simulator `udid`, once it's read.
@@ -5990,7 +6041,7 @@ impl Workspace {
                 Some(("wrench", "Send them to the agent", Box::new(SendReviewComments))),
                 Some(("external-link", "Open on GitHub", Box::new(OpenPullRequest))),
             ],
-            OpenMenu::Simulator(_) => Vec::new(),
+            OpenMenu::Simulator(_) => vec![Some(("smartphone", "Show the simulator", Box::new(ShowSimulator)))],
         }
     }
 
@@ -7028,6 +7079,7 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &ShowPictures, window, cx| this.show_pictures(window, cx)))
             .on_action(cx.listener(|this, _: &ChooseSimulator, _, cx| this.choose_simulator(cx)))
+            .on_action(cx.listener(|this, _: &ShowSimulator, _, cx| this.show_simulator(cx)))
             .on_action(cx.listener(|this, _: &ShowPreview, window, cx| this.show_preview(window, cx)))
             .on_action(cx.listener(|this, _: &TeachRepo, window, cx| {
                 let checkout = this.focused_checkout(cx);

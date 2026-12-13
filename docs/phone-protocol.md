@@ -531,7 +531,7 @@ with the pane's id, or `failed`. `{"type":"pause_automation","id":"<id>","on":fa
 ```json
 {
   "type": "simulators",
-  "control": false,
+  "control": true,
   "simulators": [
     {
       "udid": "AAAA-1111",
@@ -539,7 +539,8 @@ with the pane's id, or `failed`. `{"type":"pause_automation","id":"<id>","on":fa
       "runtime": "iOS 26.3",
       "width": 402,
       "height": 874,
-      "scale": 3
+      "scale": 3,
+      "pane": "4294967297-3"
     }
   ]
 }
@@ -547,6 +548,7 @@ with the pane's id, or `failed`. `{"type":"pause_automation","id":"<id>","on":fa
 
 - `width` and `height` are the screen in points; `scale` the pixels to a point. They come from the
   simulator's device type in Xcode.
+- `pane`: the pane whose agent may use it (its id), or `null` when no pane has it.
 - `control`: whether the phone can touch it: Akyba's own simulator helper, which needs Xcode and
   nothing else, is there. Without it the simulator is to watch only.
 
@@ -571,6 +573,14 @@ Touching a simulator, in its points (`width` × `height` from `simulators`), nee
 - The Mac passes them to its simulator helper (`akyba-sim`, one for each simulator, kept open),
   the same one the agents' simulator tools use. Text a US keyboard can't type is pasted. Nothing
   comes back when it worked; when it didn't, `failed` with why.
+
+While a phone watches a simulator, an agent's taps and swipes on it come as they land, in its
+points, for the phone to draw as they fade:
+
+```json
+{ "type": "sim_touch", "udid": "AAAA-1111", "kind": "tap", "x": 201, "y": 406, "by": "agent" }
+{ "type": "sim_touch", "udid": "AAAA-1111", "kind": "swipe", "x": 200, "y": 700, "x2": 200, "y2": 300, "by": "agent" }
+```
 
 ## Following a conversation
 

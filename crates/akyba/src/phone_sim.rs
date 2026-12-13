@@ -24,8 +24,12 @@ fn send(server: &Server, client: ClientId, message: &ToPhone) {
 /// Sends the booted simulators, read off the main thread.
 pub fn simulators(server: Rc<Server>, client: ClientId, cx: &mut App) {
     let read = cx.background_spawn(async { (list(), crate::simulator::helper_path().is_some()) });
-    cx.spawn(async move |_| {
-        let (simulators, control) = read.await;
+    cx.spawn(async move |cx| {
+        let (mut simulators, control) = read.await;
+        let panes = cx.update(|cx| crate::phone::simulator_panes(cx));
+        for simulator in &mut simulators {
+            simulator.pane = panes.get(&simulator.udid).cloned();
+        }
         send(&server, client, &ToPhone::Simulators { simulators, control });
     })
     .detach();
@@ -90,62 +94,33 @@ impl Drop for Scratch {
     }
 }
 
-/// One simulator under the phone's fingers: a thread that passes its inputs, in order, to the
-/// simulator's helper, and passes back what went wrong to the phone that asked. Dropping it ends
-/// the thread.
+/// One simulator under the phone's fingers: its [`Fingers`](crate::simulator::Fingers), and
+/// what went wrong passed back to the phone that touched it last. Dropping it lets go.
 pub struct Control {
-    commands: std::sync::mpsc::Sender<(ClientId, simulators::Input)>,
+    fingers: crate::simulator::Fingers,
+    /// Who touched it last: the phone a failure is told to.
+    last: Rc<std::cell::Cell<Option<ClientId>>>,
     _failures: Task<()>,
 }
 
 impl Control {
-    /// Starts controlling `udid`: the thread checks it's booted first, and answers every input with
-    /// why not when it isn't.
     pub fn start(server: Rc<Server>, udid: String, cx: &mut App) -> Self {
-        let (commands, received) = std::sync::mpsc::channel::<(ClientId, simulators::Input)>();
-        let (failed, failures) = async_channel::unbounded::<(ClientId, String)>();
-        let _ = std::thread::Builder::new()
-            .name("akyba-simulator".into())
-            .spawn(move || control(&udid, &received, &failed));
+        let (fingers, failures) = crate::simulator::Fingers::start(udid);
+        let last: Rc<std::cell::Cell<Option<ClientId>>> = Rc::default();
+        let told = Rc::clone(&last);
         let task = cx.spawn(async move |_| {
-            while let Ok((client, message)) = failures.recv().await {
-                send(&server, client, &ToPhone::Failed { message });
+            while let Ok(message) = failures.recv().await {
+                if let Some(client) = told.get() {
+                    send(&server, client, &ToPhone::Failed { message });
+                }
             }
         });
-        Self { commands, _failures: task }
+        Self { fingers, last, _failures: task }
     }
 
-    /// Passes the phone's input on; the thread checks it against the simulator's screen.
+    /// Passes the phone's input on; the helper checks it against the simulator's screen.
     pub fn input(&self, client: ClientId, input: &simulators::Input) {
-        let _ = self.commands.send((client, input.clone()));
-    }
-}
-
-/// The control thread: each input to the simulator's helper, each failure passed back. Blocks
-/// until the [`Control`] is dropped.
-fn control(
-    udid: &str,
-    received: &std::sync::mpsc::Receiver<(ClientId, simulators::Input)>,
-    failed: &async_channel::Sender<(ClientId, String)>,
-) {
-    let Some(simulator) = list().into_iter().find(|simulator| simulator.udid == udid) else {
-        while let Ok((client, _)) = received.recv() {
-            let _ = failed.send_blocking((client, "That simulator isn't running any more.".to_owned()));
-        }
-        return;
-    };
-    while let Ok((client, input)) = received.recv() {
-        let done = simulators::helper_command(&input, simulator.width, simulator.height)
-            .map_err(str::to_owned)
-            .and_then(|command| match (&input, &command) {
-                // Text a US keyboard hasn't goes through the pasteboard, as the agents' does.
-                (simulators::Input::Type { text }, _) if !akyba_core::simulator::typeable(text) => {
-                    crate::simulator::paste(&simulator, text)
-                }
-                _ => crate::simulator::ask(&simulator, &command).map(|_| ()),
-            });
-        if let Err(why) = done {
-            let _ = failed.send_blocking((client, why));
-        }
+        self.last.set(Some(client));
+        self.fingers.send(input.clone());
     }
 }

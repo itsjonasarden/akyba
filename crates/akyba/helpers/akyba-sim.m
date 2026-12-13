@@ -181,7 +181,7 @@ static BOOL KeyFor(unichar c, uint32_t *usage, BOOL *shift) {
     }
     // 96 is the backtick, whose tilde shares its key.
     static const struct { unichar plain, shifted; uint32_t usage; } keys[] = {
-        {'\n', 0, 40}, {'\t', 0, 43}, {' ', 0, 44}, {'-', '_', 45}, {'=', '+', 46}, {'[', '{', 47},
+        {'\n', 0, 40}, {'\b', 0, 42}, {'\t', 0, 43}, {' ', 0, 44}, {'-', '_', 45}, {'=', '+', 46}, {'[', '{', 47},
         {']', '}', 48}, {'\\', '|', 49}, {';', ':', 51}, {'\'', '"', 52}, {96, '~', 53}, {',', '<', 54},
         {'.', '>', 55}, {'/', '?', 56},
     };

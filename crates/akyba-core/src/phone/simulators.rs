@@ -16,6 +16,8 @@ pub struct Simulator {
     pub width: f64,
     pub height: f64,
     pub scale: f64,
+    /// The pane whose agent may use it (its phone id), when one is chosen for one.
+    pub pane: Option<String>,
 }
 
 /// A booted simulator before its screen is known, and where its device type's profile is.
@@ -89,6 +91,7 @@ pub fn listed(booted: Booted, (width, height, scale): (f64, f64, f64)) -> Simula
         width: width / scale,
         height: height / scale,
         scale,
+        pane: None,
     }
 }
 

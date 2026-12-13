@@ -1097,6 +1097,40 @@ fn send_json(server: &Server, client: ClientId, message: &ToPhone) -> bool {
 }
 
 /// A pane's id for phones: its window and its tab, since tab numbers start again in each window.
+/// Tells the phones watching simulator `udid` where an agent's finger just went on it.
+pub fn simulator_touched(udid: &str, mark: akyba_core::simulator::Mark, cx: &App) {
+    let Some(phones) = cx
+        .try_global::<PhoneState>()
+        .and_then(|state| state.running.as_ref())
+        .map(|running| Rc::clone(&running.phones))
+    else {
+        return;
+    };
+    let message = match mark {
+        akyba_core::simulator::Mark::Tap { x, y } => {
+            ToPhone::SimTouch { udid: udid.to_owned(), kind: "tap", x, y, x2: None, y2: None, by: "agent" }
+        }
+        akyba_core::simulator::Mark::Swipe { x, y, x2, y2 } => {
+            ToPhone::SimTouch { udid: udid.to_owned(), kind: "swipe", x, y, x2: Some(x2), y2: Some(y2), by: "agent" }
+        }
+    };
+    let watchers: Vec<ClientId> =
+        phones.simulators.borrow().keys().filter(|(_, watched)| watched == udid).map(|(client, _)| *client).collect();
+    for client in watchers {
+        phones.send(client, &message);
+    }
+}
+
+/// The pane each simulator is chosen for, by UDID, as phones name panes.
+pub fn simulator_panes(cx: &App) -> HashMap<String, String> {
+    crate::workspace::all()
+        .into_iter()
+        .flat_map(|(window, workspace)| {
+            workspace.read(cx).simulator_tabs().into_iter().map(move |(udid, tab)| (udid, pane_id(window, tab)))
+        })
+        .collect()
+}
+
 fn pane_id(window: AnyWindowHandle, tab: TabId) -> String {
     format!("{}-{}", window.window_id().as_u64(), tab.0)
 }
