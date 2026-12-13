@@ -61,6 +61,12 @@ pub struct Settings {
     /// Codex shows its status line (model, folder, branch, context, limits) in the sessions Akyba
     /// starts.
     pub codex_status_line: bool,
+    /// Akyba's simulator tools are in the person's own Antigravity setup (`agy mcp add`), so its
+    /// agents can drive the pane's simulator; off removes them. On for everyone until they turn it
+    /// off (onboarding may ask instead, through `agent_choice::set_antigravity_tools`).
+    pub antigravity_simulator_tools: bool,
+    /// Akyba has said once that it added its tools to Antigravity.
+    pub antigravity_tools_told: bool,
     /// What starts each agent: its own name, or the person's alias for it (`cdsk`).
     pub agent_commands: AgentCommands,
     /// Logins added besides each agent's own (Settings → Agents), in the order added.
@@ -305,6 +311,8 @@ impl Default for Settings {
             panels: Panels::default(),
             agent: None,
             codex_status_line: false,
+            antigravity_simulator_tools: true,
+            antigravity_tools_told: false,
             agent_commands: AgentCommands::default(),
             accounts: Vec::new(),
             default_accounts: std::collections::HashMap::new(),

@@ -3222,6 +3222,13 @@ impl Workspace {
         .detach();
     }
 
+    /// Shows a faint line from Akyba in the pane in front.
+    pub fn note_in_front(&self, text: &str, cx: &mut Context<Self>) {
+        if let Some(tab) = self.focused_tab() {
+            self.note(tab, text, cx);
+        }
+    }
+
     /// Shows a faint line from Akyba in a tab.
     fn note(&self, tab: TabId, text: &str, cx: &mut Context<Self>) {
         if let Some(view) = self.terminals.get(&tab) {
@@ -4452,6 +4459,7 @@ impl Workspace {
         let (appearance, look, menu_bar) =
             (self.settings.appearance, self.settings.theme.clone(), self.settings.menu_bar);
         let codex_status_line = self.settings.codex_status_line;
+        let antigravity_tools = self.settings.antigravity_simulator_tools;
         let phone = self.settings.phone;
         change(&mut self.settings);
         settings::save(&self.settings);
@@ -4461,6 +4469,9 @@ impl Workspace {
         // Codex's status line lives in Akyba's Codex profile; the next Codex session shows it.
         if self.settings.codex_status_line != codex_status_line {
             cx.background_spawn(async { crate::agent_choice::install_codex_profile() }).detach();
+        }
+        if self.settings.antigravity_simulator_tools != antigravity_tools {
+            crate::agent_choice::set_antigravity_tools(self.settings.antigravity_simulator_tools, cx);
         }
         if self.settings.appearance != appearance || self.settings.theme != look {
             theme::apply(&self.settings, cx);

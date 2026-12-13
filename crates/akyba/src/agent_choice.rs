@@ -60,9 +60,76 @@ pub fn start(cx: &mut App) {
             agents.found = Some(found);
             agents.codex_profile = codex_profile;
             cx.refresh_windows();
+            if ready(cx).contains(&Agent::Antigravity) {
+                set_antigravity_tools(settings::load().antigravity_simulator_tools, cx);
+            }
         });
     })
     .detach();
+}
+
+/// The name Akyba's simulator tools go by in Antigravity's own MCP servers.
+const ANTIGRAVITY_SERVER: &str = "akyba-simulator";
+
+/// Puts Akyba's simulator tools in the person's own Antigravity setup, or takes them out, off the
+/// main thread. Only an installed Akyba (Akyba.app) does: a build from source never writes its own
+/// path into the person's setup. The first time it adds them, it says so in the pane in front.
+pub fn set_antigravity_tools(on: bool, cx: &mut App) {
+    let Some(mcp) = crate::simulator::mcp_path().filter(|path| path.to_string_lossy().contains(".app/Contents/MacOS/"))
+    else {
+        return;
+    };
+    let path = crate::lsp::login_path();
+    let synced = cx.background_spawn(async move { sync_antigravity_tools(on, &mcp, &path) });
+    cx.spawn(async move |cx| {
+        let Ok(true) = synced.await else { return };
+        cx.update(|cx| {
+            let mut saved = settings::load();
+            if saved.antigravity_tools_told {
+                return;
+            }
+            saved.antigravity_tools_told = true;
+            settings::save(&saved);
+            crate::workspace::in_any(cx, |workspace, _, cx| {
+                workspace.note_in_front(
+                    "Akyba added its simulator tools to Antigravity, so its agents can use the pane's simulator. Settings → Agents turns them off.",
+                    cx,
+                );
+            });
+        });
+    })
+    .detach();
+}
+
+/// Adds (`on`) or removes Akyba's server in Antigravity's own list, with `agy mcp`; whether it
+/// added it just now. Adding again is harmless (agy adds or updates), but it's only done when the
+/// list doesn't already name it as it should be. Blocks.
+fn sync_antigravity_tools(on: bool, mcp: &std::path::Path, path: &str) -> Result<bool, String> {
+    let agy = |args: &[&str]| {
+        std::process::Command::new("agy")
+            .args(args)
+            .env("PATH", path)
+            .output()
+            .map_err(|error| error.to_string())
+            .and_then(|output| {
+                if output.status.success() {
+                    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+                } else {
+                    Err(String::from_utf8_lossy(&output.stderr).into_owned())
+                }
+            })
+    };
+    let listed = agy(&["mcp", "list"])?;
+    let named = listed.lines().any(|line| line.split_whitespace().next() == Some(ANTIGRAVITY_SERVER));
+    let program = mcp.to_string_lossy();
+    if on && !(named && listed.contains(program.as_ref())) {
+        agy(&["mcp", "add", ANTIGRAVITY_SERVER, program.as_ref()])?;
+        return Ok(true);
+    }
+    if !on && named {
+        agy(&["mcp", "remove", ANTIGRAVITY_SERVER])?;
+    }
+    Ok(false)
 }
 
 /// Writes Akyba's Codex profile (`$CODEX_HOME/akyba.config.toml`) when it isn't as it should be:

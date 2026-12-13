@@ -832,7 +832,7 @@ impl SettingsView {
     }
 
     /// What starts Antigravity, when it's on this Mac.
-    fn antigravity(&self, cx: &mut Context<Self>) -> Vec<Row> {
+    fn antigravity(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
         if !crate::agent_choice::ready(cx).contains(&Agent::Antigravity) {
             return Vec::new();
         }
@@ -844,6 +844,14 @@ impl SettingsView {
                 crate::chrome::input(&self.start_antigravity),
             )
             .wide(),
+            Row::new(
+                Section::Agents,
+                "Akyba's simulator tools in Antigravity",
+                "Adds Akyba's simulator tools to your Antigravity setup (agy mcp add akyba-simulator), so its agents can see and use the simulator chosen for their pane. They do nothing outside Akyba. Turning it off removes them.",
+                self.switch("antigravity-simulator-tools", settings.antigravity_simulator_tools, |settings, on| {
+                    settings.antigravity_simulator_tools = on;
+                }),
+            ),
         ]
     }
 
@@ -1391,7 +1399,7 @@ impl SettingsView {
         rows.extend(self.codex(&settings, cx).into_iter().map(|row| row.under(Agent::Codex.name())));
         rows.push(Self::found(Agent::Antigravity, cx));
         rows.extend(self.accounts(Agent::Antigravity, &settings, cx));
-        rows.extend(self.antigravity(cx).into_iter().map(|row| row.under(Agent::Antigravity.name())));
+        rows.extend(self.antigravity(&settings, cx).into_iter().map(|row| row.under(Agent::Antigravity.name())));
         rows.extend(self.repos(cx));
         rows.extend(self.terminal(&settings));
         rows.extend(self.editor(&settings));

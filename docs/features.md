@@ -218,8 +218,10 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   its own changes on. Choose one of the simulators running on your Mac; until you do, the agent can't
   touch any, and a simulator belongs to one pane at a time. Its name shows in the pane's header, blue
   while the agent uses it. The agent gets tools to see the screen (a screenshot and the elements on
-  it), tap, swipe, type, press buttons, and open, install and launch its app. They come with Claude
-  Code and Codex sessions Akyba starts, and need Xcode, nothing else.
+  it), tap, swipe, type, press buttons, and open, install and launch its app. They come with the
+  Claude Code and Codex sessions Akyba starts; Antigravity gets them in its own setup, once
+  (Settings → Agents turns that off). They need Xcode, nothing else. **New simulator**, in the same
+  menu, makes a fresh iPhone for the pane ("Akyba · acme-web") and deletes it when the pane closes.
 - **The Simulator tab** (Show the simulator, in the Simulator menu or Pane → Show the Simulator; it
   opens when you choose one): the pane's simulator live, beside the other editor tabs. Where the
   agent's finger goes shows as it happens: a tap as a blue ring that fades, a swipe as a short line.
