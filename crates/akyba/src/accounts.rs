@@ -95,9 +95,32 @@ pub fn remember_session(session: String, id: String, cx: &mut App) {
 
 /// The added account `session` ran on, when Akyba saw it start there.
 pub fn account_of_session(session: &str) -> Option<String> {
-    let text = std::fs::read_to_string(sessions_file()?).ok()?;
-    let known: Vec<(String, String)> = serde_json::from_str(&text).ok()?;
-    known.into_iter().rev().find(|(seen, _)| seen == session).map(|(_, id)| id)
+    session_accounts().remove(session)
+}
+
+/// Every session Akyba saw start on an added account, with the account's id.
+pub fn session_accounts() -> HashMap<String, String> {
+    let Some(text) = sessions_file().and_then(|file| std::fs::read_to_string(file).ok()) else {
+        return HashMap::new();
+    };
+    serde_json::from_str::<Vec<(String, String)>>(&text).map(|known| known.into_iter().collect()).unwrap_or_default()
+}
+
+/// The added accounts that keep their sessions in folders of their own (not sharing the main
+/// one's), with those folders: where else an agent's sessions are.
+pub fn own_session_folders(settings: &Settings) -> Vec<(Agent, String, PathBuf)> {
+    settings
+        .accounts
+        .iter()
+        .filter(|account| !account.share_settings)
+        .filter_map(|account| Some((account.agent, account.id.clone(), folder(account.agent, &account.id, settings)?)))
+        .collect()
+}
+
+/// Where `agent`'s sessions on the account `id` are kept: its own folder when it doesn't share the
+/// main one's, else the main folder.
+pub fn sessions_home(agent: Agent, id: &str, settings: &Settings) -> Option<PathBuf> {
+    if shares_sessions(agent, id, settings) { agent.home() } else { folder(agent, id, settings) }
 }
 
 /// Where Akyba keeps the accounts' folders.

@@ -26,6 +26,30 @@ use akyba_design::text;
 static INDEX: LazyLock<Mutex<Index>> = LazyLock::new(|| Mutex::new(Index::default()));
 static CODEX_INDEX: LazyLock<Mutex<akyba_core::codex_sessions::Index>> =
     LazyLock::new(|| Mutex::new(akyba_core::codex_sessions::Index::default()));
+/// The same for each added account that keeps its sessions in a folder of its own, by its folder.
+static ACCOUNT_INDEXES: LazyLock<Mutex<std::collections::HashMap<std::path::PathBuf, AccountIndex>>> =
+    LazyLock::new(Mutex::default);
+
+/// One account folder's sessions read so far, as its agent keeps them.
+enum AccountIndex {
+    Claude(Index),
+    Codex(akyba_core::codex_sessions::Index),
+}
+
+/// The sessions in an added account's own folder, read again where they changed, each marked
+/// with the account.
+fn account_sessions(agent: Agent, account: &str, folder: &std::path::Path) -> Vec<Session> {
+    let mut indexes = ACCOUNT_INDEXES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let index = indexes.entry(folder.to_owned()).or_insert_with(|| match agent {
+        Agent::Codex => AccountIndex::Codex(akyba_core::codex_sessions::Index::default()),
+        _ => AccountIndex::Claude(Index::default()),
+    });
+    let sessions = match index {
+        AccountIndex::Claude(index) => index.refresh(folder),
+        AccountIndex::Codex(index) => index.refresh(folder),
+    };
+    sessions.into_iter().map(|session| Session { account: Some(account.to_owned()), ..session }).collect()
+}
 static ANTIGRAVITY_INDEX: LazyLock<Mutex<akyba_core::antigravity_sessions::Index>> =
     LazyLock::new(|| Mutex::new(akyba_core::antigravity_sessions::Index::default()));
 
@@ -67,6 +91,8 @@ pub struct SessionsView {
     open: Vec<(String, TabId)>,
     /// Both agents are on this Mac, so each row says whose session it is.
     both: bool,
+    /// Accounts' names by agent and id, for agents with more than one: each row says which.
+    account_names: std::collections::HashMap<(Agent, String), String>,
     _query_events: Subscription,
 }
 
@@ -90,6 +116,8 @@ impl SessionsView {
                 cx.notify();
             }
         });
+        let settings = crate::settings::load();
+        let own_folders = crate::accounts::own_session_folders(&settings);
         cx.spawn(async move |this, cx| {
             let sessions = cx
                 .background_spawn(async move {
@@ -105,6 +133,22 @@ impl SessionsView {
                             ANTIGRAVITY_INDEX.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                         sessions.extend(antigravity.refresh(&home, &antigravity_folders()));
                     }
+                    // The accounts with sessions of their own, then which account each of the main
+                    // folder's sessions started on, as far as Akyba saw.
+                    for (agent, account, folder) in &own_folders {
+                        sessions.extend(account_sessions(*agent, account, folder));
+                    }
+                    let started_on = crate::accounts::session_accounts();
+                    for session in &mut sessions {
+                        if session.account.is_none() {
+                            session.account = Some(
+                                started_on
+                                    .get(&session.id)
+                                    .cloned()
+                                    .unwrap_or_else(|| akyba_core::accounts::MAIN.to_owned()),
+                            );
+                        }
+                    }
                     sessions.sort_by_key(|session| std::cmp::Reverse(session.modified));
                     sessions
                 })
@@ -116,7 +160,15 @@ impl SessionsView {
         })
         .detach();
         let both = crate::agent_choice::ready(cx).len() > 1;
-        Self { workspace, query, sessions: None, open, both, _query_events: query_events }
+        let account_names = Agent::ALL
+            .into_iter()
+            .flat_map(|agent| {
+                let accounts = crate::accounts::of(agent, &settings);
+                let several = accounts.len() > 1;
+                accounts.into_iter().filter(move |_| several).map(move |choice| ((agent, choice.id), choice.name))
+            })
+            .collect();
+        Self { workspace, query, sessions: None, open, both, account_names, _query_events: query_events }
     }
 
     fn row(&self, index: usize, session: &Session, query: &str) -> impl IntoElement + use<> {
@@ -126,6 +178,11 @@ impl SessionsView {
         // Whose, when this Mac runs both.
         if self.both {
             place.push(session.agent.name().to_owned());
+        }
+        // Which account, when the agent has more than one.
+        if let Some(name) = session.account.as_ref().and_then(|id| self.account_names.get(&(session.agent, id.clone())))
+        {
+            place.push(name.clone());
         }
         if let Some(cwd) = &session.cwd {
             place.push(
@@ -194,14 +251,14 @@ impl SessionsView {
             return row;
         }
         let workspace = self.workspace.clone();
-        let (id, agent) = (session.id.clone(), session.agent);
+        let (id, agent, account) = (session.id.clone(), session.agent, session.account.clone());
         row.cursor_pointer().hover(|s| s.bg(theme::fill_hover())).on_click(move |_, window, cx| {
             let _ = workspace.update(cx, |workspace, cx| match (pane, &folder) {
                 (Some(tab), _) => workspace.go_to_tab(tab, window, cx),
-                (None, Some(folder)) => workspace.resume_session(folder, agent, &id, window, cx),
+                (None, Some(folder)) => workspace.resume_session_on(folder, agent, &id, account.clone(), window, cx),
                 (None, None) => {
                     let here = workspace.project_path().to_owned();
-                    workspace.resume_session(&here, agent, &id, window, cx);
+                    workspace.resume_session_on(&here, agent, &id, account.clone(), window, cx);
                 }
             });
             window.close_dialog(cx);

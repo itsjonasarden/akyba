@@ -17,6 +17,9 @@ const KEPT: usize = 16_000;
 /// One session, summed up.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Session {
+    /// The account it ran on, by its id (`accounts::MAIN` or an added one's), once the app knows;
+    /// the readers leave it empty.
+    pub account: Option<String>,
     /// Whose session: Claude Code's (these transcripts) or Codex's (`codex_sessions`).
     pub agent: crate::agents::Agent,
     pub id: String,

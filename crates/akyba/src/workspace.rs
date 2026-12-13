@@ -2715,9 +2715,24 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A session Akyba didn't see start on an added account ran on the main one.
+        let account = crate::accounts::account_of_session(id).unwrap_or_else(|| akyba_core::accounts::MAIN.to_owned());
+        self.resume_session_on(folder, agent, id, Some(account), window, cx);
+    }
+
+    /// Resumes a session as [`Self::resume_session`] does, on `account` when it's known (Search
+    /// sessions found it in that account's folder), else the agent's default.
+    pub fn resume_session_on(
+        &mut self,
+        folder: &Path,
+        agent: Agent,
+        id: &str,
+        account: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(command) = crate::session::resume_command(agent, id) else { return };
-        // On the account it ran on, when Akyba saw it start on an added one.
-        self.opening_for = Some((agent, crate::accounts::account_of_session(id)));
+        self.opening_for = Some((agent, account));
         let Some(tab) = self.spawn_terminal(folder, window, cx) else { return };
         self.place_new(tab);
         self.type_into(tab, &command, cx);
@@ -4882,7 +4897,9 @@ impl Workspace {
             return;
         }
         let Some(since) = self.started_at.remove(&tab) else { return };
-        let Some(home) = Agent::Codex.home() else { return };
+        // On an account with sessions of its own, they're in its folder.
+        let account = self.accounts.get(&tab).cloned().unwrap_or_else(|| akyba_core::accounts::MAIN.to_owned());
+        let Some(home) = crate::accounts::sessions_home(Agent::Codex, &account, &self.settings) else { return };
         let Some(folder) = self.terminals.get(&tab).map(|view| view.read(cx).cwd.clone()) else { return };
         cx.spawn(async move |this, cx| {
             // Codex writes the session's first line as it starts; give it a moment.
