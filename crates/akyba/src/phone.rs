@@ -1689,8 +1689,13 @@ fn look_at_stats(server: Rc<Server>, watch: Rc<RefCell<StatsWatch>>, cx: &mut Ap
             wait = stats::EVERY;
             let thermal = thermal_state();
             let sampling = std::sync::Arc::clone(&sampler);
+            let fake = std::env::var_os("AKYBA_FAKE_STATS").is_some();
             let next = cx
                 .background_spawn(async move {
+                    // A spike shows the same made-up Mac every time (`AKYBA_FAKE_STATS=1`).
+                    if fake {
+                        return stats::fake(thermal);
+                    }
                     sampling.lock().unwrap_or_else(std::sync::PoisonError::into_inner).sample(thermal)
                 })
                 .await;
@@ -1727,6 +1732,9 @@ fn machine(cx: &mut App) -> Rc<RefCell<Option<Machine>>> {
         cx.spawn(async move |cx| {
             let (model, os) = cx
                 .background_spawn(async {
+                    if std::env::var_os("AKYBA_FAKE_STATS").is_some() {
+                        return (Some("Mac mini".to_owned()), Some("macOS 26.1".to_owned()));
+                    }
                     let model = std::process::Command::new("system_profiler")
                         .args(["SPHardwareDataType", "-json"])
                         .output()

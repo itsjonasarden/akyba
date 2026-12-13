@@ -169,6 +169,19 @@ fn per_second(bytes: u64, seconds: f64) -> u64 {
     (bytes as f64 / seconds).round().max(0.0) as u64
 }
 
+/// Made-up stats for spikes and screenshots (`AKYBA_FAKE_STATS=1`): a Mac mini at work.
+pub fn fake(thermal: Option<Thermal>) -> Stats {
+    Stats {
+        cpu: Some(23),
+        cores: Some(10),
+        memory: Some(Memory { used: 12_400_000_000, total: 32_000_000_000 }),
+        network: Some(Network { received: 182_000, sent: 40_000 }),
+        disk: Some(Disk { free: 210_000_000_000, total: 1_000_000_000_000 }),
+        thermal: thermal.or(Some(Thermal::Nominal)),
+        uptime: Some(864_000),
+    }
+}
+
 /// Whether a new look is worth sending: something a person would see change on the card, or the
 /// quiet interval has passed since the last one sent.
 pub fn worth_sending(last: Option<&Stats>, next: &Stats, since: Duration) -> bool {
