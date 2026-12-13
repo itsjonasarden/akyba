@@ -2,7 +2,7 @@
 //! the phone does, and prints which scenarios pass. It spends real tokens (small prompts), so it's
 //! run by hand (`pnpm agents-test`), never by `pnpm health`.
 //!
-//! `cargo run -p akyba-phone --example agents_test -- <akyba binary> [claude|codex|all]`
+//! `cargo run -p akyba-phone --example agents_test -- <akyba binary> [claude|codex|antigravity|all]`
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -18,7 +18,7 @@ use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 
 /// The agents the matrix knows, by their protocol names.
-const AGENTS: [&str; 2] = ["claude", "codex"];
+const AGENTS: [&str; 3] = ["claude", "codex", "antigravity"];
 
 /// The scenarios, in the order they run; their names are the table's columns, the same on the phone.
 const SCENARIOS: [&str; 12] = [
@@ -71,6 +71,7 @@ impl Outcome {
 fn unsupported(agent: &str, scenario: &str) -> Option<&'static str> {
     match (agent, scenario) {
         ("codex", "subagent") => Some("Codex has no subagents"),
+        ("antigravity", "subagent") => Some("Antigravity names its subagents but keeps no conversation of theirs"),
         _ => None,
     }
 }
@@ -508,7 +509,9 @@ impl Run<'_> {
         let since = self.phone.seen(&pane);
         self.phone.say(&pane, "Reply with only the word READY");
         self.phone.finish_turn(&pane, since, true).map_err(Outcome::Fail)?;
-        let replied = self.phone.wait_for(Duration::from_secs(20), |phone| {
+        // A turn can look over early (an agent that asked something first works a moment before
+        // the prompt), so its answer gets time to arrive.
+        let replied = self.phone.wait_for(Duration::from_secs(120), |phone| {
             phone.said(&pane, "agent").iter().any(|text| text.contains("READY")).then_some(())
         });
         replied.ok_or_else(|| Outcome::Fail("no agent turn with READY in the chat".into()))
