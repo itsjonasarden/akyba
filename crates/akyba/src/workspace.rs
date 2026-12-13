@@ -1618,15 +1618,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let project = self.settings.project(&self.project);
-        settings_view::open(
-            cx.weak_entity(),
-            (project.ticket_command, project.codex_command, project.antigravity_command),
-            self.settings.agent_commands.clone(),
-            section,
-            window,
-            cx,
-        );
+        // The repo open here first, then every other repo Akyba has opened.
+        let mut repos = vec![self.project.clone()];
+        repos.extend(self.settings.recent().into_iter().filter(|repo| *repo != self.project));
+        let repos = repos.into_iter().map(|repo| (repo.clone(), self.settings.project(&repo))).collect();
+        settings_view::open(cx.weak_entity(), repos, self.settings.agent_commands.clone(), section, window, cx);
     }
 
     /// The folder the sidebar shows: the selected repo, or one of its worktrees.

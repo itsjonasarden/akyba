@@ -35,11 +35,12 @@ pub enum Section {
     Agents,
     Keymap,
     Phone,
+    Repos,
     Integrations,
 }
 
 impl Section {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::General,
         Self::Appearance,
         Self::Editor,
@@ -47,6 +48,7 @@ impl Section {
         Self::Agents,
         Self::Keymap,
         Self::Phone,
+        Self::Repos,
         Self::Integrations,
     ];
 
@@ -59,6 +61,7 @@ impl Section {
             Self::Agents => "Agents",
             Self::Keymap => "Keyboard shortcuts",
             Self::Phone => "Phone",
+            Self::Repos => "Repositories",
             Self::Integrations => "Integrations",
         }
     }
@@ -72,6 +75,7 @@ impl Section {
             Self::Agents => "bot",
             Self::Keymap => "keyboard",
             Self::Phone => "smartphone",
+            Self::Repos => "folder-git",
             Self::Integrations => "link-2",
         }
     }
@@ -89,6 +93,11 @@ struct Row {
     compact: bool,
     /// The heading it sits under in its section (an agent's name), if any.
     group: Option<SharedString>,
+    /// A plain line of words instead of a slab: a repo's name with its chevron (open or not), or an
+    /// action without one; and what a click on it does.
+    plain: Option<(Option<bool>, Toggle)>,
+    /// What the trash at a plain line's end does (forgetting a repository).
+    forget: Option<Toggle>,
 }
 
 impl Row {
@@ -106,7 +115,21 @@ impl Row {
             wide: false,
             compact: false,
             group: None,
+            plain: None,
+            forget: None,
         }
+    }
+
+    /// A plain line that folds what's under it, its chevron showing which.
+    fn folds(mut self, open: bool, toggle: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.plain = Some((Some(open), std::rc::Rc::new(toggle)));
+        self
+    }
+
+    /// A plain line's trash at its right end, shown under the pointer.
+    fn forgets(mut self, forget: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.forget = Some(std::rc::Rc::new(forget));
+        self
     }
 
     fn under(mut self, group: impl Into<SharedString>) -> Self {
@@ -132,6 +155,21 @@ impl Row {
     }
 }
 
+/// What a click on a row that folds does.
+type Toggle = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// A repo in Settings → Repos: where it is, and what starts each agent on a ticket there.
+struct Repo {
+    path: std::path::PathBuf,
+    /// Open in this window: listed first, marked so, and never dropped from the list.
+    open: bool,
+    command: Entity<InputState>,
+    codex_command: Entity<InputState>,
+    antigravity_command: Entity<InputState>,
+    /// The first message an agent started on one of its pull requests gets.
+    pull_request_message: Entity<InputState>,
+}
+
 pub struct SettingsView {
     workspace: WeakEntity<Workspace>,
     section: Section,
@@ -143,9 +181,11 @@ pub struct SettingsView {
     site: Entity<InputState>,
     email: Entity<InputState>,
     site_token: Entity<InputState>,
-    command: Entity<InputState>,
-    codex_command: Entity<InputState>,
-    antigravity_command: Entity<InputState>,
+    /// Every repo Akyba has opened, the open one first, each with its fields for starting an agent
+    /// on a ticket.
+    repos: Vec<Repo>,
+    /// The repos unfolded in Repos: the open one, to begin with.
+    unfolded: std::collections::HashSet<std::path::PathBuf>,
     /// What starts each agent (Settings → Agents).
     start_claude: Entity<InputState>,
     start_codex: Entity<InputState>,
@@ -163,24 +203,33 @@ pub struct SettingsView {
 
 impl SettingsView {
     /// The workspace is in the middle of an update when Settings opens, so nothing here reads it:
-    /// the project's commands and what starts each agent come from the caller.
+    /// the repos with their settings (the open one first) and what starts each agent come from the
+    /// caller.
     fn new(
         workspace: WeakEntity<Workspace>,
-        commands: (String, String, String),
+        repos: Vec<(std::path::PathBuf, crate::settings::ProjectSettings)>,
         agent_commands: AgentCommands,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (ticket_command, codex_command, antigravity_command) = commands;
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
         let token = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("pk_…"));
         let linear_key = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("lin_api_…"));
         let site = cx.new(|cx| InputState::new(window, cx).placeholder("acme.atlassian.net"));
         let email = cx.new(|cx| InputState::new(window, cx).placeholder("you@acme.com"));
         let site_token = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("API token"));
-        let command = cx.new(|cx| InputState::new(window, cx).default_value(ticket_command));
-        let codex_command = cx.new(|cx| InputState::new(window, cx).default_value(codex_command));
-        let antigravity_command = cx.new(|cx| InputState::new(window, cx).default_value(antigravity_command));
+        let mut ticket_saves = Vec::new();
+        let repos: Vec<Repo> = repos
+            .into_iter()
+            .enumerate()
+            .map(|(index, (path, settings))| Self::repo(index == 0, path, settings, &mut ticket_saves, window, cx))
+            .collect();
+        // A spike can fold them all, to see the list (`AKYBA_SETTINGS_FOLDED=1`).
+        let unfolded = repos
+            .iter()
+            .filter(|repo| repo.open && std::env::var_os("AKYBA_SETTINGS_FOLDED").is_none())
+            .map(|repo| repo.path.clone())
+            .collect();
         let default = AgentCommands::default();
         let start_claude =
             cx.new(|cx| InputState::new(window, cx).placeholder(default.claude).default_value(agent_commands.claude));
@@ -196,10 +245,6 @@ impl SettingsView {
                     cx.notify();
                 }
             }),
-            // The ticket commands save as they're typed.
-            Self::saves_ticket_command(&command, |project, value| project.ticket_command = value, cx),
-            Self::saves_ticket_command(&codex_command, |project, value| project.codex_command = value, cx),
-            Self::saves_ticket_command(&antigravity_command, |project, value| project.antigravity_command = value, cx),
             Self::saves_agent_command(&start_claude, Agent::Claude, cx),
             Self::saves_agent_command(&start_codex, Agent::Codex, cx),
             Self::saves_agent_command(&start_antigravity, Agent::Antigravity, cx),
@@ -221,9 +266,8 @@ impl SettingsView {
             site,
             email,
             site_token,
-            command,
-            codex_command,
-            antigravity_command,
+            repos,
+            unfolded,
             start_claude,
             start_codex,
             start_antigravity,
@@ -231,8 +275,51 @@ impl SettingsView {
             note: None,
             status_line: crate::status_line::is_installed(),
             status_line_problem: None,
-            _subscriptions: subscriptions.into_iter().chain(observed).chain([phone]).collect(),
+            _subscriptions: subscriptions.into_iter().chain(ticket_saves).chain(observed).chain([phone]).collect(),
         }
+    }
+
+    /// A repository's fields in Settings, each saving to it as it's typed.
+    fn repo(
+        open: bool,
+        path: std::path::PathBuf,
+        settings: crate::settings::ProjectSettings,
+        saves: &mut Vec<Subscription>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Repo {
+        let command = cx.new(|cx| InputState::new(window, cx).default_value(settings.ticket_command));
+        let codex_command = cx.new(|cx| InputState::new(window, cx).default_value(settings.codex_command));
+        let antigravity_command = cx.new(|cx| InputState::new(window, cx).default_value(settings.antigravity_command));
+        let pull_request_message = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Starts the agent with no message")
+                .default_value(settings.pull_request_message)
+        });
+        let repo = Repo { path, open, command, codex_command, antigravity_command, pull_request_message };
+        // The ticket commands save as they're typed, each to its own repo.
+        saves.extend([
+            Self::saves_ticket_command(&repo.command, &repo.path, |project, value| project.ticket_command = value, cx),
+            Self::saves_ticket_command(
+                &repo.codex_command,
+                &repo.path,
+                |project, value| project.codex_command = value,
+                cx,
+            ),
+            Self::saves_ticket_command(
+                &repo.antigravity_command,
+                &repo.path,
+                |project, value| project.antigravity_command = value,
+                cx,
+            ),
+            Self::saves_ticket_command(
+                &repo.pull_request_message,
+                &repo.path,
+                |project, value| project.pull_request_message = value,
+                cx,
+            ),
+        ]);
+        repo
     }
 
     fn change(&self, cx: &mut App, change: impl FnOnce(&mut Settings)) {
@@ -505,21 +592,21 @@ impl SettingsView {
         ]
     }
 
-    /// Saves the project's command for starting an agent on a ticket as it's typed.
+    /// Saves a repo's command for starting an agent on a ticket as it's typed.
     fn saves_ticket_command(
         input: &Entity<InputState>,
+        project: &std::path::Path,
         set: fn(&mut crate::settings::ProjectSettings, String),
         cx: &mut Context<Self>,
     ) -> Subscription {
+        let project = project.to_path_buf();
         cx.subscribe(input, move |this, input, event: &InputEvent, cx| {
             if !matches!(event, InputEvent::Change) {
                 return;
             }
             let value = input.read(cx).value().to_string();
-            let _ = this.workspace.update(cx, |workspace, cx| {
-                let project = workspace.project_path().to_owned();
-                workspace.change_settings(|settings| set(settings.projects.entry(project).or_default(), value), cx);
-            });
+            let project = project.clone();
+            this.change(cx, |settings| set(settings.projects.entry(project).or_default(), value));
         })
     }
 
@@ -761,7 +848,7 @@ impl SettingsView {
         let mut rows = Vec::new();
         if connected.keeps_to_repo() {
             rows.push(Row::new(
-                Section::Integrations,
+                Section::Repos,
                 format!("Only this repo's {name} issues"),
                 "An issue from another repository can't start work here, so the repo shows its own. Off shows every issue assigned to you.",
                 chrome::switch("scope-this-repo", !scope.everywhere, {
@@ -790,7 +877,7 @@ impl SettingsView {
             });
             rows.push(
                 Row::new(
-                    Section::Integrations,
+                    Section::Repos,
                     format!("{name}: keep to these {groups}"),
                     "With none chosen, everything assigned to you shows.",
                     div().flex().flex_wrap().gap(len(space::SPACE_1)).children(chips),
@@ -800,7 +887,7 @@ impl SettingsView {
         }
         if connected.has_sprints() {
             rows.push(Row::new(
-                Section::Integrations,
+                Section::Repos,
                 format!("{name}: open {} only", connected.sprint_name()),
                 format!("Only what's in a {} running now.", connected.sprint_name()),
                 chrome::switch(sprint_switch(kind), scope.current_only, {
@@ -929,70 +1016,145 @@ impl SettingsView {
         }
     }
 
-    /// Integrations: a card for each tracker, any number connected at once; then the repo
-    /// showing's settings in one place: which tickets it keeps to in each, and what starting work on
-    /// a ticket does.
+    /// Integrations: a card for each tracker, any number connected at once. What each repo does
+    /// with them is in Repos.
     fn integrations(&self, cx: &mut Context<Self>) -> Vec<Row> {
         let Some(workspace) = self.workspace.upgrade() else { return Vec::new() };
         let workspace_view = workspace.read(cx);
         let state = workspace_view.tracker();
-        let mut rows: Vec<Row> = tracker::Kind::CHOICES
+        tracker::Kind::CHOICES
             .iter()
             .filter(|&&kind| kind != tracker::Kind::None)
             .map(|&kind| self.integration(kind, state.get(kind)))
-            .collect();
-        if !state.connected() {
-            return rows;
-        }
-        let project = workspace_view.project_path().to_owned();
-        let create_worktree = workspace_view.settings().project(&project).create_worktree;
-        let project_name = project
-            .file_name()
-            .map_or_else(|| project.display().to_string(), |name| name.to_string_lossy().into_owned());
-        let worktree = {
-            let (workspace, worktree_project) = (self.workspace.clone(), project.clone());
-            chrome::switch("ticket-worktree", create_worktree, move |on: &bool, _, cx| {
-                let (on, project) = (*on, worktree_project.clone());
-                let _ = workspace.update(cx, |workspace, cx| {
-                    workspace.change_settings(
-                        |settings| settings.projects.entry(project).or_default().create_worktree = on,
+            .collect()
+    }
+
+    /// Repos: every repo Akyba has opened, the open one first. Each folds: folded, its name and
+    /// where it is; open, which tickets it shows, how each agent starts on one, whether it gets a
+    /// worktree, and forgetting it.
+    fn repos(&self, cx: &mut Context<Self>) -> Vec<Row> {
+        let Some(workspace) = self.workspace.upgrade() else { return Vec::new() };
+        let settings = workspace.read(cx).settings().clone();
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let mut rows = Vec::new();
+        for (index, repo) in self.repos.iter().enumerate() {
+            let path = repo.path.clone();
+            let name =
+                path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+            let shown = match home.as_deref().and_then(|home| path.strip_prefix(home).ok()) {
+                Some(rest) => format!("~/{}", rest.display()),
+                None => path.display().to_string(),
+            };
+            let unfolded = self.unfolded.contains(&path);
+            let view = cx.weak_entity();
+            let toggled = path.clone();
+            let forget = {
+                let (view, forgotten, name) = (cx.weak_entity(), path.clone(), name.clone());
+                // It asks first; Return confirms.
+                move |window: &mut Window, cx: &mut App| {
+                    let (view, forgotten) = (view.clone(), forgotten.clone());
+                    chrome::confirm(
+                        format!("Forget {name}?"),
+                        "Its settings are removed; its files stay.",
+                        "Forget",
+                        move |_, cx| {
+                            let forgotten = forgotten.clone();
+                            let _ = view.update(cx, |this, cx| this.forget(&forgotten, cx));
+                        },
+                        window,
                         cx,
                     );
-                });
-            })
+                }
+            };
+            rows.push(Row::new(Section::Repos, name.clone(), shown, div()).forgets(forget).folds(
+                unfolded,
+                move |_, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        if !this.unfolded.remove(&toggled) {
+                            this.unfolded.insert(toggled.clone());
+                        }
+                        cx.notify();
+                    });
+                },
+            ));
+            if !unfolded {
+                continue;
+            }
+            rows.extend(self.repo_settings(index, repo, &settings, cx));
+        }
+        rows
+    }
+
+    /// An unfolded repo's settings: which tickets it shows, how each agent starts on one, whether it
+    /// gets a worktree, and forgetting it.
+    fn repo_settings(&self, index: usize, repo: &Repo, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
+        let path = repo.path.clone();
+        let mut inside = self.scope_rows(&path, cx);
+        let worktree = {
+            let (workspace, project) = (self.workspace.clone(), path.clone());
+            chrome::switch(
+                WORKTREE_SWITCHES[index.min(WORKTREE_SWITCHES.len() - 1)],
+                settings.project(&path).create_worktree,
+                move |on: &bool, _, cx| {
+                    let (on, project) = (*on, project.clone());
+                    let _ = workspace.update(cx, |workspace, cx| {
+                        workspace.change_settings(
+                            |settings| settings.projects.entry(project).or_default().create_worktree = on,
+                            cx,
+                        );
+                    });
+                },
+            )
         };
-        let mut repo = self.scope_rows(&project, cx);
-        repo.extend([
+        inside.extend([
             Row::new(
-                Section::Integrations,
+                Section::Repos,
                 "Starting Claude Code on a ticket",
                 "Runs in the new pane. {ticket} becomes the ticket's id (ABC-123), {title} its title. To have the agent start straight away, give it a first message: claude -n {ticket} \"/start {ticket}\". ⌘⇧N starts an agent on one of your tickets.",
-                crate::chrome::input(&self.command),
+                crate::chrome::input(&repo.command),
             )
             .wide(),
             Row::new(
-                Section::Integrations,
+                Section::Repos,
                 "Starting Codex on a ticket",
                 "The same for Codex, which has no flag to name its session: codex \"Work on {ticket}: {title}\".",
-                crate::chrome::input(&self.codex_command),
+                crate::chrome::input(&repo.codex_command),
             )
             .wide(),
             Row::new(
-                Section::Integrations,
+                Section::Repos,
                 "Starting Antigravity on a ticket",
                 "The same for Antigravity: agy -i \"Work on {ticket}: {title}\".",
-                crate::chrome::input(&self.antigravity_command),
+                crate::chrome::input(&repo.antigravity_command),
             )
             .wide(),
             Row::new(
-                Section::Integrations,
+                Section::Repos,
+                "When starting a pull request",
+                "The first message the agent gets, whichever agent it is. {number}, {title}, {branch} and {url} become the pull request's. Empty starts it with no message.",
+                crate::chrome::input(&repo.pull_request_message),
+            )
+            .wide(),
+            Row::new(
+                Section::Repos,
                 "A worktree per ticket",
                 "Akyba makes a git worktree next to the project, on a branch named after the ticket, and opens the pane there. Off when the command sets up its own.",
                 worktree,
             ),
         ]);
-        rows.extend(repo.into_iter().map(|row| row.under(project_name.clone())));
-        rows
+        inside
+    }
+
+    /// Forgets a repo: its settings, and its place in the recent repos. A repo open here stays
+    /// listed, back to its defaults; its files are never touched.
+    fn forget(&mut self, repo: &std::path::Path, cx: &mut Context<Self>) {
+        self.change(cx, |settings| {
+            settings.projects.remove(repo);
+            settings.recent_projects.retain(|recent| recent != repo);
+        });
+        self.repos.retain(|listed| listed.open || listed.path != repo);
+        self.unfolded.remove(repo);
+        cx.notify();
     }
 
     fn rows(&self, cx: &mut Context<Self>) -> Vec<Row> {
@@ -1012,6 +1174,7 @@ impl SettingsView {
         rows.extend(self.antigravity(cx).into_iter().map(|row| row.under(Agent::Antigravity.name())));
         rows.extend(SHORTCUTS.iter().map(|shortcut| self.shortcut_row(shortcut, &settings, cx)));
         rows.extend(self.phone(&settings, cx));
+        rows.extend(self.repos(cx));
         rows.extend(self.integrations(cx));
         rows
     }
@@ -1165,7 +1328,61 @@ impl SettingsView {
         Some(row)
     }
 
+    /// A plain line of words: a repo's name after its chevron, or a quiet action.
+    fn render_plain(
+        title: SharedString,
+        open: Option<bool>,
+        act: Toggle,
+        forget: Option<Toggle>,
+        index: usize,
+    ) -> AnyElement {
+        let hover = SharedString::from(format!("plain-setting-{index}"));
+        div()
+            .id(("plain-setting", index))
+            .group(hover.clone())
+            .flex()
+            .items_center()
+            .gap(len(space::SPACE_2))
+            .pt(len(if open.is_some() && index > 0 { space::SPACE_4 } else { space::SPACE_2 }))
+            .pb(len(space::SPACE_2))
+            .cursor_pointer()
+            .text_scale(text::LABEL)
+            .children(open.map(|open| {
+                chrome::icon(
+                    if open { "chevron-down" } else { "chevron-right" },
+                    icon::SM,
+                    theme::color(color::INK_MUTED),
+                )
+            }))
+            .map(|line| match open {
+                Some(_) => line.font_weight(FontWeight::MEDIUM).child(title),
+                None => line
+                    .text_color(theme::color(color::INK_MUTED))
+                    .hover(|style| style.text_color(theme::color(color::INK)))
+                    .child(title),
+            })
+            .children(forget.map(|forget| {
+                div().flex_1().flex().justify_end().child(
+                    chrome::icon_button(("forget-repository", index), "trash", true)
+                        // A spike shows them, to see one (`AKYBA_SETTINGS_TRASH=1`).
+                        .when(std::env::var_os("AKYBA_SETTINGS_TRASH").is_none(), |button| {
+                            button.invisible().group_hover(hover, gpui_kit::Styled::visible)
+                        })
+                        .tooltip(chrome::tip("Forget this repository"))
+                        .on_click(move |_, window, cx| {
+                            cx.stop_propagation();
+                            forget(window, cx);
+                        }),
+                )
+            }))
+            .on_click(move |_, window, cx| act(window, cx))
+            .into_any_element()
+    }
+
     fn render_row(row: Row, index: usize) -> AnyElement {
+        if let Some((open, act)) = row.plain {
+            return Self::render_plain(row.title, open, act, row.forget, index);
+        }
         let words = div()
             .flex()
             .flex_col()
@@ -1368,19 +1585,19 @@ impl Render for SettingsView {
     }
 }
 
-/// Opens Settings. `commands` are the project's current ones (Claude Code's, Codex's): the caller
-/// passes them, since the workspace that opens the dialog is in the middle of an update and can't be
-/// read.
+/// Opens Settings. `repos` are every repo Akyba has opened with their settings, the open one
+/// first: the caller passes them, since the workspace that opens the dialog is in the middle of an
+/// update and can't be read.
 pub fn open(
     workspace: WeakEntity<Workspace>,
-    commands: (String, String, String),
+    repos: Vec<(std::path::PathBuf, crate::settings::ProjectSettings)>,
     agent_commands: AgentCommands,
     section: Option<Section>,
     window: &mut Window,
     cx: &mut App,
 ) {
     let view = cx.new(|cx| {
-        let mut view = SettingsView::new(workspace, commands, agent_commands, window, cx);
+        let mut view = SettingsView::new(workspace, repos, agent_commands, window, cx);
         if let Some(section) = section {
             view.section = section;
         }
@@ -1389,7 +1606,32 @@ pub fn open(
     window.open_dialog(cx, move |dialog, _, _| {
         chrome::dialog(dialog, "Settings", akyba_design::size::DIALOG_LARGE, view.clone())
     });
+    // A spike asks to forget the second repository, to see the question (`AKYBA_SETTINGS_FORGET=1`).
+    if std::env::var_os("AKYBA_SETTINGS_FORGET").is_some() {
+        chrome::confirm(
+            "Forget acme-data?",
+            "Its settings are removed; its files stay.",
+            "Forget",
+            |_, _| {},
+            window,
+            cx,
+        );
+    }
 }
+
+/// The worktree switches' ids, one per repo listed (the open one and the recent ones).
+const WORKTREE_SWITCHES: [&str; 10] = [
+    "ticket-worktree-0",
+    "ticket-worktree-1",
+    "ticket-worktree-2",
+    "ticket-worktree-3",
+    "ticket-worktree-4",
+    "ticket-worktree-5",
+    "ticket-worktree-6",
+    "ticket-worktree-7",
+    "ticket-worktree-8",
+    "ticket-worktree-9",
+];
 
 /// The open-sprint switch's id for `kind`: one per tracker, as several can show at once.
 fn sprint_switch(kind: tracker::Kind) -> &'static str {

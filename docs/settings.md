@@ -28,10 +28,15 @@ panels (sidebar, editor, tickets) were showing, so Akyba opens with the same one
 - **Phone** (off until you turn it on): Akyba on your phone, over Tailscale. Each phone asks once and
   you allow it in a dialog, or scans the QR code shown here, which lets it in without asking; the phones allowed are listed here, and removing one lets it go at once.
   Also in the menu bar: Akyba → Connect Phone….
+- **Repositories**: every repository Akyba has opened, the one open now first and unfolded. Click
+  a repository's name to unfold its settings: which tickets it keeps to in each connected tracker,
+  the commands a ticket starts, one for each agent (`claude -n {ticket}` and `codex` by default;
+  `claude -n {ticket} "/start {ticket}"` sends the agent a first message, so it starts working at
+  once), the first message an agent started on a pull request gets ({number}, {title}, {branch} and
+  {url} filled in; empty sends none), and whether a ticket gets its own worktree. The trash at a
+  repository's right end forgets it, after asking: its settings go and it leaves your recent
+  repositories; its files aren't touched.
 - **Integrations** (optional): where tickets come from: ClickUp, GitHub Issues, Jira and Linear,
   each with its own Connect, any number at once. For ClickUp and Linear your API key, for Jira your
   site, email and API token, kept in a file only you can read; GitHub Issues uses `gh`'s own
-  sign-in. Plus, for the repo showing, which tickets it keeps to in each tracker, the
-  commands a ticket starts, one for each agent (`claude -n {ticket}` and `codex` by default;
-  `claude -n {ticket} "/start {ticket}"` sends the agent a first message, so it starts working at
-  once) and whether it gets its own worktree.
+  sign-in.
