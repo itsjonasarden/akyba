@@ -77,6 +77,8 @@ pub fn install_codex_profile() -> bool {
     let file = home.join(format!("{}.config.toml", agents::CODEX_PROFILE));
     let now = std::fs::read_to_string(&file).unwrap_or_default();
     let text = agents::codex_profile(&now, notify.as_deref(), settings::load().codex_status_line);
+    let mcp = crate::simulator::mcp_path().map(|path| path.to_string_lossy().into_owned());
+    let text = agents::codex_with_simulator(&text, mcp.as_deref());
     now == text || std::fs::write(&file, text).is_ok()
 }
 

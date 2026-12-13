@@ -49,6 +49,7 @@ mod session;
 mod sessions_view;
 mod settings;
 mod settings_view;
+mod simulator;
 mod spike;
 mod status_bar;
 mod status_line;
@@ -73,9 +74,9 @@ use gpui_kit::{
 use crate::app_view::AppView;
 use crate::files_view as akyba_files;
 use crate::workspace::{
-    BestOfN, CleanUpWorktrees, CloseTab, CommandPalette, CompareAttempts, ConnectPhone, Copy, CopyRepoPath,
-    CreateRecipe, EditPrBody, EvenOutPanes, GoToFile, NewTab, NextAttention, NextGroup, NextTab, OpenProject,
-    OpenSettings, OpenTicketPicker, Paste, PreviousGroup, PreviousTab, RunCheck, SaveFile, SearchSessions,
+    BestOfN, ChooseSimulator, CleanUpWorktrees, CloseTab, CommandPalette, CompareAttempts, ConnectPhone, Copy,
+    CopyRepoPath, CreateRecipe, EditPrBody, EvenOutPanes, GoToFile, NewTab, NextAttention, NextGroup, NextTab,
+    OpenProject, OpenSettings, OpenTicketPicker, Paste, PreviousGroup, PreviousTab, RunCheck, SaveFile, SearchSessions,
     SendToSeveral, SetUpWorktree, ShowContext, ShowHistory, ShowLineage, ShowPictures, ShowPreview, ShowProblems,
     ShowPullRequests, ShowRepoInFinder, ShowRoutines, ShowSchema, ShowWaiting, ShowWorktrees, SplitDown, SplitRight,
     StartApp, StartOnIssue, TeachRepo, TextBigger, TextReset, TextSmaller, ToggleEditor, ToggleGridScroll,
@@ -164,6 +165,7 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::action("Start the App", StartApp),
             MenuItem::action("Preview the App", ShowPreview),
             MenuItem::action("Pictures of the App…", ShowPictures),
+            MenuItem::action("Simulator…", ChooseSimulator),
             MenuItem::action("Run a Check…", RunCheck),
             MenuItem::separator(),
             MenuItem::action("Edit the Pull Request's Description…", EditPrBody),

@@ -5,6 +5,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+# `cargo run -p akyba` runs the app; akyba-mcp, its MCP server for the agents, is built beside it.
+default-run = "akyba"
 
 [features]
 # Lets AKYBA_SCREENSHOT save what the window draws (spikes and tests); never in normal builds.

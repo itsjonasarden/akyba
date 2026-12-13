@@ -15,6 +15,7 @@ use akyba_core::grid_scroll::{self, Side, Span};
 use akyba_core::layout::{Cell, CellId, Direction, Layout, RowId, TabId};
 use akyba_core::multi_repo;
 use akyba_core::overlap;
+use akyba_core::phone::simulators::Simulator;
 use akyba_core::ports;
 use akyba_core::pull_request::{self, ChecksState, PrState, PullRequest, ReviewNotes};
 use akyba_core::recipe::{self, Source};
@@ -122,6 +123,7 @@ actions!(
         SendReviewComments,
         OpenPullRequest,
         ShowPictures,
+        ChooseSimulator,
         ShowPreview,
         ShowContext,
         TeachRepo,
@@ -285,6 +287,7 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Run a check", "play", Box::new(RunCheck)),
         ("Edit the pull request's description", "git-pull-request", Box::new(EditPrBody)),
         ("Pictures of the app", "camera", Box::new(ShowPictures)),
+        ("Simulator: the one this pane's agent can use", "smartphone", Box::new(ChooseSimulator)),
         ("Preview the app", "globe", Box::new(ShowPreview)),
         ("What the agent is told", "book-open", Box::new(ShowContext)),
         ("Teach the repository: keep a correction for every session", "sprout", Box::new(TeachRepo)),
@@ -554,6 +557,13 @@ pub struct Workspace {
     check_runs: HashMap<PathBuf, Vec<CheckRun>>,
     /// What reviewers left open on each tab's pull request.
     review_notes: HashMap<TabId, ReviewNotes>,
+    /// The iOS simulator each tab's agent may use, by its UDID and name: none until the person
+    /// chooses one (Simulator, in the pane's ⋯), and a simulator belongs to one tab at a time.
+    simulators: HashMap<TabId, (String, String)>,
+    /// The simulators booted as last read, for the Simulator menu; `None` while they're read.
+    booted_simulators: Option<Vec<Simulator>>,
+    /// How many of each tab's simulator tool calls are under way: its chip is blue meanwhile.
+    simulator_busy: HashMap<TabId, usize>,
     /// The groups the person made, of every repo here, in the order they were made.
     groups: Vec<Group>,
     /// The group each repo showed last, shown again when the repo is picked.
@@ -610,6 +620,8 @@ enum OpenMenu {
     PullRequest(CellId),
     /// A pane's review comment count: how many, then what can be done.
     Comments(CellId),
+    /// Which simulator a pane's agent may use, from its ⋯ or its simulator chip.
+    Simulator(CellId),
 }
 
 /// More ways to start agents, under New agent's arrow; from a pull request when `gh` is signed in.
@@ -642,6 +654,7 @@ fn pane_menu(maximized: bool, pull_request: bool) -> Vec<menu::Item> {
         Some(("play", "Start the app", Box::new(StartApp))),
         Some(("globe", "Preview the app", Box::new(ShowPreview))),
         Some(("camera", "Pictures of the app", Box::new(ShowPictures))),
+        Some(("smartphone", "Simulator", Box::new(ChooseSimulator))),
         Some(("list-checks", "Run a check", Box::new(RunCheck))),
         None,
     ];
@@ -1477,18 +1490,6 @@ impl Workspace {
         .detach();
     }
 
-    /// Hands each call from the agents' hooks to `handle_hook`, for as long as the window is open.
-    fn hear_hooks(calls: async_channel::Receiver<HookCall>, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            while let Ok(call) = calls.recv().await {
-                if this.update(cx, |this, cx| this.handle_hook(call, cx)).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-
     pub fn new(project: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self::keep_fresh(window, cx);
         // Pane sizes change by dragging, which saves nothing on its own; quitting saves them, and
@@ -1509,7 +1510,7 @@ impl Workspace {
         .detach();
         let (bridge, calls) = start_bridge().unzip();
         if let Some(calls) = calls {
-            Self::hear_hooks(calls, cx);
+            Self::listen(calls, cx);
         }
         let roots = HashMap::from([(project.clone(), Self::root_views(&project, window, cx))]);
         let editor = Self::new_editor(window, cx);
@@ -1558,6 +1559,9 @@ impl Workspace {
             open_menu: None,
             menu_dismissed: None,
             review_notes: HashMap::new(),
+            simulators: HashMap::new(),
+            booted_simulators: None,
+            simulator_busy: HashMap::new(),
             groups: Vec::new(),
             last_group: HashMap::new(),
             next_work_in: Destination::default(),
@@ -4460,6 +4464,196 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Takes the bridge's calls as they come: agents' hooks, and their simulator tools' calls.
+    fn listen(calls: async_channel::Receiver<HookCall>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            while let Ok(call) = calls.recv().await {
+                let handled =
+                    this.update(
+                        cx,
+                        |this, cx| {
+                            if call.tool { this.handle_tool(call, cx) } else { this.handle_hook(call, cx) }
+                        },
+                    );
+                if handled.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// A call from an agent's simulator tools (Akyba's MCP server, `akyba-mcp`): the list of tools,
+    /// or one used on the simulator the person chose for the agent's pane, off the main thread. A
+    /// pane without one gets told where to choose it; nothing else is ever touched.
+    fn handle_tool(&mut self, call: HookCall, cx: &mut Context<Self>) {
+        use akyba_core::simulator as tools;
+        let method = call.input.get("method").and_then(serde_json::Value::as_str).unwrap_or_default();
+        if method == "tools/list" {
+            return call.answer(&tools::tools());
+        }
+        let params = call.input.get("params").cloned().unwrap_or_default();
+        let name = params.get("name").and_then(serde_json::Value::as_str).unwrap_or_default();
+        let arguments = params.get("arguments").cloned().unwrap_or_else(|| serde_json::json!({}));
+        let tool = match tools::parse(name, &arguments) {
+            Ok(tool) => tool,
+            Err(why) => return call.answer(&tools::said(&why, true)),
+        };
+        let Some(tab) = call.pane.parse().ok().map(TabId) else {
+            return call.answer(&tools::said("This session isn't in an Akyba pane.", true));
+        };
+        let Some((udid, _)) = self.simulators.get(&tab).cloned() else {
+            return call.answer(&tools::said(
+                "No simulator is chosen for this pane. Ask the person to choose one in the pane's ⋯ menu, under Simulator.",
+                true,
+            ));
+        };
+        let folder = self.terminals.get(&tab).map_or_else(|| self.root.clone(), |view| view.read(cx).cwd.clone());
+        *self.simulator_busy.entry(tab).or_default() += 1;
+        cx.notify();
+        let used = cx.background_spawn(async move { crate::simulator::use_tool(&udid, &tool, &folder) });
+        cx.spawn(async move |this, cx| {
+            call.answer(&used.await);
+            // Blue a moment longer, so a quick tap is seen too.
+            cx.background_executor().timer(Duration::from_millis(600)).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(count) = this.simulator_busy.get_mut(&tab) {
+                    *count = count.saturating_sub(1);
+                    if *count == 0 {
+                        this.simulator_busy.remove(&tab);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Opens the Simulator menu of the pane in front: which simulator its agent may use.
+    fn choose_simulator(&mut self, cx: &mut Context<Self>) {
+        let Some(cell) = self.layout.focused else { return };
+        self.read_simulators(cx);
+        self.open_menu = Some(OpenMenu::Simulator(cell));
+        cx.notify();
+    }
+
+    /// Reads which simulators are booted, for the Simulator menu, off the main thread.
+    fn read_simulators(&mut self, cx: &mut Context<Self>) {
+        self.booted_simulators = None;
+        let read = cx.background_spawn(async { crate::simulator::list() });
+        cx.spawn(async move |this, cx| {
+            let booted = read.await;
+            let _ = this.update(cx, |this, cx| {
+                this.booted_simulators = Some(booted);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Gives `tab`'s agent `chosen` (a UDID and name), taking it from any other tab, or none.
+    fn set_simulator(&mut self, tab: TabId, chosen: Option<(String, String)>, cx: &mut Context<Self>) {
+        match chosen {
+            Some((udid, name)) => {
+                self.simulators.retain(|_, (held, _)| *held != udid);
+                self.simulators.insert(tab, (udid, name));
+            }
+            None => {
+                self.simulators.remove(&tab);
+            }
+        }
+        self.open_menu = None;
+        cx.notify();
+    }
+
+    /// For a spike: gives the pane in front the booted simulator `udid`, once it's read.
+    pub fn spike_simulator(&mut self, udid: String, cx: &mut Context<Self>) {
+        let Some(tab) = self.focused_tab() else { return };
+        let read = cx.background_spawn(async { crate::simulator::list() });
+        cx.spawn(async move |this, cx| {
+            let found = read.await.into_iter().find(|simulator| simulator.udid == udid);
+            let _ = this.update(cx, |this, cx| {
+                if let Some(simulator) = found {
+                    this.set_simulator(tab, Some((simulator.udid, simulator.name)), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The pane's simulator, when one is chosen: its name, blue while the agent uses it. A click
+    /// opens the Simulator menu.
+    fn render_simulator_chip(&self, cell: &Cell, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (_, name) = self.simulators.get(&cell.active)?;
+        let which = OpenMenu::Simulator(cell.id);
+        let tint = if self.simulator_busy.contains_key(&cell.active) { color::BLUE } else { color::INK_MUTED };
+        Some(
+            div()
+                .id(("simulator-chip", cell.id.key()))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(len(space::SPACE_1))
+                .h(len(TAB_HEIGHT))
+                .px(len(space::SPACE_2))
+                .rounded(theme::corner(radius::RADIUS_SM))
+                .cursor_pointer()
+                .text_scale(text::META)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme::color(tint))
+                .hover(|s| s.bg(theme::fill_hover()))
+                .when(self.open_menu == Some(which), |chip| chip.bg(theme::fill_pressed()))
+                .child(chrome::icon("smartphone", icon::SM, theme::color(tint)))
+                .child(name.clone())
+                .tooltip(chrome::tip_for("The simulator this pane's agent can use", ChooseSimulator))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.open_menu != Some(which) {
+                        this.read_simulators(cx);
+                    }
+                    this.toggle_menu(which, cx);
+                }))
+                .into_any_element(),
+        )
+    }
+
+    /// The Simulator menu's lines: the booted simulators, the one chosen ticked, and none.
+    fn simulator_facts(&self, cell: CellId, cx: &mut Context<Self>) -> Vec<menu::Fact> {
+        let Some(tab) = self.layout.cell(cell).map(|cell| cell.active) else { return Vec::new() };
+        let chosen = self.simulators.get(&tab).map(|(udid, _)| udid.clone());
+        let tick = || chrome::icon("circle-check", icon::SM, theme::color(color::BLUE));
+        let mut facts = Vec::new();
+        match &self.booted_simulators {
+            None => facts.push(menu::Fact::new(faint("smartphone"), "Looking for simulators…")),
+            Some(booted) if booted.is_empty() => facts.push(
+                menu::Fact::new(faint("smartphone"), "No simulator is running")
+                    .detail("Start one in Xcode or Simulator, then choose it here"),
+            ),
+            Some(booted) => {
+                for simulator in booted {
+                    let on = chosen.as_deref() == Some(simulator.udid.as_str());
+                    let elsewhere = !on && self.simulators.values().any(|(udid, _)| *udid == simulator.udid);
+                    let detail = if elsewhere {
+                        format!("{} · another pane's", simulator.runtime)
+                    } else {
+                        simulator.runtime.clone()
+                    };
+                    let mark = if on { tick().into_any_element() } else { faint("smartphone").into_any_element() };
+                    let (workspace, picked) = (cx.weak_entity(), (simulator.udid.clone(), simulator.name.clone()));
+                    facts.push(menu::Fact::new(mark, simulator.name.clone()).detail(detail).act(move |_, cx| {
+                        let _ = workspace.update(cx, |this, cx| this.set_simulator(tab, Some(picked.clone()), cx));
+                    }));
+                }
+            }
+        }
+        // A crossed square, the size the tick and the phone read at (a bare × reads smaller).
+        let mark = if chosen.is_none() { tick().into_any_element() } else { faint("circle-x").into_any_element() };
+        let workspace = cx.weak_entity();
+        facts.push(menu::Fact::new(mark, "None").detail("The agent can't touch a simulator").act(move |_, cx| {
+            let _ = workspace.update(cx, |this, cx| this.set_simulator(tab, None, cx));
+        }));
+        facts
+    }
+
     /// A hook from an agent's session in one of the panes: Claude Code's, or the end of a Codex turn
     /// (its `notify`), read as Claude Code's `Stop`.
     fn handle_hook(&mut self, mut call: HookCall, cx: &mut Context<Self>) {
@@ -4636,6 +4830,10 @@ impl Workspace {
             let dirs =
                 std::env::var("CLAUDE_CODE_PLUGIN_DIRS").map_or(plugin.clone(), |dirs| format!("{dirs}:{plugin}"));
             env.push(("CLAUDE_CODE_PLUGIN_DIRS".into(), dirs));
+        }
+        // The plugin's simulator tools start Akyba's MCP server from here (plugin/bin/simulator).
+        if let Some(mcp) = crate::simulator::mcp_path() {
+            env.push(("AKYBA_MCP".into(), mcp.display().to_string()));
         }
         let env: Vec<(&str, &str)> = env.iter().map(|(key, value)| (key.as_str(), value.as_str())).collect();
         let (terminal, output) = match TerminalView::spawn(cwd, &env) {
@@ -5637,27 +5835,29 @@ impl Workspace {
         let working = self.tab_state(cell.active, cx) != AgentState::Shell;
         let chips = div().flex().flex_shrink(1.).min_w_0().overflow_hidden().items_center().gap(len(space::SPACE_1));
         let chips = if working { self.work_chips(chips, cell, cx) } else { chips };
-        // Whatever runs in it: a phone can size a plain shell too.
-        let chips = chips.children(self.render_phone_size(cell, cx));
+        // Whatever runs in it: a phone can size a plain shell too, and an agent started later uses
+        // the simulator chosen before.
+        let chips = chips.children(self.render_simulator_chip(cell, cx)).children(self.render_phone_size(cell, cx));
+        // The Simulator menu hangs from the ⋯ too, where Simulator is chosen.
+        let pane_button = self.with_menu(
+            OpenMenu::Pane(cell_id),
+            chrome::icon_button(("pane-menu", cell_id.key()), "ellipsis", true)
+                .when(self.open_menu == Some(OpenMenu::Pane(cell_id)), |button| {
+                    button.bg(theme::fill_pressed())
+                })
+                .tooltip(chrome::tip(
+                    "This pane: new terminals, splits and maximise, its app, checks, pull request and what its agent is told",
+                ))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(OpenMenu::Pane(cell_id), cx))),
+            cx,
+        )
+        .into_any_element();
         let buttons = div()
             .flex()
             .flex_none()
             .items_center()
             .gap(len(space::SPACE_1))
-            .child(
-                self.with_menu(
-                    OpenMenu::Pane(cell_id),
-                    chrome::icon_button(("pane-menu", cell_id.key()), "ellipsis", true)
-                        .when(self.open_menu == Some(OpenMenu::Pane(cell_id)), |button| {
-                            button.bg(theme::fill_pressed())
-                        })
-                        .tooltip(chrome::tip(
-                            "This pane: new terminals, splits and maximise, its app, checks, pull request and what its agent is told",
-                        ))
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(OpenMenu::Pane(cell_id), cx))),
-                    cx,
-                ),
-            )
+            .child(self.with_menu(OpenMenu::Simulator(cell_id), pane_button, cx))
             .child({
                 let tab = cell.active;
                 chrome::corner_button(("close-pane", cell_id.key()), "x", false)
@@ -5715,7 +5915,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.open_menu = None;
-        if let OpenMenu::Pane(cell) | OpenMenu::PullRequest(cell) | OpenMenu::Comments(cell) = which {
+        if let OpenMenu::Pane(cell)
+        | OpenMenu::PullRequest(cell)
+        | OpenMenu::Comments(cell)
+        | OpenMenu::Simulator(cell) = which
+        {
             self.update_layout(window, cx, |layout| layout.focus_cell(cell));
         }
         cx.notify();
@@ -5735,6 +5939,13 @@ impl Workspace {
             },
             "comments" => match first(&|tab| self.review_notes.get(&tab).is_some_and(|notes| notes.count() > 0)) {
                 Some(cell) => OpenMenu::Comments(cell),
+                None => return,
+            },
+            "simulator" => match self.layout.focused {
+                Some(cell) => {
+                    self.read_simulators(cx);
+                    OpenMenu::Simulator(cell)
+                }
                 None => return,
             },
             _ => match self.layout.focused {
@@ -5779,6 +5990,7 @@ impl Workspace {
                 Some(("wrench", "Send them to the agent", Box::new(SendReviewComments))),
                 Some(("external-link", "Open on GitHub", Box::new(OpenPullRequest))),
             ],
+            OpenMenu::Simulator(_) => Vec::new(),
         }
     }
 
@@ -5837,6 +6049,7 @@ impl Workspace {
                 });
                 (None, facts.into_iter().collect())
             }
+            OpenMenu::Simulator(cell) => (Some("Simulator for this pane's agent"), self.simulator_facts(cell, cx)),
             OpenMenu::NewAgent | OpenMenu::Repo => (None, Vec::new()),
         }
     }
@@ -6814,6 +7027,7 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &ShowPictures, window, cx| this.show_pictures(window, cx)))
+            .on_action(cx.listener(|this, _: &ChooseSimulator, _, cx| this.choose_simulator(cx)))
             .on_action(cx.listener(|this, _: &ShowPreview, window, cx| this.show_preview(window, cx)))
             .on_action(cx.listener(|this, _: &TeachRepo, window, cx| {
                 let checkout = this.focused_checkout(cx);

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Akyba's simulator tools for Claude Code: starts Akyba's MCP server, which the Akyba window this
+# session runs in names (AKYBA_MCP). Outside Akyba there is none, and nothing starts.
+[ -n "$AKYBA_MCP" ] && [ -x "$AKYBA_MCP" ] || exit 1
+exec "$AKYBA_MCP"

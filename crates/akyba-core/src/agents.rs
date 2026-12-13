@@ -236,6 +236,36 @@ pub fn codex_turn_as_hook(notification: &serde_json::Value) -> Option<serde_json
     }))
 }
 
+/// The profile file `profile` with Akyba's simulator tools in it (`[mcp_servers.simulator]`), `mcp`
+/// being Akyba's MCP server; without one, without them. Codex starts a server with a bare
+/// environment, so the two variables that tell it which window and pane it serves are passed on.
+#[must_use]
+pub fn codex_with_simulator(profile: &str, mcp: Option<&str>) -> String {
+    use toml_edit::{Array, DocumentMut, Item, Table, value};
+    let mut document = profile.parse::<DocumentMut>().unwrap_or_default();
+    match mcp {
+        Some(program) => {
+            if !document.contains_table("mcp_servers") {
+                let mut servers = Table::new();
+                servers.set_implicit(true);
+                document.insert("mcp_servers", Item::Table(servers));
+            }
+            let mut server = Table::new();
+            server["command"] = value(program);
+            server["env_vars"] = value(Array::from_iter(["AKYBA_SOCKET", "AKYBA_PANE_ID"]));
+            // Installing an app can take a minute.
+            server["tool_timeout_sec"] = value(150);
+            document["mcp_servers"][crate::simulator::SERVER] = Item::Table(server);
+        }
+        None => {
+            if let Some(servers) = document.get_mut("mcp_servers").and_then(Item::as_table_mut) {
+                servers.remove(crate::simulator::SERVER);
+            }
+        }
+    }
+    document.to_string()
+}
+
 /// The settings Akyba gives each Antigravity session it starts, for that session only (`agy
 /// --settings`, never saved): its title command, `title`, which tells Akyba what the session is
 /// doing, and drawing inline, so the session's history stays in the pane's scrollback and the
@@ -426,6 +456,21 @@ mod tests {
         assert!(!codex_profile("", None, false).contains("notify ="));
         assert!(!profile.contains("status_line ="));
         assert!(codex_profile("", None, true).contains("status_line = [\"model-with-reasoning\", \"current-dir\""));
+    }
+
+    #[test]
+    fn codex_gets_the_simulator_tools_and_loses_them_again() {
+        let profile = codex_profile("", None, false);
+        let with = codex_with_simulator(&profile, Some("/Applications/Akyba.app/Contents/MacOS/akyba-mcp"));
+        assert!(
+            with.contains("[mcp_servers.simulator]\ncommand = \"/Applications/Akyba.app/Contents/MacOS/akyba-mcp\""),
+            "{with}"
+        );
+        assert!(with.contains("env_vars = [\"AKYBA_SOCKET\", \"AKYBA_PANE_ID\"]"));
+        assert_eq!(codex_with_simulator(&with, Some("/Applications/Akyba.app/Contents/MacOS/akyba-mcp")), with);
+        let own = "[mcp_servers.db]\ncommand = \"db-mcp\"\n";
+        let without = codex_with_simulator(&codex_with_simulator(own, Some("/x/akyba-mcp")), None);
+        assert!(without.contains("[mcp_servers.db]") && !without.contains("simulator"), "{without}");
     }
 
     #[test]

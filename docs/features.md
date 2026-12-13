@@ -214,6 +214,12 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   size and a phone's by a Chromium browser already on your Mac. Each set is kept with its branch and
   time, so two lie side by side. "Preview the app" shows a pane's running page in the editor panel,
   drawn again every few seconds.
+- **Simulator** (the pane's ⋯, or Pane → Simulator…): gives the pane's agent an iOS simulator to try
+  its own changes on. Choose one of the simulators running on your Mac; until you do, the agent can't
+  touch any, and a simulator belongs to one pane at a time. Its name shows in the pane's header, blue
+  while the agent uses it. The agent gets tools to see the screen (a screenshot and the elements on
+  it), tap, swipe, type, press buttons, and open, install and launch its app. They come with Claude
+  Code and Codex sessions Akyba starts, and need Xcode, nothing else.
 - **What the agent is told** (the pane's ⋯): everything the pane's agent is given, found as it finds
   it. For Claude Code: instruction files (`CLAUDE.md`, `CLAUDE.local.md`, and `AGENTS.md` where
   there's no `CLAUDE.md`), rules, skills, commands, subagents, hooks and MCP servers. For Codex:

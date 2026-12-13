@@ -21,6 +21,10 @@ bundle() {
   rm -rf "$app"
   mkdir -p "$out" "$app/Contents/MacOS" "$app/Contents/Resources"
   cp "$binary" "$app/Contents/MacOS/akyba"
+  # The agents' simulator tools: Akyba's MCP server, built with the app, and its hands on a
+  # simulator, built for both kinds of Mac.
+  cp "$(dirname "$binary")/akyba-mcp" "$app/Contents/MacOS/akyba-mcp"
+  sh scripts/akyba-sim.sh "$app/Contents/MacOS/akyba-sim"
   cp crates/akyba/assets/app/Akyba.icns "$app/Contents/Resources/Akyba.icns"
   # Sparkle, which Akyba loads at launch to update itself from the GitHub releases.
   sparkle=$(sh scripts/sparkle.sh)

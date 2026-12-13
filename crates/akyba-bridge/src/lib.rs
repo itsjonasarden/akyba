@@ -14,6 +14,8 @@ use serde_json::Value;
 
 /// How long a hook waits for Akyba's answer before it carries on without one.
 const ANSWER_TIMEOUT: Duration = Duration::from_millis(1500);
+/// How long a simulator tool waits: installing an app or reading a busy screen takes seconds.
+const TOOL_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_BODY: usize = 4 * 1024 * 1024;
 
 /// One hook event from an agent's session in a Akyba pane.
@@ -23,8 +25,12 @@ pub struct HookCall {
     /// The agent whose hook it is (`claude`, `codex`), as its hook script says; Claude Code's when
     /// it doesn't.
     pub agent: String,
-    /// The hook's input, as Claude Code sends it.
+    /// The hook's input, as Claude Code sends it; for a tool call, the MCP request (`method`,
+    /// `params`).
     pub input: Value,
+    /// A call from Akyba's MCP server (`POST /tools`), which an agent's simulator tools make, rather
+    /// than a hook.
+    pub tool: bool,
     answer: mpsc::Sender<String>,
 }
 
@@ -96,6 +102,7 @@ fn serve(stream: UnixStream, calls: &async_channel::Sender<HookCall>) {
         return;
     }
     let target = request_line.split_whitespace().nth(1).unwrap_or_default();
+    let tool = target.split('?').next() == Some("/tools");
     let pane = query_value(target, "pane").unwrap_or_default();
     let agent = query_value(target, "agent").unwrap_or_else(|| "claude".to_owned());
 
@@ -118,10 +125,10 @@ fn serve(stream: UnixStream, calls: &async_channel::Sender<HookCall>) {
 
     let answer = serde_json::from_slice(&body).ok().map_or_else(String::new, |input| {
         let (answer, answered) = mpsc::channel();
-        if calls.send_blocking(HookCall { pane, agent, input, answer }).is_err() {
+        if calls.send_blocking(HookCall { pane, agent, input, tool, answer }).is_err() {
             return String::new();
         }
-        answered.recv_timeout(ANSWER_TIMEOUT).unwrap_or_default()
+        answered.recv_timeout(if tool { TOOL_TIMEOUT } else { ANSWER_TIMEOUT }).unwrap_or_default()
     });
     let response = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
@@ -129,4 +136,21 @@ fn serve(stream: UnixStream, calls: &async_channel::Sender<HookCall>) {
     );
     let mut stream = stream;
     let _ = stream.write_all(response.as_bytes());
+}
+
+/// Asks the Akyba window on `socket` with a JSON `body` at `target` (`/tools?pane=3`), as the
+/// plugin's hooks do with curl, and returns its answer; `None` when it can't be reached or doesn't
+/// answer in `timeout`.
+pub fn ask(socket: &Path, target: &str, body: &str, timeout: Duration) -> Option<String> {
+    let mut stream = UnixStream::connect(socket).ok()?;
+    stream.set_read_timeout(Some(timeout)).ok()?;
+    let request = format!(
+        "POST {target} HTTP/1.1\r\nHost: akyba\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).ok()?;
+    let mut response = String::new();
+    stream.read_to_string(&mut response).ok()?;
+    let (_, answer) = response.split_once("\r\n\r\n")?;
+    Some(answer.to_owned())
 }

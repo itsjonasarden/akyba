@@ -88,7 +88,11 @@ pub fn describe(tool: &str, input: &Value) -> String {
         .map(str::to_owned)
         .or_else(|| input.as_object().and_then(|fields| fields.values().find_map(Value::as_str)).map(str::to_owned));
     let line = found.as_deref().and_then(first_line).unwrap_or_default();
-    match tool.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")) {
+    // A plugin's server is named after the plugin too (`plugin_akyba_simulator`): its own name reads.
+    let server_tool = tool.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")).map(|(server, name)| {
+        (server.strip_prefix("plugin_").and_then(|rest| rest.split_once('_')).map_or(server, |(_, own)| own), name)
+    });
+    match server_tool {
         Some((server, name)) if line.is_empty() => format!("{server}: {name}"),
         Some((server, name)) => format!("{server}: {name} · {line}"),
         None => line,
@@ -136,6 +140,10 @@ mod tests {
             "github: create_issue · Flaky test"
         );
         assert_eq!(describe("mcp__db__list", &json!({})), "db: list");
+        assert_eq!(
+            describe("mcp__plugin_akyba_simulator__tap", &json!({"label": "Sign in"})),
+            "simulator: tap · Sign in"
+        );
     }
 
     #[test]

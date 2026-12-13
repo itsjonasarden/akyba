@@ -1,5 +1,5 @@
 {
   "name": "akyba",
-  "description": "Tells the Akyba window a Claude session runs in what the session is doing, and lets Akyba name it after the ticket a command is about. Does nothing outside Akyba.",
+  "description": "Tells the Akyba window a Claude session runs in what the session is doing, lets Akyba name it after the ticket a command is about, and gives it the simulator tools for the iOS simulator chosen for its pane. Does nothing outside Akyba.",
   "version": "0.1.0"
 }
