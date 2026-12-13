@@ -6,7 +6,6 @@
 use std::collections::HashSet;
 
 use akyba_core::git::Staged;
-use akyba_core::layout::TabId;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::{Textarea, TextareaState};
@@ -16,14 +15,15 @@ use gpui_kit::{
 };
 
 use crate::chrome;
+use crate::queue_view::At;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 use crate::workspace::Workspace;
 use akyba_design::text;
 
-/// One pane a message could go to.
+/// One pane a message could go to: here, or on a linked Mac.
 pub struct Pane {
-    pub tab: TabId,
+    pub at: At,
     pub name: String,
     /// Where it works: the folder, and the branch.
     pub place: String,
@@ -44,14 +44,14 @@ pub enum Reach {
 pub struct BroadcastView {
     workspace: WeakEntity<Workspace>,
     panes: Vec<Pane>,
-    picked: HashSet<TabId>,
+    picked: HashSet<At>,
     message: Entity<TextareaState>,
     said: Option<String>,
 }
 
 impl BroadcastView {
     fn new(workspace: WeakEntity<Workspace>, panes: Vec<Pane>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let picked = panes.iter().filter(|pane| pane.reach == Reach::Agent).map(|pane| pane.tab).collect();
+        let picked = panes.iter().filter(|pane| pane.reach == Reach::Agent).map(|pane| pane.at.clone()).collect();
         // A spike can fill the message in.
         let typed = std::env::var("AKYBA_BROADCAST").unwrap_or_default();
         let message = cx.new(|cx| {
@@ -75,7 +75,8 @@ impl BroadcastView {
             cx.notify();
             return;
         }
-        let tabs: Vec<TabId> = self.panes.iter().map(|pane| pane.tab).filter(|tab| self.picked.contains(tab)).collect();
+        let tabs: Vec<At> =
+            self.panes.iter().map(|pane| pane.at.clone()).filter(|at| self.picked.contains(at)).collect();
         if tabs.is_empty() {
             self.said = Some("Pick a pane to send it to.".to_owned());
             cx.notify();
@@ -139,7 +140,7 @@ impl Render for BroadcastView {
 
 impl BroadcastView {
     fn row(&self, index: usize, pane: &Pane, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let tab = pane.tab;
+        let tab = pane.at.clone();
         let picked = self.picked.contains(&tab);
         let busy = matches!(pane.reach, Reach::Busy(_));
         let (what, tone) = match &pane.reach {
@@ -182,7 +183,7 @@ impl BroadcastView {
         }
         row.cursor_pointer().hover(|s| s.bg(theme::fill_hover())).on_click(cx.listener(move |this, _, _, cx| {
             if !this.picked.remove(&tab) {
-                this.picked.insert(tab);
+                this.picked.insert(tab.clone());
             }
             this.said = None;
             cx.notify();

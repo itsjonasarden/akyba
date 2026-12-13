@@ -23,7 +23,7 @@ use crate::workspace::Workspace;
 use akyba_design::text;
 
 /// Where a waiting agent is: a pane here, or a linked Mac's, by its key and the pane's id there.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub enum At {
     Here(TabId),
     There(u64, String),

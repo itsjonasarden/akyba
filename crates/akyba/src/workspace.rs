@@ -3979,20 +3979,64 @@ impl Workspace {
                 } else {
                     Reach::Busy(program.to_owned())
                 };
-                Some(Pane { tab, name: self.tab_name(tab, cx), place: self.place(tab, cx), reach })
+                Some(Pane {
+                    at: crate::queue_view::At::Here(tab),
+                    name: self.tab_name(tab, cx),
+                    place: self.place(tab, cx),
+                    reach,
+                })
+            })
+            .chain(Self::broadcast_panes_there(cx))
+            .collect()
+    }
+
+    /// Each linked Mac's panes, after this Mac's: an agent's reads the message as typed, a shell's
+    /// starts the agent with it.
+    fn broadcast_panes_there(cx: &gpui_kit::App) -> Vec<crate::broadcast_view::Pane> {
+        use crate::broadcast_view::{Pane, Reach};
+        let Some(machines) = cx.try_global::<crate::machines::Machines>() else { return Vec::new() };
+        machines
+            .list
+            .iter()
+            .flat_map(|machine| {
+                machine.panes.iter().map(|pane| {
+                    let repo =
+                        machine.repos.iter().find(|repo| repo.id == pane.repo).map_or("", |repo| repo.name.as_str());
+                    Pane {
+                        at: crate::queue_view::At::There(machine.key, pane.id.clone()),
+                        name: pane.name.clone(),
+                        place: format!("{repo} on {}", machine.saved.name),
+                        reach: if pane.agent.is_some() { Reach::Agent } else { Reach::Shell },
+                    }
+                })
             })
             .collect()
     }
 
     /// Sends one message to several panes, read again now in case one changed: typed into the
     /// agent, or starting Claude with it where there's only a shell. Busy panes are left alone.
-    pub fn send_to_panes(&mut self, tabs: &[TabId], message: &str, cx: &mut Context<Self>) {
+    pub fn send_to_panes(&mut self, tabs: &[crate::queue_view::At], message: &str, cx: &mut Context<Self>) {
         use crate::broadcast_view::Reach;
         for pane in self.broadcast_panes(cx) {
-            if !tabs.contains(&pane.tab) {
+            if !tabs.contains(&pane.at) {
                 continue;
             }
-            let Some(view) = self.terminals.get(&pane.tab) else { continue };
+            // A linked Mac's pane gets it as typed there, or the agent's start with it.
+            if let crate::queue_view::At::There(key, id) = &pane.at {
+                let text = match pane.reach {
+                    Reach::Agent => message.to_owned(),
+                    Reach::Shell => {
+                        let command = crate::agent_choice::current(cx).start(Some(message), settings::shell_quote);
+                        crate::agent_choice::as_typed(&command, cx)
+                    }
+                    Reach::Busy(_) => continue,
+                };
+                let paste = akyba_core::phone::protocol::FromPhone::Paste { pane: id.clone(), text, submit: true };
+                crate::machines::tell(*key, &paste, cx);
+                continue;
+            }
+            let crate::queue_view::At::Here(tab) = pane.at else { continue };
+            let Some(view) = self.terminals.get(&tab) else { continue };
             match pane.reach {
                 Reach::Agent => view.update(cx, |view, _| {
                     view.paste(message);
