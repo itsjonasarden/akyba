@@ -256,9 +256,10 @@ impl ChangesView {
                         .text_color(theme::color(color::INK_MUTED))
                         .child(conflicts.said.clone()),
                 )
-                // The button takes the card's width under the words, its label cut short with … in a
-                // narrow sidebar (the tooltip has it whole), so nothing runs past the card's edge.
-                .child(div().flex().flex_none().min_w_0().pl(mark_room).pt(len(space::SPACE_2)).child({
+                // The button spans the card inside its padding, from the mark's left edge to as far
+                // from the right; its label cuts short with … when even that's too narrow (the
+                // tooltip has it whole), so nothing runs past the card's edge.
+                .child(div().flex().flex_none().min_w_0().pt(len(space::SPACE_2)).child({
                     let label = format!("Resolve with {}", agent.name());
                     let tip = label.clone();
                     chrome::button("resolve-conflicts", label, None, true)
