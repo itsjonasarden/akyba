@@ -297,6 +297,33 @@ fn lit_panel_cut(glow: Option<akyba_design::Shadows>, corner: Cut) -> gpui_kit::
         .overflow_hidden()
 }
 
+/// A setting's slab, in Settings and in an automation's detail: notched along its top, what it
+/// holds `SPACE_4` from all four edges, as you see it (compact ones `SPACE_2` above and below). Its words
+/// go in `slab_words`, so the distance is to their letters rather than their line boxes.
+pub fn slab(compact: bool) -> gpui_kit::Div {
+    let akyba_design::SettingRows::Slabs = look().setting_rows;
+    let padding = len(if compact { space::SPACE_2 } else { space::SPACE_4 });
+    div()
+        .relative()
+        .pt(padding + px(3.)) // off-scale: the slab's top edge sits 3px under its notch
+        .pb(padding)
+        .px(len(space::SPACE_4))
+        .child(cut_surface(gpui_kit::transparent_black(), theme::tone(tone::FAINT), 0., 9., Cut::Row))
+}
+
+/// A slab's words (its title, and the line under it), trimmed to their letters: the title's
+/// capitals sit 2px into its line, and the last line's baseline 4px above its box (descenders
+/// hang into the padding, as they do on paper).
+pub fn slab_words() -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .mt(px(-2.)) // off-scale: the capitals' 2px inside their line
+        .mb(px(-4.)) // off-scale: the 4px under the last line's baseline
+}
+
 /// A card with no strip: just content, edge to edge (a list, an empty state).
 pub fn card() -> gpui_kit::Div {
     panel().p_0()

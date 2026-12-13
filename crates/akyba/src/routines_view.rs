@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use akyba_core::agents::Agent;
 use akyba_core::routines::{self, Book, Routine, Run, Schedule};
-use akyba_design::{color, icon, space, tone};
+use akyba_design::{color, icon, space};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -978,12 +978,14 @@ fn list_line(
 /// A setting on the right, as Settings draws its rows: its title (and a line under it) on the left
 /// and its control on the right, or under them when `wide`.
 fn slab(title: &'static str, detail: Option<String>, control: AnyElement, wide: bool) -> AnyElement {
-    let words = div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .child(div().text_scale(text::LABEL).font_weight(FontWeight::MEDIUM).child(title))
+    let words = chrome::slab_words()
+        .child(
+            div()
+                .text_scale(text::LABEL)
+                .line_height(px(text::LABEL.line_height))
+                .font_weight(FontWeight::MEDIUM)
+                .child(title),
+        )
         .children(detail.filter(|detail| !detail.is_empty()).map(|detail| {
             div()
                 .text_scale(text::META)
@@ -991,10 +993,7 @@ fn slab(title: &'static str, detail: Option<String>, control: AnyElement, wide: 
                 .text_color(theme::color(color::INK_MUTED))
                 .child(detail)
         }));
-    let line =
-        div().relative().pt(len(space::SPACE_3) + px(3.)).pb(len(space::SPACE_3)).px(len(space::SPACE_4)).child(
-            chrome::cut_surface(gpui_kit::transparent_black(), theme::tone(tone::FAINT), 0., 9., chrome::Cut::Row),
-        );
+    let line = chrome::slab(false);
     if wide {
         line.flex().flex_col().gap(len(space::SPACE_2)).child(words).child(control).into_any_element()
     } else {

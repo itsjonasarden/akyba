@@ -22,7 +22,6 @@ use akyba_core::agents::Agent;
 use akyba_core::tracker::Scope;
 use akyba_design::icon;
 use akyba_design::text;
-use akyba_design::tone;
 
 use crate::workspace::Workspace;
 
@@ -1399,13 +1398,15 @@ impl SettingsView {
         if let Some((open, act)) = row.plain {
             return Self::render_plain(row.title, open, act, row.forget, index);
         }
-        let words = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
+        let words = chrome::slab_words()
             .gap(len(space::SPACE_0))
-            .child(div().text_scale(text::LABEL).font_weight(FontWeight::MEDIUM).child(row.title))
+            .child(
+                div()
+                    .text_scale(text::LABEL)
+                    .line_height(px(text::LABEL.line_height))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(row.title),
+            )
             .when(!row.detail.is_empty() && !row.compact, |words| {
                 words.child(
                     div()
@@ -1415,23 +1416,9 @@ impl SettingsView {
                         .child(row.detail),
                 )
             });
-        let padding = len(if row.compact { space::SPACE_2 } else { space::SPACE_3 });
-        // Each setting its own slab, notched along the top, a few pixels from the next.
-        let akyba_design::SettingRows::Slabs = chrome::look().setting_rows;
-        let line = div()
-            .id(("setting", index))
-            .relative()
-            .pt(padding + px(3.))
-            .pb(padding)
-            .px(len(space::SPACE_4))
-            .when(index > 0, |line| line.mt(len(space::SPACE_1)))
-            .child(chrome::cut_surface(
-                gpui_kit::transparent_black(),
-                theme::tone(tone::FAINT),
-                0.,
-                9.,
-                chrome::Cut::Row,
-            ));
+        // Each setting its own slab, a few pixels from the next.
+        let line =
+            chrome::slab(row.compact).id(("setting", index)).when(index > 0, |line| line.mt(len(space::SPACE_1)));
         if row.wide {
             line.flex().flex_col().gap(len(space::SPACE_2)).child(words).child(row.control).into_any_element()
         } else {
