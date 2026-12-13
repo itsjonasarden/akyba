@@ -377,8 +377,15 @@ fn choices() -> impl IntoElement {
         ))
         .child(chrome::dropdown("repository", "acme-web", false))
         .child(chrome::name_with_tag("Main", Some("Default".into())).text_scale(text::LABEL))
-        .child(chrome::switch("on", true, |_, _, _| {}))
-        .child(chrome::switch("off", false, |_, _, _| {}))
+        // The two switches side by side, so the row reads as one.
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .gap(len(space::SPACE_2))
+                .child(chrome::switch("on", true, |_, _, _| {}))
+                .child(chrome::switch("off", false, |_, _, _| {})),
+        )
 }
 
 fn menu(cx: &gpui_kit::App) -> AnyElement {
