@@ -11,6 +11,7 @@ struct MacScreen: View {
     @State private var model = Model()
     @State private var simulatorWanted = false
     @State private var simulator: Simulator?
+    @State private var ticketsOf: Repo?
     let session: MacSession
 
     var body: some View {
@@ -56,6 +57,9 @@ struct MacScreen: View {
             }
         }
         .fullScreenCover(item: $simulator) { SimulatorScreen(session: session, simulator: $0) }
+        .sheet(item: $ticketsOf) { repo in
+            TicketsSheet(repo: repo, session: session) { model.opened = PaneLink(id: $0) }
+        }
         .task {
             // For screenshots driven by a script: `-akybaShowMenu new|mac|remove`.
             try? await Task.sleep(for: .seconds(3))
@@ -66,6 +70,8 @@ struct MacScreen: View {
             switch UserDefaults.standard.string(forKey: "akybaShowMenu") {
             case "new":
                 menus.openOnAppear = "new"
+            case "tickets":
+                ticketsOf = session.repos.first { $0.tracker != nil }
             case "remove":
                 if case .item(let item) = macMenu.first { item.action() }
             default: break
@@ -120,7 +126,7 @@ struct MacScreen: View {
                     VStack(spacing: Spacing.between) {
                         SectionLabel(text: String(localized: "Panes"))
                         ForEach(session.repos) { repo in
-                            RepoCard(repo: repo, panes: session.panes.filter { $0.repo == repo.id }, open: { model.opened = PaneLink(id: $0) }) { agent in
+                            RepoCard(repo: repo, panes: session.panes.filter { $0.repo == repo.id }, agents: session.agents, open: { model.opened = PaneLink(id: $0) }, tickets: { ticketsOf = repo }) { agent in
                                 session.newPane(in: repo.id, agent: agent)
                             }
                         }
@@ -159,7 +165,11 @@ private struct RepoCard: View {
     @Environment(\.theme) private var theme
     let repo: Repo
     let panes: [Pane]
+    /// The agents the Mac has, offered first.
+    let agents: [Agent]
     let open: (String) -> Void
+    /// The repo's tickets, when a tracker is connected.
+    let tickets: () -> Void
     let new: (Agent?) -> Void
 
     var body: some View {
@@ -170,13 +180,16 @@ private struct RepoCard: View {
                     .foregroundStyle(theme.palette.ink.color)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
+                // Everything that starts something, under one +: the Mac's agents, a terminal, and
+                // an agent on a ticket when a tracker is connected.
                 MenuButton(testName: "new", accessibilityLabel: String(localized: "New in \(repo.name)")) {
-                    [
-                        .item(.init(icon: "bot", title: Agent.claude.displayName) { new(.claude) }),
-                        .item(.init(icon: "bot", title: Agent.codex.displayName) { new(.codex) }),
-                        .separator(),
-                        .item(.init(icon: "square-terminal", title: String(localized: "Terminal")) { new(nil) }),
-                    ]
+                    var entries: [Menus.Entry] = agents.map { agent in .item(.init(icon: agent.icon, title: agent.displayName) { new(agent) }) }
+                    entries.append(.item(.init(icon: "square-terminal", title: String(localized: "Terminal")) { new(nil) }))
+                    if let tracker = repo.tracker {
+                        entries.append(.separator())
+                        entries.append(.item(.init(icon: "tag", title: String(localized: "From a ticket"), detail: tracker, action: tickets)))
+                    }
+                    return entries
                 } label: {
                     AkybaIcon(name: "plus", size: IconSize.control)
                         .foregroundStyle(theme.palette.ink.color)
@@ -213,10 +226,15 @@ struct PaneRow: View {
                     .textStyle(.name)
                     .foregroundStyle(theme.palette.ink.color)
                     .lineLimit(1)
-                Text(waiting ?? pane.agent?.displayName ?? String(localized: "Terminal"))
-                    .textStyle(.secondary)
-                    .foregroundStyle(pane.state == .needsYou && waiting != nil ? theme.palette.orange.color : theme.palette.inkMuted.color)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    // The agent by its own mark, as everywhere it's named.
+                    AkybaIcon(name: pane.agent?.icon ?? "square-terminal", size: 13)
+                        .foregroundStyle(theme.palette.inkMuted.color)
+                    Text(waiting ?? pane.agent?.displayName ?? String(localized: "Terminal"))
+                        .textStyle(.secondary)
+                        .foregroundStyle(pane.state == .needsYou && waiting != nil ? theme.palette.orange.color : theme.palette.inkMuted.color)
+                        .lineLimit(1)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: Spacing.between) {

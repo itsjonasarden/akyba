@@ -44,6 +44,10 @@ final class MacSession {
     private(set) var diffs: [String: FileDiff] = [:]
     /// Each pane's conversation so far, its pages joined, oldest first.
     private(set) var conversations: [String: Conversation] = [:]
+    /// Each repo's tickets, by repo id, as last read.
+    private(set) var tickets: [String: TicketList] = [:]
+    /// The agents installed on the Mac, in its order.
+    private(set) var agents: [Agent] = Agent.allCases
     /// Subagents' conversations, by the subagent's id.
     private(set) var subagentPages: [String: Conversation] = [:]
     /// The file last opened, waiting to be shown.
@@ -198,8 +202,10 @@ final class MacSession {
             tokens.delete(for: mac.id)
             status = .waitingForAllow
             send(.pair(name: UIDevice.current.name, code: pairingCode))
-        case .panes(let repos, let panes):
+        case .panes(let repos, let panes, let agents):
             self.repos = repos
+            // An older Mac doesn't say: both are offered.
+            self.agents = agents ?? Agent.allCases
             self.panes = MacSession.dressedForTesting(panes)
             activity.update(mac: macName ?? mac.name, panes: panes)
         case .attached(let pane, let cols, let rows, let yours), .resized(let pane, let cols, let rows, let yours):
@@ -209,6 +215,8 @@ final class MacSession {
             sizes[pane] = nil
         case .opened(let pane):
             openedPane = pane
+        case .tickets(let list):
+            tickets[list.repo] = list
         case .failed(let message):
             notice = message
         case .changes(let changes):
@@ -552,6 +560,16 @@ final class MacSession {
 
     func newPane(in repo: String, agent: Agent?) {
         send(.newPane(repo: repo, agent: agent))
+    }
+
+    /// Reads a repo's tickets again; what was read before shows meanwhile.
+    func askTickets(_ repo: String) {
+        send(.tickets(repo: repo))
+    }
+
+    /// Starts an agent on a ticket; the new pane opens when the Mac says it's there.
+    func startTicket(_ key: String, in repo: String, agent: Agent? = nil) {
+        send(.startTicket(repo: repo, key: key, agent: agent))
     }
 
     func pane(_ id: String) -> Pane? {

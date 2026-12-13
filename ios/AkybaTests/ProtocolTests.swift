@@ -15,7 +15,7 @@ struct ProtocolTests {
           {"id":"4294967297-3","repo":"/code/acme-web","name":"zsh","state":"shell","agent":null,"waiting":null,"details":{}}]}
         """
         let message = try JSONDecoder().decode(MacMessage.self, from: Data(json.utf8))
-        guard case .panes(let repos, let panes) = message else {
+        guard case .panes(let repos, let panes, _) = message else {
             Issue.record("not a pane list: \(message)")
             return
         }
@@ -161,6 +161,19 @@ struct ProtocolTests {
         #expect(subagent.agentID == "a1")
         let asked = try JSONSerialization.jsonObject(with: JSONEncoder().encode(PhoneMessage.conversation(pane: "1-2", before: nil, agent: "a1"))) as? [String: Any]
         #expect(asked?["agent"] as? String == "a1")
+    }
+
+    @Test func readsTicketsAndAsksToStartOne() throws {
+        let message = try JSONDecoder().decode(MacMessage.self, from: Data(##"{"type":"tickets","repo":"/r","tracker":"ClickUp","tickets":[{"key":"ABC-123","title":"Round VAT","status":"In progress","status_color":"#3b82f6","url":"https://example.com/ABC-123","pane":"1-2"},{"key":"ABC-131","title":"Archived rows","status":"To do"}]}"##.utf8))
+        guard case .tickets(let list) = message else { Issue.record("not tickets"); return }
+        #expect(list.tracker == "ClickUp")
+        #expect(list.tickets.map(\.key) == ["ABC-123", "ABC-131"])
+        #expect(list.tickets[0].pane == "1-2")
+        #expect(list.tickets[1].pane == nil)
+        let asked = try JSONSerialization.jsonObject(with: JSONEncoder().encode(PhoneMessage.startTicket(repo: "/r", key: "ABC-131", agent: .codex))) as? [String: Any]
+        #expect(asked?["type"] as? String == "start_ticket")
+        #expect(asked?["key"] as? String == "ABC-131")
+        #expect(asked?["agent"] as? String == "codex")
     }
 
     @Test func countsWorkingAgentsInWords() {

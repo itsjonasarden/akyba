@@ -19,6 +19,10 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     case sendReviewComments(pane: String)
     case sendCheckFailure(pane: String, check: String)
     case newPane(repo: String, agent: Agent?)
+    /// A repo's tickets, from the tracker the Mac has connected.
+    case tickets(repo: String)
+    /// Starts an agent on a ticket, as the Mac's own Start does.
+    case startTicket(repo: String, key: String, agent: Agent?)
     case registerPush(device: String?, activity: String?, activityStart: String?, key: String?)
     case choose(pane: String, key: String)
     /// A pane's changed files, uncommitted or since its branch left its base.
@@ -108,6 +112,14 @@ nonisolated extension PhoneMessage: Encodable {
             try container.encode("new_pane", forKey: .type)
             try container.encode(repo, forKey: .repo)
             try container.encode(agent?.rawValue, forKey: .agent)
+        case .tickets(let repo):
+            try container.encode("tickets", forKey: .type)
+            try container.encode(repo, forKey: .repo)
+        case .startTicket(let repo, let key, let agent):
+            try container.encode("start_ticket", forKey: .type)
+            try container.encode(repo, forKey: .repo)
+            try container.encode(key, forKey: .key)
+            try container.encodeIfPresent(agent, forKey: .agent)
         case .registerPush(let device, let activity, let activityStart, let key):
             try container.encode("register_push", forKey: .type)
             try container.encodeIfPresent(device, forKey: .device)
@@ -187,7 +199,7 @@ nonisolated enum MacMessage: Equatable, Sendable {
     case paired(token: String)
     case refused
     case unpaired
-    case panes(repos: [Repo], panes: [Pane])
+    case panes(repos: [Repo], panes: [Pane], agents: [Agent]?)
     case attached(pane: String, cols: Int, rows: Int, yours: Bool)
     case resized(pane: String, cols: Int, rows: Int, yours: Bool)
     case closed(pane: String)
@@ -196,6 +208,7 @@ nonisolated enum MacMessage: Equatable, Sendable {
     case changes(Changes)
     case diff(FileDiff)
     case conversation(Conversation)
+    case tickets(TicketList)
     /// The newest page of a followed pane's conversation, then `chatUpdate` as it grows.
     case chat(Conversation)
     /// New or changed turns of a followed pane, to put in by id.
@@ -214,7 +227,7 @@ nonisolated enum MacMessage: Equatable, Sendable {
 
 nonisolated extension MacMessage: Decodable {
     private enum Keys: String, CodingKey {
-        case type, mac, token, repos, panes, pane, cols, rows, yours, message
+        case type, mac, token, repos, panes, pane, cols, rows, yours, message, agents
     }
 
     init(from decoder: Decoder) throws {
@@ -231,7 +244,8 @@ nonisolated extension MacMessage: Decodable {
         case "panes":
             self = .panes(
                 repos: try container.decode([Repo].self, forKey: .repos),
-                panes: try container.decode([Pane].self, forKey: .panes)
+                panes: try container.decode([Pane].self, forKey: .panes),
+                agents: (try? container.decodeIfPresent([String].self, forKey: .agents))?.compactMap(Agent.init(rawValue:))
             )
         case "attached":
             self = .attached(
@@ -259,6 +273,8 @@ nonisolated extension MacMessage: Decodable {
             self = .diff(try FileDiff(from: decoder))
         case "conversation":
             self = .conversation(try Conversation(from: decoder))
+        case "tickets":
+            self = .tickets(try TicketList(from: decoder))
         case "chat":
             self = .chat(try Conversation(from: decoder))
         case "chat_update":
@@ -298,12 +314,84 @@ nonisolated enum Agent: String, Codable, Equatable, Sendable, CaseIterable {
         case .codex: "Codex"
         }
     }
+
+    /// Its own mark, in the icon set.
+    var icon: String { rawValue }
 }
 
 /// A repo open on the Mac.
 nonisolated struct Repo: Decodable, Equatable, Sendable, Identifiable {
     let id: String
     let name: String
+    /// The tracker its tickets come from ("ClickUp"), when one is connected.
+    var tracker: String?
+}
+
+/// A repo's tickets, as the Mac's Tickets panel lists them.
+nonisolated struct TicketList: Decodable, Equatable, Sendable {
+    let repo: String
+    let tracker: String?
+    let tickets: [Item]
+    /// The tracker's own words when it couldn't be read.
+    let error: String?
+    /// The Mac is reading the trackers again; a newer list follows.
+    var loading = false
+
+    struct Item: Decodable, Equatable, Sendable, Identifiable {
+        let key: String
+        let title: String
+        let status: String
+        let statusColor: String?
+        /// Where it stands, for trackers without status colours: "to_do", "doing", "done".
+        var stage: String?
+        let url: URL?
+        /// The pane already working on it.
+        let pane: String?
+        var id: String { key }
+
+        private enum CodingKeys: String, CodingKey {
+            case key, title, status, url, pane, stage
+            case statusColor = "status_color"
+        }
+
+        init(key: String, title: String, status: String, statusColor: String?, url: URL?, pane: String?) {
+            self.key = key
+            self.title = title
+            self.status = status
+            self.statusColor = statusColor
+            self.url = url
+            self.pane = pane
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            key = try container.decode(String.self, forKey: .key)
+            title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
+            status = try container.decodeIfPresent(String.self, forKey: .status) ?? ""
+            statusColor = try container.decodeIfPresent(String.self, forKey: .statusColor)
+            stage = try container.decodeIfPresent(String.self, forKey: .stage)
+            url = try? container.decodeIfPresent(URL.self, forKey: .url)
+            pane = try container.decodeIfPresent(String.self, forKey: .pane)
+        }
+    }
+
+    init(repo: String, tracker: String?, tickets: [Item], error: String? = nil) {
+        self.repo = repo
+        self.tracker = tracker
+        self.tickets = tickets
+        self.error = error
+    }
+
+    private enum CodingKeys: String, CodingKey { case repo, tracker, tickets, error, loading }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        repo = try container.decode(String.self, forKey: .repo)
+        tracker = try container.decodeIfPresent(String.self, forKey: .tracker)
+        tickets = (try? container.decodeIfPresent([Item].self, forKey: .tickets)) ?? []
+        error = try container.decodeIfPresent(String.self, forKey: .error)
+        loading = try container.decodeIfPresent(Bool.self, forKey: .loading) ?? false
+    }
 }
 
 /// One pane on the Mac.
