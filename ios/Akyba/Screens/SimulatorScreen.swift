@@ -32,6 +32,7 @@ struct SimulatorScreen: View {
                 ZStack {
                     if let frame {
                         Image(uiImage: frame).resizable().interpolation(.medium)
+                        AgentTouches(touches: session.touches.filter { $0.touch.udid == simulator.udid }, scale: size.width / max(simulator.width, 1))
                     } else {
                         Color.tone(Tone.track)
                         Text("Waiting for the simulator…")
@@ -48,13 +49,10 @@ struct SimulatorScreen: View {
             .padding(.horizontal, Spacing.edge)
             if !session.simulatorsControl {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("To use it from here, install AXe on your Mac:")
+                    // Akyba on the Mac touches simulators itself; one that can't is older.
+                    Text("To use it from here, update Akyba on your Mac.")
                         .textStyle(.secondary)
                         .foregroundStyle(theme.palette.inkMuted.color)
-                    Text(verbatim: "brew install cameroncooke/axe/axe")
-                        .font(.custom("JetBrainsMonoRoman-Regular", size: 13, relativeTo: .footnote))
-                        .foregroundStyle(theme.palette.ink.color)
-                        .textSelection(.enabled)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, Spacing.edge)
@@ -129,5 +127,37 @@ struct SimulatorScreen: View {
 
     private func press(_ button: String) {
         session.input(SimInput(udid: simulator.udid, action: .button, button: button))
+    }
+}
+
+/// Where the agent touched, for a moment: a blue ring that fades over a second, and a short blue
+/// line for a swipe, ending in its ring.
+private struct AgentTouches: View {
+    @Environment(\.theme) private var theme
+    let touches: [TimedTouch]
+    let scale: CGFloat
+
+    var body: some View {
+        TimelineView(.animation) { context in
+            Canvas { canvas, _ in
+                for timed in touches {
+                    let age = context.date.timeIntervalSince(timed.at)
+                    guard age < 1 else { continue }
+                    let fade = 1 - age
+                    let start = CGPoint(x: timed.touch.x * scale, y: timed.touch.y * scale)
+                    let end = CGPoint(x: (timed.touch.x2 ?? timed.touch.x) * scale, y: (timed.touch.y2 ?? timed.touch.y) * scale)
+                    let blue = theme.palette.blue.color.opacity(fade)
+                    if timed.touch.kind == .swipe {
+                        var line = Path()
+                        line.move(to: start)
+                        line.addLine(to: end)
+                        canvas.stroke(line, with: .color(blue), lineWidth: 3)
+                    }
+                    let radius = 14 + 10 * age
+                    canvas.stroke(Path(ellipseIn: CGRect(x: end.x - radius, y: end.y - radius, width: radius * 2, height: radius * 2)), with: .color(blue), lineWidth: 2)
+                }
+            }
+        }
+        .allowsHitTesting(false)
     }
 }

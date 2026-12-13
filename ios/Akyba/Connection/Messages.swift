@@ -59,6 +59,12 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     case simulators
     /// The Mac's automations: agents it starts on a schedule.
     case automations
+    /// Starts the pane's agent again on another account of the same agent, where the last one stopped.
+    case continueOn(pane: String, account: String)
+    /// Hands the pane's checkout's git conflicts to its agent, as the Mac's Resolve button does.
+    case resolveConflicts(pane: String)
+    /// Closes a pane on the Mac: what runs in it stops.
+    case closePane(pane: String)
     /// Starts or stops the Mac's stats (CPU, memory, network, disk, heat).
     case stats(watch: Bool)
     /// Runs an automation now, as its Run now on the Mac does.
@@ -76,7 +82,7 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
 nonisolated extension PhoneMessage: Encodable {
     private enum Keys: String, CodingKey {
         case type, token, name, pane, cols, rows, text, allow, check, repo, agent
-        case submit, group, number, on
+        case submit, group, number, on, account
         case device, activity, key, scope, path, before, code, follow, udid, watch, width, id, upload, mime, size, insert, sha256, offset, length
         case activityStart = "activity_start"
     }
@@ -227,6 +233,16 @@ nonisolated extension PhoneMessage: Encodable {
             try container.encode("simulators", forKey: .type)
         case .automations:
             try container.encode("automations", forKey: .type)
+        case .continueOn(let pane, let account):
+            try container.encode("continue_on", forKey: .type)
+            try container.encode(pane, forKey: .pane)
+            try container.encode(account, forKey: .account)
+        case .resolveConflicts(let pane):
+            try container.encode("resolve_conflicts", forKey: .type)
+            try container.encode(pane, forKey: .pane)
+        case .closePane(let pane):
+            try container.encode("close_pane", forKey: .type)
+            try container.encode(pane, forKey: .pane)
         case .stats(let watch):
             try container.encode("stats", forKey: .type)
             try container.encode(watch, forKey: .watch)
@@ -277,12 +293,14 @@ nonisolated enum MacMessage: Equatable, Sendable {
     case chatUpdate(pane: String, turns: [Conversation.Turn], agents: [Subagent]?, model: String?, context: Double?)
     case file(PaneFile)
     case commands(SlashCommands)
-    /// The running simulators, and whether the Mac can touch them (AXe installed).
+    /// The running simulators, and whether this Mac's Akyba can touch them.
     case simulators([Simulator], control: Bool)
     /// The Mac's automations, as it lists them.
     case automations([Automation])
     /// How busy and how warm the Mac is.
     case stats(MachineStats)
+    /// An agent's tap or swipe on a simulator this phone watches, to show where it touched.
+    case simTouch(SimTouch)
     case image(PaneImage)
     case uploadReady(upload: String)
     case uploaded(upload: String, path: String, attached: Int)
@@ -364,6 +382,8 @@ nonisolated extension MacMessage: Decodable {
         case "upload_failed":
             let answer = try UploadAnswer(from: decoder)
             self = .uploadFailed(upload: answer.upload, message: answer.message ?? "")
+        case "sim_touch":
+            self = .simTouch(try SimTouch(from: decoder))
         case "stats":
             self = .stats(try MachineStats(from: decoder))
         case "automations":
@@ -686,12 +706,15 @@ nonisolated struct Details: Decodable, Equatable, Sendable {
     var pullRequest: PullRequest?
     var checks: [CheckRun] = []
     var reviewComments: Int = 0
+    /// Its account ran out: which, why, and the same agent's other accounts it can carry on with.
+    var limit: PaneLimit?
 
     private enum Keys: String, CodingKey {
         case ticket
         case pullRequest = "pull_request"
         case checks
         case reviewComments = "review_comments"
+        case limit
     }
 
     init(ticket: Ticket? = nil, pullRequest: PullRequest? = nil, checks: [CheckRun] = [], reviewComments: Int = 0) {
@@ -707,6 +730,7 @@ nonisolated struct Details: Decodable, Equatable, Sendable {
         pullRequest = try container.decodeIfPresent(PullRequest.self, forKey: .pullRequest)
         checks = try container.decodeIfPresent([CheckRun].self, forKey: .checks) ?? []
         reviewComments = try container.decodeIfPresent(Int.self, forKey: .reviewComments) ?? 0
+        limit = try? container.decodeIfPresent(PaneLimit.self, forKey: .limit)
     }
 }
 
@@ -778,9 +802,11 @@ nonisolated struct Changes: Decodable, Equatable, Sendable {
     let files: [ChangedFile]
     /// More files changed than were sent.
     let truncated: Bool
+    /// A merge, rebase, cherry-pick or revert that stopped on conflicts, when one did.
+    var conflicts: Conflicts?
 
     private enum CodingKeys: String, CodingKey {
-        case pane, scope, branch, files, truncated
+        case pane, scope, branch, files, truncated, conflicts
     }
 
     init(from decoder: Decoder) throws {
@@ -790,7 +816,57 @@ nonisolated struct Changes: Decodable, Equatable, Sendable {
         branch = try container.decodeIfPresent(String.self, forKey: .branch)
         files = try container.decode([ChangedFile].self, forKey: .files)
         truncated = try container.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
+        conflicts = try? container.decodeIfPresent(Conflicts.self, forKey: .conflicts)
     }
+}
+
+/// Git stopped on conflicts: what stopped (in the Mac's words) and in which files.
+nonisolated struct Conflicts: Decodable, Equatable, Sendable {
+    var operation: String?
+    var said: String?
+    var files: [String] = []
+
+    private enum CodingKeys: String, CodingKey { case operation, said, files }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        operation = try container.decodeIfPresent(String.self, forKey: .operation)
+        said = try container.decodeIfPresent(String.self, forKey: .said)
+        files = try container.decodeIfPresent([String].self, forKey: .files) ?? []
+    }
+}
+
+/// A pane's account hit its limit: "Work" ran out of its "5-hour limit", and these accounts of the
+/// same agent can carry on.
+nonisolated struct PaneLimit: Decodable, Equatable, Sendable {
+    struct Account: Decodable, Equatable, Sendable, Identifiable {
+        let id: String
+        let name: String
+    }
+
+    let from: String
+    let limit: String
+    var to: [Account] = []
+
+    private enum CodingKeys: String, CodingKey { case from, limit, to }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        from = try container.decodeIfPresent(String.self, forKey: .from) ?? ""
+        limit = try container.decodeIfPresent(String.self, forKey: .limit) ?? ""
+        to = (try? container.decodeIfPresent([Account].self, forKey: .to)) ?? []
+    }
+}
+
+/// Where an agent touched a simulator, in its points: a tap at x, y, or a swipe on to x2, y2.
+nonisolated struct SimTouch: Decodable, Equatable, Sendable {
+    enum Kind: String, Decodable, Sendable { case tap, swipe }
+    let udid: String
+    let kind: Kind
+    let x: Double
+    let y: Double
+    var x2: Double?
+    var y2: Double?
 }
 
 nonisolated struct ChangedFile: Decodable, Equatable, Sendable, Identifiable {
@@ -1120,9 +1196,11 @@ nonisolated struct Simulator: Decodable, Equatable, Hashable, Identifiable, Send
     let runtime: String?
     let width: Double
     let height: Double
+    /// The pane whose agent may use it, when one may.
+    var pane: String?
     var id: String { udid }
 
-    private enum CodingKeys: String, CodingKey { case udid, name, runtime, width, height }
+    private enum CodingKeys: String, CodingKey { case udid, name, runtime, width, height, pane }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -1131,6 +1209,7 @@ nonisolated struct Simulator: Decodable, Equatable, Hashable, Identifiable, Send
         runtime = try container.decodeIfPresent(String.self, forKey: .runtime)
         width = try container.decodeIfPresent(Double.self, forKey: .width) ?? 402
         height = try container.decodeIfPresent(Double.self, forKey: .height) ?? 874
+        pane = try container.decodeIfPresent(String.self, forKey: .pane)
     }
 }
 

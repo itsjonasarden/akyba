@@ -25,6 +25,12 @@ struct PaneScreen: View {
 
     var body: some View {
         let pane = session.pane(model.paneID)
+        content(pane)
+            // Its changes carry any git conflicts, so the strip shows when there are some.
+            .task(id: model.paneID) { session.askChanges(model.paneID) }
+    }
+
+    @ViewBuilder private func content(_ pane: Pane?) -> some View {
         VStack(spacing: 0) {
             Header(title: pane?.name ?? "", subtitle: pane.map(subtitle), titleMenu: { switcher }) {
                 // Only when there's something in it: a ⋯ that opens onto nothing is a button too many.
@@ -40,6 +46,16 @@ struct PaneScreen: View {
                 DetailsRow(pane: pane, session: session)
                     .padding(.horizontal, Spacing.edge - 6)
                     .padding(.bottom, Spacing.between)
+                if let limit = pane.details.limit, let first = limit.to.first {
+                    LimitStrip(limit: limit, first: first) { session.continueOn(pane.id, account: $0) }
+                        .padding(.horizontal, Spacing.edge)
+                        .padding(.bottom, Spacing.between)
+                }
+                if let conflicts = session.changes[pane.id]?.conflicts, !conflicts.files.isEmpty {
+                    ConflictsStrip(conflicts: conflicts, agent: pane.agent) { session.resolveConflicts(pane.id) }
+                        .padding(.horizontal, Spacing.edge)
+                        .padding(.bottom, Spacing.between)
+                }
             }
             Group {
                 if pane?.agent != nil && !chatUnavailable {
@@ -325,7 +341,14 @@ struct PaneScreen: View {
         if !work.isEmpty {
             entries.append(.header(String(localized: "This work")))
             entries += work
+            entries.append(.separator())
         }
+        // Closing stops what runs in it, on the Mac: it asks first, with what it costs.
+        entries.append(.item(.init(icon: "x", title: String(localized: "Close the pane"), role: .destructive) {
+            menus.confirm(String(localized: "Close \(pane.name)?"), words: String(localized: "What runs in it stops on the Mac. Its files stay as they are."), action: String(localized: "Close")) {
+                session.closePane(pane.id)
+            }
+        }))
         return entries
     }
 }
@@ -360,6 +383,16 @@ private struct DetailsRow: View {
                     Button { openURL(pullRequest.url) } label: { PullRequestMark(pullRequest: pullRequest).chip() }
                         .buttonStyle(.plain)
                         .accessibilityLabel(Text(pullRequest.checks == .failed ? "Pull request \(pullRequest.number), checks failed" : "Pull request \(pullRequest.number)"))
+                    // While its checks fail, one tap sends them to the agent, as the Mac's wrench does.
+                    if pullRequest.checks == .failed {
+                        Button { session.fixCI(pane.id) } label: {
+                            AkybaIcon(name: "wrench", size: IconSize.inline)
+                                .foregroundStyle(theme.palette.inkMuted.color)
+                                .chip()
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text("Send the failed checks to the agent"))
+                    }
                     if let preview = pullRequest.preview {
                         Button { if let url = preview.url { openURL(url) } } label: {
                             AkybaIcon(name: "external-link", size: IconSize.inline)
@@ -621,5 +654,70 @@ private struct AttachedRow: View {
                     .foregroundStyle(theme.palette.inkFaint.color)
             }
         }
+    }
+}
+
+/// The pane's account ran out: which and why, and carrying on with another account of the same
+/// agent (the first one offered, the others under a ⌄). Never on its own.
+private struct LimitStrip: View {
+    @Environment(\.theme) private var theme
+    let limit: PaneLimit
+    let first: PaneLimit.Account
+    let carryOn: (String) -> Void
+
+    var body: some View {
+        HStack(spacing: Spacing.between) {
+            Text("\(limit.from) hit its \(limit.limit).")
+                .textStyle(.secondary)
+                .foregroundStyle(theme.palette.inkMuted.color)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(String(localized: "Continue on \(first.name)")) { carryOn(first.id) }
+                .buttonStyle(.akybaCompact)
+            if limit.to.count > 1 {
+                MenuButton(accessibilityLabel: String(localized: "Continue on another account")) {
+                    [.header(String(localized: "Continue on"))] + limit.to.map { account in
+                        .item(.init(title: account.name) { carryOn(account.id) })
+                    }
+                } label: {
+                    AkybaIcon(name: "chevron-down", size: IconSize.inline)
+                        .foregroundStyle(theme.palette.inkMuted.color)
+                        .frame(width: Size.compactButton, height: Size.compactButton)
+                }
+            }
+        }
+        .padding(.horizontal, Spacing.edge)
+        .padding(.vertical, Spacing.between)
+        .panel()
+    }
+}
+
+/// Git stopped on conflicts in this pane's checkout: how many files, what stopped, and handing them
+/// to the agent. Orange: it needs you.
+private struct ConflictsStrip: View {
+    @Environment(\.theme) private var theme
+    let conflicts: Conflicts
+    let agent: Agent?
+    let resolve: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: Spacing.iconGap) {
+            AkybaIcon(name: "git-merge", size: IconSize.inline)
+                .foregroundStyle(theme.palette.orange.color)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(conflicts.files.count == 1 ? String(localized: "Conflicts in 1 file") : String(localized: "Conflicts in \(conflicts.files.count) files"))
+                    .textStyle(.name)
+                    .foregroundStyle(theme.palette.orange.color)
+                if let said = conflicts.said {
+                    Text(said).textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color).lineLimit(2)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button(String(localized: "Resolve")) { resolve() }
+                .buttonStyle(.akybaCompact)
+                .accessibilityLabel(Text("Resolve with \(agent?.displayName ?? String(localized: "the agent"))"))
+        }
+        .padding(.horizontal, Spacing.edge)
+        .padding(.vertical, Spacing.between)
+        .panel(ring: theme.palette.orange.color)
     }
 }

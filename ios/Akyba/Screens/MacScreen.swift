@@ -62,7 +62,7 @@ struct MacScreen: View {
             case 1: simulator = list[0]
             default:
                 menus.showSheet([.header(String(localized: "Simulators"))] + list.map { found in
-                    .item(.init(icon: "smartphone", title: found.name, detail: found.runtime ?? "") { simulator = found })
+                    .item(.init(icon: "smartphone", title: found.name, detail: [found.runtime, found.pane.flatMap(session.pane).map { String(localized: "\($0.name)'s agent uses it") }].compactMap { $0 }.joined(separator: " · ")) { simulator = found })
                 })
             }
         }

@@ -46,6 +46,8 @@ final class MacSession {
     private(set) var conversations: [String: Conversation] = [:]
     /// Each repo's tickets, by repo id, as last read.
     private(set) var tickets: [String: TicketList] = [:]
+    /// An agent's recent touches on simulators, newest last, for the fading rings.
+    private(set) var touches: [TimedTouch] = []
     /// Which machine the Mac is, when it said.
     private(set) var machine: Machine?
     /// The Mac's stats while something on screen shows them; nil when it hasn't sent any.
@@ -242,6 +244,9 @@ final class MacSession {
             automations = list
         case .stats(let stats):
             self.stats = stats
+        case .simTouch(let touch):
+            touches.append(TimedTouch(touch: touch, at: .now))
+            touches.removeAll { $0.at.timeIntervalSinceNow < -2 }
         case .failed(let message):
             notice = message
         case .changes(let changes):
@@ -571,6 +576,21 @@ final class MacSession {
         attached[pane] = nil
     }
 
+    /// Starts the pane's agent again on another account of the same agent.
+    func continueOn(_ pane: String, account: String) {
+        send(.continueOn(pane: pane, account: account))
+    }
+
+    /// Hands the pane's git conflicts to its agent.
+    func resolveConflicts(_ pane: String) {
+        send(.resolveConflicts(pane: pane))
+    }
+
+    /// Closes a pane on the Mac.
+    func closePane(_ pane: String) {
+        send(.closePane(pane: pane))
+    }
+
     func fixCI(_ pane: String) {
         send(.fixCI(pane: pane))
     }
@@ -760,4 +780,11 @@ extension MacSession {
         page.agentID = id
         return page
     }
+}
+
+/// An agent's touch on a simulator, and when it arrived.
+struct TimedTouch: Equatable, Identifiable {
+    let id = UUID()
+    let touch: SimTouch
+    let at: Date
 }
