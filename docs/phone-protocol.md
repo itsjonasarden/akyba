@@ -484,6 +484,38 @@ starts an agent on it as the Mac's Start does: its branch in a worktree of its o
 after it, and the repository's first message for pull requests (Settings → Repositories). `agent`
 and `group` are optional. The answer is `opened` with the pane's id, or `failed`.
 
+## Automations
+
+`{"type":"automations"}` lists every automation, as the Mac's Automations does:
+
+```json
+{
+  "type": "automations",
+  "items": [
+    {
+      "id": "routine-1797000000",
+      "name": "Morning dependency check",
+      "repo": "/code/acme-web",
+      "schedule": "Weekdays at 09:00",
+      "agent": "claude",
+      "on": true,
+      "fresh_worktree": true,
+      "next": 1797238800,
+      "last": { "due": 1797152400, "state": "missed" }
+    }
+  ]
+}
+```
+
+- `repo` is a repo's id from `panes`; `schedule` is in the Mac's words. `on` is false while it's
+  paused, and then there's no `next` (Unix seconds).
+- `last` is its newest run: `state` `ran` (with `ran`, when it started) or `missed` (Akyba wasn't
+  open), and `pane` while the pane it opened is still open.
+
+`{"type":"run_automation","id":"<id>"}` runs one now, as its Run now does: the answer is `opened`
+with the pane's id, or `failed`. `{"type":"pause_automation","id":"<id>","on":false}` pauses one
+(`true` resumes it), answered by the list sent again.
+
 ## Simulators
 
 `{"type":"simulators"}` lists the iOS simulators booted on the Mac:

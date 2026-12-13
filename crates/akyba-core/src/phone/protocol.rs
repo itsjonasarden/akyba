@@ -156,6 +156,12 @@ pub enum FromPhone {
     Image { pane: String, id: String },
     /// A repo's tickets, as its Tickets panel lists them.
     Tickets { repo: String },
+    /// Every automation, as the Mac's Automations lists them.
+    Automations,
+    /// Runs an automation now, by its id, as its Run now does.
+    RunAutomation { id: String },
+    /// Pauses an automation (`on` false) or resumes it.
+    PauseAutomation { id: String, on: bool },
     /// Starts an agent on a ticket in a repo, as the Tickets panel does; `agent` names which, else
     /// the one the Mac starts.
     StartTicket {
@@ -308,6 +314,8 @@ pub enum ToPhone {
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// Every automation, in the Mac's order.
+    Automations { items: Vec<AutomationRow> },
     /// A repo's open pull requests, newest first; none and `error` when `gh` couldn't say.
     PullRequests {
         repo: String,
@@ -361,6 +369,42 @@ pub struct Repo {
     pub groups: Vec<GroupRow>,
     /// Whether the Mac can list its pull requests (`gh` is signed in).
     pub pull_requests: bool,
+}
+
+/// An automation as the phone lists it: an agent the Mac starts on a schedule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AutomationRow {
+    pub id: String,
+    pub name: String,
+    /// The repository it runs in, by its id in `panes`' repos (its folder).
+    pub repo: String,
+    /// Its schedule in words, as the Mac says it: "Weekdays at 09:00", "Every 6 hours".
+    pub schedule: String,
+    pub agent: &'static str,
+    /// False while it's paused.
+    pub on: bool,
+    pub fresh_worktree: bool,
+    /// When it runs next, in Unix seconds; none while paused.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<i64>,
+    /// Its newest run, when it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last: Option<LastRun>,
+}
+
+/// An automation's newest run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LastRun {
+    /// The time it was due, in Unix seconds.
+    pub due: i64,
+    /// `ran`, or `missed` when Akyba wasn't open then.
+    pub state: &'static str,
+    /// When it started, in Unix seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ran: Option<i64>,
+    /// The pane it opened, while that's still open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pane: Option<String>,
 }
 
 /// A group of panes in a repo, as the Mac's sidebar lists it.
@@ -846,6 +890,38 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&attached).expect("serialises"),
             r#"{"type":"attached","pane":"1-2","cols":44,"rows":30,"yours":true}"#
+        );
+    }
+
+    #[test]
+    fn automations_go_both_ways() {
+        let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
+        assert_eq!(read(r#"{"type":"automations"}"#), Some(FromPhone::Automations));
+        assert_eq!(read(r#"{"type":"run_automation","id":"a1"}"#), Some(FromPhone::RunAutomation { id: "a1".into() }));
+        assert_eq!(
+            read(r#"{"type":"pause_automation","id":"a1","on":false}"#),
+            Some(FromPhone::PauseAutomation { id: "a1".into(), on: false })
+        );
+        let list = ToPhone::Automations {
+            items: vec![AutomationRow {
+                id: "a1".into(),
+                name: "Morning dependency check".into(),
+                repo: "/code/acme-web".into(),
+                schedule: "Weekdays at 09:00".into(),
+                agent: "claude",
+                on: true,
+                fresh_worktree: true,
+                next: Some(1_797_238_800),
+                last: Some(LastRun { due: 1_797_152_400, state: "missed", ran: None, pane: None }),
+            }],
+        };
+        assert_eq!(
+            serde_json::to_string(&list).expect("serialises"),
+            concat!(
+                r#"{"type":"automations","items":[{"id":"a1","name":"Morning dependency check","#,
+                r#""repo":"/code/acme-web","schedule":"Weekdays at 09:00","agent":"claude","on":true,"#,
+                r#""fresh_worktree":true,"next":1797238800,"last":{"due":1797152400,"state":"missed"}}]}"#
+            )
         );
     }
 
