@@ -295,6 +295,10 @@ fn open_main_window(project: Option<std::path::PathBuf>, cx: &mut App) {
         // Opaque: the theme paints its own ground over the whole window, so a desktop blur behind
         // it was never seen, and it cost WindowServer a pass on every frame the terminals drew.
         window_background: WindowBackgroundAppearance::Opaque,
+        // An automated run (a spike, a screenshot, the agent tests) draws without ever showing a
+        // window or taking the keyboard: whoever is at the Mac never sees it.
+        show: !spike::is_automated(),
+        focus: !spike::is_automated(),
         ..WindowOptions::default()
     };
     // The design system's gallery instead, to see every component in the theme Settings has.
