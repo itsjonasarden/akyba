@@ -185,7 +185,12 @@ pub enum ToPhone {
     /// may ask with [`FromPhone::Pair`].
     Unpaired,
     /// Every repo open on the Mac and every pane in them; sent again whenever it changes.
-    Panes { repos: Vec<Repo>, panes: Vec<Pane> },
+    Panes {
+        repos: Vec<Repo>,
+        panes: Vec<Pane>,
+        /// The agents this Mac can start (`claude`, `codex`), in the order its own menus offer them.
+        agents: Vec<&'static str>,
+    },
     /// The pane is the phone's to watch; its screen follows, drawn at this size. `yours` when the
     /// size is this phone's (it set it), not the Mac's.
     Attached { pane: String, cols: u16, rows: u16, yours: bool },
@@ -711,13 +716,14 @@ mod tests {
                 model: Some("Opus 5.5".into()),
                 context: Some(10),
             }],
+            agents: vec!["claude", "codex"],
         };
         assert_eq!(
             serde_json::to_string(&panes).expect("serialises"),
             concat!(
                 r#"{"type":"panes","repos":[{"id":"/code/acme-web","name":"acme-web"}],"#,
                 r#""panes":[{"id":"1-2","repo":"/code/acme-web","name":"ABC-123","state":"needs_you","agent":"claude","#,
-                r#""waiting":{"kind":"permission","text":"Bash: pnpm db:migrate"},"details":{},"model":"Opus 5.5","context":10}]}"#
+                r#""waiting":{"kind":"permission","text":"Bash: pnpm db:migrate"},"details":{},"model":"Opus 5.5","context":10}],"agents":["claude","codex"]}"#
             )
         );
         assert_eq!(serde_json::to_string(&ToPhone::Unpaired).expect("serialises"), r#"{"type":"unpaired"}"#);

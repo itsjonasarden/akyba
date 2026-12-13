@@ -84,10 +84,13 @@ with `unpaired`. Binary frames are ignored.
         "review_comments": 2
       }
     }
-  ]
+  ],
+  "agents": ["claude", "codex"]
 }
 ```
 
+- `agents`: the agents this Mac can start (installed and signed in), in the order its own menus
+  offer them; the phone offers only these.
 - `state`: `shell`, `idle`, `working`, `needs_you`, `your_turn` or `error`.
 - `agent`: `claude`, `codex` or `null`. `waiting` is `null` unless the agent waits; its `kind` is
   `permission`, `question`, `done` or `failed`.
