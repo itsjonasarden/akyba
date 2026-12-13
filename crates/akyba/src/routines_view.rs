@@ -163,7 +163,7 @@ const HOURS: [u32; 5] = [1, 2, 4, 6, 12];
 /// the controls' column.
 const SCHEDULE_WIDTH: f32 = 148.;
 
-actions!(automations, [PauseAutomation, DuplicateAutomation, DeleteAutomation]);
+actions!(automations, [PauseAutomation, DuplicateAutomation, OpenLastRun, DeleteAutomation]);
 
 /// What the right side shows: an automation, by its id, or one being drafted.
 #[derive(Clone, PartialEq, Eq)]
@@ -349,7 +349,9 @@ impl RoutinesView {
         self.filling = false;
         self.selected = selected;
         self.problem = None;
-        self.menu = false;
+        // A spike opens the selected automation's ⋯ (`AKYBA_AUTOMATION_MENU=1`).
+        self.menu = matches!(self.selected, Some(Selected::Automation(_)))
+            && std::env::var_os("AKYBA_AUTOMATION_MENU").is_some();
         cx.notify();
     }
 
@@ -472,6 +474,8 @@ impl RoutinesView {
             };
             self.selected = Some(Selected::Automation(copy.id.clone()));
             Self::change(move |book| book.routines.push(copy), window, cx);
+        } else if any.is::<OpenLastRun>() {
+            self.open_last_run(&routine, window, cx);
         } else if any.is::<DeleteAutomation>() {
             let view = cx.weak_entity();
             chrome::confirm(
@@ -677,6 +681,33 @@ impl RoutinesView {
         detail.into_any_element()
     }
 
+    /// The routine's last run that ran, newest first.
+    fn last_run(&self, routine: &Routine) -> Option<Run> {
+        self.book.as_ref()?.runs.iter().rev().find(|run| run.routine == routine.id && run.ran.is_some()).cloned()
+    }
+
+    /// Whether the last run can be opened: its pane is still open, or its session can be resumed.
+    fn last_run_opens(&self, routine: &Routine, cx: &App) -> bool {
+        let Some(run) = self.last_run(routine) else { return false };
+        let pane = self.workspace.upgrade().and_then(|workspace| workspace.read(cx).pane_of_run(&routine.id, run.due));
+        pane.is_some() || (run.session.is_some() && routine.folder.is_dir())
+    }
+
+    /// Goes to the last run's pane, or resumes its session in a new one, as its line under Runs does.
+    fn open_last_run(&self, routine: &Routine, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(run) = self.last_run(routine) else { return };
+        let Some(workspace) = self.workspace.upgrade() else { return };
+        let pane = workspace.read(cx).pane_of_run(&routine.id, run.due);
+        window.close_dialog(cx);
+        match (pane, run.session) {
+            (Some(tab), _) => workspace.update(cx, |workspace, cx| workspace.go_to_tab(tab, window, cx)),
+            (None, Some(session)) => workspace.update(cx, |workspace, cx| {
+                workspace.resume_session(&routine.folder, routine.agent, &session, window, cx);
+            }),
+            (None, None) => {}
+        }
+    }
+
     fn render_menu(&self, routine: &Routine, cx: &mut Context<Self>) -> AnyElement {
         let items: Vec<crate::menu::Item> = vec![
             Some((
@@ -685,15 +716,22 @@ impl RoutinesView {
                 Box::new(PauseAutomation),
             )),
             Some(("files", "Duplicate", Box::new(DuplicateAutomation))),
-            None,
-            Some(("trash", "Delete", Box::new(DeleteAutomation))),
         ];
+        // Its last run, while it can be opened (its pane) or resumed (its session).
+        let items: Vec<crate::menu::Item> = items
+            .into_iter()
+            .chain(
+                self.last_run_opens(routine, cx)
+                    .then(|| Some(("external-link", "Open the last run", OpenLastRun.boxed_clone()))),
+            )
+            .chain([None, Some(("trash", "Delete", DeleteAutomation.boxed_clone()))])
+            .collect();
         let (picked, dismissed) = (cx.weak_entity(), cx.weak_entity());
         div()
             .relative()
             .child(
                 chrome::icon_button("automation-menu", "ellipsis", true)
-                    .tooltip(chrome::tip("Pause, duplicate or delete"))
+                    .tooltip(chrome::tip("Pause, duplicate, open its last run or delete"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.menu = !this.menu;
                         cx.notify();

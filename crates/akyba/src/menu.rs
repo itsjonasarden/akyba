@@ -88,8 +88,12 @@ pub fn render(
     dismiss: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
     cx: &gpui_kit::App,
 ) -> AnyElement {
-    render_layer(id, label, facts, items, pick, dismiss, 1, cx)
+    render_layer(id, label, facts, items, pick, dismiss, MENU_LAYER, cx)
 }
+
+/// The layer every menu is drawn on: above a dialog (which the main window's lists are under),
+/// as a dropdown's list is, so a ⋯ inside a dialog opens over it rather than behind.
+const MENU_LAYER: usize = 10;
 
 /// A menu from a button inside a dialog: drawn over the dialog too.
 pub fn render_in_dialog(
@@ -98,7 +102,7 @@ pub fn render_in_dialog(
     dismiss: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
     cx: &gpui_kit::App,
 ) -> AnyElement {
-    render_layer(id, None, facts, Vec::new(), |_, _, _| {}, dismiss, 10, cx)
+    render_layer(id, None, facts, Vec::new(), |_, _, _| {}, dismiss, MENU_LAYER, cx)
 }
 
 #[expect(clippy::too_many_arguments, reason = "render's, and the layer it's drawn on")]
@@ -142,7 +146,7 @@ pub fn facts_at(
 ) -> AnyElement {
     let list = lines_with(id, None, facts, Vec::new(), |_, _, _| {}, dismiss, cx);
     deferred(anchored().position(position).snap_to_window_with_margin(px(8.)).child(list))
-        .with_priority(1)
+        .with_priority(MENU_LAYER)
         .into_any_element()
 }
 
@@ -157,7 +161,7 @@ pub fn render_at(
 ) -> AnyElement {
     let list = lines(id, items, pick, dismiss, cx);
     deferred(anchored().position(position).snap_to_window_with_margin(px(8.)).child(list))
-        .with_priority(1)
+        .with_priority(MENU_LAYER)
         .into_any_element()
 }
 
