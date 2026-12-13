@@ -18,6 +18,7 @@
 //!   `AKYBA_PALETTE_QUERY` typed in it; `AKYBA_TICKET_PICKER=1` opens New agent (with
 //!   `AKYBA_NEW_AGENT_QUERY` typed in it, and `AKYBA_GROUP_CHIP=1` opening its group chip);
 //!   `AKYBA_TICKET_FILTERS=1` opens the Tickets panel's filters.
+//! - `AKYBA_USAGE_POPOVER=1` opens Claude's plan card over the status bar.
 //! - `AKYBA_DROP=path` drops that file on the middle of the window, as Finder would (with
 //!   `AKYBA_DROP_HOLD=1`, holds it there without letting go, to see what lights up);
 //!   `AKYBA_DRAG=270,600:390,600` drags the mouse from one point to the other, a few pixels a frame.

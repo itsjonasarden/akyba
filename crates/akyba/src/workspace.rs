@@ -5973,13 +5973,10 @@ impl Workspace {
         let switch = self.render_sidebar_switch(cx);
         let root = self.current_root();
         let (files, changes) = (root.files.clone(), root.changes.clone());
-        // The Claude plan's limits; what each agent is doing shows in its own pane.
-        let footer =
-            self.settings.show_usage.then(|| crate::usage::render(cx).map(IntoElement::into_any_element)).flatten();
         let groups = self.render_groups(cx);
         let sidebar = match self.sidebar_tab {
-            SidebarTab::Files => chrome::sidebar(groups, switch, files, footer),
-            SidebarTab::Changes => chrome::sidebar(groups, switch, changes, footer),
+            SidebarTab::Files => chrome::sidebar(groups, switch, files),
+            SidebarTab::Changes => chrome::sidebar(groups, switch, changes),
         };
         let work = div().size_full().when(panels.sidebar, |main| main.pl(half_gap)).child(
             v_resizable("main")

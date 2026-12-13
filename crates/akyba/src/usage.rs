@@ -1,4 +1,4 @@
-//! The plans' usage, read for the whole app and shown at the foot of every window's sidebar:
+//! The plans' usage, read for the whole app and shown in every window's status bar:
 //! Claude's (`/usage`: the session, the week, a model's week) and Codex's (every window its plan
 //! has), each asked of its agent. Read every few minutes and soon after an agent finishes a turn;
 //! each hidden when its agent has no plan limits to report or can't be asked.
@@ -9,11 +9,12 @@
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use akyba_core::agents::Agent;
 use akyba_core::usage::{self, Limit};
 use akyba_design::space;
 use gpui_kit::{
     App, AppContext as _, Bounds, FontWeight, Global, Hsla, IntoElement, ParentElement as _, PathBuilder, Pixels,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point, px,
 };
 
 use crate::theme::TypeScale as _;
@@ -123,7 +124,7 @@ pub fn start(cx: &mut App) {
             if std::env::var_os("AKYBA_AGENTS").is_some_and(|agents| agents.to_string_lossy().contains("agy")) {
                 let now = unix_now();
                 cx.global_mut::<Usage>().antigravity =
-                    Some(vec![Limit { label: "Week".to_owned(), percent: 18., resets_at: Some(now + 6 * 86_400) }]);
+                    Some(vec![Limit { label: "Week".to_owned(), percent: 84., resets_at: Some(now + 6 * 86_400) }]);
             }
         }
         return;
@@ -245,51 +246,46 @@ fn meter(percent: f64) -> gpui_kit::AnyElement {
     slants(percent)
 }
 
-/// The plan's limits as a card at the foot of the sidebar, on the same gradient as an agent's.
-/// Clicking it reads them again.
-pub fn render(cx: &App) -> Option<impl IntoElement> {
-    let usage = cx.try_global::<Usage>()?;
-    let plans: Vec<(&str, Vec<Limit>)> =
-        [("Claude", usage.limits.clone()), ("Codex", usage.codex.clone()), ("Antigravity", usage.antigravity.clone())]
-            .into_iter()
-            .filter_map(|(name, limits)| Some((name, limits.filter(|limits| !limits.is_empty())?)))
-            .collect();
-    if plans.is_empty() {
-        return None;
-    }
-    let card = crate::agents_view::surface("usage")
+/// Each agent with a plan and limits to show, with them.
+pub fn plans(cx: &App) -> Vec<(Agent, Vec<Limit>)> {
+    let Some(usage) = cx.try_global::<Usage>() else { return Vec::new() };
+    [(Agent::Claude, &usage.limits), (Agent::Codex, &usage.codex), (Agent::Antigravity, &usage.antigravity)]
+        .into_iter()
+        .filter_map(|(agent, limits)| Some((agent, limits.clone().filter(|limits| !limits.is_empty())?)))
+        .collect()
+}
+
+/// The plan's limit nearest its end: what the status bar shows for it.
+pub fn most_used(limits: &[Limit]) -> Option<&Limit> {
+    limits.iter().max_by(|a, b| a.percent.total_cmp(&b.percent))
+}
+
+/// A limit in a line: "Claude Code: week 56%, resets in 5 days", or that it's reached.
+pub fn summary(agent: Agent, limit: &Limit) -> String {
+    let label = limit.label.to_lowercase();
+    let used = if limit.percent >= 100. { "limit reached".to_owned() } else { format!("{:.0}%", limit.percent) };
+    let resets = limit.resets_at.map(|at| format!(", resets {}", usage::resets_in(at, unix_now()))).unwrap_or_default();
+    format!("{}: {label} {used}{resets}", agent.name())
+}
+
+/// One plan's limits as a card, as the status bar's popover shows them: the agent's mark and
+/// name, then each window, when it resets and a meter. Clicking it reads them again.
+pub fn card(agent: Agent, limits: &[Limit]) -> impl IntoElement {
+    let title = div()
+        .flex()
+        .items_center()
+        .gap(len(space::SPACE_2))
+        .text_scale(text::META)
+        .text_color(white(0.62))
+        .child(crate::chrome::agent_mark(agent, akyba_design::icon::SM, white(0.62)))
+        .child(agent.name());
+    crate::agents_view::surface("usage")
+        .w(px(akyba_design::size::ROW * 10.))
         .gap(len(space::SPACE_3))
         .cursor_pointer()
-        .on_click(|_, _, cx| refresh(true, cx));
-    // One plan is "Usage"; more are told apart by their agent.
-    let titled = plans.len() > 1;
-    let mut card = card;
-    for (name, limits) in plans {
-        let agent = match name {
-            "Codex" => akyba_core::agents::Agent::Codex,
-            "Antigravity" => akyba_core::agents::Agent::Antigravity,
-            _ => akyba_core::agents::Agent::Claude,
-        };
-        let title = div()
-            .relative()
-            .flex()
-            .items_center()
-            .gap(len(space::SPACE_2))
-            .text_scale(text::META)
-            .text_color(white(0.62))
-            // Two or more plans are told apart by their agents, mark and name; one is "Usage".
-            .map(|title| {
-                if titled {
-                    title
-                        .child(crate::chrome::agent_mark(agent, akyba_design::icon::SM, white(0.62)))
-                        .child(agent.name())
-                } else {
-                    title.child("Usage")
-                }
-            });
-        card = card.child(title).child(limit_rows(&limits));
-    }
-    Some(card)
+        .on_click(|_, _, cx| refresh(true, cx))
+        .child(title)
+        .child(limit_rows(limits))
 }
 
 /// Each limit of a plan: its name, when it resets, how much is used, and a meter.

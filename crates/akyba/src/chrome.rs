@@ -884,14 +884,9 @@ pub fn dialog(
         .child(frame)
 }
 
-/// The sidebar: the repo's groups, the Files/Changes switch with the folder's tools, the tab's
-/// content, and an optional footer (the plans' limits), all on a card like the panes'.
-pub fn sidebar(
-    groups: impl IntoElement,
-    switch: impl IntoElement,
-    content: impl IntoElement,
-    footer: Option<AnyElement>,
-) -> AnyElement {
+/// The sidebar: the repo's groups, the Files/Changes switch with the folder's tools, and the tab's
+/// content, all on a card like the panes'.
+pub fn sidebar(groups: impl IntoElement, switch: impl IntoElement, content: impl IntoElement) -> AnyElement {
     // A card like the panes, so the file names sit on a solid surface whatever the desktop is.
     panel()
         .gap(len(space::SPACE_1))
@@ -902,7 +897,6 @@ pub fn sidebar(
         .child(div().h(px(1.)).mx(len(-space::SPACE_1) + px(1.)).bg(line::inside()))
         .child(switch)
         .child(div().relative().flex_1().min_h_0().overflow_hidden().child(content))
-        .children(footer)
         .into_any_element()
 }
 

@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use akyba_core::agents::Agent;
 use akyba_core::git;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::input::EditorState;
@@ -43,6 +44,8 @@ pub struct StatusBar {
     watched: Option<EntityId>,
     editor_changes: Subscription,
     file_watch: Option<Subscription>,
+    /// The agent whose plan's card is open over the bar.
+    usage_open: Option<Agent>,
 }
 
 impl StatusBar {
@@ -64,6 +67,8 @@ impl StatusBar {
             watched: None,
             editor_changes: observed,
             file_watch: None,
+            // A spike can open Claude's card, to see it.
+            usage_open: std::env::var_os("AKYBA_USAGE_POPOVER").map(|_| Agent::Claude),
         };
         bar.refresh(cx);
         bar
@@ -129,6 +134,68 @@ impl StatusBar {
             .px(len(space::SPACE_2))
             // 4px inside the bar's card (radius 10).
             .rounded(theme::corner(radius::RADIUS_SM))
+    }
+
+    /// Each plan's limit nearest its end, as the agent's mark and a percentage: quiet, orange from
+    /// 80%, red once reached. Clicking one opens its plan's card above it.
+    fn render_usage(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let shown = self.workspace.upgrade().is_some_and(|workspace| workspace.read(cx).settings().show_usage);
+        if !shown {
+            return Vec::new();
+        }
+        crate::usage::plans(cx)
+            .into_iter()
+            .filter_map(|(agent, limits)| {
+                let limit = crate::usage::most_used(&limits)?.clone();
+                let ink = theme::color(if limit.percent >= 100. {
+                    color::RED
+                } else if limit.percent >= 80. {
+                    color::ORANGE
+                } else {
+                    color::INK_MUTED
+                });
+                let open = self.usage_open == Some(agent);
+                let tip = crate::usage::summary(agent, &limit);
+                let card = open.then(|| {
+                    // Hangs above the item, drawn over everything, gone with a click elsewhere.
+                    div().absolute().top_0().left_0().child(
+                        gpui_kit::deferred(
+                            gpui_kit::anchored()
+                                .anchor(gpui_kit::Anchor::BottomLeft)
+                                .snap_to_window_with_margin(px(8.))
+                                .child(
+                                    div()
+                                        .mb(len(space::SPACE_2))
+                                        .occlude()
+                                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                            this.usage_open = None;
+                                            cx.notify();
+                                        }))
+                                        .child(crate::usage::card(agent, &limits)),
+                                ),
+                        )
+                        .with_priority(1),
+                    )
+                });
+                Some(
+                    Self::item(SharedString::from(format!("usage-{}", agent.name())))
+                        .relative()
+                        .cursor_pointer()
+                        .text_color(ink)
+                        .when(open, |item| item.bg(theme::tone(tone::SEPARATOR)))
+                        .hover(|s| s.bg(theme::fill_hover()))
+                        .child(chrome::agent_mark(agent, icon::SM, ink))
+                        .child(format!("{:.0}%", limit.percent.min(100.)))
+                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.usage_open = if this.usage_open == Some(agent) { None } else { Some(agent) };
+                            cx.notify();
+                        }))
+                        .children(card)
+                        .into_any_element(),
+                )
+            })
+            .collect()
     }
 
     /// The repos' Docker Compose services with ports: shared by every terminal, so they sit here
@@ -314,6 +381,7 @@ impl Render for StatusBar {
             .children(server)
             .children(self.render_services(cx))
             .child(div().flex_1())
+            .children(self.render_usage(cx))
             .children(
                 status
                     .cursor

@@ -54,8 +54,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   which both agents take). A pane in such a worktree lists each other repo's in its ⋯.
 - macOS notifies you while Akyba is in the background, and a small Akyba in the menu bar shows how
   many are waiting.
-- **Your plans' limits** at the foot of the sidebar, Claude's, Codex's and Antigravity's, each with when it resets,
-  asked of each agent; offline, they aren't shown. With Akyba's status line on, Claude's come from
+- **Your plans' limits** in the status bar, Claude's, Codex's and Antigravity's: each agent's mark and
+  its limit nearest its end (orange from 80%, red once reached); click one for its card, each window
+  with when it resets. Asked of each agent; offline, they aren't shown. With Akyba's status line on, Claude's come from
   what its sessions are already given, so Akyba asks Anthropic for them far less often.
   At 80% and 95% of a limit, a notification says so. With Akyba's status line on (Settings, off to
   begin with), each Claude Code agent shows under its prompt roughly how much of the 5-hour limit it
@@ -189,8 +190,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   (faint while it deploys). "Edit the pull request's description" (the pane's ⋯) edits it
   against the repo's template, or hands the writing to the agent.
 - **Status bar**: first the toggles for the sidebar, the editor and the tickets, and Settings; then
-  errors and warnings, the cursor, the language, and the branch with how many commits wait to be
-  pushed and pulled.
+  errors and warnings, your plans' limits, the cursor, the language, and the branch with how many
+  commits wait to be pushed and pulled.
 
 | ![History: every branch as a graph](images/history.png) | ![Impact: what the uncommitted changes reach](images/impact.png) |
 | :-----------------------------------------------------: | :--------------------------------------------------------------: |
