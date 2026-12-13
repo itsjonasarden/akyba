@@ -15,7 +15,7 @@ struct ProtocolTests {
           {"id":"4294967297-3","repo":"/code/acme-web","name":"zsh","state":"shell","agent":null,"waiting":null,"details":{}}]}
         """
         let message = try JSONDecoder().decode(MacMessage.self, from: Data(json.utf8))
-        guard case .panes(let repos, let panes, _) = message else {
+        guard case .panes(let repos, let panes, _, _) = message else {
             Issue.record("not a pane list: \(message)")
             return
         }
@@ -174,6 +174,13 @@ struct ProtocolTests {
         #expect(asked?["type"] as? String == "start_ticket")
         #expect(asked?["key"] as? String == "ABC-131")
         #expect(asked?["agent"] as? String == "codex")
+    }
+
+    @Test func readsTheMacsAgentsAndItsDefault() throws {
+        let message = try JSONDecoder().decode(MacMessage.self, from: Data(#"{"type":"panes","repos":[],"panes":[],"agents":["claude","codex"],"default_agent":"codex"}"#.utf8))
+        guard case .panes(_, _, let agents, let fallback) = message else { Issue.record("not panes"); return }
+        #expect(agents == [.claude, .codex])
+        #expect(fallback == .codex)
     }
 
     @Test func countsWorkingAgentsInWords() {

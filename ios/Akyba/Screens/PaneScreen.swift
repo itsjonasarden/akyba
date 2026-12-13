@@ -229,7 +229,7 @@ struct PaneScreen: View {
 
     private func subtitle(_ pane: Pane) -> String {
         let repo = session.repos.first { $0.id == pane.repo }?.name ?? ""
-        return [repo, pane.agent?.displayName ?? String(localized: "Terminal")].filter { !$0.isEmpty }.joined(separator: " · ")
+        return [repo, pane.agent == nil ? String(localized: "Terminal") : ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private func ring(_ state: AgentState?) -> Color? {

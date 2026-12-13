@@ -40,7 +40,7 @@ struct TicketsSheet: View {
                                 Button { tapped(ticket) } label: { TicketRow(ticket: ticket, working: ticket.pane.flatMap(session.pane)) }
                                     .buttonStyle(.plain)
                                     .contextMenu {
-                                        ForEach(session.agents, id: \.self) { agent in
+                                        ForEach(session.otherAgents, id: \.self) { agent in
                                             Button { start(ticket, agent: agent) } label: { Label { Text("Start with \(agent.displayName)") } icon: { Image(agent.icon) } }
                                         }
                                         if let url = ticket.url {

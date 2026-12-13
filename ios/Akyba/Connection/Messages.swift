@@ -199,7 +199,7 @@ nonisolated enum MacMessage: Equatable, Sendable {
     case paired(token: String)
     case refused
     case unpaired
-    case panes(repos: [Repo], panes: [Pane], agents: [Agent]?)
+    case panes(repos: [Repo], panes: [Pane], agents: [Agent]?, defaultAgent: Agent?)
     case attached(pane: String, cols: Int, rows: Int, yours: Bool)
     case resized(pane: String, cols: Int, rows: Int, yours: Bool)
     case closed(pane: String)
@@ -228,6 +228,7 @@ nonisolated enum MacMessage: Equatable, Sendable {
 nonisolated extension MacMessage: Decodable {
     private enum Keys: String, CodingKey {
         case type, mac, token, repos, panes, pane, cols, rows, yours, message, agents
+        case defaultAgent = "default_agent"
     }
 
     init(from decoder: Decoder) throws {
@@ -245,7 +246,8 @@ nonisolated extension MacMessage: Decodable {
             self = .panes(
                 repos: try container.decode([Repo].self, forKey: .repos),
                 panes: try container.decode([Pane].self, forKey: .panes),
-                agents: (try? container.decodeIfPresent([String].self, forKey: .agents))?.compactMap(Agent.init(rawValue:))
+                agents: (try? container.decodeIfPresent([String].self, forKey: .agents))?.compactMap(Agent.init(rawValue:)),
+                defaultAgent: (try? container.decodeIfPresent(String.self, forKey: .defaultAgent)).flatMap { $0.flatMap(Agent.init(rawValue:)) }
             )
         case "attached":
             self = .attached(

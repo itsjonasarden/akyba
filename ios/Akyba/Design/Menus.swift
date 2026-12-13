@@ -23,6 +23,8 @@ final class Menus {
         var detailTint: Color?
         var role: Role = .normal
         var checked = false
+        /// What a long press offers instead (another agent).
+        var more: [Tile] = []
         var action: () -> Void
     }
 
@@ -47,6 +49,14 @@ final class Menus {
             case .pane(let pane, _, _): "pane-" + pane.id
             }
         }
+    }
+
+    /// Something a long press offers: an icon, its words, what it does.
+    struct Tile: Identifiable {
+        let icon: String
+        let label: String
+        let action: () -> Void
+        var id: String { label }
     }
 
     enum Edge {
@@ -202,6 +212,14 @@ private struct MenuPanel: View {
                             MenuRow(item: item)
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            ForEach(item.more) { tile in
+                                Button {
+                                    close()
+                                    tile.action()
+                                } label: { Label { Text(tile.label) } icon: { Image(tile.icon) } }
+                            }
+                        }
                     case .separator:
                         Hairline().padding(.vertical, Spacing.chip)
                     case .rule:

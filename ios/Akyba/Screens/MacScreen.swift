@@ -126,7 +126,7 @@ struct MacScreen: View {
                     VStack(spacing: Spacing.between) {
                         SectionLabel(text: String(localized: "Panes"))
                         ForEach(session.repos) { repo in
-                            RepoCard(repo: repo, panes: session.panes.filter { $0.repo == repo.id }, agents: session.agents, open: { model.opened = PaneLink(id: $0) }, tickets: { ticketsOf = repo }) { agent in
+                            RepoCard(repo: repo, panes: session.panes.filter { $0.repo == repo.id }, defaultAgent: session.defaultAgent, otherAgents: session.otherAgents, open: { model.opened = PaneLink(id: $0) }, tickets: { ticketsOf = repo }) { agent in
                                 session.newPane(in: repo.id, agent: agent)
                             }
                         }
@@ -165,8 +165,9 @@ private struct RepoCard: View {
     @Environment(\.theme) private var theme
     let repo: Repo
     let panes: [Pane]
-    /// The agents the Mac has, offered first.
-    let agents: [Agent]
+    /// The agent New agent starts, and the others a long press offers.
+    let defaultAgent: Agent
+    let otherAgents: [Agent]
     let open: (String) -> Void
     /// The repo's tickets, when a tracker is connected.
     let tickets: () -> Void
@@ -183,11 +184,14 @@ private struct RepoCard: View {
                 // Everything that starts something, under one +: the Mac's agents, a terminal, and
                 // an agent on a ticket when a tracker is connected.
                 MenuButton(testName: "new", accessibilityLabel: String(localized: "New in \(repo.name)")) {
-                    var entries: [Menus.Entry] = agents.map { agent in .item(.init(icon: agent.icon, title: agent.displayName) { new(agent) }) }
-                    entries.append(.item(.init(icon: "square-terminal", title: String(localized: "Terminal")) { new(nil) }))
-                    if let tracker = repo.tracker {
-                        entries.append(.separator())
-                        entries.append(.item(.init(icon: "tag", title: String(localized: "From a ticket"), detail: tracker, action: tickets)))
+                    // The default agent starts without asking; a long press offers the other.
+                    var entries: [Menus.Entry] = [
+                        .item(.init(icon: defaultAgent.icon, title: String(localized: "New agent"),
+                                    more: otherAgents.map { agent in Menus.Tile(icon: agent.icon, label: String(localized: "New \(agent.displayName) agent")) { new(agent) } }) { new(defaultAgent) }),
+                        .item(.init(icon: "square-terminal", title: String(localized: "Terminal")) { new(nil) }),
+                    ]
+                    if repo.tracker != nil {
+                        entries.append(.item(.init(icon: "tag", title: String(localized: "From a ticket"), action: tickets)))
                     }
                     return entries
                 } label: {
@@ -226,11 +230,9 @@ struct PaneRow: View {
                     .textStyle(.name)
                     .foregroundStyle(theme.palette.ink.color)
                     .lineLimit(1)
-                HStack(spacing: 6) {
-                    // The agent by its own mark, as everywhere it's named.
-                    AkybaIcon(name: pane.agent?.icon ?? "square-terminal", size: 13)
-                        .foregroundStyle(theme.palette.inkMuted.color)
-                    Text(waiting ?? pane.agent?.displayName ?? String(localized: "Terminal"))
+                // What it waits for; the agent itself isn't named: its pane shows which it is.
+                if let line = waiting ?? (pane.agent == nil ? String(localized: "Terminal") : nil) {
+                    Text(line)
                         .textStyle(.secondary)
                         .foregroundStyle(pane.state == .needsYou && waiting != nil ? theme.palette.orange.color : theme.palette.inkMuted.color)
                         .lineLimit(1)

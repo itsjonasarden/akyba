@@ -48,6 +48,10 @@ final class MacSession {
     private(set) var tickets: [String: TicketList] = [:]
     /// The agents installed on the Mac, in its order.
     private(set) var agents: [Agent] = Agent.allCases
+    /// The agent the Mac starts when nobody says which (Settings → New agents start).
+    private(set) var defaultAgent: Agent = .claude
+    /// The other ready agents, offered on a long press.
+    var otherAgents: [Agent] { agents.filter { $0 != defaultAgent } }
     /// Subagents' conversations, by the subagent's id.
     private(set) var subagentPages: [String: Conversation] = [:]
     /// The file last opened, waiting to be shown.
@@ -202,10 +206,11 @@ final class MacSession {
             tokens.delete(for: mac.id)
             status = .waitingForAllow
             send(.pair(name: UIDevice.current.name, code: pairingCode))
-        case .panes(let repos, let panes, let agents):
+        case .panes(let repos, let panes, let agents, let defaultAgent):
             self.repos = repos
-            // An older Mac doesn't say: both are offered.
+            // An older Mac doesn't say: both are offered, Claude Code first.
             self.agents = agents ?? Agent.allCases
+            self.defaultAgent = defaultAgent ?? self.agents.first ?? .claude
             self.panes = MacSession.dressedForTesting(panes)
             activity.update(mac: macName ?? mac.name, panes: panes)
         case .attached(let pane, let cols, let rows, let yours), .resized(let pane, let cols, let rows, let yours):
