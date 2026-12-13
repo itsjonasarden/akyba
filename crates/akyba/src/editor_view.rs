@@ -909,8 +909,24 @@ impl EditorView {
         cx.notify();
     }
 
-    /// Something asked of another Mac failed: a save waiting on it shows why.
+    /// Another Mac's git state: an open review picks its changes from it and shows what was asked.
+    pub fn linked_git(&mut self, state: &akyba_core::phone::repo_files::GitState, cx: &mut Context<Self>) {
+        let Some(review) = &self.review else { return };
+        let Some((comments, _)) = &review.comments else { return };
+        let patch = match review.scope {
+            Some(Scope::Branch) => state.branch_patch.as_deref(),
+            _ => Some(state.patch.as_str()),
+        };
+        if let Some(patch) = patch {
+            comments.update(cx, |comments, cx| comments.take_linked(patch, &state.asked, cx));
+        }
+    }
+
+    /// Something asked of another Mac failed: a save or a change of a review waiting on it shows why.
     pub fn linked_failed(&mut self, message: &str, cx: &mut Context<Self>) {
+        if let Some((comments, _)) = self.review.as_ref().and_then(|review| review.comments.as_ref()) {
+            comments.update(cx, |comments, cx| comments.linked_failed(message, cx));
+        }
         let waiting =
             self.files.iter_mut().filter_map(|file| file.linked.as_mut()).any(|linked| linked.saving.take().is_some());
         if waiting {
@@ -1705,10 +1721,6 @@ impl EditorView {
                     });
                 })
                 .render_hunk_suffix(move |file, _, label, _, cx| {
-                    // Reverting one change reads this Mac's git: not offered for another Mac's.
-                    if on_revert.read(cx).is_linked() {
-                        return div().into_any_element();
-                    }
                     on_revert.update(cx, |_, cx| ReviewComments::render_revert(file.path(), label, cx))
                 })
                 .annotations(annotations)

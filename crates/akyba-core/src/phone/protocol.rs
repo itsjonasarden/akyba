@@ -251,6 +251,9 @@ pub enum FromPhone {
     Stage { root: String, paths: Vec<String>, on: bool },
     /// Throws away the uncommitted changes to files under a root.
     Revert { root: String, paths: Vec<String> },
+    /// Stages, reverts or puts back one change of a review under a root: `patch` is that hunk as a
+    /// one-hunk unified diff.
+    Hunk { root: String, op: super::repo_files::HunkOp, patch: String },
     /// What a Changes list reads of a root; with `branch`, the branch's patch too.
     GitState {
         root: String,

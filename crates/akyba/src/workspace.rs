@@ -7925,7 +7925,10 @@ impl Workspace {
         let (files, changes, editor) = (linked.files.clone(), linked.changes.clone(), linked.editor.clone());
         match news {
             RootNews::Listed { .. } | RootNews::Changed(_) => files.update(cx, |files, cx| files.heard(news, cx)),
-            RootNews::Git(_) => changes.update(cx, |changes, cx| changes.heard(news, cx)),
+            RootNews::Git(state) => {
+                changes.update(cx, |changes, cx| changes.heard(news, cx));
+                editor.update(cx, |editor, cx| editor.linked_git(state, cx));
+            }
             RootNews::Text { path, text, version } => {
                 editor.update(cx, |editor, cx| {
                     editor.open_linked(machine, &root, path, text.clone(), version.clone(), window, cx);

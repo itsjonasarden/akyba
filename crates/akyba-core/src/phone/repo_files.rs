@@ -160,6 +160,39 @@ pub struct GitState {
     pub branch_truncated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflicts: Option<crate::conflicts::Conflicts>,
+    /// What the agents working here were asked that changed each file, by its path.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub asked: HashMap<String, Vec<crate::prompts::Asked>>,
+}
+
+/// What's done with one change (a hunk) of a review.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HunkOp {
+    /// Staged for the next commit.
+    Stage,
+    /// Undone in the working tree.
+    Revert,
+    /// A reverted one put back.
+    Reapply,
+}
+
+/// Stages, reverts or puts back the one hunk `patch` holds, in `root`. Refused when git can't
+/// apply it, as when the file changed since the patch was read.
+pub fn apply_hunk(root: &Path, op: HunkOp, patch: &str) -> Result<(), Refused> {
+    let hunks = crate::hunks::parse(patch);
+    let [hunk] = hunks.as_slice() else { return Err(Refused::Failed("That isn't one change.".to_owned())) };
+    if !hunk.path.split('/').all(|part| !part.is_empty() && part != ".." && part != ".git") {
+        return Err(Refused::NotAllowed);
+    }
+    match op {
+        HunkOp::Stage => crate::hunks::stage(root, hunk),
+        HunkOp::Revert => crate::hunks::revert(root, hunk),
+        HunkOp::Reapply => crate::hunks::reapply(root, hunk),
+    }
+    .map_err(|_| {
+        Refused::Failed("That change moved on since it was read. Here are the changes as they are now.".to_owned())
+    })
 }
 
 /// Reads a root's git state; with `branch`, the branch's patch too.
@@ -179,6 +212,7 @@ pub fn git_state(root: &Path, branch: bool) -> GitState {
         branch_patch,
         branch_truncated,
         conflicts: crate::conflicts::read(root),
+        asked: crate::prompts::for_checkout(root),
     }
 }
 
@@ -262,6 +296,29 @@ mod tests {
         std::fs::write(folder.path().join("src/a.ts"), "export {}\n").expect("a file");
         std::fs::write(folder.path().join(".git/config"), "secret").expect("git's");
         folder
+    }
+
+    #[test]
+    fn reverts_one_change_and_refuses_one_that_moved() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        let git = |args: &[&str]| {
+            let done = std::process::Command::new("git").args(args).current_dir(root).output().expect("git runs");
+            assert!(done.status.success(), "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "a@acme.test"]);
+        git(&["config", "user.name", "A"]);
+        std::fs::write(root.join("a.ts"), "one\ntwo\n").expect("a file");
+        git(&["add", "."]);
+        git(&["commit", "-qm", "a"]);
+        std::fs::write(root.join("a.ts"), "one\n2\n").expect("an edit");
+        let patch = crate::git::patch(root, crate::git::Scope::Uncommitted);
+        apply_hunk(root, HunkOp::Revert, &patch).expect("reverts");
+        assert_eq!(std::fs::read_to_string(root.join("a.ts")).expect("read"), "one\ntwo\n");
+        assert!(matches!(apply_hunk(root, HunkOp::Revert, &patch), Err(Refused::Failed(_))));
+        apply_hunk(root, HunkOp::Reapply, &patch).expect("puts it back");
+        assert!(matches!(apply_hunk(root, HunkOp::Stage, "../x"), Err(Refused::Failed(_))));
     }
 
     #[test]

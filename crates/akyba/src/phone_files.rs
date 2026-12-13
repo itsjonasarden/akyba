@@ -213,6 +213,20 @@ pub fn stage_or_revert(
     .detach();
 }
 
+/// Stages, reverts or puts back one change of a review; then the root's git state, which shows
+/// the change as it is now when git refused it.
+pub fn hunk(server: Rc<Server>, client: ClientId, root: String, op: repo_files::HunkOp, patch: String, cx: &mut App) {
+    let Some(folder) = root_of(&root, cx) else { return failed(&server, client, &Refused::NotAllowed) };
+    let done = cx.background_spawn(async move { repo_files::apply_hunk(&folder, op, &patch) });
+    cx.spawn(async move |cx| {
+        if let Err(refused) = done.await {
+            failed(&server, client, &refused);
+        }
+        cx.update(|cx| git_state(server, client, root, false, cx));
+    })
+    .detach();
+}
+
 /// A root's git state, as a Changes list reads it.
 pub fn git_state(server: Rc<Server>, client: ClientId, root: String, branch: bool, cx: &mut App) {
     let Some(folder) = root_of(&root, cx) else { return failed(&server, client, &Refused::NotAllowed) };

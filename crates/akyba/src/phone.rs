@@ -505,6 +505,9 @@ impl Phones {
             FromPhone::Revert { root, paths } => {
                 crate::phone_files::stage_or_revert(Rc::clone(&self.server), client, root, paths, None, cx);
             }
+            FromPhone::Hunk { root, op, patch } => {
+                crate::phone_files::hunk(Rc::clone(&self.server), client, root, op, patch, cx);
+            }
             FromPhone::GitState { root, branch } => {
                 crate::phone_files::git_state(Rc::clone(&self.server), client, root, branch, cx);
             }
@@ -810,14 +813,7 @@ impl Phones {
             FromPhone::Sim { udid, watch, width } => self.watch_simulator(client, udid, watch, width, cx),
             FromPhone::SimInput { udid, input } => self.touch_simulator(client, udid, &input, cx),
             FromPhone::Stats { watch } => self.watch_stats(client, watch, cx),
-            message @ (FromPhone::ListFiles { .. }
-            | FromPhone::ReadFile { .. }
-            | FromPhone::WriteFile { .. }
-            | FromPhone::FileOp { .. }
-            | FromPhone::WatchFiles { .. }
-            | FromPhone::Stage { .. }
-            | FromPhone::Revert { .. }
-            | FromPhone::GitState { .. }) => self.answer_files(client, message, cx),
+            message if is_about_files(&message) => self.answer_files(client, message, cx),
             FromPhone::ClosePane { pane } => match find(&pane, cx) {
                 // The shell ends, and the pane with it, as when it's closed here.
                 Some((_, _, found)) => found.view.update(cx, |view, _| view.kill()),
@@ -2027,4 +2023,20 @@ fn post(url: &str, body: &str) -> Option<u16> {
         .new_agent();
     let response = agent.post(url).header("content-type", "application/json").send(body).ok()?;
     Some(response.status().as_u16())
+}
+
+/// Whether a message is about a repo's files or their changes (Machines).
+fn is_about_files(message: &FromPhone) -> bool {
+    matches!(
+        message,
+        FromPhone::ListFiles { .. }
+            | FromPhone::ReadFile { .. }
+            | FromPhone::WriteFile { .. }
+            | FromPhone::FileOp { .. }
+            | FromPhone::WatchFiles { .. }
+            | FromPhone::Stage { .. }
+            | FromPhone::Revert { .. }
+            | FromPhone::GitState { .. }
+            | FromPhone::Hunk { .. }
+    )
 }

@@ -65,6 +65,10 @@ struct Writing {
 pub struct ReviewComments {
     /// The linked Mac and root, when the changes are another Mac's (Machines).
     linked: Option<(u64, String)>,
+    /// Their patch as that Mac last sent it, to pick changes from.
+    linked_patch: String,
+    /// A change was handed to that Mac and its answer hasn't come.
+    linked_pending: bool,
     /// Where the reviewed files are.
     repo: PathBuf,
     /// Which changes are reviewed: staging only makes sense for uncommitted ones.
@@ -91,6 +95,8 @@ impl ReviewComments {
     pub fn new(repo: PathBuf, scope: Scope) -> Self {
         Self {
             linked: None,
+            linked_patch: String::new(),
+            linked_pending: false,
             repo,
             scope,
             picked: None,
@@ -104,16 +110,33 @@ impl ReviewComments {
         }
     }
 
-    /// The comments on another Mac's changes (Machines): staging goes there; picking a change,
-    /// reverting it and what was asked read this Mac's git, so they aren't offered.
+    /// The comments on another Mac's changes (Machines): changes are picked from the patch it sent
+    /// and staged, reverted or put back there; what was asked comes with its git state.
     pub fn linked(mut self, machine: u64, root: String) -> Self {
         self.linked = Some((machine, root));
         self
     }
 
-    /// Whether the changes are another Mac's.
-    pub fn is_linked(&self) -> bool {
-        self.linked.is_some()
+    /// Another Mac's changes as it read them, with what was asked that changed each file.
+    pub fn take_linked(
+        &mut self,
+        patch: &str,
+        asked: &std::collections::HashMap<String, Vec<Asked>>,
+        cx: &mut Context<Self>,
+    ) {
+        patch.clone_into(&mut self.linked_patch);
+        self.asked.clone_from(asked);
+        self.linked_pending = false;
+        cx.notify();
+    }
+
+    /// That Mac couldn't do what was asked: says why, when it was this.
+    pub fn linked_failed(&mut self, message: &str, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.linked_pending) {
+            self.said = Some(message.to_owned());
+            self.reverted = None;
+            cx.notify();
+        }
     }
 
     /// Reads what was asked that changed each file, at most every 20 seconds.
@@ -173,6 +196,10 @@ impl ReviewComments {
     /// Picks the change that `position`'s line is in, reading the diff again so it's current.
     pub fn pick(&mut self, position: &DiffLinePosition, cx: &mut Context<Self>) {
         if self.linked.is_some() {
+            let removed = position.side() == DiffSide::Original;
+            self.picked = hunks::at(&self.linked_patch, position.path(), position.line(), removed);
+            self.said = None;
+            cx.notify();
             return;
         }
         let (repo, scope) = (self.repo.clone(), self.scope);
@@ -207,6 +234,27 @@ impl ReviewComments {
             Action::Stage | Action::Revert => self.picked.take(),
         };
         let Some(hunk) = hunk else { return };
+        // Another Mac's is done there; its git state follows, or why it couldn't.
+        if let Some((machine, root)) = self.linked.clone() {
+            let op = match action {
+                Action::Stage => akyba_core::phone::repo_files::HunkOp::Stage,
+                Action::Revert => akyba_core::phone::repo_files::HunkOp::Revert,
+                Action::Undo => akyba_core::phone::repo_files::HunkOp::Reapply,
+            };
+            let message = akyba_core::phone::protocol::FromPhone::Hunk { root, op, patch: hunk.patch() };
+            crate::machines::tell(machine, &message, cx);
+            self.linked_pending = true;
+            self.said = Some(match action {
+                Action::Stage => format!("Staged the change in {}.", hunk.path),
+                Action::Revert => format!("Reverted the change in {}.", hunk.path),
+                Action::Undo => format!("Put the change in {} back.", hunk.path),
+            });
+            if action == Action::Revert {
+                self.reverted = Some(hunk);
+            }
+            cx.notify();
+            return;
+        }
         let repo = self.repo.clone();
         let applied = hunk.clone();
         cx.spawn(async move |this, cx| {
@@ -490,11 +538,17 @@ impl ReviewComments {
     fn ask_to_revert(&mut self, path: &str, label: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some((line, removed)) = first_line(label) else { return };
         let (repo, scope, path) = (self.repo.clone(), self.scope, path.to_owned());
+        // Another Mac's patch is the one it sent.
+        let linked = self.linked.as_ref().map(|_| self.linked_patch.clone());
         let this = cx.weak_entity();
         let window = window.window_handle();
         cx.spawn(async move |_, cx| {
-            let hunk =
-                cx.background_spawn(async move { hunks::at(&git::patch(&repo, scope), &path, line, removed) }).await;
+            let hunk = cx
+                .background_spawn(async move {
+                    let diff = linked.unwrap_or_else(|| git::patch(&repo, scope));
+                    hunks::at(&diff, &path, line, removed)
+                })
+                .await;
             let Some(hunk) = hunk else { return };
             let _ = window.update(cx, |_, window, cx| {
                 let file = hunk.path.clone();
