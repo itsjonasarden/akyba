@@ -885,6 +885,15 @@ impl Run<'_> {
         // writes only to a pane it watches or follows.
         self.phone.send(&json!({"type": "chat", "pane": pane, "follow": true}));
         self.phone.wait_for(Duration::from_secs(10), |phone| phone.turns.contains_key(&pane).then_some(()));
+        // Settled first: a question the agent asks before anything (trusting the folder) would take
+        // the prompt as its answer.
+        self.phone.wait_for(Duration::from_secs(30), |phone| {
+            if phone.state(&pane) == "needs_you" {
+                phone.answer_waiting(&pane);
+            }
+            let settled = phone.pane(&pane).is_some_and(|shown| shown["waiting"].is_null());
+            (phone.state(&pane) == "idle" && settled).then_some(())
+        });
         let since = self.phone.seen(&pane);
         self.phone.say(
             &pane,
