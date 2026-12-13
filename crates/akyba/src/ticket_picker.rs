@@ -1,6 +1,7 @@
 //! New agent (⌘⇧N): name the work and Akyba starts an agent on it in a worktree of its own; with
-//! a tracker connected, the same field searches your open tickets, grouped by status, and picking one
-//! starts an agent on it the way the project's ticket settings say. Return with nothing typed
+//! a tracker connected, the same field searches your open issues, grouped by status, and picking one
+//! starts an agent on it the way the project's issue settings say. ⌘⇧I opens it for your issues
+//! alone. Return with nothing typed
 //! starts the agent here, with no task. The agent is the one Settings says new agents start;
 //! ⌥Return starts the other one instead.
 
@@ -54,8 +55,25 @@ fn other_agent(cx: &App) -> Option<Agent> {
 /// Opens the dialog. `connected` says whether a tracker is, given by the caller: the workspace opens
 /// this from inside its own update, where reading it would abort.
 pub fn open(workspace: WeakEntity<Workspace>, connected: bool, window: &mut Window, cx: &mut App) {
+    ISSUES_ONLY.set(false);
+    open_dialog(workspace, connected, "What should the agent work on?", window, cx);
+}
+
+/// Opens it for your issues alone (⌘⇧I): the field finds one of them, and typed words don't start
+/// work of their own.
+pub fn open_issues(workspace: WeakEntity<Workspace>, connected: bool, window: &mut Window, cx: &mut App) {
+    ISSUES_ONLY.set(true);
+    open_dialog(workspace, connected, "Find one of your issues", window, cx);
+}
+
+fn open_dialog(
+    workspace: WeakEntity<Workspace>,
+    connected: bool,
+    placeholder: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let _ = connected;
-    let placeholder = "What should the agent work on?";
     // A spike opens the group chip's list (`AKYBA_GROUP_CHIP=1`).
     CHOOSING.set(std::env::var_os("AKYBA_GROUP_CHIP").is_some());
     // Screenshots type their name up front.
@@ -83,9 +101,13 @@ pub fn open(workspace: WeakEntity<Workspace>, connected: bool, window: &mut Wind
         let note = if let Some(problem) = state.problem().map(str::to_owned).filter(|_| state.connected()) {
             Some(problem)
         } else if state.loading && rows.is_empty() {
-            Some("Reading your tickets…".to_owned())
+            Some("Reading your issues…".to_owned())
+        } else if ISSUES_ONLY.get() && !state.connected() {
+            Some("Connect an issue tracker in Settings → Integrations to start on your issues.".to_owned())
+        } else if rows.is_empty() && ISSUES_ONLY.get() {
+            Some("None of your open issues matches.".to_owned())
         } else if rows.is_empty() && state.connected() {
-            Some("No open tickets assigned to you. Type a name to start without one.".to_owned())
+            Some("No open issues assigned to you. Type a name to start without one.".to_owned())
         } else {
             None
         };
@@ -114,16 +136,23 @@ pub fn open(workspace: WeakEntity<Workspace>, connected: bool, window: &mut Wind
             }))
             .child(list(&workspace, &rows, alt, cx));
         OPEN.with_borrow_mut(|open| *open = Some((handle, confirm.clone())));
-        crate::chrome::dialog(dialog, "New agent", akyba_design::size::DIALOG_MEDIUM, content)
-            .on_ok(move |_, window, cx| {
-                confirmed(&confirm, crate::agent_choice::current(cx), window, cx);
-                false
-            })
-            .on_close(|_, _, _| OPEN.with_borrow_mut(|open| *open = None))
+        crate::chrome::dialog(
+            dialog,
+            if ISSUES_ONLY.get() { "Start on an issue" } else { "New agent" },
+            akyba_design::size::DIALOG_MEDIUM,
+            content,
+        )
+        .on_ok(move |_, window, cx| {
+            confirmed(&confirm, crate::agent_choice::current(cx), window, cx);
+            false
+        })
+        .on_close(|_, _, _| OPEN.with_borrow_mut(|open| *open = None))
     });
 }
 
 thread_local! {
+    /// Whether it's open for your issues alone (⌘⇧I).
+    static ISSUES_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Whether the group chip's list is open.
     static CHOOSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -242,7 +271,7 @@ fn picks(workspace: &Entity<Workspace>, query: &str, cx: &App) -> Vec<Pick> {
     let tickets = workspace.read(cx).tickets_here().iter().filter(|ticket| ticket.matches(query)).cloned();
     let mut picks: Vec<Pick> = tickets.map(|ticket| Pick::Ticket(Box::new(ticket))).collect();
     let name = query.trim();
-    if !git::branch_for(name).is_empty() {
+    if !ISSUES_ONLY.get() && !git::branch_for(name).is_empty() {
         picks.push(Pick::Name(name.to_owned()));
     }
     // With no ticket matching, the name is the only row and comes first; Return takes it.
@@ -254,7 +283,7 @@ fn picks(workspace: &Entity<Workspace>, query: &str, cx: &App) -> Vec<Pick> {
 fn confirmed((workspace, search): &Confirm, agent: Agent, window: &mut Window, cx: &mut App) {
     let Some(workspace) = workspace.upgrade() else { return };
     let query = search.read(cx).value().to_string();
-    if query.trim().is_empty() {
+    if query.trim().is_empty() && !ISSUES_ONLY.get() {
         start(&workspace, None, agent, window, cx);
         return;
     }

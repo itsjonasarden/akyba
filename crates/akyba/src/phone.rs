@@ -741,8 +741,12 @@ impl Phones {
                         self.send(client, &ToPhone::Opened { pane });
                         self.send_list_if_changed(cx);
                     }
-                    None => self
-                        .send(client, &ToPhone::Failed { message: "That ticket isn't in the list any more.".into() }),
+                    None => {
+                        self.send(
+                            client,
+                            &ToPhone::Failed { message: "That issue isn't in the list any more.".into() },
+                        );
+                    }
                 }
             }
             FromPhone::Image { pane, id } => {

@@ -99,7 +99,7 @@ impl Kind {
             Self::GitHub => "GitHub Issues",
             Self::Jira => "Jira",
             Self::Linear => "Linear",
-            Self::MadeUp => "Made-up tickets",
+            Self::MadeUp => "Made-up issues",
         }
     }
 

@@ -2070,7 +2070,7 @@ impl Render for EditorView {
                             .child(
                                 div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(
                                     self.problem.clone().unwrap_or_else(|| {
-                                        "Pick a file in the sidebar. ⌘J hides this panel.".to_owned()
+                                        "Pick a file in the sidebar. ⌘E hides this panel.".to_owned()
                                     }),
                                 ),
                             ),

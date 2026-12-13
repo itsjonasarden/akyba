@@ -113,9 +113,9 @@ impl AgentCommands {
 pub struct Panels {
     /// The files and changes, on the left (⌘B).
     pub sidebar: bool,
-    /// The editor, above the grid (⌘J).
+    /// The editor, above the grid (⌘E).
     pub editor: bool,
-    /// The tracker's tickets, on the right (⌘⌥B).
+    /// The tracker's issues, on the right (⌘I).
     pub tickets: bool,
 }
 
@@ -221,9 +221,13 @@ impl ProjectSettings {
         }
     }
 
-    /// The command that starts `agent` on `ticket`, quoted for the shell where filled in.
+    /// The command that starts `agent` on `ticket`, quoted for the shell where filled in. `{issue}`
+    /// and the older `{ticket}` both stand for its id.
     pub fn command_for(&self, agent: Agent, ticket: &str, title: &str) -> String {
-        self.command(agent).replace("{ticket}", &shell_quote(ticket)).replace("{title}", &shell_quote(title))
+        self.command(agent)
+            .replace("{issue}", &shell_quote(ticket))
+            .replace("{ticket}", &shell_quote(ticket))
+            .replace("{title}", &shell_quote(title))
     }
 }
 
@@ -498,6 +502,8 @@ mod tests {
         };
         assert_eq!(project.command_for(Agent::Claude, "ABC-236", "x"), "claude -n ABC-236 \"/start ABC-236\"");
         assert_eq!(project.command_for(Agent::Codex, "ABC-236", "x"), "codex");
+        let issue = ProjectSettings { ticket_command: "claude -n {issue}".to_owned(), ..ProjectSettings::default() };
+        assert_eq!(issue.command_for(Agent::Claude, "ABC-236", "x"), "claude -n ABC-236");
         let titled = ProjectSettings { ticket_command: "echo {title}".to_owned(), ..ProjectSettings::default() };
         assert_eq!(titled.command_for(Agent::Claude, "ABC-1", "Don't break; rm -rf"), "echo 'Don'\\''t break; rm -rf'");
     }

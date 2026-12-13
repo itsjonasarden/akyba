@@ -214,7 +214,7 @@ fn made_up_issues() -> Vec<Ticket> {
     vec![
         issue(240, "Filter on every list page", "In Progress", Stage::Doing, "Story", "high"),
         issue(251, "Retry failed webhooks with backoff", "In Review", Stage::Doing, "Bug", "urgent"),
-        issue(224, "Name sessions after their ticket", "To Do", Stage::ToDo, "Task", "normal"),
+        issue(224, "Name sessions after their issue", "To Do", Stage::ToDo, "Task", "normal"),
         issue(262, "Export the customer list as CSV", "Backlog", Stage::ToDo, "Story", "low"),
     ]
 }

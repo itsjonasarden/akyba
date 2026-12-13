@@ -49,7 +49,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   name, and its own runs under it, with Open while a run's pane is open. While Akyba is open it
   starts each one on time in a pane named after it. With a fresh worktree, each run gets a worktree
   of its own, named after the automation and its time (`morning-check-20261214-0900`) and set up as
-  a ticket's is; when its pane closes it's removed, unless the run left commits or uncommitted work
+  an issue's is; when its pane closes it's removed, unless the run left commits or uncommitted work
   there, and then a notification says it stays. Kept in `routines.json` beside the settings.
 - **Agent teams** (Claude Code's): a pane whose session leads a team says so in its ⋯: how many are
   in it, how far its tasks are, and unread messages; while messages wait unread, the header shows
@@ -71,7 +71,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   Dock, an update's relaunch), and resumes the sessions that were running, each in its pane with its
   own agent (`claude --resume …`, `codex -p akyba resume …`), so every agent is back as you left it.
   Each agent can start with your own alias instead (`cdsk`, in Settings → Agents). A pane shows its
-  work (ticket, pull request, preview, comments) in its header only while an agent runs in it.
+  work (issue, pull request, preview, comments) in its header only while an agent runs in it.
 
 | ![Search sessions: every Claude Code and Codex session, found by what was asked in it](images/sessions.png) | ![Automations: agents on a schedule, with the runs and a missed one](images/routines.png) |
 | :---------------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------: |
@@ -80,7 +80,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 ## Terminals
 
 - Every terminal is a pane of its own, with its session's name at the top; there are no tabs
-  inside panes. Closing a pane where an agent runs asks first, saying what stops. Each pane's ⋯ starts with "This work": its ticket, its pull request with the checks in
+  inside panes. Closing a pane where an agent runs asks first, saying what stops. Each pane's ⋯ starts with "This work": its issue, its pull request with the checks in
   words, the preview, review comments, files other worktrees also change, its team, its attempt, the
   same work in other repositories, its servers and the checks run there, each opening what it names. Then
   it opens a new terminal or agent and holds what else applies to the pane, with ✕ beside it to
@@ -88,13 +88,13 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   pane by its name onto another's edge to move it there, or onto its middle to swap the two.
   Maximise a pane over everything from its ⋯, or ⌘⇧↩. Panes share the space
   evenly whenever one opens or closes; drag a divider to change that, or double-click it to even
-  out its two panes. ⌘⌃= evens out them all. The sidebar, the editor and the side panel keep the
-  size you drag them to; double-click their divider to put it back where it began, as in other Mac
-  apps.
+  out its two panes. Terminal → Even Out Panes evens out them all. The sidebar, the editor and the
+  side panel keep the size you drag them to; double-click their divider to put it back where it
+  began, as in other Mac apps.
 - Panes stay at least 80 characters wide (Settings → Terminal → Narrowest pane). With more in a row
   than fit, the grid scrolls sideways instead of squeezing them: two fingers on the trackpad, or
   Shift and the wheel. It stays where you leave it, and going to a pane out of sight scrolls
-  it into view. Turn it off and on with ⌘⌥G, the status bar's toggle or Terminal → Scroll Panes
+  it into view. Turn it off and on with the status bar's toggle or Terminal → Scroll Panes
   Sideways; off, every pane is squeezed into the window.
 - A real terminal underneath (alacritty's engine), so TUIs, colours and the mouse work as they should.
 - Drop a file, a screenshot say, on a terminal to type its path, so the agent attaches it; the
@@ -212,7 +212,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   read from the session's transcript on your Mac.
 - **History** (click the branch in the status bar): every branch as a graph, with tags, authors and dates; click a commit for its diff.
 - **Pull requests**: each pane shows the one it works on, with its state, from the `gh` CLI: the
-  one it's named after (`241`, `#241`, `PR 241`), else one that names its ticket, the last one
+  one it's named after (`241`, `#241`, `PR 241`), else one that names its issue, the last one
   linked in it, its branch's, or, checked out on no branch, the one ending at its commit. Its icon
   says its state (open green, draft grey, merged purple, closed red) and turns red when its checks
   fail; the number stays grey, and the tooltip and the pane's ⋯ say the checks in words. Click it
@@ -223,7 +223,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   GitHub". When the repository deploys pull requests, ↗ opens this one's preview
   (faint while it deploys). "Edit the pull request's description" (the pane's ⋯) edits it
   against the repository's template, or hands the writing to the agent.
-- **Status bar**: first the toggles for the sidebar, the editor and the tickets, and Settings; then
+- **Status bar**: first the toggles for the sidebar, the editor and the issues, and Settings; then
   errors and warnings, your plans' limits, the cursor, the language, and the branch with how many
   commits wait to be pushed and pulled.
 
@@ -249,7 +249,7 @@ without asking. Its code works for ten minutes and one phone, and is kept only i
 network also finds this Mac in Add a Mac: Akyba says it's there over Bonjour while the tailnet
 runs, and the phone still connects through the tailnet. An allowed phone sees the
 repositories and panes of every window, what each agent waits for, and what each pane's header shows (its
-ticket and status, pull request and checks, preview link, check runs); opens a pane, live, at the phone's
+issue and status, pull request and checks, preview link, check runs); opens a pane, live, at the phone's
 size; types and pastes into it; allows or refuses an agent's permission; sends failed GitHub checks, review comments or a failed
 check to the agent with one tap; and opens new terminals and agents. When the app isn't open, the phone hears when an agent needs you, finishes or fails, with the
 words sealed so only the phone reads them, and a Live Activity on the Lock Screen and in the Dynamic
@@ -258,17 +258,17 @@ the agent draws for the phone's width, and the pane shows a
 phone mark here; when the phone goes to the background or closes it, the pane is the Mac's size again.
 Removing a phone (Settings → Phone) asks first, as the phone does when it removes a Mac.
 
-## Tickets (optional)
+## Issues (optional)
 
 Connect a tracker in Settings → Integrations, or several at once, and New agent (⌘⇧N) also searches the
-tickets assigned to you; ⌘⌥B shows them as a panel on the right, with filters for what the tracker
+issues assigned to you; ⌘I shows them as a panel on the right, with filters for what the tracker
 has: status, priority, due date, its grouping (ClickUp's spaces, GitHub's repositories), list and
 tag. ClickUp and Linear take a personal API key, and Jira your site, email and an API token; Create a
 token opens the page that makes one. With more than one connected, the panel has a section per
-tracker and New agent names each ticket's tracker; the same key in two trackers stays two tickets (Jira shows your
+tracker and New agent names each issue's tracker; the same key in two trackers stays two issues (Jira shows your
 open issues, by project and issue type, the square blue while one is in progress). GitHub Issues uses `gh`'s sign-in (`gh auth login`) and shows
 the open issues assigned to you in every repository; an issue's branch is its number and title
-(`12-filter-on-every-list-page`). Each repository can keep to its own tickets in each tracker (Settings → Integrations): Jira's
+(`12-filter-on-every-list-page`). Each repository can keep to its own issues in each tracker (Settings → Integrations): Jira's
 projects and only the open sprint, Linear's teams and only the open cycle, ClickUp's spaces, and on GitHub the repository's own issues, which is
 where it starts; with nothing chosen, everything assigned to you shows. Pick
 one, and Akyba opens a pane (in its own worktree if you like) and starts your agent on it. Without a

@@ -77,8 +77,8 @@ use crate::workspace::{
     OpenSettings, OpenTicketPicker, Paste, PreviousGroup, PreviousTab, RunCheck, SaveFile, SearchSessions,
     SendToSeveral, SetUpWorktree, ShowContext, ShowHistory, ShowLineage, ShowPictures, ShowPreview, ShowProblems,
     ShowPullRequests, ShowRepoInFinder, ShowRoutines, ShowSchema, ShowWaiting, ShowWorktrees, SplitDown, SplitRight,
-    StartApp, TeachRepo, TextBigger, TextReset, TextSmaller, ToggleEditor, ToggleGridScroll, ToggleMaximize,
-    ToggleSidebar, ToggleTickets,
+    StartApp, StartOnIssue, TeachRepo, TextBigger, TextReset, TextSmaller, ToggleEditor, ToggleGridScroll,
+    ToggleMaximize, TogglePullRequests, ToggleSidebar, ToggleTickets,
 };
 
 actions!(akyba, [Quit, CheckForUpdates]);
@@ -150,6 +150,7 @@ pub fn set_menus(cx: &mut App) {
         // Every feature has a place here, so none is found only by typing in the command palette.
         Menu::new("Agents").items([
             MenuItem::action("New Agent…", OpenTicketPicker),
+            MenuItem::action("New Agent on an Issue…", StartOnIssue),
             MenuItem::action("Best of N…", BestOfN),
             MenuItem::action("Send to Several Agents…", SendToSeveral),
             MenuItem::separator(),
@@ -191,7 +192,8 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action("Toggle Sidebar", ToggleSidebar),
             MenuItem::action("Toggle Editor", ToggleEditor),
-            MenuItem::action("Toggle Tickets", ToggleTickets),
+            MenuItem::action("Your Issues", ToggleTickets),
+            MenuItem::action("Pull Requests", TogglePullRequests),
             MenuItem::separator(),
             MenuItem::action("Bigger Text", TextBigger),
             MenuItem::action("Smaller Text", TextSmaller),

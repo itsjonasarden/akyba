@@ -103,6 +103,8 @@ actions!(
         ShowLineage,
         ShowProblems,
         ToggleTickets,
+        TogglePullRequests,
+        StartOnIssue,
         TextBigger,
         TextSmaller,
         TextReset,
@@ -243,7 +245,9 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Automations: agents on a schedule", "calendar-clock", Box::new(ShowRoutines)),
         ("Show or hide the sidebar", "panel-left", Box::new(ToggleSidebar)),
         ("Show or hide the editor", "panel-top", Box::new(ToggleEditor)),
-        ("Show or hide your tickets", "panel-right", Box::new(ToggleTickets)),
+        ("Show or hide your issues", "panel-right", Box::new(ToggleTickets)),
+        ("Show or hide pull requests", "git-pull-request", Box::new(TogglePullRequests)),
+        ("New agent on one of your issues", "square-plus", Box::new(StartOnIssue)),
         ("Bigger text in terminals and files", "zoom-in", Box::new(TextBigger)),
         ("Smaller text in terminals and files", "zoom-out", Box::new(TextSmaller)),
         ("Usual text size", "scan", Box::new(TextReset)),
@@ -1561,7 +1565,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The editor's button and shortcut (⌘J), the same way as the sidebar's.
+    /// The editor's button and shortcut (⌘E), the same way as the sidebar's.
     fn toggle_editor(&mut self, cx: &mut Context<Self>) {
         self.panels.editor = self.layout.maximized.take().is_some() || !self.panels.editor;
         self.remember_panels(cx);
@@ -1867,6 +1871,15 @@ impl Workspace {
                 })
                 .into_any_element(),
         )
+    }
+
+    /// ⌘R: folds the sidebar's Pull requests when it shows, else shows the sidebar with it open.
+    fn toggle_pull_requests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panels.sidebar && self.section_open("pull-requests") {
+            self.toggle_section("pull-requests", cx);
+        } else {
+            self.show_pull_requests(window, cx);
+        }
     }
 
     /// Opens the sidebar's Pull requests, for spikes.
@@ -3879,7 +3892,7 @@ impl Workspace {
                     title: title.to_owned(),
                     status: status.to_owned(),
                     status_color: Some(colour.to_owned()),
-                    source: "Made-up tickets".to_owned(),
+                    source: "Made-up issues".to_owned(),
                     stage: None,
                     url: format!("https://tickets.example.com/{key}"),
                     group: Some(space.to_owned()),
@@ -3917,7 +3930,7 @@ impl Workspace {
             ticket(
                 "a4",
                 "ABC-224",
-                "Name sessions after their ticket",
+                "Name sessions after their issue",
                 "to do",
                 "#87909e",
                 ("Web", "low", "frontend", None),
@@ -6402,6 +6415,10 @@ impl Workspace {
     fn palette_actions(element: gpui_kit::Div, cx: &mut Context<Self>) -> gpui_kit::Div {
         element
             .on_action(cx.listener(|this, _: &ToggleTickets, window, cx| this.toggle_tickets(window, cx)))
+            .on_action(cx.listener(|this, _: &TogglePullRequests, window, cx| this.toggle_pull_requests(window, cx)))
+            .on_action(cx.listener(|this, _: &StartOnIssue, window, cx| {
+                ticket_picker::open_issues(cx.weak_entity(), this.tracker.connected(), window, cx);
+            }))
             .on_action(cx.listener(|this, _: &TextBigger, _, cx| this.change_text_size(Some(1), cx)))
             .on_action(cx.listener(|this, _: &TextSmaller, _, cx| this.change_text_size(Some(-1), cx)))
             .on_action(cx.listener(|this, _: &TextReset, _, cx| this.change_text_size(None, cx)))

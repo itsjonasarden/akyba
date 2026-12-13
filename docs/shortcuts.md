@@ -1,40 +1,58 @@
 # Shortcuts
 
+Everyday:
+
 | Keys         | Does                                                 |
 | ------------ | ---------------------------------------------------- |
 | ⌘P           | Go to a file, by name or path                        |
-| ⌘⇧P          | Command palette: every command by name               |
 | ⌘T           | New terminal, in a pane beside the focused one       |
 | ⌘N / ⌥⌘N     | New file / new folder, beside what the tree selects  |
-| ⌘D / ⌘⇧D     | Split right / down                                   |
-| ⌘W           | Close the terminal                                   |
-| ↩ / Esc      | In a question before closing or undoing: yes / no    |
-| ⌘1 … ⌘9      | Focus pane 1 to 9                                    |
-| ⌘⌥ + arrows  | Move focus between panes                             |
-| ⌘⇧[ / ⌘⇧]    | Previous / next pane                                 |
-| ⌘⌃↑ / ⌘⌃↓    | Previous / next group                                |
-| ⌘⇧↩          | Maximise the focused pane                            |
-| ⌘⌃=          | Even out the panes: every row and pane the same size |
-| ⌘⌥G          | Scroll panes sideways, on or off                     |
-| ⌘⇧A          | Jump to the next agent that needs you                |
-| ⌘B / ⌘J      | Toggle the sidebar / the editor                      |
-| ⌘O           | Add a repository                                     |
 | ⌘S           | Save the open file                                   |
+| ⌘W           | Close the pane                                       |
+| ⌘O           | Add a repository                                     |
+| ⌘,           | Settings                                             |
+| ⌘D / ⌘⇧D     | Split right / down                                   |
+| ⌘1 … ⌘9      | Focus pane 1 to 9                                    |
 | ⌘+ / ⌘− / ⌘0 | Text in terminals and files bigger / smaller / usual |
+| ↩ / Esc      | In a question before closing or undoing: yes / no    |
 | ⌘-click      | Go to definition; open a link in a terminal          |
 | ⌘.           | Quick fixes, Find references, Rename                 |
-| ⌘,           | Settings                                             |
-| ⌘⇧N          | New agent, in a worktree of its own                  |
-| ⌥↩           | In New agent: start the other agent                  |
-| ⌘⌥B          | Show or hide your tickets (with a tracker)           |
-| ⌘⇧B          | Best of N: one task, several agents                  |
-| ⌘⌥S          | Send to several agents                               |
-| ⌘⌥C          | Compare attempts                                     |
-| ⌘⇧R          | Search sessions and resume one                       |
-| ⌘⌥R          | Automations: agents on a schedule                    |
-| ⌘⌥W          | Worktrees                                            |
-| ⌘⌥E          | Create a worktree recipe                             |
-| ⌘⇧H          | History                                              |
+
+Show or hide:
+
+| Keys | Does                                                  |
+| ---- | ----------------------------------------------------- |
+| ⌘B   | The sidebar                                           |
+| ⌘E   | The editor                                            |
+| ⌘I   | Your issues (with a tracker)                          |
+| ⌘R   | Pull requests: open the sidebar's section, or fold it |
+
+Agents:
+
+| Keys | Does                                   |
+| ---- | -------------------------------------- |
+| ⌘⇧N  | New agent, in a worktree of its own    |
+| ⌘⇧I  | New agent on one of your issues        |
+| ⌥↩   | In New agent: start the other agent    |
+| ⌘⇧A  | Jump to the next agent that needs you  |
+| ⌘⇧R  | Search sessions and resume one         |
+| ⌘⇧B  | Best of N: one task, several agents    |
+| ⌘⇧M  | Send to several agents                 |
+| ⌘⇧C  | Compare attempts                       |
+| ⌘⇧P  | Command palette: every command by name |
+
+Moving around:
+
+| Keys        | Does                      |
+| ----------- | ------------------------- |
+| ⌘⌥ + arrows | Move focus between panes  |
+| ⌘⇧[ / ⌘⇧]   | Previous / next pane      |
+| ⌘⌃↑ / ⌘⌃↓   | Previous / next group     |
+| ⌘⇧↩         | Maximise the focused pane |
+
+History, Worktrees, Automations, Create worktree recipe, Even out panes and Scroll panes sideways
+have no keys of their own: they're in the menu bar, the command palette and their buttons, and
+Settings → Keyboard shortcuts gives them some.
 
 In Files and Changes:
 

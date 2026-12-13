@@ -1,4 +1,4 @@
-//! Automations (⌘⌥R; "routines" in the code): agents Akyba starts on a schedule
+//! Automations ("routines" in the code): agents Akyba starts on a schedule
 //! (`akyba_core::routines`). The dialog lists them on the left, as Settings lists its sections; the
 //! one picked is edited on the right, each change saved as it's made, with its own runs under it.
 //! An automation opens a pane in its repository, named after it, and starts its agent with its

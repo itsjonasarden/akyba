@@ -57,7 +57,8 @@
 //! - `AKYBA_PICTURES=1` opens "Pictures of the app" after 6 seconds (`AKYBA_TAKE_PICTURES=1` takes a set).
 //! - `AKYBA_KEYS="e c h tab"` presses those keys in the focused pane, through the window, and prints
 //!   the tab count after each (`AKYBA_KEYS_AFTER` seconds in, else 2); `AKYBA_REBIND=new-tab=cmd-t` moves a shortcut first, as Settings
-//!   would. `AKYBA_SETTINGS_SECTION=keyboard` opens Settings on that section.
+//!   would. `AKYBA_SETTINGS_SECTION=keyboard` opens Settings on that section,
+//!   and `AKYBA_SETTINGS_SEARCH=text` searches it.
 //!   `AKYBA_CHOICE_OPEN=<id>` opens the dropdown with that id (`appearance`, `automation-agent`);
 //!   `AKYBA_AUTOMATION_MENU=1` opens the selected automation's ⋯.
 //! - `AKYBA_USAGE_LIVE=1` reads the plans' real usage, as Akyba does when no spike runs it.

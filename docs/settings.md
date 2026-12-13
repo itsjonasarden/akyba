@@ -2,7 +2,7 @@
 
 Open them with ⌘, or the gear in the title bar: sections on the left, with a search across all of
 them. They're stored in `~/Library/Application Support/Akyba/settings.json`, along with which
-panels (sidebar, editor, tickets) were showing, so Akyba opens with the same ones.
+panels (sidebar, editor, issues) were showing, so Akyba opens with the same ones.
 
 - **General**: notifications when an agent needs you while Akyba is in the background; the menu bar
   icon with how many agents wait for you; sharing `.env` and Claude's local files with worktrees; checking for updates now.
@@ -13,14 +13,14 @@ panels (sidebar, editor, tickets) were showing, so Akyba opens with the same one
   had, to put back. What starts each agent, `claude` and `codex` or an alias of your own (`cdsk`, say):
   Akyba types what it needs after it, so a resumed session is `cdsk --resume …`. Codex's status line (its own items: model, folder, branch, context, limits), in
   the Codex sessions Akyba starts. Panes named after Claude's session (a name you type yourself always wins); sessions
-  named after tickets, so `/start abc-224` renames the session to `ABC-224`, as `/rename ABC-224`
-  would. Tickets mentioned in normal prompts never rename anything.
+  named after issues, so `/start abc-224` renames the session to `ABC-224`, as `/rename ABC-224`
+  would. Issues mentioned in normal prompts never rename anything.
 - **Repositories**: every repository Akyba has opened, the one open now first and unfolded. Click
-  a repository's name to unfold its settings: which tickets it keeps to in each connected tracker,
-  the commands a ticket starts, one for each agent (`claude -n {ticket}` and `codex` by default;
-  `claude -n {ticket} "/start {ticket}"` sends the agent a first message, so it starts working at
+  a repository's name to unfold its settings: which issues it keeps to in each connected tracker,
+  the commands an issue starts, one for each agent (`claude -n {issue}` and `codex` by default;
+  `claude -n {issue} "/start {issue}"` sends the agent a first message, so it starts working at
   once), the first message an agent started on a pull request gets ({number}, {title}, {branch} and
-  {url} filled in; empty sends none), and whether a ticket gets its own worktree. Its last row,
+  {url} filled in; empty sends none), and whether an issue gets its own worktree. Its last row,
   Forget this repository, asks first: its settings go and it leaves your recent repositories; its
   files aren't touched.
 - **Terminal**: Option as Meta (Option+B jumps a word back in the shell) instead of typing the
@@ -31,7 +31,7 @@ panels (sidebar, editor, tickets) were showing, so Akyba opens with the same one
   the terminal they'll land in lights up while you drag.
 - **Editor**: format on save (with the formatter your project already uses), wrapping long lines,
   line numbers, indent guides, visible whitespace, tab width.
-- **Integrations** (optional): where tickets come from: ClickUp, GitHub Issues, Jira and Linear,
+- **Integrations** (optional): where issues come from: ClickUp, GitHub Issues, Jira and Linear,
   each with its own Connect, any number at once. For ClickUp and Linear your API key, for Jira your
   site, email and API token, kept in a file only you can read; GitHub Issues uses `gh`'s own
   sign-in.

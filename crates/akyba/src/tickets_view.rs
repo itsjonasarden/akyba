@@ -1,4 +1,4 @@
-//! The Tickets panel, on the window's right (⌘⌥B): your tracker's tickets assigned to you, by
+//! Your issues, a panel on the window's right (⌘I; "tickets" in the code): your tracker's issues assigned to you, by
 //! status, searchable and filtered by status, priority, group, list, tag and due date. Clicking one
 //! starts an agent on it, as the ticket picker does; one that already has a pane says so. Without a
 //! tracker it says where to choose one.
@@ -34,7 +34,7 @@ pub struct TicketsView {
 
 impl TicketsView {
     pub fn new(workspace: WeakEntity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search tickets"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search issues"));
         let search_events = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -229,7 +229,7 @@ impl TicketsView {
                         let _ = std::process::Command::new("open").arg(&url).spawn();
                     }),
             )
-            .tooltip(chrome::tip("Start an agent on this ticket"))
+            .tooltip(chrome::tip("Start an agent on this issue"))
             .on_click(cx.listener(move |this, _, window, cx| {
                 let agent = crate::agent_choice::current(cx);
                 let _ =
@@ -354,13 +354,13 @@ impl Render for TicketsView {
         let running: HashSet<String> = workspace.read(cx).tickets_with_agents(cx);
         let state_name = state.name();
         let note = if !state.connected() {
-            Some("Connect a tracker in Settings → Integrations to see the tickets assigned to you here.")
+            Some("Connect a tracker in Settings → Integrations to see the issues assigned to you here.")
         } else if state.loading {
-            Some("Reading your tickets…")
+            Some("Reading your issues…")
         } else if tickets.is_empty() && all.is_empty() {
-            Some("No open tickets assigned to you.")
+            Some("No open issues assigned to you.")
         } else if tickets.is_empty() {
-            Some(if filter.count() > 0 { "No ticket matches the search and filters." } else { "No ticket matches." })
+            Some(if filter.count() > 0 { "No issue matches the search and filters." } else { "No issue matches." })
         } else {
             None
         };
@@ -377,11 +377,11 @@ impl Render for TicketsView {
                     .gap(len(space::SPACE_2))
                     .h(len(chrome::CONTROL_HEIGHT))
                     .pl(len(space::SPACE_2))
-                    .child(div().flex_1().text_scale(text::LABEL).font_weight(FontWeight::MEDIUM).child("Tickets"))
+                    .child(div().flex_1().text_scale(text::LABEL).font_weight(FontWeight::MEDIUM).child("Your issues"))
                     .when(connected, |head| {
                         head.child(self.render_filter_button(filter.count(), cx)).child(
                             chrome::icon_button("tickets-refresh", "refresh-cw", true)
-                                .tooltip(chrome::tip("Read the tickets again"))
+                                .tooltip(chrome::tip("Read the issues again"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     let _ = this.workspace.update(cx, Workspace::refresh_tickets);
                                 })),

@@ -209,7 +209,9 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
+        // Spikes type a search up front (`AKYBA_SETTINGS_SEARCH=issues`).
+        let typed = std::env::var("AKYBA_SETTINGS_SEARCH").unwrap_or_default();
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings").default_value(typed));
         let token = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("pk_…"));
         let linear_key = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("lin_api_…"));
         let site = cx.new(|cx| InputState::new(window, cx).placeholder("acme.atlassian.net"));
@@ -512,7 +514,7 @@ impl SettingsView {
             Row::new(
                 Section::Terminal,
                 "Scroll panes sideways",
-                "Panes keep a readable width, and with more in a row than fit, the grid scrolls sideways (two fingers on the trackpad, or Shift and the wheel). Off: every pane is squeezed into the window. ⌘⌥G turns it on and off.",
+                "Panes keep a readable width, and with more in a row than fit, the grid scrolls sideways (two fingers on the trackpad, or Shift and the wheel). Off: every pane is squeezed into the window. The status bar's toggle turns it on and off.",
                 self.switch("scroll-grid", settings.terminal.scroll_grid, |settings, on| {
                     settings.terminal.scroll_grid = on;
                 }),
@@ -690,8 +692,8 @@ impl SettingsView {
             ),
             Row::new(
                 Section::Agents,
-                "Name sessions after tickets",
-                "A slash command whose first word is a ticket, like /start abc-224, renames the session to ABC-224, as /rename would. A name you gave yourself is never replaced.",
+                "Name sessions after issues",
+                "A slash command whose first word is an issue, like /start abc-224, renames the session to ABC-224, as /rename would. A name you gave yourself is never replaced.",
                 self.switch("rename-sessions", settings.rename_sessions_from_commands, |settings, on| {
                     settings.rename_sessions_from_commands = on;
                 }),
@@ -1132,29 +1134,29 @@ impl SettingsView {
         inside.extend([
             Row::new(
                 Section::Repos,
-                "Starting Claude Code on a ticket",
-                "Runs in the new pane. {ticket} becomes the ticket's id (ABC-123), {title} its title. To have the agent start straight away, give it a first message: claude -n {ticket} \"/start {ticket}\". ⌘⇧N starts an agent on one of your tickets.",
+                "Starting Claude Code on an issue",
+                "Runs in the new pane. {issue} becomes the issue's id (ABC-123), {title} its title. To have the agent start straight away, give it a first message: claude -n {issue} \"/start {issue}\". The older {ticket} works too. ⌘⇧I starts an agent on one of your issues.",
                 crate::chrome::input(&repo.command),
             )
             .wide(),
             Row::new(
                 Section::Repos,
-                "Starting Codex on a ticket",
-                "The same for Codex, which has no flag to name its session: codex \"Work on {ticket}: {title}\".",
+                "Starting Codex on an issue",
+                "The same for Codex, which has no flag to name its session: codex \"Work on {issue}: {title}\".",
                 crate::chrome::input(&repo.codex_command),
             )
             .wide(),
             Row::new(
                 Section::Repos,
-                "Starting Antigravity on a ticket",
-                "The same for Antigravity: agy -i \"Work on {ticket}: {title}\".",
+                "Starting Antigravity on an issue",
+                "The same for Antigravity: agy -i \"Work on {issue}: {title}\".",
                 crate::chrome::input(&repo.antigravity_command),
             )
             .wide(),
             Row::new(
                 Section::Repos,
-                "A worktree per ticket",
-                "Akyba makes a git worktree next to the project, on a branch named after the ticket, and opens the pane there. Off when the command sets up its own.",
+                "A worktree per issue",
+                "Akyba makes a git worktree next to the project, on a branch named after the issue, and opens the pane there. Off when the command sets up its own.",
                 worktree,
             ),
             Row::new(
