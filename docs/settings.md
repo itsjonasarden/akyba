@@ -42,5 +42,8 @@ panels (sidebar, editor, issues) were showing, so Akyba opens with the same ones
 - **Phone** (off until you turn it on): Akyba on your phone, over Tailscale. Each phone asks once and
   you allow it in a dialog, or scans the QR code shown here, which lets it in without asking; the phones allowed are listed here, and removing one lets it go at once.
   Also in the menu bar: Akyba → Connect Phone….
+- **Other Macs**: the other Macs whose repositories and agents show here. Add a Mac by the link its
+  Settings → Phone shows, or one found on the same network (someone there allows it once); each
+  one says whether it's linked, waiting to be allowed or away. Remove takes its tabs away here.
 - **Keyboard shortcuts**: click one and press the keys you want; a shortcut that had them gives them
   up.

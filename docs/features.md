@@ -290,6 +290,20 @@ the agent draws for the phone's width, and the pane shows a
 phone mark here; when the phone goes to the background or closes it, the pane is the Mac's size again.
 Removing a phone (Settings → Phone) asks first, as the phone does when it removes a Mac.
 
+## Other Macs (optional)
+
+Run Akyba on more than one Mac (an always-on Mac without a monitor, say) and see them all from
+one: Settings → Other Macs (or Akyba → Link a Mac…) adds a Mac by the link its Settings → Phone
+shows, or picks one Akyba finds on the same network. The other Mac's repositories join the tab row
+after this Mac's, behind a divider and the Mac's name; the same repository on two Macs shows once
+in each group. Its panes are live terminals here, sized for this Mac while they show, each marked
+with the Mac's name, and they ring orange and green like this Mac's. The title bar counts every
+Mac's agents. A pane's ⋯ answers its agent's permission, maximises it or closes it on that Mac; ×
+closes it after asking. The sidebar lists that repository's panes there (a click gives one the
+keyboard); its files stay on that Mac. Macs reach each other only through Akyba's own Tailscale,
+signed in to your account on both, never through a Tailscale the Mac already runs, and each Mac
+allows another once, as it allows a phone.
+
 ## Issues (optional)
 
 Connect a tracker in Settings → Integrations, or several at once, and New agent (⌘⇧N) also searches the
