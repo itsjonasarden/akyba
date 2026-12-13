@@ -1,18 +1,20 @@
-//! Pull requests, a tab of the sidebar beside Files and Changes when `gh` is signed in: the repo's
-//! open ones from GitHub, each with its author, checks, when it last changed and whether it's a
-//! draft, and Start: its branch checked out in a worktree of its own, where the default agent starts,
-//! to review or fix it, in the group showing or a new one. ⌥-click starts the other agent. One that
-//! a pane already works on opens that pane.
+//! Pull requests, a section of the sidebar when `gh` is signed in: the repo's open ones from GitHub,
+//! each with its state (the icon every place shows a pull request by), its checks, number, author and
+//! when it last changed, over its title. A click opens it on GitHub, as ↗ under the pointer does.
+//! The agent's mark beside it reviews it: its branch checked out in a worktree of its own, where the
+//! default agent starts with the repository's first message for pull requests (⌥: the other
+//! agent); a right click starts it in a new group or with the other agent. One that a pane works on
+//! shows that agent's state instead, which opens the pane.
 
 use std::path::PathBuf;
 
 use akyba_core::agents::Agent;
 use akyba_core::open_pull_requests::OpenPullRequest;
-use akyba_core::pull_request::ChecksState;
+use akyba_core::pull_request::{ChecksState, PrState};
 use akyba_design::{color, icon, space, text};
 use gpui_kit::{
     AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::chrome;
@@ -35,6 +37,8 @@ pub struct PullRequestsView {
     pull_requests: Listed,
     /// The row a right click opened its choices on, and where.
     menu: Option<(usize, gpui_kit::Point<gpui_kit::Pixels>)>,
+    /// A spike shows Review on this one as if the pointer were on it (`AKYBA_PR_HOVER=168`).
+    shown: Option<u64>,
 }
 
 impl PullRequestsView {
@@ -68,16 +72,41 @@ impl PullRequestsView {
             });
         })
         .detach();
-        Self { workspace, repo, pull_requests: Listed::Asking, menu: None }
+        let shown = std::env::var("AKYBA_PR_HOVER").ok().and_then(|number| number.parse().ok());
+        Self { workspace, repo, pull_requests: Listed::Asking, menu: None, shown }
     }
 }
 
-/// A pull request's checks as an icon and a word.
-fn checks(pr: &OpenPullRequest) -> Option<(&'static str, akyba_design::Token, &'static str)> {
+/// A pull request's checks as a mark: passing a green tick, failing a red cross, running a faint
+/// ringed dot (round, so it isn't read as an agent's square); none without checks.
+fn checks_mark(pr: &OpenPullRequest) -> Option<gpui_kit::AnyElement> {
     Some(match pr.checks.state()? {
-        ChecksState::Failed => ("circle-x", color::RED, "failing"),
-        ChecksState::Running => ("circle-dot", color::INK_FAINT, "running"),
-        ChecksState::Passed => ("circle-check", color::TERM_GREEN, "passing"),
+        ChecksState::Failed => chrome::icon("x", icon::SM, theme::color(color::RED)).into_any_element(),
+        ChecksState::Passed => chrome::icon("check", icon::SM, theme::color(color::TERM_GREEN)).into_any_element(),
+        ChecksState::Running => chrome::icon("circle-dot", icon::SM, theme::color(color::INK_FAINT)).into_any_element(),
+    })
+}
+
+/// Who works on a pull request and how it's doing, in words: "Claude Code needs you".
+fn working_words(agent: Option<Agent>, state: akyba_core::agent_state::AgentState) -> String {
+    use akyba_core::agent_state::AgentState;
+    let who = agent.map_or("Its agent", Agent::name);
+    match state {
+        AgentState::NeedsYou => format!("{who} needs you"),
+        AgentState::Working => format!("{who} is working"),
+        AgentState::YourTurn => format!("{who} is done: your turn"),
+        AgentState::Error => format!("{who} stopped on an error"),
+        AgentState::Idle => format!("{who} is waiting"),
+        AgentState::Shell => "A pane works on it".to_owned(),
+    }
+}
+
+/// What a pull request's checks are, in words, for its mark's tooltip.
+fn checks_words(pr: &OpenPullRequest) -> Option<&'static str> {
+    Some(match pr.checks.state()? {
+        ChecksState::Failed => "Checks failed",
+        ChecksState::Passed => "Checks passed",
+        ChecksState::Running => "Checks running",
     })
 }
 
@@ -148,87 +177,136 @@ impl PullRequestsView {
         facts
     }
 
-    /// A pull request: its title across the whole width, then one quiet line (its checks' icon,
-    /// author, when, draft). Clicking opens its pane, or starts it in the group showing (⌥: the
-    /// other agent); the mark at the right says which, an arrow when a pane works on it, else the
-    /// agent's mark, under the pointer. A right click offers the rest.
+    /// The right of a row, under the pointer (or for a spike, `shown`): ↗ opens it on GitHub, then
+    /// the agent's mark starts Review with it (⌥: the other agent). One an agent works on shows that
+    /// agent's state instead, always, which opens its pane.
+    fn row_side(
+        &self,
+        index: usize,
+        pr: &OpenPullRequest,
+        pane: Option<(akyba_core::layout::TabId, akyba_core::agent_state::AgentState, Option<Agent>)>,
+        (default, other): (Agent, Option<Agent>),
+        shown: bool,
+        hover: &gpui_kit::SharedString,
+    ) -> gpui_kit::AnyElement {
+        let url = pr.url.clone();
+        let github =
+            div().when(!shown, |side| side.invisible().group_hover(hover.clone(), gpui_kit::Styled::visible)).child(
+                chrome::icon_button(("pull-request-github", index), "arrow-up-right", true)
+                    .tooltip(chrome::tip("Open on GitHub"))
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        let _ = std::process::Command::new("open").arg(&url).spawn();
+                    }),
+            );
+        let main = if let Some((tab, agent_state, agent)) = pane {
+            let workspace = self.workspace.clone();
+            // The agent working on it, by its own mark in its state's colour, so the mark says both
+            // who and how it's doing; a pane whose agent isn't known shows the state alone.
+            let mark = match agent {
+                Some(agent) => chrome::agent_mark(agent, icon::MD, chrome::state_color(agent_state)).into_any_element(),
+                None => chrome::state_mark(agent_state).into_any_element(),
+            };
+            let tip = format!("{} · open its pane", working_words(agent, agent_state));
+            chrome::mark_button(("pull-request-pane", index), mark)
+                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    let _ = workspace.update(cx, |workspace, cx| workspace.go_to_tab(tab, window, cx));
+                })
+                .into_any_element()
+        } else {
+            let (workspace, picked) = (self.workspace.clone(), pr.clone());
+            let tip = match other {
+                Some(other) => format!("Review with {}\n⌥: review with {}", default.name(), other.name()),
+                None => format!("Review with {}", default.name()),
+            };
+            div()
+                .when(!shown, |side| side.invisible().group_hover(hover.clone(), gpui_kit::Styled::visible))
+                .child(
+                    chrome::mark_button(
+                        ("pull-request-review", index),
+                        chrome::agent_mark(default, icon::SM, theme::color(color::INK_MUTED)),
+                    )
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                    })
+                    .on_click(move |event, window, cx| {
+                        cx.stop_propagation();
+                        let agent = if event.modifiers().alt { other.unwrap_or(default) } else { default };
+                        let pr = picked.clone();
+                        let _ =
+                            workspace.update(cx, |workspace, cx| workspace.start_pull_request(pr, agent, window, cx));
+                    }),
+                )
+                .into_any_element()
+        };
+        div().flex().items_center().child(github).child(main).into_any_element()
+    }
+
+    /// A pull request: one quiet line (its state's icon, its checks, number, author, when), then its
+    /// title, up to two lines. A click opens it on GitHub. At the right, `row_side`. A right click
+    /// offers the rest.
     fn row(
         &self,
         index: usize,
         pr: &OpenPullRequest,
-        pane: Option<akyba_core::layout::TabId>,
-        (default, other): (Agent, Option<Agent>),
+        pane: Option<(akyba_core::layout::TabId, akyba_core::agent_state::AgentState, Option<Agent>)>,
+        agents: (Agent, Option<Agent>),
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let faint = theme::color(color::INK_FAINT);
         let hover = gpui_kit::SharedString::from(format!("pull-request-{index}"));
-        let mut about = vec![div().child(pr.author.clone())];
+        let state = if pr.draft { PrState::Draft } else { PrState::Open };
+        let (name, tone) = crate::workspace::pull_request_look(state, pr.checks.state());
+        let mut about =
+            div().flex().items_center().gap(len(space::SPACE_2)).text_scale(text::META).text_color(faint).child(
+                div()
+                    .id(("pull-request-state", index))
+                    .child(chrome::icon(name, icon::SM, theme::color(tone)))
+                    .tooltip(chrome::tip(if pr.draft { "Draft" } else { "Open" })),
+            );
+        if let Some(mark) = checks_mark(pr) {
+            about = about.child(
+                div()
+                    .id(("pull-request-checks", index))
+                    .child(mark)
+                    .tooltip(chrome::tip(checks_words(pr).unwrap_or_default())),
+            );
+        }
+        about = about
+            .child(div().text_color(theme::color(color::INK_MUTED)).child(format!("#{}", pr.number)))
+            .child(div().min_w_0().truncate().child(pr.author.clone()));
         if let Some(updated) = pr.updated {
-            about.push(div().child(ago(unix_now() - updated)));
+            about = about.child(div().flex_none().child(ago(unix_now() - updated)));
         }
-        if pr.draft {
-            about.push(div().text_color(faint.opacity(0.7)).child("draft"));
-        }
-        let mark = match pane {
-            Some(_) => chrome::icon("arrow-up-right", icon::SM, theme::color(color::INK_MUTED)).into_any_element(),
-            None => div()
-                .invisible()
-                .group_hover(hover.clone(), gpui_kit::Styled::visible)
-                .child(chrome::agent_mark(default, icon::SM, theme::color(color::INK_MUTED)))
-                .into_any_element(),
-        };
-        let (workspace, picked) = (self.workspace.clone(), pr.clone());
+        let shown = self.shown == Some(pr.number);
+        let side = self.row_side(index, pr, pane, agents, shown, &hover);
+        let url = pr.url.clone();
         div()
             .id(("pull-request", index))
             .group(hover)
             .flex()
-            .items_start()
+            .items_center()
             .gap(len(space::SPACE_2))
             .px(len(space::SPACE_2))
             .py(len(space::SPACE_2))
             .rounded(theme::corner(akyba_design::radius::RADIUS_SM))
             .cursor_pointer()
             .hover(|s| s.bg(theme::fill_hover()))
+            .when(shown, |row| row.bg(theme::fill_hover()))
             .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .flex_col()
-                    .gap(len(space::SPACE_1))
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap(len(space::SPACE_2))
-                            .text_scale(text::LABEL)
-                            .child(div().flex_none().text_color(faint).child(format!("#{}", pr.number)))
-                            .child(
-                                div().flex_1().min_w_0().text_color(theme::color(color::INK)).child(pr.title.clone()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(len(space::SPACE_2))
-                            .text_scale(text::META)
-                            .text_color(faint)
-                            .children(
-                                checks(pr).map(|(name, tone, _)| chrome::icon(name, icon::SM, theme::color(tone))),
-                            )
-                            .children(about),
-                    ),
+                div().flex().flex_1().min_w_0().flex_col().gap(len(space::SPACE_1)).child(about).child(
+                    div()
+                        .text_scale(text::LABEL)
+                        .text_color(theme::color(color::INK))
+                        .line_clamp(2)
+                        .child(pr.title.clone()),
+                ),
             )
-            .child(div().flex().flex_none().items_center().h(px(text::LABEL.line_height)).child(mark))
-            .on_click(move |event, window, cx| {
-                let agent = if event.modifiers().alt { other.unwrap_or(default) } else { default };
-                let pr = picked.clone();
-                let _ = workspace.update(cx, |workspace, cx| match pane {
-                    // A pane already works on it: that pane comes forward, in its group.
-                    Some(tab) => workspace.go_to_tab(tab, window, cx),
-                    None => workspace.start_pull_request(pr, agent, window, cx),
-                });
+            .child(div().flex_none().child(side))
+            .on_click(move |_, _, _| {
+                let _ = std::process::Command::new("open").arg(&url).spawn();
             })
             .on_mouse_down(
                 gpui_kit::MouseButton::Right,
@@ -270,7 +348,10 @@ impl Render for PullRequestsView {
             Listed::Open(prs) => prs.clone(),
         };
         for (index, pr) in prs.iter().enumerate() {
-            let pane = workspace.read(cx).pane_for_pull_request(pr);
+            let pane = workspace
+                .read(cx)
+                .pane_for_pull_request(pr)
+                .map(|tab| (tab, workspace.read(cx).tab_state(tab, cx), workspace.read(cx).agent_in(tab)));
             list = list.child(self.row(index, pr, pane, (default, other), cx));
         }
         let menu = self.menu.and_then(|(index, position)| {

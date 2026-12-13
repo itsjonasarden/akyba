@@ -785,6 +785,22 @@ pub fn track_separator() -> impl IntoElement {
     div().flex_none().w(px(1.)).h(px(16.)).mx(len(space::SPACE_1)).bg(theme::tone(tone::RULE))
 }
 
+/// A quiet button holding a mark that isn't one of the icons (an agent's mark, a state square), the
+/// size of an icon button and lit the same under the pointer.
+pub fn mark_button(id: impl Into<ElementId>, mark: impl IntoElement) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(len(CONTROL_HEIGHT))
+        .rounded(theme::corner(radius::RADIUS_SM))
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::fill_hover()))
+        .child(mark)
+}
+
 /// A square icon button, as tall as every control. Quiet ones have no fill until hovered.
 pub fn icon_button(id: impl Into<ElementId>, name: &str, quiet: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
     div()

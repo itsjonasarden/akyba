@@ -1063,8 +1063,14 @@ fn log_hook(call: &HookCall) {
 /// A pull request's icon and its colour, wherever it shows (the header, the pane's ⋯): open green,
 /// or red once its checks failed; draft grey, merged purple, closed red with GitHub's crossed icon.
 fn pull_request_icon(pr: &PullRequest) -> (&'static str, akyba_design::Token) {
-    match pr.state {
-        PrState::Open if pr.checks.state() == Some(ChecksState::Failed) => ("git-pull-request", color::RED),
+    pull_request_look(pr.state, pr.checks.state())
+}
+
+/// The rule `pull_request_icon` follows, from a pull request's state and its checks: the sidebar's
+/// Pull requests reads it too.
+pub(crate) fn pull_request_look(state: PrState, checks: Option<ChecksState>) -> (&'static str, akyba_design::Token) {
+    match state {
+        PrState::Open if checks == Some(ChecksState::Failed) => ("git-pull-request", color::RED),
         PrState::Open => ("git-pull-request", color::TERM_GREEN),
         PrState::Draft => ("git-pull-request-draft", color::INK_FAINT),
         PrState::Merged => ("git-merge", color::TERM_MAGENTA),
@@ -4947,7 +4953,7 @@ impl Workspace {
         Some(tab)
     }
 
-    fn tab_state(&self, tab: TabId, cx: &gpui_kit::App) -> AgentState {
+    pub fn tab_state(&self, tab: TabId, cx: &gpui_kit::App) -> AgentState {
         self.terminals.get(&tab).map_or(AgentState::Shell, |view| view.read(cx).state)
     }
 

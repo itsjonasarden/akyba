@@ -110,11 +110,15 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   Ungrouped, never closed). ⌘⌃↓ and ⌘⌃↑ (or Terminal → Next Group) go through them. New agent
   starts in the group showing, or in a new group named after the work.
 - **Pull requests**, under the files when `gh` is signed in (folded until you open it) (also New agent's arrow →
-  From a pull request, and Repository → Pull Requests): the repository's open pull requests with their checks,
-  author, when they last changed and whether they're drafts. Start checks one's branch out in a
-  worktree of its own and starts your agent there, in a pane named after it, in the group showing or
-  a new group, with a first message asking it to review the pull request (Settings → the repository's
-  settings changes it, or empty starts it with none); ⌥-click starts the other agent. One a pane already works on says Open.
+  From a pull request, and Repository → Pull Requests): the repository's open pull requests. Each
+  shows its state as every place does (open green, red once its checks fail; draft grey), its checks
+  (a green tick, a red cross, a faint dot while they run), number, author and when it last changed,
+  over its title. A click opens it on GitHub, as ↗ at the row's right does under the pointer. The
+  agent's mark beside it reviews it: its branch checked out in a worktree of its own, where your agent starts, in a pane named after it,
+  with a first message asking it to review the pull request (Settings → the repository's settings
+  changes it, or empty starts it with none); ⌥ starts the other agent, and a right click starts it in
+  a new group or with the other agent. One an agent already works on shows that agent's mark in its
+  state's colour instead (orange when it needs you), and a click on it goes to its pane.
 - Several repositories in one window, as tabs in the title bar (the + after them, or ⌘O, adds one). Each
   repository has its own groups and open files, as a browser tab has its own page: click a repository and its terminals and files show,
   while the others' keep running out of sight. A repository whose agent waits for you shows a dot on its
