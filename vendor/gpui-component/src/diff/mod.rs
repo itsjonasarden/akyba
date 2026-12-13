@@ -1540,15 +1540,9 @@ fn line_highlights(
             )
         }));
     }
-    if selected {
-        highlights.push((
-            0..line.display().len(),
-            HighlightStyle {
-                background_color: Some(cx.theme().selection),
-                ..Default::default()
-            },
-        ));
-    }
+    // Akyba's patch: a picked line keeps its text's colours; the row is outlined instead (see
+    // `code_line`).
+    let _ = selected;
     highlights
 }
 
@@ -1733,7 +1727,18 @@ fn code_line(
         .when(changed && code.change_background, |this| {
             this.bg(status.opacity(0.12))
         })
-        .when(selected, |this| this.bg(cx.theme().selection))
+        // Akyba's patch: a picked line is outlined in the focus colour, faintly tinted when it
+        // isn't a change, instead of filled like a text selection.
+        .when(selected && !changed, |this| this.bg(cx.theme().primary.opacity(0.08)))
+        .when(selected, |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .border_1()
+                    .border_color(cx.theme().primary),
+            )
+        })
         .when(hover_line && !selected, |this| {
             this.hover(|this| this.bg(cx.theme().list_hover))
         })

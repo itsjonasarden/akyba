@@ -48,5 +48,7 @@ widgets are built on, copied here so its diff can take the review Akyba draws. T
   row is the `diff-hunk` group), so the review offers Revert there.
 - `src/diff/mod.rs`: the header of the file at the top of a review stays there while its lines
   scroll under it.
+- `src/diff/mod.rs`: a picked line is outlined in the focus colour, its text keeping its colours,
+  instead of filled like a text selection.
 
 To move to a newer GPUI or gpui-component: copy the new crates here, then re-apply the changes above.
