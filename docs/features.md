@@ -105,9 +105,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - Several repos in one window, as tabs in the title bar (the + after them, or ⌘O, adds one). Each
   repo has its own groups and open files, as a browser tab has its own page: click a repo and its terminals and files show,
   while the others' keep running out of sight. A repo whose agent waits for you shows a dot on its
-  tab, and ⌘⇧A goes to it. After the tabs, the branch the repo showing is on (and the worktree,
-  when the sidebar follows a pane into one).
-- Turn on Follow (the target beside the repo's name), and the sidebar follows the focused pane into
+  tab, and ⌘⇧A goes to it. The branch it's on is at the bottom right, with what waits to be pushed
+  and pulled.
+- Turn on Follow (the target in the Files header), and the sidebar follows the focused pane into
   its worktree.
 
 ## Worktrees

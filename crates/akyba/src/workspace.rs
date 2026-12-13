@@ -906,8 +906,6 @@ impl TrackerState {
 struct RootViews {
     files: Entity<FilesView>,
     changes: Entity<ChangesView>,
-    /// The branch checked out there, for the sidebar's header.
-    branch: Option<String>,
     /// Whether it describes a database (Prisma or SQL migrations), for the diagram's button.
     has_schema: bool,
     /// The dbt project in it, for the lineage graph's button.
@@ -1521,14 +1519,7 @@ impl Workspace {
             });
         })
         .detach();
-        RootViews {
-            files,
-            changes,
-            branch: git::branch(root),
-            has_schema: false,
-            dbt_project: None,
-            _events: [files_events, changes_events],
-        }
+        RootViews { files, changes, has_schema: false, dbt_project: None, _events: [files_events, changes_events] }
     }
 
     /// The views of the folder the sidebar shows.
@@ -5585,38 +5576,6 @@ impl Workspace {
         (panels.sidebar, panels.editor, self.tracker.connected().then_some(panels.tickets))
     }
 
-    /// Where the repo showing works, after its tab: the worktree when the sidebar follows a pane
-    /// into one, and the branch checked out there.
-    fn render_place(&self) -> Option<AnyElement> {
-        let branch = self.roots.get(&self.root).and_then(|views| views.branch.clone());
-        let worktree = (self.root != self.page)
-            .then(|| self.root.file_name().map(|name| name.to_string_lossy().into_owned()))
-            .flatten();
-        if branch.is_none() && worktree.is_none() {
-            return None;
-        }
-        let faint = theme::color(color::INK_FAINT);
-        Some(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(len(space::SPACE_1))
-                .text_scale(text::LABEL)
-                .text_color(theme::color(color::INK_MUTED))
-                .when_some(worktree.clone(), |place, worktree| {
-                    place.child(chrome::icon("folder-git", icon::SM, faint)).child(worktree)
-                })
-                .when(worktree.is_some() && branch.is_some(), |place| {
-                    place.child(div().px(len(space::SPACE_1)).text_color(faint).child("/"))
-                })
-                .when_some(branch, |place, branch| {
-                    place.child(chrome::icon("git-branch", icon::SM, faint)).child(branch)
-                })
-                .into_any_element(),
-        )
-    }
-
     fn render_titlebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let states: Vec<AgentState> = self.terminals.values().map(|view| view.read(cx).state).collect();
         let count = |wanted: &[AgentState]| states.iter().filter(|state| wanted.contains(state)).count();
@@ -5681,7 +5640,6 @@ impl Workspace {
             // toggles and Settings are in the status bar, at the window's foot.
             // The tabs stand bare, each over its own bar, a little way from the window's buttons.
             .child(self.render_repo_tabs(chrome::tab_row().ml(len(space::SPACE_3)).gap(len(space::SPACE_2)), cx))
-            .children(self.render_place())
             .child(empty("titlebar-middle").flex_1())
             .children(activity)
             .child(self.render_new_agent(cx))
