@@ -256,11 +256,22 @@ impl ChangesView {
                         .text_color(theme::color(color::INK_MUTED))
                         .child(conflicts.said.clone()),
                 )
-                .child(div().flex().flex_none().pl(mark_room).pt(len(space::SPACE_2)).child(
-                    chrome::button("resolve-conflicts", format!("Resolve with {}", agent.name()), None, true).on_click(
-                        cx.listener(move |_, _, _, cx| cx.emit(ChangesEvent::Resolve { message: message.clone() })),
-                    ),
-                ))
+                // The button takes the card's width under the words, its label cut short with … in a
+                // narrow sidebar (the tooltip has it whole), so nothing runs past the card's edge.
+                .child(div().flex().flex_none().min_w_0().pl(mark_room).pt(len(space::SPACE_2)).child({
+                    let label = format!("Resolve with {}", agent.name());
+                    let tip = label.clone();
+                    chrome::button("resolve-conflicts", label, None, true)
+                        .flex_1()
+                        .min_w_0()
+                        .justify_center()
+                        .tooltip(move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                        })
+                        .on_click(
+                            cx.listener(move |_, _, _, cx| cx.emit(ChangesEvent::Resolve { message: message.clone() })),
+                        )
+                }))
                 .into_any_element(),
         )
     }

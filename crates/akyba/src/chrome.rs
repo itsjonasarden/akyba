@@ -898,8 +898,9 @@ pub fn button(
                     .child(hover_outline("outline-button"))
             }
         })
-        .child(label)
-        .children(shortcut.map(|keys| div().font_weight(FontWeight::NORMAL).text_color(hint).child(keys)))
+        // Its words cut short with … where a narrow place gives the button less room than they need.
+        .child(div().min_w_0().truncate().child(label))
+        .children(shortcut.map(|keys| div().flex_none().font_weight(FontWeight::NORMAL).text_color(hint).child(keys)))
 }
 
 /// The surface of the one primary action: a blue outline round a faint blue fill, its corner cut.
