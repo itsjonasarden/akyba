@@ -705,6 +705,10 @@ impl Phones {
                 let (folder, _) = reading(&pane, cx);
                 crate::phone_data::changes(Rc::clone(&self.server), client, pane, folder, scope, cx);
             }
+            FromPhone::ResolveConflicts { pane } => {
+                let (folder, _) = reading(&pane, cx);
+                resolve_conflicts(Rc::clone(&self.server), client, pane, folder, cx);
+            }
             FromPhone::Diff { pane, path, scope } => {
                 let (folder, _) = reading(&pane, cx);
                 crate::phone_data::diff(Rc::clone(&self.server), client, pane, folder, path, scope, cx);
@@ -1307,6 +1311,39 @@ fn pane_servers(shells: &[(String, u32)]) -> HashMap<String, Vec<u16>> {
 }
 
 /// The pane a phone named: its window, its workspace and it.
+/// Reads the conflicts in a pane's checkout off the main thread, then asks the agent working there
+/// (or a new one) to resolve them, as the Mac's Resolve does.
+fn resolve_conflicts(server: Rc<Server>, client: ClientId, pane: String, folder: Option<PathBuf>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let conflicts = match folder {
+            Some(folder) => cx.background_spawn(async move { akyba_core::conflicts::read(&folder) }).await,
+            None => None,
+        };
+        cx.update(|cx| {
+            let Some(conflicts) = conflicts else {
+                send_json(
+                    &server,
+                    client,
+                    &ToPhone::Failed { message: "There are no conflicts there any more.".into() },
+                );
+                return;
+            };
+            let action = PhoneAction::ResolveConflicts(conflicts.message());
+            let done = find(&pane, cx).is_some_and(|(window, workspace, found)| {
+                window
+                    .update(cx, |_, window, cx| {
+                        workspace.update(cx, |workspace, cx| workspace.phone_action(found.tab, action, window, cx))
+                    })
+                    .unwrap_or(false)
+            });
+            if !done {
+                send_json(&server, client, &ToPhone::Closed { pane });
+            }
+        });
+    })
+    .detach();
+}
+
 fn find(pane: &str, cx: &App) -> Option<(AnyWindowHandle, Entity<Workspace>, PhonePane)> {
     workspace::all().into_iter().find_map(|(window, workspace)| {
         let found =

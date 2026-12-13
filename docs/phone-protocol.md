@@ -169,10 +169,11 @@ asking for permission any more.").
 
 ## A pane's changes
 
-| Phone sends                             | Akyba answers          |
-| --------------------------------------- | ---------------------- |
-| `{"type":"changes","pane","scope"}`     | `changes`, or `failed` |
-| `{"type":"diff","pane","path","scope"}` | `diff`, or `failed`    |
+| Phone sends                             | Akyba answers               |
+| --------------------------------------- | --------------------------- |
+| `{"type":"changes","pane","scope"}`     | `changes`, or `failed`      |
+| `{"type":"diff","pane","path","scope"}` | `diff`, or `failed`         |
+| `{"type":"resolve_conflicts","pane"}`   | `failed` only when it can't |
 
 `scope` is `uncommitted` (the default) or `branch` (everything since the branch left its base), the
 Changes tab's two views. Both are read from the pane's own folder.
@@ -197,6 +198,13 @@ Changes tab's two views. Both are read from the pane's own folder.
   "truncated": false
 }
 ```
+
+While a merge, rebase, cherry-pick or revert has stopped on conflicts, `changes` also carries
+`"conflicts": {"operation": "merge", "said": "A merge of main into abc-244 stopped on them.", "files": ["src/a.ts"]}`
+(`operation` is left out when git left the files conflicted without one). `resolve_conflicts`
+asks the agent working in the pane's checkout, or a new one there, to resolve them keeping both
+sides' intent, run the tests and continue, as the Mac's Resolve does; Akyba never continues or
+aborts the operation itself.
 
 - `state`: `added`, `modified`, `deleted`, `renamed` or `untracked`. `from` only on `renamed`;
   `binary` only when true. At most 500 files; `truncated` says there were more.

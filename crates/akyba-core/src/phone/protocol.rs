@@ -120,6 +120,9 @@ pub enum FromPhone {
         #[serde(default)]
         scope: DiffScope,
     },
+    /// Asks the agent working in the pane's checkout (or a new one there) to resolve its conflicts,
+    /// as the Mac's Resolve does. Answered by `failed` only when it can't.
+    ResolveConflicts { pane: String },
     /// One changed file's diff.
     Diff {
         pane: String,
@@ -249,7 +252,16 @@ pub enum ToPhone {
     /// What the phone asked for didn't happen, and why, in words for the person.
     Failed { message: String },
     /// A pane's changed files, at most `changes::MOST_FILES`; `truncated` when there were more.
-    Changes { pane: String, scope: DiffScope, branch: Option<String>, files: Vec<ChangedFile>, truncated: bool },
+    Changes {
+        pane: String,
+        scope: DiffScope,
+        branch: Option<String>,
+        files: Vec<ChangedFile>,
+        truncated: bool,
+        /// Conflicts a merge, rebase, cherry-pick or revert stopped on, while there are any.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        conflicts: Option<ConflictsRow>,
+    },
     /// One file's diff, cut at a hunk when it's long (`truncated`).
     Diff { pane: String, path: String, scope: DiffScope, hunks: Vec<Hunk>, binary: bool, truncated: bool },
     /// A page of the pane's conversation, oldest first; `earlier` is the `before` for the page
@@ -405,6 +417,28 @@ pub struct LastRun {
     /// The pane it opened, while that's still open.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pane: Option<String>,
+}
+
+/// Conflicts in a pane's checkout, as the Mac's Changes shows them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConflictsRow {
+    /// `merge`, `rebase`, `cherry-pick` or `revert`; none when git left them without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operation: Option<&'static str>,
+    /// What stopped, in words: "A merge of main into abc-244 stopped on them."
+    pub said: String,
+    /// The conflicted files, from the repository's top.
+    pub files: Vec<String>,
+}
+
+impl From<&crate::conflicts::Conflicts> for ConflictsRow {
+    fn from(conflicts: &crate::conflicts::Conflicts) -> Self {
+        Self {
+            operation: conflicts.operation.map(crate::conflicts::Operation::command),
+            said: conflicts.said.clone(),
+            files: conflicts.files.clone(),
+        }
+    }
 }
 
 /// A group of panes in a repo, as the Mac's sidebar lists it.
@@ -926,6 +960,24 @@ mod tests {
     }
 
     #[test]
+    fn conflicts_go_both_ways() {
+        let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
+        assert_eq!(
+            read(r#"{"type":"resolve_conflicts","pane":"1-2"}"#),
+            Some(FromPhone::ResolveConflicts { pane: "1-2".into() })
+        );
+        let row = ConflictsRow {
+            operation: Some("merge"),
+            said: "A merge of main into abc-244 stopped on them.".into(),
+            files: vec!["src/a.ts".into()],
+        };
+        assert_eq!(
+            serde_json::to_string(&row).expect("serialises"),
+            r#"{"operation":"merge","said":"A merge of main into abc-244 stopped on them.","files":["src/a.ts"]}"#
+        );
+    }
+
+    #[test]
     fn groups_and_pull_requests_go_both_ways() {
         let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
         assert_eq!(
@@ -1103,6 +1155,7 @@ mod tests {
                 binary: false,
             }],
             truncated: false,
+            conflicts: None,
         };
         assert_eq!(
             serde_json::to_value(changes).expect("json"),

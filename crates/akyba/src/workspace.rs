@@ -204,6 +204,8 @@ pub enum PhoneAction {
     FixCi,
     SendReviewComments,
     SendCheckFailure(String),
+    /// Asks the agent in the pane's checkout (or a new one) to resolve its conflicts, with this.
+    ResolveConflicts(String),
 }
 
 /// Runs `act` on the workspace of the window in front, else of the first window open, for what
@@ -4937,6 +4939,11 @@ impl Workspace {
                     self.fix_ci(tab, window, cx);
                 }
                 failed
+            }
+            PhoneAction::ResolveConflicts(message) => {
+                let Some(folder) = self.terminals.get(&tab).map(|view| view.read(cx).cwd.clone()) else { return false };
+                self.send_to_agent(&folder, &message, window, cx);
+                true
             }
             PhoneAction::SendReviewComments => {
                 let any = self.review_notes.get(&tab).is_some_and(|notes| notes.count() > 0);

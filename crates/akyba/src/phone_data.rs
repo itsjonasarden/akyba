@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use akyba_core::agents::Agent;
 use akyba_core::git;
-use akyba_core::phone::protocol::{DiffScope, ToPhone};
+use akyba_core::phone::protocol::{self, DiffScope, ToPhone};
 use akyba_core::phone::status::Status;
 use akyba_core::phone::subagents::Subagent;
 use akyba_core::phone::{changes, conversation};
@@ -51,11 +51,12 @@ pub fn changes(
         let patch = git::patch(&top, git_scope(scope));
         let untracked: HashSet<String> =
             git::changes(&top).into_iter().filter(|change| change.untracked).map(|change| change.path).collect();
-        Some((changes::files(&patch, &untracked), git::branch(&top)))
+        let conflicts = akyba_core::conflicts::read(&top).as_ref().map(protocol::ConflictsRow::from);
+        Some((changes::files(&patch, &untracked), git::branch(&top), conflicts))
     });
     cx.spawn(async move |_| match read.await {
-        Some(((files, truncated), branch)) => {
-            send(&server, client, &ToPhone::Changes { pane, scope, branch, files, truncated });
+        Some(((files, truncated), branch, conflicts)) => {
+            send(&server, client, &ToPhone::Changes { pane, scope, branch, files, truncated, conflicts });
         }
         None => failed(&server, client, "That pane isn't in a git repository."),
     })
