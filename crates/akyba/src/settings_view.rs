@@ -548,7 +548,7 @@ impl SettingsView {
             Row::new(
                 Section::Agents,
                 "New agents start",
-                "New agent, Best of N and routines start this one, and remember what you pick there.",
+                "New agent, Best of N and automations start this one, and remember what you pick there.",
                 switch,
             )
         })

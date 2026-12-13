@@ -31,7 +31,7 @@
 | ⌘⌥S          | Send to several agents                               |
 | ⌘⌥C          | Compare attempts                                     |
 | ⌘⇧R          | Search sessions and resume one                       |
-| ⌘⌥R          | Routines: agents on a schedule                       |
+| ⌘⌥R          | Automations: agents on a schedule                    |
 | ⌘⌥W          | Worktrees                                            |
 | ⌘⌥E          | Create a worktree recipe                             |
 | ⌘⇧H          | History                                              |

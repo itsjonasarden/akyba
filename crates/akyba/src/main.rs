@@ -152,7 +152,7 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::action("Send to Several Agents…", SendToSeveral),
             MenuItem::separator(),
             MenuItem::action("Search Sessions…", SearchSessions),
-            MenuItem::action("Routines…", ShowRoutines),
+            MenuItem::action("Automations…", ShowRoutines),
             MenuItem::separator(),
             MenuItem::action("Agents Waiting for You…", ShowWaiting),
         ]),

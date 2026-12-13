@@ -4,7 +4,7 @@ Akyba runs [Claude Code](https://claude.com/claude-code), [Codex](https://develo
 and [Antigravity](https://antigravity.google). It finds which of them your Mac has, installed and
 logged in (`claude auth status`, `codex login status`, `agy login --status`); Settings → Agents shows
 what it found. With only one, Akyba uses it and asks nothing. With more, New agent starts the one
-Settings → Agents names, and Best of N and the routine form pick each agent by its mark.
+Settings → Agents names, and Best of N and the automation form pick each agent by its mark.
 
 Settings → Agents also says what starts each one: `claude`, `codex` and `agy`, or an alias of your
 own (`cdsk`, say). Akyba types what it needs after it (a first message, `--resume …`, Codex's
@@ -12,18 +12,18 @@ own (`cdsk`, say). Akyba types what it needs after it (a first message, `--resum
 
 ## What each gives Akyba
 
-|                                               | Claude Code                    | Codex                                         | Antigravity                            |
-| --------------------------------------------- | ------------------------------ | --------------------------------------------- | -------------------------------------- |
-| Working, needs you, your turn                 | ✓                              | ✓                                             | ✓                                      |
-| What it waits for, answered from the queue    | ✓                              | ✓ (in sessions Akyba starts)                  | ✓ (in sessions Akyba starts)           |
-| Resume after a restart                        | `claude --resume …`            | `codex -p akyba --no-alt-screen resume …`     | `agy --conversation …`                 |
-| Its conversation on the phone                 | ✓                              | ✓                                             | ✓                                      |
-| Search sessions, Best of N, routines, Also in | ✓                              | ✓                                             | ✓                                      |
-| Limits at the foot of the sidebar             | the session, the week, a model | every window the plan has (for Pro, the week) | every quota the plan has (`agy usage`) |
-| Status line                                   | Akyba's own, with its share    | Codex's own items                             | –                                      |
-| Teach the repository, what the agent is told  | ✓                              | ✓                                             | its `AGENTS.md`                        |
-| Which prompt changed a file, in the review    | ✓                              | –                                             | –                                      |
-| Agent teams                                   | ✓                              | –                                             | –                                      |
+|                                                  | Claude Code                    | Codex                                         | Antigravity                            |
+| ------------------------------------------------ | ------------------------------ | --------------------------------------------- | -------------------------------------- |
+| Working, needs you, your turn                    | ✓                              | ✓                                             | ✓                                      |
+| What it waits for, answered from the queue       | ✓                              | ✓ (in sessions Akyba starts)                  | ✓ (in sessions Akyba starts)           |
+| Resume after a restart                           | `claude --resume …`            | `codex -p akyba --no-alt-screen resume …`     | `agy --conversation …`                 |
+| Its conversation on the phone                    | ✓                              | ✓                                             | ✓                                      |
+| Search sessions, Best of N, automations, Also in | ✓                              | ✓                                             | ✓                                      |
+| Limits at the foot of the sidebar                | the session, the week, a model | every window the plan has (for Pro, the week) | every quota the plan has (`agy usage`) |
+| Status line                                      | Akyba's own, with its share    | Codex's own items                             | –                                      |
+| Teach the repository, what the agent is told     | ✓                              | ✓                                             | its `AGENTS.md`                        |
+| Which prompt changed a file, in the review       | ✓                              | –                                             | –                                      |
+| Agent teams                                      | ✓                              | –                                             | –                                      |
 
 ## Claude Code
 

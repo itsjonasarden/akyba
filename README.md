@@ -49,7 +49,7 @@ keeps the files and diffs they touch one click away. It isn't an IDE; it's where
   hands failures back to its agent.
 - **A light editor.** Files, search, language servers and the project's own formatter.
 - **Your plans' limits**, Claude's, Codex's and Antigravity's, in the status bar.
-- **Routines and search.** Agents on a schedule, and every past session found by what you asked.
+- **Automations and search.** Agents on a schedule, and every past session found by what you asked.
 - **One look, Cyberdeck.** Square panels with cut corners and neon signals on near-black, in light
   and dark.
 

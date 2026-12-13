@@ -67,7 +67,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!("send-to-several", "Send to several agents", "Agents", ["cmd-alt-s"], SendToSeveral),
     shortcut!("compare-attempts", "Compare attempts", "Agents", ["cmd-alt-c"], CompareAttempts),
     shortcut!("search-sessions", "Search sessions and resume one", "Agents", ["cmd-shift-r"], SearchSessions),
-    shortcut!("routines", "Routines: agents on a schedule", "Agents", ["cmd-alt-r"], ShowRoutines),
+    shortcut!("routines", "Automations: agents on a schedule", "Agents", ["cmd-alt-r"], ShowRoutines),
     shortcut!("worktrees", "Worktrees", "The repository", ["cmd-alt-w"], ShowWorktrees),
     shortcut!("worktree-recipe", "Create worktree recipe", "The repository", ["cmd-alt-e"], CreateRecipe),
     shortcut!("history", "History", "The repository", ["cmd-shift-h"], ShowHistory),
