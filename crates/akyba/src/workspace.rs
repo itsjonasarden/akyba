@@ -4803,7 +4803,7 @@ impl Workspace {
             // line: the card's padding counts its edge, the sidebar's gap doesn't.
             chrome::tab_row()
                 .w_full()
-                .mt(px(1.))
+                .mt(px(1.)) // off-scale: the 1pt card edge the sidebar's section line matches
                 .child(tab("Your issues", false, cx))
                 .child(tab("Simulator", true, cx))
                 .into_any_element(),
