@@ -1,0 +1,215 @@
+//! What another Mac's Akyba says to this one once it's linked (Machines). The other Mac speaks the
+//! phone protocol, so these are the messages a phone hears, read back: only the ones a linked Mac
+//! uses, each with only what it needs, and anything else passed over. The other Mac may be newer
+//! or older, so every field it might leave out has a default.
+
+use serde::Deserialize;
+
+use super::stats::{Machine, Stats};
+use crate::agent_state::AgentState;
+
+/// What the other Mac says, by its `type`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum FromMac {
+    /// The token was good, or this Mac was just allowed: `mac` is the other Mac's name.
+    Welcome {
+        mac: String,
+        #[serde(default)]
+        machine: Option<Machine>,
+    },
+    /// The person at the other Mac allowed this one: the token to keep and show every time.
+    Paired {
+        token: String,
+    },
+    /// The person at the other Mac said no.
+    Refused,
+    /// The token isn't known there (any more): the link has to pair again.
+    Unpaired,
+    /// Every repo and pane open on the other Mac, again whenever it changes.
+    Panes {
+        repos: Vec<Repo>,
+        panes: Vec<Pane>,
+        #[serde(default)]
+        agents: Vec<String>,
+        #[serde(default)]
+        default_agent: Option<String>,
+    },
+    /// A pane opened here is drawn at this size; its screen follows as binary frames.
+    Attached {
+        pane: String,
+        cols: u16,
+        rows: u16,
+        yours: bool,
+    },
+    /// A pane's terminal changed size; `yours` while it's this Mac that sized it.
+    Resized {
+        pane: String,
+        cols: u16,
+        rows: u16,
+        yours: bool,
+    },
+    /// A pane closed, or never was.
+    Closed {
+        pane: String,
+    },
+    /// A pane this Mac asked for (`new_pane`) is open.
+    Opened {
+        pane: String,
+    },
+    /// Something couldn't be done, in words to show.
+    Failed {
+        message: String,
+    },
+    Stats(Stats),
+    /// Anything a linked Mac doesn't use (pushes, conversations, simulators…).
+    #[serde(other)]
+    Other,
+}
+
+/// A repo on the other Mac.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Repo {
+    /// Its folder there, which names it in messages.
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub groups: Vec<Group>,
+}
+
+/// One of a repo's groups of panes.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Group {
+    pub id: String,
+    pub name: String,
+}
+
+/// A pane on the other Mac.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Pane {
+    pub id: String,
+    /// The id of its repo.
+    pub repo: String,
+    pub name: String,
+    state: String,
+    #[serde(default)]
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub waiting: Option<Waiting>,
+    #[serde(default)]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub context: Option<u8>,
+}
+
+impl Pane {
+    /// Its agent's state, as this Mac's own panes have it; a state it doesn't know is a shell.
+    pub fn state(&self) -> AgentState {
+        match self.state.as_str() {
+            "idle" => AgentState::Idle,
+            "working" => AgentState::Working,
+            "needs_you" => AgentState::NeedsYou,
+            "your_turn" => AgentState::YourTurn,
+            "error" => AgentState::Error,
+            _ => AgentState::Shell,
+        }
+    }
+}
+
+/// What a pane's agent waits for.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Waiting {
+    /// `permission`, `question`, `done` or `failed`.
+    pub kind: String,
+    pub text: String,
+    #[serde(default)]
+    pub choices: Vec<Choice>,
+}
+
+/// An answer the agent offers, picked with `choose` and its key.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Choice {
+    pub key: String,
+    pub label: String,
+}
+
+/// Reads one text message; None for one that isn't JSON or has no `type` this Mac knows.
+pub fn read(text: &str) -> Option<FromMac> {
+    serde_json::from_str(text).ok()
+}
+
+/// How long to wait before linking again after the `attempt`th failure in a row: soon at first,
+/// then every half minute, so a Mac that's asleep or away isn't asked again and again.
+pub fn retry_after(attempt: u32) -> std::time::Duration {
+    std::time::Duration::from_secs(match attempt {
+        0 => 1,
+        1 => 2,
+        2 => 5,
+        3 => 10,
+        _ => 30,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::phone::protocol::{self, Details, ToPhone};
+
+    #[test]
+    fn reads_what_the_other_mac_sends() {
+        let panes = ToPhone::Panes {
+            repos: vec![protocol::Repo {
+                id: "/code/acme-api".into(),
+                name: "acme-api".into(),
+                tracker: None,
+                groups: vec![protocol::GroupRow { id: "/code/acme-api/.akyba-group-1".into(), name: "Billing".into() }],
+                pull_requests: true,
+            }],
+            panes: vec![protocol::Pane {
+                id: "1-2".into(),
+                repo: "/code/acme-api".into(),
+                name: "ABC-210".into(),
+                state: protocol::state_name(AgentState::NeedsYou),
+                agent: Some("claude"),
+                waiting: Some(protocol::Waiting {
+                    kind: "permission",
+                    text: "Bash: pnpm db:migrate".into(),
+                    choices: vec![protocol::Choice { key: "1".into(), label: "Yes".into() }],
+                }),
+                details: Details::default(),
+                servers: Vec::new(),
+                model: Some("Opus 5.5".into()),
+                context: Some(10),
+                group: Some("/code/acme-api/.akyba-group-1".into()),
+            }],
+            agents: vec!["claude", "codex"],
+            default_agent: "claude",
+        };
+        let json = serde_json::to_string(&panes).expect("serialises");
+        let Some(FromMac::Panes { repos, panes, agents, default_agent }) = read(&json) else {
+            panic!("reads the panes")
+        };
+        assert_eq!(repos[0].groups[0].name, "Billing");
+        assert_eq!(panes[0].state(), AgentState::NeedsYou);
+        assert_eq!(panes[0].waiting.as_ref().map(|waiting| waiting.choices[0].label.as_str()), Some("Yes"));
+        assert_eq!(panes[0].group.as_deref(), Some("/code/acme-api/.akyba-group-1"));
+        assert_eq!(agents, ["claude", "codex"]);
+        assert_eq!(default_agent.as_deref(), Some("claude"));
+
+        let welcome = serde_json::to_string(&ToPhone::Welcome { mac: "Studio".into(), machine: None }).expect("json");
+        assert_eq!(read(&welcome), Some(FromMac::Welcome { mac: "Studio".into(), machine: None }));
+        let stats = ToPhone::Stats(Stats { cpu: Some(23), ..Stats::default() });
+        let stats = serde_json::to_string(&stats).expect("serialises");
+        assert_eq!(read(&stats), Some(FromMac::Stats(Stats { cpu: Some(23), ..Stats::default() })));
+        assert_eq!(read(r#"{"type":"chat_update","pane":"1-2","turns":[]}"#), Some(FromMac::Other));
+        assert_eq!(read("not json"), None);
+    }
+
+    #[test]
+    fn waits_longer_after_each_failure() {
+        assert!(retry_after(0) < retry_after(1));
+        assert_eq!(retry_after(9), retry_after(40));
+    }
+}

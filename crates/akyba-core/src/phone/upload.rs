@@ -4,7 +4,7 @@
 
 use std::fmt::Write as _;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 /// The largest photo a phone may send.
@@ -24,7 +24,7 @@ pub enum Kind {
 }
 
 /// What the Mac does with an upload once it's there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Insert {
     /// Pastes the absolute path, which the agent attaches (a photo, or a video's frames).

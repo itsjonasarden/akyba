@@ -14,8 +14,8 @@ use crate::agent_state::AgentState;
 use crate::agents::Agent;
 use crate::waiting;
 
-/// What a phone asks.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+/// What a phone asks. Serialised too, by another Mac's Akyba linking to this one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FromPhone {
     /// The first thing a paired phone says on connecting: its token. Nothing else is heard until

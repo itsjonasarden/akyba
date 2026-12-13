@@ -18,6 +18,8 @@ use std::time::Duration;
 use tungstenite::protocol::{Role, WebSocketConfig};
 use tungstenite::{Message, WebSocket};
 
+pub mod client;
+
 /// The port Akyba listens on, the same every time, so a phone's home-screen app keeps finding it.
 pub const DEFAULT_PORT: u16 = 7377;
 
@@ -197,7 +199,7 @@ fn serve(mut stream: TcpStream, shared: &Arc<Shared>, events: &async_channel::Se
 }
 
 /// The request's head, up to its blank line, and whatever came after it.
-fn read_head(stream: &mut TcpStream) -> Option<(Vec<u8>, Vec<u8>)> {
+fn read_head(stream: &mut impl Read) -> Option<(Vec<u8>, Vec<u8>)> {
     let mut buffer = Vec::new();
     let mut chunk = [0; 4096];
     loop {
@@ -275,15 +277,15 @@ fn connect(stream: TcpStream, rest: Vec<u8>, shared: &Arc<Shared>, events: &asyn
 /// library makes on its own while reading (to a ping, to a close) are dropped here rather than
 /// written from two threads at once, which could interleave two frames on the wire. Browsers never
 /// ping, and the writer closes properly.
-struct ReadOnly(TcpStream);
+struct ReadOnly<S>(S);
 
-impl Read for ReadOnly {
+impl<S: Read> Read for ReadOnly<S> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         self.0.read(buffer)
     }
 }
 
-impl Write for ReadOnly {
+impl<S> Write for ReadOnly<S> {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
         Ok(buffer.len())
     }
