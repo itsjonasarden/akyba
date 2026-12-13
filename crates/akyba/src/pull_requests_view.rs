@@ -259,8 +259,15 @@ impl PullRequestsView {
         let hover = gpui_kit::SharedString::from(format!("pull-request-{index}"));
         let state = if pr.draft { PrState::Draft } else { PrState::Open };
         let (name, tone) = crate::workspace::pull_request_look(state, pr.checks.state());
-        let mut about =
-            div().flex().items_center().gap(len(space::SPACE_2)).text_scale(text::META).text_color(faint).child(
+        let mut about = div()
+            .flex()
+            .items_center()
+            .gap(len(space::SPACE_2))
+            .text_scale(text::META)
+            // Every word on the line in the same line box, the author's too, so they share a baseline.
+            .line_height(px(text::META.line_height))
+            .text_color(faint)
+            .child(
                 div()
                     .id(("pull-request-state", index))
                     .child(chrome::icon(name, icon::SM, theme::color(tone)))
@@ -276,7 +283,19 @@ impl PullRequestsView {
         }
         about = about
             .child(div().text_color(theme::color(color::INK_MUTED)).child(format!("#{}", pr.number)))
-            .child(div().min_w_0().truncate().child(pr.author.clone()));
+            // The author whole or not at all: it wraps past the box's one clipped line when it doesn't
+            // fit beside the empty first item, so a narrow sidebar never shows a lone "…". It's in the
+            // row's tooltip and right-click either way.
+            .child(
+                div()
+                    .min_w_0()
+                    .h(px(text::META.line_height))
+                    .overflow_hidden()
+                    .flex()
+                    .flex_wrap()
+                    .child(div().w(px(0.)).h(px(text::META.line_height)))
+                    .child(div().flex_none().whitespace_nowrap().child(pr.author.clone())),
+            );
         if let Some(updated) = pr.updated {
             about = about.child(div().flex_none().child(ago(unix_now() - updated)));
         }
