@@ -27,7 +27,25 @@ enum Listed {
     Asking,
     /// `gh` couldn't say.
     Unknown,
+    /// Another Mac's `gh` couldn't, and why.
+    Said(String),
     Open(Vec<OpenPullRequest>),
+}
+
+/// The pane working on a pull request, here or on a linked Mac, with its agent's state and which
+/// agent it is.
+#[derive(Clone)]
+enum Working {
+    Here(akyba_core::layout::TabId, akyba_core::agent_state::AgentState, Option<Agent>),
+    There(String, akyba_core::agent_state::AgentState, Option<Agent>),
+}
+
+impl Working {
+    fn state(&self) -> (akyba_core::agent_state::AgentState, Option<Agent>) {
+        match self {
+            Self::Here(_, state, agent) | Self::There(_, state, agent) => (*state, *agent),
+        }
+    }
 }
 
 pub struct PullRequestsView {
@@ -39,6 +57,11 @@ pub struct PullRequestsView {
     menu: Option<(usize, gpui_kit::Point<gpui_kit::Pixels>)>,
     /// A spike shows Review on this one as if the pointer were on it (`AKYBA_PR_HOVER=168`).
     shown: Option<u64>,
+    /// Another Mac's repo's (Machines): that Mac's key, and the panes there working on each, by
+    /// number. Its `gh` lists them, and they start there.
+    linked: Option<(u64, std::collections::HashMap<u64, String>)>,
+    /// A spike's start happened (`AKYBA_START_PR`), so it isn't started again.
+    started_for_spike: bool,
 }
 
 impl PullRequestsView {
@@ -73,7 +96,83 @@ impl PullRequestsView {
         })
         .detach();
         let shown = std::env::var("AKYBA_PR_HOVER").ok().and_then(|number| number.parse().ok());
-        Self { workspace, repo, pull_requests: Listed::Asking, menu: None, shown }
+        Self {
+            workspace,
+            repo,
+            pull_requests: Listed::Asking,
+            menu: None,
+            shown,
+            linked: None,
+            started_for_spike: false,
+        }
+    }
+
+    /// The pull requests of another Mac's repo, as that Mac's `gh` lists them (Machines).
+    pub fn linked(workspace: WeakEntity<Workspace>, machine: u64, repo: &str, cx: &mut Context<Self>) -> Self {
+        let ask = akyba_core::phone::protocol::FromPhone::PullRequests { repo: repo.to_owned() };
+        crate::machines::tell(machine, &ask, cx);
+        Self {
+            workspace,
+            repo: PathBuf::from(repo),
+            pull_requests: Listed::Asking,
+            menu: None,
+            shown: std::env::var("AKYBA_PR_HOVER").ok().and_then(|number| number.parse().ok()),
+            linked: Some((machine, std::collections::HashMap::new())),
+            started_for_spike: false,
+        }
+    }
+
+    /// What the linked Mac listed.
+    pub fn heard(
+        &mut self,
+        items: &[akyba_core::phone::remote::PullRequest],
+        error: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((_, panes)) = &mut self.linked else { return };
+        *panes = items.iter().filter_map(|pr| Some((pr.number, pr.pane.clone()?))).collect();
+        self.pull_requests = match error {
+            Some(said) => Listed::Said(said.to_owned()),
+            None => Listed::Open(items.iter().map(akyba_core::phone::remote::PullRequest::open).collect()),
+        };
+        // A spike starts one there by its number (`AKYBA_START_PR=168`), once.
+        let wanted = std::env::var("AKYBA_START_PR").ok().and_then(|number| number.parse::<u64>().ok());
+        if let (Some(number), Listed::Open(prs)) = (wanted, &self.pull_requests)
+            && let Some(pr) = prs.iter().find(|pr| pr.number == number).cloned()
+            && !self.linked.as_ref().is_some_and(|(_, panes)| panes.contains_key(&number))
+            && !std::mem::replace(&mut self.started_for_spike, true)
+        {
+            let agent = crate::agent_choice::current(cx);
+            let workspace = self.workspace.clone();
+            cx.defer(move |cx| {
+                if let Some(window) = cx.active_window().or_else(|| cx.windows().first().copied()) {
+                    let _ = window.update(cx, |_, window, cx| {
+                        let _ = workspace.update(cx, |workspace, cx| {
+                            // `AKYBA_START_PR_GROUP=Review` starts it in a new group by that name.
+                            match std::env::var("AKYBA_START_PR_GROUP") {
+                                Ok(name) => workspace.start_in_new_remote_group(pr, agent, name, cx),
+                                Err(_) => workspace.start_pull_request_anywhere(pr, agent, window, cx),
+                            }
+                        });
+                    });
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    /// The pane already working on `pr`, here or on the linked Mac.
+    fn working_on(&self, pr: &OpenPullRequest, cx: &gpui_kit::App) -> Option<Working> {
+        if let Some((machine, panes)) = &self.linked {
+            let id = panes.get(&pr.number)?;
+            let pane = crate::machines::get(*machine, cx)?.panes.iter().find(|pane| pane.id == *id)?;
+            let agent = pane.agent.as_deref().and_then(akyba_core::phone::protocol::agent_named);
+            return Some(Working::There(id.clone(), pane.state(), agent));
+        }
+        let workspace = self.workspace.upgrade()?;
+        let workspace = workspace.read(cx);
+        let tab = workspace.pane_for_pull_request(pr)?;
+        Some(Working::Here(tab, workspace.tab_state(tab, cx), workspace.agent_in(tab)))
     }
 }
 
@@ -142,19 +241,32 @@ impl PullRequestsView {
         let close = cx.weak_entity();
         let mut facts = Vec::new();
         let (workspace, picked) = (self.workspace.clone(), pr.clone());
-        facts.push(crate::menu::Fact::new(mark("plus"), "Start in new group…").act(move |window, cx| {
-            let (pr, agent) = (picked.clone(), crate::agent_choice::current(cx));
-            let _ = workspace.update(cx, |_, cx| {
-                Workspace::ask_group_name(
-                    format!("#{} {}", pr.number, pr.title),
-                    move |this, group, window, cx| {
-                        this.go_to_group(group, window, cx);
-                        this.start_pull_request(pr.clone(), agent, window, cx);
-                    },
-                    window,
-                    cx,
-                );
-            });
+        // Another Mac's: the group is made there, and the work starts in it once that Mac lists it.
+        if self.linked.is_some() {
+            let (workspace, picked) = (self.workspace.clone(), pr.clone());
+            facts.push(crate::menu::Fact::new(mark("plus"), "Start in new group…").act(move |window, cx| {
+                let agent = crate::agent_choice::current(cx);
+                let _ = workspace.update(cx, |_, cx| {
+                    Workspace::start_pull_request_in_new_remote_group(picked.clone(), agent, window, cx);
+                });
+            }));
+        }
+        let here = self.linked.is_none();
+        facts.extend(here.then(|| {
+            crate::menu::Fact::new(mark("plus"), "Start in new group…").act(move |window, cx| {
+                let (pr, agent) = (picked.clone(), crate::agent_choice::current(cx));
+                let _ = workspace.update(cx, |_, cx| {
+                    Workspace::ask_group_name(
+                        format!("#{} {}", pr.number, pr.title),
+                        move |this, group, window, cx| {
+                            this.go_to_group(group, window, cx);
+                            this.start_pull_request(pr.clone(), agent, window, cx);
+                        },
+                        window,
+                        cx,
+                    );
+                });
+            })
         }));
         if let Some(agent) = other {
             let (workspace, picked) = (self.workspace.clone(), pr.clone());
@@ -164,14 +276,18 @@ impl PullRequestsView {
                     format!("Start with {}", agent.name()),
                 )
                 .act(move |window, cx| {
-                    let _ = workspace
-                        .update(cx, |workspace, cx| workspace.start_pull_request(picked.clone(), agent, window, cx));
+                    let _ = workspace.update(cx, |workspace, cx| {
+                        workspace.start_pull_request_anywhere(picked.clone(), agent, window, cx);
+                    });
                 }),
             );
         }
         let url = pr.url.clone();
-        facts.push(crate::menu::Fact::new(mark("external-link"), "Open on GitHub").act(move |_, _| {
-            let _ = std::process::Command::new("open").arg(&url).spawn();
+        // Another Mac's list may not say where it is on GitHub.
+        facts.extend((!url.is_empty()).then(|| {
+            crate::menu::Fact::new(mark("external-link"), "Open on GitHub").act(move |_, _| {
+                let _ = std::process::Command::new("open").arg(&url).spawn();
+            })
         }));
         let _ = close;
         facts
@@ -184,14 +300,17 @@ impl PullRequestsView {
         &self,
         index: usize,
         pr: &OpenPullRequest,
-        pane: Option<(akyba_core::layout::TabId, akyba_core::agent_state::AgentState, Option<Agent>)>,
+        pane: Option<Working>,
         (default, other): (Agent, Option<Agent>),
         shown: bool,
         hover: &gpui_kit::SharedString,
     ) -> gpui_kit::AnyElement {
         let url = pr.url.clone();
-        let github =
-            div().when(!shown, |side| side.invisible().group_hover(hover.clone(), gpui_kit::Styled::visible)).child(
+        let has_url = !url.is_empty();
+        let github = div()
+            .when(!has_url, gpui_kit::Styled::hidden)
+            .when(!shown, |side| side.invisible().group_hover(hover.clone(), gpui_kit::Styled::visible))
+            .child(
                 chrome::icon_button(("pull-request-github", index), "arrow-up-right", true)
                     .tooltip(chrome::tip("Open on GitHub"))
                     .on_click(move |_, _, cx| {
@@ -199,7 +318,8 @@ impl PullRequestsView {
                         let _ = std::process::Command::new("open").arg(&url).spawn();
                     }),
             );
-        let main = if let Some((tab, agent_state, agent)) = pane {
+        let main = if let Some(working) = pane {
+            let (agent_state, agent) = working.state();
             let workspace = self.workspace.clone();
             // The agent working on it, by its own mark in its state's colour, so the mark says both
             // who and how it's doing; a pane whose agent isn't known shows the state alone.
@@ -212,7 +332,10 @@ impl PullRequestsView {
                 .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
-                    let _ = workspace.update(cx, |workspace, cx| workspace.go_to_tab(tab, window, cx));
+                    let _ = workspace.update(cx, |workspace, cx| match &working {
+                        Working::Here(tab, ..) => workspace.go_to_tab(*tab, window, cx),
+                        Working::There(id, ..) => workspace.focus_remote_pane(id, window, cx),
+                    });
                 })
                 .into_any_element()
         } else {
@@ -235,8 +358,8 @@ impl PullRequestsView {
                         cx.stop_propagation();
                         let agent = if event.modifiers().alt { other.unwrap_or(default) } else { default };
                         let pr = picked.clone();
-                        let _ =
-                            workspace.update(cx, |workspace, cx| workspace.start_pull_request(pr, agent, window, cx));
+                        let _ = workspace
+                            .update(cx, |workspace, cx| workspace.start_pull_request_anywhere(pr, agent, window, cx));
                     }),
                 )
                 .into_any_element()
@@ -251,7 +374,7 @@ impl PullRequestsView {
         &self,
         index: usize,
         pr: &OpenPullRequest,
-        pane: Option<(akyba_core::layout::TabId, akyba_core::agent_state::AgentState, Option<Agent>)>,
+        pane: Option<Working>,
         agents: (Agent, Option<Agent>),
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -351,7 +474,9 @@ impl Render for PullRequestsView {
                 .text_color(theme::color(color::INK_MUTED))
                 .child(said.to_owned())
         };
-        let Some(workspace) = self.workspace.upgrade() else { return div() };
+        if self.workspace.upgrade().is_none() {
+            return div();
+        }
         let default = crate::agent_choice::current(cx);
         let other = crate::agent_choice::ready(cx).into_iter().find(|agent| *agent != default);
         let mut list = div().id("pull-requests").flex().flex_col().size_full().overflow_y_scroll();
@@ -364,6 +489,10 @@ impl Render for PullRequestsView {
                 list = list.child(quiet("GitHub's gh couldn't list them."));
                 Vec::new()
             }
+            Listed::Said(said) => {
+                list = list.child(quiet(said));
+                Vec::new()
+            }
             Listed::Open(prs) if prs.is_empty() => {
                 list = list.child(quiet("No open pull requests."));
                 Vec::new()
@@ -371,10 +500,7 @@ impl Render for PullRequestsView {
             Listed::Open(prs) => prs.clone(),
         };
         for (index, pr) in prs.iter().enumerate() {
-            let pane = workspace
-                .read(cx)
-                .pane_for_pull_request(pr)
-                .map(|tab| (tab, workspace.read(cx).tab_state(tab, cx), workspace.read(cx).agent_in(tab)));
+            let pane = self.working_on(pr, cx);
             list = list.child(self.row(index, pr, pane, (default, other), cx));
         }
         let menu = self.menu.and_then(|(index, position)| {

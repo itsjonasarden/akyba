@@ -481,7 +481,8 @@ first, as the Mac's Pull requests does:
       "draft": false,
       "checks": "passing",
       "updated": 1797000000,
-      "pane": "1-2"
+      "pane": "1-2",
+      "url": "https://github.com/acme/acme-web/pull/168"
     }
   ]
 }
@@ -489,6 +490,7 @@ first, as the Mac's Pull requests does:
 
 - `checks`: `passing`, `failing`, `pending`, or `none` without checks. `updated` is Unix seconds.
 - `pane`: the pane already working on it (the Mac's Open), to open instead of starting another.
+- `url`: its page on GitHub.
 - With no items, `error` says why (`gh` isn't signed in, GitHub didn't answer).
 
 `{"type":"start_pull_request","repo":"/code/acme-web","number":168,"agent":"claude","group":"<id>"}`

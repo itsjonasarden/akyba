@@ -79,6 +79,14 @@ pub enum FromMac {
         #[serde(default)]
         truncated: bool,
     },
+    /// A repo's open pull requests, or why there are none to show.
+    PullRequests {
+        repo: String,
+        #[serde(default)]
+        items: Vec<PullRequest>,
+        #[serde(default)]
+        error: Option<String>,
+    },
     /// A folder of a root, listed.
     Files {
         root: String,
@@ -126,6 +134,53 @@ pub struct Repo {
     pub name: String,
     #[serde(default)]
     pub groups: Vec<Group>,
+}
+
+/// An open pull request of one of its repos, as it lists them.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PullRequest {
+    pub number: u64,
+    pub title: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub branch: String,
+    #[serde(default)]
+    pub draft: bool,
+    /// `passing`, `failing`, `pending` or `none`.
+    #[serde(default)]
+    pub checks: String,
+    #[serde(default)]
+    pub updated: Option<i64>,
+    /// The pane there already working on it.
+    #[serde(default)]
+    pub pane: Option<String>,
+    #[serde(default)]
+    pub url: String,
+}
+
+impl PullRequest {
+    /// As this Mac's own list has one; its checks as a state, since that's all it says of them.
+    #[must_use]
+    pub fn open(&self) -> crate::open_pull_requests::OpenPullRequest {
+        let mut checks = crate::pull_request::Checks::default();
+        match self.checks.as_str() {
+            "passing" => checks.passed = 1,
+            "pending" => checks.running.push(String::new()),
+            "failing" => checks.failed.push(crate::pull_request::Check { name: String::new(), url: None }),
+            _ => {}
+        }
+        crate::open_pull_requests::OpenPullRequest {
+            number: self.number,
+            title: self.title.clone(),
+            url: self.url.clone(),
+            author: self.author.clone(),
+            branch: self.branch.clone(),
+            draft: self.draft,
+            checks,
+            updated: self.updated,
+        }
+    }
 }
 
 /// One of a repo's groups of panes.

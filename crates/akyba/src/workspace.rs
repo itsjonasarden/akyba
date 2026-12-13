@@ -616,6 +616,7 @@ struct LinkedRoot {
     files: Entity<FilesView>,
     changes: Entity<ChangesView>,
     editor: Entity<EditorView>,
+    pull_requests: Entity<crate::pull_requests_view::PullRequestsView>,
     _events: [Subscription; 3],
     /// Hands what the other Mac says about the root to the views.
     _news: Task<()>,
@@ -2022,23 +2023,72 @@ impl Workspace {
     /// and the count) that folds it, and the list, as tall as its pull requests up to eight.
     fn render_pull_requests_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let view = self.pull_requests_view.clone().filter(|_| crate::github::known_ready())?;
+        Some(self.pull_requests_section(view, cx))
+    }
+
+    /// The Pull requests section around a list: this Mac's repo's, or a linked Mac's.
+    fn pull_requests_section(
+        &self,
+        view: Entity<crate::pull_requests_view::PullRequestsView>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let count = view.read(cx).count();
         let open = self.section_open("pull-requests");
         // A pull request is its title and a line under it.
         let rows = f32::from(u8::try_from(count.unwrap_or(1).clamp(1, 8)).unwrap_or(8));
         let header = chrome::section_header("pull-requests-section", open, "Pull requests", count)
             .on_click(cx.listener(|this, _, _, cx| this.toggle_section("pull-requests", cx)));
-        Some(
-            div()
-                .flex()
-                .flex_none()
-                .flex_col()
-                .child(header)
-                .when(open, |section| {
-                    section.child(div().flex_none().h(px(akyba_design::size::ROW * 2. * rows)).child(view))
-                })
-                .into_any_element(),
-        )
+        div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .child(header)
+            .when(open, |section| {
+                section.child(div().flex_none().h(px(akyba_design::size::ROW * 2. * rows)).child(view))
+            })
+            .into_any_element()
+    }
+
+    /// Starts an agent on a pull request in the repo showing: on the linked Mac when it's that
+    /// Mac's, in the group showing there; else here, as Start does.
+    pub fn start_pull_request_anywhere(
+        &mut self,
+        pr: akyba_core::open_pull_requests::OpenPullRequest,
+        agent: Agent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((key, repo)) = self.remote.clone() else {
+            self.start_pull_request(pr, agent, window, cx);
+            return;
+        };
+        let start = akyba_core::phone::protocol::FromPhone::StartPullRequest {
+            repo: repo.clone(),
+            number: pr.number,
+            agent: Some(akyba_core::phone::protocol::agent_name(agent).to_owned()),
+            group: self.remote_group.clone(),
+        };
+        crate::machines::tell(key, &start, cx);
+        // Which pane works on it shows once it's started.
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(Duration::from_secs(3)).await;
+            cx.update(|cx| {
+                crate::machines::tell(key, &akyba_core::phone::protocol::FromPhone::PullRequests { repo }, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Shows one of the linked Mac's panes, in its group, with the keyboard.
+    pub fn focus_remote_pane(&mut self, pane: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((key, _)) = self.remote.clone() else { return };
+        let group = crate::machines::get(key, cx)
+            .and_then(|machine| machine.panes.iter().find(|known| known.id == pane))
+            .map(|known| known.group.clone());
+        if let Some(group) = group {
+            self.remote_group = group;
+        }
+        self.focus_remote(key, pane, window, cx);
     }
 
     /// ⌘R: folds the sidebar's Pull requests when it shows, else shows the sidebar with it open.
@@ -7937,6 +7987,9 @@ impl Workspace {
                 crate::machines::tell(machine, &paste, cx);
             }
         });
+        let workspace = cx.weak_entity();
+        let pull_requests =
+            cx.new(|cx| crate::pull_requests_view::PullRequestsView::linked(workspace, machine, root, cx));
         let heard = crate::machines::listen(machine, root, cx);
         let news = cx.spawn_in(window, async move |this, cx| {
             while let Ok(news) = heard.recv().await {
@@ -7952,6 +8005,7 @@ impl Workspace {
             files,
             changes,
             editor,
+            pull_requests,
             _events: [files_events, changes_events, editor_events],
             _news: news,
         }
@@ -7963,6 +8017,7 @@ impl Workspace {
         let Some(linked) = &self.linked else { return };
         let (machine, root) = (linked.machine, linked.root.clone());
         let (files, changes, editor) = (linked.files.clone(), linked.changes.clone(), linked.editor.clone());
+        let pull_requests = linked.pull_requests.clone();
         match news {
             RootNews::Listed { .. } | RootNews::Changed(_) => files.update(cx, |files, cx| files.heard(news, cx)),
             RootNews::Git(state) => {
@@ -7978,6 +8033,9 @@ impl Workspace {
             RootNews::Written { path, version, text } => editor.update(cx, |editor, cx| {
                 editor.written_linked(&root, path, version.clone(), text.clone(), window, cx);
             }),
+            RootNews::PullRequests(items, error) => {
+                pull_requests.update(cx, |view, cx| view.heard(items, error.as_deref(), cx));
+            }
             RootNews::Failed(message) => {
                 editor.update(cx, |editor, cx| editor.linked_failed(message, cx));
                 changes.update(cx, |changes, cx| changes.heard(news, cx));
@@ -8144,7 +8202,8 @@ impl Workspace {
                 };
                 let header = self.render_remote_header(*machine, repo, cx);
                 let groups = self.render_remote_groups(*machine, repo, cx);
-                chrome::sidebar(header, groups, switch, Some(content), None)
+                let below = self.pull_requests_section(linked.pull_requests.clone(), cx);
+                chrome::sidebar(header, groups, switch, Some(content), Some(below))
             }
             _ => chrome::sidebar(header, groups, switch, Some(content), self.render_pull_requests_section(cx)),
         };

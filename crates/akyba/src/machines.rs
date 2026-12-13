@@ -75,6 +75,8 @@ pub enum RootNews {
     },
     Changed(Vec<String>),
     Git(Box<akyba_core::phone::repo_files::GitState>),
+    /// Its open pull requests, or why there are none to show.
+    PullRequests(Vec<akyba_core::phone::remote::PullRequest>, Option<String>),
     /// Something asked of it couldn't be done, in words.
     Failed(String),
 }
@@ -402,6 +404,9 @@ fn heard(key: u64, message: FromMac, cx: &mut App) {
         }
         FromMac::FileWritten { root, path, version, text } => {
             tell_listeners(key, Some(&root), &RootNews::Written { path, version, text }, cx);
+        }
+        FromMac::PullRequests { repo, items, error } => {
+            tell_listeners(key, Some(&repo), &RootNews::PullRequests(items, error), cx);
         }
         FromMac::FilesChanged { root, paths } => tell_listeners(key, Some(&root), &RootNews::Changed(paths), cx),
         FromMac::GitState { root, state } => tell_listeners(key, Some(&root), &RootNews::Git(Box::new(state)), cx),

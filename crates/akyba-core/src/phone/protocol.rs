@@ -566,6 +566,9 @@ pub struct PullRequestRow {
     /// The pane already working on it, when one is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pane: Option<String>,
+    /// Its page on GitHub.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub url: String,
 }
 
 impl PullRequestRow {
@@ -586,6 +589,7 @@ impl PullRequestRow {
             },
             updated: pull_request.updated,
             pane,
+            url: pull_request.url.clone(),
         }
     }
 }
@@ -1242,7 +1246,8 @@ mod tests {
             serde_json::to_string(&listed).expect("serialises"),
             concat!(
                 r#"{"type":"pull_requests","repo":"/code/acme-web","items":[{"number":168,"title":"Filter on every list page","#,
-                r#""author":"riley-acme","branch":"abc-244-list-filters","draft":false,"checks":"passing","updated":1797000000,"pane":"1-2"}]}"#
+                r#""author":"riley-acme","branch":"abc-244-list-filters","draft":false,"checks":"passing","updated":1797000000,"pane":"1-2","#,
+                r#""url":"https://github.com/acme/acme-web/pull/168"}]}"#
             )
         );
     }
