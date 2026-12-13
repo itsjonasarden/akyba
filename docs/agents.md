@@ -12,18 +12,18 @@ own (`cdsk`, say). Akyba types what it needs after it (a first message, `--resum
 
 ## What each gives Akyba
 
-|                                               | Claude Code                    | Codex                                         | Antigravity                  |
-| --------------------------------------------- | ------------------------------ | --------------------------------------------- | ---------------------------- |
-| Working, needs you, your turn                 | ✓                              | ✓                                             | ✓                            |
-| What it waits for, answered from the queue    | ✓                              | ✓ (in sessions Akyba starts)                  | ✓ (in sessions Akyba starts) |
-| Resume after a restart                        | `claude --resume …`            | `codex -p akyba --no-alt-screen resume …`     | `agy --conversation …`       |
-| Its conversation on the phone                 | ✓                              | ✓                                             | ✓                            |
-| Search sessions, Best of N, routines, Also in | ✓                              | ✓                                             | Best of N, routines, Also in |
-| Limits at the foot of the sidebar             | the session, the week, a model | every window the plan has (for Pro, the week) | –                            |
-| Status line                                   | Akyba's own, with its share    | Codex's own items                             | –                            |
-| Teach the repo, what the agent is told        | ✓                              | ✓                                             | its `AGENTS.md`              |
-| Which prompt changed a file, in the review    | ✓                              | –                                             | –                            |
-| Agent teams                                   | ✓                              | –                                             | –                            |
+|                                               | Claude Code                    | Codex                                         | Antigravity                            |
+| --------------------------------------------- | ------------------------------ | --------------------------------------------- | -------------------------------------- |
+| Working, needs you, your turn                 | ✓                              | ✓                                             | ✓                                      |
+| What it waits for, answered from the queue    | ✓                              | ✓ (in sessions Akyba starts)                  | ✓ (in sessions Akyba starts)           |
+| Resume after a restart                        | `claude --resume …`            | `codex -p akyba --no-alt-screen resume …`     | `agy --conversation …`                 |
+| Its conversation on the phone                 | ✓                              | ✓                                             | ✓                                      |
+| Search sessions, Best of N, routines, Also in | ✓                              | ✓                                             | ✓                                      |
+| Limits at the foot of the sidebar             | the session, the week, a model | every window the plan has (for Pro, the week) | every quota the plan has (`agy usage`) |
+| Status line                                   | Akyba's own, with its share    | Codex's own items                             | –                                      |
+| Teach the repo, what the agent is told        | ✓                              | ✓                                             | its `AGENTS.md`                        |
+| Which prompt changed a file, in the review    | ✓                              | –                                             | –                                      |
+| Agent teams                                   | ✓                              | –                                             | –                                      |
 
 ## Claude Code
 
@@ -79,6 +79,9 @@ waiting for a confirmation, done), its conversation and the model, and names the
 conversation. The same settings draw Antigravity inline (`altScreenMode: never`), so what it said
 stays in the pane's scrollback and the wheel scrolls it.
 
-Its conversation, for the phone, is read from `~/.gemini/antigravity-cli/brain/<conversation>/`.
+Its conversation, for the phone and Search sessions, is read from
+`~/.gemini/antigravity-cli/brain/<conversation>/`. Antigravity doesn't write down the folder a
+conversation ran in, so Akyba remembers it for the ones it starts; one it didn't start resumes in
+the repo you search from. The plan's limits come from `agy usage --json`, as its own `/usage`.
 Its subagents are named in its state but keep no conversation of their own, so the phone shows
 none.

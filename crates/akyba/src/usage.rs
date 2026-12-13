@@ -34,6 +34,8 @@ pub struct Usage {
     pub limits: Option<Vec<Limit>>,
     /// Codex's plan.
     pub codex: Option<Vec<Limit>>,
+    /// Antigravity's plan.
+    pub antigravity: Option<Vec<Limit>>,
     read_at: Option<Instant>,
     /// When Claude Code was last asked, rather than its status line read.
     asked_claude_at: Option<Instant>,
@@ -63,7 +65,8 @@ pub fn session_percent(cx: &App) -> Option<f64> {
 
 /// A notification when a limit passes 80% or 95% of its window, once each per window.
 fn warn(usage: &mut Usage) {
-    let plans = [("", usage.limits.clone()), ("Codex ", usage.codex.clone())];
+    let plans =
+        [("", usage.limits.clone()), ("Codex ", usage.codex.clone()), ("Antigravity ", usage.antigravity.clone())];
     for (whose, limits) in plans {
         warn_about(usage, whose, &limits.unwrap_or_default());
     }
@@ -117,6 +120,11 @@ pub fn start(cx: &mut App) {
                 cx.global_mut::<Usage>().codex =
                     Some(vec![Limit { label: "Week".to_owned(), percent: 23., resets_at: Some(now + 5 * 86_400) }]);
             }
+            if std::env::var_os("AKYBA_AGENTS").is_some_and(|agents| agents.to_string_lossy().contains("agy")) {
+                let now = unix_now();
+                cx.global_mut::<Usage>().antigravity =
+                    Some(vec![Limit { label: "Week".to_owned(), percent: 18., resets_at: Some(now + 6 * 86_400) }]);
+            }
         }
         return;
     }
@@ -142,10 +150,11 @@ pub fn refresh(now: bool, cx: &mut App) {
     cx.global_mut::<Usage>().reading = true;
     let path = crate::lsp::login_path();
     cx.spawn(async move |cx| {
-        let (claude, asked, codex) = cx
+        let (claude, asked, (codex, antigravity)) = cx
             .background_spawn(async move {
-                // Only what Codex says now: a figure from an old session would be out of date.
-                let codex = akyba_core::codex_usage::read(&path);
+                // Only what Codex and Antigravity say now: a figure from an old session would be out
+                // of date.
+                let codex = (akyba_core::codex_usage::read(&path), akyba_core::antigravity_usage::read(&path));
                 let now = u64::try_from(unix_now()).unwrap_or(0);
                 match crate::status_line::recent_plan_limits(now) {
                     Some(limits) => (Some(Some(limits)), false, codex),
@@ -166,6 +175,7 @@ pub fn refresh(now: bool, cx: &mut App) {
                 usage.limits = limits;
             }
             usage.codex = codex;
+            usage.antigravity = antigravity;
             warn(usage);
             cx.refresh_windows();
         });
@@ -239,10 +249,11 @@ fn meter(percent: f64) -> gpui_kit::AnyElement {
 /// Clicking it reads them again.
 pub fn render(cx: &App) -> Option<impl IntoElement> {
     let usage = cx.try_global::<Usage>()?;
-    let plans: Vec<(&str, Vec<Limit>)> = [("Claude", usage.limits.clone()), ("Codex", usage.codex.clone())]
-        .into_iter()
-        .filter_map(|(name, limits)| Some((name, limits.filter(|limits| !limits.is_empty())?)))
-        .collect();
+    let plans: Vec<(&str, Vec<Limit>)> =
+        [("Claude", usage.limits.clone()), ("Codex", usage.codex.clone()), ("Antigravity", usage.antigravity.clone())]
+            .into_iter()
+            .filter_map(|(name, limits)| Some((name, limits.filter(|limits| !limits.is_empty())?)))
+            .collect();
     if plans.is_empty() {
         return None;
     }
@@ -250,11 +261,15 @@ pub fn render(cx: &App) -> Option<impl IntoElement> {
         .gap(len(space::SPACE_3))
         .cursor_pointer()
         .on_click(|_, _, cx| refresh(true, cx));
-    // One plan is "Usage"; two are told apart by their agent.
+    // One plan is "Usage"; more are told apart by their agent.
     let titled = plans.len() > 1;
     let mut card = card;
     for (name, limits) in plans {
-        let agent = if name == "Codex" { akyba_core::agents::Agent::Codex } else { akyba_core::agents::Agent::Claude };
+        let agent = match name {
+            "Codex" => akyba_core::agents::Agent::Codex,
+            "Antigravity" => akyba_core::agents::Agent::Antigravity,
+            _ => akyba_core::agents::Agent::Claude,
+        };
         let title = div()
             .relative()
             .flex()
@@ -262,10 +277,12 @@ pub fn render(cx: &App) -> Option<impl IntoElement> {
             .gap(len(space::SPACE_2))
             .text_scale(text::META)
             .text_color(white(0.62))
-            // Two plans are told apart by their agents' marks alone; one is "Usage".
+            // Two or more plans are told apart by their agents, mark and name; one is "Usage".
             .map(|title| {
                 if titled {
-                    title.child(crate::chrome::agent_mark(agent, akyba_design::icon::SM, white(0.62)))
+                    title
+                        .child(crate::chrome::agent_mark(agent, akyba_design::icon::SM, white(0.62)))
+                        .child(agent.name())
                 } else {
                     title.child("Usage")
                 }

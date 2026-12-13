@@ -26,6 +26,34 @@ use akyba_design::text;
 static INDEX: LazyLock<Mutex<Index>> = LazyLock::new(|| Mutex::new(Index::default()));
 static CODEX_INDEX: LazyLock<Mutex<akyba_core::codex_sessions::Index>> =
     LazyLock::new(|| Mutex::new(akyba_core::codex_sessions::Index::default()));
+static ANTIGRAVITY_INDEX: LazyLock<Mutex<akyba_core::antigravity_sessions::Index>> =
+    LazyLock::new(|| Mutex::new(akyba_core::antigravity_sessions::Index::default()));
+
+/// Where Akyba keeps the folder each Antigravity conversation it started ran in: Antigravity
+/// doesn't write it down, and a session is resumed there.
+fn antigravity_folders_file() -> Option<std::path::PathBuf> {
+    crate::settings::data_dir().map(|dir| dir.join("antigravity-folders.json"))
+}
+
+fn antigravity_folders() -> std::collections::HashMap<String, std::path::PathBuf> {
+    antigravity_folders_file()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Remembers the folder an Antigravity conversation runs in, once.
+pub fn remember_antigravity_folder(conversation: &str, folder: &std::path::Path) {
+    let Some(path) = antigravity_folders_file() else { return };
+    let mut folders = antigravity_folders();
+    if folders.get(conversation).is_some_and(|known| known == folder) {
+        return;
+    }
+    folders.insert(conversation.to_owned(), folder.to_owned());
+    if let Ok(text) = serde_json::to_string_pretty(&folders) {
+        let _ = std::fs::write(path, text);
+    }
+}
 
 /// The most rows shown; a search narrows them.
 const SHOWN: usize = 80;
@@ -71,8 +99,13 @@ impl SessionsView {
                     if let Some(home) = Agent::Codex.home().filter(|home| home.is_dir()) {
                         let mut codex = CODEX_INDEX.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                         sessions.extend(codex.refresh(&home));
-                        sessions.sort_by_key(|session| std::cmp::Reverse(session.modified));
                     }
+                    if let Some(home) = Agent::Antigravity.home().filter(|home| home.is_dir()) {
+                        let mut antigravity =
+                            ANTIGRAVITY_INDEX.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        sessions.extend(antigravity.refresh(&home, &antigravity_folders()));
+                    }
+                    sessions.sort_by_key(|session| std::cmp::Reverse(session.modified));
                     sessions
                 })
                 .await;
@@ -102,9 +135,12 @@ impl SessionsView {
         place.extend(session.branch.clone());
         place.extend(session.pull_request.map(|number| format!("#{number}")));
         let when = session.modified.map(when).unwrap_or_default();
+        // Antigravity resumes a conversation from any folder: one whose folder isn't known, here.
+        let here = session.agent == Agent::Antigravity && session.cwd.is_none();
         let (what, usable) = match (pane, &folder) {
             (Some(_), _) => ("Open in a pane", true),
             (None, Some(_)) => ("Resume", true),
+            (None, None) if here => ("Resume here", true),
             (None, None) => ("Its folder is gone", false),
         };
         let snippet = session.snippet(query).map(|prompt| prompt.lines().next().unwrap_or_default().to_owned());
@@ -163,7 +199,10 @@ impl SessionsView {
             let _ = workspace.update(cx, |workspace, cx| match (pane, &folder) {
                 (Some(tab), _) => workspace.go_to_tab(tab, window, cx),
                 (None, Some(folder)) => workspace.resume_session(folder, agent, &id, window, cx),
-                (None, None) => {}
+                (None, None) => {
+                    let here = workspace.project_path().to_owned();
+                    workspace.resume_session(&here, agent, &id, window, cx);
+                }
             });
             window.close_dialog(cx);
         })

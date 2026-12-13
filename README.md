@@ -48,7 +48,7 @@ keeps the files and diffs they touch one click away. It isn't an IDE; it's where
 - **Pull requests in view.** Each pane shows its pull request, checks and open review threads, and
   hands failures back to its agent.
 - **A light editor.** Files, search, language servers and the project's own formatter.
-- **Your plans' limits**, Claude's and Codex's, at the foot of the sidebar.
+- **Your plans' limits**, Claude's, Codex's and Antigravity's, at the foot of the sidebar.
 - **Routines and search.** Agents on a schedule, and every past session found by what you asked.
 - **One look, Cyberdeck.** Square panels with cut corners and neon signals on near-black, in light
   and dark.

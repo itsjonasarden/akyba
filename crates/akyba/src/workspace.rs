@@ -3495,6 +3495,15 @@ impl Workspace {
             }
         }
         if Agent::of_program(&call.agent) == Some(Agent::Antigravity) {
+            let field = |name: &str| call.input.get(name).and_then(serde_json::Value::as_str).unwrap_or_default();
+            let (conversation, folder) = (field("conversation_id").to_owned(), field("cwd").to_owned());
+            if !conversation.is_empty() && !folder.is_empty() {
+                // Off the main thread: a small file, but a file.
+                cx.background_spawn(async move {
+                    crate::sessions_view::remember_antigravity_folder(&conversation, Path::new(&folder));
+                })
+                .detach();
+            }
             let home = Agent::Antigravity.home();
             match akyba_core::agents::antigravity_state_as_hook(&call.input, home.as_deref()) {
                 Some(input) => call.input = input,

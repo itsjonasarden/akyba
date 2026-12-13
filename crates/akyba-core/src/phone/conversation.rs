@@ -808,11 +808,7 @@ pub fn antigravity(lines: impl Iterator<Item = String>) -> (Vec<Turn>, Option<St
         let content = field("content").unwrap_or_default();
         match field("type") {
             Some("USER_INPUT") => {
-                let asked = content
-                    .split_once("<USER_REQUEST>")
-                    .and_then(|(_, rest)| rest.split_once("</USER_REQUEST>"))
-                    .map_or(content, |(asked, _)| asked)
-                    .trim();
+                let asked = crate::antigravity_sessions::asked(content);
                 if !asked.is_empty() {
                     turns.push(Turn::said(format!("a-{step}"), "you", asked.to_owned(), at));
                 }

@@ -37,7 +37,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   click it there) lays them side by side: who made each, the files each changed with their lines, its
   commits, and whether its agent is still at it. Keep one, and the others' panes close and their
   worktrees are archived (Worktrees can restore them).
-- **Search sessions** (the arrow beside New agent): every Claude Code and Codex session on this Mac,
+- **Search sessions** (the arrow beside New agent): every Claude Code, Codex and Antigravity session on this Mac,
   newest first, found by what you asked in it, its title, its folder or its branch. Pick one to
   resume it, with its own agent, in a new pane in its folder, or to go to the pane it's open in.
 - **Routines** (the arrow beside New agent): agents on a schedule, every day, on weekdays or every
@@ -54,7 +54,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   which both agents take). A pane in such a worktree lists each other repo's in its ⋯.
 - macOS notifies you while Akyba is in the background, and a small Akyba in the menu bar shows how
   many are waiting.
-- **Your plans' limits** at the foot of the sidebar, Claude's and Codex's, each with when it resets,
+- **Your plans' limits** at the foot of the sidebar, Claude's, Codex's and Antigravity's, each with when it resets,
   asked of each agent; offline, they aren't shown. With Akyba's status line on, Claude's come from
   what its sessions are already given, so Akyba asks Anthropic for them far less often.
   At 80% and 95% of a limit, a notification says so. With Akyba's status line on (Settings, off to

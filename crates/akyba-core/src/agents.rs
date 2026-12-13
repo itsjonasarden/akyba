@@ -99,18 +99,18 @@ impl Agent {
         }
     }
 
-    /// Where it keeps its settings and sessions: `CLAUDE_CONFIG_DIR` or `CODEX_HOME` when set, else
-    /// `~/.claude` or `~/.codex`.
+    /// Where it keeps its settings and sessions: `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or
+    /// `AKYBA_ANTIGRAVITY_HOME` when set, else `~/.claude`, `~/.codex` or `~/.gemini/antigravity-cli`.
     #[must_use]
     pub fn home(self) -> Option<PathBuf> {
         let (variable, folder) = match self {
             Self::Claude => ("CLAUDE_CONFIG_DIR", ".claude"),
             Self::Codex => ("CODEX_HOME", ".codex"),
-            // No variable moves it.
-            Self::Antigravity => ("", ".gemini/antigravity-cli"),
+            // Antigravity has no variable of its own; this one, Akyba's, points tests at made-up
+            // sessions.
+            Self::Antigravity => ("AKYBA_ANTIGRAVITY_HOME", ".gemini/antigravity-cli"),
         };
         std::env::var_os(variable)
-            .filter(|_| !variable.is_empty())
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(folder)))
     }

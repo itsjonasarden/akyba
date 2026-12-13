@@ -30,8 +30,8 @@
 //!   `AKYBA_BEST_OF_AGENTS=claude,codex` sets each attempt's agent); with Compare attempts open,
 //!   `AKYBA_KEEP_ATTEMPT=2` keeps attempt 2. `AKYBA_AGENTS=claude,codex` says which agents the Mac
 //!   has, without looking.
-//! - `AKYBA_SESSIONS_QUERY=text` types that into Search sessions (`CLAUDE_CONFIG_DIR` points it at
-//!   made-up transcripts).
+//! - `AKYBA_SESSIONS_QUERY=text` types that into Search sessions (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`
+//!   and `AKYBA_ANTIGRAVITY_HOME` point it at made-up sessions).
 //! - `AKYBA_ROUTINES=1` lets routines run in an automated run (they never do otherwise).
 //! - `AKYBA_TEAM=1` opens the first pane's agent team after 6 seconds.
 //! - `AKYBA_START_NAMED=fix-login` starts work by name, also in the other repos `AKYBA_ALSO_IN` names.

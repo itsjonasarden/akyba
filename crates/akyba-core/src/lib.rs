@@ -5,6 +5,8 @@
 pub mod agent_activity;
 pub mod agent_state;
 pub mod agents;
+pub mod antigravity_sessions;
+pub mod antigravity_usage;
 pub mod best_of;
 pub mod checks;
 pub mod choices;
