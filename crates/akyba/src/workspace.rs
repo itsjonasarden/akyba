@@ -600,6 +600,8 @@ pub struct Workspace {
     remote_maximized: Option<String>,
     /// The linked Mac's pane whose terminal has the keyboard, as of the last frame.
     remote_keyboard: Option<String>,
+    /// Asks the linked Mac for the reviewed pane's changes every few seconds while its repo shows.
+    remote_review: Option<Task<()>>,
 }
 
 /// How many of a linked Mac's panes sit side by side before the next row starts.
@@ -1663,6 +1665,7 @@ impl Workspace {
             remote_pane: None,
             remote_maximized: None,
             remote_keyboard: None,
+            remote_review: None,
             check_runs: HashMap::new(),
             roots,
             root: project.clone(),
@@ -7460,7 +7463,11 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
+                    let changed = this.remote_pane.as_ref().is_none_or(|(pane, _)| *pane != for_click);
                     this.remote_pane = Some((for_click.clone(), permission));
+                    if changed {
+                        this.review_remote(cx);
+                    }
                     cx.notify();
                 }),
             )
@@ -7479,6 +7486,7 @@ impl Workspace {
     /// The sidebar for a linked Mac's repo: its name and where it is, then its panes there; a
     /// click on one gives it the keyboard. Its files stay on that Mac.
     fn render_remote_sidebar(&self, key: u64, repo: &str, cx: &mut Context<Self>) -> AnyElement {
+        let changes = self.render_remote_changes(key, cx);
         let Some(machine) = crate::machines::get(key, cx) else { return remote_note("") };
         let Some(shown) = machine.repos.iter().find(|known| known.id == repo) else { return remote_note("") };
         let detail = format!("on {}", machine.saved.name);
@@ -7502,7 +7510,209 @@ impl Workspace {
             .child(header)
             .child(chrome::section_line())
             .child(div().flex().flex_col().children(rows))
+            .children(changes)
             .into_any_element()
+    }
+
+    /// Asks the linked Mac for the reviewed pane's changes: the pane clicked last, else the repo's
+    /// first.
+    fn review_remote(&mut self, cx: &mut Context<Self>) {
+        let Some((key, repo)) = self.remote.clone() else { return };
+        if self.remote_pane.is_none() {
+            let first = crate::machines::get(key, cx)
+                .and_then(|machine| machine.panes.iter().find(|pane| pane.repo == repo))
+                .map(|pane| {
+                    (pane.id.clone(), pane.waiting.as_ref().is_some_and(|waiting| waiting.kind == "permission"))
+                });
+            self.remote_pane = first;
+        }
+        let Some((pane, _)) = self.remote_pane.clone() else { return };
+        crate::machines::tell(
+            key,
+            &akyba_core::phone::protocol::FromPhone::Changes {
+                pane,
+                scope: akyba_core::phone::protocol::DiffScope::Uncommitted,
+            },
+            cx,
+        );
+    }
+
+    /// The reviewed pane's changed files, under its panes: a click opens one's diff above the panes.
+    fn render_remote_changes(&self, key: u64, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (pane, _) = self.remote_pane.clone()?;
+        let machine = crate::machines::get(key, cx)?;
+        let review = machine.review.clone().filter(|review| review.pane == pane)?;
+        let name =
+            machine.panes.iter().find(|known| known.id == pane).map(|known| known.name.clone()).unwrap_or_default();
+        let open = review.diff.as_ref().map(|diff| diff.path.clone());
+        let heading = div()
+            .flex()
+            .items_center()
+            .h(len(chrome::CONTROL_HEIGHT))
+            .px(len(space::SPACE_2))
+            .text_scale(text::META)
+            .text_color(theme::color(color::INK_FAINT))
+            .child(format!("Changes in {name}"));
+        let mut list = div().flex().flex_col().child(heading);
+        if review.files.is_empty() {
+            list = list.child(
+                div()
+                    .px(len(space::SPACE_2))
+                    .text_scale(text::BODY)
+                    .text_color(theme::color(color::INK_MUTED))
+                    .child("Nothing uncommitted."),
+            );
+        }
+        for (index, file) in review.files.iter().cloned().enumerate() {
+            let (folder, file_name) = match file.path.rsplit_once('/') {
+                Some((folder, file_name)) => (folder.to_owned(), file_name.to_owned()),
+                None => (String::new(), file.path.clone()),
+            };
+            let (mark, tint) = match file.state.as_str() {
+                "added" | "untracked" => ("square-plus", color::TERM_GREEN),
+                "deleted" => ("square-minus", color::RED),
+                "renamed" => ("square-arrow-right", color::AMBER_TEXT),
+                _ => ("square-dot", color::AMBER_TEXT),
+            };
+            let selected = open.as_deref() == Some(file.path.as_str());
+            let (path, pane) = (file.path.clone(), pane.clone());
+            list = list.child(
+                chrome::group_row(("remote-change", index as u64), selected)
+                    .child(chrome::icon(mark, icon::MD, theme::color(tint)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(len(space::SPACE_2))
+                            .child(div().flex_none().child(file_name))
+                            .child(div().min_w_0().truncate().text_color(theme::color(color::INK_FAINT)).child(folder)),
+                    )
+                    .child(crate::changes_view::stats(file.added as usize, file.removed as usize))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        crate::machines::tell(
+                            key,
+                            &akyba_core::phone::protocol::FromPhone::Diff {
+                                pane: pane.clone(),
+                                path: path.clone(),
+                                scope: akyba_core::phone::protocol::DiffScope::Uncommitted,
+                            },
+                            cx,
+                        );
+                    })),
+            );
+        }
+        if review.truncated {
+            list = list.child(
+                div()
+                    .px(len(space::SPACE_2))
+                    .text_scale(text::META)
+                    .text_color(theme::color(color::INK_FAINT))
+                    .child("More files changed than show here."),
+            );
+        }
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(len(space::SPACE_1))
+                .child(chrome::section_line())
+                .child(list)
+                .into_any_element(),
+        )
+    }
+
+    /// A linked Mac's file's diff, where the editor is for this Mac's files: its path and counts,
+    /// then each hunk's lines with their numbers, added and removed lines tinted.
+    fn render_remote_diff(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (key, _) = self.remote.clone()?;
+        let machine = crate::machines::get(key, cx)?;
+        let review = machine.review.clone()?;
+        let diff = review.diff?;
+        let counts = review.files.iter().find(|file| file.path == diff.path).map(|file| (file.added, file.removed));
+        let header = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(len(space::SPACE_2))
+            .h(len(TAB_HEIGHT))
+            .pl(len(space::SPACE_2))
+            .text_scale(text::LABEL)
+            .font_weight(FontWeight::MEDIUM)
+            .child(chrome::icon("diff", icon::SM, theme::color(color::INK_MUTED)))
+            .child(div().min_w_0().truncate().child(diff.path.clone()))
+            .children(counts.map(|(added, removed)| crate::changes_view::stats(added as usize, removed as usize)))
+            .child(div().flex_1())
+            .child(
+                chrome::corner_button("remote-diff-close", "x", false).tooltip(chrome::tip("Close the diff")).on_click(
+                    cx.listener(move |_, _, _, cx| {
+                        crate::machines::close_diff(key, cx);
+                        cx.notify();
+                    }),
+                ),
+            );
+        let number = |n: Option<u32>| n.map(|n| n.to_string()).unwrap_or_default();
+        let mut body = div().flex().flex_col().font_family(akyba_design::font::MONO).text_scale(text::CODE);
+        if diff.binary {
+            body = body
+                .child(div().p(len(space::SPACE_3)).text_color(theme::color(color::INK_MUTED)).child("A binary file."));
+        }
+        for hunk in &diff.hunks {
+            body = body.child(
+                div()
+                    .px(len(space::SPACE_3))
+                    .py(len(space::SPACE_1))
+                    .text_color(theme::color(color::INK_FAINT))
+                    .child(hunk.header.clone()),
+            );
+            for line in &hunk.lines {
+                let tint = match line.kind.as_str() {
+                    "added" => Some(theme::color(color::TERM_GREEN).opacity(0.12)),
+                    "removed" => Some(theme::color(color::RED).opacity(0.12)),
+                    _ => None,
+                };
+                body = body.child(
+                    div()
+                        .flex()
+                        .when_some(tint, gpui_kit::Styled::bg)
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(44.))
+                                .pr(len(space::SPACE_2))
+                                .text_right()
+                                .text_color(theme::color(color::INK_FAINT))
+                                .child(number(line.old)),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(44.))
+                                .pr(len(space::SPACE_2))
+                                .text_right()
+                                .text_color(theme::color(color::INK_FAINT))
+                                .child(number(line.new)),
+                        )
+                        .child(
+                            div().flex_1().min_w_0().text_color(theme::color(color::INK_BODY)).child(line.text.clone()),
+                        ),
+                );
+            }
+        }
+        if diff.truncated {
+            body = body.child(
+                div()
+                    .p(len(space::SPACE_3))
+                    .text_color(theme::color(color::INK_MUTED))
+                    .child("The rest is too long to show here."),
+            );
+        }
+        Some(
+            chrome::panel()
+                .child(header)
+                .child(chrome::well().child(div().id("remote-diff").size_full().overflow_y_scroll().child(body)))
+                .into_any_element(),
+        )
     }
 
     /// For a spike: gives the linked repo's first pane the keyboard (`focus`), or opens its ⋯.
@@ -7514,7 +7724,18 @@ impl Workspace {
             })
         });
         let Some((pane, permission)) = first else { return };
-        if what == "menu" {
+        if let Some(path) = what.strip_prefix("diff:") {
+            self.focus_remote(key, &pane, window, cx);
+            crate::machines::tell(
+                key,
+                &akyba_core::phone::protocol::FromPhone::Diff {
+                    pane,
+                    path: path.to_owned(),
+                    scope: akyba_core::phone::protocol::DiffScope::Uncommitted,
+                },
+                cx,
+            );
+        } else if what == "menu" {
             self.remote_pane = Some((pane.clone(), permission));
             self.open_menu = Some(OpenMenu::RemotePane(remote_menu_id(&pane)));
             cx.notify();
@@ -7531,6 +7752,7 @@ impl Workspace {
             .is_some_and(|known| known.waiting.as_ref().is_some_and(|waiting| waiting.kind == "permission"));
         self.remote_pane = Some((pane.to_owned(), permission));
         window.focus(&terminal.focus_handle(cx), cx);
+        self.review_remote(cx);
         cx.notify();
     }
 
@@ -7624,11 +7846,21 @@ impl Workspace {
         self.leave_remote(cx);
         crate::machines::show(machine, &repo, true, cx);
         self.remote = Some((machine, repo));
+        // Its changes stay current while it shows: a turn that edits files shows them soon after.
+        self.remote_review = Some(cx.spawn(async move |this, cx| {
+            loop {
+                if this.update(cx, Workspace::review_remote).is_err() {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_secs(5)).await;
+            }
+        }));
         cx.notify();
     }
 
     /// Back to this Mac's repos: the other Mac's panes close here and are its own size again.
     fn leave_remote(&mut self, cx: &mut Context<Self>) {
+        self.remote_review = None;
         if let Some((machine, repo)) = self.remote.take() {
             crate::machines::show(machine, &repo, false, cx);
             cx.notify();
@@ -7737,8 +7969,10 @@ impl Workspace {
     /// place in the tree when toggled, so terminals never restart. A maximised pane covers them all.
     fn render_workbench(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut panels = self.panels.on_screen(self.layout.maximized.is_some());
-        // Another Mac's files stay on that Mac: no editor over its panes.
-        panels.editor &= self.remote.is_none();
+        // Another Mac's files stay on that Mac: no editor over its panes, but a diff of its changes
+        // shows there while one is open.
+        let remote_diff = self.remote.as_ref().and_then(|_| self.render_remote_diff(cx));
+        panels.editor = if self.remote.is_some() { remote_diff.is_some() } else { panels.editor };
         let editor_maximized = self.editor.read(cx).maximized();
         let half_gap = len(chrome::pane_gap() / 2.);
         let grid = if let Some((machine, repo)) = &self.remote {
@@ -7779,7 +8013,10 @@ impl Workspace {
                         .size(px(PanelSizes::EDITOR))
                         .size_range(px(120.)..px(4000.))
                         .visible(panels.editor)
-                        .child(div().size_full().pb(half_gap).child(self.editor.clone())),
+                        .child(div().size_full().pb(half_gap).child(match remote_diff {
+                            Some(diff) => diff,
+                            None => self.editor.clone().into_any_element(),
+                        })),
                 )
                 .child(resizable_panel().visible(!(panels.editor && editor_maximized)).child(
                     div().size_full().flex().flex_col().when(panels.editor, |grid| grid.pt(half_gap)).child(grid),

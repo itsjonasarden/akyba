@@ -43,6 +43,8 @@ pub struct Machine {
     pub stats: Option<Stats>,
     /// What it is (`Mac mini`), as it said.
     pub model: Option<String>,
+    /// The changes of the pane being reviewed, and the diff open, as it last sent them.
+    pub review: Option<Review>,
     /// The pairing code it was added with, used once.
     code: Option<String>,
     link: Option<Rc<Link>>,
@@ -51,6 +53,24 @@ pub struct Machine {
     terminals: HashMap<String, RemotePane>,
     /// The link's own loop; dropping it stops it.
     _run: Task<()>,
+}
+
+/// A linked Mac's pane's changes, and one file's diff when one is open.
+#[derive(Clone, Default)]
+pub struct Review {
+    pub pane: String,
+    pub files: Vec<remote::ChangedFile>,
+    pub truncated: bool,
+    pub diff: Option<Diff>,
+}
+
+/// One file's diff from a linked Mac.
+#[derive(Clone)]
+pub struct Diff {
+    pub path: String,
+    pub hunks: Vec<remote::Hunk>,
+    pub binary: bool,
+    pub truncated: bool,
 }
 
 /// A pane of the other Mac's, open here.
@@ -180,6 +200,7 @@ pub fn add(linked: Linked, code: Option<String>, cx: &mut App) {
             panes: Vec::new(),
             stats: None,
             model: None,
+            review: None,
             code,
             link: None,
             shown: HashSet::new(),
@@ -360,6 +381,21 @@ fn heard(key: u64, message: FromMac, cx: &mut App) {
                 }
             });
         }
+        FromMac::Changes { pane, files, truncated } => {
+            with(key, cx, |machine, _| {
+                let diff = machine.review.take().filter(|review| review.pane == pane).and_then(|review| review.diff);
+                // The diff open stays while its file is still changed.
+                let diff = diff.filter(|diff| files.iter().any(|file| file.path == diff.path));
+                machine.review = Some(Review { pane, files, truncated, diff });
+            });
+        }
+        FromMac::Diff { pane, path, hunks, binary, truncated } => {
+            with(key, cx, |machine, _| {
+                if let Some(review) = machine.review.as_mut().filter(|review| review.pane == pane) {
+                    review.diff = Some(Diff { path, hunks, binary, truncated });
+                }
+            });
+        }
         FromMac::Stats(stats) => {
             with(key, cx, |machine, _| machine.stats = Some(stats));
         }
@@ -524,6 +560,15 @@ pub fn standing_words(name: &str, standing: &Standing) -> String {
 /// Tells a linked Mac something about one of its panes (answer it, close it).
 pub fn tell(key: u64, message: &FromPhone, cx: &App) {
     send(key, message, cx);
+}
+
+/// Closes the diff open for a linked Mac's pane.
+pub fn close_diff(key: u64, cx: &mut App) {
+    with(key, cx, |machine, _| {
+        if let Some(review) = machine.review.as_mut() {
+            review.diff = None;
+        }
+    });
 }
 
 /// A linked Mac, to read.

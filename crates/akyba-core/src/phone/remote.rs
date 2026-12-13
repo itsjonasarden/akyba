@@ -62,6 +62,23 @@ pub enum FromMac {
         message: String,
     },
     Stats(Stats),
+    /// A pane's changed files, uncommitted.
+    Changes {
+        pane: String,
+        files: Vec<ChangedFile>,
+        #[serde(default)]
+        truncated: bool,
+    },
+    /// One changed file's diff.
+    Diff {
+        pane: String,
+        path: String,
+        hunks: Vec<Hunk>,
+        #[serde(default)]
+        binary: bool,
+        #[serde(default)]
+        truncated: bool,
+    },
     /// Anything a linked Mac doesn't use (pushes, conversations, simulators…).
     #[serde(other)]
     Other,
@@ -149,6 +166,38 @@ pub fn calling(before: &[Pane], after: &[Pane]) -> Vec<(String, AgentState)> {
         .collect()
 }
 
+/// A changed file on the other Mac.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ChangedFile {
+    pub path: String,
+    /// `added`, `modified`, `deleted`, `renamed` or `untracked`.
+    pub state: String,
+    #[serde(default)]
+    pub added: u32,
+    #[serde(default)]
+    pub removed: u32,
+    #[serde(default)]
+    pub binary: bool,
+}
+
+/// A stretch of a diff under its `@@` header.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Hunk {
+    pub header: String,
+    pub lines: Vec<DiffLine>,
+}
+
+/// One line of a hunk: `context`, `added` or `removed`, with its numbers.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DiffLine {
+    pub kind: String,
+    #[serde(default)]
+    pub old: Option<u32>,
+    #[serde(default)]
+    pub new: Option<u32>,
+    pub text: String,
+}
+
 /// Reads one text message; None for one that isn't JSON or has no `type` this Mac knows.
 pub fn read(text: &str) -> Option<FromMac> {
     serde_json::from_str(text).ok()
@@ -218,6 +267,12 @@ mod tests {
         let stats = serde_json::to_string(&stats).expect("serialises");
         assert_eq!(read(&stats), Some(FromMac::Stats(Stats { cpu: Some(23), ..Stats::default() })));
         assert_eq!(read(r#"{"type":"chat_update","pane":"1-2","turns":[]}"#), Some(FromMac::Other));
+        let changes = r#"{"type":"changes","pane":"1-2","scope":"uncommitted","branch":"b","files":[{"path":"src/a.ts","state":"modified","added":12,"removed":3}],"truncated":false}"#;
+        let Some(FromMac::Changes { files, .. }) = read(changes) else { panic!("reads changes") };
+        assert_eq!((files[0].path.as_str(), files[0].added, files[0].binary), ("src/a.ts", 12, false));
+        let diff = r#"{"type":"diff","pane":"1-2","path":"src/a.ts","scope":"uncommitted","hunks":[{"header":"@@ -1 +1 @@","lines":[{"kind":"added","old":null,"new":1,"text":"x"}]}],"binary":false,"truncated":false}"#;
+        let Some(FromMac::Diff { hunks, .. }) = read(diff) else { panic!("reads a diff") };
+        assert_eq!(hunks[0].lines[0].new, Some(1));
         assert_eq!(read("not json"), None);
     }
 
