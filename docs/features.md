@@ -217,7 +217,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   says its state (open green, draft grey, merged purple, closed red) and turns red when its checks
   fail; the number stays grey, and the tooltip and the pane's ⋯ say the checks in words. Click it
   to open the pull request on GitHub; right-click it for a menu: which checks failed, "Send them to
-  the agent" and "Open on GitHub". Open review
+  the agent" and "Open on GitHub". While checks fail, a wrench beside it sends them to the agent in
+  one click. Open review
   threads count beside it (💬 2); click for who left them, "Send them to the agent" and "Open on
   GitHub". When the repository deploys pull requests, ↗ opens this one's preview
   (faint while it deploys). "Edit the pull request's description" (the pane's ⋯) edits it

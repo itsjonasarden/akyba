@@ -1127,6 +1127,28 @@ fn pull_request_chip(cell: CellId, pr: &PullRequest, pressed: bool) -> gpui_kit:
         })
 }
 
+/// While the pane's pull request's checks fail: a quiet wrench right after its chip that sends what
+/// failed to the agent, as the chip's menu does, so the fix is one click away. Gone otherwise.
+fn fix_checks_button(
+    cell: CellId,
+    tab: TabId,
+    pr: &PullRequest,
+    cx: &mut Context<Workspace>,
+) -> Option<gpui_kit::AnyElement> {
+    if pr.checks.state() != Some(ChecksState::Failed) {
+        return None;
+    }
+    let names = pr.checks.failed.iter().map(|check| check.name.as_str()).collect::<Vec<_>>().join(", ");
+    let tip = format!("Send the failed checks to the agent\n{names}");
+    Some(
+        chrome::icon_button(("fix-checks", cell.key()), "wrench", true)
+            .size(len(TAB_HEIGHT))
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .on_click(cx.listener(move |this, _, window, cx| this.fix_ci(tab, window, cx)))
+            .into_any_element(),
+    )
+}
+
 /// Where the pane's pull request is deployed: its icon, opening it (the tooltip says which), or the
 /// same icon faint while it deploys.
 fn preview_chip(cell: CellId, pr: &PullRequest) -> Option<impl IntoElement> {
@@ -5394,6 +5416,7 @@ impl Workspace {
                     .on_mouse_down(MouseButton::Right, cx.listener(move |this, _, _, cx| this.toggle_menu(which, cx)));
                 self.with_menu(which, chip, cx)
             }))
+            .children(self.pull_request_of(tab).and_then(|pr| fix_checks_button(cell_id, tab, pr, cx)))
             .children(self.pull_request_of(tab).and_then(|pr| preview_chip(cell_id, pr)))
             .children(self.render_review_notes(cell, cx))
     }
