@@ -36,6 +36,14 @@
 | ⌘⌥E          | Create a worktree recipe                             |
 | ⌘⇧H          | History                                              |
 
+In Files and Changes:
+
+| Keys    | What it does                          |
+| ------- | ------------------------------------- |
+| ⌘-click | Add a file to the picked ones, or not |
+| ⇧-click | Pick every file from the last one     |
+| Esc     | Pick none                             |
+
 In a review:
 
 | Keys    | What it does                    |

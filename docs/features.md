@@ -136,6 +136,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - A file tree with an icon for each kind of file and git badges; what git ignores is shown faint.
   Right-click to make a file or folder there, rename one, or move it to the Trash (New file and
   New folder are in the repository's right-click menu too); drag a file or folder onto another folder to move it.
+  ⌘-click and ⇧-click pick several, as in Finder (⌘ adds or takes one away, ⇧ picks a run, Esc picks
+  none): a right click on one of them and a drag then act on them all (Copy paths, Move to Trash), with one question before trashing.
 - Syntax highlighting for about 60 languages, saved with your project's own formatter (Prettier,
   Biome, oxfmt or rustfmt).
 - Files an agent changes reload by themselves; if you have unsaved edits, Akyba asks first.

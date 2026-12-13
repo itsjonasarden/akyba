@@ -8,6 +8,8 @@
 //!   (`AKYBA_REVIEW_COMMENT="12:text"` comments on its line 12; `AKYBA_REVIEW_SEND=1` sends it;
 //!   `AKYBA_REVIEW_PICK=12` clicks line 12, `AKYBA_REVIEW_ACT=stage|revert|undo` presses that; `AKYBA_REVIEW_MENU=1` opens its ⋯;
 //!   `AKYBA_REVIEW_WRITE=12` opens a comment's box on its line 12;
+//! - `AKYBA_PICK=src/a.ts,README.md` picks those files in Files, or in Changes with
+//!   `AKYBA_SIDEBAR_TAB=changes`; `AKYBA_PICK_MENU=1` opens the right click's menu on them.
 //!   `AKYBA_REVIEW_SELECT=12` picks line 12, which shows its +; `AKYBA_REVIEW_SHOW_REVERT=1` shows
 //!   each change's Revert).
 //! - `AKYBA_MORE_REPOS=a:b` adds more repos to the window, as ⌘O would (`AKYBA_SHOW_REPO=a`
@@ -312,6 +314,16 @@ fn review_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
         cx.defer_in(window, |workspace, _, cx| {
             workspace.open_repo_menu_at(gpui_kit::point(gpui_kit::px(120.), gpui_kit::px(110.)), cx);
         });
+    }
+    if let Ok(paths) = std::env::var("AKYBA_PICK") {
+        let menu = std::env::var_os("AKYBA_PICK_MENU").is_some();
+        cx.spawn_in(window, async move |workspace, cx| {
+            // Once the files and changes have been read.
+            cx.background_executor().timer(Duration::from_millis(2500)).await;
+            let paths: Vec<String> = paths.split(',').map(str::to_owned).collect();
+            let _ = workspace.update(cx, |workspace, cx| workspace.pick_files(&paths, menu, cx));
+        })
+        .detach();
     }
     if std::env::var_os("AKYBA_REVIEW").is_none() {
         return;

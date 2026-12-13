@@ -1,6 +1,9 @@
 //! The file tree in the sidebar's well: a virtualized list of the open folders' entries, with git
 //! badges, kept current by a file watcher. A right click on an entry makes a file or folder beside
 //! it, renames it or moves it to the Trash; dragging one onto a folder moves it there.
+//!
+//! ⌘-click and ⇧-click pick several, as in Finder (`akyba_core::selection`); a right click and a drag
+//! then act on all of them. Esc picks none.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -9,13 +12,15 @@ use std::time::Duration;
 use akyba_core::file_icon::{FileIcon, file_icon};
 use akyba_core::files::{self, FileTree, Ignored, Row};
 use akyba_core::git::{self, FileState};
+use akyba_core::selection::Selection;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::{
-    Action, AnyElement, App, AppContext as _, Context, EventEmitter, InteractiveElement as _, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement as _, Pixels, Point, PromptLevel, Render, StatefulInteractiveElement as _,
-    Styled as _, Window, actions, div, prelude::FluentBuilder as _, px, uniform_list,
+    Action, AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, EventEmitter, FocusHandle,
+    InteractiveElement as _, IntoElement, KeyBinding, Modifiers, MouseButton, MouseDownEvent, ParentElement as _,
+    Pixels, Point, Render, StatefulInteractiveElement as _, Styled as _, Window, actions, div,
+    prelude::FluentBuilder as _, px, uniform_list,
 };
 use notify::Watcher as _;
 
@@ -32,7 +37,12 @@ const INDENT: f32 = 14.0;
 /// thousand files refreshes once.
 const SETTLE: Duration = Duration::from_millis(150);
 
-actions!(files, [NewFile, NewFolder, RenameEntry, TrashEntry]);
+actions!(files, [NewFile, NewFolder, RenameEntry, TrashEntry, CopyPaths, ClearSelection]);
+
+/// Esc picks no files, while the tree has the keyboard.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("escape", ClearSelection, Some("Files"))]);
+}
 
 pub enum FilesEvent {
     Open(PathBuf),
@@ -46,9 +56,14 @@ pub struct FilesView {
     tree: FileTree,
     rows: Vec<Row>,
     changes: HashMap<PathBuf, FileState>,
+    /// The entry last clicked: where something new goes.
     selected: Option<PathBuf>,
-    /// The menu a right click opened: on which entry (`None`: the folder's empty space), and where.
-    menu: Option<(Option<Row>, Point<Pixels>)>,
+    /// The entries picked, one or several.
+    picked: Selection<PathBuf>,
+    /// The menu a right click opened: on which entry (`None`: the folder's empty space), what it
+    /// acts on (the picked entries, when the click fell on one of them), and where.
+    menu: Option<(Option<Row>, Vec<PathBuf>, Point<Pixels>)>,
+    focus: FocusHandle,
     /// Kept alive for as long as the view watches its root.
     _watcher: Option<notify::RecommendedWatcher>,
 }
@@ -90,7 +105,16 @@ impl FilesView {
             }
         })
         .detach();
-        let mut view = Self { tree, rows, changes: HashMap::new(), selected: None, menu: None, _watcher: watcher };
+        let mut view = Self {
+            tree,
+            rows,
+            changes: HashMap::new(),
+            selected: None,
+            picked: Selection::default(),
+            menu: None,
+            focus: cx.focus_handle(),
+            _watcher: watcher,
+        };
         view.refresh_git(cx);
         view
     }
@@ -108,6 +132,8 @@ impl FilesView {
         if !folders.is_empty() {
             self.tree.invalidate(Some(&folders.into_iter().collect::<Vec<_>>()));
             self.rows = self.tree.rows();
+            let order = self.order();
+            self.picked.retain_in(&order);
         }
         self.refresh_git(cx);
         cx.notify();
@@ -128,8 +154,52 @@ impl FilesView {
         .detach();
     }
 
-    fn click(&mut self, row: &Row, cx: &mut Context<Self>) {
+    /// Picks `paths` as ⌘-clicks would, opening folders on the way, and the right click's menu
+    /// at `menu` (for spikes: `AKYBA_PICK`).
+    pub fn pick_paths(&mut self, paths: &[PathBuf], menu: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        for path in paths {
+            let root = self.tree.root().to_owned();
+            let mut folders: Vec<PathBuf> =
+                path.ancestors().skip(1).take_while(|folder| *folder != root).map(Path::to_owned).collect();
+            // Outermost first, so each folder's row is there to open.
+            folders.reverse();
+            for folder in folders {
+                if !self.rows.iter().any(|row| row.path == folder && row.expanded) {
+                    self.tree.toggle(&folder);
+                    self.rows = self.tree.rows();
+                }
+            }
+            self.picked.toggle(path.clone());
+        }
+        if let Some(at) = menu {
+            let targets = self.picked.in_order(&self.order());
+            let entry = self.rows.iter().find(|row| paths.first() == Some(&row.path)).cloned();
+            self.menu = Some((entry, targets, at));
+        }
+        cx.notify();
+    }
+
+    /// The entries as the tree shows them, for picking a range.
+    fn order(&self) -> Vec<PathBuf> {
+        self.rows.iter().map(|row| row.path.clone()).collect()
+    }
+
+    fn click(&mut self, row: &Row, modifiers: Modifiers, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
         self.selected = Some(row.path.clone());
+        // ⌘ and ⇧ pick, as in Finder, without opening anything.
+        if modifiers.platform {
+            self.picked.toggle(row.path.clone());
+            cx.notify();
+            return;
+        }
+        if modifiers.shift {
+            let order = self.order();
+            self.picked.extend(row.path.clone(), &order);
+            cx.notify();
+            return;
+        }
+        self.picked.pick(row.path.clone());
         if row.is_dir {
             self.tree.toggle(&row.path);
             self.rows = self.tree.rows();
@@ -201,19 +271,54 @@ impl FilesView {
         });
     }
 
-    /// Moves `path` to the Trash once asked, so it can come back from there.
-    fn ask_trash(path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        let message = format!("Move “{name}” to the Trash?");
-        let detail =
-            if path.is_dir() { "The folder and everything in it go." } else { "You can put it back from the Trash." };
-        let answer = window.prompt(PromptLevel::Warning, &message, Some(detail), &["Move to Trash", "Cancel"], cx);
-        cx.spawn(async move |_, cx| {
-            if answer.await == Ok(0) {
-                cx.background_spawn(async move { trash(&path) }).await;
+    /// Moves `paths` to the Trash once asked, one question for them all, so they can come back
+    /// from there.
+    fn ask_trash(paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(first) = paths.first() else { return };
+        let folders = paths.iter().filter(|path| path.is_dir()).count();
+        let title = match (paths.len(), folders) {
+            (1, _) => {
+                let name = first.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                format!("Move “{name}” to the Trash?")
             }
-        })
-        .detach();
+            (count, 0) => format!("Move {count} files to the Trash?"),
+            (count, folders) if folders == count => format!("Move {count} folders to the Trash?"),
+            (count, _) => format!("Move {count} items to the Trash?"),
+        };
+        let cost = if folders > 0 {
+            "Folders go with everything in them. You can put it all back from the Trash."
+        } else {
+            "You can put them back from the Trash."
+        };
+        chrome::confirm(
+            title,
+            cost,
+            "Move to Trash",
+            move |_, cx| {
+                let paths = paths.clone();
+                cx.background_spawn(async move {
+                    for path in &paths {
+                        trash(path);
+                    }
+                })
+                .detach();
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Puts `paths` on the clipboard, one a line, as Finder's Copy as Pathname does.
+    fn copy_paths(paths: &[PathBuf], cx: &mut App) {
+        let text = paths.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join("\n");
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+
+    /// Moves each of `paths` into `folder`, those that may go there.
+    fn move_all_into(paths: &[PathBuf], folder: &Path, cx: &mut Context<Self>) {
+        for path in paths {
+            Self::move_into(path, folder, cx);
+        }
     }
 
     /// Moves `from` into `folder`, when it may go there.
@@ -227,41 +332,56 @@ impl FilesView {
     }
 
     fn open_menu(&mut self, entry: Option<Row>, event: &MouseDownEvent, cx: &mut Context<Self>) {
-        if let Some(row) = &entry {
-            self.selected = Some(row.path.clone());
-        }
-        self.menu = Some((entry, event.position));
+        let targets = match &entry {
+            Some(row) => {
+                self.selected = Some(row.path.clone());
+                let order = self.order();
+                self.picked.for_menu(row.path.clone(), &order)
+            }
+            None => Vec::new(),
+        };
+        self.menu = Some((entry, targets, event.position));
         cx.notify();
     }
 
     fn pick(&mut self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((entry, _)) = self.menu.take() else { return };
+        let Some((entry, targets, _)) = self.menu.take() else { return };
         let folder = Some(self.folder_for(entry.as_ref()));
         let any = action.as_any();
         if any.is::<NewFile>() {
             self.ask_new(folder, false, window, cx);
         } else if any.is::<NewFolder>() {
             self.ask_new(folder, true, window, cx);
-        } else if let Some(row) = entry {
-            if any.is::<RenameEntry>() {
-                Self::ask_rename(row.path, window, cx);
-            } else if any.is::<TrashEntry>() {
-                Self::ask_trash(row.path, window, cx);
-            }
+        } else if any.is::<TrashEntry>() {
+            Self::ask_trash(targets, window, cx);
+        } else if any.is::<CopyPaths>() {
+            Self::copy_paths(&targets, cx);
+        } else if let Some(row) = entry
+            && any.is::<RenameEntry>()
+        {
+            Self::ask_rename(row.path, window, cx);
         }
         cx.notify();
     }
 
     fn render_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (entry, position) = self.menu.as_ref()?;
+        let (entry, targets, position) = self.menu.as_ref()?;
         let mut items: Vec<crate::menu::Item> = vec![
             Some(("file-plus", "New file", Box::new(NewFile))),
             Some(("folder-plus", "New folder", Box::new(NewFolder))),
         ];
-        if entry.is_some() {
+        if entry.is_some() && targets.len() > 1 {
+            // Several picked: what's done to them all (the question before trashing says how many).
+            items.extend([
+                None,
+                Some(("files", "Copy paths", Box::new(CopyPaths) as Box<dyn Action>)),
+                Some(("trash", "Move to Trash", Box::new(TrashEntry) as Box<dyn Action>)),
+            ]);
+        } else if entry.is_some() {
             items.extend([
                 None,
                 Some(("pencil", "Rename", Box::new(RenameEntry) as Box<dyn Action>)),
+                Some(("files", "Copy path", Box::new(CopyPaths) as Box<dyn Action>)),
                 Some(("trash", "Move to Trash", Box::new(TrashEntry) as Box<dyn Action>)),
             ]);
         }
@@ -281,8 +401,14 @@ impl FilesView {
 
     fn render_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let row = self.rows[index].clone();
-        let selected = self.selected.as_deref() == Some(row.path.as_path());
+        let selected = self.picked.contains(&row.path);
         let state = self.changes.get(&row.path).copied();
+        // Dragging a picked entry carries every picked one; any other, itself alone.
+        let dragged = if selected && self.picked.len() > 1 {
+            DraggedEntry { paths: self.picked.in_order(&self.order()), name: format!("{} items", self.picked.len()) }
+        } else {
+            DraggedEntry { paths: vec![row.path.clone()], name: row.name.clone() }
+        };
         // A closed folder with changes beneath it gets a quiet dot, so nothing hides in it.
         let changed_inside = row.is_dir && !row.expanded && git::has_changes_under(&self.changes, &row.path);
         let name_color = match state {
@@ -346,9 +472,7 @@ impl FilesView {
                     this.open_menu(Some(row.clone()), event, cx);
                 })
             })
-            .on_drag(DraggedEntry { path: row.path.clone(), name: row.name.clone() }, |dragged, _, _, cx| {
-                cx.new(|_| dragged.clone())
-            })
+            .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
             // A folder takes what's dropped on it; a file, the folder it's in.
             .drag_over::<DraggedEntry>(|style, _, _, _| style.bg(theme::fill_pressed()))
             .on_drop({
@@ -357,9 +481,11 @@ impl FilesView {
                 } else {
                     row.path.parent().map(Path::to_owned).unwrap_or_default()
                 };
-                cx.listener(move |_, dragged: &DraggedEntry, _, cx| Self::move_into(&dragged.path, &folder, cx))
+                cx.listener(move |_, dragged: &DraggedEntry, _, cx| Self::move_all_into(&dragged.paths, &folder, cx))
             })
-            .on_click(cx.listener(move |this, _, _, cx| this.click(&row, cx)))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.click(&row, event.modifiers(), window, cx);
+            }))
             .into_any_element()
     }
 }
@@ -405,10 +531,11 @@ fn badge_color(state: FileState) -> akyba_design::Token {
     }
 }
 
-/// A file or folder being dragged to another folder.
+/// Files or folders being dragged to another folder: the one under the pointer, or every picked
+/// one when it's among them.
 #[derive(Clone)]
 struct DraggedEntry {
-    path: PathBuf,
+    paths: Vec<PathBuf>,
     name: String,
 }
 
@@ -483,7 +610,7 @@ pub fn ask_name(
 }
 
 /// Moves `path` to the Trash, as Finder does.
-fn trash(path: &Path) {
+pub fn trash(path: &Path) {
     use objc2_foundation::{NSFileManager, NSString, NSURL};
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     let _ = NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&url, None);
@@ -494,14 +621,24 @@ impl Render for FilesView {
         let root = self.tree.root().to_owned();
         div()
             .id("file-tree-area")
+            .key_context("Files")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &ClearSelection, _, cx| {
+                this.picked.clear();
+                cx.notify();
+            }))
             .size_full()
+            .flex()
+            .flex_col()
             // A right click below the entries makes something at the top, and a drop there moves
             // what's dragged to the top.
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| this.open_menu(None, event, cx)),
             )
-            .on_drop(cx.listener(move |_, dragged: &DraggedEntry, _, cx| Self::move_into(&dragged.path, &root, cx)))
+            .on_drop(
+                cx.listener(move |_, dragged: &DraggedEntry, _, cx| Self::move_all_into(&dragged.paths, &root, cx)),
+            )
             .child(
                 uniform_list(
                     "file-tree",
@@ -511,7 +648,8 @@ impl Render for FilesView {
                     }),
                 )
                 // Edge to edge in the card, which pads it already: its rows line up with the tabs.
-                .size_full(),
+                .flex_1()
+                .w_full(),
             )
             .children(self.render_menu(cx))
     }

@@ -4007,6 +4007,16 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Picks files by their paths from the repo's top, in Files or Changes (whichever shows), for
+    /// spikes (`AKYBA_PICK`); `menu` opens the right click's menu on the first.
+    pub fn pick_files(&mut self, paths: &[String], menu: bool, cx: &mut Context<Self>) {
+        let Some(views) = self.roots.get(&self.root) else { return };
+        let root = self.root.clone();
+        let at = gpui_kit::point(gpui_kit::px(160.), gpui_kit::px(330.));
+        let paths: Vec<PathBuf> = paths.iter().map(|path| root.join(path)).collect();
+        views.files.update(cx, |files, cx| files.pick_paths(&paths, menu.then_some(at), cx));
+    }
+
     /// Opens the repo's actions at `position`, as a right click would, for spikes.
     pub fn open_repo_menu_at(&mut self, position: gpui_kit::Point<gpui_kit::Pixels>, cx: &mut Context<Self>) {
         self.repo_menu_at = Some(position);
