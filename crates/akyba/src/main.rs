@@ -72,12 +72,13 @@ use gpui_kit::{
 use crate::app_view::AppView;
 use crate::files_view as akyba_files;
 use crate::workspace::{
-    BestOfN, CleanUpWorktrees, CloseTab, CommandPalette, CompareAttempts, ConnectPhone, Copy, CreateRecipe, EditPrBody,
-    EvenOutPanes, GoToFile, NewTab, NextAttention, NextGroup, NextTab, OpenProject, OpenSettings, OpenTicketPicker,
-    Paste, PreviousGroup, PreviousTab, RunCheck, SaveFile, SearchSessions, SendToSeveral, SetUpWorktree, ShowContext,
-    ShowHistory, ShowLineage, ShowPictures, ShowPreview, ShowProblems, ShowPullRequests, ShowRoutines, ShowSchema,
-    ShowWaiting, ShowWorktrees, SplitDown, SplitRight, StartApp, TeachRepo, TextBigger, TextReset, TextSmaller,
-    ToggleEditor, ToggleGridScroll, ToggleMaximize, ToggleSidebar, ToggleTickets,
+    BestOfN, CleanUpWorktrees, CloseTab, CommandPalette, CompareAttempts, ConnectPhone, Copy, CopyRepoPath,
+    CreateRecipe, EditPrBody, EvenOutPanes, GoToFile, NewTab, NextAttention, NextGroup, NextTab, OpenProject,
+    OpenSettings, OpenTicketPicker, Paste, PreviousGroup, PreviousTab, RunCheck, SaveFile, SearchSessions,
+    SendToSeveral, SetUpWorktree, ShowContext, ShowHistory, ShowLineage, ShowPictures, ShowPreview, ShowProblems,
+    ShowPullRequests, ShowRepoInFinder, ShowRoutines, ShowSchema, ShowWaiting, ShowWorktrees, SplitDown, SplitRight,
+    StartApp, TeachRepo, TextBigger, TextReset, TextSmaller, ToggleEditor, ToggleGridScroll, ToggleMaximize,
+    ToggleSidebar, ToggleTickets,
 };
 
 actions!(akyba, [Quit, CheckForUpdates]);
@@ -177,6 +178,9 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::action("Create Worktree Recipe", CreateRecipe),
             MenuItem::separator(),
             MenuItem::action("History", ShowHistory),
+            MenuItem::separator(),
+            MenuItem::action("Copy the Path", CopyRepoPath),
+            MenuItem::action("Show in Finder", ShowRepoInFinder),
             MenuItem::separator(),
             MenuItem::action("Database Diagram", ShowSchema),
             MenuItem::action("dbt Lineage", ShowLineage),

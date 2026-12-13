@@ -1083,10 +1083,10 @@ pub fn section_line() -> gpui_kit::Div {
     div().flex_none().h(px(1.)).mx(len(-space::SPACE_1) + px(1.)).bg(line::inside())
 }
 
-/// The sidebar's header: the folder it shows, its branch and path below, and an action. Its two
-/// lines are as tall as a control together, so the folder's mark and the buttons sit as far from
-/// the card's top as from its sides.
-pub fn sidebar_header(name: &str, detail: &str, action: impl IntoElement) -> impl IntoElement {
+/// The sidebar's header: the folder it shows, its branch below, and an action; `tip` (where it is
+/// on disk, its ports) shows over the name. Its two lines are as tall as a control together, so the
+/// folder's mark and the buttons sit as far from the card's top as from its sides.
+pub fn sidebar_header(name: &str, detail: &str, tip: Option<String>, action: impl IntoElement) -> impl IntoElement {
     div()
         .flex()
         .items_center()
@@ -1105,8 +1105,12 @@ pub fn sidebar_header(name: &str, detail: &str, action: impl IntoElement) -> imp
         )
         .child(
             div()
+                .id("sidebar-header-name")
                 .flex_1()
                 .min_w_0()
+                .when_some(tip, |names, tip| {
+                    names.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                })
                 .child(
                     div()
                         .text_scale(text::SUBTITLE)

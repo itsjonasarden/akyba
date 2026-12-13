@@ -118,6 +118,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   while the others' keep running out of sight. A repository whose agent waits for you shows a dot on its
   tab, and ⌘⇧A goes to it. The branch it's on is at the bottom right, with what waits to be pushed
   and pulled.
+- The sidebar's header names the repository and, under it, its branch; the name's tooltip says
+  where it is and its dev server ports. Its ⋯ copies the path or shows it in Finder (also in the
+  menu bar's Repository menu).
 - Turn on Follow (the target beside the repository's name), and the sidebar follows the focused pane into
   its worktree.
 

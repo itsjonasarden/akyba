@@ -110,6 +110,8 @@ actions!(
         StartApp,
         CreateRecipe,
         ShowWorktrees,
+        CopyRepoPath,
+        ShowRepoInFinder,
         CleanUpWorktrees,
         ShowWaiting,
         RunCheck,
@@ -584,6 +586,9 @@ fn repo_menu(schema: bool, lineage: bool) -> Vec<menu::Item> {
     let mut items: Vec<menu::Item> = vec![
         Some(("file-plus", "New file", Box::new(crate::files_view::NewFile))),
         Some(("folder-plus", "New folder", Box::new(crate::files_view::NewFolder))),
+        None,
+        Some(("copy", "Copy the path", Box::new(CopyRepoPath))),
+        Some(("folder-open", "Show in Finder", Box::new(ShowRepoInFinder))),
         None,
         Some(("folder-git", "Worktrees", Box::new(ShowWorktrees))),
         Some(("trash", "Clean up worktrees", Box::new(CleanUpWorktrees))),
@@ -4033,9 +4038,13 @@ impl Workspace {
         };
         let name = self.root.file_name().map_or_else(|| "/".to_owned(), |name| name.to_string_lossy().into_owned());
         let branch = self.roots.get(&self.root).and_then(|views| views.branch.clone());
-        let ports =
-            self.ports.get(&self.root).map(|port| format!("ports {port}–{}", port + akyba_core::ports::BLOCK - 1));
-        let detail = [branch, ports, Some(short.clone())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let ports = self
+            .ports
+            .get(&self.root)
+            .map(|port| format!("Dev server ports {port}–{}", port + akyba_core::ports::BLOCK - 1));
+        // The branch alone under the name; where it is and its ports over the name, on a hover.
+        let detail = branch.unwrap_or_default();
+        let tip = [Some(short.clone()), ports].into_iter().flatten().collect::<Vec<_>>().join("\n");
         let follow = chrome::icon_button("follow-pane", if self.follow_pane { "locate-fixed" } else { "locate" }, true)
             .when(self.follow_pane, |button| button.bg(theme::fill_pressed()))
             .tooltip(chrome::tip("Follow the focused terminal: the sidebar shows the folder it works in"))
@@ -4059,6 +4068,7 @@ impl Workspace {
         chrome::sidebar_header(
             &name,
             &detail,
+            Some(tip),
             div().flex().items_center().children(lineage).children(schema).child(follow).child(
                 self.with_menu(
                     OpenMenu::Repo,
@@ -6287,6 +6297,13 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &CreateRecipe, window, cx| this.create_recipe(window, cx)))
             .on_action(cx.listener(|this, _: &ShowWorktrees, window, cx| this.show_worktrees(window, cx)))
             .on_action(cx.listener(|this, _: &CleanUpWorktrees, window, cx| this.clean_up_worktrees(window, cx)))
+            // The folder the sidebar shows: its path to paste, or Finder at it.
+            .on_action(cx.listener(|this, _: &CopyRepoPath, _, cx| {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(this.root.display().to_string()));
+            }))
+            .on_action(cx.listener(|this, _: &ShowRepoInFinder, _, _| {
+                let _ = std::process::Command::new("open").arg(&this.root).spawn();
+            }))
             .on_action(cx.listener(|this, _: &crate::files_view::NewFile, window, cx| this.ask_new(false, window, cx)))
             .on_action(cx.listener(|this, _: &crate::files_view::NewFolder, window, cx| this.ask_new(true, window, cx)))
             .on_action(cx.listener(|this, _: &EditPrBody, window, cx| this.edit_pr_body(window, cx)))
