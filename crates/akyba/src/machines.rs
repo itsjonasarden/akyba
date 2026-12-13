@@ -41,6 +41,8 @@ pub struct Machine {
     pub repos: Vec<remote::Repo>,
     pub panes: Vec<remote::Pane>,
     pub stats: Option<Stats>,
+    /// Each agent's accounts there, by the agent's name, when it has more than one.
+    pub accounts: std::collections::BTreeMap<String, Vec<akyba_core::phone::protocol::AccountRow>>,
     /// Its accounts' plans and how much of each is used, as it last said.
     pub usage: Option<Vec<akyba_core::usage::Plan>>,
     /// Its automations with their runs, once asked for (Automations shows them).
@@ -227,6 +229,7 @@ pub fn add(linked: Linked, code: Option<String>, cx: &mut App) {
             listeners: Vec::new(),
             automations: None,
             usage: None,
+            accounts: std::collections::BTreeMap::new(),
             code,
             link: None,
             shown: HashSet::new(),
@@ -389,11 +392,12 @@ fn heard(key: u64, message: FromMac, cx: &mut App) {
         eprintln!("link: {message:?}");
     }
     match message {
-        FromMac::Panes { repos, panes, .. } => {
+        FromMac::Panes { repos, panes, accounts, .. } => {
             let calls = with(key, cx, |machine, _| {
                 let calls = remote::calling(&machine.panes, &panes);
                 machine.repos = repos;
                 machine.panes = panes;
+                machine.accounts = accounts;
                 calls
             })
             .unwrap_or_default();

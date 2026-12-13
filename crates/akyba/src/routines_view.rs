@@ -1082,16 +1082,23 @@ impl RoutinesView {
     /// The account the agent runs on, as a dropdown, when it has more than one: its default (named,
     /// so you see which it is now), or one of them for good.
     fn render_accounts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // Another Mac's accounts are its own.
-        if self.on.is_some() {
-            return None;
-        }
-        let settings = crate::settings::load();
-        let accounts = crate::accounts::of(self.form.agent, &settings);
+        // Another Mac's accounts are its own, as it listed them.
+        let (accounts, default): (Vec<crate::accounts::Choice>, String) = if let Some(key) = self.on {
+            let name = akyba_core::phone::protocol::agent_name(self.form.agent);
+            let rows = crate::machines::get(key, cx)?.accounts.get(name)?.clone();
+            let default = rows
+                .iter()
+                .find(|row| row.default)
+                .map_or_else(|| akyba_core::accounts::MAIN.to_owned(), |row| row.id.clone());
+            (rows.into_iter().map(|row| crate::accounts::Choice { id: row.id, name: row.name }).collect(), default)
+        } else {
+            let settings = crate::settings::load();
+            let default = crate::accounts::default_for(self.form.agent, &settings);
+            (crate::accounts::of(self.form.agent, &settings), default)
+        };
         if accounts.len() < 2 {
             return None;
         }
-        let default = crate::accounts::default_for(self.form.agent, &settings);
         let default_name = accounts.iter().find(|choice| choice.id == default).map(|choice| choice.name.clone());
         let ids: Vec<Option<String>> =
             std::iter::once(None).chain(accounts.iter().map(|choice| Some(choice.id.clone()))).collect();

@@ -501,6 +501,9 @@ pub struct Workspace {
     accounts: HashMap<TabId, String>,
     /// The account New agent picked for the next start of that agent, used up by it.
     next_account: Option<(Agent, String)>,
+    /// The account on the linked Mac showing the next start there is on, by its id there (New
+    /// agent's account choice on that Mac's repo); none: that Mac's default.
+    remote_account: Option<(Agent, String)>,
     /// The agent (and account, when known) the next pane Akyba opens is for: its shell gets the
     /// account's folder in its environment, so nothing needs typing.
     opening_for: Option<(Agent, Option<String>)>,
@@ -1640,6 +1643,7 @@ impl Workspace {
             started_at: HashMap::new(),
             accounts: HashMap::new(),
             next_account: None,
+            remote_account: None,
             opening_for: None,
             pane_accounts: HashMap::new(),
             limit_offers: LimitOffers::default(),
@@ -2083,6 +2087,7 @@ impl Workspace {
             number: pr.number,
             agent: Some(akyba_core::phone::protocol::agent_name(agent).to_owned()),
             group: self.remote_group.clone(),
+            account: self.remote_account(agent),
         };
         crate::machines::tell(key, &start, cx);
         // Which pane works on it shows once it's started.
@@ -2821,10 +2826,13 @@ impl Workspace {
     /// Starts an agent on the linked Mac whose repo shows: on named work, or on its own.
     fn start_on_remote(&self, name: Option<&str>, agent: Option<Agent>, cx: &mut Context<Self>) -> bool {
         let Some((key, repo)) = self.remote.clone() else { return false };
+        let account = agent.and_then(|agent| self.remote_account(agent));
         let agent = agent.map(|agent| akyba_core::phone::protocol::agent_name(agent).to_owned());
         let message = match name {
-            Some(name) => akyba_core::phone::protocol::FromPhone::StartNamed { repo, name: name.to_owned(), agent },
-            None => akyba_core::phone::protocol::FromPhone::NewPane { repo, agent, group: None },
+            Some(name) => {
+                akyba_core::phone::protocol::FromPhone::StartNamed { repo, name: name.to_owned(), agent, account }
+            }
+            None => akyba_core::phone::protocol::FromPhone::NewPane { repo, agent, group: None, account },
         };
         crate::machines::tell(key, &message, cx);
         true
@@ -3066,6 +3074,18 @@ impl Workspace {
             Some((picked, account)) if *picked == agent => account.clone(),
             _ => crate::accounts::default_for(agent, &self.settings),
         }
+    }
+
+    /// The account on the linked Mac showing the next start of `agent` there is on: the one picked,
+    /// else none, its default there.
+    pub fn remote_account(&self, agent: Agent) -> Option<String> {
+        self.remote_account.as_ref().filter(|(picked, _)| *picked == agent).map(|(_, account)| account.clone())
+    }
+
+    /// Picks the account on the linked Mac showing the next start of `agent` there is on.
+    pub fn pick_remote_account(&mut self, pick: Option<(Agent, String)>, cx: &mut Context<Self>) {
+        self.remote_account = pick;
+        cx.notify();
     }
 
     /// Picks the account the next start of `agent` is on (New agent's account choice); `None`
@@ -7948,7 +7968,7 @@ impl Workspace {
             let group = this.remote_group.clone();
             crate::machines::tell(
                 key,
-                &akyba_core::phone::protocol::FromPhone::NewPane { repo, agent: None, group },
+                &akyba_core::phone::protocol::FromPhone::NewPane { repo, agent: None, group, account: None },
                 cx,
             );
         }))

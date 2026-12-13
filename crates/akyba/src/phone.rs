@@ -732,8 +732,11 @@ impl Phones {
             FromPhone::SendCheckFailure { pane, check } => {
                 self.act(client, &pane, PhoneAction::SendCheckFailure(check), "That check didn't fail.", cx);
             }
-            FromPhone::NewPane { repo, agent, group } => {
+            FromPhone::NewPane { repo, agent, group, account } => {
                 let agent = agent.as_deref().and_then(protocol::agent_named);
+                if let Some(agent) = agent {
+                    pick_account(&repo, agent, account, cx);
+                }
                 match new_pane(Path::new(&repo), agent, cx) {
                     Some(pane) => {
                         // In the group asked for, once it's open.
@@ -805,11 +808,12 @@ impl Phones {
                 automations(Rc::clone(&self.server), client, Some((id, on)), cx);
                 return;
             }
-            FromPhone::StartPullRequest { repo, number, agent, group } => {
+            FromPhone::StartPullRequest { repo, number, agent, group, account } => {
                 let agent = agent
                     .as_deref()
                     .and_then(protocol::agent_named)
                     .unwrap_or_else(|| crate::agent_choice::current(cx));
+                pick_account(&repo, agent, account, cx);
                 start_pull_request(Rc::clone(&self.server), client, &repo, number, agent, group, cx);
                 return;
             }
@@ -871,11 +875,12 @@ impl Phones {
                 self.uploads.borrow_mut().remove(&(client, upload));
             }
             FromPhone::Tickets { repo } => self.send_tickets(client, repo, cx),
-            FromPhone::StartTicket { repo, key, agent } => {
+            FromPhone::StartTicket { repo, key, agent, account } => {
                 let agent = agent
                     .as_deref()
                     .and_then(protocol::agent_named)
                     .unwrap_or_else(|| crate::agent_choice::current(cx));
+                pick_account(&repo, agent, account, cx);
                 match start_ticket(Path::new(&repo), &key, agent, cx) {
                     Some(pane) => {
                         self.send(client, &ToPhone::Opened { pane });
@@ -889,11 +894,12 @@ impl Phones {
                     }
                 }
             }
-            FromPhone::StartNamed { repo, name, agent } => {
+            FromPhone::StartNamed { repo, name, agent, account } => {
                 let agent = agent
                     .as_deref()
                     .and_then(protocol::agent_named)
                     .unwrap_or_else(|| crate::agent_choice::current(cx));
+                pick_account(&repo, agent, account, cx);
                 match start_named(Path::new(&repo), &name, agent, cx) {
                     Some(pane) => {
                         self.send(client, &ToPhone::Opened { pane });
@@ -1321,9 +1327,11 @@ fn list_json(cx: &App) -> Option<String> {
             }
         }));
     }
-    let agents = crate::agent_choice::ready(cx).into_iter().map(protocol::agent_name).collect();
+    let ready = crate::agent_choice::ready(cx);
+    let accounts = accounts_rows(&ready);
+    let agents = ready.into_iter().map(protocol::agent_name).collect();
     let default_agent = protocol::agent_name(crate::agent_choice::current(cx));
-    serde_json::to_string(&ToPhone::Panes { repos, panes, agents, default_agent }).ok()
+    serde_json::to_string(&ToPhone::Panes { repos, panes, agents, default_agent, accounts }).ok()
 }
 
 /// What a pane waits for, as phones show it: what its hooks said, with the answers on its screen;
@@ -1741,6 +1749,38 @@ fn start_pull_request(
 }
 
 /// The window and workspace holding `repo`.
+/// Each ready agent's accounts, when it has more than one, the default marked: what a start may
+/// name.
+fn accounts_rows(
+    ready: &[akyba_core::agents::Agent],
+) -> std::collections::BTreeMap<&'static str, Vec<protocol::AccountRow>> {
+    let settings = crate::settings::load();
+    ready
+        .iter()
+        .filter_map(|agent| {
+            let accounts = crate::accounts::of(*agent, &settings);
+            if accounts.len() < 2 {
+                return None;
+            }
+            let default = crate::accounts::default_for(*agent, &settings);
+            let rows = accounts
+                .into_iter()
+                .map(|choice| protocol::AccountRow { default: choice.id == default, id: choice.id, name: choice.name })
+                .collect();
+            Some((protocol::agent_name(*agent), rows))
+        })
+        .collect()
+}
+
+/// Has the next start of `agent` in `repo`'s window use `account`, when one is named: as New
+/// agent's account choice does.
+fn pick_account(repo: &str, agent: akyba_core::agents::Agent, account: Option<String>, cx: &mut App) {
+    let Some(account) = account else { return };
+    if let Some((_, workspace)) = workspace_of(Path::new(repo), cx) {
+        workspace.update(cx, |workspace, cx| workspace.pick_account(Some((agent, account)), cx));
+    }
+}
+
 fn workspace_of(repo: &Path, cx: &App) -> Option<(AnyWindowHandle, gpui_kit::Entity<Workspace>)> {
     workspace::all().into_iter().find(|(_, workspace)| workspace.read(cx).repos().iter().any(|known| known == repo))
 }

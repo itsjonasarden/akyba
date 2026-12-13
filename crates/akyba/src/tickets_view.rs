@@ -246,6 +246,10 @@ impl TicketsView {
                         repo: repo.clone(),
                         key: picked.key().to_owned(),
                         agent: Some(akyba_core::phone::protocol::agent_name(agent).to_owned()),
+                        account: this
+                            .workspace
+                            .upgrade()
+                            .and_then(|workspace| workspace.read(cx).remote_account(agent)),
                     };
                     crate::machines::tell(*key, &start, cx);
                     return;

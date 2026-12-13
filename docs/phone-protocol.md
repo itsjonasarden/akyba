@@ -744,3 +744,9 @@ again whenever they change, until `watch` is false or the connection ends. Each 
 `{agent, account, name?, limits: [{label, percent, resets_at?}]}`: `account` is `main` for the
 agent's own login, `name` tells accounts apart when there are several, `percent` is 0–100 and
 `resets_at` Unix seconds.
+
+## Accounts
+
+`panes` carries `accounts` when an agent has more than one on the Mac: by the agent's name, each
+`{id, name, default?}`. `new_pane`, `start_named`, `start_ticket` and `start_pull_request` take
+`account`, one of those ids, to start on it; without one, the agent starts on the Mac's default.

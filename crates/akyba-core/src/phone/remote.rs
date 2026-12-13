@@ -34,6 +34,9 @@ pub enum FromMac {
         agents: Vec<String>,
         #[serde(default)]
         default_agent: Option<String>,
+        /// Each agent's accounts there, by the agent's name, when it has more than one.
+        #[serde(default)]
+        accounts: std::collections::BTreeMap<String, Vec<crate::phone::protocol::AccountRow>>,
     },
     /// A pane opened here is drawn at this size; its screen follows as binary frames.
     Attached {
@@ -478,9 +481,16 @@ mod tests {
             }],
             agents: vec!["claude", "codex"],
             default_agent: "claude",
+            accounts: std::collections::BTreeMap::from([(
+                "claude",
+                vec![
+                    protocol::AccountRow { id: "main".into(), name: "Personal".into(), default: false },
+                    protocol::AccountRow { id: "work".into(), name: "Work".into(), default: true },
+                ],
+            )]),
         };
         let json = serde_json::to_string(&panes).expect("serialises");
-        let Some(FromMac::Panes { repos, panes, agents, default_agent }) = read(&json) else {
+        let Some(FromMac::Panes { repos, panes, agents, default_agent, accounts }) = read(&json) else {
             panic!("reads the panes")
         };
         assert_eq!(repos[0].groups[0].name, "Billing");
@@ -489,6 +499,10 @@ mod tests {
         assert_eq!(panes[0].group.as_deref(), Some("/code/acme-api/.akyba-group-1"));
         assert_eq!(agents, ["claude", "codex"]);
         assert_eq!(default_agent.as_deref(), Some("claude"));
+        assert_eq!(
+            accounts["claude"].iter().find(|account| account.default).map(|account| account.name.as_str()),
+            Some("Work")
+        );
 
         let welcome = serde_json::to_string(&ToPhone::Welcome { mac: "Studio".into(), machine: None }).expect("json");
         assert_eq!(read(&welcome), Some(FromMac::Welcome { mac: "Studio".into(), machine: None }));

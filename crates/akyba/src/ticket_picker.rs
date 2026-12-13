@@ -91,6 +91,7 @@ fn open_dialog(
             workspace.choose_destination(crate::workspace::Destination::GroupShowing, cx);
             // And on the agent's default account, until another is picked.
             workspace.pick_account(None, cx);
+            workspace.pick_remote_account(None, cx);
             workspace.refresh_tickets(cx);
         });
     });
@@ -128,12 +129,11 @@ fn open_dialog(
             .on_modifiers_changed(|_, window, _| window.refresh())
             // The field, and the rows under it, on the dialog's one inset and the field's width.
             // Groups and the other repos here are this Mac's: none of it applies on another Mac.
-            .child(
-                div()
-                    .relative()
-                    .child(crate::chrome::input(&search).px(len(FIELD_INSET)))
-                    .children(on.is_none().then(|| field_chips(&workspace, cx))),
-            )
+            .child(div().relative().child(crate::chrome::input(&search).px(len(FIELD_INSET))).child(field_chips(
+                &workspace,
+                on.is_some(),
+                cx,
+            )))
             .children(on.is_none().then(|| also_in_row(&workspace, cx)).flatten())
             .children(note.filter(|_| on.is_none()).map(|note| {
                 div()
@@ -227,7 +227,7 @@ fn group_chip(workspace: &Entity<Workspace>, (): (), cx: &App) -> impl IntoEleme
 /// The field's chips at its end, on the field's own padding: plain words and a chevron, part of
 /// the field, not more controls. The account ("as Work"), when the agent has more than one, then
 /// the group.
-fn field_chips(workspace: &Entity<Workspace>, cx: &App) -> impl IntoElement + use<> {
+fn field_chips(workspace: &Entity<Workspace>, remote: bool, cx: &App) -> impl IntoElement + use<> {
     div()
         .absolute()
         .top_0()
@@ -236,8 +236,9 @@ fn field_chips(workspace: &Entity<Workspace>, cx: &App) -> impl IntoElement + us
         .flex()
         .items_center()
         .gap(len(space::SPACE_4))
-        .children(account_chip(workspace, cx))
-        .child(group_chip(workspace, (), cx))
+        .children(account_chip(workspace, remote, cx))
+        // Groups are this Mac's; another Mac's work starts in the group showing there.
+        .children((!remote).then(|| group_chip(workspace, (), cx)))
 }
 
 thread_local! {
@@ -247,15 +248,28 @@ thread_local! {
 
 /// The account the agent starts on ("as Work ⌄"), when the agent new agents start has more than
 /// one: its list holds only that agent's accounts, the default marked.
-fn account_chip(workspace: &Entity<Workspace>, cx: &App) -> Option<impl IntoElement + use<>> {
+fn account_chip(workspace: &Entity<Workspace>, remote: bool, cx: &App) -> Option<impl IntoElement + use<>> {
     let agent = crate::agent_choice::current(cx);
-    let settings = workspace.read(cx).settings();
-    let accounts = crate::accounts::of(agent, settings);
+    // On another Mac's repo, that Mac's accounts: the ids are its own.
+    let (accounts, default, picked) = if remote {
+        let (key, _) = workspace.read(cx).remote_repo()?;
+        let rows = crate::machines::get(key, cx)?.accounts.get(akyba_core::phone::protocol::agent_name(agent))?.clone();
+        let default = rows
+            .iter()
+            .find(|row| row.default)
+            .map_or_else(|| akyba_core::accounts::MAIN.to_owned(), |row| row.id.clone());
+        let accounts: Vec<crate::accounts::Choice> =
+            rows.into_iter().map(|row| crate::accounts::Choice { id: row.id, name: row.name }).collect();
+        let picked = workspace.read(cx).remote_account(agent).unwrap_or_else(|| default.clone());
+        (accounts, default, picked)
+    } else {
+        let settings = workspace.read(cx).settings();
+        let default = crate::accounts::default_for(agent, settings);
+        (crate::accounts::of(agent, settings), default, workspace.read(cx).next_account(agent))
+    };
     if accounts.len() < 2 {
         return None;
     }
-    let picked = workspace.read(cx).next_account(agent);
-    let default = crate::accounts::default_for(agent, settings);
     let label = accounts.iter().find(|account| account.id == picked).map(|account| format!("as {}", account.name))?;
     let open = ACCOUNT_CHOOSING.get();
     // The agent's accounts as a dropdown's list: the one picked checked, the default tagged.
@@ -276,7 +290,13 @@ fn account_chip(workspace: &Entity<Workspace>, cx: &App) -> Option<impl IntoElem
                 .on_click(move |_, window, cx| {
                     ACCOUNT_CHOOSING.set(false);
                     let id = account.id.clone();
-                    let _ = weak.update(cx, |workspace, cx| workspace.pick_account(Some((agent, id)), cx));
+                    let _ = weak.update(cx, |workspace, cx| {
+                        if remote {
+                            workspace.pick_remote_account(Some((agent, id)), cx);
+                        } else {
+                            workspace.pick_account(Some((agent, id)), cx);
+                        }
+                    });
                     window.refresh();
                 })
                 .into_any_element()

@@ -89,6 +89,9 @@ pub enum FromPhone {
         agent: Option<String>,
         #[serde(default)]
         group: Option<String>,
+        /// The agent's account to start on, by its id from `panes`' accounts; none: the Mac's default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
     },
     /// Makes a group in a repo, named `name`; with `pane`, moves that pane into it.
     NewGroup {
@@ -119,6 +122,9 @@ pub enum FromPhone {
         agent: Option<String>,
         #[serde(default)]
         group: Option<String>,
+        /// The agent's account to start on, by its id from `panes`' accounts; none: the Mac's default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
     },
     /// The pane's changed files, uncommitted or since its branch began.
     Changes {
@@ -178,6 +184,9 @@ pub enum FromPhone {
         key: String,
         #[serde(default)]
         agent: Option<String>,
+        /// The agent's account to start on, by its id from `panes`' accounts; none: the Mac's default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
     },
     /// A photo or video coming for the pane: binary frames `up:<upload>` follow once it's ready.
     Upload {
@@ -217,6 +226,9 @@ pub enum FromPhone {
         name: String,
         #[serde(default)]
         agent: Option<String>,
+        /// The agent's account to start on, by its id from `panes`' accounts; none: the Mac's default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
     },
     /// A folder of a repo's (or of one of its worktrees, `root`), `dir` relative to it.
     ListFiles {
@@ -311,6 +323,10 @@ pub enum ToPhone {
         /// The one a new agent is unless asked otherwise: Settings' "New agents start", else the
         /// first one ready.
         default_agent: &'static str,
+        /// Each agent's accounts, by the agent's name, when it has more than one: what a start may
+        /// name as its `account`.
+        #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        accounts: std::collections::BTreeMap<&'static str, Vec<AccountRow>>,
     },
     /// The pane is the phone's to watch; its screen follows, drawn at this size. `yours` when the
     /// size is this phone's (it set it), not the Mac's.
@@ -611,6 +627,16 @@ impl PullRequestRow {
             url: pull_request.url.clone(),
         }
     }
+}
+
+/// One of an agent's accounts on the Mac.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountRow {
+    pub id: String,
+    pub name: String,
+    /// New agents start on it unless asked otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default: bool,
 }
 
 /// A ticket as the phone lists it.
@@ -1109,11 +1135,16 @@ mod tests {
         );
         assert_eq!(
             read(r#"{"type":"new_pane","repo":"/code/acme-web","agent":"codex"}"#),
-            Some(FromPhone::NewPane { repo: "/code/acme-web".into(), agent: Some("codex".into()), group: None })
+            Some(FromPhone::NewPane {
+                repo: "/code/acme-web".into(),
+                agent: Some("codex".into()),
+                group: None,
+                account: None
+            })
         );
         assert_eq!(
             read(r#"{"type":"new_pane","repo":"/code/acme-web"}"#),
-            Some(FromPhone::NewPane { repo: "/code/acme-web".into(), agent: None, group: None })
+            Some(FromPhone::NewPane { repo: "/code/acme-web".into(), agent: None, group: None, account: None })
         );
         assert_eq!(read(r#"{"type":"rm -rf"}"#), None);
         assert_eq!(read("not json"), None);
@@ -1148,6 +1179,7 @@ mod tests {
             }],
             agents: vec!["claude", "codex"],
             default_agent: "claude",
+            accounts: std::collections::BTreeMap::new(),
         };
         assert_eq!(
             serde_json::to_string(&panes).expect("serialises"),
@@ -1246,7 +1278,8 @@ mod tests {
             Some(FromPhone::NewPane {
                 repo: "/code/acme-web".into(),
                 agent: Some("claude".into()),
-                group: Some("g1".into())
+                group: Some("g1".into()),
+                account: None
             })
         );
         assert_eq!(
@@ -1275,7 +1308,13 @@ mod tests {
         );
         assert_eq!(
             read(r#"{"type":"start_pull_request","repo":"/code/acme-web","number":168}"#),
-            Some(FromPhone::StartPullRequest { repo: "/code/acme-web".into(), number: 168, agent: None, group: None })
+            Some(FromPhone::StartPullRequest {
+                repo: "/code/acme-web".into(),
+                number: 168,
+                agent: None,
+                group: None,
+                account: None
+            })
         );
         let repo = Repo {
             id: "/code/acme-web".into(),
@@ -1346,16 +1385,22 @@ mod tests {
             Some(FromPhone::Tickets { repo: "/code/acme-web".into() })
         );
         assert_eq!(
-            read(r#"{"type":"start_ticket","repo":"/code/acme-web","key":"ABC-123","agent":"codex"}"#),
+            read(r#"{"type":"start_ticket","repo":"/code/acme-web","key":"ABC-123","agent":"codex","account":"work"}"#),
             Some(FromPhone::StartTicket {
                 repo: "/code/acme-web".into(),
                 key: "ABC-123".into(),
-                agent: Some("codex".into())
+                agent: Some("codex".into()),
+                account: Some("work".into())
             })
         );
         assert_eq!(
             read(r#"{"type":"start_ticket","repo":"/code/acme-web","key":"ABC-123"}"#),
-            Some(FromPhone::StartTicket { repo: "/code/acme-web".into(), key: "ABC-123".into(), agent: None })
+            Some(FromPhone::StartTicket {
+                repo: "/code/acme-web".into(),
+                key: "ABC-123".into(),
+                agent: None,
+                account: None
+            })
         );
     }
 
