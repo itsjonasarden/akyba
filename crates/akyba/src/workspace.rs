@@ -110,7 +110,6 @@ actions!(
         StartApp,
         CreateRecipe,
         ShowWorktrees,
-        CompareWith,
         ShowWaiting,
         RunCheck,
         EditPrBody,
@@ -243,7 +242,6 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Start the app", "play", Box::new(StartApp)),
         ("Create worktree recipe", "file-code", Box::new(CreateRecipe)),
         ("Worktrees", "folder-git", Box::new(ShowWorktrees)),
-        ("Compare with a branch or commit", "git-compare", Box::new(CompareWith)),
         ("Agents waiting for you", "bot", Box::new(ShowWaiting)),
         ("Run a check", "play", Box::new(RunCheck)),
         ("Edit the pull request's description", "git-pull-request", Box::new(EditPrBody)),
@@ -580,7 +578,6 @@ fn repo_menu(schema: bool, lineage: bool) -> Vec<menu::Item> {
         Some(("file-code", "Create worktree recipe", Box::new(CreateRecipe))),
         None,
         Some(("git-branch", "History", Box::new(ShowHistory))),
-        Some(("git-compare", "Compare with a branch or commit", Box::new(CompareWith))),
     ];
     if schema {
         items.push(Some(("database", "Database diagram", Box::new(ShowSchema))));
@@ -1569,35 +1566,14 @@ impl Workspace {
         cx.subscribe_in(changes, window, |this, changes, event: &ChangesEvent, _, cx| match event {
             ChangesEvent::Open { files, scope, path } => {
                 let repo = changes.read(cx).repo().to_owned();
-                this.editor.update(cx, |editor, cx| editor.review(files.clone(), scope, path, &repo, cx));
+                this.editor.update(cx, |editor, cx| editor.review(files.clone(), *scope, path, &repo, cx));
                 this.show_editor();
                 cx.notify();
             }
             ChangesEvent::Updated { files, scope } => {
-                this.editor.update(cx, |editor, cx| editor.refresh_review(files.clone(), scope.clone(), cx));
+                this.editor.update(cx, |editor, cx| editor.refresh_review(files.clone(), *scope, cx));
             }
         })
-    }
-
-    /// Reviews everything in `repo` that differs from `target` (a branch, tag or commit).
-    pub fn review_against(&mut self, repo: &Path, target: String, cx: &mut Context<Self>) {
-        // The panel opens at once, so the review is seen arriving.
-        self.show_editor();
-        cx.notify();
-        let (repo, scope) = (repo.to_owned(), git::Scope::Against(target));
-        cx.spawn(async move |this, cx| {
-            let files = cx
-                .background_spawn({
-                    let (repo, scope) = (repo.clone(), scope.clone());
-                    async move { gpui_kit::component::diff::DiffFile::parse(&git::patch(&repo, scope)).unwrap_or_default() }
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                let path = files.first().map(|file| file.path().to_string()).unwrap_or_default();
-                this.editor.update(cx, |editor, cx| editor.review(files, &scope, &path, &repo, cx));
-            });
-        })
-        .detach();
     }
 
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -6220,9 +6196,6 @@ impl Workspace {
             }))
             .on_action(cx.listener(|_, _: &ShowWaiting, window, cx| {
                 crate::queue_view::open(cx.weak_entity(), window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &CompareWith, window, cx| {
-                crate::palette::compare(cx.weak_entity(), this.root.clone(), window, cx);
             }))
             .on_action(cx.listener(|this, _: &ShowLineage, _, cx| this.show_lineage(cx)))
             .on_action(cx.listener(|this, _: &ShowProblems, _, cx| this.show_problems(cx)))

@@ -159,7 +159,6 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   in one message, each with its file, lines and code; with no agent there, a new pane starts one.
 - **One change at a time**: click a line in the review to pick its change, then stage just that one,
   or revert it, leaving the file's other changes as they are. A revert can be undone.
-- **Compare with anything**: "Compare with a branch or commit" (the repository's right-click menu) reviews everything that differs from a branch, tag or commit, uncommitted work too.
 - **Undo a turn**: Akyba saves a worktree's files when its agent starts a turn and when it ends it
   (in git, under its own `refs/akyba/`, touching no branch and running no hook). The pane's ↶ puts
   back exactly the files that turn changed, however it changed them, after asking (it says which

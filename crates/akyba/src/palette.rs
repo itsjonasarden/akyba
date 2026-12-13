@@ -317,48 +317,6 @@ pub fn go_to_file(workspace: WeakEntity<Workspace>, root: PathBuf, window: &mut 
     open("Go to file", palette, window, cx);
 }
 
-/// What to compare `repo`'s work with: its branches, tags and recent commits. Picking one reviews
-/// everything that differs from it.
-pub fn compare(workspace: WeakEntity<Workspace>, repo: PathBuf, window: &mut Window, cx: &mut App) {
-    let targets: Rc<std::cell::RefCell<Vec<akyba_core::git::Target>>> = Rc::default();
-    let pick: Pick = {
-        let (targets, repo) = (targets.clone(), repo.clone());
-        Rc::new(move |index, _, cx| {
-            let Some(target) = targets.borrow().get(index).cloned() else { return };
-            let _ = workspace.update(cx, |workspace, cx| workspace.review_against(&repo, target.name, cx));
-        })
-    };
-    let words = Words {
-        hint: "Type part of a branch, tag or commit.",
-        loading: "Reading the branches…",
-        none: "Nothing matches.",
-    };
-    let palette =
-        cx.new(|cx| Palette::new("compare", "Search branches, tags and commits", words, None, pick, window, cx));
-    let weak = palette.downgrade();
-    cx.spawn(async move |cx| {
-        let found = cx.background_spawn(async move { akyba_core::git::compare_targets(&repo) }).await;
-        let entries = found
-            .iter()
-            .map(|target| Entry {
-                text: format!("{} {}", target.name, target.detail),
-                label: target.name.clone(),
-                detail: Some(target.detail.clone()),
-                icon: match target.kind {
-                    akyba_core::git::TargetKind::Branch => "git-branch",
-                    akyba_core::git::TargetKind::Tag => "tag",
-                    akyba_core::git::TargetKind::Commit => "git-commit-horizontal",
-                },
-                action: None,
-            })
-            .collect();
-        *targets.borrow_mut() = found;
-        let _ = weak.update(cx, |palette, cx| palette.set_entries(entries, cx));
-    })
-    .detach();
-    open("Compare with", palette, window, cx);
-}
-
 /// The checks of the focused pane's checkout (its recipe's, or guessed), to run one, or all.
 pub fn checks(workspace: WeakEntity<Workspace>, checkout: PathBuf, window: &mut Window, cx: &mut App) {
     let found = match akyba_core::recipe::for_checkout(&checkout) {

@@ -71,9 +71,9 @@ use gpui_kit::{
 use crate::app_view::AppView;
 use crate::files_view as akyba_files;
 use crate::workspace::{
-    BestOfN, CloseTab, CommandPalette, CompareAttempts, CompareWith, ConnectPhone, Copy, CreateRecipe, EditPrBody,
-    EvenOutPanes, GoToFile, NewTab, NextAttention, NextGroup, NextTab, OpenProject, OpenSettings, OpenTicketPicker,
-    Paste, PreviousGroup, PreviousTab, RunCheck, SaveFile, SearchSessions, SendToSeveral, SetUpWorktree, ShowContext,
+    BestOfN, CloseTab, CommandPalette, CompareAttempts, ConnectPhone, Copy, CreateRecipe, EditPrBody, EvenOutPanes,
+    GoToFile, NewTab, NextAttention, NextGroup, NextTab, OpenProject, OpenSettings, OpenTicketPicker, Paste,
+    PreviousGroup, PreviousTab, RunCheck, SaveFile, SearchSessions, SendToSeveral, SetUpWorktree, ShowContext,
     ShowHistory, ShowLineage, ShowPictures, ShowPreview, ShowProblems, ShowPullRequests, ShowRoutines, ShowSchema,
     ShowWaiting, ShowWorktrees, SplitDown, SplitRight, StartApp, TeachRepo, TextBigger, TextReset, TextSmaller,
     ToggleEditor, ToggleGridScroll, ToggleMaximize, ToggleSidebar, ToggleTickets,
@@ -172,7 +172,6 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::action("Create Worktree Recipe", CreateRecipe),
             MenuItem::separator(),
             MenuItem::action("History", ShowHistory),
-            MenuItem::action("Compare with a Branch or Commit…", CompareWith),
             MenuItem::separator(),
             MenuItem::action("Database Diagram", ShowSchema),
             MenuItem::action("dbt Lineage", ShowLineage),

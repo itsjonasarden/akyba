@@ -6,8 +6,7 @@
 //! - `AKYBA_OPEN_SETTINGS=1` opens the Settings dialog on start; `AKYBA_OPEN_FILE=path` opens a file
 //!   in the editor (`AKYBA_SAVE=1` saves it after a moment; `AKYBA_ZOOM_PICTURE=8` zooms a picture 8 times); `AKYBA_REVIEW=1` shows the Changes tab and reviews the first change
 //!   (`AKYBA_REVIEW_COMMENT="12:text"` comments on its line 12; `AKYBA_REVIEW_SEND=1` sends it;
-//!   `AKYBA_REVIEW_PICK=12` clicks line 12, `AKYBA_REVIEW_ACT=stage|revert|undo` presses that);
-//!   `AKYBA_COMPARE=main` reviews everything that differs from `main`.
+//!   `AKYBA_REVIEW_PICK=12` clicks line 12, `AKYBA_REVIEW_ACT=stage|revert|undo` presses that).
 //! - `AKYBA_MORE_REPOS=a:b` adds more repos to the window, as ⌘O would (`AKYBA_SHOW_REPO=a`
 //!   clicks that repo's tab after 3 seconds); `AKYBA_FAKE_AGENTS=1`
 //!   gives the panes made-up agents and pull requests (`AKYBA_FAKE_AGENTS_AFTER=3` after 3 seconds) (`AKYBA_FAKE_STATES=working,needs-you,your-turn`
@@ -300,12 +299,6 @@ fn open_lineage(cx: &mut Context<Workspace>) {
 /// Reviews the first change (`AKYBA_REVIEW`), and comments on it and sends the comment to the agent
 /// (`AKYBA_REVIEW_COMMENT`, `AKYBA_REVIEW_SEND`).
 fn review_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
-    if let Ok(target) = std::env::var("AKYBA_COMPARE") {
-        cx.defer_in(window, move |workspace, _, cx| {
-            let repo = workspace.root().to_owned();
-            workspace.review_against(&repo, target, cx);
-        });
-    }
     if std::env::var("AKYBA_SIDEBAR_TAB").is_ok_and(|tab| tab == "changes") {
         cx.defer_in(window, |workspace, _, cx| workspace.show_changes(cx));
     }

@@ -841,17 +841,16 @@ impl EditorView {
 
     /// Shows the changes in `repo` as a review, scrolled to `path`, which takes comments for the agent
     /// working there.
-    pub fn review(&mut self, files: Vec<DiffFile>, scope: &Scope, path: &str, repo: &Path, cx: &mut Context<Self>) {
+    pub fn review(&mut self, files: Vec<DiffFile>, scope: Scope, path: &str, repo: &Path, cx: &mut Context<Self>) {
         let label = match scope {
             Scope::Uncommitted => "Uncommitted changes".to_owned(),
             Scope::Branch => "Branch changes".to_owned(),
-            Scope::Against(target) => format!("Changes since {target}"),
         };
-        self.show_review(files, Some(scope.clone()), label, path, cx);
+        self.show_review(files, Some(scope), label, path, cx);
         let Some(review) = &mut self.review else { return };
         let same = review.comments.as_ref().is_some_and(|(comments, _)| comments.read(cx).is_for(repo, scope));
         if !same {
-            let comments = cx.new(|_| ReviewComments::new(repo.to_owned(), scope.clone()));
+            let comments = cx.new(|_| ReviewComments::new(repo.to_owned(), scope));
             let sent = cx.subscribe(&comments, |_, _, event: &SendToAgent, cx| {
                 cx.emit(SendToAgent { repo: event.repo.clone(), message: event.message.clone() });
             });
@@ -1014,12 +1013,12 @@ impl EditorView {
     /// Keeps an open review current while agents keep working.
     /// Reads the review's changes again, after Akyba itself changed files under it.
     fn reread_review(&mut self, repo: &Path, cx: &mut Context<Self>) {
-        let Some(scope) = self.review.as_ref().and_then(|review| review.scope.clone()) else { return };
+        let Some(scope) = self.review.as_ref().and_then(|review| review.scope) else { return };
         let repo = repo.to_owned();
         cx.spawn(async move |this, cx| {
             let files = cx
                 .background_spawn({
-                    let scope = scope.clone();
+                    let scope = scope;
                     async move { DiffFile::parse(&git::patch(&repo, scope)).unwrap_or_default() }
                 })
                 .await;
