@@ -8,10 +8,10 @@
 //!   (`AKYBA_REVIEW_COMMENT="12:text"` comments on its line 12; `AKYBA_REVIEW_SEND=1` sends it;
 //!   `AKYBA_REVIEW_PICK=12` clicks line 12, `AKYBA_REVIEW_ACT=stage|revert|undo` presses that; `AKYBA_REVIEW_MENU=1` opens its ⋯;
 //!   `AKYBA_REVIEW_WRITE=12` opens a comment's box on its line 12;
-//! - `AKYBA_PICK=src/a.ts,README.md` picks those files in Files, or in Changes with
-//!   `AKYBA_SIDEBAR_TAB=changes`; `AKYBA_PICK_MENU=1` opens the right click's menu on them.
 //!   `AKYBA_REVIEW_SELECT=12` picks line 12, which shows its +; `AKYBA_REVIEW_SHOW_REVERT=1` shows
 //!   each change's Revert).
+//! - `AKYBA_PICK=src/a.ts,README.md` picks those files in Files, or in Changes with
+//!   `AKYBA_SIDEBAR_TAB=changes`; `AKYBA_PICK_MENU=1` opens the right click's menu on them.
 //! - `AKYBA_MORE_REPOS=a:b` adds more repos to the window, as ⌘O would (`AKYBA_SHOW_REPO=a`
 //!   clicks that repo's tab after 3 seconds); `AKYBA_FAKE_AGENTS=1`
 //!   gives the panes made-up agents and pull requests (`AKYBA_FAKE_AGENTS_AFTER=3` after 3 seconds) (`AKYBA_FAKE_STATES=working,needs-you,your-turn`
@@ -41,7 +41,7 @@
 //! - `AKYBA_FAKE_PULL_REQUESTS=1` lists made-up open pull requests in the sidebar's Pull requests (`AKYBA_PULL_REQUESTS_OPEN=1` opens it) (their
 //!   branches start where the repo is); `AKYBA_START_PR=168` starts one as soon as the list shows, and
 //!   `AKYBA_PR_MENU=168` opens its right-click choices.
-//! - `AKYBA_ROUTINES=1` lets routines run in an automated run (they never do otherwise).
+//! - `AKYBA_ROUTINES=1` lets automations run in an automated run (they never do otherwise).
 //! - `AKYBA_TEAM=1` opens the first pane's agent team after 6 seconds.
 //! - `AKYBA_START_NAMED=fix-login` starts work by name, also in the other repos `AKYBA_ALSO_IN` names.
 //! - `AKYBA_UNDO_TURN=6` presses the first pane's "Undo the agent's last turn" after 6 seconds.
