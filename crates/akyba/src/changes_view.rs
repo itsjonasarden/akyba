@@ -2,6 +2,9 @@
 //! tracked and untracked files with what's staged for the next commit. The same files feed the
 //! list here and the review in the editor panel, so the two never disagree.
 //!
+//! ⌘-click and ⇧-click pick several files, as in Finder; a right click on one of them stages,
+//! unstages, reverts or copies them all. Esc picks none.
+//!
 //! At the bottom, the branch's whole diff since it left the default branch (what a pull request
 //! would show) opens as a review of its own.
 
@@ -9,11 +12,13 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use akyba_core::git::{self, Change, Scope, Staged};
+use akyba_core::selection::Selection;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::diff::{DiffFile, DiffFileStatus};
 use gpui_kit::{
-    AnyElement, AppContext as _, ClickEvent, Context, ElementId, EventEmitter, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div,
+    Action, AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, ElementId, EventEmitter, FocusHandle,
+    FontWeight, InteractiveElement as _, IntoElement, KeyBinding, Modifiers, MouseButton, MouseDownEvent,
+    ParentElement as _, Pixels, Point, Render, StatefulInteractiveElement as _, Styled as _, Window, actions, div,
     prelude::FluentBuilder as _, px, uniform_list,
 };
 
@@ -25,6 +30,13 @@ use akyba_design::text;
 use akyba_design::tone;
 
 const ROW_HEIGHT: f32 = akyba_design::size::ROW;
+
+actions!(changes, [StagePicked, UnstagePicked, RevertPicked, CopyPickedPaths, ClearPicked]);
+
+/// Esc picks no changes, while the list has the keyboard.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("escape", ClearPicked, Some("Changes"))]);
+}
 
 pub enum ChangesEvent {
     /// Review the changes, starting at `path`.
@@ -68,6 +80,11 @@ pub struct ChangesView {
     collapsed: HashSet<Group>,
     items: Vec<Item>,
     selected: Option<String>,
+    /// The files picked, by path, one or several.
+    picked: Selection<String>,
+    /// The menu a right click opened: the files it acts on, and where.
+    menu: Option<(Vec<String>, Point<Pixels>)>,
+    focus: FocusHandle,
     loaded: bool,
     /// Whether the branch's review is open, so it's read again along with the list.
     reviewing_branch: bool,
@@ -92,6 +109,9 @@ impl ChangesView {
             collapsed: HashSet::new(),
             items: Vec::new(),
             selected: None,
+            picked: Selection::default(),
+            menu: None,
+            focus: cx.focus_handle(),
             loaded: false,
             reviewing_branch: false,
             problem: None,
@@ -163,6 +183,156 @@ impl ChangesView {
             }
         }
         self.items = items;
+        let order = self.order();
+        self.picked.retain_in(&order);
+    }
+
+    /// Picks `paths` as ⌘-clicks would, and the right click's menu at `menu` (for spikes).
+    pub fn pick_paths(&mut self, paths: &[String], menu: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        for path in paths {
+            self.picked.toggle(path.clone());
+        }
+        if let Some(at) = menu {
+            self.menu = Some((self.picked.in_order(&self.order()), at));
+        }
+        cx.notify();
+    }
+
+    /// The files' paths as the list shows them, for picking a range.
+    fn order(&self) -> Vec<String> {
+        self.items
+            .iter()
+            .filter_map(|item| match item {
+                Item::File(index) => Some(self.files[*index].path().to_string()),
+                Item::Header(_) => None,
+            })
+            .collect()
+    }
+
+    /// A click on a file: ⌘ and ⇧ pick, as in Finder; a plain one picks it and reviews it.
+    fn click(&mut self, index: usize, modifiers: Modifiers, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        let Some(path) = self.files.get(index).map(|file| file.path().to_string()) else { return };
+        if modifiers.platform {
+            self.picked.toggle(path);
+        } else if modifiers.shift {
+            let order = self.order();
+            self.picked.extend(path, &order);
+        } else {
+            self.picked.pick(path);
+            self.open(index, cx);
+        }
+        cx.notify();
+    }
+
+    fn open_menu(&mut self, index: usize, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        let Some(path) = self.files.get(index).map(|file| file.path().to_string()) else { return };
+        let order = self.order();
+        let targets = self.picked.for_menu(path, &order);
+        self.menu = Some((targets, event.position));
+        cx.notify();
+    }
+
+    fn pick(&mut self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((targets, _)) = self.menu.take() else { return };
+        self.act(action, targets, window, cx);
+        cx.notify();
+    }
+
+    /// Stages, unstages, reverts or copies `paths`.
+    fn act(&mut self, action: &dyn Action, paths: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let any = action.as_any();
+        if any.is::<StagePicked>() {
+            self.toggle_staged(paths, false, cx);
+        } else if any.is::<UnstagePicked>() {
+            self.toggle_staged(paths, true, cx);
+        } else if any.is::<RevertPicked>() {
+            self.ask_revert(paths, window, cx);
+        } else if any.is::<CopyPickedPaths>() {
+            let text = paths.iter().map(|path| self.repo.join(path).display().to_string()).collect::<Vec<_>>();
+            cx.write_to_clipboard(ClipboardItem::new_string(text.join("\n")));
+        }
+    }
+
+    /// Reverts `paths` once asked, one question for them all: tracked files go back to the last
+    /// commit, new ones to the Trash.
+    fn ask_revert(&mut self, paths: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let title = match paths.as_slice() {
+            [one] => format!("Revert {}?", one.rsplit('/').next().unwrap_or(one)),
+            many => format!("Revert {} files?", many.len()),
+        };
+        let (untracked, tracked): (Vec<String>, Vec<String>) =
+            paths.into_iter().partition(|path| self.changes.get(path.as_str()).is_some_and(|change| change.untracked));
+        let cost = if untracked.is_empty() {
+            "Their changes are lost: they go back to the last commit."
+        } else {
+            "Their changes are lost: tracked files go back to the last commit, new ones move to the Trash."
+        };
+        let (view, repo) = (cx.weak_entity(), self.repo.clone());
+        crate::chrome::confirm(
+            title,
+            cost,
+            "Revert",
+            move |_, cx| {
+                let (view, repo, tracked, untracked) = (view.clone(), repo.clone(), tracked.clone(), untracked.clone());
+                cx.spawn(async move |cx| {
+                    let outcome = cx
+                        .background_spawn(async move {
+                            for path in &untracked {
+                                crate::files_view::trash(&repo.join(path));
+                            }
+                            git::discard(&repo, &tracked)
+                        })
+                        .await;
+                    let _ = view.update(cx, |this, cx| {
+                        this.problem = outcome.err();
+                        this.picked.clear();
+                        this.reload(cx);
+                    });
+                })
+                .detach();
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Whether any of `paths` has changes to stage, and whether any has staged ones: which of Stage
+    /// and Unstage apply to them.
+    fn stage_states(&self, paths: &[String]) -> (bool, bool) {
+        paths
+            .iter()
+            .map(|path| self.changes.get(path.as_str()).map_or(Staged::No, |change| change.staged))
+            .fold((false, false), |(no, yes), staged| (no || staged != Staged::Yes, yes || staged != Staged::No))
+    }
+
+    fn render_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (targets, position) = self.menu.as_ref()?;
+        let (any_unstaged, any_staged) = self.stage_states(targets);
+        let mut items: Vec<crate::menu::Item> = Vec::new();
+        if any_unstaged {
+            items.push(Some(("square-plus", "Stage", Box::new(StagePicked))));
+        }
+        if any_staged {
+            items.push(Some(("square-minus", "Unstage", Box::new(UnstagePicked))));
+        }
+        items.extend([
+            Some(("rotate-ccw", "Revert", Box::new(RevertPicked) as Box<dyn Action>)),
+            None,
+            Some(("files", if targets.len() > 1 { "Copy paths" } else { "Copy path" }, Box::new(CopyPickedPaths))),
+        ]);
+        let view = cx.weak_entity();
+        let pick = move |action: Box<dyn Action>, window: &mut Window, cx: &mut App| {
+            let _ = view.update(cx, |this, cx| this.pick(action.as_ref(), window, cx));
+        };
+        let view = cx.weak_entity();
+        let dismiss = move |_: &mut Window, cx: &mut App| {
+            let _ = view.update(cx, |this, cx| {
+                this.menu = None;
+                cx.notify();
+            });
+        };
+        Some(crate::menu::render_at("changes-menu", items, *position, pick, dismiss, cx))
     }
 
     fn staged(&self, file: &DiffFile) -> Staged {
@@ -285,7 +455,7 @@ impl ChangesView {
             Some((folder, name)) => (folder.to_owned(), name.to_owned()),
             None => (String::new(), path.clone()),
         };
-        let selected = self.selected.as_deref() == Some(path.as_str());
+        let selected = self.picked.contains(&path);
         let (icon, icon_color) = match file.status() {
             DiffFileStatus::Added => ("square-plus", color::TERM_GREEN),
             DiffFileStatus::Deleted => ("square-minus", color::RED),
@@ -328,7 +498,16 @@ impl ChangesView {
                 cx.stop_propagation();
                 this.toggle_staged(vec![path.clone()], staged == Staged::Yes, cx);
             })))
-            .on_click(cx.listener(move |this, _, _, cx| this.open(index, cx)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.open_menu(index, event, cx);
+                }),
+            )
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.click(index, event.modifiers(), window, cx);
+            }))
             .into_any_element()
     }
 
@@ -431,10 +610,18 @@ impl Render for ChangesView {
             .into_any_element()
         };
         div()
+            .id("changes-area")
+            .key_context("Changes")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &ClearPicked, _, cx| {
+                this.picked.clear();
+                cx.notify();
+            }))
             .size_full()
             .flex()
             .flex_col()
             .child(list)
+            .children(self.render_menu(cx))
             .children(self.problem.clone().map(|problem| {
                 div()
                     .flex_none()

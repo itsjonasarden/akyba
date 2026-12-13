@@ -100,6 +100,7 @@ fn bind_keys(cx: &mut App) {
     ticket_picker::bind_keys(cx);
     editor_view::bind_keys(cx);
     files_view::bind_keys(cx);
+    changes_view::bind_keys(cx);
     // Copy, paste and quit are macOS's own and stay where they are; the rest the user can change.
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),

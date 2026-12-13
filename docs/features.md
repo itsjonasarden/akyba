@@ -156,6 +156,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - **Changes**: every changed file, for your uncommitted work or the whole branch, with a diff for
   each and checkboxes to stage them. "Review this branch", under them, reviews everything the branch
   has that the default branch hasn't, uncommitted work too.
+- **Several changes at once**: ⌘-click and ⇧-click pick several files in Changes; a right click on one of
+  them stages, unstages or reverts them all (reverting asks first, naming how
+  many), and Copy paths puts their paths on the clipboard.
 - **The review**: one line says what it is, the branch and what it's measured against, how many
   files and lines changed. Each file's header stays at the top while its lines scroll, with Stage
   (for uncommitted work) and Open. Its ⋯ has unified or side by side (⌥⌘U), fold all files (⌥⌘[),

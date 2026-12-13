@@ -4013,8 +4013,12 @@ impl Workspace {
         let Some(views) = self.roots.get(&self.root) else { return };
         let root = self.root.clone();
         let at = gpui_kit::point(gpui_kit::px(160.), gpui_kit::px(330.));
-        let paths: Vec<PathBuf> = paths.iter().map(|path| root.join(path)).collect();
-        views.files.update(cx, |files, cx| files.pick_paths(&paths, menu.then_some(at), cx));
+        if self.sidebar_tab == SidebarTab::Changes {
+            views.changes.update(cx, |changes, cx| changes.pick_paths(paths, menu.then_some(at), cx));
+        } else {
+            let paths: Vec<PathBuf> = paths.iter().map(|path| root.join(path)).collect();
+            views.files.update(cx, |files, cx| files.pick_paths(&paths, menu.then_some(at), cx));
+        }
     }
 
     /// Opens the repo's actions at `position`, as a right click would, for spikes.
