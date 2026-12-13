@@ -70,6 +70,8 @@ actions!(
         RemoteDeny,
         RemoteMaximize,
         RemoteClose,
+        RemoteNewGroup,
+        RemoteNewTerminal,
         NewTab,
         SplitRight,
         SplitDown,
@@ -4003,6 +4005,10 @@ impl Workspace {
 
     /// A new file or folder in the sidebar's tree, beside what's selected there.
     fn ask_new(&mut self, is_dir: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(linked) = &self.linked {
+            linked.files.clone().update(cx, |files, cx| files.ask_new(None, is_dir, window, cx));
+            return;
+        }
         if let Some(views) = self.roots.get(&self.root) {
             views.files.update(cx, |files, cx| files.ask_new(None, is_dir, window, cx));
         }
@@ -6550,6 +6556,15 @@ impl Workspace {
             OpenMenu::NewAgent => new_agent_menu(crate::github::known_ready()),
             OpenMenu::Pane(cell) => self.menu_for_pane(cell),
             OpenMenu::RemotePane(_) => self.menu_for_remote_pane(),
+            // Another Mac's repo: what can be done there; its worktrees, history and diagrams are
+            // that Mac's own to open.
+            OpenMenu::Repo if self.remote.is_some() => vec![
+                Some(("file-plus", "New file", Box::new(crate::files_view::NewFile))),
+                Some(("folder-plus", "New folder", Box::new(crate::files_view::NewFolder))),
+                None,
+                Some(("square-terminal", "New terminal", Box::new(RemoteNewTerminal))),
+                Some(("layers", "New group", Box::new(RemoteNewGroup))),
+            ],
             OpenMenu::Repo => {
                 let views = self.roots.get(&self.root);
                 repo_menu(
@@ -7537,14 +7552,22 @@ impl Workspace {
 
     /// A linked Mac's repo's header, as this Mac's: its name with the Mac's after it, faint, its
     /// branch-less detail, and its ⋯ with what applies there.
-    fn render_remote_header(key: u64, repo: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn render_remote_header(&self, key: u64, repo: &str, cx: &mut Context<Self>) -> AnyElement {
         let machine = crate::machines::get(key, cx);
         let mac = machine.as_ref().map(|machine| machine.saved.name.clone()).unwrap_or_default();
         let name = machine
             .as_ref()
             .and_then(|machine| machine.repos.iter().find(|known| known.id == repo).map(|known| known.name.clone()))
             .unwrap_or_default();
-        chrome::sidebar_header_tagged(&name, Some(&mac), repo, None, div()).into_any_element()
+        let more = self.with_menu(
+            OpenMenu::Repo,
+            chrome::corner_button("repo-menu", "ellipsis", self.open_menu == Some(OpenMenu::Repo))
+                .tooltip(chrome::tip("This repository: new files, terminals and groups"))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(OpenMenu::Repo, cx))),
+            cx,
+        );
+        chrome::sidebar_header_tagged(&name, Some(&mac), repo, None, div().flex().items_center().child(more))
+            .into_any_element()
     }
 
     /// A linked Mac's group's Rename and Delete, over its marks under the pointer, as this Mac's.
@@ -7664,28 +7687,10 @@ impl Workspace {
             );
         }
         let open = self.section_open("groups");
-        let repo_id = repo.to_owned();
         let add = chrome::icon_button("new-remote-group", "plus", true).tooltip(chrome::tip("New group")).on_click(
-            cx.listener(move |_, _, window, cx| {
+            cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                let repo = repo_id.clone();
-                crate::files_view::ask_name(
-                    "New group",
-                    String::new(),
-                    String::new(),
-                    "Create group",
-                    window,
-                    cx,
-                    move |typed, _, cx| {
-                        let name = akyba_core::groups::name(&typed).ok_or("Give the group a name.")?;
-                        crate::machines::tell(
-                            key,
-                            &akyba_core::phone::protocol::FromPhone::NewGroup { repo: repo.clone(), name, pane: None },
-                            cx,
-                        );
-                        Ok(())
-                    },
-                );
+                this.ask_remote_group(window, cx);
             }),
         );
         let header = chrome::section_header("groups-header", open, "Groups", Some(rows.len()))
@@ -7723,6 +7728,9 @@ impl Workspace {
             crate::machines::tell(key, &read, cx);
         } else if what == "changes" {
             self.review_first_change(cx);
+        } else if what == "repo-menu" {
+            self.open_menu = Some(OpenMenu::Repo);
+            cx.notify();
         } else if what == "menu" {
             self.remote_pane = Some((pane.clone(), permission));
             self.open_menu = Some(OpenMenu::RemotePane(remote_menu_id(&pane)));
@@ -7786,6 +7794,38 @@ impl Workspace {
         .on_action(cx.listener(|this, _: &RemoteDeny, _, cx| this.answer_remote(false, cx)))
         .on_action(cx.listener(|this, _: &RemoteMaximize, _, cx| this.toggle_remote_maximized(cx)))
         .on_action(cx.listener(|this, _: &RemoteClose, window, cx| this.close_remote(window, cx)))
+        .on_action(cx.listener(|this, _: &RemoteNewGroup, window, cx| this.ask_remote_group(window, cx)))
+        .on_action(cx.listener(|this, _: &RemoteNewTerminal, _, cx| {
+            let Some((key, repo)) = this.remote.clone() else { return };
+            let group = this.remote_group.clone();
+            crate::machines::tell(
+                key,
+                &akyba_core::phone::protocol::FromPhone::NewPane { repo, agent: None, group },
+                cx,
+            );
+        }))
+    }
+
+    /// Asks for a new group's name in the linked Mac's repo showing, and makes it there.
+    fn ask_remote_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((key, repo)) = self.remote.clone() else { return };
+        crate::files_view::ask_name(
+            "New group",
+            String::new(),
+            String::new(),
+            "Create group",
+            window,
+            cx,
+            move |typed, _, cx| {
+                let name = akyba_core::groups::name(&typed).ok_or("Give the group a name.")?;
+                crate::machines::tell(
+                    key,
+                    &akyba_core::phone::protocol::FromPhone::NewGroup { repo: repo.clone(), name, pane: None },
+                    cx,
+                );
+                Ok(())
+            },
+        );
     }
 
     /// Allows or refuses what the linked Mac's pane's agent asks.
@@ -8102,7 +8142,7 @@ impl Workspace {
                     SidebarTab::Files => linked.files.clone().into_any_element(),
                     SidebarTab::Changes => linked.changes.clone().into_any_element(),
                 };
-                let header = Self::render_remote_header(*machine, repo, cx);
+                let header = self.render_remote_header(*machine, repo, cx);
                 let groups = self.render_remote_groups(*machine, repo, cx);
                 chrome::sidebar(header, groups, switch, Some(content), None)
             }
