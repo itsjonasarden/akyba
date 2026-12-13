@@ -794,9 +794,7 @@ impl Phones {
         let control = controls
             .entry(udid.clone())
             .or_insert_with(|| crate::phone_sim::Control::start(Rc::clone(&self.server), udid, cx));
-        if let Err(why) = control.input(client, input) {
-            self.send(client, &ToPhone::Failed { message: why.into() });
-        }
+        control.input(client, input);
     }
 
     /// Passes a chunk or the end to an upload; one that has stopped is told so once.

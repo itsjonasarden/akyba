@@ -199,7 +199,7 @@ pub enum FromPhone {
         #[serde(default)]
         width: Option<u32>,
     },
-    /// Touches a simulator: a tap, swipe, touch, button or text, in its points. Needs `AXe`.
+    /// Touches a simulator: a tap, swipe, touch, button or text, in its points.
     SimInput {
         udid: String,
         #[serde(flatten)]
@@ -345,7 +345,8 @@ pub enum ToPhone {
     Uploaded { upload: String, path: String, attached: usize },
     /// An upload was refused or stopped, and removed.
     UploadFailed { upload: String, message: String },
-    /// The simulators booted on the Mac, and whether the phone can touch them (`AXe` is installed).
+    /// The simulators booted on the Mac, and whether the phone can touch them (Akyba's simulator
+    /// helper is there and Xcode lets it in).
     Simulators { simulators: Vec<super::simulators::Simulator>, control: bool },
     /// The slash commands the pane's agent takes, for the phone to type in; none without an agent.
     Commands { pane: String, agent: Option<&'static str>, commands: Vec<super::commands::Command> },

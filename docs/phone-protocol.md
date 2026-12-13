@@ -547,8 +547,8 @@ with the pane's id, or `failed`. `{"type":"pause_automation","id":"<id>","on":fa
 
 - `width` and `height` are the screen in points; `scale` the pixels to a point. They come from the
   simulator's device type in Xcode.
-- `control`: whether the phone can touch it, which needs AXe on the Mac
-  (`brew install cameroncooke/axe/axe`). Without it the simulator is to watch only.
+- `control`: whether the phone can touch it: Akyba's own simulator helper, which needs Xcode and
+  nothing else, is there. Without it the simulator is to watch only.
 
 `{"type":"sim","udid","watch":true,"width":900}` sends its screen: binary frames whose id is
 `sim:<udid>` and whose bytes are a JPEG, `width` pixels wide at most. One at once, then each time the
@@ -568,10 +568,9 @@ Touching a simulator, in its points (`width` × `height` from `simulators`), nee
 
 - `button`: `home`, `lock`, `side-button` or `siri`. `duration` is in seconds, at most 10; `phase` is
   `down` or `up`. A point off the screen is refused.
-- The Mac passes them to AXe (`axe serve`, one for each simulator, kept open), and text to
-  `axe type`. Nothing comes back when it worked; when it didn't, `failed` with why, and without AXe
-  "Install AXe to control the simulator: brew install cameroncooke/axe/axe". Akyba never installs
-  it.
+- The Mac passes them to its simulator helper (`akyba-sim`, one for each simulator, kept open),
+  the same one the agents' simulator tools use. Text a US keyboard can't type is pasted. Nothing
+  comes back when it worked; when it didn't, `failed` with why.
 
 ## Following a conversation
 

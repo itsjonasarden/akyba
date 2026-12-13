@@ -1,8 +1,6 @@
-//! The iOS simulators booted on this Mac, for the phone to watch and, with `AXe`, to touch: from
+//! The iOS simulators booted on this Mac, for the phone to watch and touch: from
 //! `xcrun simctl`'s own lists, so only a simulator that's running can be named, and its screen's
 //! size from its device type's profile, so the phone can send points.
-
-use std::fmt::Write as _;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -150,47 +148,42 @@ pub enum Button {
     Siri,
 }
 
-/// What `axe serve` is told for `input` (a line, without `--udid`), or why not: a point off the
-/// simulator's screen (`width` × `height` points), or a duration past what a swipe takes. Typing
-/// isn't a line: it goes to `axe type --stdin`, so no text is ever read as arguments.
-pub fn axe_line(input: &Input, width: f64, height: f64) -> Result<Option<String>, &'static str> {
+/// What Akyba's simulator helper (`akyba-sim`) is told for `input`, a JSON line, or why not: a
+/// point off the simulator's screen (`width` × `height` points), or a duration past what a swipe
+/// takes. Text goes as a JSON string, so none is ever read as a command.
+pub fn helper_command(input: &Input, width: f64, height: f64) -> Result<Value, &'static str> {
     let on_screen =
         |x: f64, y: f64| x.is_finite() && y.is_finite() && (0.0..=width).contains(&x) && (0.0..=height).contains(&y);
     let point = |x: f64, y: f64| -> Result<(), &'static str> {
         if on_screen(x, y) { Ok(()) } else { Err("That point is off the simulator's screen.") }
     };
-    Ok(Some(match *input {
+    Ok(match input {
         Input::Tap { x, y } => {
-            point(x, y)?;
-            format!("tap -x {x:.1} -y {y:.1}")
+            point(*x, *y)?;
+            serde_json::json!({ "do": "tap", "x": x, "y": y })
         }
         Input::Swipe { x, y, x2, y2, duration } => {
-            point(x, y)?;
-            point(x2, y2)?;
-            let mut line = format!("swipe --start-x {x:.1} --start-y {y:.1} --end-x {x2:.1} --end-y {y2:.1}");
-            if let Some(duration) = duration {
-                if !(0.0..=10.0).contains(&duration) {
-                    return Err("A swipe takes at most ten seconds.");
-                }
-                let _ = write!(line, " --duration {duration:.2}");
+            point(*x, *y)?;
+            point(*x2, *y2)?;
+            let duration = duration.unwrap_or(0.3);
+            if !(0.0..=10.0).contains(&duration) {
+                return Err("A swipe takes at most ten seconds.");
             }
-            line
+            serde_json::json!({ "do": "swipe", "x": x, "y": y, "x2": x2, "y2": y2, "duration": duration })
         }
         Input::Touch { x, y, phase } => {
-            point(x, y)?;
-            format!("touch -x {x:.1} -y {y:.1} {}", if phase == Phase::Down { "--down" } else { "--up" })
+            point(*x, *y)?;
+            let phase = if *phase == Phase::Down { "down" } else { "up" };
+            serde_json::json!({ "do": "touch", "x": x, "y": y, "phase": phase })
         }
-        Input::Button { button } => format!(
-            "button {}",
-            match button {
-                Button::Home => "home",
-                Button::Lock => "lock",
-                Button::SideButton => "side-button",
-                Button::Siri => "siri",
-            }
-        ),
-        Input::Type { .. } => return Ok(None),
-    }))
+        Input::Button { button } => serde_json::json!({ "do": "button", "button": match button {
+            Button::Home => "home",
+            Button::Lock => "lock",
+            Button::SideButton => "side-button",
+            Button::Siri => "siri",
+        } }),
+        Input::Type { text } => serde_json::json!({ "do": "type", "text": text }),
+    })
 }
 
 /// A frame's binary id: the same shape as a pane's output, told apart by this prefix.
@@ -220,23 +213,33 @@ mod tests {
     }
 
     #[test]
-    fn inputs_become_axe_lines_only_on_the_screen() {
+    fn inputs_become_helper_commands_only_on_the_screen() {
         let read = |json: &str| serde_json::from_str::<Input>(json).expect("an input");
-        let line = |json: &str| axe_line(&read(json), 402.0, 874.0);
-        assert_eq!(line(r#"{"action":"tap","x":100,"y":200.25}"#), Ok(Some("tap -x 100.0 -y 200.2".into())));
+        let command = |json: &str| helper_command(&read(json), 402.0, 874.0);
         assert_eq!(
-            line(r#"{"action":"swipe","x":200,"y":600,"x2":200,"y2":300,"duration":0.3}"#),
-            Ok(Some("swipe --start-x 200.0 --start-y 600.0 --end-x 200.0 --end-y 300.0 --duration 0.30".into()))
+            command(r#"{"action":"tap","x":100,"y":200.25}"#),
+            Ok(serde_json::json!({"do": "tap", "x": 100.0, "y": 200.25}))
         );
         assert_eq!(
-            line(r#"{"action":"touch","x":10,"y":10,"phase":"down"}"#),
-            Ok(Some("touch -x 10.0 -y 10.0 --down".into()))
+            command(r#"{"action":"swipe","x":200,"y":600,"x2":200,"y2":300}"#),
+            Ok(serde_json::json!({"do": "swipe", "x": 200.0, "y": 600.0, "x2": 200.0, "y2": 300.0, "duration": 0.3}))
         );
-        assert_eq!(line(r#"{"action":"button","button":"side-button"}"#), Ok(Some("button side-button".into())));
-        assert_eq!(line(r#"{"action":"type","text":"hi; rm -rf ~"}"#), Ok(None), "typing never becomes a line");
-        assert!(line(r#"{"action":"tap","x":500,"y":10}"#).is_err(), "off the screen");
-        assert!(line(r#"{"action":"tap","x":-1,"y":10}"#).is_err());
-        assert!(line(r#"{"action":"swipe","x":1,"y":1,"x2":2,"y2":2,"duration":99}"#).is_err());
+        assert_eq!(
+            command(r#"{"action":"touch","x":10,"y":10,"phase":"down"}"#),
+            Ok(serde_json::json!({"do": "touch", "x": 10.0, "y": 10.0, "phase": "down"}))
+        );
+        assert_eq!(
+            command(r#"{"action":"button","button":"side-button"}"#),
+            Ok(serde_json::json!({"do": "button", "button": "side-button"}))
+        );
+        assert_eq!(
+            command(r#"{"action":"type","text":"hi; rm -rf ~"}"#),
+            Ok(serde_json::json!({"do": "type", "text": "hi; rm -rf ~"})),
+            "text stays a string"
+        );
+        assert!(command(r#"{"action":"tap","x":500,"y":10}"#).is_err(), "off the screen");
+        assert!(command(r#"{"action":"tap","x":-1,"y":10}"#).is_err());
+        assert!(command(r#"{"action":"swipe","x":1,"y":1,"x2":2,"y2":2,"duration":99}"#).is_err());
         assert!(
             serde_json::from_str::<Input>(r#"{"action":"button","button":"reboot"}"#).is_err(),
             "only known buttons"
