@@ -91,7 +91,7 @@ struct PaneScreen: View {
             // Under the terminal, where a thumb reaches, the answers just above the message box.
             // They come first for VoiceOver: they're what the pane wants.
             if let pane, let card = AnswerCard.kind(for: pane) {
-                AnswerCard(pane: pane, kind: card, session: session) { writing = true }
+                AnswerCard(pane: pane, kind: card, session: session, labelled: pane.agent != nil && !chatUnavailable) { writing = true }
                     .padding(.horizontal, Spacing.edge)
                     .padding(.bottom, Spacing.between)
                     .accessibilitySortPriority(2)
@@ -448,6 +448,9 @@ private struct AnswerCard: View {
     let pane: Pane
     let kind: Kind
     let session: MacSession
+    /// In the conversation the terminal isn't above to say what the numbers mean, so the card says
+    /// the question and each answer in words.
+    var labelled = false
     let write: () -> Void
 
     static func kind(for pane: Pane) -> Kind? {
@@ -495,6 +498,40 @@ private struct AnswerCard: View {
     /// message box, to say why.
     @ViewBuilder private func choices(fallback: Bool) -> some View {
         let choices = pane.waiting?.choices ?? []
+        if labelled, !choices.isEmpty {
+            labelledChoices(choices)
+        } else {
+            numberedChoices(choices, fallback: fallback)
+        }
+    }
+
+    /// The question, then one answer a row in the agent's words.
+    @ViewBuilder private func labelledChoices(_ choices: [Waiting.Choice]) -> some View {
+        if let text = pane.waiting?.text, !text.isEmpty {
+            Text(text)
+                .textStyle(.body, strong: true)
+                .foregroundStyle(theme.palette.ink.color)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Spacing.iconGap)
+                .padding(.top, 2)
+        }
+        VStack(spacing: Spacing.between) {
+            ForEach(Array(choices.enumerated()), id: \.element) { index, choice in
+                Button {
+                    session.choose(pane.id, key: choice.key)
+                    if choice.label.lowercased().hasPrefix("no") { write() }
+                } label: {
+                    Text(choice.label)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.akyba)
+                .accessibilityIdentifier("answer-\(index + 1)")
+            }
+        }
+    }
+
+    @ViewBuilder private func numberedChoices(_ choices: [Waiting.Choice], fallback: Bool) -> some View {
         HStack(spacing: Spacing.between) {
             if choices.isEmpty, fallback {
                 answer(String(localized: "Yes"), spoken: String(localized: "Yes")) { session.answer(pane.id, allow: true) }
