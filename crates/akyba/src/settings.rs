@@ -63,6 +63,12 @@ pub struct Settings {
     pub codex_status_line: bool,
     /// What starts each agent: its own name, or the person's alias for it (`cdsk`).
     pub agent_commands: AgentCommands,
+    /// Logins added besides each agent's own (Settings → Agents), in the order added.
+    pub accounts: Vec<akyba_core::accounts::Account>,
+    /// The account each agent's new panes start on, by its id; missing, the main one.
+    pub default_accounts: std::collections::HashMap<Agent, String>,
+    /// What each agent's main account is called, once renamed ("Personal"); missing, "Main".
+    pub main_account_names: std::collections::HashMap<Agent, String>,
     /// Claude Code's resume command, as 0.1.29 kept it (`cdsk --resume`): read once into
     /// `agent_commands`.
     #[serde(skip_serializing)]
@@ -300,6 +306,9 @@ impl Default for Settings {
             agent: None,
             codex_status_line: false,
             agent_commands: AgentCommands::default(),
+            accounts: Vec::new(),
+            default_accounts: std::collections::HashMap::new(),
+            main_account_names: std::collections::HashMap::new(),
             claude_resume: None,
         }
     }

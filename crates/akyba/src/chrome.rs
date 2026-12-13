@@ -898,6 +898,31 @@ pub fn corner_button(id: impl Into<ElementId>, name: &str, pressed: bool) -> gpu
         .child(icon(name, icon::MD, theme::color(color::INK_MUTED)))
 }
 
+/// A quiet button with an icon and words, no edge or fill until hovered: an action that sits
+/// under a list (Add account) without competing with it.
+pub fn quiet_button(
+    id: impl Into<ElementId>,
+    icon_name: &str,
+    label: impl Into<gpui_kit::SharedString>,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(len(space::SPACE_2))
+        .h(len(CONTROL_HEIGHT))
+        .px(len(space::SPACE_3))
+        .rounded(theme::corner(radius::RADIUS_SM))
+        .cursor_pointer()
+        .text_scale(text::LABEL)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme::color(color::INK_MUTED))
+        .hover(|s| s.bg(theme::fill_hover()).text_color(theme::color(color::INK)))
+        .child(icon(icon_name, icon::SM, theme::color(color::INK_MUTED)))
+        .child(label.into())
+}
+
 /// A text button with an optional shortcut: an outline with its corner cut, lit under the
 /// pointer. `primary` is the one action a view is for, in blue.
 pub fn button(

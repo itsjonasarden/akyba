@@ -14,7 +14,9 @@ panels (sidebar, editor, issues) were showing, so Akyba opens with the same ones
   Akyba types what it needs after it, so a resumed session is `cdsk --resume …`. Codex's status line (its own items: model, folder, branch, context, limits), in
   the Codex sessions Akyba starts. Panes named after Claude's session (a name you type yourself always wins); sessions
   named after issues, so `/start abc-224` renames the session to `ABC-224`, as `/rename ABC-224`
-  would. Issues mentioned in normal prompts never rename anything.
+  would. Issues mentioned in normal prompts never rename anything. Each agent's accounts: who
+  each is logged in as, which one new agents start on (Default), Rename and Remove, and Add account,
+  which logs in to another one in a pane, sharing the main account's settings or not.
 - **Repositories**: every repository Akyba has opened, the one open now first and unfolded. Click
   a repository's name to unfold its settings: which issues it keeps to in each connected tracker,
   the commands an issue starts, one for each agent (`claude -n {issue}` and `codex` by default;

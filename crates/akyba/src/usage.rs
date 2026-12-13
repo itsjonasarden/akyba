@@ -37,6 +37,9 @@ pub struct Usage {
     pub codex: Option<Vec<Limit>>,
     /// Antigravity's plan.
     pub antigravity: Option<Vec<Limit>>,
+    /// The plans of the accounts added in Akyba (Settings → Agents), by agent and account id: the
+    /// main ones are above.
+    pub accounts: std::collections::HashMap<(Agent, String), Option<Vec<Limit>>>,
     read_at: Option<Instant>,
     /// When Claude Code was last asked, rather than its status line read.
     asked_claude_at: Option<Instant>,
@@ -64,12 +67,24 @@ pub fn session_percent(cx: &App) -> Option<f64> {
     cx.try_global::<Usage>()?.limits.as_ref()?.iter().find(|limit| limit.label == "Session").map(|limit| limit.percent)
 }
 
-/// A notification when a limit passes 80% or 95% of its window, once each per window.
-fn warn(usage: &mut Usage) {
-    let plans =
-        [("", usage.limits.clone()), ("Codex ", usage.codex.clone()), ("Antigravity ", usage.antigravity.clone())];
-    for (whose, limits) in plans {
-        warn_about(usage, whose, &limits.unwrap_or_default());
+/// A notification when a limit passes 80% or 95% of its window, once each per window. With
+/// several accounts, it says whose: "80% of your Codex Work weekly limit used".
+fn warn(usage: &mut Usage, settings: &crate::settings::Settings) {
+    let main = [
+        (Agent::Claude, usage.limits.clone()),
+        (Agent::Codex, usage.codex.clone()),
+        (Agent::Antigravity, usage.antigravity.clone()),
+    ]
+    .into_iter()
+    .map(|(agent, limits)| (agent, akyba_core::accounts::MAIN.to_owned(), limits));
+    let main: Vec<(Agent, String, Option<Vec<Limit>>)> = main.collect();
+    let added =
+        usage.accounts.iter().map(|((agent, id), limits)| (*agent, id.clone(), limits.clone())).collect::<Vec<_>>();
+    for (agent, id, limits) in main.into_iter().chain(added) {
+        let agent_name = if agent == Agent::Claude { String::new() } else { format!("{} ", agent.name()) };
+        let account =
+            crate::accounts::shown_name(agent, &id, settings).map(|name| format!("{name} ")).unwrap_or_default();
+        warn_about(usage, &format!("{agent_name}{account}"), &limits.unwrap_or_default());
     }
 }
 
@@ -126,6 +141,19 @@ pub fn start(cx: &mut App) {
                 cx.global_mut::<Usage>().antigravity =
                     Some(vec![Limit { label: "Week".to_owned(), percent: 84., resets_at: Some(now + 6 * 86_400) }]);
             }
+            // Accounts added in the spike's settings: the first nearly at its 5-hour limit.
+            let now = unix_now();
+            for (index, (agent, id, _)) in added_accounts().into_iter().enumerate() {
+                let (session, week) = if index == 0 { (86., 72.) } else { (18., 9.) };
+                let limits = match agent {
+                    Agent::Claude => vec![
+                        Limit { label: "Session".to_owned(), percent: session, resets_at: Some(now + 3600 + 1200) },
+                        Limit { label: "Week".to_owned(), percent: week, resets_at: Some(now + 2 * 86_400) },
+                    ],
+                    _ => vec![Limit { label: "Week".to_owned(), percent: week, resets_at: Some(now + 3 * 86_400) }],
+                };
+                cx.global_mut::<Usage>().accounts.insert((agent, id), Some(limits));
+            }
         }
         return;
     }
@@ -140,6 +168,26 @@ pub fn start(cx: &mut App) {
     .detach();
 }
 
+/// An added account, by its agent and id.
+type Account = (Agent, String);
+
+/// What an added account's plan said, when it was asked this time: its limits, or `None` when it
+/// has none to show.
+type Asked = Option<Option<Vec<Limit>>>;
+
+/// The accounts added for agents with plans to read, with their folders.
+fn added_accounts() -> Vec<(Agent, String, std::path::PathBuf)> {
+    let settings = crate::settings::load();
+    settings
+        .accounts
+        .iter()
+        .filter_map(|account| {
+            let folder = crate::accounts::folder(account.agent, &account.id, &settings)?;
+            Some((account.agent, account.id.clone(), folder))
+        })
+        .collect()
+}
+
 /// Reads the usage again: `now` when asked by hand, else not within a minute of the last read.
 pub fn refresh(now: bool, cx: &mut App) {
     let Some(usage) = cx.try_global::<Usage>() else { return };
@@ -150,19 +198,34 @@ pub fn refresh(now: bool, cx: &mut App) {
     let may_ask_claude = now || usage.asked_claude_at.is_none_or(|at| at.elapsed() >= ASK_CLAUDE_EVERY);
     cx.global_mut::<Usage>().reading = true;
     let path = crate::lsp::login_path();
+    let added = added_accounts();
     cx.spawn(async move |cx| {
-        let (claude, asked, (codex, antigravity)) = cx
+        let ((claude, asked, (codex, antigravity)), others) = cx
             .background_spawn(async move {
                 // Only what Codex and Antigravity say now: a figure from an old session would be out
                 // of date.
-                let codex = (akyba_core::codex_usage::read(&path), akyba_core::antigravity_usage::read(&path));
+                let codex = (akyba_core::codex_usage::read(&path, None), akyba_core::antigravity_usage::read(&path));
                 let now = u64::try_from(unix_now()).unwrap_or(0);
-                match crate::status_line::recent_plan_limits(now) {
+                let main = match crate::status_line::recent_plan_limits(now) {
                     Some(limits) => (Some(Some(limits)), false, codex),
-                    None if may_ask_claude => (Some(usage::read(&path)), true, codex),
+                    None if may_ask_claude => (Some(usage::read(&path, None)), true, codex),
                     // Asked a few minutes ago: what it said stands until the next question.
                     None => (None, false, codex),
-                }
+                };
+                // Each added account is asked with its own folder; Claude's only as often as the
+                // main one, as its usage endpoint refuses questions asked too often.
+                let others: Vec<(Account, Asked)> = added
+                    .into_iter()
+                    .map(|(agent, id, folder)| {
+                        let limits = match agent {
+                            Agent::Claude if may_ask_claude => Some(usage::read(&path, Some(&folder))),
+                            Agent::Codex => Some(akyba_core::codex_usage::read(&path, Some(&folder))),
+                            _ => None,
+                        };
+                        ((agent, id), limits)
+                    })
+                    .collect();
+                (main, others)
             })
             .await;
         cx.update(|cx| {
@@ -177,7 +240,15 @@ pub fn refresh(now: bool, cx: &mut App) {
             }
             usage.codex = codex;
             usage.antigravity = antigravity;
-            warn(usage);
+            let settings = crate::settings::load();
+            // Accounts removed since go; those not asked this time keep what they said.
+            usage.accounts.retain(|(agent, id), _| crate::accounts::find(*agent, id, &settings).is_some());
+            for (account, limits) in others {
+                if let Some(limits) = limits {
+                    usage.accounts.insert(account, limits);
+                }
+            }
+            warn(usage, &settings);
             cx.refresh_windows();
         });
     })
@@ -246,13 +317,52 @@ fn meter(percent: f64) -> gpui_kit::AnyElement {
     slants(percent)
 }
 
-/// Each agent with a plan and limits to show, with them.
-pub fn plans(cx: &App) -> Vec<(Agent, Vec<Limit>)> {
+/// One account's plan with limits to show.
+#[derive(Clone)]
+pub struct Plan {
+    pub agent: Agent,
+    /// The account's id, `akyba_core::accounts::MAIN` for the agent's own login.
+    pub account: String,
+    /// Its name, when the agent has more than one account to tell apart.
+    pub name: Option<String>,
+    pub limits: Vec<Limit>,
+}
+
+/// Each account with a plan and limits to show, with them: by agent, each agent's main account
+/// first, then the others as Settings lists them.
+pub fn plans(settings: &crate::settings::Settings, cx: &App) -> Vec<Plan> {
     let Some(usage) = cx.try_global::<Usage>() else { return Vec::new() };
-    [(Agent::Claude, &usage.limits), (Agent::Codex, &usage.codex), (Agent::Antigravity, &usage.antigravity)]
+    let main = |agent| match agent {
+        Agent::Claude => &usage.limits,
+        Agent::Codex => &usage.codex,
+        Agent::Antigravity => &usage.antigravity,
+    };
+    Agent::ALL
         .into_iter()
-        .filter_map(|(agent, limits)| Some((agent, limits.clone().filter(|limits| !limits.is_empty())?)))
+        .flat_map(|agent| {
+            crate::accounts::of(agent, settings).into_iter().filter_map(move |choice| {
+                let limits = if choice.id == akyba_core::accounts::MAIN {
+                    main(agent).clone()
+                } else {
+                    usage.accounts.get(&(agent, choice.id.clone())).cloned().flatten()
+                };
+                Some(Plan {
+                    agent,
+                    name: crate::accounts::shown_name(agent, &choice.id, settings),
+                    account: choice.id,
+                    limits: limits.filter(|limits| !limits.is_empty())?,
+                })
+            })
+        })
         .collect()
+}
+
+/// The limit an account has used up, in words ("5-hour limit"), once its usage says so.
+pub fn used_up(agent: Agent, account: &str, settings: &crate::settings::Settings, cx: &App) -> Option<String> {
+    let plans = plans(settings, cx);
+    let plan = plans.iter().find(|plan| plan.agent == agent && plan.account == account)?;
+    let limit = plan.limits.iter().find(|limit| limit.percent >= 100.)?;
+    Some(akyba_core::accounts::limit_words(&limit.label))
 }
 
 /// The plan's limit nearest its end: what the status bar shows for it.
@@ -260,9 +370,10 @@ pub fn most_used(limits: &[Limit]) -> Option<&Limit> {
     limits.iter().max_by(|a, b| a.percent.total_cmp(&b.percent))
 }
 
-/// One plan's limits as a card, as the status bar's popover shows them: the agent's mark and
-/// name, then each window, when it resets and a meter. Clicking it reads them again.
-pub fn card(agent: Agent, limits: &[Limit]) -> impl IntoElement {
+/// An agent's plans as a card, as the status bar's popover shows them: the agent's mark and name,
+/// then each account's windows (under its name, when there are several), when each resets and a
+/// meter. Clicking it reads them again.
+pub fn card(agent: Agent, plans: &[Plan]) -> impl IntoElement {
     let title = div()
         .flex()
         .items_center()
@@ -277,7 +388,16 @@ pub fn card(agent: Agent, limits: &[Limit]) -> impl IntoElement {
         .cursor_pointer()
         .on_click(|_, _, cx| refresh(true, cx))
         .child(title)
-        .child(limit_rows(limits))
+        .child(div().flex().flex_col().gap(len(space::SPACE_5)).children(plans.iter().map(|plan| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(len(space::SPACE_2))
+                .children(plan.name.clone().map(|name| {
+                    div().text_scale(text::LABEL).font_weight(FontWeight::MEDIUM).text_color(white(1.)).child(name)
+                }))
+                .child(limit_rows(&plan.limits))
+        })))
 }
 
 /// Each limit of a plan: its name, when it resets, how much is used, and a meter.

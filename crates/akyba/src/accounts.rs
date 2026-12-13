@@ -1,0 +1,291 @@
+//! The accounts each agent can start on (Settings → Agents): the agent's own login, the main
+//! account, and the ones added in Akyba (`akyba_core::accounts`). Which ones there are and their
+//! names are settings; who each is logged in as is asked of the agents, off the main thread.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use akyba_core::accounts::{self, Account, MAIN};
+use akyba_core::agents::Agent;
+use gpui_kit::{App, AppContext as _, Global};
+
+use crate::settings::{self, Settings};
+
+/// What the main account is called until it's renamed.
+const MAIN_NAME: &str = "Main";
+
+/// One account an agent can start on, as lists show it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub id: String,
+    pub name: String,
+}
+
+/// `agent`'s accounts, the main one first; only the main one for an agent that can't have others.
+pub fn of(agent: Agent, settings: &Settings) -> Vec<Choice> {
+    let main = Choice { id: MAIN.to_owned(), name: main_name(agent, settings) };
+    let added = settings
+        .accounts
+        .iter()
+        .filter(|account| account.agent == agent && accounts::can_add(agent))
+        .map(|account| Choice { id: account.id.clone(), name: account.name.clone() });
+    std::iter::once(main).chain(added).collect()
+}
+
+/// What `agent`'s main account is called.
+pub fn main_name(agent: Agent, settings: &Settings) -> String {
+    settings.main_account_names.get(&agent).cloned().unwrap_or_else(|| MAIN_NAME.to_owned())
+}
+
+/// The account new `agent` panes start on: the one chosen in Settings while it's still there, else
+/// the main one.
+pub fn default_for(agent: Agent, settings: &Settings) -> String {
+    settings
+        .default_accounts
+        .get(&agent)
+        .filter(|id| settings.accounts.iter().any(|account| account.agent == agent && &account.id == *id))
+        .cloned()
+        .unwrap_or_else(|| MAIN.to_owned())
+}
+
+/// An account's name, or `None` when `agent` has only the one, so there's nothing to tell apart.
+pub fn shown_name(agent: Agent, id: &str, settings: &Settings) -> Option<String> {
+    let all = of(agent, settings);
+    if all.len() < 2 {
+        return None;
+    }
+    all.into_iter().find(|choice| choice.id == id).map(|choice| choice.name)
+}
+
+/// Whether an account keeps its sessions with the main one's: the main account itself, or one that
+/// shares its settings (and so its transcripts) with it.
+pub fn shares_sessions(agent: Agent, id: &str, settings: &Settings) -> bool {
+    id == MAIN || find(agent, id, settings).is_some_and(|account| account.share_settings)
+}
+
+/// Where Akyba keeps the accounts' folders.
+pub fn dir() -> Option<PathBuf> {
+    settings::data_dir().map(|dir| dir.join("accounts"))
+}
+
+/// An added account by its id.
+pub fn find<'a>(agent: Agent, id: &str, settings: &'a Settings) -> Option<&'a Account> {
+    settings.accounts.iter().find(|account| account.agent == agent && account.id == id)
+}
+
+/// An added account's folder; `None` for the main one, which is the agent's own.
+pub fn folder(agent: Agent, id: &str, settings: &Settings) -> Option<PathBuf> {
+    Some(accounts::folder(&dir()?, find(agent, id, settings)?))
+}
+
+/// What a pane runs to start `agent` on the account `id`: `command` with the account's folder set,
+/// and what has to happen first, off the main thread (its folder furnished). The main account's
+/// command is left as it is.
+pub fn prepare(
+    command: &str,
+    agent: Agent,
+    id: &str,
+    settings: &Settings,
+) -> (String, Option<impl FnOnce() + Send + use<>>) {
+    let (Some(account), Some(variable)) = (find(agent, id, settings), accounts::variable(agent)) else {
+        return (command.to_owned(), None);
+    };
+    let Some(folder) = dir().map(|dir| accounts::folder(&dir, account)) else { return (command.to_owned(), None) };
+    let (main, share) = (agent.home(), account.share_settings);
+    let typed = accounts::with_account(command, variable, &folder);
+    let furnish = move || {
+        if let Some(main) = main {
+            let _ = accounts::furnish(&main, &folder, agent, share);
+        }
+    };
+    (typed, Some(furnish))
+}
+
+/// Adds an account named `name` for `agent`, its folder made and furnished; returns it, for the
+/// pane that logs it in.
+pub fn add(agent: Agent, name: &str, share_settings: bool, settings: &mut Settings) -> Option<(Account, PathBuf)> {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos());
+    let account = Account {
+        id: accounts::new_id(&settings.accounts, nanos),
+        agent,
+        name: name.trim().to_owned(),
+        share_settings,
+    };
+    let folder = accounts::folder(&dir()?, &account);
+    if let Some(main) = agent.home() {
+        accounts::furnish(&main, &folder, agent, share_settings).ok()?;
+    }
+    settings.accounts.push(account.clone());
+    Some((account, folder))
+}
+
+/// Renames an account; the main one's name is kept apart, as it has no entry of its own.
+pub fn rename(agent: Agent, id: &str, name: &str, settings: &mut Settings) {
+    let name = name.trim().to_owned();
+    if id == MAIN {
+        settings.main_account_names.insert(agent, name);
+    } else if let Some(account) =
+        settings.accounts.iter_mut().find(|account| account.agent == agent && account.id == id)
+    {
+        account.name = name;
+    }
+}
+
+/// Why `name` can't be an account of `agent`'s besides `id` (itself, when renaming): empty, or
+/// another's.
+pub fn name_problem(agent: Agent, id: Option<&str>, name: &str, settings: &Settings) -> Option<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Some("Give it a name.".to_owned());
+    }
+    of(agent, settings)
+        .iter()
+        .any(|choice| Some(choice.id.as_str()) != id && choice.name.eq_ignore_ascii_case(name))
+        .then(|| format!("{} already has an account called {name}.", agent.name()))
+}
+
+/// Forgets an added account and, off the main thread, logs it out and deletes its folder (Akyba's
+/// own, under `dir`; links in it go, never what they point at).
+pub fn remove(agent: Agent, id: &str, settings: &mut Settings, cx: &mut App) {
+    let Some(index) = settings.accounts.iter().position(|account| account.agent == agent && account.id == id) else {
+        return;
+    };
+    let account = settings.accounts.remove(index);
+    if settings.default_accounts.get(&agent).is_some_and(|default| *default == account.id) {
+        settings.default_accounts.remove(&agent);
+    }
+    let Some(folder) = dir().map(|dir| accounts::folder(&dir, &account)) else { return };
+    let path = crate::lsp::login_path();
+    cx.background_spawn(async move {
+        // Claude Code keeps the token in the Keychain, not the folder: logging out takes it too.
+        if let (Agent::Claude, Some(variable)) = (agent, accounts::variable(agent)) {
+            let _ = std::process::Command::new("claude")
+                .args(["auth", "logout"])
+                .env("PATH", &path)
+                .env(variable, &folder)
+                .output();
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    })
+    .detach();
+}
+
+/// Who an account is logged in as, as its agent says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Login {
+    /// Logged in, with the email when the agent gives one (Claude Code does, Codex doesn't).
+    As(Option<String>),
+    LoggedOut,
+}
+
+/// Who each account is logged in as, by agent and id. Missing: not asked yet.
+#[derive(Default)]
+pub struct Logins(pub HashMap<(Agent, String), Login>);
+
+impl Global for Logins {}
+
+/// Asks each agent's accounts who they're logged in as, off the main thread; Settings shows it.
+/// Spikes make it up instead (`AKYBA_FAKE_ACCOUNTS`).
+pub fn refresh_logins(cx: &mut App) {
+    let settings = settings::load();
+    let agents: Vec<Agent> =
+        crate::agent_choice::ready(cx).into_iter().filter(|agent| accounts::can_add(*agent)).collect();
+    let asked: Vec<(Agent, String, Option<PathBuf>)> = agents
+        .iter()
+        .flat_map(|agent| {
+            of(*agent, &settings)
+                .into_iter()
+                .map(|choice| (*agent, choice.id.clone(), folder(*agent, &choice.id, &settings)))
+        })
+        .collect();
+    if std::env::var_os("AKYBA_FAKE_ACCOUNTS").is_some() || crate::spike::is_automated() {
+        let fake = asked
+            .into_iter()
+            .enumerate()
+            .map(|(index, (agent, id, _))| {
+                let email = match (agent, index) {
+                    (Agent::Codex, _) => None,
+                    (_, 0) => Some("sam@acme.com".to_owned()),
+                    _ => Some("sam@example.com".to_owned()),
+                };
+                ((agent, id), Login::As(email))
+            })
+            .collect();
+        cx.set_global(Logins(fake));
+        return;
+    }
+    let path = crate::lsp::login_path();
+    cx.spawn(async move |cx| {
+        let found = cx
+            .background_spawn(async move {
+                asked
+                    .into_iter()
+                    .map(|(agent, id, folder)| {
+                        let login = match accounts::logged_in_as(agent, folder.as_deref(), &path) {
+                            Some(email) => Login::As(Some(email).filter(|email| !email.is_empty())),
+                            None => Login::LoggedOut,
+                        };
+                        ((agent, id), login)
+                    })
+                    .collect::<HashMap<_, _>>()
+            })
+            .await;
+        cx.update(|cx| {
+            cx.set_global(Logins(found));
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+}
+
+/// Who `agent`'s account `id` is logged in as, once asked.
+pub fn login(agent: Agent, id: &str, cx: &App) -> Option<Login> {
+    cx.try_global::<Logins>()?.0.get(&(agent, id.to_owned())).cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with_accounts() -> Settings {
+        let mut settings = Settings::default();
+        settings.accounts = vec![
+            Account { id: "a1".to_owned(), agent: Agent::Claude, name: "Work".to_owned(), share_settings: true },
+            Account { id: "b2".to_owned(), agent: Agent::Codex, name: "Team".to_owned(), share_settings: true },
+        ];
+        settings
+    }
+
+    #[test]
+    fn each_agent_lists_its_own_accounts_the_main_one_first() {
+        let settings = with_accounts();
+        let names = |agent| of(agent, &settings).into_iter().map(|choice| choice.name).collect::<Vec<_>>();
+        assert_eq!(names(Agent::Claude), ["Main", "Work"]);
+        assert_eq!(names(Agent::Codex), ["Main", "Team"]);
+        assert_eq!(names(Agent::Antigravity), ["Main"]);
+        assert_eq!(shown_name(Agent::Antigravity, MAIN, &settings), None, "one account: nothing to tell apart");
+        assert_eq!(shown_name(Agent::Claude, "a1", &settings).as_deref(), Some("Work"));
+    }
+
+    #[test]
+    fn the_default_is_the_main_account_unless_one_still_there_was_chosen() {
+        let mut settings = with_accounts();
+        assert_eq!(default_for(Agent::Claude, &settings), MAIN);
+        settings.default_accounts.insert(Agent::Claude, "a1".to_owned());
+        assert_eq!(default_for(Agent::Claude, &settings), "a1");
+        settings.default_accounts.insert(Agent::Codex, "a1".to_owned());
+        assert_eq!(default_for(Agent::Codex, &settings), MAIN, "another agent's account isn't Codex's");
+    }
+
+    #[test]
+    fn names_are_unique_per_agent_and_the_main_one_can_be_renamed() {
+        let mut settings = with_accounts();
+        assert!(name_problem(Agent::Claude, None, "work", &settings).is_some());
+        assert!(name_problem(Agent::Claude, Some("a1"), "Work", &settings).is_none(), "its own name");
+        assert!(name_problem(Agent::Codex, None, "Work", &settings).is_none(), "Codex has no Work");
+        assert!(name_problem(Agent::Claude, None, "  ", &settings).is_some());
+        rename(Agent::Claude, MAIN, "Personal", &mut settings);
+        assert_eq!(main_name(Agent::Claude, &settings), "Personal");
+        assert_eq!(main_name(Agent::Codex, &settings), "Main");
+    }
+}

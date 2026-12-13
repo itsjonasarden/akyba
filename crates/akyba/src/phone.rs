@@ -595,6 +595,10 @@ impl Phones {
                     self.send(client, &ToPhone::Failed { message: "It isn't asking that any more.".into() });
                 }
             }
+            FromPhone::ContinueOn { pane, account } => {
+                let nothing = "That account can't carry on now.";
+                self.act(client, &pane, PhoneAction::ContinueOn(account), nothing, cx);
+            }
             FromPhone::FixCi { pane } => {
                 self.act(client, &pane, PhoneAction::FixCi, "No checks failed on its pull request.", cx);
             }

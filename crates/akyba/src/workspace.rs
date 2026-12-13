@@ -196,6 +196,26 @@ pub enum SessionFile {
 /// and its fresh worktree with the commit it was made at.
 type AutomationRun = (String, i64, bool, Option<(PathBuf, String)>);
 
+/// A pane whose agent stopped at its account's limit, and the same agent's other accounts it can
+/// carry on with: what the pane's strip offers. Never acted on without you.
+pub struct LimitOffer {
+    pub agent: Agent,
+    /// The account that ran out, by name.
+    pub from: String,
+    /// Which limit, in words: "5-hour limit".
+    pub limit: String,
+    /// The accounts to carry on with: logged in, and not at a limit themselves.
+    pub to: Vec<crate::accounts::Choice>,
+}
+
+/// What the panes' limit offers remember: the ones put away (until the pane's agent starts again)
+/// and the pane whose list of accounts is open.
+#[derive(Default)]
+struct LimitOffers {
+    dismissed: HashSet<TabId>,
+    choosing: Option<TabId>,
+}
+
 /// Told the pane an agent started in, or none when it didn't start: what a phone waits on.
 pub type Started = Box<dyn FnOnce(Option<TabId>, &mut gpui_kit::App)>;
 
@@ -206,6 +226,8 @@ pub enum PhoneAction {
     SendCheckFailure(String),
     /// Asks the agent in the pane's checkout (or a new one) to resolve its conflicts, with this.
     ResolveConflicts(String),
+    /// Carries on on another account of the same agent, by its id.
+    ContinueOn(String),
 }
 
 /// Runs `act` on the workspace of the window in front, else of the first window open, for what
@@ -461,6 +483,17 @@ pub struct Workspace {
     /// When Akyba started (or found) a tab's agent, in Unix seconds: a Codex session that began in
     /// its folder since then is its own.
     started_at: HashMap<TabId, i64>,
+    /// The account each tab's agent was started on, by its id (`akyba_core::accounts::MAIN` for the
+    /// agent's own login).
+    accounts: HashMap<TabId, String>,
+    /// The account New agent picked for the next start of that agent, used up by it.
+    next_account: Option<(Agent, String)>,
+    /// The agent (and account, when known) the next pane Akyba opens is for: its shell gets the
+    /// account's folder in its environment, so nothing needs typing.
+    opening_for: Option<(Agent, Option<String>)>,
+    /// The agent and account each pane's shell was opened for.
+    pane_accounts: HashMap<TabId, (Agent, String)>,
+    limit_offers: LimitOffers,
     /// When each tab's foreground program was last looked up, to find an agent typed by hand without
     /// running `ps` on every title change.
     program_checked: HashMap<TabId, Instant>,
@@ -1444,6 +1477,18 @@ impl Workspace {
         .detach();
     }
 
+    /// Hands each call from the agents' hooks to `handle_hook`, for as long as the window is open.
+    fn hear_hooks(calls: async_channel::Receiver<HookCall>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            while let Ok(call) = calls.recv().await {
+                if this.update(cx, |this, cx| this.handle_hook(call, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     #[expect(clippy::too_many_lines, reason = "the window's state, one field to a line")]
     pub fn new(project: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self::keep_fresh(window, cx);
@@ -1465,14 +1510,7 @@ impl Workspace {
         .detach();
         let (bridge, calls) = start_bridge().unzip();
         if let Some(calls) = calls {
-            cx.spawn(async move |this, cx| {
-                while let Ok(call) = calls.recv().await {
-                    if this.update(cx, |this, cx| this.handle_hook(call, cx)).is_err() {
-                        break;
-                    }
-                }
-            })
-            .detach();
+            Self::hear_hooks(calls, cx);
         }
         let roots = HashMap::from([(project.clone(), Self::root_views(&project, window, cx))]);
         let editor = Self::new_editor(window, cx);
@@ -1492,6 +1530,11 @@ impl Workspace {
             started: HashMap::new(),
             program_checked: HashMap::new(),
             started_at: HashMap::new(),
+            accounts: HashMap::new(),
+            next_account: None,
+            opening_for: None,
+            pane_accounts: HashMap::new(),
+            limit_offers: LimitOffers::default(),
             routine_tabs: HashMap::new(),
             teams: HashMap::new(),
             also_in: Vec::new(),
@@ -2480,6 +2523,7 @@ impl Workspace {
     /// `None`, the pane is a plain terminal.
     pub fn start_here(&mut self, agent: Option<Agent>, window: &mut Window, cx: &mut Context<Self>) {
         self.group_for_work("", window, cx);
+        self.opening_for = agent.map(|agent| (agent, None));
         if let Some(tab) = self.open_terminal(Placement::New, window, cx)
             && let Some(agent) = agent
         {
@@ -2526,6 +2570,7 @@ impl Workspace {
         } else {
             (repo.to_owned(), false)
         };
+        self.opening_for = agent.map(|agent| (agent, None));
         let tab = self.spawn_terminal(&cwd, window, cx)?;
         // In the group showing, as the Tickets panel starts it; a phone's start in another repo goes
         // in that repo's Ungrouped.
@@ -2595,6 +2640,7 @@ impl Workspace {
             })
             .flatten();
         let cwd = fresh.as_ref().map_or_else(|| folder.clone(), |(dir, _, _)| dir.clone());
+        self.opening_for = Some((routine.agent, None));
         let tab = self.spawn_terminal(&cwd, window, cx)?;
         self.place_new(tab);
         self.names.insert(tab, routine.name.clone());
@@ -2670,9 +2716,117 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let Some(command) = crate::session::resume_command(agent, id) else { return };
+        self.opening_for = Some((agent, None));
         let Some(tab) = self.spawn_terminal(folder, window, cx) else { return };
         self.place_new(tab);
         self.type_into(tab, &command, cx);
+        self.after_layout_change(window, cx);
+    }
+
+    /// The agent in `tab` and the account it was started on, when Akyba started it.
+    pub fn account_in(&self, tab: TabId) -> Option<(Agent, String)> {
+        Some((self.agent_in(tab)?, self.accounts.get(&tab)?.clone()))
+    }
+
+    /// The pane in front's agent and account, for the status bar's usage.
+    pub fn focused_account(&self) -> Option<(Agent, String)> {
+        self.account_in(self.focused_tab()?)
+    }
+
+    /// The account the next start of `agent` is on: the one picked in New agent, else its default.
+    pub fn next_account(&self, agent: Agent) -> String {
+        match &self.next_account {
+            Some((picked, account)) if *picked == agent => account.clone(),
+            _ => crate::accounts::default_for(agent, &self.settings),
+        }
+    }
+
+    /// Picks the account the next start of `agent` is on (New agent's account choice); `None`
+    /// forgets a pick, so the default is used again.
+    pub fn pick_account(&mut self, pick: Option<(Agent, String)>, cx: &mut Context<Self>) {
+        self.next_account = pick;
+        cx.notify();
+    }
+
+    /// Opens a pane that logs `agent` in to a new account, its folder in `folder`: the agent's own
+    /// login, there to follow, pointed at the folder.
+    pub fn log_in_account(&mut self, agent: Agent, folder: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(login), Some(variable)) =
+            (akyba_core::accounts::login_command(agent), akyba_core::accounts::variable(agent))
+        else {
+            return;
+        };
+        let project = self.project.clone();
+        let Some(tab) = self.spawn_terminal(&project, window, cx) else { return };
+        self.place_new(tab);
+        self.type_into(tab, &akyba_core::accounts::with_account(login, variable, folder), cx);
+        self.after_layout_change(window, cx);
+    }
+
+    /// What a pane offers when its agent stopped at its account's limit: `None` while it works, when
+    /// it's put away, or when the agent has no other account ready to carry on. A spike makes one
+    /// up for every pane (`AKYBA_FAKE_LIMIT=Work`, the account that ran out).
+    pub fn limit_offer(&self, tab: TabId, cx: &gpui_kit::App) -> Option<LimitOffer> {
+        use crate::accounts::Login;
+        if self.limit_offers.dismissed.contains(&tab) {
+            return None;
+        }
+        let settings = &self.settings;
+        let fake = std::env::var("AKYBA_FAKE_LIMIT").ok();
+        let (agent, account, limit) = if let Some(name) = fake {
+            let agent = Agent::Claude;
+            let account = crate::accounts::of(agent, settings).into_iter().find(|choice| choice.name == name)?.id;
+            (agent, account, "5-hour limit".to_owned())
+        } else {
+            let agent = self.agent_in(tab)?;
+            if matches!(self.tab_state(tab, cx), AgentState::Working | AgentState::Shell) {
+                return None;
+            }
+            let account = self.accounts.get(&tab).cloned().unwrap_or_else(|| akyba_core::accounts::MAIN.to_owned());
+            let on_screen = || {
+                let screen = self.terminals.get(&tab)?.read(cx).terminal().screen_text();
+                akyba_core::accounts::limit_on_screen(&screen).map(str::to_owned)
+            };
+            let limit = crate::usage::used_up(agent, &account, settings, cx).or_else(on_screen)?;
+            (agent, account, limit)
+        };
+        let all = crate::accounts::of(agent, settings);
+        let from = all.iter().find(|choice| choice.id == account)?.name.clone();
+        let to: Vec<crate::accounts::Choice> = all
+            .into_iter()
+            .filter(|choice| choice.id != account)
+            .filter(|choice| !matches!(crate::accounts::login(agent, &choice.id, cx), Some(Login::LoggedOut)))
+            .filter(|choice| crate::usage::used_up(agent, &choice.id, settings, cx).is_none())
+            .collect();
+        (!to.is_empty()).then_some(LimitOffer { agent, from, limit, to })
+    }
+
+    /// Puts a pane's limit offer away, until its agent starts again.
+    fn dismiss_limit_offer(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        self.limit_offers.dismissed.insert(tab);
+        self.limit_offers.choosing = None;
+        cx.notify();
+    }
+
+    /// Carries on, in a new pane in the same folder, with what stopped at its limit in `tab`, on
+    /// `account`, another of the same agent's: the same session when both keep their sessions in
+    /// one place, else a new one told to carry on. The pane that stopped stays as it was.
+    pub fn continue_on(&mut self, tab: TabId, account: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(offer) = self.limit_offer(tab, cx) else { return };
+        let Some(to) = offer.to.iter().find(|choice| choice.id == account).cloned() else { return };
+        let agent = self.agent_in(tab).unwrap_or(Agent::Claude);
+        let from = self.accounts.get(&tab).cloned().unwrap_or_else(|| akyba_core::accounts::MAIN.to_owned());
+        let Some(cwd) = self.terminals.get(&tab).map(|view| view.read(cx).cwd.clone()) else { return };
+        let session = self.sessions.get(&tab).filter(|(of, _)| *of == agent).map(|(_, id)| id.clone());
+        let both = crate::accounts::shares_sessions(agent, &from, &self.settings)
+            && crate::accounts::shares_sessions(agent, &to.id, &self.settings);
+        let command = akyba_core::accounts::carry_on(agent, session.as_deref(), both, settings::shell_quote);
+        self.dismiss_limit_offer(tab, cx);
+        self.opening_for = Some((agent, Some(to.id.clone())));
+        let Some(new) = self.spawn_terminal(&cwd, window, cx) else { return };
+        self.place_new(new);
+        self.note(new, &format!("Carries on from {}, which hit its {}.", offer.from, offer.limit), cx);
+        self.type_into(new, &command, cx);
         self.after_layout_change(window, cx);
     }
 
@@ -2831,9 +2985,10 @@ impl Workspace {
                 continue;
             }
             self.furnish_worktree(&dir, fresh);
+            let agent = agents.get(number).copied().unwrap_or(Agent::Claude);
+            self.opening_for = Some((agent, None));
             let Some(tab) = self.spawn_terminal(&dir, window, cx) else { continue };
             self.place_new(tab);
-            let agent = agents.get(number).copied().unwrap_or(Agent::Claude);
             let mut command = agent.start(Some(task), settings::shell_quote);
             if fresh && let Some(setup) = self.setup_for(tab, &dir, cx) {
                 command = format!("{setup} && {command}");
@@ -2941,13 +3096,14 @@ impl Workspace {
             }
             self.go_to_tab(tab, window, cx);
         } else {
+            let agent = crate::agent_choice::current(cx);
+            self.opening_for = Some((agent, None));
             let Some(tab) = self.spawn_terminal(&checkout, window, cx) else { return };
             if self.layout.is_empty() {
                 self.layout.add_tab(tab, None);
             } else {
                 self.layout.split_right(tab, None);
             }
-            let agent = crate::agent_choice::current(cx);
             self.type_into(tab, &agent.start(Some(message), settings::shell_quote), cx);
             self.after_layout_change(window, cx);
         }
@@ -2995,12 +3151,35 @@ impl Workspace {
         let Some(view) = self.terminals.get(&tab).cloned() else { return };
         // The agent it starts, after any setup that runs first (`setup && codex '…'`), read before
         // it's started with the person's own command, which Akyba may not recognise.
-        if let Some(agent) = command.rsplit("&& ").next().and_then(Agent::of_command) {
+        let agent = command.rsplit("&& ").next().and_then(Agent::of_command);
+        let mut command = crate::agent_choice::as_typed(command, cx);
+        let mut furnish = None;
+        if let Some(agent) = agent {
             self.started.insert(tab, agent);
             self.started_at.insert(tab, crate::worktrees_view::now());
+            // On the account the pane was opened for, already in its shell's environment; in a
+            // pane Akyba didn't open for it, on the account New agent picked or the agent's
+            // default, set for this command alone. The folder is made ready first, off the main
+            // thread.
+            let picked = match self.next_account.take() {
+                Some((picked, account)) if picked == agent => account,
+                _ => crate::accounts::default_for(agent, &self.settings),
+            };
+            let opened_for =
+                self.pane_accounts.get(&tab).filter(|(opened, _)| *opened == agent).map(|(_, id)| id.clone());
+            let account = opened_for.clone().unwrap_or(picked);
+            let (typed, ready) = crate::accounts::prepare(&command, agent, &account, &self.settings);
+            if opened_for.is_none() {
+                command = typed;
+            }
+            furnish = ready;
+            self.accounts.insert(tab, account);
+            self.limit_offers.dismissed.remove(&tab);
         }
-        let command = crate::agent_choice::as_typed(command, cx);
         cx.spawn(async move |_, cx| {
+            if let Some(furnish) = furnish {
+                cx.background_spawn(async move { furnish() }).await;
+            }
             cx.background_executor().timer(std::time::Duration::from_millis(600)).await;
             let () = view.update(cx, |view, _| view.write(format!("{command}\r").into_bytes()));
         })
@@ -4385,6 +4564,7 @@ impl Workspace {
     fn spawn_terminal(&mut self, cwd: &Path, window: &mut Window, cx: &mut Context<Self>) -> Option<TabId> {
         self.next_tab += 1;
         let tab = TabId(self.next_tab);
+        let opening = self.opening_for.take();
         let mut env: Vec<(String, String)> = vec![
             ("TERM".into(), "xterm-256color".into()),
             ("COLORTERM".into(), "truecolor".into()),
@@ -4404,6 +4584,17 @@ impl Workspace {
             // Its name before Akyba, for repositories that already read it.
             env.push(("SATURN_PORT".into(), port.to_string()));
             self.ports.insert(checkout, port);
+        }
+        // A pane opened for an agent on an added account has the account's folder in its shell's
+        // environment, so the agent finds its login there without anything typed.
+        if let Some((agent, account)) = opening {
+            let account = account.unwrap_or_else(|| self.next_account(agent));
+            if let (Some(folder), Some(variable)) =
+                (crate::accounts::folder(agent, &account, &self.settings), akyba_core::accounts::variable(agent))
+            {
+                env.push((variable.into(), folder.display().to_string()));
+            }
+            self.pane_accounts.insert(tab, (agent, account));
         }
         // Claude sessions in this pane load the Akyba plugin and report to this window only.
         if let (Some(bridge), Some(plugin)) = (&self.bridge, plugin_dir()) {
@@ -4489,11 +4680,16 @@ impl Workspace {
         let mut tabs = Vec::new();
         for saved_tab in saved {
             let cwd = if saved_tab.cwd.is_dir() { saved_tab.cwd.clone() } else { fallback.to_owned() };
+            // A session to resume resumes on the account it ran on.
+            let agent = saved_tab.agent.unwrap_or(Agent::Claude);
+            if saved_tab.session.is_some() {
+                let account = saved_tab.account.clone().unwrap_or_else(|| akyba_core::accounts::MAIN.to_owned());
+                self.opening_for = Some((agent, Some(account)));
+            }
             let Some(tab) = self.spawn_terminal(&cwd, window, cx) else { continue };
             if let Some(name) = &saved_tab.name {
                 self.names.insert(tab, name.clone());
             }
-            let agent = saved_tab.agent.unwrap_or(Agent::Claude);
             // The session stays the tab's until another starts there, so a tab not resumed this
             // time still offers it after the next start.
             if let Some(id) = saved_tab.session.clone() {
@@ -4547,6 +4743,7 @@ impl Workspace {
                 name: self.names.get(&tab).cloned(),
                 session: self.sessions.get(&tab).map(|(_, id)| id.clone()),
                 agent: self.sessions.get(&tab).map(|(agent, _)| *agent),
+                account: self.accounts.get(&tab).cloned(),
             })
             .collect()
     }
@@ -4724,6 +4921,8 @@ impl Workspace {
     /// Keeps an agent's steps (from its task list) and context (from its transcript) current.
     fn forget(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
         self.terminals.remove(&tab);
+        self.accounts.remove(&tab);
+        self.pane_accounts.remove(&tab);
         self.unseen.remove(&tab);
         self.names.remove(&tab);
         self.checkouts.remove(&tab);
@@ -4920,6 +5119,11 @@ impl Workspace {
             pull_request: self.pull_request_of(tab).map(protocol::PullRequest::of),
             checks,
             review_comments: self.review_notes.get(&tab).map_or(0, ReviewNotes::count),
+            limit: self.limit_offer(tab, cx).map(|offer| protocol::LimitOffer {
+                from: offer.from,
+                limit: offer.limit,
+                to: offer.to.into_iter().map(|choice| protocol::Account { id: choice.id, name: choice.name }).collect(),
+            }),
         }
     }
 
@@ -4933,6 +5137,13 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         match action {
+            PhoneAction::ContinueOn(account) => {
+                let offered = self.limit_offer(tab, cx).is_some_and(|offer| offer.to.iter().any(|to| to.id == account));
+                if offered {
+                    self.continue_on(tab, &account, window, cx);
+                }
+                offered
+            }
             PhoneAction::FixCi => {
                 let failed = self.pull_request_of(tab).is_some_and(|pr| pr.checks.state() == Some(ChecksState::Failed));
                 if failed {
@@ -4986,6 +5197,7 @@ impl Workspace {
         if !self.projects.iter().any(|project| project == repo) {
             return None;
         }
+        self.opening_for = agent.map(|agent| (agent, None));
         let tab = self.spawn_terminal(repo, window, cx)?;
         if repo == self.page {
             self.layout.add_tab(tab, None);
@@ -5538,7 +5750,8 @@ impl Workspace {
         let tab = |cell: CellId| self.layout.cell(cell).map(|cell| cell.active);
         match which {
             OpenMenu::Pane(cell) => {
-                let mut facts = self.work_facts(cell, cx);
+                let mut facts = self.limit_facts(cell, cx);
+                facts.extend(self.work_facts(cell, cx));
                 let label = (!facts.is_empty()).then_some("This work");
                 facts.extend(self.group_facts(cell, cx));
                 (label, facts)
@@ -5667,6 +5880,7 @@ impl Workspace {
                     )
                     .child(self.render_pane_actions(cell, cx)),
             )
+            .children(self.render_limit_offer(cell, cx))
             .child(
                 chrome::well()
                     .id(("body", cell_id.key()))
@@ -5691,6 +5905,98 @@ impl Workspace {
             );
         // The ring is lit and still: nothing redraws a pane while it waits for you.
         pane.into_any_element()
+    }
+
+    /// The strip over a pane whose agent stopped at its account's limit: what ran out, in words, and
+    /// one button to carry on with another of the agent's accounts (a ⌄ beside it when there are
+    /// several), then a quiet ✕ that puts it away.
+    fn render_limit_offer(&self, cell: &Cell, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let tab = cell.active;
+        let offer = self.limit_offer(tab, cx)?;
+        let key = cell.id.key();
+        let first = offer.to.first()?.clone();
+        let several = offer.to.len() > 1;
+        // A spike opens the list of accounts (`AKYBA_LIMIT_CHOICES=1`).
+        let spiked = std::env::var_os("AKYBA_LIMIT_CHOICES").is_some();
+        let choosing = (self.limit_offers.choosing == Some(tab) || spiked) && several;
+        let list = choosing.then(|| {
+            // The accounts alone, each with the agent's mark, under what picking one does.
+            let agent = offer.agent;
+            let accounts = offer.to.iter().map(|choice| {
+                let (id, workspace) = (choice.id.clone(), cx.weak_entity());
+                let mark = chrome::agent_mark(agent, icon::SM, theme::color(color::INK_MUTED));
+                menu::Fact::new(mark, choice.name.clone()).act(move |window, cx| {
+                    let _ = workspace.update(cx, |this, cx| this.continue_on(tab, &id, window, cx));
+                })
+            });
+            let facts = std::iter::once(menu::Fact::heading("Continue on")).chain(accounts).collect();
+            let workspace = cx.weak_entity();
+            let dismiss = move |_: &mut Window, cx: &mut gpui_kit::App| {
+                let _ = workspace.update(cx, |this, cx| {
+                    this.limit_offers.choosing = None;
+                    cx.notify();
+                });
+            };
+            menu::render("limit-offer-menu", None, facts, Vec::new(), |_, _, _| {}, dismiss, cx)
+        });
+        let carry_on =
+            chrome::quiet_button(("limit-continue", key), "square-arrow-right", format!("Continue on {}", first.name))
+                .on_click(cx.listener(move |this, _, window, cx| this.continue_on(tab, &first.id, window, cx)));
+        let more = several.then(|| {
+            div()
+                .relative()
+                .child(
+                    chrome::icon_button(("limit-accounts", key), "chevron-down", true)
+                        .tooltip(chrome::tip("Continue on another account"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.limit_offers.choosing =
+                                if this.limit_offers.choosing == Some(tab) { None } else { Some(tab) };
+                            cx.notify();
+                        })),
+                )
+                .children(list)
+        });
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(len(space::SPACE_2))
+                // A strip of its own, under a hairline as the editor's is; its ✕ on the pane's close ✕.
+                .border_t_1()
+                .border_color(chrome::line::inside())
+                .pl(len(space::SPACE_4))
+                .py(len(space::SPACE_1))
+                .text_scale(text::LABEL)
+                .text_color(theme::color(color::INK_MUTED))
+                .child(div().flex_1().min_w_0().truncate().child(format!("{} hit its {}.", offer.from, offer.limit)))
+                .child(carry_on)
+                .children(more)
+                .child(
+                    chrome::icon_button(("limit-dismiss", key), "x", true)
+                        .tooltip(chrome::tip("Not now"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.dismiss_limit_offer(tab, cx))),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The pane's ⋯ lines for carrying on past its account's limit, the strip's choices again.
+    fn limit_facts(&self, cell: CellId, cx: &mut Context<Self>) -> Vec<menu::Fact> {
+        let Some(tab) = self.layout.cell(cell).map(|cell| cell.active) else { return Vec::new() };
+        let Some(offer) = self.limit_offer(tab, cx) else { return Vec::new() };
+        offer
+            .to
+            .iter()
+            .map(|choice| {
+                let (id, workspace) = (choice.id.clone(), cx.weak_entity());
+                menu::Fact::new(faint("square-arrow-right"), format!("Continue on {}", choice.name))
+                    .detail(format!("{} hit its {}", offer.from, offer.limit))
+                    .act(move |window, cx| {
+                        let _ = workspace.update(cx, |this, cx| this.continue_on(tab, &id, window, cx));
+                    })
+            })
+            .collect()
     }
 
     /// A divider between rows or cells: the grid's gap, draggable. A double click makes its two

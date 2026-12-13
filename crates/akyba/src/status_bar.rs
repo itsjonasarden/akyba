@@ -44,8 +44,8 @@ pub struct StatusBar {
     watched: Option<EntityId>,
     editor_changes: Subscription,
     file_watch: Option<Subscription>,
-    /// The agent whose plan's card is open over the bar.
-    usage_open: Option<Agent>,
+    /// The agent and account whose item has the agent's card open over the bar.
+    usage_open: Option<(Agent, String)>,
 }
 
 impl StatusBar {
@@ -68,7 +68,8 @@ impl StatusBar {
             editor_changes: observed,
             file_watch: None,
             // A spike can open Claude's card, to see it.
-            usage_open: std::env::var_os("AKYBA_USAGE_POPOVER").map(|_| Agent::Claude),
+            usage_open: std::env::var_os("AKYBA_USAGE_POPOVER")
+                .map(|_| (Agent::Claude, crate::accounts::default_for(Agent::Claude, &crate::settings::load()))),
         };
         bar.refresh(cx);
         bar
@@ -136,65 +137,98 @@ impl StatusBar {
             .rounded(theme::corner(radius::RADIUS_SM))
     }
 
-    /// Each plan's limit nearest its end, as the agent's mark and a percentage: quiet, orange from
-    /// 80%, red once reached. Pointing at one shows its plan's card above it.
+    /// Each agent's plan, its limit nearest its end, as the agent's mark and a percentage: quiet,
+    /// orange from 80%, red once reached. With several accounts, the one shown is the focused pane's
+    /// (else the default), named, and any other near its limit shows beside it. Pointing at one
+    /// shows the agent's card above it, every account's plan in it.
     fn render_usage(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let shown = self.workspace.upgrade().is_some_and(|workspace| workspace.read(cx).settings().show_usage);
-        if !shown {
+        let Some(workspace) = self.workspace.upgrade() else { return Vec::new() };
+        let workspace = workspace.read(cx);
+        if !workspace.settings().show_usage {
             return Vec::new();
         }
-        crate::usage::plans(cx)
-            .into_iter()
-            .filter_map(|(agent, limits)| {
-                let limit = crate::usage::most_used(&limits)?.clone();
-                let ink = theme::color(if limit.percent >= 100. {
-                    color::RED
-                } else if limit.percent >= 80. {
-                    color::ORANGE
-                } else {
-                    color::INK_MUTED
-                });
-                let open = self.usage_open == Some(agent);
-                let card = open.then(|| {
-                    // Above the bar with a gap, its right edge on the item's, drawn over everything.
-                    // The item fills the bar, so its top is the bar's.
-                    div().absolute().top_0().right_0().child(
-                        gpui_kit::deferred(
-                            gpui_kit::anchored()
-                                .anchor(gpui_kit::Anchor::BottomRight)
-                                .snap_to_window_with_margin(px(8.))
-                                .child(
-                                    // The gap is padding: an anchored card's own margin isn't kept.
-                                    div().pb(len(space::SPACE_2)).child(crate::usage::card(agent, &limits)),
-                                ),
-                        )
-                        .with_priority(1),
-                    )
-                });
-                Some(
-                    Self::item(SharedString::from(format!("usage-{}", agent.name())))
-                        // As tall as the bar, so the card above it clears the bar.
-                        .h(px(HEIGHT))
-                        .rounded_none()
-                        .relative()
-                        .text_color(ink)
-                        .when(open, |item| item.bg(theme::tone(tone::SEPARATOR)))
-                        .child(chrome::agent_mark(agent, icon::SM, ink))
-                        .child(format!("{:.0}%", limit.percent.min(100.)))
-                        // Its card shows as the pointer comes, and goes as it leaves.
-                        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                            if *hovered {
-                                this.usage_open = Some(agent);
-                            } else if this.usage_open == Some(agent) {
-                                this.usage_open = None;
-                            }
-                            cx.notify();
-                        }))
-                        .children(card)
-                        .into_any_element(),
+        let settings = workspace.settings().clone();
+        let focused = workspace.focused_account();
+        let plans = crate::usage::plans(&settings, cx);
+        let mut items = Vec::new();
+        for agent in Agent::ALL {
+            let mine: Vec<crate::usage::Plan> = plans.iter().filter(|plan| plan.agent == agent).cloned().collect();
+            let shown = focused
+                .as_ref()
+                .filter(|(focused, _)| *focused == agent)
+                .map_or_else(|| crate::accounts::default_for(agent, &settings), |(_, account)| account.clone());
+            let shown = if mine.iter().any(|plan| plan.account == shown) {
+                shown
+            } else {
+                mine.first().map(|plan| plan.account.clone()).unwrap_or_default()
+            };
+            for plan in &mine {
+                let Some(limit) = crate::usage::most_used(&plan.limits) else { continue };
+                if plan.account != shown && limit.percent < 80. {
+                    continue;
+                }
+                items.push(self.usage_item(plan, limit.percent, &mine, cx));
+            }
+        }
+        items
+    }
+
+    /// One account's item in the bar: the agent's mark, the account's name when there are several,
+    /// and its fullest limit's percentage; its card above it while pointed at.
+    fn usage_item(
+        &self,
+        plan: &crate::usage::Plan,
+        percent: f64,
+        agent_plans: &[crate::usage::Plan],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let agent = plan.agent;
+        let ink = theme::color(if percent >= 100. {
+            color::RED
+        } else if percent >= 80. {
+            color::ORANGE
+        } else {
+            color::INK_MUTED
+        });
+        let key = (agent, plan.account.clone());
+        let open = self.usage_open.as_ref() == Some(&key);
+        let card = open.then(|| {
+            // Above the bar with a gap, its right edge on the item's, drawn over everything.
+            // The item fills the bar, so its top is the bar's.
+            div().absolute().top_0().right_0().child(
+                gpui_kit::deferred(
+                    gpui_kit::anchored()
+                        .anchor(gpui_kit::Anchor::BottomRight)
+                        .snap_to_window_with_margin(px(8.))
+                        .child(
+                            // The gap is padding: an anchored card's own margin isn't kept.
+                            div().pb(len(space::SPACE_2)).child(crate::usage::card(agent, agent_plans)),
+                        ),
                 )
-            })
-            .collect()
+                .with_priority(1),
+            )
+        });
+        Self::item(SharedString::from(format!("usage-{}-{}", agent.name(), plan.account)))
+            // As tall as the bar, so the card above it clears the bar.
+            .h(px(HEIGHT))
+            .rounded_none()
+            .relative()
+            .text_color(ink)
+            .when(open, |item| item.bg(theme::tone(tone::SEPARATOR)))
+            .child(chrome::agent_mark(agent, icon::SM, ink))
+            .children(plan.name.clone())
+            .child(format!("{:.0}%", percent.min(100.)))
+            // Its card shows as the pointer comes, and goes as it leaves.
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                if *hovered {
+                    this.usage_open = Some(key.clone());
+                } else if this.usage_open.as_ref() == Some(&key) {
+                    this.usage_open = None;
+                }
+                cx.notify();
+            }))
+            .children(card)
+            .into_any_element()
     }
 
     /// The repos' Docker Compose services with ports: shared by every terminal, so they sit here

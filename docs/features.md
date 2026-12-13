@@ -28,6 +28,14 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   (Open a terminal, under the arrow beside New agent, opens a plain one). Or name the work (`fix-login`) and Akyba makes a worktree for it on a branch of
   that name, sets it up with the [worktree recipe](worktree-recipe.md), and starts your agent there.
   It starts the agent Settings → Agents says new agents start; with both on your Mac, ⌥Return starts the other one.
+  When that agent has more than one account, New agent's Account row picks which one it runs on.
+- **Several accounts** per agent (Settings → Agents → Add account): a second Claude Code or Codex
+  login, Work beside Personal, say. Each has a folder of Akyba's, so its login stays its own, and it
+  shares your settings, commands, plugins and sessions with the main one unless you choose otherwise.
+  New agents start on the agent's default account; a pane resumes on the account it ran on.
+  Antigravity signs in once per Mac, so it has one. When an agent stops at its account's limit, its
+  pane offers to continue on another of the agent's accounts (never by itself): a new pane in the same
+  folder carries on, resuming the same session when both accounts share their sessions.
 - **Send to several agents** (the arrow beside New agent): one message, typed into every pane you
   pick. Panes with an agent are picked to begin with; a pane with only a shell starts your agent with
   it, and a busy one (a server, a build) is left alone.
@@ -62,7 +70,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   many are waiting.
 - **Your plans' limits** in the status bar, Claude's, Codex's and Antigravity's: each agent's mark and
   its limit nearest its end (orange from 80%, red once reached); point at one for its card, each window
-  with when it resets. Asked of each agent; offline, they aren't shown. With Akyba's status line on, Claude's come from
+  with when it resets. With several accounts, the card has each account's, and the bar shows the
+  focused pane's account and any other near its limit. Asked of each agent; offline, they aren't shown. With Akyba's status line on, Claude's come from
   what its sessions are already given, so Akyba asks Anthropic for them far less often.
   At 80% and 95% of a limit, a notification says so. With Akyba's status line on (Settings, off to
   begin with), each Claude Code agent shows under its prompt roughly how much of the 5-hour limit it

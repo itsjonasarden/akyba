@@ -28,9 +28,10 @@ pub struct Limit {
     pub resets_at: Option<i64>,
 }
 
-/// Asks Claude Code for the plan's usage. `None` when `claude` isn't there, isn't signed in to a
-/// plan with limits (an API key has none), or doesn't answer.
-pub fn read(path_env: &str) -> Option<Vec<Limit>> {
+/// Asks Claude Code for the plan's usage, of the account in `home` (its `CLAUDE_CONFIG_DIR`) or,
+/// with `None`, the main one. `None` when `claude` isn't there, isn't signed in to a plan with
+/// limits (an API key has none), or doesn't answer.
+pub fn read(path_env: &str, home: Option<&std::path::Path>) -> Option<Vec<Limit>> {
     let request = serde_json::json!({
         "type": "control_request",
         "request_id": REQUEST_ID,
@@ -38,7 +39,11 @@ pub fn read(path_env: &str) -> Option<Vec<Limit>> {
     });
     // No settings, MCP servers or saved session: this asks one question, and the user's hooks
     // shouldn't fire every few minutes for it.
-    let mut child = Command::new("claude")
+    let mut command = Command::new("claude");
+    if let Some(home) = home {
+        command.env("CLAUDE_CONFIG_DIR", home);
+    }
+    let mut child = command
         .args([
             "-p",
             "--input-format",

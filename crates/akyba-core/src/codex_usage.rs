@@ -18,9 +18,10 @@ const REQUEST_ID: i64 = 2;
 /// Starting the app server and asking takes a second or two; past this something is wrong.
 const TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Asks Codex for the plan's limits. `None` when `codex` isn't there, isn't signed in to a plan
-/// with limits, or doesn't answer.
-pub fn read(path_env: &str) -> Option<Vec<Limit>> {
+/// Asks Codex for the plan's limits, of the account in `home` (its `CODEX_HOME`) or, with `None`,
+/// the main one. `None` when `codex` isn't there, isn't signed in to a plan with limits, or doesn't
+/// answer.
+pub fn read(path_env: &str, home: Option<&std::path::Path>) -> Option<Vec<Limit>> {
     let requests = [
         json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
                 "params": { "clientInfo": { "name": "akyba", "version": env!("CARGO_PKG_VERSION") } } }),
@@ -29,7 +30,11 @@ pub fn read(path_env: &str) -> Option<Vec<Limit>> {
         json!({ "jsonrpc": "2.0", "id": REQUEST_ID, "method": "account/rateLimits/read",
                 "params": { "excludeResetCreditDetails": true } }),
     ];
-    let mut child = Command::new("codex")
+    let mut command = Command::new("codex");
+    if let Some(home) = home {
+        command.env("CODEX_HOME", home);
+    }
+    let mut child = command
         .arg("app-server")
         .env("PATH", path_env)
         .current_dir(std::env::temp_dir())

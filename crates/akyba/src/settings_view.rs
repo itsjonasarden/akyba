@@ -102,6 +102,10 @@ struct Row {
     /// A plain line of words instead of a slab: a repo's name with its chevron (open or not), or an
     /// action without one; and what a click on it does.
     plain: Option<(Option<bool>, Toggle)>,
+    /// A faint word after the title: "Default" on the account new agents start on.
+    badge: Option<SharedString>,
+    /// The control alone, without the slab or words: a button under a list (Add account).
+    bare: bool,
 }
 
 impl Row {
@@ -120,12 +124,26 @@ impl Row {
             compact: false,
             group: None,
             plain: None,
+            badge: None,
+            bare: false,
         }
     }
 
     /// A plain line that folds what's under it, its chevron showing which.
     fn folds(mut self, open: bool, toggle: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.plain = Some((Some(open), std::rc::Rc::new(toggle)));
+        self
+    }
+
+    /// A faint word after the title.
+    fn badge(mut self, badge: impl Into<SharedString>) -> Self {
+        self.badge = Some(badge.into());
+        self
+    }
+
+    /// The control alone, on the rows' left edge.
+    fn bare(mut self) -> Self {
+        self.bare = true;
         self
     }
 
@@ -149,6 +167,7 @@ impl Row {
         self.title.to_lowercase().contains(&query)
             || self.detail.to_lowercase().contains(&query)
             || self.section.name().to_lowercase().contains(&query)
+            || self.group.as_ref().is_some_and(|group| group.to_lowercase().contains(&query))
     }
 }
 
@@ -195,6 +214,8 @@ pub struct SettingsView {
     /// change to it failed.
     status_line: bool,
     status_line_problem: Option<String>,
+    /// The account whose ⋯ menu is open, by agent and id.
+    account_menu: Option<(Agent, String)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -251,6 +272,8 @@ impl SettingsView {
         let observed = workspace.upgrade().map(|workspace| cx.observe(&workspace, |_, _, cx| cx.notify()));
         // Phones allowed or removed, the server started or stopped: Settings → Phone shows it.
         let phone = cx.observe_global::<crate::phone::PhoneState>(|_, cx| cx.notify());
+        // Who each account is logged in as arrives after Settings opens.
+        let logins = cx.observe_global::<crate::accounts::Logins>(|_, cx| cx.notify());
         // Spikes open a section by name (`AKYBA_SETTINGS_SECTION=keyboard`).
         let section = std::env::var("AKYBA_SETTINGS_SECTION")
             .ok()
@@ -274,7 +297,13 @@ impl SettingsView {
             note: None,
             status_line: crate::status_line::is_installed(),
             status_line_problem: None,
-            _subscriptions: subscriptions.into_iter().chain(ticket_saves).chain(observed).chain([phone]).collect(),
+            account_menu: None,
+            _subscriptions: subscriptions
+                .into_iter()
+                .chain(ticket_saves)
+                .chain(observed)
+                .chain([phone, logins])
+                .collect(),
         }
     }
 
@@ -582,6 +611,170 @@ impl SettingsView {
             div().text_scale(text::LABEL).text_color(theme::color(color::INK_MUTED)).child(status),
         )
         .under(agent.name())
+    }
+
+    /// `agent`'s accounts, when it's on this Mac: each with who it's logged in as, which one new
+    /// panes start on, Rename and Remove; then Add account. Antigravity has its one, with why.
+    fn accounts(&self, agent: Agent, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
+        if !crate::agent_choice::ready(cx).contains(&agent) {
+            return Vec::new();
+        }
+        if !akyba_core::accounts::can_add(agent) {
+            let row = Row::new(
+                Section::Agents,
+                "One account",
+                "Antigravity signs in once per Mac, so every Antigravity agent here runs on that account.",
+                div(),
+            );
+            return vec![row.under(agent.name())];
+        }
+        let mut rows: Vec<Row> = crate::accounts::of(agent, settings)
+            .into_iter()
+            .enumerate()
+            .map(|(index, account)| self.account_row(agent, index, account, settings, cx))
+            .collect();
+        let workspace = self.workspace.clone();
+        let button =
+            chrome::quiet_button(SharedString::from(format!("add-account-{}", agent.program())), "plus", "Add account")
+                .on_click(move |_, window, cx| add_account(&workspace, agent, window, cx));
+        let add =
+            Row::new(Section::Agents, "Add account", format!("Log in to another {} account", agent.name()), button);
+        rows.push(add.bare().under(agent.name()));
+        rows
+    }
+
+    /// One of `agent`'s accounts in Settings: its name, "Default" after it on the one new agents
+    /// start on, who it's logged in as, and a ⋯ with Make default, Rename and Remove (not for the
+    /// main account, the agent's own login). Log in, when it isn't.
+    fn account_row(
+        &self,
+        agent: Agent,
+        index: usize,
+        account: crate::accounts::Choice,
+        settings: &Settings,
+        cx: &mut Context<Self>,
+    ) -> Row {
+        use crate::accounts::Login;
+        let main = account.id == akyba_core::accounts::MAIN;
+        let is_default = account.id == crate::accounts::default_for(agent, settings);
+        let several = crate::accounts::of(agent, settings).len() > 1;
+        let login = crate::accounts::login(agent, &account.id, cx);
+        let detail = match &login {
+            None => "Looking it up…".to_owned(),
+            Some(Login::LoggedOut) => "Not logged in".to_owned(),
+            Some(Login::As(None)) => "Logged in".to_owned(),
+            Some(Login::As(Some(email))) => email.clone(),
+        };
+        let id = SharedString::from(format!("account-{}-{index}", agent.program()));
+        let workspace = self.workspace.clone();
+        let mut controls = div().flex().items_center().gap(len(space::SPACE_1));
+        if !main && matches!(login, Some(Login::LoggedOut)) {
+            let folder = crate::accounts::folder(agent, &account.id, settings);
+            let workspace = workspace.clone();
+            controls = controls.child(
+                chrome::button(SharedString::from(format!("{id}-log-in")), "Log in", None, false).on_click(
+                    move |_, window, cx| {
+                        let Some(folder) = folder.clone() else { return };
+                        window.close_all_dialogs(cx);
+                        let _ =
+                            workspace.update(cx, |workspace, cx| workspace.log_in_account(agent, &folder, window, cx));
+                    },
+                ),
+            );
+        }
+        let key = (agent, account.id.clone());
+        // A spike opens one account's menu by its name (`AKYBA_ACCOUNT_MENU=Work`).
+        let spiked = std::env::var("AKYBA_ACCOUNT_MENU").is_ok_and(|name| name == account.name);
+        let open = self.account_menu.as_ref() == Some(&key) || (spiked && self.account_menu.is_none());
+        let menu = open.then(|| self.account_menu(agent, &account, main, is_default && several, cx));
+        controls = controls.child(
+            div()
+                .relative()
+                .child(
+                    chrome::icon_button(SharedString::from(format!("{id}-more")), "ellipsis", true)
+                        .tooltip(chrome::tip("More"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.account_menu =
+                                if this.account_menu.as_ref() == Some(&key) { None } else { Some(key.clone()) };
+                            cx.notify();
+                        })),
+                )
+                .children(menu),
+        );
+        let row = Row::new(Section::Agents, account.name, detail, controls).under(agent.name());
+        // Which one new agents start on, once there's a choice.
+        if is_default && several { row.badge("Default") } else { row }
+    }
+
+    /// An account's ⋯ menu: Make default (not on the default), Rename, and Remove (asking first;
+    /// never the main account).
+    fn account_menu(
+        &self,
+        agent: Agent,
+        account: &crate::accounts::Choice,
+        main: bool,
+        is_default: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let mark = |name: &'static str| chrome::icon(name, icon::SM, theme::color(color::INK_MUTED));
+        let view = cx.entity().downgrade();
+        let close = move |cx: &mut App| {
+            let _ = view.update(cx, |this, cx| {
+                this.account_menu = None;
+                cx.notify();
+            });
+        };
+        let mut facts = Vec::new();
+        if !is_default {
+            let (workspace, id, close) = (self.workspace.clone(), account.id.clone(), close.clone());
+            facts.push(crate::menu::Fact::new(mark("circle-check"), "Make default").act(move |_, cx| {
+                close(cx);
+                let id = id.clone();
+                let _ = workspace.update(cx, |workspace, cx| {
+                    workspace.change_settings(
+                        |settings| {
+                            settings.default_accounts.insert(agent, id);
+                        },
+                        cx,
+                    );
+                });
+            }));
+        }
+        {
+            let (workspace, id, name, close) =
+                (self.workspace.clone(), account.id.clone(), account.name.clone(), close.clone());
+            facts.push(crate::menu::Fact::new(mark("pencil"), "Rename").act(move |window, cx| {
+                close(cx);
+                rename_account(&workspace, agent, &id, &name, window, cx);
+            }));
+        }
+        if !main {
+            let (workspace, id, name, close) =
+                (self.workspace.clone(), account.id.clone(), account.name.clone(), close.clone());
+            facts.push(crate::menu::Fact::new(mark("trash"), "Remove").act(move |window, cx| {
+                close(cx);
+                let (workspace, removed) = (workspace.clone(), id.clone());
+                chrome::confirm(
+                    format!("Remove {name}?"),
+                    format!(
+                        "Akyba logs it out of {} and forgets it. Agents running on it keep going until they end.",
+                        agent.name()
+                    ),
+                    "Remove",
+                    move |_, cx| {
+                        let removed = removed.clone();
+                        let _ = workspace.update(cx, |workspace, cx| {
+                            let mut settings = workspace.settings().clone();
+                            crate::accounts::remove(agent, &removed, &mut settings, cx);
+                            workspace.change_settings(|now| *now = settings, cx);
+                        });
+                    },
+                    window,
+                    cx,
+                );
+            }));
+        }
+        crate::menu::render_in_dialog("account-menu", facts, move |_, cx| close(cx), cx)
     }
 
     /// What starts Codex and its status line, when Codex is on this Mac.
@@ -1191,10 +1384,13 @@ impl SettingsView {
         // Agents: which one new panes start, then each agent under its own name.
         rows.extend(Self::new_agents_start(cx));
         rows.push(Self::found(Agent::Claude, cx));
+        rows.extend(self.accounts(Agent::Claude, &settings, cx));
         rows.extend(self.claude(&settings, cx).into_iter().map(|row| row.under(Agent::Claude.name())));
         rows.push(Self::found(Agent::Codex, cx));
+        rows.extend(self.accounts(Agent::Codex, &settings, cx));
         rows.extend(self.codex(&settings, cx).into_iter().map(|row| row.under(Agent::Codex.name())));
         rows.push(Self::found(Agent::Antigravity, cx));
+        rows.extend(self.accounts(Agent::Antigravity, &settings, cx));
         rows.extend(self.antigravity(cx).into_iter().map(|row| row.under(Agent::Antigravity.name())));
         rows.extend(self.repos(cx));
         rows.extend(self.terminal(&settings));
@@ -1387,14 +1583,16 @@ impl SettingsView {
         if let Some((open, act)) = row.plain {
             return Self::render_plain(row.title, open, act, index);
         }
+        if row.bare {
+            return div().flex().child(row.control).into_any_element();
+        }
         let words = chrome::slab_words()
             .gap(len(space::SPACE_0))
             .child(
-                div()
+                chrome::name_with_tag(row.title, row.badge)
                     .text_scale(text::LABEL)
                     .line_height(px(text::LABEL.line_height))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(row.title),
+                    .font_weight(FontWeight::MEDIUM),
             )
             .when(!row.detail.is_empty() && !row.compact, |words| {
                 words.child(
@@ -1591,6 +1789,7 @@ pub fn open(
     window: &mut Window,
     cx: &mut App,
 ) {
+    crate::accounts::refresh_logins(cx);
     let view = cx.new(|cx| {
         let mut view = SettingsView::new(workspace, repos, agent_commands, window, cx);
         if let Some(section) = section {
@@ -1598,9 +1797,14 @@ pub fn open(
         }
         view
     });
+    let workspace = view.read(cx).workspace.clone();
     window.open_dialog(cx, move |dialog, _, _| {
         chrome::dialog(dialog, "Settings", akyba_design::size::DIALOG_LARGE, view.clone())
     });
+    // A spike opens Add account for an agent, to see it (`AKYBA_ADD_ACCOUNT=codex`).
+    if let Some(agent) = std::env::var("AKYBA_ADD_ACCOUNT").ok().and_then(|name| Agent::of_program(&name)) {
+        add_account(&workspace, agent, window, cx);
+    }
     // A spike asks to forget the second repository, to see the question (`AKYBA_SETTINGS_FORGET=1`).
     if std::env::var_os("AKYBA_SETTINGS_FORGET").is_some() {
         chrome::confirm(
@@ -1612,6 +1816,140 @@ pub fn open(
             cx,
         );
     }
+}
+
+/// Add account: a name to tell it apart and whether it shares the main account's settings, then
+/// a pane where the agent logs in to it. Settings closes, so the login is in front.
+fn add_account(workspace: &WeakEntity<Workspace>, agent: Agent, window: &mut Window, cx: &mut App) {
+    let name = cx.new(|cx| InputState::new(window, cx).placeholder("Work, Personal…"));
+    name.update(cx, |name, cx| name.focus(window, cx));
+    let share = std::rc::Rc::new(std::cell::Cell::new(true));
+    let problem: std::rc::Rc<std::cell::RefCell<Option<String>>> = std::rc::Rc::default();
+    let workspace = workspace.clone();
+    window.open_dialog(cx, move |dialog, _, _| {
+        let submit = {
+            let (name, share, problem, workspace) = (name.clone(), share.clone(), problem.clone(), workspace.clone());
+            move |window: &mut Window, cx: &mut App| {
+                let typed = name.read(cx).value().to_string();
+                let Some(entity) = workspace.upgrade() else { return };
+                if let Some(why) = crate::accounts::name_problem(agent, None, &typed, entity.read(cx).settings()) {
+                    *problem.borrow_mut() = Some(why);
+                    window.refresh();
+                    return;
+                }
+                let mut settings = entity.read(cx).settings().clone();
+                let Some((_, folder)) = crate::accounts::add(agent, &typed, share.get(), &mut settings) else {
+                    *problem.borrow_mut() = Some("Akyba couldn't make the account's folder.".to_owned());
+                    window.refresh();
+                    return;
+                };
+                window.close_all_dialogs(cx);
+                entity.update(cx, |workspace, cx| {
+                    workspace.change_settings(|now| *now = settings, cx);
+                    workspace.log_in_account(agent, &folder, window, cx);
+                });
+            }
+        };
+        let on_ok = submit.clone();
+        let shared = share.get();
+        let toggle = share.clone();
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap(len(space::SPACE_4))
+            .child(
+                div()
+                    .text_scale(text::LABEL)
+                    .text_color(theme::color(color::INK_MUTED))
+                    .child(format!("A name to tell it apart. A pane opens where {} asks you to log in.", agent.name())),
+            )
+            .child(
+                div().flex().flex_col().gap(len(space::SPACE_2)).child(chrome::input(&name)).children(
+                    problem
+                        .borrow()
+                        .clone()
+                        .map(|why| div().text_scale(text::LABEL).text_color(theme::color(color::RED)).child(why)),
+                ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(len(space::SPACE_4))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_scale(text::LABEL)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child("Share settings with the main account"),
+                            )
+                            .child(
+                                div()
+                                    .text_scale(text::META)
+                                    .text_color(theme::color(color::INK_MUTED))
+                                    .child("Its settings, commands, plugins and sessions. Only the login is its own."),
+                            ),
+                    )
+                    .child(chrome::switch("account-share", shared, move |on: &bool, window, _| {
+                        toggle.set(*on);
+                        window.refresh();
+                    })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(len(space::SPACE_3))
+                    .child(
+                        chrome::button("account-cancel", "Cancel", None, false)
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        chrome::button("account-log-in", "Log in", None, true)
+                            .on_click(move |_, window, cx| submit(window, cx)),
+                    ),
+            );
+        chrome::dialog(dialog, format!("Add {} account", agent.name()), akyba_design::size::DIALOG_SMALL, content)
+            .on_ok(move |_, window, cx| {
+                on_ok(window, cx);
+                false
+            })
+    });
+}
+
+/// Rename: the account's new name, unique among the agent's.
+fn rename_account(
+    workspace: &WeakEntity<Workspace>,
+    agent: Agent,
+    id: &str,
+    name: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (workspace, id) = (workspace.clone(), id.to_owned());
+    crate::files_view::ask_name(
+        "Rename account",
+        format!("What this {} account is called wherever it shows.", agent.name()),
+        name.to_owned(),
+        "Rename",
+        window,
+        cx,
+        move |typed, _, cx| {
+            let Some(entity) = workspace.upgrade() else { return Ok(()) };
+            if let Some(why) = crate::accounts::name_problem(agent, Some(&id), &typed, entity.read(cx).settings()) {
+                return Err(why);
+            }
+            entity.update(cx, |workspace, cx| {
+                workspace.change_settings(|settings| crate::accounts::rename(agent, &id, &typed, settings), cx);
+            });
+            Ok(())
+        },
+    );
 }
 
 /// The worktree switches' ids, one per repo listed (the open one and the recent ones).

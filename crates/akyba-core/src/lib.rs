@@ -2,6 +2,7 @@
 //! and what each is doing, how to read the signals they send to their terminals, and the file tree with its git state. Everything
 //! here is unit-tested.
 
+pub mod accounts;
 pub mod agent_activity;
 pub mod agent_state;
 pub mod agents;

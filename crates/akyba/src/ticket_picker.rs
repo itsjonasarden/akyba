@@ -76,6 +76,8 @@ fn open_dialog(
     let _ = connected;
     // A spike opens the group chip's list (`AKYBA_GROUP_CHIP=1`).
     CHOOSING.set(std::env::var_os("AKYBA_GROUP_CHIP").is_some());
+    // And the account chip's (`AKYBA_ACCOUNT_CHIP=1`).
+    ACCOUNT_CHOOSING.set(std::env::var_os("AKYBA_ACCOUNT_CHIP").is_some());
     // Screenshots type their name up front.
     let typed = std::env::var("AKYBA_NEW_AGENT_QUERY").unwrap_or_default();
     let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(typed));
@@ -87,6 +89,8 @@ fn open_dialog(
         let _ = refresh.update(cx, |workspace, cx| {
             // Each time it opens, the work starts in the group showing until a new one is picked.
             workspace.choose_destination(crate::workspace::Destination::GroupShowing, cx);
+            // And on the agent's default account, until another is picked.
+            workspace.pick_account(None, cx);
             workspace.refresh_tickets(cx);
         });
     });
@@ -121,11 +125,12 @@ fn open_dialog(
             // whole.
             .on_modifiers_changed(|_, window, _| window.refresh())
             // The field, and the rows under it, on the dialog's one inset and the field's width.
-            .child(div().relative().child(crate::chrome::input(&search).px(len(FIELD_INSET))).child(group_chip(
-                &workspace,
-                (),
-                cx,
-            )))
+            .child(
+                div()
+                    .relative()
+                    .child(crate::chrome::input(&search).px(len(FIELD_INSET)))
+                    .child(field_chips(&workspace, cx)),
+            )
             .children(also_in_row(&workspace, cx))
             .children(note.map(|note| {
                 div()
@@ -196,11 +201,93 @@ fn group_chip(workspace: &Entity<Workspace>, (): (), cx: &App) -> impl IntoEleme
             cx,
         )
     });
-    // Plain words and a chevron at the field's end, on the field's own padding: part of the field,
-    // not a second control.
-    div().absolute().top_0().bottom_0().right(len(FIELD_INSET)).flex().items_center().child(
+    div()
+        .id("group-chip")
+        .relative()
+        .flex()
+        .items_center()
+        .gap(len(space::SPACE_1))
+        .cursor_pointer()
+        .text_scale(text::LABEL)
+        .text_color(theme::color(if open { color::INK } else { color::INK_MUTED }))
+        .hover(|s| s.text_color(theme::color(color::INK)))
+        .child(label)
+        .child(crate::chrome::icon("chevron-down", icon::SM, theme::color(color::INK_FAINT)))
+        .on_click(|_, window, _| {
+            CHOOSING.set(!CHOOSING.get());
+            ACCOUNT_CHOOSING.set(false);
+            window.refresh();
+        })
+        .children(list)
+}
+
+/// The field's chips at its end, on the field's own padding: plain words and a chevron, part of
+/// the field, not more controls. The account ("as Work"), when the agent has more than one, then
+/// the group.
+fn field_chips(workspace: &Entity<Workspace>, cx: &App) -> impl IntoElement + use<> {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right(len(FIELD_INSET))
+        .flex()
+        .items_center()
+        .gap(len(space::SPACE_4))
+        .children(account_chip(workspace, cx))
+        .child(group_chip(workspace, (), cx))
+}
+
+thread_local! {
+    /// Whether the account chip's list is open.
+    static ACCOUNT_CHOOSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The account the agent starts on ("as Work ⌄"), when the agent new agents start has more than
+/// one: its list holds only that agent's accounts, the default marked.
+fn account_chip(workspace: &Entity<Workspace>, cx: &App) -> Option<impl IntoElement + use<>> {
+    let agent = crate::agent_choice::current(cx);
+    let settings = workspace.read(cx).settings();
+    let accounts = crate::accounts::of(agent, settings);
+    if accounts.len() < 2 {
+        return None;
+    }
+    let picked = workspace.read(cx).next_account(agent);
+    let default = crate::accounts::default_for(agent, settings);
+    let label = accounts.iter().find(|account| account.id == picked).map(|account| format!("as {}", account.name))?;
+    let open = ACCOUNT_CHOOSING.get();
+    let list = open.then(|| {
+        let facts = accounts
+            .into_iter()
+            .map(|account| {
+                let mark: gpui_kit::AnyElement = if account.id == picked {
+                    crate::chrome::icon("circle-check", icon::SM, theme::color(color::INK)).into_any_element()
+                } else {
+                    div().size(px(icon::SM)).into_any_element()
+                };
+                let fact = crate::menu::Fact::new(mark, account.name.clone());
+                let fact = if account.id == default { fact.detail("Default") } else { fact };
+                let weak = workspace.downgrade();
+                fact.act(move |window, cx| {
+                    ACCOUNT_CHOOSING.set(false);
+                    let id = account.id.clone();
+                    let _ = weak.update(cx, |workspace, cx| workspace.pick_account(Some((agent, id)), cx));
+                    window.refresh();
+                })
+            })
+            .collect();
+        crate::menu::render_in_dialog(
+            "account-chip-menu",
+            facts,
+            |window, _| {
+                ACCOUNT_CHOOSING.set(false);
+                window.refresh();
+            },
+            cx,
+        )
+    });
+    Some(
         div()
-            .id("group-chip")
+            .id("account-chip")
             .relative()
             .flex()
             .items_center()
@@ -212,7 +299,8 @@ fn group_chip(workspace: &Entity<Workspace>, (): (), cx: &App) -> impl IntoEleme
             .child(label)
             .child(crate::chrome::icon("chevron-down", icon::SM, theme::color(color::INK_FAINT)))
             .on_click(|_, window, _| {
-                CHOOSING.set(!CHOOSING.get());
+                ACCOUNT_CHOOSING.set(!ACCOUNT_CHOOSING.get());
+                CHOOSING.set(false);
                 window.refresh();
             })
             .children(list),

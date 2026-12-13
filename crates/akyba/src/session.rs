@@ -64,6 +64,9 @@ pub struct SavedTab {
     /// Whose session it is; grids saved before Codex knew only Claude Code.
     #[serde(default)]
     pub agent: Option<Agent>,
+    /// The account it ran on, by its id; missing, the agent's main one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 fn file() -> Option<PathBuf> {

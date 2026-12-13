@@ -1,5 +1,6 @@
 //! Akyba: a terminal grid for running many Claude Code agents side by side.
 
+mod accounts;
 mod agent_choice;
 mod agents_view;
 mod app_view;

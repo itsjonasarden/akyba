@@ -76,6 +76,9 @@ pub enum FromPhone {
     SendReviewComments { pane: String },
     /// Sends a check that failed in the pane's checkout (by its name) to its agent.
     SendCheckFailure { pane: String, check: String },
+    /// Carries on what stopped at its account's limit in the pane, in a new pane on another account
+    /// of the same agent (by its id from the pane's `limit`).
+    ContinueOn { pane: String, account: String },
     /// A new pane in a repo (by its id from `panes`), with an agent started in it or a plain shell;
     /// in one of the repo's groups (by its id) when `group` names one, else in its Ungrouped.
     NewPane {
@@ -581,6 +584,27 @@ pub struct Details {
     /// them to the agent.
     #[serde(skip_serializing_if = "is_zero")]
     pub review_comments: usize,
+    /// The pane's agent stopped at its account's limit, and other accounts of the same agent can
+    /// carry on; [`FromPhone::ContinueOn`] does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<LimitOffer>,
+}
+
+/// An account that ran out, and the same agent's others that can carry on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LimitOffer {
+    /// The account that ran out, by name ("Work").
+    pub from: String,
+    /// Which limit, in words ("5-hour limit").
+    pub limit: String,
+    pub to: Vec<Account>,
+}
+
+/// One of an agent's accounts: its id, for [`FromPhone::ContinueOn`], and its name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Account {
+    pub id: String,
+    pub name: String,
 }
 
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's skip_serializing_if passes a reference")]
@@ -1262,12 +1286,28 @@ mod tests {
             )
         );
         assert_eq!(serde_json::to_string(&Details::default()).expect("serialises"), "{}");
+        let limited = Details {
+            limit: Some(LimitOffer {
+                from: "Work".into(),
+                limit: "5-hour limit".into(),
+                to: vec![Account { id: "main".into(), name: "Personal".into() }],
+            }),
+            ..Details::default()
+        };
+        assert_eq!(
+            serde_json::to_string(&limited).expect("serialises"),
+            r#"{"limit":{"from":"Work","limit":"5-hour limit","to":[{"id":"main","name":"Personal"}]}}"#
+        );
     }
 
     #[test]
     fn reads_the_one_tap_actions() {
         let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
         assert_eq!(read(r#"{"type":"fix_ci","pane":"1-2"}"#), Some(FromPhone::FixCi { pane: "1-2".into() }));
+        assert_eq!(
+            read(r#"{"type":"continue_on","pane":"1-2","account":"main"}"#),
+            Some(FromPhone::ContinueOn { pane: "1-2".into(), account: "main".into() })
+        );
         assert_eq!(
             read(r#"{"type":"send_review_comments","pane":"1-2"}"#),
             Some(FromPhone::SendReviewComments { pane: "1-2".into() })
