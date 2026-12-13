@@ -102,6 +102,15 @@ struct PaneScreen: View {
                     .padding(.horizontal, Spacing.edge)
                     .padding(.bottom, Spacing.between)
             }
+            // Typing a command lists the matching ones right above the box, as the agent's own
+            // prompt does; a tap fills it in, to send or to add to ("/build ABC-123").
+            if pane?.agent != nil, let typed = CommandSuggestions.typed(model.draft) {
+                CommandSuggestions(commands: session.commands[model.paneID]?.commands ?? [], typed: typed) { command in
+                    model.draft = command.name + " "
+                }
+                .padding(.horizontal, Spacing.edge)
+                .padding(.bottom, Spacing.chip)
+            }
             Composer(
                 text: $model.draft,
                 placeholder: pane?.agent == nil ? String(localized: "Run a command…") : String(localized: "Message \(pane?.name ?? "")…"),
@@ -123,7 +132,7 @@ struct PaneScreen: View {
             // For screenshots driven by a script: `-akybaShowMenu pane|switch` opens that menu.
             try? await Task.sleep(for: .seconds(2))
             menus.openOnAppear = UserDefaults.standard.string(forKey: "akybaShowMenu")
-            if UserDefaults.standard.bool(forKey: "akybaShowCommands") { showCommands() }
+            if UserDefaults.standard.bool(forKey: "akybaShowCommands") { model.draft = "/" }
             // `-akybaShowAgent <id>` opens that subagent's conversation.
             if let id = UserDefaults.standard.string(forKey: "akybaShowAgent") {
                 agentsShown = session.conversations[model.paneID]?.agents.first { $0.id == id }
@@ -139,7 +148,7 @@ struct PaneScreen: View {
         .fullScreenCover(item: $page) { PageView(url: $0.url) }
         // Typing "/" first in the box lists the agent's commands, as Claude Code and Codex do.
         .onChange(of: model.draft) { _, draft in
-            if draft == "/", pane?.agent != nil { showCommands() }
+            if draft == "/", pane?.agent != nil { session.askCommands(model.paneID) }
         }
         .task(id: model.paneID) {
             chatUnavailable = false
@@ -164,9 +173,6 @@ struct PaneScreen: View {
                 default: String(localized: "That file couldn't be opened.")
                 }
             }
-        }
-        .onChange(of: session.commands[model.paneID]) { _, list in
-            if list != nil, commandsWanted { commandsWanted = false; showsCommands = true }
         }
         .sheet(item: $picture) { PictureSheet(picture: $0) }
         // A picture dragged in (a screenshot's thumbnail, a photo from another app) goes to the
@@ -206,19 +212,11 @@ struct PaneScreen: View {
             .presentationCornerRadius(0)
             .presentationBackground(theme.palette.ground.color)
         }
-        .sheet(isPresented: $showsCommands) {
-            CommandsSheet(commands: session.commands[model.paneID]?.commands ?? []) { command in
-                model.draft = command.name + " "
-                writing = true
-            }
-            .onDisappear { if model.draft == "/" { writing = true } }
-        }
         .onChange(of: session.notice) { _, notice in
             if notice != nil { Task { try? await Task.sleep(for: .seconds(4)); session.notice = nil } }
         }
     }
 
-    @State private var commandsWanted = false
     /// The subagents listed, or one opened from the conversation.
     @State private var listsAgents = false
     @State private var picture: OpenedPicture?
@@ -228,15 +226,9 @@ struct PaneScreen: View {
     @State private var chatUnavailable = false
     @State private var picking = false
     @State private var picked: PhotosPickerItem?
-    @State private var showsCommands = false
 
     /// The agent's slash commands, from the bottom; one goes into the message box. Known ones show
     /// at once while the Mac reads them again.
-    private func showCommands() {
-        if session.commands[model.paneID] != nil { showsCommands = true } else { commandsWanted = true }
-        session.askCommands(model.paneID)
-    }
-
     /// A picked photo goes at once; a big video over mobile data asks first.
     private func send(_ item: PhotosPickerItem) async {
         guard let ready = await MediaPick.load(item) else {
@@ -494,6 +486,7 @@ private struct AnswerCard: View {
         }
         .buttonStyle(.akyba)
         .accessibilityLabel(Text(spoken))
+        .accessibilityIdentifier("answer-" + title)
     }
 }
 
@@ -554,6 +547,7 @@ private struct Composer: View {
                 .foregroundStyle(theme.palette.ink.color)
                 .lineLimit(1...5)
                 .focused(writing)
+                .accessibilityIdentifier("composer")
                 .submitLabel(.send)
                 .onSubmit(send)
                 // Next to the picture button the button's own touch area is the gap.
@@ -576,6 +570,7 @@ private struct Composer: View {
                 .buttonStyle(.plain)
                 .disabled(!hasText)
                 .accessibilityLabel(Text("Send"))
+                .accessibilityIdentifier("send")
             }
         }
         .frame(minHeight: Size.button)
