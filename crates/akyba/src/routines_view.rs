@@ -1,26 +1,31 @@
-//! Routines (⌘⇧P): agents Akyba starts on a schedule (`akyba_core::routines`), and what each
-//! did: every run, started or missed. A routine opens a pane in its folder, named after it, and
-//! starts Claude with its prompt; a run whose time passed while Akyba was closed shows as missed,
-//! to run by hand. The schedule is looked at every half minute, by one loop for the whole app.
+//! Automations (⌘⌥R; "routines" in the code): agents Akyba starts on a schedule
+//! (`akyba_core::routines`). The dialog lists them on the left, as Settings lists its sections; the
+//! one picked is edited on the right, each change saved as it's made, with its own runs under it.
+//! An automation opens a pane in its repository, named after it, and starts its agent with its
+//! prompt; a run whose time passed while Akyba was closed shows as missed, to run by hand. The
+//! schedule is looked at every half minute, by one loop for the whole app.
 
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use akyba_core::agents::Agent;
 use akyba_core::routines::{self, Book, Routine, Run, Schedule};
-use akyba_design::{color, space};
+use akyba_design::{color, icon, space, tone};
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::input::{InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
+    Action, AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    WeakEntity, Window, actions, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::chrome;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 use crate::workspace::Workspace;
+use akyba_core::layout::TabId;
 use akyba_design::text;
 
 /// How often the schedule is looked at.
@@ -34,13 +39,13 @@ fn book_file() -> Option<PathBuf> {
 }
 
 /// Reads the book. Off the main thread.
-fn read_book() -> Book {
+pub fn read_book() -> Book {
     let _held = BOOK.lock().unwrap_or_else(PoisonError::into_inner);
     book_file().map(|file| Book::load(&file)).unwrap_or_default()
 }
 
 /// Changes the book on disk. Off the main thread.
-fn change_book<T>(change: impl FnOnce(&mut Book) -> T) -> Option<T> {
+pub fn change_book<T>(change: impl FnOnce(&mut Book) -> T) -> Option<T> {
     let _held = BOOK.lock().unwrap_or_else(PoisonError::into_inner);
     let file = book_file()?;
     let mut book = Book::load(&file);
@@ -69,7 +74,9 @@ pub fn start(cx: &mut App) {
                 })
                 .await;
             for (routine, at) in due {
-                cx.update(|cx| run_routine(routine, at, cx));
+                cx.update(|cx| {
+                    let _ = run_routine(routine, at, cx);
+                });
             }
             cx.background_executor().timer(EVERY).await;
         }
@@ -77,20 +84,60 @@ pub fn start(cx: &mut App) {
     .detach();
 }
 
-/// Starts a routine for its time `due` in the window in front (else the first one), and writes the
-/// run down; with no window open, it's missed.
-pub fn run_routine(routine: Routine, due: i64, cx: &mut App) {
-    let started =
-        crate::workspace::in_any(cx, |workspace, window, cx| workspace.start_routine(&routine, due, window, cx));
+/// Starts a routine for its time `due` in the window that has its repository open (else the one in
+/// front, else the first), and writes the run down; with no window open, it's missed. Answers the
+/// window and pane it opened.
+pub fn run_routine(routine: Routine, due: i64, cx: &mut App) -> Option<(AnyWindowHandle, TabId)> {
+    let holder =
+        crate::workspace::all().into_iter().find(|(_, workspace)| workspace.read(cx).repos().contains(&routine.folder));
+    let opened = if let Some((window, workspace)) = holder {
+        window
+            .update(cx, |_, window, cx| {
+                workspace.update(cx, |workspace, cx| workspace.start_routine(&routine, due, window, cx))
+            })
+            .ok()
+            .flatten()
+            .map(|tab| (window, tab))
+    } else {
+        let mut opened = None;
+        crate::workspace::in_any(cx, |workspace, window, cx| {
+            opened = workspace.start_routine(&routine, due, window, cx).map(|tab| (window.window_handle(), tab));
+        });
+        opened
+    };
+    let started = opened.is_some();
     let now = crate::worktrees_view::now();
     cx.background_spawn(async move {
         change_book(|book| {
             if started {
                 book.started(&routine.id, due, now);
             } else {
-                book.runs.push(Run { routine: routine.id.clone(), due, ran: None, session: None });
+                book.runs.push(Run { routine: routine.id.clone(), due, ran: None, session: None, worktree: None });
             }
         })
+    })
+    .detach();
+    opened
+}
+
+/// Notes the fresh worktree a run went in.
+pub fn ran_in(routine: String, due: i64, worktree: PathBuf, cx: &mut App) {
+    cx.background_spawn(async move { change_book(|book| book.ran_in(&routine, due, &worktree)) }).detach();
+}
+
+/// Removes a run's fresh worktree once its pane closed, off the main thread, unless the run left
+/// work there; then it stays, and a notification says why.
+pub fn tidy(dir: PathBuf, base: String, cx: &mut App) {
+    cx.background_spawn(async move {
+        if let Ok(routines::Tidied::Kept(why)) = routines::tidy_fresh_worktree(&dir, &base) {
+            let name = dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            crate::notify::post(
+                &name,
+                &format!("{name} stays"),
+                &format!("The automation's worktree stays: {why}."),
+                false,
+            );
+        }
     })
     .detach();
 }
@@ -100,7 +147,7 @@ pub fn tie_session(routine: String, due: i64, session: String, cx: &mut App) {
     cx.background_spawn(async move { change_book(|book| book.tie_session(&routine, due, &session)) }).detach();
 }
 
-/// How a new routine runs.
+/// How an automation's schedule reads in its control.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Daily,
@@ -108,339 +155,881 @@ enum Kind {
     Every,
 }
 
+const KINDS: [(Kind, &str); 3] =
+    [(Kind::Daily, "Every day"), (Kind::Weekdays, "Weekdays"), (Kind::Every, "Every few hours")];
+const HOURS: [u32; 5] = [1, 2, 4, 6, 12];
+
+actions!(automations, [PauseAutomation, DuplicateAutomation, DeleteAutomation]);
+
+/// What the right side shows: an automation, by its id, or one being drafted.
+#[derive(Clone, PartialEq, Eq)]
+enum Selected {
+    Automation(String),
+    Draft,
+}
+
+/// The picked automation's settings that aren't typed.
+#[derive(Clone)]
+struct Form {
+    kind: Kind,
+    hours: u32,
+    agent: Agent,
+    fresh_worktree: bool,
+    folder: PathBuf,
+}
+
 pub struct RoutinesView {
     workspace: WeakEntity<Workspace>,
-    /// Where a new routine runs: the focused pane's checkout.
+    /// Where a new automation runs to begin with: the focused pane's checkout.
     folder: PathBuf,
+    /// The repositories to pick from: the open ones, then the others Akyba knows.
+    repos: Vec<PathBuf>,
     /// `None` while it's read.
     book: Option<Book>,
+    selected: Option<Selected>,
     name: Entity<InputState>,
     prompt: Entity<TextareaState>,
     at: Entity<InputState>,
-    kind: Kind,
-    hours: u32,
-    said: Option<String>,
+    form: Form,
+    /// Set while the fields are filled from a pick, so filling them isn't saved as an edit.
+    filling: bool,
+    /// What's wrong with what was typed, so it isn't saved.
+    problem: Option<String>,
+    /// The ⋯ menu is open.
+    menu: bool,
+    /// The repository dropdown is open, and what's typed to find one in it.
+    repos_open: bool,
+    repo_search: Entity<InputState>,
+    _edits: [Subscription; 4],
 }
 
 impl RoutinesView {
-    fn new(workspace: WeakEntity<Workspace>, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name, e.g. Morning dependency check"));
+    fn new(
+        workspace: WeakEntity<Workspace>,
+        folder: PathBuf,
+        mut repos: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // The open repositories first, then the others Akyba has opened.
+        for known in crate::settings::load().recent_projects {
+            if !repos.contains(&known) {
+                repos.push(known);
+            }
+        }
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name this automation"));
         let prompt = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("What Claude is asked each time, e.g. Update outdated packages and run the tests")
+                .placeholder("e.g. Update outdated packages and run the tests")
+                .auto_grow(3, 8)
         });
         let at = cx.new(|cx| InputState::new(window, cx).default_value("09:00"));
-        let view = Self { workspace, folder, book: None, name, prompt, at, kind: Kind::Daily, hours: 4, said: None };
-        Self::reload(cx);
+        let repo_search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a repository"));
+        let edited = |this: &mut Self, event: &InputEvent, cx: &mut Context<Self>| {
+            if matches!(event, InputEvent::Change) {
+                this.edited(cx);
+            }
+        };
+        let search = cx.subscribe(&repo_search, |_, _, _: &InputEvent, cx| cx.notify());
+        let edits = [
+            cx.subscribe(&name, move |this, _, event: &InputEvent, cx| edited(this, event, cx)),
+            cx.subscribe(&prompt, move |this, _, event: &InputEvent, cx| edited(this, event, cx)),
+            cx.subscribe(&at, move |this, _, event: &InputEvent, cx| edited(this, event, cx)),
+            search,
+        ];
+        let form = Form {
+            kind: Kind::Daily,
+            hours: 4,
+            agent: crate::agent_choice::current(cx),
+            // A spike shows it on (`AKYBA_AUTOMATIONS_FRESH=1`).
+            fresh_worktree: std::env::var_os("AKYBA_AUTOMATIONS_FRESH").is_some(),
+            folder: folder.clone(),
+        };
+        let view = Self {
+            workspace,
+            folder,
+            repos,
+            book: None,
+            selected: None,
+            name,
+            prompt,
+            at,
+            form,
+            filling: false,
+            problem: None,
+            menu: false,
+            // A spike shows it open (`AKYBA_AUTOMATIONS_REPOS=1`).
+            repos_open: std::env::var_os("AKYBA_AUTOMATIONS_REPOS").is_some(),
+            repo_search,
+            _edits: edits,
+        };
+        Self::reload(window, cx);
         view
     }
 
-    fn reload(cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
+    fn reload(window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
             let book = cx.background_spawn(async { read_book() }).await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.book = Some(book);
+                // Still there, or the first one; a draft stays a draft.
+                let first = this.book.as_ref().and_then(|book| book.routines.first()).map(|routine| routine.id.clone());
+                let keep = match &this.selected {
+                    Some(Selected::Draft) => true,
+                    Some(Selected::Automation(id)) => this.routine(id).is_some(),
+                    None => false,
+                };
+                if !keep {
+                    // A spike opens on a draft (`AKYBA_AUTOMATIONS_DRAFT=1`).
+                    let draft = std::env::var_os("AKYBA_AUTOMATIONS_DRAFT").is_some();
+                    let pick = if draft { Some(Selected::Draft) } else { first.map(Selected::Automation) };
+                    this.select(pick, window, cx);
+                }
                 cx.notify();
             });
         })
         .detach();
     }
 
-    /// Changes the book, then shows it again.
-    fn change(change: impl FnOnce(&mut Book) + Send + 'static, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
+    /// Changes the book, then reads it again.
+    fn change(change: impl FnOnce(&mut Book) + Send + 'static, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
             cx.background_spawn(async move { change_book(change) }).await;
-            let _ = this.update(cx, |_, cx| Self::reload(cx));
+            let _ = this.update_in(cx, |_, window, cx| Self::reload(window, cx));
         })
         .detach();
     }
 
-    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.name.read(cx).value().trim().to_owned();
-        let prompt = self.prompt.read(cx).value().trim().to_owned();
+    fn routine(&self, id: &str) -> Option<&Routine> {
+        self.book.as_ref().and_then(|book| book.routine(id))
+    }
+
+    /// Shows `selected` on the right, its fields filled from it (or empty, for a draft).
+    fn select(&mut self, selected: Option<Selected>, window: &mut Window, cx: &mut Context<Self>) {
+        let routine = match &selected {
+            Some(Selected::Automation(id)) => self.routine(id).cloned(),
+            _ => None,
+        };
+        self.filling = true;
+        let (name, prompt) = routine.as_ref().map_or_else(Default::default, |r| (r.name.clone(), r.prompt.clone()));
+        let at = match routine.as_ref().map(|routine| &routine.schedule) {
+            Some(Schedule::Daily { at, .. }) => at.clone(),
+            _ => "09:00".to_owned(),
+        };
+        self.name.update(cx, |input, cx| input.set_value(name, window, cx));
+        self.prompt.update(cx, |input, cx| input.set_value(prompt, window, cx));
+        self.at.update(cx, |input, cx| input.set_value(at, window, cx));
+        self.form = match &routine {
+            Some(routine) => Form {
+                kind: match routine.schedule {
+                    Schedule::Daily { weekdays: false, .. } => Kind::Daily,
+                    Schedule::Daily { weekdays: true, .. } => Kind::Weekdays,
+                    Schedule::Every { .. } => Kind::Every,
+                },
+                hours: match routine.schedule {
+                    Schedule::Every { hours } => hours,
+                    Schedule::Daily { .. } => 4,
+                },
+                agent: routine.agent,
+                fresh_worktree: routine.fresh_worktree,
+                folder: routine.folder.clone(),
+            },
+            None => Form {
+                kind: Kind::Daily,
+                hours: 4,
+                agent: crate::agent_choice::current(cx),
+                fresh_worktree: std::env::var_os("AKYBA_AUTOMATIONS_FRESH").is_some(),
+                folder: self.folder.clone(),
+            },
+        };
+        self.filling = false;
+        self.selected = selected;
+        self.problem = None;
+        self.menu = false;
+        cx.notify();
+    }
+
+    /// The schedule as the fields have it.
+    fn schedule(&self, cx: &App) -> Schedule {
         let at = self.at.read(cx).value().trim().to_owned();
-        let schedule = match self.kind {
+        match self.form.kind {
             Kind::Daily => Schedule::Daily { at, weekdays: false },
             Kind::Weekdays => Schedule::Daily { at, weekdays: true },
-            Kind::Every => Schedule::Every { hours: self.hours },
-        };
-        let problem = if name.is_empty() {
+            Kind::Every => Schedule::Every { hours: self.form.hours },
+        }
+    }
+
+    /// What's wrong with the fields, if anything.
+    fn check(&self, cx: &App) -> Option<&'static str> {
+        if self.name.read(cx).value().trim().is_empty() {
             Some("Give it a name.")
-        } else if prompt.is_empty() {
-            Some("Say what Claude is asked.")
-        } else if !schedule.is_valid() {
+        } else if self.prompt.read(cx).value().trim().is_empty() {
+            Some("Say what the agent is asked.")
+        } else if !self.schedule(cx).is_valid() {
             Some("The time reads as hours and minutes, like 09:00.")
         } else {
             None
+        }
+    }
+
+    /// A field changed: an automation saves it at once, when it reads; a draft waits for Add.
+    fn edited(&mut self, cx: &mut Context<Self>) {
+        if self.filling {
+            return;
+        }
+        let Some(Selected::Automation(id)) = self.selected.clone() else {
+            cx.notify();
+            return;
         };
-        if let Some(problem) = problem {
-            self.said = Some(problem.to_owned());
+        self.problem = self.check(cx).map(str::to_owned);
+        if self.problem.is_some() {
             cx.notify();
             return;
         }
-        // Unique enough: two routines aren't added in the same nanosecond.
+        let (name, prompt, schedule) = (
+            self.name.read(cx).value().trim().to_owned(),
+            self.prompt.read(cx).value().trim().to_owned(),
+            self.schedule(cx),
+        );
+        let form = self.form.clone();
+        let saved = move |routine: &mut Routine| {
+            routine.name = name;
+            routine.prompt = prompt;
+            routine.schedule = schedule;
+            routine.agent = form.agent;
+            routine.fresh_worktree = form.fresh_worktree;
+            routine.folder = form.folder;
+        };
+        // What's shown changes now; the book on disk off the main thread.
+        if let Some(routine) = self.book.as_mut().and_then(|book| book.routines.iter_mut().find(|r| r.id == id)) {
+            saved.clone()(routine);
+        }
+        cx.background_spawn(async move {
+            change_book(|book| {
+                if let Some(routine) = book.routines.iter_mut().find(|routine| routine.id == id) {
+                    saved(routine);
+                }
+            })
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Changes a setting that isn't typed, then saves as an edit.
+    fn set(&mut self, change: impl FnOnce(&mut Form), cx: &mut Context<Self>) {
+        change(&mut self.form);
+        self.edited(cx);
+    }
+
+    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(problem) = self.check(cx) {
+            self.problem = Some(problem.to_owned());
+            cx.notify();
+            return;
+        }
+        // Unique enough: two automations aren't added in the same nanosecond.
         let made = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         let id = format!("routine-{}", made.as_nanos());
         let routine = Routine {
-            id,
-            name,
-            folder: self.folder.clone(),
-            prompt,
-            schedule,
+            id: id.clone(),
+            name: self.name.read(cx).value().trim().to_owned(),
+            folder: self.form.folder.clone(),
+            prompt: self.prompt.read(cx).value().trim().to_owned(),
+            schedule: self.schedule(cx),
             on: true,
-            agent: crate::agent_choice::current(cx),
+            agent: self.form.agent,
+            fresh_worktree: self.form.fresh_worktree,
         };
-        self.said = Some(format!("Added {}.", routine.name));
-        self.name.update(cx, |name, cx| name.set_value("", window, cx));
-        self.prompt.update(cx, |prompt, cx| prompt.set_value("", window, cx));
-        Self::change(move |book| book.routines.push(routine), cx);
+        self.selected = Some(Selected::Automation(id));
+        Self::change(move |book| book.routines.push(routine), window, cx);
     }
 
-    fn routine_row(index: usize, routine: &Routine, now: i64, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let next = routine
-            .on
-            .then(|| routines::next_time(routine, now))
-            .flatten()
-            .map_or_else(|| "Paused".to_owned(), |next| format!("Next {}", routines::local_label(next)));
-        let mut detail = format!("{} · in {}", routine.schedule.describe(), folder_name(&routine.folder));
-        // Which agent, once there's more than one to tell apart.
-        if crate::agent_choice::ready(cx).len() > 1 {
-            let _ = write!(detail, " · {}", routine.agent.name());
-        }
-        let (toggle_id, remove_id) = (routine.id.clone(), routine.id.clone());
-        let picked = routine.clone();
-        div()
-            .flex()
-            .items_center()
-            .gap(len(space::SPACE_3))
-            .px(len(space::SPACE_2))
-            .py(len(space::SPACE_1))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_scale(text::LABEL)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme::color(if routine.on { color::INK } else { color::INK_FAINT }))
-                            .child(routine.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_scale(text::META)
-                            .text_color(theme::color(color::INK_FAINT))
-                            .child(detail),
-                    ),
-            )
-            .child(div().flex_none().text_scale(text::META).text_color(theme::color(color::INK_MUTED)).child(next))
-            .child(chrome::button(("routine-run", index), "Run now", None, false).on_click(cx.listener(
-                move |_, _, window, cx| {
-                    let routine = picked.clone();
-                    window.close_dialog(cx);
-                    run_routine(routine, crate::worktrees_view::now(), cx);
+    fn pick(&mut self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = false;
+        let Some(Selected::Automation(id)) = self.selected.clone() else { return };
+        let Some(routine) = self.routine(&id).cloned() else { return };
+        let any = action.as_any();
+        if any.is::<PauseAutomation>() {
+            Self::change(
+                move |book| {
+                    if let Some(routine) = book.routines.iter_mut().find(|routine| routine.id == id) {
+                        routine.on = !routine.on;
+                    }
                 },
-            )))
-            .child(
-                chrome::button(("routine-toggle", index), if routine.on { "Pause" } else { "Resume" }, None, false)
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        let id = toggle_id.clone();
+                window,
+                cx,
+            );
+        } else if any.is::<DuplicateAutomation>() {
+            let made = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+            let copy = Routine {
+                id: format!("routine-{}", made.as_nanos()),
+                name: format!("{} copy", routine.name),
+                ..routine
+            };
+            self.selected = Some(Selected::Automation(copy.id.clone()));
+            Self::change(move |book| book.routines.push(copy), window, cx);
+        } else if any.is::<DeleteAutomation>() {
+            let view = cx.weak_entity();
+            chrome::confirm(
+                format!("Delete {}?", routine.name),
+                "It won't run again. Its past runs go with it; panes it opened stay.",
+                "Delete",
+                move |window, cx| {
+                    let id = id.clone();
+                    let _ = view.update(cx, |this, cx| {
+                        this.selected = None;
                         Self::change(
                             move |book| {
-                                if let Some(routine) = book.routines.iter_mut().find(|routine| routine.id == id) {
-                                    routine.on = !routine.on;
-                                }
+                                book.routines.retain(|routine| routine.id != id);
+                                book.runs.retain(|run| run.routine != id);
                             },
+                            window,
                             cx,
                         );
-                    })),
-            )
-            .child(
-                chrome::icon_button(("routine-remove", index), "trash", true)
-                    .tooltip(chrome::tip("Remove the routine; its runs stay listed"))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        let id = remove_id.clone();
-                        Self::change(move |book| book.routines.retain(|routine| routine.id != id), cx);
-                    })),
-            )
+                    });
+                },
+                window,
+                cx,
+            );
+        }
+        cx.notify();
     }
 
-    fn run_row(&self, index: usize, run: &Run, book: &Book) -> impl IntoElement + use<> {
-        let routine = book.routine(&run.routine).cloned();
-        let name = routine.as_ref().map_or_else(|| "A removed routine".to_owned(), |routine| routine.name.clone());
-        let (what, tone) = match run.ran {
-            Some(_) => ("Ran", color::INK_MUTED),
-            None => ("Missed: Akyba wasn't open", color::INK_FAINT),
+    /// A line on the left: its name, then its schedule and repository, and "missed" or "paused".
+    fn render_item(&self, index: usize, routine: &Routine, cx: &mut Context<Self>) -> AnyElement {
+        let selected = self.selected == Some(Selected::Automation(routine.id.clone()));
+        let missed = last_run(self.book.as_ref(), &routine.id).is_some_and(|run| run.ran.is_none());
+        let (word, ink) = match (routine.on, missed) {
+            (false, _) => (Some("paused"), color::INK_FAINT),
+            (true, true) => (Some("missed"), color::ORANGE),
+            _ => (None, color::INK_FAINT),
         };
-        let action = match (&run.ran, &run.session, &routine) {
-            (Some(_), Some(session), Some(routine)) if routine.folder.is_dir() => {
-                let (workspace, folder, session) = (self.workspace.clone(), routine.folder.clone(), session.clone());
-                let agent = routine.agent;
-                Some(chrome::button(("run-resume", index), "Resume", None, false).on_click(move |_, window, cx| {
-                    let _ = workspace
-                        .update(cx, |workspace, cx| workspace.resume_session(&folder, agent, &session, window, cx));
-                    window.close_dialog(cx);
-                }))
-            }
-            (None, _, Some(routine)) => {
-                let routine = routine.clone();
-                Some(chrome::button(("run-again", index), "Run now", None, false).on_click(move |_, window, cx| {
-                    window.close_dialog(cx);
-                    run_routine(routine.clone(), crate::worktrees_view::now(), cx);
-                }))
-            }
-            _ => None,
-        };
+        let id = routine.id.clone();
+        list_line(
+            ("automation", index),
+            selected,
+            routine.name.clone(),
+            format!("{} · {}", routine.schedule.describe(), folder_name(&routine.folder)),
+            word.map(|word| (word, ink)),
+        )
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.select(Some(Selected::Automation(id.clone())), window, cx);
+        }))
+        .into_any_element()
+    }
+
+    fn render_list(&self, book: &Book, cx: &mut Context<Self>) -> AnyElement {
+        let mut list = div().id("automations-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col();
+        for (index, routine) in book.routines.iter().enumerate() {
+            list = list.child(self.render_item(index, routine, cx));
+        }
+        if self.selected == Some(Selected::Draft) {
+            list = list.child(list_line(
+                "automation-draft",
+                true,
+                "New automation".to_owned(),
+                "Not saved yet".to_owned(),
+                None,
+            ));
+        }
         div()
+            .flex_none()
+            .w(px(236.))
             .flex()
-            .items_center()
-            .gap(len(space::SPACE_3))
-            .px(len(space::SPACE_2))
-            .min_h(len(chrome::CONTROL_HEIGHT))
+            .flex_col()
+            .child(list)
             .child(
+                div().flex_none().pt(len(space::SPACE_1)).border_t_1().border_color(chrome::line::inside()).child(
+                    div()
+                        .id("automation-new")
+                        .flex()
+                        .items_center()
+                        .gap(len(space::SPACE_2))
+                        .h(len(chrome::CONTROL_HEIGHT))
+                        .px(len(space::SPACE_2))
+                        .cursor_pointer()
+                        .text_scale(text::LABEL)
+                        .text_color(theme::color(color::INK_MUTED))
+                        .hover(|style| style.text_color(theme::color(color::INK)))
+                        .child(chrome::icon("plus", icon::SM, theme::color(color::INK_MUTED)))
+                        .child("New automation")
+                        .on_click(cx.listener(|this, _, window, cx| this.select(Some(Selected::Draft), window, cx))),
+                ),
+            )
+            .into_any_element()
+    }
+
+    /// The name, typed in place, and for a saved automation Run now (primary when its last run was
+    /// missed) and its ⋯.
+    fn render_header(&self, routine: Option<&Routine>, cx: &mut Context<Self>) -> AnyElement {
+        let mut header =
+            div().flex().flex_none().items_center().gap(len(space::SPACE_3)).pb(len(space::SPACE_2)).child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_scale(text::LABEL)
-                    .text_color(theme::color(color::INK))
-                    .child(name),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_scale(text::META)
-                    .text_color(theme::color(color::INK_FAINT))
-                    .child(routines::local_label(run.due)),
-            )
-            .child(div().flex_none().w(px(180.)).text_scale(text::META).text_color(theme::color(tone)).child(what))
-            .child(div().flex_none().w(px(96.)).flex().justify_end().children(action))
+                    .text_scale(text::TITLE)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    // The title's size: an input sets its own, in steps of 7/8 of what it's given.
+                    .child(
+                        Input::new(&self.name)
+                            .appearance(false)
+                            .with_size(gpui_kit::component::Size::Size(px(text::TITLE.size / 0.875))),
+                    ),
+            );
+        if let Some(routine) = routine {
+            let missed = last_run(self.book.as_ref(), &routine.id).is_some_and(|run| run.ran.is_none());
+            let run = routine.clone();
+            header = header
+                .child(chrome::button("automation-run", "Run now", None, missed).on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    let _ = run_routine(run.clone(), crate::worktrees_view::now(), cx);
+                }))
+                .child(self.render_menu(routine, cx));
+        }
+        header.into_any_element()
     }
 
-    fn form(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        const KINDS: [(Kind, &str); 3] =
-            [(Kind::Daily, "Every day"), (Kind::Weekdays, "Weekdays"), (Kind::Every, "Every few hours")];
-        const HOURS: [u32; 5] = [1, 2, 4, 6, 12];
+    /// The picked automation, or the draft: its name, Run now and ⋯, its settings, its runs.
+    fn render_detail(&self, cx: &mut Context<Self>) -> AnyElement {
+        let draft = self.selected == Some(Selected::Draft);
+        let routine = match &self.selected {
+            Some(Selected::Automation(id)) => self.routine(id).cloned(),
+            _ => None,
+        };
+        let now = crate::worktrees_view::now();
+        let header = self.render_header(routine.as_ref(), cx);
+        let mut rows = div().flex().flex_col().gap(len(space::SPACE_1));
+        rows = rows.child(slab("What the agent is asked", None, Textarea::new(&self.prompt).into_any_element(), true));
+        rows = rows.child(slab("Agent", None, self.render_agents(cx), false));
+        rows = rows.child(slab("Repository", None, self.render_repos(cx), false));
+        let next = if routine.as_ref().is_some_and(|routine| !routine.on) {
+            "Paused".to_owned()
+        } else {
+            let probe = Routine {
+                id: String::new(),
+                name: String::new(),
+                folder: PathBuf::new(),
+                prompt: String::new(),
+                schedule: self.schedule(cx),
+                on: true,
+                agent: self.form.agent,
+                fresh_worktree: false,
+            };
+            routines::next_time(&probe, now).map_or_else(String::new, |next| {
+                let label = routines::local_label(next);
+                if draft { format!("First run: {label}") } else { format!("Next: {label}") }
+            })
+        };
+        rows = rows.child(slab("Schedule", Some(next), self.render_schedule(cx), false));
         let view = cx.weak_entity();
-        let kinds = chrome::selector(
-            "routine-kind",
-            &KINDS.map(|(_, label)| gpui_kit::SharedString::from(label)),
-            KINDS.iter().position(|(kind, _)| *kind == self.kind).unwrap_or(0),
-            move |index, _, cx| {
+        rows = rows.child(slab(
+            "Run in a fresh worktree",
+            Some(
+                "Each run gets its own worktree, removed when its pane closes unless the run left work there."
+                    .to_owned(),
+            ),
+            chrome::switch("automation-fresh", self.form.fresh_worktree, move |on, _, cx| {
+                let on = *on;
+                let _ = view.update(cx, |this, cx| this.set(|form| form.fresh_worktree = on, cx));
+            }),
+            false,
+        ));
+        let mut detail = div()
+            .id("automation-detail")
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .pr(len(space::SPACE_2))
+            .child(header)
+            .child(rows)
+            .children(self.problem.clone().map(|problem| {
+                div().pt(len(space::SPACE_2)).text_scale(text::META).text_color(theme::color(color::RED)).child(problem)
+            }));
+        if let Some(routine) = &routine {
+            detail = detail.child(self.render_runs(routine, cx));
+        }
+        if draft {
+            detail = detail.child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(len(space::SPACE_3))
+                    .pt(len(space::SPACE_4))
+                    .child(chrome::button("automation-cancel", "Cancel", None, false).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            let first = this.book.as_ref().and_then(|book| book.routines.first()).map(|r| r.id.clone());
+                            this.select(first.map(Selected::Automation), window, cx);
+                        },
+                    )))
+                    .child(
+                        chrome::button("automation-add", "Add automation", None, true)
+                            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
+                    ),
+            );
+        }
+        detail.into_any_element()
+    }
+
+    fn render_menu(&self, routine: &Routine, cx: &mut Context<Self>) -> AnyElement {
+        let items: Vec<crate::menu::Item> = vec![
+            Some((
+                if routine.on { "circle-dot" } else { "rotate-ccw" },
+                if routine.on { "Pause" } else { "Resume" },
+                Box::new(PauseAutomation),
+            )),
+            Some(("files", "Duplicate", Box::new(DuplicateAutomation))),
+            None,
+            Some(("trash", "Delete", Box::new(DeleteAutomation))),
+        ];
+        let (picked, dismissed) = (cx.weak_entity(), cx.weak_entity());
+        div()
+            .relative()
+            .child(
+                chrome::icon_button("automation-menu", "ellipsis", true)
+                    .tooltip(chrome::tip("Pause, duplicate or delete"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.menu = !this.menu;
+                        cx.notify();
+                    })),
+            )
+            .children(self.menu.then(|| {
+                crate::menu::render(
+                    "automation-menu-lines",
+                    None,
+                    Vec::new(),
+                    items,
+                    move |action, window, cx| {
+                        let _ = picked.update(cx, |this, cx| this.pick(action.as_ref(), window, cx));
+                    },
+                    move |_, cx| {
+                        let _ = dismissed.update(cx, |this, cx| {
+                            this.menu = false;
+                            cx.notify();
+                        });
+                    },
+                    cx,
+                )
+            }))
+            .into_any_element()
+    }
+
+    /// The agents ready on this Mac, each by its mark and name.
+    fn render_agents(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut track = chrome::track().p(len(space::SPACE_0));
+        for agent in crate::agent_choice::ready(cx) {
+            let on = agent == self.form.agent;
+            track = track.child(
+                chrome::track_item(("automation-agent", agent as usize), on)
+                    .px(len(space::SPACE_3))
+                    .child(chrome::agent_mark(
+                        agent,
+                        icon::SM,
+                        theme::color(if on { color::INK } else { color::INK_MUTED }),
+                    ))
+                    .child(agent.name())
+                    .on_click(cx.listener(move |this, _, _, cx| this.set(|form| form.agent = agent, cx))),
+            );
+        }
+        track.into_any_element()
+    }
+
+    /// The automation's repository, as a dropdown of those Akyba knows; past a few, a field on top
+    /// finds one by name.
+    fn render_repos(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut repos = self.repos.clone();
+        if !repos.contains(&self.form.folder) {
+            repos.insert(0, self.form.folder.clone());
+        }
+        let field = chrome::dropdown("automation-repository", folder_name(&self.form.folder), self.repos_open)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.repos_open = !this.repos_open;
+                this.repo_search.update(cx, |search, cx| search.set_value("", window, cx));
+                cx.notify();
+            }));
+        if !self.repos_open {
+            return field.into_any_element();
+        }
+        let many = repos.len() > 6;
+        let typed = self.repo_search.read(cx).value().trim().to_lowercase();
+        let rows = repos
+            .into_iter()
+            .filter(|repo| typed.is_empty() || folder_name(repo).to_lowercase().contains(&typed))
+            .enumerate()
+            .map(|(index, repo)| {
+                let chosen = repo == self.form.folder;
+                chrome::dropdown_row(("automation-repository-row", index), folder_name(&repo), chosen)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.repos_open = false;
+                        let folder = repo.clone();
+                        this.set(|form| form.folder = folder, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        let search = many.then(|| chrome::input(&self.repo_search).into_any_element());
+        let view = cx.weak_entity();
+        field
+            .child(chrome::dropdown_list("automation-repositories", search, rows, move |_, cx| {
                 let _ = view.update(cx, |this, cx| {
-                    this.kind = KINDS[index].0;
+                    this.repos_open = false;
                     cx.notify();
                 });
-            },
-        );
-        let when = if self.kind == Kind::Every {
+            }))
+            .into_any_element()
+    }
+
+    /// Every day, weekdays or every few hours, and the time or the hours.
+    fn render_schedule(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut kinds = chrome::track().p(len(space::SPACE_0));
+        for (index, (kind, label)) in KINDS.iter().enumerate() {
+            let kind = *kind;
+            kinds = kinds.child(
+                chrome::track_item(("automation-kind", index), kind == self.form.kind)
+                    .px(len(space::SPACE_3))
+                    .child(*label)
+                    .on_click(cx.listener(move |this, _, _, cx| this.set(|form| form.kind = kind, cx))),
+            );
+        }
+        let when = if self.form.kind == Kind::Every {
             let view = cx.weak_entity();
             chrome::selector(
-                "routine-hours",
-                &HOURS.map(|count| gpui_kit::SharedString::from(format!("{count} h"))),
-                HOURS.iter().position(|count| *count == self.hours).unwrap_or(0),
+                "automation-hours",
+                &HOURS.map(|count| SharedString::from(format!("{count} h"))),
+                HOURS.iter().position(|count| *count == self.form.hours).unwrap_or(0),
                 move |index, _, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        this.hours = HOURS[index];
-                        cx.notify();
-                    });
+                    let _ = view.update(cx, |this, cx| this.set(|form| form.hours = HOURS[index], cx));
                 },
             )
         } else {
-            div().w(px(90.)).child(crate::chrome::input(&self.at)).into_any_element()
+            div().w(px(72.)).child(chrome::input(&self.at)).into_any_element()
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(len(space::SPACE_2))
-            .child(crate::chrome::input(&self.name))
-            .child(Textarea::new(&self.prompt).h(px(80.)))
-            .children(crate::agent_choice::row("routine-agent", "Agent", cx))
-            .child(
+        div().flex().items_center().gap(len(space::SPACE_2)).child(kinds).child(when).into_any_element()
+    }
+
+    /// The automation's own runs, newest first: when, how it went, and its pane while it's open.
+    fn render_runs(&self, routine: &Routine, cx: &mut Context<Self>) -> AnyElement {
+        let runs: Vec<Run> = self
+            .book
+            .as_ref()
+            .map(|book| book.runs.iter().rev().filter(|run| run.routine == routine.id).take(20).cloned().collect())
+            .unwrap_or_default();
+        let workspace = self.workspace.upgrade();
+        let mut list = div().flex().flex_col().pt(len(space::SPACE_4)).child(
+            div()
+                .pb(len(space::SPACE_1))
+                .text_scale(text::MICRO)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme::color(color::INK_FAINT))
+                .child("RUNS"),
+        );
+        if runs.is_empty() {
+            list = list.child(
+                div()
+                    .py(len(space::SPACE_1))
+                    .text_scale(text::META)
+                    .text_color(theme::color(color::INK_FAINT))
+                    .child("No runs yet."),
+            );
+        }
+        for (index, run) in runs.into_iter().enumerate() {
+            let pane = workspace.as_ref().and_then(|workspace| workspace.read(cx).pane_of_run(&routine.id, run.due));
+            let (what, ink) = match run.ran {
+                Some(_) => ("Ran", color::INK_BODY),
+                None => ("Missed: Akyba wasn't open", color::ORANGE),
+            };
+            let action = match (pane, &run.session) {
+                (Some(tab), _) => {
+                    let workspace = self.workspace.clone();
+                    Some(quiet_action(("run-open", index), "Open").on_click(move |_, window, cx| {
+                        window.close_dialog(cx);
+                        let _ = workspace.update(cx, |workspace, cx| workspace.go_to_tab(tab, window, cx));
+                    }))
+                }
+                (None, Some(session)) if run.ran.is_some() && routine.folder.is_dir() => {
+                    let (workspace, folder, session, agent) =
+                        (self.workspace.clone(), routine.folder.clone(), session.clone(), routine.agent);
+                    Some(quiet_action(("run-resume", index), "Resume").on_click(move |_, window, cx| {
+                        window.close_dialog(cx);
+                        let _ = workspace
+                            .update(cx, |workspace, cx| workspace.resume_session(&folder, agent, &session, window, cx));
+                    }))
+                }
+                _ => None,
+            };
+            list = list.child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(len(space::SPACE_2))
-                    .child(kinds)
-                    .child(when)
+                    .gap(len(space::SPACE_4))
+                    .h(len(chrome::CONTROL_HEIGHT))
+                    .border_b_1()
+                    .border_color(chrome::line::inside())
+                    .text_scale(text::LABEL)
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_scale(text::META)
+                            .flex_none()
+                            .w(px(150.))
                             .text_color(theme::color(color::INK_MUTED))
-                            .child(
-                                self.said.clone().unwrap_or_else(|| format!("Runs in {}", folder_name(&self.folder))),
-                            ),
+                            .child(routines::local_label(run.due)),
                     )
-                    .child(
-                        chrome::button("routine-add", "Add routine", None, true)
-                            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
-                    ),
+                    .child(div().flex_1().text_color(theme::color(ink)).child(what))
+                    .children(action),
+            );
+        }
+        list.into_any_element()
+    }
+
+    /// No automations yet: what one is, and how to make one.
+    fn render_empty(cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(len(space::SPACE_4))
+            .child(
+                div().max_w(px(520.)).text_center().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(
+                    "An automation starts an agent on a schedule, with the same prompt each time, while Akyba is open: a morning dependency check, a test sweep every few hours.",
+                ),
             )
+            .child(
+                chrome::button("automation-first", "New automation", None, true)
+                    .on_click(cx.listener(|this, _, window, cx| this.select(Some(Selected::Draft), window, cx))),
+            )
+            .into_any_element()
     }
 }
 
 impl Render for RoutinesView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let quiet = |text: &str| {
-            div()
-                .px(len(space::SPACE_2))
-                .py(len(space::SPACE_1))
-                .text_scale(text::LABEL)
-                .text_color(theme::color(color::INK_MUTED))
-                .child(text.to_owned())
+        let frame = div().flex().w_full().h(px(560.));
+        let Some(book) = self.book.clone() else {
+            return frame
+                .child(
+                    div()
+                        .text_scale(text::LABEL)
+                        .text_color(theme::color(color::INK_MUTED))
+                        .child("Reading the automations…"),
+                )
+                .into_any_element();
         };
-        let mut list =
-            div().id("routines").flex().flex_col().gap(len(space::SPACE_0)).max_h(px(520.)).overflow_y_scroll();
-        let now = crate::worktrees_view::now();
-        match self.book.clone() {
-            None => list = list.child(quiet("Reading the routines…")),
-            Some(book) => {
-                list = list.child(heading("Routines"));
-                if book.routines.is_empty() {
-                    list = list.child(quiet("None yet. Akyba starts each one on its schedule while it's open."));
-                }
-                for (index, routine) in book.routines.iter().enumerate() {
-                    list = list.child(Self::routine_row(index, routine, now, cx));
-                }
-                list = list.child(heading("Add a routine")).child(div().px(len(space::SPACE_2)).child(self.form(cx)));
-                if !book.runs.is_empty() {
-                    list = list.child(heading("Runs"));
-                    for (index, run) in book.runs.iter().rev().take(30).enumerate() {
-                        list = list.child(self.run_row(index, run, &book));
-                    }
-                }
-            }
+        if book.routines.is_empty() && self.selected != Some(Selected::Draft) {
+            return frame.child(Self::render_empty(cx)).into_any_element();
         }
-        list
+        frame
+            .gap(len(space::SPACE_5))
+            .child(self.render_list(&book, cx))
+            .child(div().w(px(1.)).h_full().bg(chrome::line::inside()))
+            .child(self.render_detail(cx))
+            .into_any_element()
     }
 }
 
-fn heading(text: &str) -> impl IntoElement {
+/// The newest run of the automation `id`.
+fn last_run<'a>(book: Option<&'a Book>, id: &str) -> Option<&'a Run> {
+    book?.runs.iter().rev().find(|run| run.routine == id)
+}
+
+/// A line of the list on the left: its name, and a faint line under it, with a word after that
+/// in its own ink; picked, outlined as Settings' sections are.
+fn list_line(
+    id: impl Into<gpui_kit::ElementId>,
+    selected: bool,
+    name: String,
+    detail: String,
+    word: Option<(&'static str, akyba_design::Token)>,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
     div()
-        .pt(len(space::SPACE_3))
-        .pb(len(space::SPACE_1))
-        .px(len(space::SPACE_2))
-        .text_scale(text::MICRO)
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme::color(color::INK_FAINT))
-        .child(text.to_uppercase())
+        .id(id)
+        .relative()
+        .group("automation-line")
+        .flex()
+        .flex_col()
+        .px(len(space::SPACE_3))
+        .py(len(space::SPACE_2))
+        .cursor_pointer()
+        .map(|line| {
+            if selected {
+                line.child(chrome::selection())
+            } else {
+                line.child(chrome::hover_outline("automation-line"))
+            }
+        })
+        .child(
+            div()
+                .truncate()
+                .text_scale(text::LABEL)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme::color(if selected { color::INK } else { color::INK_BODY }))
+                .child(name),
+        )
+        .child(
+            div()
+                .flex()
+                .gap(len(space::SPACE_2))
+                .text_scale(text::META)
+                .child(div().min_w_0().truncate().text_color(theme::color(color::INK_FAINT)).child(detail))
+                .children(word.map(|(word, ink)| div().flex_none().text_color(theme::color(ink)).child(word))),
+        )
+}
+
+/// A setting on the right, as Settings draws its rows: its title (and a line under it) on the left
+/// and its control on the right, or under them when `wide`.
+fn slab(title: &'static str, detail: Option<String>, control: AnyElement, wide: bool) -> AnyElement {
+    let words = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .child(div().text_scale(text::LABEL).font_weight(FontWeight::MEDIUM).child(title))
+        .children(detail.filter(|detail| !detail.is_empty()).map(|detail| {
+            div()
+                .text_scale(text::META)
+                .line_height(px(text::META.line_height))
+                .text_color(theme::color(color::INK_MUTED))
+                .child(detail)
+        }));
+    let line =
+        div().relative().pt(len(space::SPACE_3) + px(3.)).pb(len(space::SPACE_3)).px(len(space::SPACE_4)).child(
+            chrome::cut_surface(gpui_kit::transparent_black(), theme::tone(tone::FAINT), 0., 9., chrome::Cut::Row),
+        );
+    if wide {
+        line.flex().flex_col().gap(len(space::SPACE_2)).child(words).child(control).into_any_element()
+    } else {
+        line.flex()
+            .items_center()
+            .justify_between()
+            .gap(len(space::SPACE_6))
+            .child(words)
+            .child(control)
+            .into_any_element()
+    }
+}
+
+/// Words that do something, quiet until the pointer is on them.
+fn quiet_action(id: impl Into<gpui_kit::ElementId>, words: &'static str) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .cursor_pointer()
+        .text_color(theme::color(color::BLUE))
+        .hover(|style| style.text_color(theme::color(color::INK)))
+        .child(words)
 }
 
 fn folder_name(path: &Path) -> String {
     path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
 }
 
-/// Opens Routines; new ones run in `folder`.
-pub fn open(workspace: WeakEntity<Workspace>, folder: PathBuf, window: &mut Window, cx: &mut App) {
-    let view = cx.new(|cx| RoutinesView::new(workspace, folder, window, cx));
+/// Opens Automations; new ones run in `folder` to begin with, and `repos` are the repositories to
+/// pick from.
+pub fn open(workspace: WeakEntity<Workspace>, folder: PathBuf, repos: Vec<PathBuf>, window: &mut Window, cx: &mut App) {
+    let view = cx.new(|cx| RoutinesView::new(workspace, folder, repos, window, cx));
     window.open_dialog(cx, move |dialog, _, _| {
-        chrome::dialog(dialog, "Routines", akyba_design::size::DIALOG_LARGE, view.clone())
+        chrome::dialog(dialog, "Automations", akyba_design::size::DIALOG_LARGE, view.clone())
     });
 }

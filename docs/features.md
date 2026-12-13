@@ -40,11 +40,16 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - **Search sessions** (the arrow beside New agent): every Claude Code, Codex and Antigravity session on this Mac,
   newest first, found by what you asked in it, its title, its folder or its branch. Pick one to
   resume it, with its own agent, in a new pane in its folder, or to go to the pane it's open in.
-- **Routines** (the arrow beside New agent): agents on a schedule, every day, on weekdays or every
-  few hours. While Akyba is open it starts each one on time in a pane named after it, with its
-  prompt, in its folder, with its agent. Every run is listed; one whose time passed while Akyba was
-  closed shows as missed, with Run now, and one that ran can be resumed. Kept in `routines.json`
-  beside the settings.
+- **Automations** (the arrow beside New agent): agents on a schedule, every day, on weekdays or
+  every few hours. The dialog lists them on the left ("missed" when the last run was, "paused" when
+  so) and shows the one picked on the right, each change saved as it's made: what the agent is
+  asked, which agent (of those ready), its repository, its schedule with the next run, and "Run in a
+  fresh worktree". Run now (blue after a missed run) and its ⋯ (Pause, Duplicate, Delete) sit by its
+  name, and its own runs under it, with Open while a run's pane is open. While Akyba is open it
+  starts each one on time in a pane named after it. With a fresh worktree, each run gets a worktree
+  of its own, named after the automation and its time (`morning-check-20261214-0900`) and set up as
+  a ticket's is; when its pane closes it's removed, unless the run left commits or uncommitted work
+  there, and then a notification says it stays. Kept in `routines.json` beside the settings.
 - **Agent teams** (Claude Code's): a pane whose session leads a team says so in its ⋯: how many are
   in it, how far its tasks are, and unread messages; while messages wait unread, the header shows
   how many in blue. It opens the members, the shared task list with
@@ -67,9 +72,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   Each agent can start with your own alias instead (`cdsk`, in Settings → Agents). A pane shows its
   work (ticket, pull request, preview, comments) in its header only while an agent runs in it.
 
-| ![Search sessions: every Claude Code and Codex session, found by what was asked in it](images/sessions.png) | ![Routines: agents on a schedule, with the runs and a missed one](images/routines.png) |
-| :---------------------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------: |
-|                                             **Search sessions**                                             |                                      **Routines**                                      |
+| ![Search sessions: every Claude Code and Codex session, found by what was asked in it](images/sessions.png) | ![Automations: agents on a schedule, with the runs and a missed one](images/routines.png) |
+| :---------------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------: |
+|                                             **Search sessions**                                             |                                      **Automations**                                      |
 
 ## Terminals
 

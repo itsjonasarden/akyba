@@ -187,6 +187,10 @@ pub enum SessionFile {
     Antigravity(PathBuf),
 }
 
+/// An automation's run in a pane: its id and time, whether its session has been tied to it yet,
+/// and its fresh worktree with the commit it was made at.
+type AutomationRun = (String, i64, bool, Option<(PathBuf, String)>);
+
 /// Told the pane an agent started in, or none when it didn't start: what a phone waits on.
 pub type Started = Box<dyn FnOnce(Option<TabId>, &mut gpui_kit::App)>;
 
@@ -233,7 +237,7 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Best of N: one task, several agents", "git-fork", Box::new(BestOfN)),
         ("Compare attempts", "git-compare", Box::new(CompareAttempts)),
         ("Search sessions and resume one", "text-search", Box::new(SearchSessions)),
-        ("Routines: agents on a schedule", "calendar-clock", Box::new(ShowRoutines)),
+        ("Automations: agents on a schedule", "calendar-clock", Box::new(ShowRoutines)),
         ("Show or hide the sidebar", "panel-left", Box::new(ToggleSidebar)),
         ("Show or hide the editor", "panel-top", Box::new(ToggleEditor)),
         ("Show or hide your tickets", "panel-right", Box::new(ToggleTickets)),
@@ -411,7 +415,10 @@ pub struct Workspace {
     /// running `ps` on every title change.
     program_checked: HashMap<TabId, Instant>,
     /// Panes a routine started, until their session is known: the routine and its time.
-    routine_tabs: HashMap<TabId, (String, i64)>,
+    /// An automation's run in each pane until its session is known (its id and time), and the
+    /// fresh worktree it made with the commit it was made at, until the pane closes: removed then,
+    /// unless the run left work in it.
+    routine_tabs: HashMap<TabId, AutomationRun>,
     /// The agent team each pane's session leads, if any.
     teams: HashMap<TabId, Team>,
     /// The window's other repos the next agent also works in, picked in New agent.
@@ -535,7 +542,7 @@ fn new_agent_menu(github: bool) -> Vec<menu::Item> {
         Some(("send", "Send to several agents", Box::new(SendToSeveral))),
         None,
         Some(("text-search", "Search sessions and resume one", Box::new(SearchSessions))),
-        Some(("calendar-clock", "Routines: agents on a schedule", Box::new(ShowRoutines))),
+        Some(("calendar-clock", "Automations: agents on a schedule", Box::new(ShowRoutines))),
     ]
 }
 
@@ -2446,23 +2453,66 @@ impl Workspace {
         Some(tab)
     }
 
+    /// The pane an automation's run (by its id and time) is still open in.
+    pub fn pane_of_run(&self, routine: &str, due: i64) -> Option<TabId> {
+        self.routine_tabs.iter().find(|(_, run)| run.0 == routine && run.1 == due).map(|(tab, _)| *tab)
+    }
+
     /// Starts a routine for its time `due`: a pane in its folder, named after it, where its agent
     /// starts with its prompt. Its session is tied to the run once a hook tells it.
-    pub fn start_routine(&mut self, routine: &Routine, due: i64, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn start_routine(
+        &mut self,
+        routine: &Routine,
+        due: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<TabId> {
         let there = routine.folder.is_dir();
         let folder = if there { routine.folder.clone() } else { self.project.clone() };
-        let Some(tab) = self.spawn_terminal(&folder, window, cx) else { return };
+        // A fresh worktree for the run, when the automation asks for one, as a ticket gets.
+        let mut problem = None;
+        let fresh = (there && routine.fresh_worktree)
+            .then(|| {
+                let base = git::head(&folder)?;
+                match git::work_worktree(&folder, &akyba_core::routines::fresh_work(&routine.name, due)) {
+                    Ok((dir, made)) => {
+                        self.furnish_worktree(&dir, made);
+                        Some((dir, made, base))
+                    }
+                    Err(why) => {
+                        problem = Some(format!("No fresh worktree, so it runs in the repository itself: {why}"));
+                        None
+                    }
+                }
+            })
+            .flatten();
+        let cwd = fresh.as_ref().map_or_else(|| folder.clone(), |(dir, _, _)| dir.clone());
+        let tab = self.spawn_terminal(&cwd, window, cx)?;
         self.place_new(tab);
         self.names.insert(tab, routine.name.clone());
+        if let Some(problem) = problem {
+            self.note(tab, &problem, cx);
+        }
         if there {
-            self.routine_tabs.insert(tab, (routine.id.clone(), due));
-            self.type_into(tab, &routine.agent.start(Some(&routine.prompt), settings::shell_quote), cx);
-            notify::post(&routine.id, &routine.name, "The routine started.", false);
+            let mut fresh_at = None;
+            let mut command = routine.agent.start(Some(&routine.prompt), settings::shell_quote);
+            if let Some((dir, made, base)) = fresh {
+                // A worktree made just now is set up first, as a ticket's is.
+                if made && let Some(setup) = self.setup_for(tab, &dir, cx) {
+                    command = format!("{setup} && {command}");
+                }
+                crate::routines_view::ran_in(routine.id.clone(), due, dir.clone(), cx);
+                fresh_at = Some((dir, base));
+            }
+            self.routine_tabs.insert(tab, (routine.id.clone(), due, false, fresh_at));
+            self.type_into(tab, &command, cx);
+            notify::post(&routine.id, &routine.name, "The automation started.", false);
         } else {
             let gone = routine.folder.display();
             self.note(tab, &format!("{} didn't start: {gone} isn't there any more.", routine.name), cx);
         }
         self.after_layout_change(window, cx);
+        Some(tab)
     }
 
     /// Reads the team each pane's session leads, off the main thread.
@@ -4116,8 +4166,11 @@ impl Workspace {
             (_, Some(session)) => {
                 self.sessions
                     .insert(tab, (Agent::of_program(&call.agent).unwrap_or(Agent::Claude), session.to_owned()));
-                if let Some((routine, due)) = self.routine_tabs.remove(&tab) {
-                    crate::routines_view::tie_session(routine, due, session.to_owned(), cx);
+                if let Some((routine, due, tied, _)) = self.routine_tabs.get_mut(&tab)
+                    && !*tied
+                {
+                    *tied = true;
+                    crate::routines_view::tie_session(routine.clone(), *due, session.to_owned(), cx);
                 }
             }
             _ => {}
@@ -4560,7 +4613,9 @@ impl Workspace {
         self.started.remove(&tab);
         self.started_at.remove(&tab);
         self.program_checked.remove(&tab);
-        self.routine_tabs.remove(&tab);
+        if let Some((_, _, _, Some((dir, base)))) = self.routine_tabs.remove(&tab) {
+            crate::routines_view::tidy(dir, base, cx);
+        }
         self.teams.remove(&tab);
         self.links.remove(&tab);
         self.pull_requests.remove(&tab);
@@ -6266,7 +6321,8 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &ShowRoutines, window, cx| {
                 let folder = this.focused_checkout(cx);
-                crate::routines_view::open(cx.weak_entity(), folder, window, cx);
+                let repos = this.repos().to_vec();
+                crate::routines_view::open(cx.weak_entity(), folder, repos, window, cx);
             }))
             .on_action(cx.listener(|this, _: &SearchSessions, window, cx| {
                 let open = this.sessions.iter().map(|(tab, (_, id))| (id.clone(), *tab)).collect();

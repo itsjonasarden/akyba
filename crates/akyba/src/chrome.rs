@@ -469,6 +469,86 @@ pub fn clear_button(field: &gpui_kit::Entity<gpui_kit::component::input::InputSt
         .on_click(move |_, window, cx| field.update(cx, |field, cx| field.set_value("", window, cx)))
 }
 
+/// A dropdown: a field showing the chosen value and a chevron; a click opens its list
+/// (`dropdown_list`) of the values to pick from.
+pub fn dropdown(
+    id: impl Into<ElementId>,
+    value: impl Into<SharedString>,
+    open: bool,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .gap(len(space::SPACE_2))
+        .h(len(CONTROL_HEIGHT))
+        .w(px(look().control_column))
+        .px(len(space::SPACE_3))
+        .bg(theme::fill_control())
+        .border_1()
+        .border_color(if open { theme::color(color::INK) } else { line::control() })
+        .cursor_pointer()
+        .text_scale(text::LABEL)
+        .text_color(theme::color(color::INK))
+        .hover(|style| style.border_color(theme::color(color::INK_MUTED)))
+        .child(div().min_w_0().truncate().child(value.into()))
+        .child(icon("chevron-down", icon::SM, theme::color(color::INK_MUTED)))
+}
+
+/// A dropdown's open list, hung under it and drawn over a dialog: `search` on top when it's given
+/// (for a long list), then the values, scrolling past a few. A click outside closes it.
+pub fn dropdown_list(
+    id: &'static str,
+    search: Option<AnyElement>,
+    rows: Vec<AnyElement>,
+    dismiss: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let list = floating(div())
+        .id(id)
+        .flex()
+        .flex_col()
+        .gap(len(space::SPACE_1))
+        .w(px(look().control_column))
+        .mt(len(space::SPACE_1))
+        .p(len(space::SPACE_1))
+        .occlude()
+        .on_mouse_down_out(move |_, window, cx| dismiss(window, cx))
+        .children(search)
+        .child(
+            div()
+                .id((id, 1_usize))
+                .flex()
+                .flex_col()
+                .max_h(px(akyba_design::size::ROW * 7.))
+                .overflow_y_scroll()
+                .children(rows),
+        );
+    div()
+        .absolute()
+        .top_full()
+        .left_0()
+        .child(
+            gpui_kit::deferred(gpui_kit::anchored().snap_to_window_with_margin(px(8.)).child(list)).with_priority(10),
+        )
+        .into_any_element()
+}
+
+/// A value in a dropdown's list, the chosen one outlined as the line you're on.
+pub fn dropdown_row(
+    id: impl Into<ElementId>,
+    value: impl Into<SharedString>,
+    chosen: bool,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    track_item(id, chosen)
+        .justify_start()
+        .px(len(space::SPACE_2))
+        .font_weight(FontWeight::NORMAL)
+        .child(div().min_w_0().truncate().child(value.into()))
+}
+
 /// A text field as tall as every control, so it lines up with the button beside it.
 pub fn input(state: &gpui_kit::Entity<gpui_kit::component::input::InputState>) -> gpui_kit::component::input::Input {
     // The style's height: `Input::h` sets only a multi-line field's.

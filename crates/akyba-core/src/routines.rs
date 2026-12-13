@@ -1,7 +1,11 @@
 //! Scheduled agents: routines Akyba starts on its own, an agent with a prompt in a folder, once a
 //! day or every few hours. Akyba can only start what's due while it's open, so the book keeps every
 //! run, and the ones whose time passed while it was closed (or the Mac slept) show as missed, to run
-//! by hand. Kept in `routines.json` beside Akyba's settings.
+//! by hand. Kept in `routines.json` beside Akyba's settings. People call them automations; the
+//! code keeps its first name, and so does the file, so nothing has to move.
+//!
+//! One can run in a fresh worktree each time: made for the run, named after it and its time, and
+//! removed once its pane closes, unless the run left work there (commits or anything uncommitted).
 
 use std::path::{Path, PathBuf};
 
@@ -131,6 +135,56 @@ pub struct Routine {
     /// The agent it starts; routines made before Codex start Claude Code.
     #[serde(default = "claude")]
     pub agent: crate::agents::Agent,
+    /// Each run gets a worktree of its own, made for it and removed after it when it left nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fresh_worktree: bool,
+}
+
+/// The work a run in a fresh worktree is named after: the routine's name and its local time, which
+/// `git::branch_for` turns into its branch and folder (`morning-check-20261214-0900`).
+#[must_use]
+pub fn fresh_work(name: &str, due: i64) -> String {
+    let time = chrono::Local
+        .timestamp_opt(due, 0)
+        .single()
+        .map_or_else(|| due.to_string(), |time| time.format("%Y%m%d-%H%M").to_string());
+    format!("{name} {time}")
+}
+
+/// What became of a run's fresh worktree once its pane closed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tidied {
+    Removed,
+    /// Kept, and why: the run left commits or uncommitted work in it.
+    Kept(String),
+}
+
+/// Removes a run's fresh worktree at `dir`, made at commit `base`, when the run left nothing there:
+/// nothing uncommitted and no commits since `base`. Its branch goes too, having nothing of its own.
+pub fn tidy_fresh_worktree(dir: &Path, base: &str) -> Result<Tidied, String> {
+    let git = |args: &[&str]| -> Option<String> {
+        let output = crate::git::command(dir).args(args).output().ok()?;
+        output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    };
+    let status = git(&["status", "--porcelain"]).ok_or("git couldn't read the worktree")?;
+    if !status.is_empty() {
+        return Ok(Tidied::Kept("it has uncommitted work".to_owned()));
+    }
+    let commits = git(&["rev-list", "--count", &format!("{base}..HEAD")]).ok_or("git couldn't count its commits")?;
+    if commits != "0" {
+        let what = if commits == "1" { "a new commit".to_owned() } else { format!("{commits} new commits") };
+        return Ok(Tidied::Kept(format!("it has {what}")));
+    }
+    let branch = crate::git::branch(dir);
+    let main = crate::git::main_worktree(dir).ok_or("the main checkout isn't there")?;
+    let worktree = crate::worktrees::Worktree { path: dir.to_owned(), branch: None, main: false, missing: false };
+    crate::worktrees::remove(&main, &worktree, None)?;
+    if let Some(branch) = branch {
+        // It has no commits of its own, so nothing is lost; `-d` would refuse one not merged into
+        // the main checkout's branch.
+        let _ = crate::git::command(&main).args(["branch", "-D", &branch]).output();
+    }
+    Ok(Tidied::Removed)
 }
 
 fn claude() -> crate::agents::Agent {
@@ -144,6 +198,9 @@ fn on() -> bool {
 /// One time a routine was due: started, or missed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
+    /// The fresh worktree it ran in, when it had one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<PathBuf>,
     pub routine: String,
     /// When it was due, in seconds since 1970.
     pub due: i64,
@@ -201,7 +258,7 @@ impl Book {
                 if index + 1 == times.len() && now_seconds - due <= GRACE {
                     start.push((routine.id.clone(), due));
                 } else {
-                    self.runs.push(Run { routine: routine.id.clone(), due, ran: None, session: None });
+                    self.runs.push(Run { routine: routine.id.clone(), due, ran: None, session: None, worktree: None });
                 }
             }
         }
@@ -211,7 +268,7 @@ impl Book {
 
     /// Writes down that a routine started, for its time `due`, at `now`.
     pub fn started(&mut self, routine: &str, due: i64, now: i64) {
-        self.runs.push(Run { routine: routine.to_owned(), due, ran: Some(now), session: None });
+        self.runs.push(Run { routine: routine.to_owned(), due, ran: Some(now), session: None, worktree: None });
         self.trim();
     }
 
@@ -219,6 +276,13 @@ impl Book {
     pub fn tie_session(&mut self, routine: &str, due: i64, session: &str) {
         if let Some(run) = self.runs.iter_mut().rev().find(|run| run.routine == routine && run.due == due) {
             run.session = Some(session.to_owned());
+        }
+    }
+
+    /// Notes the fresh worktree the run of `routine` due at `due` runs in.
+    pub fn ran_in(&mut self, routine: &str, due: i64, worktree: &Path) {
+        if let Some(run) = self.runs.iter_mut().rev().find(|run| run.routine == routine && run.due == due) {
+            run.worktree = Some(worktree.to_owned());
         }
     }
 
@@ -253,6 +317,7 @@ mod tests {
             schedule,
             on: true,
             agent: crate::agents::Agent::Claude,
+            fresh_worktree: false,
         }
     }
 
@@ -313,5 +378,38 @@ mod tests {
         book.save(&file).expect("saved");
         assert_eq!(Book::load(&file), book);
         assert_eq!(Book::load(&dir.path().join("none.json")), Book::default());
+    }
+
+    #[test]
+    fn a_fresh_worktree_is_named_after_the_run() {
+        let due = chrono::Local.with_ymd_and_hms(2026, 12, 14, 9, 0, 0).single().expect("a time").timestamp();
+        assert_eq!(fresh_work("Morning check", due), "Morning check 20261214-0900");
+        assert_eq!(crate::git::branch_for(&fresh_work("Morning check", due)), "morning-check-20261214-0900");
+    }
+
+    #[test]
+    fn a_fresh_worktree_goes_only_when_the_run_left_nothing() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let repo = dir.path().join("acme-web");
+        std::fs::create_dir(&repo).expect("a folder");
+        let sh = |at: &Path, args: &[&str]| {
+            assert!(crate::git::command(at).args(args).status().is_ok_and(|status| status.success()), "git {args:?}");
+        };
+        sh(&repo, &["init", "--quiet", "--initial-branch=main"]);
+        sh(&repo, &["config", "user.email", "test@akyba.local"]);
+        sh(&repo, &["config", "user.name", "Akyba tests"]);
+        std::fs::write(repo.join("a.ts"), "1\n").expect("written");
+        sh(&repo, &["add", "."]);
+        sh(&repo, &["commit", "--quiet", "-m", "first"]);
+        let base = crate::git::head(&repo).expect("a commit");
+        let (quiet, _) = crate::git::work_worktree(&repo, "Nightly 20261214-0100").expect("made");
+        assert_eq!(tidy_fresh_worktree(&quiet, &base), Ok(Tidied::Removed));
+        assert!(!quiet.exists());
+        let (busy, _) = crate::git::work_worktree(&repo, "Nightly 20261214-0200").expect("made");
+        std::fs::write(busy.join("a.ts"), "2\n").expect("written");
+        assert!(matches!(tidy_fresh_worktree(&busy, &base), Ok(Tidied::Kept(_))));
+        sh(&busy, &["commit", "--quiet", "-am", "the run's work"]);
+        assert_eq!(tidy_fresh_worktree(&busy, &base), Ok(Tidied::Kept("it has a new commit".to_owned())));
+        assert!(busy.exists());
     }
 }

@@ -41,7 +41,9 @@
 //! - `AKYBA_FAKE_PULL_REQUESTS=1` lists made-up open pull requests in the sidebar's Pull requests (`AKYBA_PULL_REQUESTS_OPEN=1` opens it) (their
 //!   branches start where the repo is); `AKYBA_START_PR=168` starts one as soon as the list shows, and
 //!   `AKYBA_PR_MENU=168` opens its right-click choices.
-//! - `AKYBA_ROUTINES=1` lets automations run in an automated run (they never do otherwise).
+//! - `AKYBA_ROUTINES=1` lets automations run in an automated run (they never do otherwise);
+//!   `AKYBA_AUTOMATIONS=1` opens Automations, with "Run in a fresh worktree" on when
+//!   `AKYBA_AUTOMATIONS_FRESH=1`.
 //! - `AKYBA_TEAM=1` opens the first pane's agent team after 6 seconds.
 //! - `AKYBA_START_NAMED=fix-login` starts work by name, also in the other repos `AKYBA_ALSO_IN` names.
 //! - `AKYBA_UNDO_TURN=6` presses the first pane's "Undo the agent's last turn" after 6 seconds.
@@ -159,6 +161,13 @@ pub fn start(workspace: &Workspace, window: &mut Window, cx: &mut Context<Worksp
     if std::env::var_os("AKYBA_OPEN_SETTINGS").is_some() {
         // After the window (and the Root that hosts dialogs) exists.
         cx.defer_in(window, Workspace::open_settings);
+    }
+    if std::env::var_os("AKYBA_AUTOMATIONS").is_some() {
+        cx.defer_in(window, |workspace, window, cx| {
+            let folder = workspace.root().to_owned();
+            let repos = workspace.repos().to_vec();
+            crate::routines_view::open(cx.weak_entity(), folder, repos, window, cx);
+        });
     }
     if std::env::var_os("AKYBA_LINEAGE").is_some() {
         open_lineage(cx);

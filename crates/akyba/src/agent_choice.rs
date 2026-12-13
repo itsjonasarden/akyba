@@ -5,13 +5,9 @@
 use std::time::Duration;
 
 use akyba_core::agents::{self, Agent, Found};
-use akyba_design::{color, space};
-use gpui_kit::{App, AppContext as _, Global, IntoElement as _, ParentElement as _, Styled as _, div};
+use gpui_kit::{App, AppContext as _, Global};
 
 use crate::settings;
-use crate::theme::TypeScale as _;
-use crate::theme::{self, len};
-use akyba_design::text;
 
 /// What was found, once it has been.
 #[derive(Default)]
@@ -136,22 +132,6 @@ pub fn remember(agent: Agent) {
         settings.agent = Some(agent);
         settings::save(&settings);
     }
-}
-
-/// The Claude Code | Codex switch, with what it's for (`label`): picking one remembers it for every
-/// later start. `None` with fewer than two agents ready, when there's nothing to pick.
-pub fn row(id: &'static str, label: &'static str, cx: &App) -> Option<gpui_kit::AnyElement> {
-    let track = switch(id, cx)?;
-    Some(
-        div()
-            .flex()
-            .items_center()
-            .gap(len(space::SPACE_2))
-            .pt(len(space::SPACE_2))
-            .child(div().text_scale(text::LABEL).text_color(theme::color(color::INK_MUTED)).child(label))
-            .child(track)
-            .into_any_element(),
-    )
 }
 
 /// The switch alone: each ready agent by its mark, the current one raised; picking one remembers

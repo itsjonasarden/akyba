@@ -369,6 +369,7 @@ fn choices() -> impl IntoElement {
     let few: Vec<SharedString> = ["System", "Light", "Dark"].map(SharedString::from).to_vec();
     row()
         .child(chrome::selector("appearance", &few, 1, |_, _, _| {}))
+        .child(chrome::dropdown("repository", "acme-web", false))
         .child(chrome::switch("on", true, |_, _, _| {}))
         .child(chrome::switch("off", false, |_, _, _| {}))
 }
