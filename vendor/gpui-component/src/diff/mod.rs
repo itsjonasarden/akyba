@@ -176,6 +176,9 @@ type AnnotationRenderer = Rc<dyn Fn(&DiffAnnotation, &mut Window, &mut App) -> A
 type RangeHandler = Rc<dyn Fn(&DiffLineRange, &mut Window, &mut App)>;
 type ClickHandler = Rc<dyn Fn(&DiffLinePosition, &ClickEvent, &mut Window, &mut App)>;
 type HoverHandler = Rc<dyn Fn(Option<&DiffLinePosition>, &mut Window, &mut App)>;
+// Akyba's patch: what a hunk's `@@` line shows at its end, given the file, the hunk's index in it
+// and its `@@` header, so a review can offer a change's own actions there.
+type HunkRenderer = Rc<dyn Fn(&DiffFile, usize, &SharedString, &mut Window, &mut App) -> AnyElement>;
 
 #[derive(Default)]
 struct HeaderSlots {
@@ -217,6 +220,8 @@ pub struct Diff {
     on_add_annotation: Option<RangeHandler>,
     on_line_click: Option<ClickHandler>,
     on_line_hover: Option<HoverHandler>,
+    // Akyba's patch: see `HunkRenderer`.
+    hunk_suffix: Option<HunkRenderer>,
 }
 
 fn file_renderer<F, E>(render: F) -> FileRenderer
@@ -246,7 +251,21 @@ impl Diff {
             on_add_annotation: None,
             on_line_click: None,
             on_line_hover: None,
+            hunk_suffix: None,
         }
+    }
+
+    /// Akyba's patch: inserts trailing content in each hunk's `@@` line, given the file, the
+    /// hunk's index in it and its header.
+    pub fn render_hunk_suffix<F, E>(mut self, render: F) -> Self
+    where
+        F: Fn(&DiffFile, usize, &SharedString, &mut Window, &mut App) -> E + 'static,
+        E: IntoElement,
+    {
+        self.hunk_suffix = Some(Rc::new(move |file, hunk, label, window, cx| {
+            render(file, hunk, label, window, cx).into_any_element()
+        }));
+        self
     }
     /// Shows the original and modified line-number lanes. Default is true.
     pub fn line_number(mut self, value: bool) -> Self {
@@ -526,6 +545,7 @@ fn render_diff(
         on_add_annotation: props.on_add_annotation,
         on_line_click: props.on_line_click,
         on_line_hover: props.on_line_hover,
+        hunk_suffix: props.hunk_suffix,
         selection: state.selection().clone(),
         selected_lines: state.selected_lines(),
         selected: state.selected_span(),
@@ -759,6 +779,8 @@ struct CodePresentation {
     on_add_annotation: Option<RangeHandler>,
     on_line_click: Option<ClickHandler>,
     on_line_hover: Option<HoverHandler>,
+    // Akyba's patch: see `HunkRenderer`.
+    hunk_suffix: Option<HunkRenderer>,
     selection: gpui_base::TextSelectionHandle,
     selected_lines: Option<DiffLineRange>,
     selected: Option<SelectedLines>,
@@ -861,7 +883,9 @@ fn render_row(
     match row {
         DisplayRow::File(file) => render_file_header(*file, &code, window, cx),
         DisplayRow::Notice(file) => render_notice(&code.files[*file], cx),
-        DisplayRow::Hunk { file, hunk } => render_hunk_separator(*file, *hunk, &code, cx),
+        DisplayRow::Hunk { file, hunk } => {
+            render_hunk_separator(*file, *hunk, &code, window, cx)
+        }
         DisplayRow::Fold { file, pairs } => render_fold(*file, pairs.clone(), &code, cx),
         DisplayRow::Conflict {
             file,
@@ -924,7 +948,8 @@ fn render_hunk_separator(
     file: usize,
     hunk: usize,
     code: &CodePresentation,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
     let hunks = code.files[file].hunks();
     let row = h_flex()
@@ -934,10 +959,21 @@ fn render_hunk_separator(
         .text_xs()
         .text_color(cx.theme().muted_foreground);
     match code.hunk_separator {
-        DiffHunkSeparator::Metadata => row
-            .h_6()
-            .child(hunks[hunk].label().clone())
-            .into_any_element(),
+        // Akyba's patch: the hunk's own content at the end of its line, shown under the pointer
+        // as the slot's element decides (the row is the "diff-hunk" group).
+        DiffHunkSeparator::Metadata => {
+            let label = hunks[hunk].label().clone();
+            let suffix = code
+                .hunk_suffix
+                .as_ref()
+                .map(|render| render(&code.files[file], hunk, &label, window, cx));
+            row.h_6()
+                .id(("diff-hunk", hunk))
+                .group("diff-hunk")
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .children(suffix)
+                .into_any_element()
+        }
         DiffHunkSeparator::LineInfo => {
             let hidden = hunks[hunk].hidden_lines_before(hunk.checked_sub(1).map(|ix| &hunks[ix]));
             if hidden == 0 {
