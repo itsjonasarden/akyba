@@ -3296,21 +3296,46 @@ impl Workspace {
     /// Best of N: makes a worktree for each of `count` attempts at `task` (off the main thread),
     /// then opens a pane in each that sets it up and starts Claude with the task.
     pub fn start_attempts(&mut self, task: String, agents: Vec<Agent>, window: &mut Window, cx: &mut Context<Self>) {
+        // On a linked Mac's repo, they start there, each in a worktree there.
+        if let Some((key, repo)) = self.remote.clone() {
+            let agents =
+                agents.into_iter().map(|agent| akyba_core::phone::protocol::agent_name(agent).to_owned()).collect();
+            crate::machines::tell(
+                key,
+                &akyba_core::phone::protocol::FromPhone::StartAttempts { repo, task, agents },
+                cx,
+            );
+            return;
+        }
         let repo = git::main_worktree(&self.project).unwrap_or_else(|| self.project.clone());
+        Self::start_attempts_in(repo, task, agents, window, cx);
+    }
+
+    /// Best of N in `repo` (its main checkout), whichever repo shows: a phone's or a linked Mac's.
+    pub fn start_attempts_in(
+        repo: PathBuf,
+        task: String,
+        agents: Vec<Agent>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let names = best_of::work_names(&task, agents.len());
+        let placed = repo.clone();
         cx.spawn_in(window, async move |this, cx| {
             let made = cx
                 .background_spawn(async move {
                     names.iter().map(|name| git::work_worktree(&repo, name)).collect::<Vec<_>>()
                 })
                 .await;
-            let _ = this.update_in(cx, |this, window, cx| this.open_attempts(&task, &agents, made, window, cx));
+            let _ =
+                this.update_in(cx, |this, window, cx| this.open_attempts(&placed, &task, &agents, made, window, cx));
         })
         .detach();
     }
 
     fn open_attempts(
         &mut self,
+        repo: &Path,
         task: &str,
         agents: &[Agent],
         made: Vec<Result<(PathBuf, bool), String>>,
@@ -3325,7 +3350,7 @@ impl Workspace {
             if problem.is_some() {
                 // Without its own worktree an attempt would trample the others' work.
                 if let Some(tab) = self.spawn_terminal(&dir, window, cx) {
-                    self.place_new(tab);
+                    self.place_new_in(repo, tab);
                     let why = problem.unwrap_or_default();
                     self.note(tab, &format!("Attempt {} has no worktree, so it didn't start: {why}", number + 1), cx);
                 }
@@ -3335,7 +3360,7 @@ impl Workspace {
             let agent = agents.get(number).copied().unwrap_or(Agent::Claude);
             self.opening_for = Some((agent, None));
             let Some(tab) = self.spawn_terminal(&dir, window, cx) else { continue };
-            self.place_new(tab);
+            self.place_new_in(repo, tab);
             let mut command = agent.start(Some(task), settings::shell_quote);
             if fresh && let Some(setup) = self.setup_for(tab, &dir, cx) {
                 command = format!("{setup} && {command}");
@@ -3343,6 +3368,22 @@ impl Workspace {
             self.type_into(tab, &command, cx);
         }
         self.after_layout_change(window, cx);
+    }
+
+    /// Puts a new pane into `repo`'s grid: the one showing, to the right of the focused pane, when
+    /// it's that repo's (or a checkout of it); else that repo's Ungrouped.
+    fn place_new_in(&mut self, repo: &Path, tab: TabId) {
+        let showing = git::main_worktree(&self.project).unwrap_or_else(|| self.project.clone());
+        if repo == self.project || repo == showing {
+            self.place_new(tab);
+            return;
+        }
+        let layout = self.pages.entry(repo.to_owned()).or_default();
+        if layout.is_empty() {
+            layout.add_tab(tab, None);
+        } else {
+            layout.split_right(tab, None);
+        }
     }
 
     /// Puts a new pane into the grid, to the right of the focused one.
@@ -3400,13 +3441,18 @@ impl Workspace {
     /// Keeps one attempt: closes the panes working in the others and archives their worktrees, so
     /// any of them can still be restored from Worktrees.
     pub fn keep_attempt(&mut self, others: Vec<Worktree>, cx: &mut Context<Self>) {
+        let repo = git::main_worktree(&self.project).unwrap_or_else(|| self.project.clone());
+        self.keep_attempt_in(repo, others, cx);
+    }
+
+    /// Keeps an attempt in `repo`: its group's `others` stop and are archived.
+    pub fn keep_attempt_in(&mut self, repo: PathBuf, others: Vec<Worktree>, cx: &mut Context<Self>) {
         let folders: Vec<PathBuf> = others.iter().map(|worktree| worktree.path.clone()).collect();
         for (tab, _) in self.attempt_panes(&folders, cx).into_iter().flatten() {
             if let Some(view) = self.terminals.get(&tab) {
                 view.update(cx, |view, _| view.kill());
             }
         }
-        let repo = git::main_worktree(&self.project).unwrap_or_else(|| self.project.clone());
         cx.background_spawn(async move {
             for worktree in &others {
                 let _ = crate::worktrees_view::archive_now(&repo, worktree);
@@ -8585,6 +8631,25 @@ impl Workspace {
         (terminal_has_keys || nothing_else).then_some(view)
     }
 
+    /// Best of N for the repo showing; on a linked Mac's, the attempts start there.
+    fn best_of(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let repo = match &self.remote {
+            Some((_, repo)) => PathBuf::from(repo),
+            None => git::main_worktree(&self.project).unwrap_or_else(|| self.project.clone()),
+        };
+        crate::best_of_view::start(cx.weak_entity(), &repo, window, cx);
+    }
+
+    /// Compare attempts for the repo showing; a linked Mac's are read there.
+    fn compare_attempts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((key, repo)) = self.remote.clone() {
+            crate::best_of_view::compare_linked(cx.weak_entity(), key, repo, window, cx);
+            return;
+        }
+        let repo = git::main_worktree(&self.project).unwrap_or_else(|| self.project.clone());
+        crate::best_of_view::compare(cx.weak_entity(), repo, window, cx);
+    }
+
     /// The palettes, and the views the command palette opens by name.
     fn palette_actions(element: gpui_kit::Div, cx: &mut Context<Self>) -> gpui_kit::Div {
         element
@@ -8662,14 +8727,8 @@ impl Workspace {
                 let checkout = this.focused_checkout(cx);
                 crate::palette::checks(cx.weak_entity(), checkout, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &BestOfN, window, cx| {
-                let repo = git::main_worktree(&this.project).unwrap_or_else(|| this.project.clone());
-                crate::best_of_view::start(cx.weak_entity(), &repo, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &CompareAttempts, window, cx| {
-                let repo = git::main_worktree(&this.project).unwrap_or_else(|| this.project.clone());
-                crate::best_of_view::compare(cx.weak_entity(), repo, window, cx);
-            }))
+            .on_action(cx.listener(|this, _: &BestOfN, window, cx| this.best_of(window, cx)))
+            .on_action(cx.listener(|this, _: &CompareAttempts, window, cx| this.compare_attempts(window, cx)))
             .on_action(cx.listener(|this, _: &ShowRoutines, window, cx| {
                 let folder = this.focused_checkout(cx);
                 let repos = this.repos().to_vec();

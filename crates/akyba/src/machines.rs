@@ -43,6 +43,8 @@ pub struct Machine {
     pub stats: Option<Stats>,
     /// Each agent's accounts there, by the agent's name, when it has more than one.
     pub accounts: std::collections::BTreeMap<String, Vec<akyba_core::phone::protocol::AccountRow>>,
+    /// Each repo's attempts there (Best of N), by the repo's id, as it last sent them.
+    pub attempts: HashMap<String, Vec<akyba_core::best_of::Attempts>>,
     /// Its accounts' plans and how much of each is used, as it last said.
     pub usage: Option<Vec<akyba_core::usage::Plan>>,
     /// Its automations with their runs, once asked for (Automations shows them).
@@ -248,6 +250,7 @@ pub fn add(linked: Linked, code: Option<String>, cx: &mut App) {
             listeners: Vec::new(),
             automations: None,
             usage: None,
+            attempts: HashMap::new(),
             accounts: std::collections::BTreeMap::new(),
             code,
             link: None,
@@ -440,6 +443,11 @@ fn heard(key: u64, message: FromMac, cx: &mut App) {
         }
         FromMac::Stats(stats) => {
             with(key, cx, |machine, _| machine.stats = Some(stats));
+        }
+        FromMac::Attempts { repo, groups } => {
+            with(key, cx, |machine, _| {
+                machine.attempts.insert(repo, groups);
+            });
         }
         FromMac::Usage { plans } => {
             with(key, cx, |machine, _| machine.usage = Some(plans));

@@ -99,6 +99,12 @@ pub enum FromMac {
         #[serde(default)]
         open: std::collections::HashMap<String, String>,
     },
+    /// A repo's attempts there, grouped by task, each with what it changed.
+    Attempts {
+        repo: String,
+        #[serde(default)]
+        groups: Vec<crate::best_of::Attempts>,
+    },
     /// Each account's plan there and how much of each limit is used.
     Usage {
         #[serde(default)]

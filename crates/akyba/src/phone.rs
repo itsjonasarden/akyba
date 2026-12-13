@@ -510,6 +510,22 @@ impl Phones {
                 crate::phone_files::stage_or_revert(Rc::clone(&self.server), client, root, paths, None, cx);
             }
             FromPhone::AutomationBook => automation_book(Rc::clone(&self.server), client, None, cx),
+            FromPhone::StartAttempts { repo, task, agents } => {
+                let agents: Vec<_> = agents.iter().filter_map(|name| protocol::agent_named(name)).collect();
+                let Some((window, workspace)) = workspace_of(Path::new(&repo), cx) else {
+                    return self
+                        .send(client, &ToPhone::Failed { message: "That repository isn't open any more.".into() });
+                };
+                let _ = window.update(cx, |_, window, cx| {
+                    workspace.update(cx, |_, cx| {
+                        Workspace::start_attempts_in(PathBuf::from(&repo), task, agents, window, cx);
+                    });
+                });
+            }
+            FromPhone::Attempts { repo } => attempts(Rc::clone(&self.server), client, repo, None, cx),
+            FromPhone::KeepAttempt { repo, stem, number } => {
+                attempts(Rc::clone(&self.server), client, repo, Some((stem, number)), cx);
+            }
             FromPhone::SaveAutomation { automation } => {
                 let save = move |book: &mut akyba_core::routines::Book| match book
                     .routines
@@ -2113,9 +2129,44 @@ fn is_about_files(message: &FromPhone) -> bool {
             | FromPhone::GitState { .. }
             | FromPhone::Hunk { .. }
             | FromPhone::AutomationBook
+            | FromPhone::StartAttempts { .. }
+            | FromPhone::Attempts { .. }
+            | FromPhone::KeepAttempt { .. }
             | FromPhone::SaveAutomation { .. }
             | FromPhone::DeleteAutomation { .. }
     )
+}
+
+/// Sends a repo's attempts with what each changed; with `keep` (a group's stem and an attempt's
+/// number), keeps that one first, its group's others archived.
+fn attempts(server: Rc<Server>, client: ClientId, repo: String, keep: Option<(String, usize)>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let folder = PathBuf::from(&repo);
+        let read = cx.background_spawn(async move { akyba_core::best_of::read(&folder) }).await;
+        if let Some((stem, number)) = keep {
+            let others: Vec<akyba_core::worktrees::Worktree> = read
+                .iter()
+                .find(|attempts| attempts.group.stem == stem)
+                .map(|attempts| {
+                    attempts
+                        .group
+                        .attempts
+                        .iter()
+                        .filter(|(other, _)| *other != number)
+                        .map(|(_, worktree)| worktree.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            cx.update(|cx| {
+                if let Some((_, workspace)) = workspace_of(Path::new(&repo), cx) {
+                    workspace.update(cx, |workspace, cx| workspace.keep_attempt_in(PathBuf::from(&repo), others, cx));
+                }
+            });
+            return;
+        }
+        send_json(&server, client, &ToPhone::Attempts { repo, groups: read });
+    })
+    .detach();
 }
 
 /// A change to the automations, made off the main thread.

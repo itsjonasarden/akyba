@@ -266,6 +266,12 @@ pub enum FromPhone {
     /// Stages, reverts or puts back one change of a review under a root: `patch` is that hunk as a
     /// one-hunk unified diff.
     Hunk { root: String, op: super::repo_files::HunkOp, patch: String },
+    /// Best of N in a repo: an attempt at `task` for each agent named, each in a worktree of its own.
+    StartAttempts { repo: String, task: String, agents: Vec<String> },
+    /// A repo's attempts, grouped by task, with what each changed (Compare attempts).
+    Attempts { repo: String },
+    /// Keeps attempt `number` of the group `stem`, archiving the group's others.
+    KeepAttempt { repo: String, stem: String, number: usize },
     /// Starts or stops sending the Mac's plans' usage (Machines).
     Usage { watch: bool },
     /// Every automation with its runs, as the Mac keeps them (Machines).
@@ -459,6 +465,8 @@ pub enum ToPhone {
         #[serde(skip_serializing_if = "Option::is_none")]
         text: Option<String>,
     },
+    /// A repo's attempts, grouped by task, each with what it changed.
+    Attempts { repo: String, groups: Vec<crate::best_of::Attempts> },
     /// Each account's plan and how much of each limit is used: at once on `usage`, again when it
     /// changes.
     Usage { plans: Vec<crate::usage::Plan> },
@@ -969,6 +977,44 @@ mod tests {
             Some(FromPhone::Pair { name: "Studio".into(), code: None, kind: super::super::pairing::DeviceKind::Mac })
         );
         assert_eq!(read(r#"{"type":"stats","watch":true}"#), Some(FromPhone::Stats { watch: true }));
+    }
+
+    #[test]
+    fn carries_attempts_both_ways() {
+        let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
+        assert_eq!(
+            read(
+                r#"{"type":"start_attempts","repo":"/code/acme-api","task":"Add retries","agents":["claude","codex"]}"#
+            ),
+            Some(FromPhone::StartAttempts {
+                repo: "/code/acme-api".into(),
+                task: "Add retries".into(),
+                agents: vec!["claude".into(), "codex".into()]
+            })
+        );
+        assert_eq!(
+            read(r#"{"type":"keep_attempt","repo":"/code/acme-api","stem":"add-retries","number":2}"#),
+            Some(FromPhone::KeepAttempt { repo: "/code/acme-api".into(), stem: "add-retries".into(), number: 2 })
+        );
+        let worktree = crate::worktrees::Worktree {
+            path: "/code/acme-api-add-retries-try-1".into(),
+            branch: Some("add-retries-try-1".into()),
+            main: false,
+            missing: false,
+        };
+        let groups = vec![crate::best_of::Attempts {
+            group: crate::best_of::Group { stem: "add-retries".into(), attempts: vec![(1, worktree)] },
+            outcomes: vec![crate::best_of::Outcome {
+                files: vec![crate::best_of::FileChange { path: "src/a.ts".into(), added: 3, removed: 1 }],
+                commits: 1,
+            }],
+        }];
+        let sent = serde_json::to_value(ToPhone::Attempts { repo: "/code/acme-api".into(), groups: groups.clone() })
+            .expect("serialises");
+        assert_eq!(
+            serde_json::from_value::<Vec<crate::best_of::Attempts>>(sent["groups"].clone()).expect("back"),
+            groups
+        );
     }
 
     #[test]

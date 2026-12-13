@@ -750,3 +750,12 @@ agent's own login, `name` tells accounts apart when there are several, `percent`
 `panes` carries `accounts` when an agent has more than one on the Mac: by the agent's name, each
 `{id, name, default?}`. `new_pane`, `start_named`, `start_ticket` and `start_pull_request` take
 `account`, one of those ids, to start on it; without one, the agent starts on the Mac's default.
+
+## Best of N
+
+`{"type":"start_attempts","repo":"/code/acme-api","task":"Add retries","agents":["claude","codex"]}`
+starts an attempt at the task for each agent named, each in a worktree of its own, as the Mac's
+Best of N does. `attempts` `{repo}` answers `attempts` `{repo, groups}`: each group's `stem` and its
+attempts (`[number, {path, branch, main, missing}]`), and what each changed since they began
+(`outcomes`: `{files: [{path, added, removed}], commits}`, in the same order).
+`keep_attempt` `{repo, stem, number}` keeps that attempt and archives its group's others.

@@ -36,7 +36,7 @@ pub fn attempt_of(branch: &str) -> Option<(&str, usize)> {
 }
 
 /// One group of attempts: the task's stem, and its worktrees in number order.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Group {
     pub stem: String,
     pub attempts: Vec<(usize, Worktree)>,
@@ -68,7 +68,7 @@ pub fn groups(worktrees: &[Worktree]) -> Vec<Group> {
 }
 
 /// One file an attempt changed, with its lines added and removed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FileChange {
     pub path: String,
     pub added: usize,
@@ -76,7 +76,7 @@ pub struct FileChange {
 }
 
 /// What an attempt did since the attempts began: its files, committed or not, and its commits.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Outcome {
     pub files: Vec<FileChange>,
     pub commits: usize,
@@ -92,6 +92,31 @@ impl Outcome {
     pub fn removed(&self) -> usize {
         self.files.iter().map(|file| file.removed).sum()
     }
+}
+
+/// A group of attempts with what each did, as Compare attempts shows them (and a linked Mac sends).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Attempts {
+    pub group: Group,
+    /// Each attempt's, in the group's order.
+    pub outcomes: Vec<Outcome>,
+}
+
+/// The repository's attempts, each with what it changed. Slow: off the main thread.
+#[must_use]
+pub fn read(repo: &Path) -> Vec<Attempts> {
+    groups(&crate::worktrees::list(repo))
+        .into_iter()
+        .map(|group| {
+            let start = start(repo, &group);
+            let outcomes = group
+                .attempts
+                .iter()
+                .map(|(_, worktree)| start.as_deref().map(|start| outcome(&worktree.path, start)).unwrap_or_default())
+                .collect();
+            Attempts { group, outcomes }
+        })
+        .collect()
 }
 
 /// Where the attempts began: the commit all their branches come from. A lone attempt has nothing

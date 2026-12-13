@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use akyba_core::agent_state::AgentState;
 use akyba_core::agents::Agent;
-use akyba_core::best_of::{self, Group, Outcome};
+use akyba_core::best_of::{self, Outcome};
 use akyba_core::layout::TabId;
 use akyba_core::worktrees;
 use akyba_design::{color, radius, space};
@@ -213,13 +213,15 @@ pub fn start(workspace: WeakEntity<Workspace>, repo: &Path, window: &mut Window,
 }
 
 /// A group of attempts, as read.
-struct Read {
-    group: Group,
-    outcomes: Vec<Outcome>,
-}
+type Read = best_of::Attempts;
 
 pub struct CompareView {
     workspace: WeakEntity<Workspace>,
+    /// Another Mac's repo's attempts (Machines): that Mac's key and the repo's id there. They're
+    /// read there and come through the link; keeping one keeps it there.
+    linked: Option<(u64, String)>,
+    /// Keeps a linked Mac's attempts current while it's open.
+    _machines: Option<gpui_kit::Subscription>,
     /// `None` while they're read.
     groups: Option<Vec<Read>>,
     picked: usize,
@@ -241,11 +243,39 @@ impl CompareView {
             });
         })
         .detach();
-        Self { workspace, groups: None, picked: 0, said: None }
+        Self { workspace, groups: None, picked: 0, said: None, linked: None, _machines: None }
+    }
+
+    /// Compare attempts for a linked Mac's repo: read there, the same columns.
+    fn linked(workspace: WeakEntity<Workspace>, machine: u64, repo: String, cx: &mut Context<Self>) -> Self {
+        crate::machines::tell(machine, &akyba_core::phone::protocol::FromPhone::Attempts { repo: repo.clone() }, cx);
+        let watched = repo.clone();
+        let machines = cx.observe_global::<crate::machines::Machines>(move |this: &mut Self, cx| {
+            let read = crate::machines::get(machine, cx).and_then(|known| known.attempts.get(&watched).cloned());
+            if read.is_some() {
+                this.groups = read;
+                cx.notify();
+            }
+        });
+        Self {
+            workspace,
+            groups: None,
+            picked: 0,
+            said: None,
+            linked: Some((machine, repo)),
+            _machines: Some(machines),
+        }
     }
 
     fn keep(&mut self, number: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(read) = self.groups.as_ref().and_then(|groups| groups.get(self.picked)) else { return };
+        if let Some((machine, repo)) = self.linked.clone() {
+            let keep =
+                akyba_core::phone::protocol::FromPhone::KeepAttempt { repo, stem: read.group.stem.clone(), number };
+            crate::machines::tell(machine, &keep, cx);
+            window.close_dialog(cx);
+            return;
+        }
         let others =
             read.group.attempts.iter().filter(|(other, _)| *other != number).map(|(_, worktree)| worktree.clone());
         let others: Vec<_> = others.collect();
@@ -261,6 +291,7 @@ impl CompareView {
                 div().text_scale(text::META).text_color(theme::color(color::INK_FAINT)).child("Nothing changed yet."),
             );
         }
+        let linked = self.linked.is_some();
         for (row, file) in outcome.files.iter().enumerate() {
             let path = folder.join(&file.path);
             let workspace = self.workspace.clone();
@@ -286,8 +317,11 @@ impl CompareView {
                     )
                     .child(crate::changes_view::stats(file.added, file.removed))
                     .on_click(move |_, window, cx| {
-                        let _ = workspace.update(cx, |workspace, cx| workspace.open_file(&path, window, cx));
-                        window.close_dialog(cx);
+                        // Another Mac's attempt's files stay there.
+                        if !linked {
+                            let _ = workspace.update(cx, |workspace, cx| workspace.open_file(&path, window, cx));
+                            window.close_dialog(cx);
+                        }
                     }),
             );
         }
@@ -408,10 +442,11 @@ impl Render for CompareView {
             });
         });
         let folders = best_of::folders(&read.group);
-        let panes = self
-            .workspace
-            .upgrade()
-            .map_or_else(|| vec![None; folders.len()], |workspace| workspace.read(cx).attempt_panes(&folders, cx));
+        // Another Mac's panes aren't this Mac's tabs: its attempts show what they did, not their panes.
+        let panes = match (self.linked.is_none(), self.workspace.upgrade()) {
+            (true, Some(workspace)) => workspace.read(cx).attempt_panes(&folders, cx),
+            _ => vec![None; folders.len()],
+        };
         let attempts: Vec<_> = read.group.attempts.clone();
         let outcomes: Vec<_> = read.outcomes.clone();
         // Which agent made each, once there's more than one to tell apart.
@@ -444,24 +479,23 @@ impl Render for CompareView {
 
 /// The repo's attempts, each with what it changed. Slow: off the main thread.
 fn read_groups(repo: &Path) -> Vec<Read> {
-    best_of::groups(&worktrees::list(repo))
-        .into_iter()
-        .map(|group| {
-            let start = best_of::start(repo, &group);
-            let outcomes = group
-                .attempts
-                .iter()
-                .map(|(_, worktree)| {
-                    start.as_deref().map(|start| best_of::outcome(&worktree.path, start)).unwrap_or_default()
-                })
-                .collect();
-            Read { group, outcomes }
-        })
-        .collect()
+    best_of::read(repo)
 }
 
 /// Opens Compare attempts for the main checkout `repo`.
 pub fn compare(workspace: WeakEntity<Workspace>, repo: PathBuf, window: &mut Window, cx: &mut gpui_kit::App) {
     let view = cx.new(|cx| CompareView::new(workspace, repo, window, cx));
+    window.open_dialog(cx, move |dialog, _, _| chrome::dialog(dialog, "Compare attempts", 1080., view.clone()));
+}
+
+/// Opens Compare attempts for a linked Mac's repo, its attempts read there.
+pub fn compare_linked(
+    workspace: WeakEntity<Workspace>,
+    machine: u64,
+    repo: String,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+) {
+    let view = cx.new(|cx| CompareView::linked(workspace, machine, repo, cx));
     window.open_dialog(cx, move |dialog, _, _| chrome::dialog(dialog, "Compare attempts", 1080., view.clone()));
 }
