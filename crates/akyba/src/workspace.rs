@@ -1516,6 +1516,7 @@ impl Workspace {
         .detach();
     }
 
+    #[expect(clippy::too_many_lines, reason = "the window's state, one field to a line")]
     pub fn new(project: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self::keep_fresh(window, cx);
         // Pane sizes change by dragging, which saves nothing on its own; quitting saves them, and
