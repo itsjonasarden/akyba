@@ -7,14 +7,6 @@ panels (sidebar, editor, tickets) were showing, so Akyba opens with the same one
 - **General**: notifications when an agent needs you while Akyba is in the background; the menu bar
   icon with how many agents wait for you; sharing `.env` and Claude's local files with worktrees; checking for updates now.
 - **Appearance**: System, Light or Dark; the text size of terminals and files; the plans' limits in the status bar. Akyba has one theme, Cyberdeck; the theme row shows up here once there's more than one to choose from.
-- **Editor**: format on save (with the formatter your project already uses), wrapping long lines,
-  line numbers, indent guides, visible whitespace, tab width.
-- **Terminal**: Option as Meta (Option+B jumps a word back in the shell) instead of typing the
-  characters your keyboard layout puts on it; copy on select; scrolling panes sideways (on, or every pane squeezed
-  into the window) and how narrow a pane may get before the grid scrolls (80 characters). Inside Claude Code, dragging selects
-  in Claude itself and copies what you select; hold Shift or Option to select with Akyba instead.
-  Dropping files (a screenshot, say) on a terminal types their paths, so the agent attaches them;
-  the terminal they'll land in lights up while you drag.
 - **Agents**: which agents Akyba found (Claude Code, Codex, Antigravity: installed and logged in) and which one
   new agents start. Akyba's status line under Claude Code's prompt (model, context, the task list's
   step, the session's limit), in Akyba and in any other terminal; turning it on keeps the one you
@@ -23,20 +15,28 @@ panels (sidebar, editor, tickets) were showing, so Akyba opens with the same one
   the Codex sessions Akyba starts. Panes named after Claude's session (a name you type yourself always wins); sessions
   named after tickets, so `/start abc-224` renames the session to `ABC-224`, as `/rename ABC-224`
   would. Tickets mentioned in normal prompts never rename anything.
-- **Keyboard shortcuts**: click one and press the keys you want; a shortcut that had them gives them
-  up.
-- **Phone** (off until you turn it on): Akyba on your phone, over Tailscale. Each phone asks once and
-  you allow it in a dialog, or scans the QR code shown here, which lets it in without asking; the phones allowed are listed here, and removing one lets it go at once.
-  Also in the menu bar: Akyba → Connect Phone….
 - **Repositories**: every repository Akyba has opened, the one open now first and unfolded. Click
   a repository's name to unfold its settings: which tickets it keeps to in each connected tracker,
   the commands a ticket starts, one for each agent (`claude -n {ticket}` and `codex` by default;
   `claude -n {ticket} "/start {ticket}"` sends the agent a first message, so it starts working at
   once), the first message an agent started on a pull request gets ({number}, {title}, {branch} and
-  {url} filled in; empty sends none), and whether a ticket gets its own worktree. The trash at a
-  repository's right end forgets it, after asking: its settings go and it leaves your recent
-  repositories; its files aren't touched.
+  {url} filled in; empty sends none), and whether a ticket gets its own worktree. Its last row,
+  Forget this repository, asks first: its settings go and it leaves your recent repositories; its
+  files aren't touched.
+- **Terminal**: Option as Meta (Option+B jumps a word back in the shell) instead of typing the
+  characters your keyboard layout puts on it; copy on select; scrolling panes sideways (on, or every pane squeezed
+  into the window) and how narrow a pane may get before the grid scrolls (80 characters). Inside Claude Code, dragging selects
+  in Claude itself and copies what you select; hold Shift or Option to select with Akyba instead.
+  Dropping files (a screenshot, say) on a terminal types their paths, so the agent attaches them;
+  the terminal they'll land in lights up while you drag.
+- **Editor**: format on save (with the formatter your project already uses), wrapping long lines,
+  line numbers, indent guides, visible whitespace, tab width.
 - **Integrations** (optional): where tickets come from: ClickUp, GitHub Issues, Jira and Linear,
   each with its own Connect, any number at once. For ClickUp and Linear your API key, for Jira your
   site, email and API token, kept in a file only you can read; GitHub Issues uses `gh`'s own
   sign-in.
+- **Phone** (off until you turn it on): Akyba on your phone, over Tailscale. Each phone asks once and
+  you allow it in a dialog, or scans the QR code shown here, which lets it in without asking; the phones allowed are listed here, and removing one lets it go at once.
+  Also in the menu bar: Akyba → Connect Phone….
+- **Keyboard shortcuts**: click one and press the keys you want; a shortcut that had them gives them
+  up.

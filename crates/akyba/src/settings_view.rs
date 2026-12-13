@@ -39,17 +39,24 @@ pub enum Section {
 }
 
 impl Section {
+    /// In the order the sidebar lists them: how Akyba looks, then the work (agents,
+    /// repositories, terminals, the editor), then what connects to it, then the keys.
     const ALL: [Self; 9] = [
         Self::General,
         Self::Appearance,
-        Self::Editor,
-        Self::Terminal,
         Self::Agents,
-        Self::Keymap,
-        Self::Phone,
         Self::Repos,
+        Self::Terminal,
+        Self::Editor,
         Self::Integrations,
+        Self::Phone,
+        Self::Keymap,
     ];
+
+    /// Whether a small gap sets it apart from the one above: the first of each group.
+    fn starts_group(self) -> bool {
+        matches!(self, Self::Agents | Self::Integrations | Self::Keymap)
+    }
 
     fn name(self) -> &'static str {
         match self {
@@ -95,8 +102,6 @@ struct Row {
     /// A plain line of words instead of a slab: a repo's name with its chevron (open or not), or an
     /// action without one; and what a click on it does.
     plain: Option<(Option<bool>, Toggle)>,
-    /// What the trash at a plain line's end does (forgetting a repository).
-    forget: Option<Toggle>,
 }
 
 impl Row {
@@ -115,19 +120,12 @@ impl Row {
             compact: false,
             group: None,
             plain: None,
-            forget: None,
         }
     }
 
     /// A plain line that folds what's under it, its chevron showing which.
     fn folds(mut self, open: bool, toggle: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.plain = Some((Some(open), std::rc::Rc::new(toggle)));
-        self
-    }
-
-    /// A plain line's trash at its right end, shown under the pointer.
-    fn forgets(mut self, forget: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.forget = Some(std::rc::Rc::new(forget));
         self
     }
 
@@ -454,7 +452,8 @@ impl SettingsView {
                 self.switch("show-usage", settings.show_usage, |settings, on| settings.show_usage = on),
             ),
         ];
-        theme.into_iter().chain(rows).collect()
+        // The theme last: chosen once, if ever, where light or dark is chosen often.
+        rows.into_iter().chain(theme).collect()
     }
 
     fn editor(&self, settings: &Settings) -> Vec<Row> {
@@ -465,6 +464,19 @@ impl SettingsView {
                 "Format on save",
                 "Saving a file runs the project's own formatter on it (oxfmt, Prettier, Biome or rustfmt), only when the project has a config for one and has it installed.",
                 self.switch("format-on-save", settings.format_on_save, |settings, on| settings.format_on_save = on),
+            ),
+            Row::new(
+                Section::Editor,
+                "Tab width",
+                "How many columns Tab indents by. The project's formatter has the last word when it saves.",
+                self.choice(
+                    "tab-size",
+                    &[("2 spaces", 2), ("4 spaces", 4), ("8 spaces", 8)],
+                    editor.tab_size,
+                    |settings, value| {
+                        settings.editor.tab_size = value;
+                    },
+                ),
             ),
             Row::new(
                 Section::Editor,
@@ -492,40 +504,11 @@ impl SettingsView {
                     settings.editor.show_whitespace = on;
                 }),
             ),
-            Row::new(
-                Section::Editor,
-                "Tab width",
-                "How many columns Tab indents by. The project's formatter has the last word when it saves.",
-                self.choice(
-                    "tab-size",
-                    &[("2 spaces", 2), ("4 spaces", 4), ("8 spaces", 8)],
-                    editor.tab_size,
-                    |settings, value| {
-                        settings.editor.tab_size = value;
-                    },
-                ),
-            ),
         ]
     }
 
     fn terminal(&self, settings: &Settings) -> Vec<Row> {
         vec![
-            Row::new(
-                Section::Terminal,
-                "Option key as Meta",
-                "Option+key sends Escape and the key, as shells and editors expect for Alt (Option+B jumps back a word). Off: Option types what the keyboard layout puts on it, like @ or { on many layouts.",
-                self.switch("option-as-meta", settings.terminal.option_as_meta, |settings, on| {
-                    settings.terminal.option_as_meta = on;
-                }),
-            ),
-            Row::new(
-                Section::Terminal,
-                "Copy on select",
-                "Selecting text copies it when you let go of the mouse.",
-                self.switch("copy-on-select", settings.terminal.copy_on_select, |settings, on| {
-                    settings.terminal.copy_on_select = on;
-                }),
-            ),
             Row::new(
                 Section::Terminal,
                 "Scroll panes sideways",
@@ -544,6 +527,22 @@ impl SettingsView {
                     settings.terminal.narrowest_pane,
                     |settings, value| settings.terminal.narrowest_pane = value,
                 ),
+            ),
+            Row::new(
+                Section::Terminal,
+                "Copy on select",
+                "Selecting text copies it when you let go of the mouse.",
+                self.switch("copy-on-select", settings.terminal.copy_on_select, |settings, on| {
+                    settings.terminal.copy_on_select = on;
+                }),
+            ),
+            Row::new(
+                Section::Terminal,
+                "Option key as Meta",
+                "Option+key sends Escape and the key, as shells and editors expect for Alt (Option+B jumps back a word). Off: Option types what the keyboard layout puts on it, like @ or { on many layouts.",
+                self.switch("option-as-meta", settings.terminal.option_as_meta, |settings, on| {
+                    settings.terminal.option_as_meta = on;
+                }),
             ),
         ]
     }
@@ -1081,21 +1080,26 @@ impl SettingsView {
                     );
                 }
             };
-            rows.push(Row::new(Section::Repos, name.clone(), shown, div()).forgets(forget).folds(
-                unfolded,
-                move |_, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        if !this.unfolded.remove(&toggled) {
-                            this.unfolded.insert(toggled.clone());
-                        }
-                        cx.notify();
-                    });
-                },
-            ));
+            rows.push(Row::new(Section::Repos, name.clone(), shown, div()).folds(unfolded, move |_, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    if !this.unfolded.remove(&toggled) {
+                        this.unfolded.insert(toggled.clone());
+                    }
+                    cx.notify();
+                });
+            }));
             if !unfolded {
                 continue;
             }
             rows.extend(self.repo_settings(index, repo, &settings, cx));
+            // Forgetting it last, as what can't be undone is everywhere.
+            rows.push(Row::new(
+                Section::Repos,
+                "Forget this repository",
+                "Its settings are removed and it leaves your recent repositories; its files stay.",
+                chrome::button(SharedString::from(format!("forget-repository-{index}")), "Forget…", None, false)
+                    .on_click(move |_, window, cx| forget(window, cx)),
+            ));
         }
         rows
     }
@@ -1145,17 +1149,17 @@ impl SettingsView {
             .wide(),
             Row::new(
                 Section::Repos,
+                "A worktree per ticket",
+                "Akyba makes a git worktree next to the project, on a branch named after the ticket, and opens the pane there. Off when the command sets up its own.",
+                worktree,
+            ),
+            Row::new(
+                Section::Repos,
                 "When starting a pull request",
                 "The first message the agent gets, whichever agent it is. {number}, {title}, {branch} and {url} become the pull request's. Empty starts it with no message.",
                 gpui_kit::component::input::Textarea::new(&repo.pull_request_message),
             )
             .wide(),
-            Row::new(
-                Section::Repos,
-                "A worktree per ticket",
-                "Akyba makes a git worktree next to the project, on a branch named after the ticket, and opens the pane there. Off when the command sets up its own.",
-                worktree,
-            ),
         ]);
         inside
     }
@@ -1175,10 +1179,9 @@ impl SettingsView {
     fn rows(&self, cx: &mut Context<Self>) -> Vec<Row> {
         let settings =
             self.workspace.upgrade().map(|workspace| workspace.read(cx).settings().clone()).unwrap_or_default();
+        // In the sidebar's order, so a search lists what it finds the same way.
         let mut rows = self.general(&settings);
         rows.extend(self.appearance(&settings));
-        rows.extend(self.editor(&settings));
-        rows.extend(self.terminal(&settings));
         // Agents: which one new panes start, then each agent under its own name.
         rows.extend(Self::new_agents_start(cx));
         rows.push(Self::found(Agent::Claude, cx));
@@ -1187,10 +1190,12 @@ impl SettingsView {
         rows.extend(self.codex(&settings, cx).into_iter().map(|row| row.under(Agent::Codex.name())));
         rows.push(Self::found(Agent::Antigravity, cx));
         rows.extend(self.antigravity(cx).into_iter().map(|row| row.under(Agent::Antigravity.name())));
-        rows.extend(SHORTCUTS.iter().map(|shortcut| self.shortcut_row(shortcut, &settings, cx)));
-        rows.extend(self.phone(&settings, cx));
         rows.extend(self.repos(cx));
+        rows.extend(self.terminal(&settings));
+        rows.extend(self.editor(&settings));
         rows.extend(self.integrations(cx));
+        rows.extend(self.phone(&settings, cx));
+        rows.extend(SHORTCUTS.iter().map(|shortcut| self.shortcut_row(shortcut, &settings, cx)));
         rows
     }
 
@@ -1344,17 +1349,9 @@ impl SettingsView {
     }
 
     /// A plain line of words: a repo's name after its chevron, or a quiet action.
-    fn render_plain(
-        title: SharedString,
-        open: Option<bool>,
-        act: Toggle,
-        forget: Option<Toggle>,
-        index: usize,
-    ) -> AnyElement {
-        let hover = SharedString::from(format!("plain-setting-{index}"));
+    fn render_plain(title: SharedString, open: Option<bool>, act: Toggle, index: usize) -> AnyElement {
         div()
             .id(("plain-setting", index))
-            .group(hover.clone())
             .flex()
             .items_center()
             .gap(len(space::SPACE_2))
@@ -1376,27 +1373,13 @@ impl SettingsView {
                     .hover(|style| style.text_color(theme::color(color::INK)))
                     .child(title),
             })
-            .children(forget.map(|forget| {
-                div().flex_1().flex().justify_end().child(
-                    chrome::icon_button(("forget-repository", index), "trash", true)
-                        // A spike shows them, to see one (`AKYBA_SETTINGS_TRASH=1`).
-                        .when(std::env::var_os("AKYBA_SETTINGS_TRASH").is_none(), |button| {
-                            button.invisible().group_hover(hover, gpui_kit::Styled::visible)
-                        })
-                        .tooltip(chrome::tip("Forget this repository"))
-                        .on_click(move |_, window, cx| {
-                            cx.stop_propagation();
-                            forget(window, cx);
-                        }),
-                )
-            }))
             .on_click(move |_, window, cx| act(window, cx))
             .into_any_element()
     }
 
     fn render_row(row: Row, index: usize) -> AnyElement {
         if let Some((open, act)) = row.plain {
-            return Self::render_plain(row.title, open, act, row.forget, index);
+            return Self::render_plain(row.title, open, act, index);
         }
         let words = chrome::slab_words()
             .gap(len(space::SPACE_0))
@@ -1439,6 +1422,9 @@ impl SettingsView {
         let mut nav = div().flex().flex_col().gap(len(space::SPACE_0));
         for section in Section::ALL {
             let selected = !searching && section == self.section;
+            if section.starts_group() {
+                nav = nav.child(div().h(len(space::SPACE_3)));
+            }
             nav = nav.child(
                 chrome::track_item(ElementId::Name(format!("section-{}", section.name()).into()), selected)
                     .justify_start()
