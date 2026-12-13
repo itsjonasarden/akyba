@@ -97,9 +97,9 @@ struct MacScreen: View {
         case .connected:
             let repos = Set(session.panes.map(\.repo)).count
             let panes = session.panes.count
-            return panes == 1 && repos == 1 ? String(localized: "1 pane in 1 repo")
-                : repos == 1 ? String(localized: "\(panes) panes in 1 repo")
-                : String(localized: "\(panes) panes in \(repos) repos")
+            return panes == 1 && repos == 1 ? String(localized: "1 pane in 1 repository")
+                : repos == 1 ? String(localized: "\(panes) panes in 1 repository")
+                : String(localized: "\(panes) panes in \(repos) repositories")
         case .connecting: return String(localized: "Connecting…")
         case .offline: return String(localized: "Reconnecting · last known")
         case .waitingForAllow, .refused: return nil
@@ -119,7 +119,7 @@ struct MacScreen: View {
         default:
             // A repo with nothing running still shows, with its +, so an agent can start there.
             if session.panes.isEmpty, session.repos.isEmpty, session.status == .connected {
-                Message(icon: "square-terminal", tint: theme.palette.inkFaint.color, title: String(localized: "No repo open on \(session.macName ?? session.mac.name)"), words: String(localized: "Open one in Akyba on your Mac to start agents in it from here.")) {
+                Message(icon: "square-terminal", tint: theme.palette.inkFaint.color, title: String(localized: "No repository open on \(session.macName ?? session.mac.name)"), words: String(localized: "Open one in Akyba on your Mac to start agents in it from here.")) {
                     EmptyView()
                 }
             } else {
