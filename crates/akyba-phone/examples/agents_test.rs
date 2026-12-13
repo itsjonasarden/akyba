@@ -881,6 +881,10 @@ impl Run<'_> {
             return Err(Outcome::NotSupported("no simulator could be made (Xcode?)".into()));
         }
         let pane = self.pane()?;
+        // Follow the conversation again: a scenario before may have detached the pane, and a phone
+        // writes only to a pane it watches or follows.
+        self.phone.send(&json!({"type": "chat", "pane": pane, "follow": true}));
+        self.phone.wait_for(Duration::from_secs(10), |phone| phone.turns.contains_key(&pane).then_some(()));
         let since = self.phone.seen(&pane);
         self.phone.say(
             &pane,
@@ -915,13 +919,15 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let binary = PathBuf::from(args.next().unwrap_or_else(|| "target/debug/akyba".into()));
     let which = args.next().unwrap_or_else(|| "all".into());
+    // Optionally only some scenarios, by name (`start,simulator`): the rest are marked not run.
+    let only: Option<Vec<String>> = args.next().map(|names| names.split(',').map(str::to_owned).collect());
     let agents: Vec<&str> =
         if which == "all" { AGENTS.to_vec() } else { AGENTS.iter().copied().filter(|agent| *agent == which).collect() };
     if agents.is_empty() {
         eprintln!("Unknown agent {which}: one of {}, or all", AGENTS.join(", "));
         std::process::exit(2);
     }
-    match run(&binary, &agents) {
+    match run(&binary, &agents, only.as_deref()) {
         Ok(failed) => std::process::exit(i32::from(failed)),
         Err(error) => {
             eprintln!("{error}");
@@ -931,7 +937,7 @@ fn main() {
 }
 
 /// Runs the matrix; true when a scenario failed.
-fn run(binary: &Path, agents: &[&str]) -> Result<bool, String> {
+fn run(binary: &Path, agents: &[&str], only: Option<&[String]>) -> Result<bool, String> {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
     let root = std::env::temp_dir().join(format!("akyba-agents-test-{stamp}"));
     let repo = made_up_repo(&root)?;
@@ -965,6 +971,9 @@ fn run(binary: &Path, agents: &[&str]) -> Result<bool, String> {
                 SCENARIOS
                     .iter()
                     .map(|scenario| {
+                        if only.is_some_and(|only| !only.iter().any(|name| name == scenario)) {
+                            return Outcome::NotSupported("not asked for".into());
+                        }
                         eprintln!("{agent}: {scenario}…");
                         let outcome = run.scenario(scenario);
                         eprintln!(
