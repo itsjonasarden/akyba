@@ -144,6 +144,7 @@ with `unpaired`. Binary frames are ignored.
 | `send_review_comments` `{pane}`      | sends the open review comments to the pane's agent                                              |
 | `send_check_failure` `{pane, check}` | sends a failed check run to the pane's agent                                                    |
 | `new_pane` `{repo, agent}`           | opens a pane in that repo (`agent`: `claude`, `codex` or `null` for a shell); `opened` `{pane}` |
+| `close_pane` `{pane}`                | closes the pane, its program stopped; ask the person first. `closed` `{pane}` follows           |
 
 ## Pushes
 

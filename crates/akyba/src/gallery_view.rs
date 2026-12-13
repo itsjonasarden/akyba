@@ -214,6 +214,7 @@ const EVERY_ICON: &[&str] = &[
     "message-square",
     "minimize-2",
     "minus",
+    "monitor",
     "package",
     "palette",
     "panel-left",

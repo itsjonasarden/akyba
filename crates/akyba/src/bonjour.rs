@@ -55,6 +55,55 @@ impl Drop for Advert {
     }
 }
 
+/// A Mac found on the local network: its name, and where its Akyba is on the tailnet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+}
+
+/// Looks for other Macs' Akyba on the local network, as the phone's Add a Mac does, and hands
+/// each one found or gone to `seen` (`None` when one leaves, by name). Runs until the daemon
+/// returned is dropped.
+pub fn browse(seen: impl Fn(String, Option<Found>) + Send + 'static) -> Result<ServiceDaemon, String> {
+    let failed = |error: mdns_sd::Error| format!("Bonjour: {error}");
+    let daemon = ServiceDaemon::new().map_err(failed)?;
+    daemon.disable_interface(vec![IfKind::LoopbackV4, IfKind::LoopbackV6]).map_err(failed)?;
+    daemon
+        .disable_interface(IfKind::Predicate(IfPredicate::new(|interface| {
+            interface.name.starts_with("utun") || akyba_core::phone::is_tailscale(interface.ip())
+        })))
+        .map_err(failed)?;
+    let events = daemon.browse(SERVICE).map_err(failed)?;
+    std::thread::Builder::new()
+        .name("akyba-bonjour".into())
+        .spawn(move || {
+            while let Ok(event) = events.recv() {
+                match event {
+                    mdns_sd::ServiceEvent::ServiceResolved(info) => {
+                        let name = instance_name(info.get_fullname());
+                        // The tailnet name it gave; the address Bonjour found is never used.
+                        let Some(host) = info.get_property_val_str("host").filter(|host| !host.is_empty()) else {
+                            continue;
+                        };
+                        let found = Found { name: name.clone(), host: host.to_owned(), port: info.get_port() };
+                        seen(name, Some(found));
+                    }
+                    mdns_sd::ServiceEvent::ServiceRemoved(_, fullname) => seen(instance_name(&fullname), None),
+                    _ => {}
+                }
+            }
+        })
+        .map_err(|error| format!("Bonjour: {error}"))?;
+    Ok(daemon)
+}
+
+/// The instance's own name, from its full one (`Studio._akyba._tcp.local.` → `Studio`).
+fn instance_name(fullname: &str) -> String {
+    fullname.strip_suffix(&format!(".{SERVICE}")).unwrap_or(fullname).replace("\\ ", " ")
+}
+
 /// Unregisters (phones drop the Mac from their list at once), waits a second at most for it to
 /// go out, then stops the responder.
 fn say_goodbye(daemon: &ServiceDaemon, fullname: &str) {

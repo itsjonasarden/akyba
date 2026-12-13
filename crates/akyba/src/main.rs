@@ -25,6 +25,7 @@ mod languages;
 mod lineage_view;
 mod linear;
 mod lsp;
+mod machines;
 mod menu;
 mod menu_bar;
 mod migrate;
@@ -76,7 +77,7 @@ use crate::app_view::AppView;
 use crate::files_view as akyba_files;
 use crate::workspace::{
     BestOfN, ChooseSimulator, CleanUpWorktrees, CloseTab, CommandPalette, CompareAttempts, ConnectPhone, Copy,
-    CopyRepoPath, CreateRecipe, EditPrBody, EvenOutPanes, GoToFile, NewTab, NextAttention, NextGroup, NextTab,
+    CopyRepoPath, CreateRecipe, EditPrBody, EvenOutPanes, GoToFile, LinkMac, NewTab, NextAttention, NextGroup, NextTab,
     OpenProject, OpenSettings, OpenTicketPicker, Paste, PreviousGroup, PreviousTab, RunCheck, SaveFile, SearchSessions,
     SendToSeveral, SetUpWorktree, ShowContext, ShowHistory, ShowLineage, ShowPictures, ShowPreview, ShowProblems,
     ShowPullRequests, ShowRepoInFinder, ShowRoutines, ShowSchema, ShowSimulator, ShowWaiting, ShowWorktrees, SplitDown,
@@ -122,6 +123,7 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::action("Check for Updates…", CheckForUpdates),
             MenuItem::action("Settings…", OpenSettings),
             MenuItem::action("Connect Phone…", ConnectPhone),
+            MenuItem::action("Link a Mac…", LinkMac),
             MenuItem::separator(),
             MenuItem::action("Quit Akyba", Quit),
         ]),
@@ -251,6 +253,7 @@ fn main() {
         usage::start(cx);
         routines_view::start(cx);
         phone::start(settings::load().phone, cx);
+        machines::init(cx);
         workspace::apply_app_settings(&settings::load(), cx);
         if settings::load().notifications && !spike::is_automated() {
             notify::request_permission();

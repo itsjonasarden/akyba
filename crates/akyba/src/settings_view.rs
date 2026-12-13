@@ -34,6 +34,7 @@ pub enum Section {
     Agents,
     Keymap,
     Phone,
+    Machines,
     Repos,
     Integrations,
 }
@@ -41,7 +42,7 @@ pub enum Section {
 impl Section {
     /// In the order the sidebar lists them: how Akyba looks, then the work (agents,
     /// repositories, terminals, the editor), then what connects to it, then the keys.
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::General,
         Self::Appearance,
         Self::Agents,
@@ -67,6 +68,7 @@ impl Section {
             Self::Agents => "Agents",
             Self::Keymap => "Keyboard shortcuts",
             Self::Phone => "Phone",
+            Self::Machines => "Other Macs",
             Self::Repos => "Repositories",
             Self::Integrations => "Integrations",
         }
@@ -81,6 +83,7 @@ impl Section {
             Self::Agents => "bot",
             Self::Keymap => "keyboard",
             Self::Phone => "smartphone",
+            Self::Machines => "monitor",
             Self::Repos => "folder-git",
             Self::Integrations => "link-2",
         }
@@ -1478,6 +1481,70 @@ impl SettingsView {
         rows
     }
 
+    /// Other Macs: link one by its link or from the network, see how each link stands, remove one.
+    fn machines(cx: &App) -> Vec<Row> {
+        let mut rows = vec![Row::new(
+            Section::Machines,
+            "Your other Macs, here",
+            "Their repositories and agents show beside this Mac's, marked with the Mac's name. Each one runs Akyba with Phone on, on your own Tailscale.",
+            chrome::button("machines-add", "Add a Mac", None, true).on_click(|_, window, cx| add_a_mac(window, cx)),
+        )];
+        for found in crate::machines::unlinked_nearby(cx) {
+            let linked = akyba_core::machines::Linked {
+                name: found.name.clone(),
+                host: found.host.clone(),
+                port: found.port,
+                token: None,
+                id: None,
+            };
+            rows.push(
+                Row::new(
+                    Section::Machines,
+                    found.name.clone(),
+                    format!("Someone at {} allows this Mac once.", found.name),
+                    chrome::button(SharedString::from(format!("machines-nearby-{}", found.host)), "Add", None, false)
+                        .on_click(move |_, _, cx| crate::machines::add(linked.clone(), None, cx)),
+                )
+                .under("On this network"),
+            );
+        }
+        let Some(machines) = cx.try_global::<crate::machines::Machines>() else { return rows };
+        for machine in &machines.list {
+            let (key, name) = (machine.key, machine.saved.name.clone());
+            let detail = match &machine.standing {
+                akyba_core::machines::Standing::Linked => {
+                    let panes = machine.panes.len();
+                    let s = if panes == 1 { "" } else { "s" };
+                    match &machine.model {
+                        Some(model) => format!("Linked. {model}, {panes} terminal{s} open."),
+                        None => format!("Linked. {panes} terminal{s} open."),
+                    }
+                }
+                standing => crate::machines::standing_words(&name, standing),
+            };
+            rows.push(
+                Row::new(
+                    Section::Machines,
+                    name.clone(),
+                    detail,
+                    chrome::button(SharedString::from(format!("machines-remove-{key}")), "Remove", None, false)
+                        .on_click(move |_, window, cx| {
+                            chrome::confirm(
+                                format!("Remove {name}?"),
+                                format!("Its repositories and agents leave this Mac. To link again, add {name} again."),
+                                "Remove",
+                                move |_, cx| crate::machines::remove(key, cx),
+                                window,
+                                cx,
+                            );
+                        }),
+                )
+                .under("Linked Macs"),
+            );
+        }
+        rows
+    }
+
     /// The QR code a phone scans to add this Mac, with the name to type for one that can't.
     fn add_this_mac(link: &str, tailscale: &akyba_tailscale::State) -> Option<Row> {
         let akyba_tailscale::State::Running { name, .. } = tailscale else { return None };
@@ -2024,4 +2091,18 @@ fn qr_code(squares: akyba_core::phone::add::Squares) -> impl IntoElement {
     )
     .flex_none()
     .size(px(QR_SIZE))
+}
+
+/// Asks for the link another Mac's Settings → Phone shows, and links to that Mac.
+fn add_a_mac(window: &mut Window, cx: &mut App) {
+    crate::files_view::ask_name(
+        "Add a Mac",
+        "Paste the link from Settings → Phone on the other Mac. It lets this Mac in without anyone clicking Allow there."
+            .to_owned(),
+        String::new(),
+        "Add",
+        window,
+        cx,
+        |link, _, cx| crate::machines::add_from_link(&link, cx),
+    );
 }

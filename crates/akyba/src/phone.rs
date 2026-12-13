@@ -73,7 +73,7 @@ pub enum Status {
 struct Running {
     phones: Rc<Phones>,
     /// Akyba's own Tailscale node, while it runs: phones on the person's tailnet come in through it.
-    _node: Option<Arc<akyba_tailscale::Node>>,
+    node: Option<Arc<akyba_tailscale::Node>>,
     _tasks: Vec<Task<()>>,
     /// Says goodbye on Bonjour when Akyba quits.
     _quit: gpui_kit::Subscription,
@@ -261,7 +261,7 @@ fn serve(cx: &mut App) -> Status {
     };
     tasks.push(watch_servers(node.clone(), cx));
     tasks.push(watch_statuses(cx));
-    cx.global_mut::<PhoneState>().running = Some(Running { phones, _node: node, _tasks: tasks, _quit: quit });
+    cx.global_mut::<PhoneState>().running = Some(Running { phones, node, _tasks: tasks, _quit: quit });
     Status::Listening(address)
 }
 
@@ -768,6 +768,11 @@ impl Phones {
             FromPhone::Sim { udid, watch, width } => self.watch_simulator(client, udid, watch, width, cx),
             FromPhone::SimInput { udid, input } => self.touch_simulator(client, udid, &input, cx),
             FromPhone::Stats { watch } => self.watch_stats(client, watch, cx),
+            FromPhone::ClosePane { pane } => match find(&pane, cx) {
+                // The shell ends, and the pane with it, as when it's closed here.
+                Some((_, _, found)) => found.view.update(cx, |view, _| view.kill()),
+                None => self.send(client, &ToPhone::Failed { message: "That pane has already closed.".into() }),
+            },
             FromPhone::Upload { pane, upload, name, mime, size, insert } => {
                 let (worktree, _) = reading(&pane, cx);
                 let Some(worktree) = worktree else {
@@ -1753,8 +1758,13 @@ fn machine(cx: &mut App) -> Rc<RefCell<Option<Machine>>> {
     machine
 }
 
+/// Akyba's own Tailscale node while it runs, which links to other Macs go through (Machines).
+pub fn node(cx: &App) -> Option<Arc<akyba_tailscale::Node>> {
+    cx.try_global::<PhoneState>()?.running.as_ref()?.node.clone()
+}
+
 /// The Mac's name as people know it (Settings → General → About), else its host name.
-fn mac_name() -> String {
+pub fn mac_name() -> String {
     // A spike names a made-up Mac (`AKYBA_MAC_NAME=Sam's MacBook`).
     if let Ok(name) = std::env::var("AKYBA_MAC_NAME") {
         return name;

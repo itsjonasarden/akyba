@@ -210,6 +210,8 @@ pub enum FromPhone {
     },
     /// Starts (`watch: true`) or stops the Mac's stats: CPU, memory, network, disk and heat.
     Stats { watch: bool },
+    /// Closes a pane, as its × does once the person said yes: its program stops.
+    ClosePane { pane: String },
 }
 
 /// Which changes a phone asks about, as the Changes tab's two views.

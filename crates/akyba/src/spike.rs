@@ -71,6 +71,10 @@
 //!   `AKYBA_PHONE_ANSWER_AFTER` seconds, else 4); `AKYBA_PHONE_FORGET=6` removes every allowed phone
 //!   after 6 seconds.
 //! - `AKYBA_SIDEBAR_WIDTH=200` starts the sidebar that wide (200 is the narrowest it goes).
+//! - `AKYBA_LINK=[::1]:7392` links to another spike's phone server, as Machines links Macs, but
+//!   straight over loopback; `AKYBA_SHOW_MACHINE_REPO=acme-api` clicks that linked repo's tab
+//!   (`AKYBA_REMOTE_PANE=focus|menu` then focuses its first pane or opens its ⋯);
+//!   `AKYBA_FAKE_NEARBY=Office:akyba-office.acme.ts.net` lists made-up Macs on the network.
 //! - `AKYBA_MAXIMIZE_PANE=1` maximises the focused pane, over the grid and the panels.
 //! - `AKYBA_CONFIRM=close|undo` asks, after 2 seconds, what closing the focused pane or undoing its
 //!   agent's last turn would (`undo` only once the agent changed files).
@@ -127,10 +131,43 @@ pub fn placement(index: usize, panes: usize) -> Placement {
 /// Clicks the tab of the repo `AKYBA_SHOW_REPO` names, later than the panes' made-up states, so
 /// the repo left behind shows what waits in it.
 fn show_repo(window: &mut Window, cx: &mut Context<Workspace>) {
+    show_machine_repo(window, cx);
     let Some(path) = std::env::var_os("AKYBA_SHOW_REPO").map(std::path::PathBuf::from) else { return };
     cx.spawn_in(window, async move |workspace, cx| {
         cx.background_executor().timer(Duration::from_secs(3)).await;
         let _ = workspace.update_in(cx, |workspace, window, cx| workspace.select_project(path, window, cx));
+    })
+    .detach();
+}
+
+/// Clicks a linked Mac's repo tab, by its name (`AKYBA_SHOW_MACHINE_REPO=acme-api`), once the
+/// link (`AKYBA_LINK`) has brought it.
+fn show_machine_repo(window: &mut Window, cx: &mut Context<Workspace>) {
+    let Ok(name) = std::env::var("AKYBA_SHOW_MACHINE_REPO") else { return };
+    cx.spawn_in(window, async move |workspace, cx| {
+        for _ in 0..60 {
+            cx.background_executor().timer(Duration::from_millis(500)).await;
+            let found = workspace
+                .update(cx, |_, cx| {
+                    let machines = cx.try_global::<crate::machines::Machines>()?;
+                    machines.list.iter().find_map(|machine| {
+                        let repo = machine.repos.iter().find(|repo| repo.name == name)?;
+                        Some((machine.key, repo.id.clone()))
+                    })
+                })
+                .ok()
+                .flatten();
+            if let Some((machine, repo)) = found {
+                let _ = workspace.update(cx, |workspace, cx| workspace.select_remote(machine, repo, cx));
+                // `AKYBA_REMOTE_PANE=focus|menu` then gives its first pane the keyboard, or opens its ⋯.
+                if let Ok(what) = std::env::var("AKYBA_REMOTE_PANE") {
+                    cx.background_executor().timer(Duration::from_secs(2)).await;
+                    let _ =
+                        workspace.update_in(cx, |workspace, window, cx| workspace.spike_remote_pane(&what, window, cx));
+                }
+                return;
+            }
+        }
     })
     .detach();
 }

@@ -65,6 +65,11 @@ use std::sync::Arc;
 actions!(
     akyba,
     [
+        LinkMac,
+        RemoteAllow,
+        RemoteDeny,
+        RemoteMaximize,
+        RemoteClose,
         NewTab,
         SplitRight,
         SplitDown,
@@ -300,6 +305,7 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Add a repository", "folder", Box::new(OpenProject)),
         ("Settings", "settings", Box::new(OpenSettings)),
         ("Connect a phone", "smartphone", Box::new(ConnectPhone)),
+        ("Link another Mac", "monitor", Box::new(LinkMac)),
         ("Check for updates", "square-arrow-right", Box::new(crate::CheckForUpdates)),
     ]
 }
@@ -584,6 +590,51 @@ pub struct Workspace {
     repo_menu_at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
     /// The Pull requests section, made once gh is known to be signed in, for the repo selected then.
     pull_requests_view: Option<Entity<crate::pull_requests_view::PullRequestsView>>,
+    /// A linked Mac's repo showing in place of this Mac's, by the machine's key and the repo's id
+    /// there (Machines).
+    remote: Option<(u64, String)>,
+    /// The linked Mac's pane last clicked (where its menu's actions go), and whether it waits for
+    /// a permission, for its menu.
+    remote_pane: Option<(String, bool)>,
+    /// A linked Mac's pane shown alone, over the others.
+    remote_maximized: Option<String>,
+    /// The linked Mac's pane whose terminal has the keyboard, as of the last frame.
+    remote_keyboard: Option<String>,
+}
+
+/// How many of a linked Mac's panes sit side by side before the next row starts.
+const REMOTE_ACROSS: usize = 3;
+
+/// A number that names a linked Mac's pane in element ids and menus.
+fn remote_menu_id(pane: &str) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    pane.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// A card with one quiet line in its middle, where a linked Mac's panes would be.
+fn remote_note(words: &str) -> AnyElement {
+    chrome::card()
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_scale(text::BODY)
+                .text_color(theme::color(color::INK_MUTED))
+                .child(words.to_owned()),
+        )
+        .into_any_element()
+}
+
+/// A linked Mac's repo as its tab shows it: what names it there, its name, and whether one of
+/// its agents waits for you.
+struct RemoteTab {
+    id: String,
+    name: String,
+    waiting: Option<AgentState>,
 }
 
 /// A check run in a checkout, and how it went (`None` while it runs).
@@ -648,6 +699,8 @@ enum OpenMenu {
     Comments(CellId),
     /// Which simulator a pane's agent may use, from its ⋯ or its simulator chip.
     Simulator(CellId),
+    /// A linked Mac's pane's ⋯, by its id's hash.
+    RemotePane(u64),
 }
 
 /// More ways to start agents, under New agent's arrow; from a pull request when `gh` is signed in.
@@ -1421,6 +1474,13 @@ impl Workspace {
     /// What changes outside Akyba without telling it, read again on timers: the tracker's tickets,
     /// branches and pull requests, and the servers panes run.
     fn keep_fresh(window: &mut Window, cx: &mut Context<Self>) {
+        // Following the system: redraw when macOS switches between light and dark.
+        cx.observe_window_appearance(window, |this, _, cx| {
+            if this.settings.appearance == AppearanceSetting::System {
+                theme::apply(&this.settings, cx);
+            }
+        })
+        .detach();
         // The trackers connected, with what was saved for each, turn tickets on; what was saved is
         // read off the main thread. Settings from before there was a choice mean ClickUp when a
         // ClickUp token is saved.
@@ -1529,13 +1589,6 @@ impl Workspace {
             async {}
         })
         .detach();
-        // Following the system: redraw when macOS switches between light and dark.
-        cx.observe_window_appearance(window, |this, _, cx| {
-            if this.settings.appearance == AppearanceSetting::System {
-                theme::apply(&this.settings, cx);
-            }
-        })
-        .detach();
         let (bridge, calls) = start_bridge().unzip();
         if let Some(calls) = calls {
             Self::listen(calls, cx);
@@ -1599,6 +1652,10 @@ impl Workspace {
             repo_menu_at: None,
             toggled_sections: HashMap::new(),
             pull_requests_view: None,
+            remote: None,
+            remote_pane: None,
+            remote_maximized: None,
+            remote_keyboard: None,
             check_runs: HashMap::new(),
             roots,
             root: project.clone(),
@@ -6426,6 +6483,7 @@ impl Workspace {
         match which {
             OpenMenu::NewAgent => new_agent_menu(crate::github::known_ready()),
             OpenMenu::Pane(cell) => self.menu_for_pane(cell),
+            OpenMenu::RemotePane(_) => self.menu_for_remote_pane(),
             OpenMenu::Repo => {
                 let views = self.roots.get(&self.root);
                 repo_menu(
@@ -6508,7 +6566,7 @@ impl Workspace {
                 (None, facts.into_iter().collect())
             }
             OpenMenu::Simulator(cell) => (Some("Simulator for this pane's agent"), self.simulator_facts(cell, cx)),
-            OpenMenu::NewAgent | OpenMenu::Repo => (None, Vec::new()),
+            OpenMenu::NewAgent | OpenMenu::Repo | OpenMenu::RemotePane(_) => (None, Vec::new()),
         }
     }
 
@@ -6975,7 +7033,9 @@ impl Workspace {
     }
 
     fn render_titlebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let states: Vec<AgentState> = self.terminals.values().map(|view| view.read(cx).state).collect();
+        let mut states: Vec<AgentState> = self.terminals.values().map(|view| view.read(cx).state).collect();
+        // Linked Macs' agents count too: one place says who needs you, wherever they run.
+        states.extend(crate::machines::states(cx));
         let count = |wanted: &[AgentState]| states.iter().filter(|state| wanted.contains(state)).count();
         let summary = [
             (count(&[AgentState::NeedsYou, AgentState::Error]), AgentState::NeedsYou, "need you"),
@@ -7211,13 +7271,371 @@ impl Workspace {
         });
     }
 
+    /// Each linked Mac's repos after this Mac's, as a group of their own: a divider, the Mac's
+    /// name under its mark, then its repos as tabs like these (Machines).
+    fn render_machine_tabs(&self, mut track: gpui_kit::Div, cx: &mut Context<Self>) -> gpui_kit::Div {
+        let Some(machines) = cx.try_global::<crate::machines::Machines>() else { return track };
+        let groups: Vec<(u64, String, Vec<RemoteTab>)> = machines
+            .list
+            .iter()
+            .map(|machine| {
+                let repos = machine
+                    .repos
+                    .iter()
+                    .map(|repo| {
+                        let states: Vec<AgentState> = machine
+                            .panes
+                            .iter()
+                            .filter(|pane| pane.repo == repo.id)
+                            .map(akyba_core::phone::remote::Pane::state)
+                            .collect();
+                        let waiting = [AgentState::NeedsYou, AgentState::YourTurn]
+                            .into_iter()
+                            .find(|state| states.contains(state));
+                        RemoteTab { id: repo.id.clone(), name: repo.name.clone(), waiting }
+                    })
+                    .collect();
+                (machine.key, machine.saved.name.clone(), repos)
+            })
+            .collect();
+        for (key, name, repos) in groups {
+            if repos.is_empty() {
+                continue;
+            }
+            // The Mac's name is a label, not a control: nothing happens on it, so no hover.
+            track = track.child(div().ml(len(space::SPACE_2)).child(chrome::track_separator())).child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(len(space::SPACE_1))
+                    .h(len(titlebar_control()))
+                    .pl(len(space::SPACE_2))
+                    .pr(len(space::SPACE_1))
+                    .text_scale(text::META)
+                    .text_color(theme::color(color::INK_FAINT))
+                    .child(chrome::icon("monitor", icon::XS, theme::color(color::INK_FAINT)))
+                    .child(name.clone()),
+            );
+            for (index, RemoteTab { id, name: repo_name, waiting }) in repos.into_iter().enumerate() {
+                let selected = self.remote.as_ref().is_some_and(|(machine, repo)| *machine == key && *repo == id);
+                let tip = format!("{repo_name} on {name}");
+                track = track.child(
+                    chrome::tab(("machine-repo", key * 1000 + index as u64), selected)
+                        .h(len(titlebar_control()))
+                        .px(len(space::SPACE_3))
+                        .text_color(theme::color(if selected { color::INK } else { color::INK_MUTED }))
+                        .when_some(waiting.filter(|_| !selected), |item, state| item.child(status_dot(state)))
+                        .child(repo_name)
+                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                        .on_click(cx.listener(move |this, _, _, cx| this.select_remote(key, id.clone(), cx))),
+                );
+            }
+        }
+        track
+    }
+
+    /// A linked Mac's repo where this Mac's grid would be: its panes in rows of up to three, each
+    /// live, its header saying which Mac it runs on (Machines).
+    fn render_remote_grid(&self, key: u64, repo: &str, cx: &mut Context<Self>) -> AnyElement {
+        let Some(machine) = crate::machines::get(key, cx) else {
+            return remote_note("That Mac isn't linked any more.");
+        };
+        let name = machine.saved.name.clone();
+        let mut panes: Vec<(akyba_core::phone::remote::Pane, Option<Entity<TerminalView>>)> = machine
+            .panes
+            .iter()
+            .filter(|pane| pane.repo == repo)
+            .map(|pane| (pane.clone(), machine.terminal(&pane.id)))
+            .collect();
+        if panes.is_empty() {
+            return remote_note(&match &machine.standing {
+                akyba_core::machines::Standing::Linked => format!("No terminals open here on {name}."),
+                standing => crate::machines::standing_words(&name, standing),
+            });
+        }
+        if let Some(alone) = &self.remote_maximized
+            && panes.iter().any(|(pane, _)| pane.id == *alone)
+        {
+            panes.retain(|(pane, _)| pane.id == *alone);
+        }
+        let gap = len(chrome::pane_gap());
+        let mut grid = div().size_full().flex().flex_col().gap(gap);
+        let mut panes = panes.into_iter().peekable();
+        while panes.peek().is_some() {
+            let mut cells = div().flex().flex_1().min_h_0().gap(gap);
+            for (pane, terminal) in panes.by_ref().take(REMOTE_ACROSS) {
+                cells = cells.child(self.render_remote_pane(&name, &pane, terminal, cx));
+            }
+            grid = grid.child(cells);
+        }
+        grid.into_any_element()
+    }
+
+    /// One of a linked Mac's panes: its state and name, the Mac's mark and name, its ⋯ and ×, then
+    /// its terminal.
+    fn render_remote_pane(
+        &self,
+        machine: &str,
+        pane: &akyba_core::phone::remote::Pane,
+        terminal: Option<Entity<TerminalView>>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let state = pane.state();
+        let keyboard = self.remote_keyboard.as_ref() == Some(&pane.id);
+        let glow = match state {
+            AgentState::NeedsYou | AgentState::Error => Some(shadow::GLOW_NEEDS_YOU),
+            AgentState::YourTurn => Some(shadow::GLOW_YOUR_TURN),
+            AgentState::Working => Some(shadow::GLOW_FOCUS),
+            _ if keyboard => Some(shadow::GLOW_FOCUS),
+            _ => None,
+        };
+        let which = OpenMenu::RemotePane(remote_menu_id(&pane.id));
+        let permission = pane.waiting.as_ref().is_some_and(|waiting| waiting.kind == "permission");
+        let id = pane.id.clone();
+        let (for_menu, for_close, for_click) = (pane.id.clone(), pane.id.clone(), pane.id.clone());
+        let id_key = remote_menu_id(&id);
+        let header = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(len(space::SPACE_1))
+            .h(len(TAB_HEIGHT))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(len(6.))
+                    .pl(len(space::SPACE_2))
+                    .text_scale(text::LABEL)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme::color(color::INK))
+                    .child(status_dot(state))
+                    .child(div().min_w_0().truncate().child(pane.name.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(len(space::SPACE_1))
+                            .text_scale(text::META)
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(theme::color(color::INK_FAINT))
+                            .child(chrome::icon("monitor", icon::XS, theme::color(color::INK_FAINT)))
+                            .child(machine.to_owned()),
+                    ),
+            )
+            .child(
+                self.with_menu(
+                    which,
+                    chrome::icon_button(("remote-pane-menu", id_key), "ellipsis", true)
+                        .when(self.open_menu == Some(which), |button| button.bg(theme::fill_pressed()))
+                        .tooltip(chrome::tip("This pane: answer its agent, maximise it, close it"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.remote_pane = Some((for_menu.clone(), permission));
+                            this.toggle_menu(which, cx);
+                        })),
+                    cx,
+                ),
+            )
+            .child(
+                chrome::corner_button(("remote-close-pane", id_key), "x", false)
+                    .tooltip(chrome::tip("Close this terminal"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.remote_pane = Some((for_close.clone(), permission));
+                        this.close_remote(window, cx);
+                    })),
+            );
+        chrome::lit_panel(glow)
+            .flex_1()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.remote_pane = Some((for_click.clone(), permission));
+                    cx.notify();
+                }),
+            )
+            .child(header)
+            .child(
+                chrome::well()
+                    .pt(len(space::SPACE_3))
+                    .pl(len(space::SPACE_4))
+                    .pr(len(space::SPACE_2))
+                    .pb(len(space::SPACE_1))
+                    .children(terminal),
+            )
+            .into_any_element()
+    }
+
+    /// The sidebar for a linked Mac's repo: its name and where it is, then its panes there; a
+    /// click on one gives it the keyboard. Its files stay on that Mac.
+    fn render_remote_sidebar(&self, key: u64, repo: &str, cx: &mut Context<Self>) -> AnyElement {
+        let Some(machine) = crate::machines::get(key, cx) else { return remote_note("") };
+        let Some(shown) = machine.repos.iter().find(|known| known.id == repo) else { return remote_note("") };
+        let detail = format!("on {}", machine.saved.name);
+        let header = chrome::sidebar_header(&shown.name, &detail, div());
+        let panes: Vec<akyba_core::phone::remote::Pane> =
+            machine.panes.iter().filter(|pane| pane.repo == repo).cloned().collect();
+        let rows: Vec<_> = panes
+            .into_iter()
+            .map(|pane| {
+                let selected = self.remote_keyboard.as_ref() == Some(&pane.id);
+                let id = pane.id.clone();
+                chrome::group_row(("remote-pane-row", remote_menu_id(&pane.id)), selected)
+                    .child(status_dot(pane.state()))
+                    .child(div().min_w_0().truncate().child(pane.name.clone()))
+                    .on_click(cx.listener(move |this, _, window, cx| this.focus_remote(key, &id, window, cx)))
+            })
+            .collect();
+        chrome::panel()
+            .gap(len(space::SPACE_1))
+            .pb(len(space::SPACE_1))
+            .child(header)
+            .child(chrome::section_line())
+            .child(div().flex().flex_col().children(rows))
+            .into_any_element()
+    }
+
+    /// For a spike: gives the linked repo's first pane the keyboard (`focus`), or opens its ⋯.
+    pub fn spike_remote_pane(&mut self, what: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((key, repo)) = self.remote.clone() else { return };
+        let first = crate::machines::get(key, cx).and_then(|machine| {
+            machine.panes.iter().find(|pane| pane.repo == repo).map(|pane| {
+                (pane.id.clone(), pane.waiting.as_ref().is_some_and(|waiting| waiting.kind == "permission"))
+            })
+        });
+        let Some((pane, permission)) = first else { return };
+        if what == "menu" {
+            self.remote_pane = Some((pane.clone(), permission));
+            self.open_menu = Some(OpenMenu::RemotePane(remote_menu_id(&pane)));
+            cx.notify();
+        } else {
+            self.focus_remote(key, &pane, window, cx);
+        }
+    }
+
+    /// Gives one of a linked Mac's panes the keyboard.
+    fn focus_remote(&mut self, key: u64, pane: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(terminal) = crate::machines::get(key, cx).and_then(|machine| machine.terminal(pane)) else { return };
+        let permission = crate::machines::get(key, cx)
+            .and_then(|machine| machine.panes.iter().find(|known| known.id == pane))
+            .is_some_and(|known| known.waiting.as_ref().is_some_and(|waiting| waiting.kind == "permission"));
+        self.remote_pane = Some((pane.to_owned(), permission));
+        window.focus(&terminal.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// The linked Mac's pane whose terminal has the keyboard.
+    fn remote_with_keyboard(&self, window: &Window, cx: &gpui_kit::App) -> Option<String> {
+        let (key, repo) = self.remote.as_ref()?;
+        let machine = crate::machines::get(*key, cx)?;
+        machine
+            .panes
+            .iter()
+            .filter(|pane| pane.repo == *repo)
+            .find(|pane| {
+                machine.terminal(&pane.id).is_some_and(|view| view.focus_handle(cx).contains_focused(window, cx))
+            })
+            .map(|pane| pane.id.clone())
+    }
+
+    /// A linked Mac's pane's ⋯: what can be done to it from here.
+    fn menu_for_remote_pane(&self) -> Vec<menu::Item> {
+        let permission = self.remote_pane.as_ref().is_some_and(|(_, permission)| *permission);
+        let maximized = self.remote_pane.as_ref().is_some_and(|(pane, _)| self.remote_maximized.as_ref() == Some(pane));
+        let mut items: Vec<menu::Item> = Vec::new();
+        if permission {
+            items.push(Some(("square-check", "Allow", Box::new(RemoteAllow))));
+            items.push(Some(("square-x", "Don't allow", Box::new(RemoteDeny))));
+            items.push(None);
+        }
+        items.push(Some((
+            if maximized { "minimize-2" } else { "maximize-2" },
+            if maximized { "Show every pane" } else { "Maximise the pane" },
+            Box::new(RemoteMaximize),
+        )));
+        items.push(None);
+        items.push(Some(("x", "Close the terminal", Box::new(RemoteClose))));
+        items
+    }
+
+    /// Link a Mac…, and what a linked Mac's pane's ⋯ does.
+    fn remote_actions(root: gpui_kit::Div, cx: &mut Context<Self>) -> gpui_kit::Div {
+        root.on_action(cx.listener(|this, _: &LinkMac, window, cx| {
+            this.open_settings_on(Some(settings_view::Section::Machines), window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &RemoteAllow, _, cx| this.answer_remote(true, cx)))
+        .on_action(cx.listener(|this, _: &RemoteDeny, _, cx| this.answer_remote(false, cx)))
+        .on_action(cx.listener(|this, _: &RemoteMaximize, _, cx| this.toggle_remote_maximized(cx)))
+        .on_action(cx.listener(|this, _: &RemoteClose, window, cx| this.close_remote(window, cx)))
+    }
+
+    /// Allows or refuses what the linked Mac's pane's agent asks.
+    fn answer_remote(&mut self, allow: bool, cx: &mut Context<Self>) {
+        let (Some((key, _)), Some((pane, _))) = (&self.remote, &self.remote_pane) else { return };
+        crate::machines::tell(*key, &akyba_core::phone::protocol::FromPhone::Answer { pane: pane.clone(), allow }, cx);
+    }
+
+    fn toggle_remote_maximized(&mut self, cx: &mut Context<Self>) {
+        let Some((pane, _)) = &self.remote_pane else { return };
+        self.remote_maximized = if self.remote_maximized.as_ref() == Some(pane) { None } else { Some(pane.clone()) };
+        cx.notify();
+    }
+
+    /// Closes the linked Mac's pane once the person says yes: its agent stops over there.
+    fn close_remote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some((key, _)), Some((pane, _))) = (self.remote.clone(), self.remote_pane.clone()) else { return };
+        let Some(machine) = crate::machines::get(key, cx) else { return };
+        let name = machine.saved.name.clone();
+        let title = match machine.panes.iter().find(|known| known.id == pane) {
+            Some(known) if known.agent.is_some() => format!("Close {}?", known.name),
+            _ => "Close this pane?".to_owned(),
+        };
+        chrome::confirm(
+            title,
+            format!("What runs in it stops on {name}. Its files stay there as they are."),
+            "Close",
+            move |_, cx| {
+                crate::machines::tell(
+                    key,
+                    &akyba_core::phone::protocol::FromPhone::ClosePane { pane: pane.clone() },
+                    cx,
+                );
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Shows a linked Mac's repo: its panes open here, sized for this Mac.
+    pub fn select_remote(&mut self, machine: u64, repo: String, cx: &mut Context<Self>) {
+        if self.remote.as_ref().is_some_and(|(key, id)| *key == machine && *id == repo) {
+            return;
+        }
+        self.leave_remote(cx);
+        crate::machines::show(machine, &repo, true, cx);
+        self.remote = Some((machine, repo));
+        cx.notify();
+    }
+
+    /// Back to this Mac's repos: the other Mac's panes close here and are its own size again.
+    fn leave_remote(&mut self, cx: &mut Context<Self>) {
+        if let Some((machine, repo)) = self.remote.take() {
+            crate::machines::show(machine, &repo, false, cx);
+            cx.notify();
+        }
+    }
+
     /// The window's repos, after the panel toggles in the title bar's one toolbar: the selected
     /// one raised, ✕ on hover to take one out (its panes join the one showing). The ＋ after them
     /// adds one.
     fn render_repo_tabs(&self, mut track: gpui_kit::Div, cx: &mut Context<Self>) -> gpui_kit::Div {
         let removable = self.projects.len() > 1;
         for (index, project) in self.projects.iter().enumerate() {
-            let selected = *project == self.project;
+            let showing = *project == self.project;
+            let selected = showing && self.remote.is_none();
             // A repo whose agents wait for you says so, as a browser tab's title does, selected or not:
             // the mark stays while it's true, so selecting a tab never changes any tab's width.
             let states: Vec<AgentState> = self
@@ -7226,7 +7644,7 @@ impl Workspace {
                 .filter_map(|task| self.pages.get(task))
                 .flat_map(Layout::tabs)
                 // The grid showing isn't among the pages put aside.
-                .chain(selected.then(|| self.layout.tabs()).into_iter().flatten())
+                .chain(showing.then(|| self.layout.tabs()).into_iter().flatten())
                 .map(|tab| self.tab_state(tab, cx))
                 .collect();
             let waiting = [AgentState::NeedsYou, AgentState::YourTurn].into_iter().find(|state| states.contains(state));
@@ -7278,7 +7696,10 @@ impl Workspace {
                                 })),
                         )
                     })
-                    .on_click(cx.listener(move |this, _, window, cx| this.select_project(picked.clone(), window, cx)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.leave_remote(cx);
+                        this.select_project(picked.clone(), window, cx);
+                    }))
                     // A right click offers the repo's actions, the repo showing first.
                     .on_mouse_down(
                         MouseButton::Right,
@@ -7292,6 +7713,7 @@ impl Workspace {
                     ),
             );
         }
+        track = self.render_machine_tabs(track, cx);
         // Adding a repo belongs with the repos, set apart so it doesn't read as one. Square: a
         // track item is otherwise at least a full control wide.
         track.child(
@@ -7307,10 +7729,14 @@ impl Workspace {
     /// Sidebar | (editor / grid) | tickets, with draggable dividers. The panels stay in the same
     /// place in the tree when toggled, so terminals never restart. A maximised pane covers them all.
     fn render_workbench(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let panels = self.panels.on_screen(self.layout.maximized.is_some());
+        let mut panels = self.panels.on_screen(self.layout.maximized.is_some());
+        // Another Mac's files stay on that Mac: no editor over its panes.
+        panels.editor &= self.remote.is_none();
         let editor_maximized = self.editor.read(cx).maximized();
         let half_gap = len(chrome::pane_gap() / 2.);
-        let grid = if self.layout.is_empty() {
+        let grid = if let Some((machine, repo)) = &self.remote {
+            self.render_remote_grid(*machine, repo, cx)
+        } else if self.layout.is_empty() {
             chrome::empty_grid(cx.listener(|this, _, window, cx| {
                 this.open_terminal(Placement::New, window, cx);
             }))
@@ -7327,7 +7753,11 @@ impl Workspace {
         };
         let header = self.render_sidebar_header(cx);
         // The folder's files or changes, then the pull requests under them when gh is signed in.
-        let sidebar = chrome::sidebar(header, groups, switch, Some(content), self.render_pull_requests_section(cx));
+        // Another Mac's repo shows its panes there instead: its files stay on that Mac.
+        let sidebar = match &self.remote {
+            Some((machine, repo)) => self.render_remote_sidebar(*machine, repo, cx),
+            None => chrome::sidebar(header, groups, switch, Some(content), self.render_pull_requests_section(cx)),
+        };
         let work = div().size_full().when(panels.sidebar, |main| main.pl(half_gap)).child(
             v_resizable("main")
                 .with_state(&self.panel_sizes.editor)
@@ -7552,6 +7982,7 @@ impl Render for Workspace {
         // opens; a window that opens on a repo without switching makes it here.
         self.refresh_pull_requests_view(window, cx);
         self.keyboard_in = self.layout.focused_tab().filter(|tab| self.is_looking_at(*tab, window, cx));
+        self.remote_keyboard = self.remote_with_keyboard(window, cx);
         // With nothing holding the keyboard (Akyba just came forward, a dialog just closed),
         // shortcuts would reach nothing: the workspace takes it.
         if window.focused(cx).is_none() {
@@ -7610,6 +8041,7 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &ToggleGridScroll, _, cx| this.toggle_grid_scroll(cx)))
             .on_action(cx.listener(|this, _: &NextAttention, window, cx| this.next_attention(window, cx)))
+            .map(|root| Self::remote_actions(root, cx))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &ToggleEditor, _, cx| this.toggle_editor(cx)))
             .on_action(cx.listener(|_, _: &OpenProject, window, cx| Self::open_project(window, cx)))
