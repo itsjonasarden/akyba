@@ -28,6 +28,9 @@ pub enum FromPhone {
         name: String,
         #[serde(default)]
         code: Option<String>,
+        /// A phone, or another Mac's Akyba linking to this one; a phone when left out.
+        #[serde(default)]
+        kind: super::pairing::DeviceKind,
     },
     /// The panes open on the Mac.
     List,
@@ -205,6 +208,8 @@ pub enum FromPhone {
         #[serde(flatten)]
         input: super::simulators::Input,
     },
+    /// Starts (`watch: true`) or stops the Mac's stats: CPU, memory, network, disk and heat.
+    Stats { watch: bool },
 }
 
 /// Which changes a phone asks about, as the Changes tab's two views.
@@ -224,7 +229,12 @@ pub enum DiffScope {
 pub enum ToPhone {
     /// The token was good, or the phone was just allowed: everything else may follow. `mac` is
     /// the Mac's name.
-    Welcome { mac: String },
+    Welcome {
+        mac: String,
+        /// Which Mac this is, to tell two of the same name apart; left out by older Akybas.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        machine: Option<super::stats::Machine>,
+    },
     /// The person at the Mac allowed the phone: its token, to keep and show every time.
     Paired { token: String },
     /// The person at the Mac said no, or no one answered in time.
@@ -361,6 +371,8 @@ pub enum ToPhone {
         y2: Option<f64>,
         by: &'static str,
     },
+    /// The Mac's stats, at once on `stats` and then while watched.
+    Stats(super::stats::Stats),
     /// The slash commands the pane's agent takes, for the phone to type in; none without an agent.
     Commands { pane: String, agent: Option<&'static str>, commands: Vec<super::commands::Command> },
     /// A file the phone asked for: its kind, size and bytes in base64; or why not (`not_found`,
@@ -813,6 +825,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reads_pairing_from_phones_and_macs() {
+        let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
+        assert_eq!(
+            read(r#"{"type":"pair","name":"Sam's iPhone"}"#),
+            Some(FromPhone::Pair {
+                name: "Sam's iPhone".into(),
+                code: None,
+                kind: super::super::pairing::DeviceKind::Phone
+            })
+        );
+        assert_eq!(
+            read(r#"{"type":"pair","name":"Sam's iPhone","code":"ABCDEFGHIJKLMNOP"}"#),
+            Some(FromPhone::Pair {
+                name: "Sam's iPhone".into(),
+                code: Some("ABCDEFGHIJKLMNOP".into()),
+                kind: super::super::pairing::DeviceKind::Phone
+            })
+        );
+        assert_eq!(
+            read(r#"{"type":"pair","name":"Studio","kind":"mac"}"#),
+            Some(FromPhone::Pair { name: "Studio".into(), code: None, kind: super::super::pairing::DeviceKind::Mac })
+        );
+        assert_eq!(read(r#"{"type":"stats","watch":true}"#), Some(FromPhone::Stats { watch: true }));
+    }
+
+    #[test]
     fn reads_what_phones_send() {
         let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
         assert_eq!(read(r#"{"type":"list"}"#), Some(FromPhone::List));
@@ -827,14 +865,6 @@ mod tests {
             })
         );
         assert_eq!(read(r#"{"type":"hello","token":"ab12"}"#), Some(FromPhone::Hello { token: "ab12".into() }));
-        assert_eq!(
-            read(r#"{"type":"pair","name":"Sam's iPhone"}"#),
-            Some(FromPhone::Pair { name: "Sam's iPhone".into(), code: None })
-        );
-        assert_eq!(
-            read(r#"{"type":"pair","name":"Sam's iPhone","code":"ABCDEFGHIJKLMNOP"}"#),
-            Some(FromPhone::Pair { name: "Sam's iPhone".into(), code: Some("ABCDEFGHIJKLMNOP".into()) })
-        );
         assert_eq!(
             read(r#"{"type":"attach","pane":"1-2","cols":44,"rows":30}"#),
             Some(FromPhone::Attach { pane: "1-2".into(), cols: 44, rows: 30 })
@@ -954,9 +984,28 @@ mod tests {
             )
         );
         assert_eq!(serde_json::to_string(&ToPhone::Unpaired).expect("serialises"), r#"{"type":"unpaired"}"#);
+        let stats = super::super::stats::Stats {
+            cpu: Some(23),
+            thermal: Some(super::super::stats::Thermal::Serious),
+            ..Default::default()
+        };
         assert_eq!(
-            serde_json::to_string(&ToPhone::Welcome { mac: "Studio".into() }).expect("serialises"),
+            serde_json::to_string(&ToPhone::Stats(stats)).expect("serialises"),
+            r#"{"type":"stats","cpu":23,"thermal":"serious"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&ToPhone::Welcome { mac: "Studio".into(), machine: None }).expect("serialises"),
             r#"{"type":"welcome","mac":"Studio"}"#
+        );
+        let machine = super::super::stats::Machine {
+            id: "a1b2c3d4e5f60718".into(),
+            model: Some("Mac mini".into()),
+            os: Some("macOS 26.1".into()),
+        };
+        assert_eq!(
+            serde_json::to_string(&ToPhone::Welcome { mac: "Studio".into(), machine: Some(machine) })
+                .expect("serialises"),
+            r#"{"type":"welcome","mac":"Studio","machine":{"id":"a1b2c3d4e5f60718","model":"Mac mini","os":"macOS 26.1"}}"#
         );
         let attached = ToPhone::Attached { pane: "1-2".into(), cols: 44, rows: 30, yours: true };
         assert_eq!(

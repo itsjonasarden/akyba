@@ -14,6 +14,7 @@ pub mod protocol;
 pub mod push;
 pub mod servers;
 pub mod simulators;
+pub mod stats;
 pub mod status;
 pub mod subagents;
 pub mod upload;

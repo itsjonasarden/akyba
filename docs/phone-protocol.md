@@ -36,6 +36,7 @@ with `unpaired`. Binary frames are ignored.
 | `{"type":"hello","token"}`      | `welcome` then `panes`, or `unpaired` when the token isn't known              |
 | `{"type":"pair","name"}`        | asks the person at the Mac; then `paired` + `welcome` + `panes`, or `refused` |
 | `{"type":"pair","name","code"}` | with the Mac's pairing code: `paired` + `welcome` + `panes` at once           |
+| `{"type":"pair","name","kind"}` | the same, from another Mac (`kind`: `mac`); see [Machines](#machines)         |
 
 - `code` is optional: the pairing code Settings → Phone shows, in its QR code. It's 16 base32
   characters, works for 10 minutes and for one phone, and lives only in the Mac's memory. A matching
@@ -43,7 +44,8 @@ with `unpaired`. Binary frames are ignored.
   as usual; the phone isn't told the code was wrong.
 - `paired` carries `token` (64 hex characters). Keep it in the Keychain and send it in `hello`
   every time. The Mac keeps only its hash.
-- `welcome` carries `mac`, the Mac's name.
+- `welcome` carries `mac`, the Mac's name, and `machine`, which Mac it is (see
+  [Machines](#machines)); older Akybas leave `machine` out.
 - One phone asks at a time; another asking meanwhile gets `failed`.
 - Removing the phone on the Mac closes its connection; its token then gets `unpaired`.
 
@@ -627,3 +629,49 @@ carries each of them, whole, when it changed (`agents` replaces the list):
 - `{"type":"conversation","pane","agent":"a7f","before"?}` answers with that subagent's own
   conversation, a page like any other, with `"agent_id": "a7f"`. It's read from the session's
   `subagents/agent-a7f.jsonl`; an id that isn't one gets no turns.
+
+## Machines
+
+Another Mac's Akyba links to this one as a client of this same protocol: everything above works
+for it as for a phone, over the same tailnet. It pairs with `kind`, and asks for stats while it shows
+them. Phones may ask for stats too, to list several Macs.
+
+`pair` takes `kind`: `phone` (the default) or `mac`. The Mac keeps it with the device and lists a
+linked Mac apart from phones; nothing else changes. A linked Mac never sends `register_push`.
+
+`welcome` says which Mac this is:
+
+```json
+{
+  "type": "welcome",
+  "mac": "Studio",
+  "machine": { "id": "a1b2c3d4e5f60718", "model": "Mac mini", "os": "macOS 26.1" }
+}
+```
+
+- `id` is random, made once and kept in Akyba's data folder: two Macs called the same are still two.
+  `model` and `os` are left out when unknown.
+
+`{"type":"stats","watch":true}` asks for the Mac's stats: one at once, then every 2 seconds while
+they move and every 10 while they don't. `watch:false`, or the connection closing, stops them.
+
+```json
+{
+  "type": "stats",
+  "cpu": 23,
+  "cores": 10,
+  "memory": { "used": 12400000000, "total": 32000000000 },
+  "network": { "in": 182000, "out": 40000 },
+  "disk": { "free": 210000000000, "total": 1000000000000 },
+  "thermal": "nominal",
+  "uptime": 864000
+}
+```
+
+- `cpu`: in use across all `cores`, in whole percent. `memory` in bytes, `used` as Activity Monitor's
+  Memory Used. `network`: bytes a second in and out over every interface but loopback, since the
+  last one. `disk`: the startup disk in bytes, `free` counting purgeable space as Finder does.
+  `uptime` in seconds.
+- `thermal` is macOS's thermal state: `nominal`, `fair`, `serious` (the Mac slows itself down) or
+  `critical`. Exact temperatures need an administrator and aren't sent.
+- A part that couldn't be read is left out.

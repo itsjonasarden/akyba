@@ -24,6 +24,18 @@ pub struct Device {
     /// Where its pushes go, once it registered for them.
     #[serde(default)]
     pub push: crate::phone::push::Targets,
+    /// A phone, or another Mac's Akyba linked to this one.
+    #[serde(default)]
+    pub kind: DeviceKind,
+}
+
+/// What kind of device is paired: a phone, or a Mac whose Akyba links to this one (Machines).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceKind {
+    #[default]
+    Phone,
+    Mac,
 }
 
 /// Every phone allowed, as kept in the data folder.
@@ -43,6 +55,7 @@ impl Devices {
             paired_at: now,
             token_hash: hash(&token),
             push: crate::phone::push::Targets::default(),
+            kind: DeviceKind::Phone,
         });
         Some(token)
     }

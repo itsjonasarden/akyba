@@ -365,7 +365,7 @@ impl Phones {
                 let Ok(message) = serde_json::from_str::<FromPhone>(&text) else { return };
                 match message {
                     FromPhone::Hello { token } => self.hello(client, &token, cx),
-                    FromPhone::Pair { name, code } => self.pair(client, &name, code.as_deref(), cx),
+                    FromPhone::Pair { name, code, .. } => self.pair(client, &name, code.as_deref(), cx),
                     message if self.trusted.borrow().contains_key(&client) => self.answer(client, message, cx),
                     _ => self.send(client, &ToPhone::Unpaired),
                 }
@@ -446,7 +446,7 @@ impl Phones {
 
     fn welcome(&self, client: ClientId, device: String, cx: &App) {
         self.trusted.borrow_mut().insert(client, device);
-        self.send(client, &ToPhone::Welcome { mac: self.mac.clone() });
+        self.send(client, &ToPhone::Welcome { mac: self.mac.clone(), machine: None });
         if let Some(json) = list_json(cx) {
             self.server.send_text(client, json);
         }
