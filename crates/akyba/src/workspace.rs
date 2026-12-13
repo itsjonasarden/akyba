@@ -5977,7 +5977,38 @@ impl Workspace {
             .child(self.render_repo_tabs(chrome::tab_row().ml(len(space::SPACE_3)).gap(len(space::SPACE_2)), cx))
             .child(empty("titlebar-middle").flex_1())
             .children(activity)
+            .child(Self::render_automations_button(cx))
             .child(self.render_new_agent(cx))
+    }
+
+    /// Automations, beside New agent: their way in from the window, with an orange dot while one
+    /// that's on missed its last run (Akyba wasn't open), as the dialog's list says "missed".
+    fn render_automations_button(cx: &mut Context<Self>) -> impl IntoElement {
+        let missed = crate::routines_view::missed();
+        chrome::icon_button("automations", "calendar-clock", true)
+            .relative()
+            .size(len(titlebar_control()))
+            .tooltip(chrome::tip_for(
+                if missed { "Automations: one missed its last run" } else { "Automations" },
+                ShowRoutines,
+            ))
+            .when(missed, |button| {
+                button.child(
+                    chrome::pill(
+                        div()
+                            .absolute()
+                            .top(len(space::SPACE_1))
+                            .right(len(space::SPACE_1))
+                            .size(px(akyba_design::size::DOT)),
+                    )
+                    .bg(state_color(AgentState::NeedsYou)),
+                )
+            })
+            .on_click(cx.listener(|this, _, window, cx| {
+                let folder = this.focused_checkout(cx);
+                let repos = this.repos().to_vec();
+                crate::routines_view::open(cx.weak_entity(), folder, repos, window, cx);
+            }))
     }
 
     /// New terminals come from each pane's ⋯ (and ⌘N), repos from the ＋ after them. Starting an

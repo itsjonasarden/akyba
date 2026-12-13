@@ -34,6 +34,22 @@ const EVERY: Duration = Duration::from_secs(30);
 /// One change to the book at a time: the loop and the list both write it.
 static BOOK: Mutex<()> = Mutex::new(());
 
+/// Whether an automation that's on missed its last run, as the book last read said: the title
+/// bar's Automations button carries a dot then.
+static MISSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether an automation that's on missed its last run.
+pub fn missed() -> bool {
+    MISSED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn note_missed(book: &Book) {
+    let missed = book.routines.iter().filter(|routine| routine.on).any(|routine| {
+        book.runs.iter().rev().find(|run| run.routine == routine.id).is_some_and(|run| run.ran.is_none())
+    });
+    MISSED.store(missed, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn book_file() -> Option<PathBuf> {
     crate::settings::data_dir().map(|dir| dir.join("routines.json"))
 }
@@ -41,7 +57,9 @@ fn book_file() -> Option<PathBuf> {
 /// Reads the book. Off the main thread.
 pub fn read_book() -> Book {
     let _held = BOOK.lock().unwrap_or_else(PoisonError::into_inner);
-    book_file().map(|file| Book::load(&file)).unwrap_or_default()
+    let book = book_file().map(|file| Book::load(&file)).unwrap_or_default();
+    note_missed(&book);
+    book
 }
 
 /// Changes the book on disk. Off the main thread.
@@ -51,12 +69,19 @@ pub fn change_book<T>(change: impl FnOnce(&mut Book) -> T) -> Option<T> {
     let mut book = Book::load(&file);
     let result = change(&mut book);
     let _ = book.save(&file);
+    note_missed(&book);
     Some(result)
 }
 
 /// Starts looking at the schedule, for as long as Akyba runs. Automated runs don't, unless
 /// `AKYBA_ROUTINES=1` asks.
 pub fn start(cx: &mut App) {
+    // Whether one was missed while Akyba was closed, for the title bar, at once.
+    cx.spawn(async move |cx| {
+        cx.background_spawn(async { read_book() }).await;
+        cx.update(App::refresh_windows);
+    })
+    .detach();
     if crate::spike::is_automated() && std::env::var_os("AKYBA_ROUTINES").is_none() {
         return;
     }
@@ -73,6 +98,7 @@ pub fn start(cx: &mut App) {
                     .unwrap_or_default()
                 })
                 .await;
+            cx.update(App::refresh_windows);
             for (routine, at) in due {
                 cx.update(|cx| {
                     let _ = run_routine(routine, at, cx);

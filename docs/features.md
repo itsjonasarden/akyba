@@ -40,7 +40,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - **Search sessions** (the arrow beside New agent): every Claude Code, Codex and Antigravity session on this Mac,
   newest first, found by what you asked in it, its title, its folder or its branch. Pick one to
   resume it, with its own agent, in a new pane in its folder, or to go to the pane it's open in.
-- **Automations** (the arrow beside New agent): agents on a schedule, every day, on weekdays or
+- **Automations** (the calendar beside New agent, with an orange dot when one missed its last run;
+  also the arrow beside New agent): agents on a schedule, every day, on weekdays or
   every few hours. The dialog lists them on the left ("missed" when the last run was, "paused" when
   so) and shows the one picked on the right, each change saved as it's made: what the agent is
   asked, which agent (of those ready), its repository, its schedule with the next run, and "Run in a
