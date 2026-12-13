@@ -1409,6 +1409,7 @@ impl SettingsView {
         rows.extend(self.editor(&settings));
         rows.extend(self.integrations(cx));
         rows.extend(self.phone(&settings, cx));
+        rows.extend(Self::machines(cx));
         rows.extend(SHORTCUTS.iter().map(|shortcut| self.shortcut_row(shortcut, &settings, cx)));
         rows
     }
