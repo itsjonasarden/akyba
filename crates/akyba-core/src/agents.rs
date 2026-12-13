@@ -88,12 +88,12 @@ impl Agent {
         }
     }
 
-    /// What starting it on a ticket runs, before a project chooses its own: Claude Code names its
-    /// session after the ticket (`-n`); Codex has no such flag.
+    /// What starting it on an issue runs, before a project chooses its own: Claude Code names its
+    /// session after the issue (`-n`); Codex has no such flag.
     #[must_use]
     pub fn ticket_command(self) -> &'static str {
         match self {
-            Self::Claude => "claude -n {ticket}",
+            Self::Claude => "claude -n {issue}",
             Self::Codex => "codex",
             Self::Antigravity => "agy",
         }

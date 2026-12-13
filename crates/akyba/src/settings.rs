@@ -181,7 +181,8 @@ pub const NARROWEST_PANE: u16 = 80;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProjectSettings {
-    /// Run in the new pane to start Claude Code, with `{ticket}` (ABC-236) and `{title}` filled in.
+    /// Run in the new pane to start Claude Code, with `{issue}` (ABC-236; the older `{ticket}` too) and
+    /// `{title}` filled in.
     pub ticket_command: String,
     /// The same, to start Codex.
     pub codex_command: String,
