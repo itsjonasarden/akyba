@@ -6066,19 +6066,18 @@ impl Workspace {
         let removable = self.projects.len() > 1;
         for (index, project) in self.projects.iter().enumerate() {
             let selected = *project == self.project;
-            // A repo out of sight whose agents wait for you says so, as a browser tab's title does.
-            let waiting = (!selected)
-                .then(|| {
-                    let states: Vec<AgentState> = self
-                        .groups_of(project)
-                        .iter()
-                        .filter_map(|task| self.pages.get(task))
-                        .flat_map(Layout::tabs)
-                        .map(|tab| self.tab_state(tab, cx))
-                        .collect();
-                    [AgentState::NeedsYou, AgentState::YourTurn].into_iter().find(|state| states.contains(state))
-                })
-                .flatten();
+            // A repo whose agents wait for you says so, as a browser tab's title does, selected or not:
+            // the mark stays while it's true, so selecting a tab never changes any tab's width.
+            let states: Vec<AgentState> = self
+                .groups_of(project)
+                .iter()
+                .filter_map(|task| self.pages.get(task))
+                .flat_map(Layout::tabs)
+                // The grid showing isn't among the pages put aside.
+                .chain(selected.then(|| self.layout.tabs()).into_iter().flatten())
+                .map(|tab| self.tab_state(tab, cx))
+                .collect();
+            let waiting = [AgentState::NeedsYou, AgentState::YourTurn].into_iter().find(|state| states.contains(state));
             let name = project.file_name().map_or_else(|| "/".to_owned(), |name| name.to_string_lossy().into_owned());
             let picked = project.clone();
             let removed = project.clone();
