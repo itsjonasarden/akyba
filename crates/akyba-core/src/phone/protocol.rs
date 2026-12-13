@@ -76,8 +76,44 @@ pub enum FromPhone {
     SendReviewComments { pane: String },
     /// Sends a check that failed in the pane's checkout (by its name) to its agent.
     SendCheckFailure { pane: String, check: String },
-    /// A new pane in a repo (by its id from `panes`), with an agent started in it or a plain shell.
-    NewPane { repo: String, agent: Option<String> },
+    /// A new pane in a repo (by its id from `panes`), with an agent started in it or a plain shell;
+    /// in one of the repo's groups (by its id) when `group` names one, else in its Ungrouped.
+    NewPane {
+        repo: String,
+        agent: Option<String>,
+        #[serde(default)]
+        group: Option<String>,
+    },
+    /// Makes a group in a repo, named `name`; with `pane`, moves that pane into it.
+    NewGroup {
+        repo: String,
+        name: String,
+        #[serde(default)]
+        pane: Option<String>,
+    },
+    /// Renames a group, by its id.
+    RenameGroup { group: String, name: String },
+    /// Deletes a group: its panes go to its repo's Ungrouped, still running.
+    DeleteGroup { group: String },
+    /// Moves a pane into a group of its repo, or to its Ungrouped with no `group`.
+    MovePane {
+        pane: String,
+        #[serde(default)]
+        group: Option<String>,
+    },
+    /// A repo's open pull requests, as the Mac's Pull requests lists them.
+    PullRequests { repo: String },
+    /// Starts an agent on a pull request, as the Mac's Start does: its branch in a worktree of its
+    /// own, a pane named after it, and the repo's first message for pull requests. `agent` names
+    /// which, else the one the Mac starts; `group` puts the pane in one of the repo's groups.
+    StartPullRequest {
+        repo: String,
+        number: u64,
+        #[serde(default)]
+        agent: Option<String>,
+        #[serde(default)]
+        group: Option<String>,
+    },
     /// The pane's changed files, uncommitted or since its branch began.
     Changes {
         pane: String,
@@ -272,6 +308,13 @@ pub enum ToPhone {
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// A repo's open pull requests, newest first; none and `error` when `gh` couldn't say.
+    PullRequests {
+        repo: String,
+        items: Vec<PullRequestRow>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// An upload may start sending its chunks.
     UploadReady { upload: String },
     /// An upload arrived and was handed to the agent: `path` from the worktree, `attached` images
@@ -313,6 +356,59 @@ pub struct Repo {
     /// connected: the phone offers the repo's tickets only then.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tracker: Option<String>,
+    /// Its groups, in the Mac's order; its Ungrouped isn't one of them. None when it has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<GroupRow>,
+    /// Whether the Mac can list its pull requests (`gh` is signed in).
+    pub pull_requests: bool,
+}
+
+/// A group of panes in a repo, as the Mac's sidebar lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GroupRow {
+    /// What names it in the messages that change it; it stays the same across restarts.
+    pub id: String,
+    pub name: String,
+}
+
+/// An open pull request as the phone lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PullRequestRow {
+    pub number: u64,
+    pub title: String,
+    pub author: String,
+    pub branch: String,
+    pub draft: bool,
+    /// How its checks stand: `passing`, `failing`, `pending`, or `none` without checks.
+    pub checks: &'static str,
+    /// When it last changed, in Unix seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated: Option<i64>,
+    /// The pane already working on it, when one is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pane: Option<String>,
+}
+
+impl PullRequestRow {
+    #[must_use]
+    pub fn new(pull_request: &crate::open_pull_requests::OpenPullRequest, pane: Option<String>) -> Self {
+        use crate::pull_request::ChecksState;
+        Self {
+            number: pull_request.number,
+            title: pull_request.title.clone(),
+            author: pull_request.author.clone(),
+            branch: pull_request.branch.clone(),
+            draft: pull_request.draft,
+            checks: match pull_request.checks.state() {
+                Some(ChecksState::Passed) => "passing",
+                Some(ChecksState::Failed) => "failing",
+                Some(ChecksState::Running) => "pending",
+                None => "none",
+            },
+            updated: pull_request.updated,
+            pane,
+        }
+    }
 }
 
 /// A ticket as the phone lists it.
@@ -381,6 +477,9 @@ pub struct Pane {
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context: Option<u8>,
+    /// The id of the group it's in, when it's in one; none in its repo's Ungrouped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 /// A dev server a pane runs: its port on the Mac, and where the phone opens it.
@@ -690,11 +789,11 @@ mod tests {
         );
         assert_eq!(
             read(r#"{"type":"new_pane","repo":"/code/acme-web","agent":"codex"}"#),
-            Some(FromPhone::NewPane { repo: "/code/acme-web".into(), agent: Some("codex".into()) })
+            Some(FromPhone::NewPane { repo: "/code/acme-web".into(), agent: Some("codex".into()), group: None })
         );
         assert_eq!(
             read(r#"{"type":"new_pane","repo":"/code/acme-web"}"#),
-            Some(FromPhone::NewPane { repo: "/code/acme-web".into(), agent: None })
+            Some(FromPhone::NewPane { repo: "/code/acme-web".into(), agent: None, group: None })
         );
         assert_eq!(read(r#"{"type":"rm -rf"}"#), None);
         assert_eq!(read("not json"), None);
@@ -703,7 +802,13 @@ mod tests {
     #[test]
     fn writes_what_phones_read() {
         let panes = ToPhone::Panes {
-            repos: vec![Repo { id: "/code/acme-web".into(), name: "acme-web".into(), tracker: None }],
+            repos: vec![Repo {
+                id: "/code/acme-web".into(),
+                name: "acme-web".into(),
+                tracker: None,
+                groups: Vec::new(),
+                pull_requests: false,
+            }],
             panes: vec![Pane {
                 id: "1-2".into(),
                 repo: "/code/acme-web".into(),
@@ -719,6 +824,7 @@ mod tests {
                 servers: Vec::new(),
                 model: Some("Opus 5.5".into()),
                 context: Some(10),
+                group: None,
             }],
             agents: vec!["claude", "codex"],
             default_agent: "claude",
@@ -726,7 +832,7 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&panes).expect("serialises"),
             concat!(
-                r#"{"type":"panes","repos":[{"id":"/code/acme-web","name":"acme-web"}],"#,
+                r#"{"type":"panes","repos":[{"id":"/code/acme-web","name":"acme-web","pull_requests":false}],"#,
                 r#""panes":[{"id":"1-2","repo":"/code/acme-web","name":"ABC-123","state":"needs_you","agent":"claude","#,
                 r#""waiting":{"kind":"permission","text":"Bash: pnpm db:migrate"},"details":{},"model":"Opus 5.5","context":10}],"agents":["claude","codex"],"default_agent":"claude"}"#
             )
@@ -740,6 +846,80 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&attached).expect("serialises"),
             r#"{"type":"attached","pane":"1-2","cols":44,"rows":30,"yours":true}"#
+        );
+    }
+
+    #[test]
+    fn groups_and_pull_requests_go_both_ways() {
+        let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
+        assert_eq!(
+            read(r#"{"type":"new_pane","repo":"/code/acme-web","agent":"claude","group":"g1"}"#),
+            Some(FromPhone::NewPane {
+                repo: "/code/acme-web".into(),
+                agent: Some("claude".into()),
+                group: Some("g1".into())
+            })
+        );
+        assert_eq!(
+            read(r#"{"type":"new_group","repo":"/code/acme-web","name":"Billing","pane":"1-2"}"#),
+            Some(FromPhone::NewGroup {
+                repo: "/code/acme-web".into(),
+                name: "Billing".into(),
+                pane: Some("1-2".into())
+            })
+        );
+        assert_eq!(
+            read(r#"{"type":"rename_group","group":"g1","name":"Payments"}"#),
+            Some(FromPhone::RenameGroup { group: "g1".into(), name: "Payments".into() })
+        );
+        assert_eq!(
+            read(r#"{"type":"delete_group","group":"g1"}"#),
+            Some(FromPhone::DeleteGroup { group: "g1".into() })
+        );
+        assert_eq!(
+            read(r#"{"type":"move_pane","pane":"1-2","group":null}"#),
+            Some(FromPhone::MovePane { pane: "1-2".into(), group: None })
+        );
+        assert_eq!(
+            read(r#"{"type":"pull_requests","repo":"/code/acme-web"}"#),
+            Some(FromPhone::PullRequests { repo: "/code/acme-web".into() })
+        );
+        assert_eq!(
+            read(r#"{"type":"start_pull_request","repo":"/code/acme-web","number":168}"#),
+            Some(FromPhone::StartPullRequest { repo: "/code/acme-web".into(), number: 168, agent: None, group: None })
+        );
+        let repo = Repo {
+            id: "/code/acme-web".into(),
+            name: "acme-web".into(),
+            tracker: None,
+            groups: vec![GroupRow { id: "g1".into(), name: "Billing".into() }],
+            pull_requests: true,
+        };
+        assert_eq!(
+            serde_json::to_string(&repo).expect("serialises"),
+            r#"{"id":"/code/acme-web","name":"acme-web","groups":[{"id":"g1","name":"Billing"}],"pull_requests":true}"#
+        );
+        let pull_request = crate::open_pull_requests::OpenPullRequest {
+            number: 168,
+            title: "Filter on every list page".into(),
+            url: "https://github.com/acme/acme-web/pull/168".into(),
+            author: "riley-acme".into(),
+            branch: "abc-244-list-filters".into(),
+            draft: false,
+            checks: crate::pull_request::Checks { passed: 3, ..Default::default() },
+            updated: Some(1_797_000_000),
+        };
+        let listed = ToPhone::PullRequests {
+            repo: "/code/acme-web".into(),
+            items: vec![PullRequestRow::new(&pull_request, Some("1-2".into()))],
+            error: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&listed).expect("serialises"),
+            concat!(
+                r#"{"type":"pull_requests","repo":"/code/acme-web","items":[{"number":168,"title":"Filter on every list page","#,
+                r#""author":"riley-acme","branch":"abc-244-list-filters","draft":false,"checks":"passing","updated":1797000000,"pane":"1-2"}]}"#
+            )
         );
     }
 

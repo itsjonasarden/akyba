@@ -54,7 +54,14 @@ with `unpaired`. Binary frames are ignored.
 ```json
 {
   "type": "panes",
-  "repos": [{ "id": "/code/acme-web", "name": "acme-web" }],
+  "repos": [
+    {
+      "id": "/code/acme-web",
+      "name": "acme-web",
+      "groups": [{ "id": "/code/acme-web/.akyba-group-1", "name": "Billing" }],
+      "pull_requests": true
+    }
+  ],
   "panes": [
     {
       "id": "4294967297-2",
@@ -62,6 +69,7 @@ with `unpaired`. Binary frames are ignored.
       "name": "ABC-123",
       "state": "needs_you",
       "agent": "claude",
+      "group": "/code/acme-web/.akyba-group-1",
       "waiting": { "kind": "permission", "text": "Bash: pnpm db:migrate" },
       "details": {
         "ticket": {
@@ -94,6 +102,10 @@ with `unpaired`. Binary frames are ignored.
   offer them; the phone offers only these.
 - `default_agent`: the one a new agent is unless asked otherwise (Settings → Agents, "New agents
   start"; else the first one ready).
+- A repo's `groups` are its groups of panes in the Mac's order, without its Ungrouped; left out
+  when it has none. A pane's `group` is the id of the one it's in, left out in Ungrouped. See
+  [Groups](#groups). `pull_requests` says whether the Mac can list the repo's pull requests (`gh`
+  is signed in); see [Pull requests](#pull-requests).
 - `state`: `shell`, `idle`, `working`, `needs_you`, `your_turn` or `error`.
 - `agent`: `claude`, `codex` or `null`. `waiting` is `null` unless the agent waits; its `kind` is
   `permission`, `question`, `done` or `failed`.
@@ -423,6 +435,54 @@ does: its worktree and branch, the repo's setup, then the repo's command for tha
 ticket. `agent` (`claude` or `codex`) is optional: without it, the agent the Mac would start. The
 pane goes on that repo's grid; the answer is `opened` with its id, or `failed` ("That ticket isn't
 in the list any more.").
+
+## Groups
+
+Panes sit in groups, as in the Mac's sidebar. Each change is answered by the pane list sent again,
+or `failed` ("That group or pane isn't there any more.").
+
+- `{"type":"new_group","repo":"/code/acme-web","name":"Billing","pane":"1-2"}` makes a group;
+  with `pane`, moves that pane into it (a pane's "New group…").
+- `{"type":"rename_group","group":"<id>","name":"Payments"}` renames one.
+- `{"type":"delete_group","group":"<id>"}` deletes one: its panes go to Ungrouped, still running.
+- `{"type":"move_pane","pane":"1-2","group":"<id>"}` moves a pane into a group of its repo;
+  `"group": null` moves it to Ungrouped.
+- `new_pane` takes an optional `group` too, to open the pane in it.
+
+A group's id stays the same across restarts of the Mac.
+
+## Pull requests
+
+`{"type":"pull_requests","repo":"/code/acme-web"}` lists the repo's open pull requests, newest
+first, as the Mac's Pull requests does:
+
+```json
+{
+  "type": "pull_requests",
+  "repo": "/code/acme-web",
+  "items": [
+    {
+      "number": 168,
+      "title": "Filter on every list page",
+      "author": "riley-acme",
+      "branch": "abc-244-list-filters",
+      "draft": false,
+      "checks": "passing",
+      "updated": 1797000000,
+      "pane": "1-2"
+    }
+  ]
+}
+```
+
+- `checks`: `passing`, `failing`, `pending`, or `none` without checks. `updated` is Unix seconds.
+- `pane`: the pane already working on it (the Mac's Open), to open instead of starting another.
+- With no items, `error` says why (`gh` isn't signed in, GitHub didn't answer).
+
+`{"type":"start_pull_request","repo":"/code/acme-web","number":168,"agent":"claude","group":"<id>"}`
+starts an agent on it as the Mac's Start does: its branch in a worktree of its own, a pane named
+after it, and the repository's first message for pull requests (Settings → Repositories). `agent`
+and `group` are optional. The answer is `opened` with the pane's id, or `failed`.
 
 ## Simulators
 
