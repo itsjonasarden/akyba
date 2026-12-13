@@ -128,7 +128,12 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   uncommitted, no open pull request and nothing running in them, go with one click, at once: the
   folder moves aside and its files are deleted in the background. One you're not working on now can
   be archived: its branch and uncommitted work are kept, the folder goes, and Restore brings it back
-  where it was and sets it up again.
+  where it was and sets it up again. A worktree whose pull request was merged or closed counts as
+  finished too.
+- **Clean up worktrees** (the repository's right-click menu, and Repository in the menu bar): only
+  the finished worktrees, each with its branch, pull request and last change, all ticked. "Remove N
+  worktrees" asks first, then removes the ticked ones with their merged branches. One with
+  uncommitted work, a pane open or a program running in it is never listed.
 - Worktrees share the main checkout's `.env` files: each one's is a link to main's, so a value added
   in any worktree is in all of them. `CLAUDE.local.md` and `.claude/settings.local.json` are shared
   the same way. A worktree's own, different file is left alone.

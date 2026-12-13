@@ -110,6 +110,7 @@ actions!(
         StartApp,
         CreateRecipe,
         ShowWorktrees,
+        CleanUpWorktrees,
         ShowWaiting,
         RunCheck,
         EditPrBody,
@@ -249,6 +250,7 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Start the app", "play", Box::new(StartApp)),
         ("Create worktree recipe", "file-code", Box::new(CreateRecipe)),
         ("Worktrees", "folder-git", Box::new(ShowWorktrees)),
+        ("Clean up worktrees", "trash", Box::new(CleanUpWorktrees)),
         ("Agents waiting for you", "bot", Box::new(ShowWaiting)),
         ("Run a check", "play", Box::new(RunCheck)),
         ("Edit the pull request's description", "git-pull-request", Box::new(EditPrBody)),
@@ -584,6 +586,7 @@ fn repo_menu(schema: bool, lineage: bool) -> Vec<menu::Item> {
         Some(("folder-plus", "New folder", Box::new(crate::files_view::NewFolder))),
         None,
         Some(("folder-git", "Worktrees", Box::new(ShowWorktrees))),
+        Some(("trash", "Clean up worktrees", Box::new(CleanUpWorktrees))),
         Some(("git-compare", "Compare attempts", Box::new(CompareAttempts))),
         Some(("file-code", "Create worktree recipe", Box::new(CreateRecipe))),
         None,
@@ -2980,6 +2983,13 @@ impl Workspace {
         let repo = git::main_worktree(&self.project).unwrap_or_else(|| self.project.clone());
         let pane_folders = self.terminals.values().map(|view| view.read(cx).cwd.clone()).collect();
         crate::worktrees_view::open(cx.weak_entity(), repo, pane_folders, window, cx);
+    }
+
+    /// Opens Clean up worktrees for this repository: the finished ones, to remove together.
+    pub fn clean_up_worktrees(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let repo = git::main_worktree(&self.project).unwrap_or_else(|| self.project.clone());
+        let pane_folders = self.terminals.values().map(|view| view.read(cx).cwd.clone()).collect();
+        crate::cleanup_view::open(cx.weak_entity(), repo, pane_folders, window, cx);
     }
 
     /// Writes the focused checkout's guessed recipe to `.akyba/worktree.json`, to adjust and commit,
@@ -6265,6 +6275,7 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &StartApp, window, cx| this.start_app(window, cx)))
             .on_action(cx.listener(|this, _: &CreateRecipe, window, cx| this.create_recipe(window, cx)))
             .on_action(cx.listener(|this, _: &ShowWorktrees, window, cx| this.show_worktrees(window, cx)))
+            .on_action(cx.listener(|this, _: &CleanUpWorktrees, window, cx| this.clean_up_worktrees(window, cx)))
             .on_action(cx.listener(|this, _: &crate::files_view::NewFile, window, cx| this.ask_new(false, window, cx)))
             .on_action(cx.listener(|this, _: &crate::files_view::NewFolder, window, cx| this.ask_new(true, window, cx)))
             .on_action(cx.listener(|this, _: &EditPrBody, window, cx| this.edit_pr_body(window, cx)))

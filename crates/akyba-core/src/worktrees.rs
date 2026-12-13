@@ -68,6 +68,20 @@ pub enum Merged {
     ByContent,
 }
 
+/// Why a worktree's work is done, in words: its branch is merged (squashed too), or its pull request
+/// was merged or closed. `None` while it isn't.
+#[must_use]
+pub fn finished(merged: Merged, pull_request: Option<crate::pull_request::PrState>) -> Option<&'static str> {
+    use crate::pull_request::PrState;
+    match (merged, pull_request) {
+        (Merged::Yes, _) => Some("Merged"),
+        (Merged::ByContent, _) => Some("Squash-merged"),
+        (Merged::No, Some(PrState::Merged)) => Some("Pull request merged"),
+        (Merged::No, Some(PrState::Closed)) => Some("Pull request closed"),
+        (Merged::No, _) => None,
+    }
+}
+
 /// Whether `branch` is merged into `base`. A squash merge leaves the branch's commits out of `base`,
 /// so the content counts too: if merging the branch would change nothing, its work is in.
 pub fn merged(repo: &Path, branch: &str, base: &str) -> Merged {
@@ -350,6 +364,18 @@ mod tests {
             .expect("git runs")
             .status;
         assert!(status.success(), "git {args:?}");
+    }
+
+    #[test]
+    fn work_is_finished_when_merged_or_its_pull_request_ended() {
+        use crate::pull_request::PrState;
+        assert_eq!(finished(Merged::Yes, None), Some("Merged"));
+        assert_eq!(finished(Merged::ByContent, Some(PrState::Open)), Some("Squash-merged"));
+        assert_eq!(finished(Merged::No, Some(PrState::Merged)), Some("Pull request merged"));
+        assert_eq!(finished(Merged::No, Some(PrState::Closed)), Some("Pull request closed"));
+        assert_eq!(finished(Merged::No, Some(PrState::Open)), None);
+        assert_eq!(finished(Merged::No, Some(PrState::Draft)), None);
+        assert_eq!(finished(Merged::No, None), None);
     }
 
     #[test]

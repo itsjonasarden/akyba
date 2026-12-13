@@ -26,21 +26,29 @@ use akyba_design::text;
 
 /// A worktree and what's known about it.
 #[derive(Clone)]
-struct Row {
-    worktree: Worktree,
-    merged: Merged,
+pub(crate) struct Row {
+    pub(crate) worktree: Worktree,
+    pub(crate) merged: Merged,
     uncommitted: usize,
     /// Programs whose working folder is in it.
     programs: Vec<String>,
     /// A Akyba pane works in it.
     in_pane: bool,
-    pull_request: Option<PullRequest>,
-    last_commit: Option<i64>,
+    pub(crate) pull_request: Option<PullRequest>,
+    pub(crate) last_commit: Option<i64>,
 }
 
 impl Row {
+    /// Why its work is done (see `worktrees::finished`), or that its folder is gone.
+    pub(crate) fn finished(&self) -> Option<&'static str> {
+        if self.worktree.missing {
+            return Some("Folder is gone");
+        }
+        worktrees::finished(self.merged, self.pull_request.as_ref().map(|pr| pr.state))
+    }
+
     /// Why it can't be removed yet, in words; `None` when nothing is in the way.
-    fn blocker(&self) -> Option<String> {
+    pub(crate) fn blocker(&self) -> Option<String> {
         if self.worktree.main {
             return Some("The main checkout".to_owned());
         }
@@ -54,7 +62,7 @@ impl Row {
         if let Some(pr) = self.pull_request.as_ref().filter(|pr| matches!(pr.state, PrState::Open | PrState::Draft)) {
             return Some(format!("Pull request #{} is open", pr.number));
         }
-        if self.merged == Merged::No {
+        if self.finished().is_none() {
             return Some("Not merged".to_owned());
         }
         if self.in_pane {
@@ -288,35 +296,7 @@ impl WorktreesView {
         cx.notify();
         let repo = self.repo.clone();
         cx.spawn(async move |this, cx| {
-            let said = cx
-                .background_spawn(async move {
-                    // One line for what went well; a worktree is named only when something didn't.
-                    let (mut removed, mut branches, mut problems) = (0, 0, Vec::new());
-                    for worktree in &worktrees {
-                        // Only a recipe someone wrote has a cleanup; a guess never does.
-                        let cleanup = recipe::load(&worktree.path)
-                            .and_then(Result::ok)
-                            .and_then(|recipe| recipe.cleanup_command());
-                        let name = folder_name(&worktree.path);
-                        match worktrees::remove(&repo, worktree, cleanup.as_deref()) {
-                            Ok(done) => {
-                                removed += 1;
-                                branches += usize::from(done.branch_deleted);
-                                if done.cleanup_failed {
-                                    problems.push(format!("{name}'s cleanup failed; it was removed anyway."));
-                                }
-                            }
-                            Err(problem) => problems.push(format!("{name} stays: {problem}")),
-                        }
-                    }
-                    let mut said = removed_summary(removed, branches);
-                    for problem in problems {
-                        said.push(' ');
-                        said.push_str(&problem);
-                    }
-                    said.trim().to_owned()
-                })
-                .await;
+            let said = cx.background_spawn(async move { remove_all(&repo, &worktrees) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.removing.clear();
                 this.said = Some(said);
@@ -507,7 +487,7 @@ impl Render for WorktreesView {
 }
 
 /// Everything about each worktree of `repo`.
-fn read_rows(repo: &Path, pane_folders: &[PathBuf]) -> Vec<Row> {
+pub(crate) fn read_rows(repo: &Path, pane_folders: &[PathBuf]) -> Vec<Row> {
     let list = worktrees::list(repo);
     let folders: Vec<PathBuf> = list
         .iter()
@@ -554,6 +534,35 @@ fn details_of(repo: &Path, worktree: &Worktree, base: Option<&str>) -> (Merged, 
     (merged, worktrees::uncommitted(&worktree.path), worktrees::last_commit(&worktree.path))
 }
 
+/// Removes worktrees of the main checkout `repo` one after another, each with its recipe's
+/// cleanup first and its branch when it's merged, and says how it went in a line. Slow: off the main
+/// thread.
+pub(crate) fn remove_all(repo: &Path, worktrees: &[Worktree]) -> String {
+    // One line for what went well; a worktree is named only when something didn't.
+    let (mut removed, mut branches, mut problems) = (0, 0, Vec::new());
+    for worktree in worktrees {
+        // Only a recipe someone wrote has a cleanup; a guess never does.
+        let cleanup = recipe::load(&worktree.path).and_then(Result::ok).and_then(|recipe| recipe.cleanup_command());
+        let name = folder_name(&worktree.path);
+        match worktrees::remove(repo, worktree, cleanup.as_deref()) {
+            Ok(done) => {
+                removed += 1;
+                branches += usize::from(done.branch_deleted);
+                if done.cleanup_failed {
+                    problems.push(format!("{name}'s cleanup failed; it was removed anyway."));
+                }
+            }
+            Err(problem) => problems.push(format!("{name} stays: {problem}")),
+        }
+    }
+    let mut said = removed_summary(removed, branches);
+    for problem in problems {
+        said.push(' ');
+        said.push_str(&problem);
+    }
+    said.trim().to_owned()
+}
+
 /// "Removed 7 worktrees and their merged branches."
 fn removed_summary(removed: usize, branches: usize) -> String {
     let worktrees = if removed == 1 { "1 worktree".to_owned() } else { format!("{removed} worktrees") };
@@ -592,7 +601,7 @@ pub fn now() -> i64 {
         .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(0))
 }
 
-fn folder_name(path: &Path) -> String {
+pub(crate) fn folder_name(path: &Path) -> String {
     path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
 }
 

@@ -9,6 +9,7 @@ mod bonjour;
 mod broadcast_view;
 mod changes_view;
 mod chrome;
+mod cleanup_view;
 mod clickup;
 mod context_view;
 mod dock;
@@ -71,9 +72,9 @@ use gpui_kit::{
 use crate::app_view::AppView;
 use crate::files_view as akyba_files;
 use crate::workspace::{
-    BestOfN, CloseTab, CommandPalette, CompareAttempts, ConnectPhone, Copy, CreateRecipe, EditPrBody, EvenOutPanes,
-    GoToFile, NewTab, NextAttention, NextGroup, NextTab, OpenProject, OpenSettings, OpenTicketPicker, Paste,
-    PreviousGroup, PreviousTab, RunCheck, SaveFile, SearchSessions, SendToSeveral, SetUpWorktree, ShowContext,
+    BestOfN, CleanUpWorktrees, CloseTab, CommandPalette, CompareAttempts, ConnectPhone, Copy, CreateRecipe, EditPrBody,
+    EvenOutPanes, GoToFile, NewTab, NextAttention, NextGroup, NextTab, OpenProject, OpenSettings, OpenTicketPicker,
+    Paste, PreviousGroup, PreviousTab, RunCheck, SaveFile, SearchSessions, SendToSeveral, SetUpWorktree, ShowContext,
     ShowHistory, ShowLineage, ShowPictures, ShowPreview, ShowProblems, ShowPullRequests, ShowRoutines, ShowSchema,
     ShowWaiting, ShowWorktrees, SplitDown, SplitRight, StartApp, TeachRepo, TextBigger, TextReset, TextSmaller,
     ToggleEditor, ToggleGridScroll, ToggleMaximize, ToggleSidebar, ToggleTickets,
@@ -170,6 +171,7 @@ pub fn set_menus(cx: &mut App) {
         ]),
         Menu::new("Repository").items([
             MenuItem::action("Worktrees…", ShowWorktrees),
+            MenuItem::action("Clean Up Worktrees…", CleanUpWorktrees),
             MenuItem::action("Pull Requests", ShowPullRequests),
             MenuItem::action("Compare Attempts…", CompareAttempts),
             MenuItem::action("Create Worktree Recipe", CreateRecipe),

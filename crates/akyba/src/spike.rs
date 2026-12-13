@@ -16,7 +16,9 @@
 //!   clicks that repo's tab after 3 seconds); `AKYBA_FAKE_AGENTS=1`
 //!   gives the panes made-up agents and pull requests (`AKYBA_FAKE_AGENTS_AFTER=3` after 3 seconds) (`AKYBA_FAKE_STATES=working,needs-you,your-turn`
 //!   sets their states in order); `AKYBA_HISTORY=1` opens the History tab, `AKYBA_SCHEMA=1`
-//!   the database diagram, `AKYBA_LINEAGE=1` the dbt lineage graph; `AKYBA_LSP_PROBE=line:col` asks the open file's language server about
+//!   the database diagram, `AKYBA_LINEAGE=1` the dbt lineage graph, `AKYBA_CLEANUP=1` Clean up
+//!   worktrees (`AKYBA_CLEANUP_UNTICK=<folder>` unticks one, `AKYBA_CLEANUP_REMOVE=ask|yes` presses
+//!   Remove); `AKYBA_LSP_PROBE=line:col` asks the open file's language server about
 //!   that place (0-based) and prints its answers; `AKYBA_PROBLEMS=1` lists the
 //!   servers' errors and warnings; `AKYBA_PALETTE=files|commands` opens a palette, with
 //!   `AKYBA_PALETTE_QUERY` typed in it; `AKYBA_TICKET_PICKER=1` opens New agent (with
@@ -177,6 +179,9 @@ pub fn start(workspace: &Workspace, window: &mut Window, cx: &mut Context<Worksp
     }
     if std::env::var_os("AKYBA_HISTORY").is_some() {
         cx.defer_in(window, |workspace, _, cx| workspace.show_history(cx));
+    }
+    if std::env::var_os("AKYBA_CLEANUP").is_some() {
+        cx.defer_in(window, Workspace::clean_up_worktrees);
     }
     if std::env::var_os("AKYBA_FAKE_TICKETS").is_some() {
         cx.defer_in(window, Workspace::fake_tickets);
