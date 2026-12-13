@@ -907,6 +907,15 @@ pub fn primary_ink() -> gpui_kit::Hsla {
 /// A button for an action that costs something (closing a pane, removing a phone): the same outline,
 /// in red, its words red too, so it reads as the one to think twice about.
 pub fn danger_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> gpui_kit::Stateful<gpui_kit::Div> {
+    danger_button_with(id, None, label)
+}
+
+/// A danger button with its icon before its words, in red too (the trash, where something goes).
+pub fn danger_button_with(
+    id: impl Into<ElementId>,
+    mark: Option<&str>,
+    label: impl Into<SharedString>,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
     let Buttons::Outline = look().buttons;
     div()
         .id(id)
@@ -915,6 +924,7 @@ pub fn danger_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -
         .flex()
         .flex_none()
         .items_center()
+        .gap(len(space::SPACE_2))
         .h(len(CONTROL_HEIGHT))
         .px(len(space::SPACE_4))
         .cursor_pointer()
@@ -929,6 +939,7 @@ pub fn danger_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -
             Cut::TopRight,
         ))
         .child(hover_outline("danger-button"))
+        .children(mark.map(|mark| icon(mark, icon::SM, theme::color(color::RED))))
         .child(label.into())
 }
 
