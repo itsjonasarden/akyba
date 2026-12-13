@@ -98,14 +98,14 @@ fn conversation_file(session: &SessionFile) -> Option<(PathBuf, bool)> {
     }
 }
 
-/// A conversation's turns, read from its file, and the model that answered last (Claude Code's).
+/// A conversation's turns, read from its file, and the model that answered last.
 /// Blocks.
 fn read_turns(path: &std::path::Path, codex: bool) -> (Vec<conversation::Turn>, Option<String>) {
     let lines: Vec<String> = std::fs::File::open(path)
         .map(|file| std::io::BufRead::lines(std::io::BufReader::new(file)).map_while(Result::ok).collect())
         .unwrap_or_default();
     if codex {
-        (conversation::codex(lines.into_iter()), None)
+        conversation::codex_with_model(lines.into_iter())
     } else {
         conversation::claude_with_model(lines.into_iter())
     }
@@ -468,7 +468,10 @@ impl Watch {
             (self.turns, self.model) = read_turns(path, *codex);
         }
         if *codex {
-            return Some(Looked { turns: changed.then(|| self.turns.clone()), ..Looked::default() });
+            // Codex has no subagents or status line; its model is the one its last turn ran on.
+            let status =
+                Status { model: self.model.as_deref().map(akyba_core::phone::status::display_name), context: None };
+            return Some(Looked { turns: changed.then(|| self.turns.clone()), status, ..Looked::default() });
         }
         let (agents, links) = self.agents.read(path, &self.turns);
         let relinked = links != self.links;

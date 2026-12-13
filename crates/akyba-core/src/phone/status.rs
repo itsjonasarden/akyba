@@ -70,8 +70,13 @@ pub fn read(text: &str) -> Option<Status> {
 pub fn last_model(text: &str) -> Option<String> {
     text.lines().rev().filter(|line| line.contains("\"model\"")).find_map(|line| {
         let entry: Value = serde_json::from_str(line).ok()?;
-        (entry.get("type")?.as_str()? == "assistant").then_some(())?;
-        let model = entry.pointer("/message/model")?.as_str()?;
+        // Claude Code names it on each answer, Codex on each turn it starts.
+        let model = match entry.get("type")?.as_str()? {
+            "assistant" => entry.pointer("/message/model")?,
+            "turn_context" => entry.pointer("/payload/model")?,
+            _ => return None,
+        }
+        .as_str()?;
         (!model.starts_with('<')).then(|| model.to_owned())
     })
 }
@@ -89,6 +94,12 @@ pub fn status(kept: Option<Status>, transcript_model: Option<&str>) -> Status {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_names_its_model_on_each_turn() {
+        let rollout = "{\"type\":\"turn_context\",\"payload\":{\"model\":\"gpt-6.1-sol\"}}\n{\"type\":\"turn_context\",\"payload\":{\"model\":\"gpt-6.2-sol\"}}\n{\"type\":\"response_item\",\"payload\":{\"type\":\"message\"}}";
+        assert_eq!(last_model(rollout).as_deref(), Some("gpt-6.2-sol"));
+    }
 
     #[test]
     fn models_are_named_as_people_say_them() {

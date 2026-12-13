@@ -588,11 +588,78 @@ pub fn codex(lines: impl Iterator<Item = String>) -> Vec<Turn> {
     codex_reading(lines, &mut Reading::none())
 }
 
+/// A Codex conversation's turns, and the model its last turn ran on.
+pub fn codex_with_model(lines: impl Iterator<Item = String>) -> (Vec<Turn>, Option<String>) {
+    let mut reading = Reading::none();
+    let turns = codex_reading(lines, &mut reading);
+    (turns, reading.model)
+}
+
+/// The tools a Codex code cell calls (`exec`, where Codex writes a little JavaScript that calls
+/// `tools.exec_command({cmd: "…"})` and `tools.apply_patch("…")`), in order: each tool's name, its
+/// command and its patch, as far as they're plain string literals. Code that calls no tool (Codex
+/// looking at its own tools) gives none.
+fn exec_cell_calls(code: &str) -> Vec<(String, Option<String>, Option<String>)> {
+    let mut found = Vec::new();
+    let mut rest = code;
+    while let Some(at) = rest.find("tools.") {
+        rest = &rest[at + "tools.".len()..];
+        let name: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+        let after = rest[name.len()..].trim_start();
+        let Some(arguments) = after.strip_prefix('(') else { continue };
+        let arguments = arguments.trim_start();
+        let (command, patch) = if arguments.starts_with('{') {
+            let command = arguments
+                .find("cmd")
+                .map(|at| arguments[at + 3..].trim_start())
+                .and_then(|value| value.strip_prefix(':'))
+                .and_then(|value| js_string(value.trim_start()));
+            (command, None)
+        } else {
+            (None, js_string(arguments))
+        };
+        found.push((name, command, patch));
+    }
+    found
+}
+
+/// The JavaScript string literal `text` starts with ("…", '…' or `…`), its escapes read.
+fn js_string(text: &str) -> Option<String> {
+    let mut chars = text.chars();
+    let quote = chars.next().filter(|c| matches!(c, '"' | '\'' | '`'))?;
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next()? {
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                'r' => out.push('\r'),
+                'u' => {
+                    let code: String = chars.by_ref().take(4).collect();
+                    out.push(u32::from_str_radix(&code, 16).ok().and_then(char::from_u32)?);
+                }
+                other => out.push(other),
+            },
+            c if c == quote => return Some(out),
+            c => out.push(c),
+        }
+    }
+    None
+}
+
 fn codex_reading(lines: impl Iterator<Item = String>, pictures: &mut Reading) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
-    let mut calls: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    // Where each tool call's turns are, by its id, for its result to find: a code cell can make
+    // several.
+    let mut calls: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
     for (number, line) in lines.enumerate() {
         let Ok(entry) = serde_json::from_str::<Value>(&line) else { continue };
+        if entry.get("type").and_then(Value::as_str) == Some("turn_context") {
+            if let Some(model) = entry.pointer("/payload/model").and_then(Value::as_str) {
+                pictures.model = Some(model.to_owned());
+            }
+            continue;
+        }
         if entry.get("type").and_then(Value::as_str) != Some("response_item") {
             continue;
         }
@@ -600,11 +667,11 @@ fn codex_reading(lines: impl Iterator<Item = String>, pictures: &mut Reading) ->
         let id = format!("c-{number}");
         let at = entry.get("timestamp").and_then(Value::as_str).and_then(iso_to_unix);
         let field = |key: &str| payload.get(key).and_then(Value::as_str);
-        let mut push_call = |call: Call, turns: &mut Vec<Turn>| {
+        let mut push_call = |turn_id: String, call: Call, turns: &mut Vec<Turn>| {
             if let Some(call_id) = field("call_id") {
-                calls.insert(call_id.to_owned(), turns.len());
+                calls.entry(call_id.to_owned()).or_default().push(turns.len());
             }
-            turns.push(Turn::tool(id.clone(), at, call));
+            turns.push(Turn::tool(turn_id, at, call));
         };
         match field("type") {
             Some("message") => {
@@ -638,12 +705,20 @@ fn codex_reading(lines: impl Iterator<Item = String>, pictures: &mut Reading) ->
                 let arguments: Value = field("arguments")
                     .and_then(|arguments| serde_json::from_str(arguments).ok())
                     .unwrap_or(Value::Null);
-                push_call(codex_call(name, &arguments, None), &mut turns);
+                push_call(id, codex_call(name, &arguments, None), &mut turns);
+            }
+            Some("custom_tool_call") if field("name") == Some("exec") => {
+                for (index, (name, command, patch)) in
+                    exec_cell_calls(field("input").unwrap_or_default()).into_iter().enumerate()
+                {
+                    let arguments = command.map_or(Value::Null, |command| serde_json::json!({ "cmd": command }));
+                    push_call(format!("{id}-{index}"), codex_call(&name, &arguments, patch.as_deref()), &mut turns);
+                }
             }
             Some("custom_tool_call") => {
                 let name = field("name").unwrap_or("tool");
                 let patch = (name == "apply_patch").then(|| field("input")).flatten();
-                push_call(codex_call(name, &Value::Null, patch), &mut turns);
+                push_call(id, codex_call(name, &Value::Null, patch), &mut turns);
             }
             Some("local_shell_call") => {
                 let arguments = payload.get("action").cloned().unwrap_or(Value::Null);
@@ -651,7 +726,7 @@ fn codex_reading(lines: impl Iterator<Item = String>, pictures: &mut Reading) ->
                 if field("status") == Some("completed") {
                     call.status = "ok";
                 }
-                push_call(call, &mut turns);
+                push_call(id, call, &mut turns);
             }
             Some("function_call_output" | "custom_tool_call_output") => {
                 let output = match payload.get("output") {
@@ -659,11 +734,11 @@ fn codex_reading(lines: impl Iterator<Item = String>, pictures: &mut Reading) ->
                     Some(other) => other.get("content").and_then(Value::as_str).unwrap_or_default().to_owned(),
                     None => String::new(),
                 };
-                if let Some(&at) = field("call_id").and_then(|call_id| calls.get(call_id))
-                    && let Some(call) = turns[at].call.as_mut()
-                {
-                    let (failed, text) = codex_result(&output);
-                    call.finish(failed, &text);
+                let (failed, text) = codex_result(&output);
+                for &at in field("call_id").and_then(|call_id| calls.get(call_id)).into_iter().flatten() {
+                    if let Some(call) = turns[at].call.as_mut() {
+                        call.finish(failed, &text);
+                    }
                 }
             }
             _ => {}
@@ -885,6 +960,26 @@ mod tests {
             picture(transcript.lines().map(str::to_owned), false, "q2/0"),
             Some(Picture::Inline { mime: "image/png".into(), data: "iVBOR".into() })
         );
+    }
+
+    #[test]
+    fn codex_code_cells_are_the_tools_they_call() {
+        let rollout = r#"{"type":"turn_context","payload":{"model":"gpt-6.2-sol"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Add notes and run the tests"}]}}
+{"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","call_id":"x1","input":"text(ALL_TOOLS.map(tool => tool.name));\n"}}
+{"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","call_id":"x2","input":"text(await tools.apply_patch(\"*** Begin Patch\\n*** Add File: notes.txt\\n+hi\\n*** End Patch\"));\n"}}
+{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"x2","output":"Success. Updated the following files:\nA notes.txt"}}
+{"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","call_id":"x3","input":"text(await tools.exec_command({cmd:\"pnpm test --filter 'acme'\",yield_time_ms:25000}));\n"}}
+{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"x3","output":"Exit code: 0\nOutput:\n2 passed"}}"#;
+        let (turns, model) = codex_with_model(rollout.lines().map(str::to_owned));
+        assert_eq!(model.as_deref(), Some("gpt-6.2-sol"));
+        let calls: Vec<&Call> = turns.iter().filter_map(|turn| turn.call.as_ref()).collect();
+        assert_eq!(calls.len(), 2, "the cell that calls no tool shows nothing");
+        assert_eq!((calls[0].tool.as_str(), calls[0].path.as_deref()), ("Write", Some("notes.txt")));
+        assert_eq!(calls[0].diff.first().map(|line| line.text.as_str()), Some("hi"));
+        assert_eq!(calls[0].status, "ok");
+        assert_eq!(calls[1].command.as_deref(), Some("pnpm test --filter 'acme'"));
+        assert_eq!((calls[1].status, calls[1].output.as_deref()), ("ok", Some("2 passed")));
     }
 
     #[test]
