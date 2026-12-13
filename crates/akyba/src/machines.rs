@@ -45,6 +45,10 @@ pub struct Machine {
     pub accounts: std::collections::BTreeMap<String, Vec<akyba_core::phone::protocol::AccountRow>>,
     /// Each repo's attempts there (Best of N), by the repo's id, as it last sent them.
     pub attempts: HashMap<String, Vec<akyba_core::best_of::Attempts>>,
+    /// The simulators booted there, once asked for, and whether it can touch them.
+    pub simulators: Option<(Vec<akyba_core::phone::simulators::Simulator>, bool)>,
+    /// The simulators watched here, by udid: where each one's screens go (JPEG bytes).
+    sim_watchers: HashMap<String, async_channel::Sender<Vec<u8>>>,
     /// Its accounts' plans and how much of each is used, as it last said.
     pub usage: Option<Vec<akyba_core::usage::Plan>>,
     /// Its automations with their runs, once asked for (Automations shows them).
@@ -251,6 +255,8 @@ pub fn add(linked: Linked, code: Option<String>, cx: &mut App) {
             automations: None,
             usage: None,
             attempts: HashMap::new(),
+            simulators: None,
+            sim_watchers: HashMap::new(),
             accounts: std::collections::BTreeMap::new(),
             code,
             link: None,
@@ -444,6 +450,9 @@ fn heard(key: u64, message: FromMac, cx: &mut App) {
         FromMac::Stats(stats) => {
             with(key, cx, |machine, _| machine.stats = Some(stats));
         }
+        FromMac::Simulators { simulators, control } => {
+            with(key, cx, |machine, _| machine.simulators = Some((simulators, control)));
+        }
         FromMac::Attempts { repo, groups } => {
             with(key, cx, |machine, _| {
                 machine.attempts.insert(repo, groups);
@@ -507,6 +516,13 @@ fn tell_person(key: u64, calls: &[(String, AgentState)], cx: &App) {
 fn screen(key: u64, bytes: &[u8], cx: &mut App) {
     let Some((pane, bytes)) = protocol::unframe(bytes) else { return };
     let Some(machine) = machine(key, cx) else { return };
+    // A simulator's screen, to whoever watches it here.
+    if let Some(udid) = akyba_core::phone::simulators::udid_of_frame(pane) {
+        if let Some(watcher) = machine.sim_watchers.get(udid) {
+            let _ = watcher.try_send(bytes.to_vec());
+        }
+        return;
+    }
     if std::env::var_os("AKYBA_LINK_DEBUG").is_some() {
         eprintln!("link: {} bytes for {pane}, open: {}", bytes.len(), machine.terminals.contains_key(pane));
     }
@@ -692,6 +708,31 @@ pub fn linked(cx: &App) -> Vec<(u64, String)> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Asks a linked Mac which simulators are booted there; `simulators` has them once it says.
+pub fn ask_simulators(key: u64, cx: &mut App) {
+    send(key, &FromPhone::Simulators, cx);
+}
+
+/// Watches a linked Mac's simulator: its screens come as JPEG, at most `width` pixels wide, until
+/// `unwatch_simulator`.
+pub fn watch_simulator(key: u64, udid: &str, width: Option<u32>, cx: &mut App) -> async_channel::Receiver<Vec<u8>> {
+    let (tell, heard) = async_channel::bounded(2);
+    with(key, cx, |machine, _| machine.sim_watchers.insert(udid.to_owned(), tell));
+    send(key, &FromPhone::Sim { udid: udid.to_owned(), watch: true, width }, cx);
+    heard
+}
+
+/// Stops watching a linked Mac's simulator.
+pub fn unwatch_simulator(key: u64, udid: &str, cx: &mut App) {
+    with(key, cx, |machine, _| machine.sim_watchers.remove(udid));
+    send(key, &FromPhone::Sim { udid: udid.to_owned(), watch: false, width: None }, cx);
+}
+
+/// Touches a linked Mac's simulator: a tap, swipe, button or text, in its points.
+pub fn touch_simulator(key: u64, udid: &str, input: akyba_core::phone::simulators::Input, cx: &mut App) {
+    send(key, &FromPhone::SimInput { udid: udid.to_owned(), input }, cx);
 }
 
 /// A linked Mac, to read.

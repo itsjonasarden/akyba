@@ -105,6 +105,13 @@ pub enum FromMac {
         #[serde(default)]
         groups: Vec<crate::best_of::Attempts>,
     },
+    /// The simulators booted there, and whether it can touch them.
+    Simulators {
+        #[serde(default)]
+        simulators: Vec<crate::phone::simulators::Simulator>,
+        #[serde(default)]
+        control: bool,
+    },
     /// Each account's plan there and how much of each limit is used.
     Usage {
         #[serde(default)]

@@ -6,7 +6,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 /// A booted simulator, as the phone lists it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
 pub struct Simulator {
     pub udid: String,
     pub name: String,
@@ -194,9 +194,21 @@ pub fn frame_id(udid: &str) -> String {
     format!("sim:{udid}")
 }
 
+/// The simulator a frame's id names, when it's a simulator's and not a pane's.
+#[must_use]
+pub fn udid_of_frame(id: &str) -> Option<&str> {
+    id.strip_prefix("sim:")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_a_simulators_frames_from_a_panes() {
+        assert_eq!(udid_of_frame(&frame_id("AAAA-1111")), Some("AAAA-1111"));
+        assert_eq!(udid_of_frame("1-2"), None);
+    }
 
     const DEVICES: &str = r#"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-26-3":[
         {"udid":"AAAA-1111","name":"iPhone 17 Pro","state":"Booted","deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"},

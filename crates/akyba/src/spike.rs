@@ -72,6 +72,8 @@
 //!   `AKYBA_PHONE_ANSWER_AFTER` seconds, else 4); `AKYBA_PHONE_FORGET=6` removes every allowed phone
 //!   after 6 seconds.
 //! - `AKYBA_SIDEBAR_WIDTH=200` starts the sidebar that wide (200 is the narrowest it goes).
+//! - `AKYBA_LINK_SIMULATORS=1` watches the linked Mac's first booted simulator and says how big its
+//!   first screen is.
 //! - `AKYBA_LINK=[::1]:7392` links to another spike's phone server, as Machines links Macs, but
 //!   straight over loopback; `AKYBA_SHOW_MACHINE_REPO=acme-api` clicks that linked repo's tab
 //!   (`AKYBA_REMOTE_PANE=focus|menu|close|open:src/a.ts|changes|repo-menu|issues|waiting|new-agent|start:fix-login` then
@@ -606,7 +608,46 @@ fn answer_from_env(cx: &mut Context<Workspace>) {
 
 /// Runs a palette command by its name (`AKYBA_RUN_COMMAND`), as picking it would, and a second one
 /// later (`AKYBA_THEN_COMMAND`, after `AKYBA_THEN_AFTER` seconds, else 8).
+/// `AKYBA_LINK_SIMULATORS=1`: once linked, asks the other Mac for its simulators, watches the
+/// first one, says how big its first screen is, taps it, and stops watching: the link's side of a
+/// simulator shown here.
+fn linked_simulators_from_env(cx: &mut Context<Workspace>) {
+    if std::env::var_os("AKYBA_LINK_SIMULATORS").is_none() {
+        return;
+    }
+    cx.spawn(async move |_, cx| {
+        cx.background_executor().timer(Duration::from_secs(8)).await;
+        let Some(key) = cx.update(|cx| crate::machines::linked(cx).first().map(|(key, _)| *key)) else {
+            eprintln!("linked simulators: no linked Mac");
+            return;
+        };
+        cx.update(|cx| crate::machines::ask_simulators(key, cx));
+        cx.background_executor().timer(Duration::from_secs(2)).await;
+        let first = cx.update(|cx| {
+            crate::machines::get(key, cx)
+                .and_then(|machine| machine.simulators.clone())
+                .and_then(|(simulators, _)| simulators.into_iter().next())
+        });
+        let Some(simulator) = first else {
+            eprintln!("linked simulators: none booted there");
+            return;
+        };
+        let frames = cx.update(|cx| crate::machines::watch_simulator(key, &simulator.udid, Some(600), cx));
+        match frames.recv().await {
+            Ok(jpeg) => eprintln!("linked simulators: {} sent a {} byte screen", simulator.name, jpeg.len()),
+            Err(_) => eprintln!("linked simulators: no screen came"),
+        }
+        cx.update(|cx| {
+            let tap = akyba_core::phone::simulators::Input::Tap { x: simulator.width / 2., y: simulator.height / 2. };
+            crate::machines::touch_simulator(key, &simulator.udid, tap, cx);
+            crate::machines::unwatch_simulator(key, &simulator.udid, cx);
+        });
+    })
+    .detach();
+}
+
 fn run_command_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
+    linked_simulators_from_env(cx);
     if let Ok(name) = std::env::var("AKYBA_THEN_COMMAND") {
         let after = var("AKYBA_THEN_AFTER").map_or(Duration::from_secs(8), Duration::from_secs);
         run_command_after(name, after, window, cx);
