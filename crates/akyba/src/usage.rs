@@ -260,14 +260,6 @@ pub fn most_used(limits: &[Limit]) -> Option<&Limit> {
     limits.iter().max_by(|a, b| a.percent.total_cmp(&b.percent))
 }
 
-/// A limit in a line: "Claude Code: week 56%, resets in 5 days", or that it's reached.
-pub fn summary(agent: Agent, limit: &Limit) -> String {
-    let label = limit.label.to_lowercase();
-    let used = if limit.percent >= 100. { "limit reached".to_owned() } else { format!("{:.0}%", limit.percent) };
-    let resets = limit.resets_at.map(|at| format!(", resets {}", usage::resets_in(at, unix_now()))).unwrap_or_default();
-    format!("{}: {label} {used}{resets}", agent.name())
-}
-
 /// One plan's limits as a card, as the status bar's popover shows them: the agent's mark and
 /// name, then each window, when it resets and a meter. Clicking it reads them again.
 pub fn card(agent: Agent, limits: &[Limit]) -> impl IntoElement {

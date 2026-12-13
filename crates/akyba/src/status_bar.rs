@@ -46,6 +46,8 @@ pub struct StatusBar {
     file_watch: Option<Subscription>,
     /// The agent whose plan's card is open over the bar.
     usage_open: Option<Agent>,
+    /// The agent whose percentage is under the pointer, its card showing after a moment.
+    usage_pointed: Option<Agent>,
 }
 
 impl StatusBar {
@@ -69,6 +71,7 @@ impl StatusBar {
             file_watch: None,
             // A spike can open Claude's card, to see it.
             usage_open: std::env::var_os("AKYBA_USAGE_POPOVER").map(|_| Agent::Claude),
+            usage_pointed: None,
         };
         bar.refresh(cx);
         bar
@@ -137,7 +140,7 @@ impl StatusBar {
     }
 
     /// Each plan's limit nearest its end, as the agent's mark and a percentage: quiet, orange from
-    /// 80%, red once reached. Clicking one opens its plan's card above it.
+    /// 80%, red once reached. Pointing at one shows its plan's card above it.
     fn render_usage(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let shown = self.workspace.upgrade().is_some_and(|workspace| workspace.read(cx).settings().show_usage);
         if !shown {
@@ -155,10 +158,9 @@ impl StatusBar {
                     color::INK_MUTED
                 });
                 let open = self.usage_open == Some(agent);
-                let tip = crate::usage::summary(agent, &limit);
                 let card = open.then(|| {
-                    // Above the bar with a gap, its right edge on the item's, drawn over everything,
-                    // gone with a click elsewhere. The item fills the bar, so its top is the bar's.
+                    // Above the bar with a gap, its right edge on the item's, drawn over everything.
+                    // The item fills the bar, so its top is the bar's.
                     div().absolute().top_0().right_0().child(
                         gpui_kit::deferred(
                             gpui_kit::anchored()
@@ -166,14 +168,7 @@ impl StatusBar {
                                 .snap_to_window_with_margin(px(8.))
                                 .child(
                                     // The gap is padding: an anchored card's own margin isn't kept.
-                                    div()
-                                        .pb(len(space::SPACE_2))
-                                        .occlude()
-                                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                            this.usage_open = None;
-                                            cx.notify();
-                                        }))
-                                        .child(crate::usage::card(agent, &limits)),
+                                    div().pb(len(space::SPACE_2)).child(crate::usage::card(agent, &limits)),
                                 ),
                         )
                         .with_priority(1),
@@ -185,16 +180,30 @@ impl StatusBar {
                         .h(px(HEIGHT))
                         .rounded_none()
                         .relative()
-                        .cursor_pointer()
                         .text_color(ink)
                         .when(open, |item| item.bg(theme::tone(tone::SEPARATOR)))
-                        .hover(|s| s.bg(theme::fill_hover()))
                         .child(chrome::agent_mark(agent, icon::SM, ink))
                         .child(format!("{:.0}%", limit.percent.min(100.)))
-                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.usage_open = if this.usage_open == Some(agent) { None } else { Some(agent) };
-                            cx.notify();
+                        // Pointed at a moment, as a tooltip waits, its card shows; gone as the
+                        // pointer leaves, so passing over the bar doesn't flash it.
+                        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                            if *hovered {
+                                this.usage_pointed = Some(agent);
+                                cx.spawn(async move |this, cx| {
+                                    cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+                                    let _ = this.update(cx, |this, cx| {
+                                        if this.usage_pointed == Some(agent) {
+                                            this.usage_open = Some(agent);
+                                            cx.notify();
+                                        }
+                                    });
+                                })
+                                .detach();
+                            } else if this.usage_pointed == Some(agent) {
+                                this.usage_pointed = None;
+                                this.usage_open = None;
+                                cx.notify();
+                            }
                         }))
                         .children(card)
                         .into_any_element(),
