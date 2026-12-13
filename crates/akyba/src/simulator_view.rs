@@ -30,6 +30,26 @@ pub const FADES: Duration = Duration::from_millis(1200);
 /// A tap's ring, in the panel's pixels.
 const RING: f32 = 14.;
 
+/// Where a shown simulator's screen comes from and where its touches go: this Mac's own, through
+/// the helper. One arm for now, so another source (a linked Mac's) is one more arm here.
+enum Source {
+    Local(crate::simulator::Fingers),
+}
+
+impl Source {
+    /// This Mac's simulator `udid`, and what its helper says when an input doesn't work.
+    fn local(udid: String) -> (Self, async_channel::Receiver<String>) {
+        let (fingers, failures) = crate::simulator::Fingers::start(udid);
+        (Self::Local(fingers), failures)
+    }
+
+    fn send(&self, input: Input) {
+        match self {
+            Self::Local(fingers) => fingers.send(input),
+        }
+    }
+}
+
 pub struct SimulatorView {
     /// The simulator shown, and the pane it's for; none while the pane has none chosen.
     simulator: Option<Simulator>,
@@ -38,7 +58,8 @@ pub struct SimulatorView {
     marks: Vec<(Mark, Instant)>,
     /// Why the last input or frame didn't work, until the next works.
     said: Option<String>,
-    fingers: Option<crate::simulator::Fingers>,
+    /// Where the screen comes from and the touches go.
+    source: Option<Source>,
     /// Where the screen is drawn in the window, for turning a click into the simulator's points.
     screen: Rc<Cell<Bounds<Pixels>>>,
     /// The panel's room, for the next frame.
@@ -61,7 +82,7 @@ impl SimulatorView {
             frame: None,
             marks: Vec::new(),
             said: None,
-            fingers: None,
+            source: None,
             screen: Rc::default(),
             room: Rc::default(),
             pressed: None,
@@ -88,30 +109,40 @@ impl SimulatorView {
         self.marks.clear();
         self.said = None;
         self.simulator = simulator;
-        self.fingers = None;
+        self.source = None;
         self.failures = None;
         self.reading = None;
         let Some(simulator) = &self.simulator else {
             cx.notify();
             return;
         };
-        let (fingers, failures) = crate::simulator::Fingers::start(simulator.udid.clone());
-        self.fingers = Some(fingers);
-        self.failures = Some(cx.spawn(async move |this, cx| {
-            while let Ok(why) = failures.recv().await {
-                if this
-                    .update(cx, |this, cx| {
-                        this.said = Some(why);
-                        cx.notify();
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        }));
         let udid = simulator.udid.clone();
-        self.reading = Some(cx.spawn(async move |this, cx| {
+        match Source::local(udid.clone()) {
+            (source @ Source::Local(_), failures) => {
+                self.source = Some(source);
+                self.reading = Some(Self::read_local(udid, cx));
+                self.failures = Some(cx.spawn(async move |this, cx| {
+                    while let Ok(why) = failures.recv().await {
+                        if this
+                            .update(cx, |this, cx| {
+                                this.said = Some(why);
+                                cx.notify();
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Reads this Mac's simulator `udid` about every `EVERY`, decoded off the main thread, into
+    /// frames ready to draw.
+    fn read_local(udid: String, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
             let mut last: Option<Vec<u8>> = None;
             loop {
                 let started = Instant::now();
@@ -141,8 +172,7 @@ impl SimulatorView {
                 }
                 cx.background_executor().timer(EVERY.saturating_sub(started.elapsed())).await;
             }
-        }));
-        cx.notify();
+        })
     }
 
     fn new_frame(&mut self, frame: Arc<RenderImage>, cx: &mut Context<Self>) {
@@ -189,8 +219,8 @@ impl SimulatorView {
     }
 
     fn press(&self, input: Input) {
-        if let Some(fingers) = &self.fingers {
-            fingers.send(input);
+        if let Some(source) = &self.source {
+            source.send(input);
         }
     }
 
