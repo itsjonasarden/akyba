@@ -554,6 +554,24 @@ fn render_diff(
     });
     let rows = state.rows().clone();
     let scrollbar = state.list().clone();
+    // Akyba's patch: the header of the file at the top stays there while its lines scroll under
+    // it, unless that header is itself in view at the top.
+    let sticky = {
+        let top = scrollbar.logical_scroll_top();
+        rows.get(top.item_ix)
+            .filter(|row| !(matches!(row, DisplayRow::File(_)) && top.offset_in_item <= px(0.)))
+            .map(DisplayRow::file)
+            .filter(|_| code.header_visible)
+            .map(|file| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .bg(cx.theme().background)
+                    .child(render_file_header(file, &code, window, cx))
+            })
+    };
     let horizontal = state.horizontal_scroll().clone();
     let has_rows = !rows.is_empty();
     let label = match state.files() {
@@ -592,6 +610,8 @@ fn render_diff(
             state.selection().clone(),
             state.geometry().clone(),
         ))
+        // Akyba's patch: see `sticky`.
+        .children(sticky)
         .when(has_rows && !soft_wrap, |this| {
             this.child(
                 ScrollableMask::new(Axis::Horizontal, &horizontal).id("diff-horizontal-wheel"),

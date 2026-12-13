@@ -46,5 +46,7 @@ widgets are built on, copied here so its diff can take the review Akyba draws. T
   instead of over the start of the line's code.
 - `src/diff/mod.rs`: `Diff::render_hunk_suffix`, content at the end of each hunk's `@@` line (the
   row is the `diff-hunk` group), so the review offers Revert there.
+- `src/diff/mod.rs`: the header of the file at the top of a review stays there while its lines
+  scroll under it.
 
 To move to a newer GPUI or gpui-component: copy the new crates here, then re-apply the changes above.
