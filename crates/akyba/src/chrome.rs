@@ -361,12 +361,18 @@ pub fn raised<E: gpui_kit::Styled>(item: E, pressed: bool) -> E {
     item.border_1().border_color(gpui_kit::transparent_black())
 }
 
-/// A control floating over content (a diagram's search and zoom): a solid card surface with a
-/// faint edge and a soft shadow, so it reads over whatever is under it.
+/// What floats over content (menus, popovers, a diagram's search and zoom): the raised surface the
+/// usage card and dialogs stand on, a step up from the cards under it in both appearances, with a
+/// control's edge, so it reads over whatever is beneath.
 pub fn floating(element: gpui_kit::Div) -> gpui_kit::Div {
     let Corners::Cut = look().corners;
     // Square, its top right corner cut, with a stronger edge than a panel's since it floats.
-    element.relative().child(cut_surface(line::control(), theme::color(color::SURFACE), 1., 10., Cut::TopRight))
+    element.relative().child(cut_surface(line::control(), floating_surface(), 1., 10., Cut::TopRight))
+}
+
+/// The one surface everything that floats is drawn on.
+pub fn floating_surface() -> gpui_kit::Hsla {
+    theme::color(color::SURFACE_RAISED)
 }
 
 /// An item in a track: raised when pressed (see `raised`), else quiet until hovered.
