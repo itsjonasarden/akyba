@@ -33,6 +33,7 @@ pub mod layout;
 pub mod linear;
 pub mod links;
 pub mod lsp;
+pub mod machines;
 pub mod multi_repo;
 pub mod open_pull_requests;
 pub mod overlap;

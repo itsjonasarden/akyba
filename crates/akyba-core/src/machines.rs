@@ -1,0 +1,236 @@
+//! Machines: this Mac's Akyba linked to another Mac's, which it reaches over the person's own
+//! tailnet and talks to as a phone does (`phone::protocol`). Here is what needs no network: the
+//! invitation a link starts from, what's kept of each linked Mac, and the first words of a link.
+
+use serde::{Deserialize, Serialize};
+
+use crate::phone::pairing::DeviceKind;
+use crate::phone::protocol::FromPhone;
+use crate::phone::remote::FromMac;
+use crate::phone::stats::Machine;
+
+/// Where another Mac is and how to get in: the link its Settings → Phone shows
+/// (`akyba://add?host=…&port=…&name=…&code=…`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invitation {
+    pub host: String,
+    pub port: u16,
+    pub name: String,
+    /// The pairing code, which lets this Mac in without anyone clicking Allow over there.
+    pub code: Option<String>,
+}
+
+impl Invitation {
+    /// Reads the link; None for anything that isn't one, or has no host.
+    pub fn read(link: &str) -> Option<Self> {
+        let query = link.trim().strip_prefix("akyba://add?")?;
+        let (mut host, mut port, mut name, mut code) = (None, None, None, None);
+        for pair in query.split('&') {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            let value = decode(value)?;
+            match key {
+                "host" => host = Some(value),
+                "port" => port = value.parse().ok(),
+                "name" => name = Some(value),
+                "code" => code = Some(value).filter(|code| !code.is_empty()),
+                _ => {}
+            }
+        }
+        let host = host.filter(|host| !host.is_empty())?;
+        Some(Self {
+            name: name.filter(|name| !name.trim().is_empty()).unwrap_or_else(|| host.clone()),
+            host,
+            port: port.unwrap_or(7377),
+            code,
+        })
+    }
+}
+
+/// Undoes percent-encoding; None for an escape that isn't one, or bytes that aren't UTF-8.
+fn decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'%' => {
+                let hex = std::str::from_utf8(bytes.get(index + 1..index + 3)?).ok()?;
+                out.push(u8::from_str_radix(hex, 16).ok()?);
+                index += 3;
+            }
+            b'+' => {
+                out.push(b' ');
+                index += 1;
+            }
+            byte => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// A Mac this one is linked to, as kept in the data folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Linked {
+    /// What it's called here: its own name, as it last said.
+    pub name: String,
+    /// Where it is on the tailnet, and its port.
+    pub host: String,
+    pub port: u16,
+    /// The token it gave once it let this Mac in; none until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    /// Its id, once it said it: two Macs of the same name stay two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+}
+
+/// Every linked Mac, in the order they were linked.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Saved {
+    pub machines: Vec<Linked>,
+}
+
+/// Where a link stands, in words for Settings and the machine's chip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Standing {
+    Connecting,
+    /// Waiting for someone at the other Mac to click Allow.
+    Asking,
+    Linked,
+    /// The other Mac said no; nothing more is tried until it's added again.
+    Refused,
+    /// Not reachable now (asleep, off the network); tried again on its own.
+    Away(String),
+}
+
+/// What the link should do after hearing something.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    Send(FromPhone),
+    /// Keep this token for the next time.
+    Keep(String),
+    /// Forget the token: the other Mac no longer knows it.
+    Forget,
+    Stand(Standing),
+    /// The other Mac's name and which Mac it is.
+    Welcomed {
+        name: String,
+        machine: Option<Machine>,
+    },
+}
+
+/// The first words of a link and the answers to what the other Mac says about pairing. Everything
+/// else it says (panes, screens, stats) is the app's to handle.
+#[derive(Debug, Clone)]
+pub struct Greeting {
+    /// This Mac's name, as the other Mac will list it.
+    pub this_mac: String,
+    pub token: Option<String>,
+    pub code: Option<String>,
+}
+
+impl Greeting {
+    /// What to say first: the token when there is one, else ask to be let in.
+    pub fn opening(&self) -> Vec<Step> {
+        match &self.token {
+            Some(token) => vec![Step::Send(FromPhone::Hello { token: token.clone() })],
+            None => self.ask(),
+        }
+    }
+
+    fn ask(&self) -> Vec<Step> {
+        vec![
+            Step::Send(FromPhone::Pair { name: self.this_mac.clone(), code: self.code.clone(), kind: DeviceKind::Mac }),
+            // With a code it's let in at once; without one, someone over there has to click Allow.
+            Step::Stand(if self.code.is_some() { Standing::Connecting } else { Standing::Asking }),
+        ]
+    }
+
+    pub fn heard(&mut self, message: &FromMac) -> Vec<Step> {
+        match message {
+            FromMac::Paired { token } => {
+                self.token = Some(token.clone());
+                // A code works once.
+                self.code = None;
+                vec![Step::Keep(token.clone())]
+            }
+            FromMac::Welcome { mac, machine } => vec![
+                Step::Welcomed { name: mac.clone(), machine: machine.clone() },
+                Step::Stand(Standing::Linked),
+                Step::Send(FromPhone::Stats { watch: true }),
+            ],
+            FromMac::Refused => vec![Step::Stand(Standing::Refused)],
+            FromMac::Unpaired => {
+                // Removed over there: ask again, as a new device would.
+                self.token = None;
+                let mut steps = vec![Step::Forget];
+                steps.extend(self.ask());
+                steps
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_link_settings_shows() {
+        let link = crate::phone::add::link("akyba-studio.acme.ts.net", 7377, "Sam's Studio", "ABCDEFGHIJKLMNOP");
+        assert_eq!(
+            Invitation::read(&link),
+            Some(Invitation {
+                host: "akyba-studio.acme.ts.net".into(),
+                port: 7377,
+                name: "Sam's Studio".into(),
+                code: Some("ABCDEFGHIJKLMNOP".into()),
+            })
+        );
+        assert_eq!(
+            Invitation::read("akyba://add?host=studio").map(|invitation| (invitation.name, invitation.port)),
+            Some(("studio".into(), 7377))
+        );
+        assert_eq!(Invitation::read("https://example.com"), None);
+        assert_eq!(Invitation::read("akyba://add?name=x"), None);
+        assert_eq!(Invitation::read("akyba://add?host=%zz"), None);
+    }
+
+    #[test]
+    fn says_hello_with_a_token_and_asks_without() {
+        let mut greeting = Greeting { this_mac: "Laptop".into(), token: None, code: None };
+        assert_eq!(
+            greeting.opening(),
+            [
+                Step::Send(FromPhone::Pair { name: "Laptop".into(), code: None, kind: DeviceKind::Mac }),
+                Step::Stand(Standing::Asking),
+            ]
+        );
+        assert_eq!(greeting.heard(&FromMac::Paired { token: "t1".into() }), [Step::Keep("t1".into())]);
+        assert_eq!(greeting.opening(), [Step::Send(FromPhone::Hello { token: "t1".into() })]);
+        let welcomed = greeting.heard(&FromMac::Welcome { mac: "Studio".into(), machine: None });
+        assert!(welcomed.contains(&Step::Stand(Standing::Linked)));
+        assert!(welcomed.contains(&Step::Send(FromPhone::Stats { watch: true })));
+    }
+
+    #[test]
+    fn asks_again_once_forgotten_and_stops_when_refused() {
+        let mut greeting = Greeting { this_mac: "Laptop".into(), token: Some("old".into()), code: None };
+        let steps = greeting.heard(&FromMac::Unpaired);
+        assert_eq!(steps[0], Step::Forget);
+        assert!(matches!(steps[1], Step::Send(FromPhone::Pair { .. })));
+        assert_eq!(greeting.heard(&FromMac::Refused), [Step::Stand(Standing::Refused)]);
+    }
+
+    #[test]
+    fn a_code_lets_in_once() {
+        let mut greeting = Greeting { this_mac: "Laptop".into(), token: None, code: Some("CODE".into()) };
+        assert!(greeting.opening().contains(&Step::Stand(Standing::Connecting)));
+        greeting.heard(&FromMac::Paired { token: "t".into() });
+        assert_eq!(greeting.code, None);
+    }
+}
