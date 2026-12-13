@@ -123,7 +123,9 @@ fn render_layer(
                 anchored()
                     .anchor(Anchor::TopRight)
                     .snap_to_window_with_margin(px(8.))
-                    .child(list.mt(len(space::SPACE_1))),
+                    // Clear of the strip the button sits in (whose padding is SPACE_1), so the menu's
+                    // edge never lies on a header's line or the button's own edge.
+                    .child(list.mt(len(space::SPACE_2))),
             )
             .with_priority(layer),
         )
@@ -194,10 +196,12 @@ fn fact_line(index: usize, fact: Fact, close: Close) -> AnyElement {
             .child(words)
             .into_any_element();
     }
+    // The mark centred on the words, as a menu item's icon is: on the one line, or between the two
+    // of a fact with a second line.
     let line = div()
         .id(("menu-fact", index))
         .flex()
-        .items_start()
+        .items_center()
         .gap(len(space::SPACE_3))
         .min_h(len(chrome::CONTROL_HEIGHT))
         .px(len(space::SPACE_2))
@@ -206,16 +210,22 @@ fn fact_line(index: usize, fact: Fact, close: Close) -> AnyElement {
         // foot makes a two-line fact look evenly padded, as on the iPhone.
         .pb(len(space::SPACE_2) + px(2.))
         .text_scale(text::LABEL)
-        .child(div().flex().items_center().h(px(text::LABEL.line_height)).child(mark))
+        .child(div().flex().flex_none().items_center().child(mark))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().text_color(theme::color(color::INK)).child(words))
+                // Each line as tall as its letters, so a name and its second line read as one.
+                .child(div().line_height(px(text::LABEL.size)).text_color(theme::color(color::INK)).child(words))
                 .children(detail.map(|detail| {
-                    div().text_scale(text::META).text_color(theme::color(color::INK_MUTED)).child(detail)
+                    div()
+                        .mt(px(2.)) // off-scale: the tight gap between a name and its second line
+                        .text_scale(text::META)
+                        .line_height(px(text::META.size))
+                        .text_color(theme::color(color::INK_MUTED))
+                        .child(detail)
                 })),
         );
     match open {
