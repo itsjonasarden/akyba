@@ -6250,6 +6250,9 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.report_attention(window, cx);
+        // Pull requests is made once gh is known to be signed in, which is found after the window
+        // opens; a window that opens on a repo without switching makes it here.
+        self.refresh_pull_requests_view(window, cx);
         self.keyboard_in = self.layout.focused_tab().filter(|tab| self.is_looking_at(*tab, window, cx));
         // With nothing holding the keyboard (Akyba just came forward, a dialog just closed),
         // shortcuts would reach nothing: the workspace takes it.
