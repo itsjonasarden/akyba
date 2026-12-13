@@ -367,6 +367,8 @@ impl Render for TicketsView {
         let problem = state.problem().map(str::to_owned);
         let connected = state.connected();
         let list = Self::render_list(&tickets, &running, state_name, state.several(), cx);
+        // Beside a simulator, the panel's tabs stand where its title was.
+        let tabs = workspace.update(cx, |workspace, cx| workspace.render_right_tabs(cx));
         chrome::panel()
             .pb(len(space::SPACE_1))
             .gap(len(space::SPACE_1))
@@ -377,7 +379,12 @@ impl Render for TicketsView {
                     .gap(len(space::SPACE_2))
                     .h(len(chrome::CONTROL_HEIGHT))
                     .pl(len(space::SPACE_2))
-                    .child(div().flex_1().text_scale(text::LABEL).font_weight(FontWeight::MEDIUM).child("Your issues"))
+                    .map(|head| match tabs {
+                        Some(tabs) => head.child(div().flex_1().child(tabs)),
+                        None => head.child(
+                            div().flex_1().text_scale(text::LABEL).font_weight(FontWeight::MEDIUM).child("Your issues"),
+                        ),
+                    })
                     .when(connected, |head| {
                         head.child(self.render_filter_button(filter.count(), cx)).child(
                             chrome::icon_button("tickets-refresh", "refresh-cw", true)

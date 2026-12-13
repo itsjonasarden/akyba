@@ -67,6 +67,8 @@ pub struct Settings {
     pub antigravity_simulator_tools: bool,
     /// Akyba has said once that it added its tools to Antigravity.
     pub antigravity_tools_told: bool,
+    /// The right panel was last on its Simulator tab, not the tickets.
+    pub simulator_tab: bool,
     /// What starts each agent: its own name, or the person's alias for it (`cdsk`).
     pub agent_commands: AgentCommands,
     /// Logins added besides each agent's own (Settings → Agents), in the order added.
@@ -313,6 +315,7 @@ impl Default for Settings {
             codex_status_line: false,
             antigravity_simulator_tools: true,
             antigravity_tools_told: false,
+            simulator_tab: false,
             agent_commands: AgentCommands::default(),
             accounts: Vec::new(),
             default_accounts: std::collections::HashMap::new(),

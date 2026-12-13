@@ -566,7 +566,7 @@ pub struct Workspace {
     booted_simulators: Option<Vec<Simulator>>,
     /// How many of each tab's simulator tool calls are under way: its chip is blue meanwhile.
     simulator_busy: HashMap<TabId, usize>,
-    /// The simulator shown live in the sidebar.
+    /// The simulator shown live in the right panel.
     sidebar_simulator: SidebarSimulator,
     /// The tabs a fresh simulator is being made for (New simulator), until it boots.
     making_simulator: HashSet<TabId>,
@@ -618,8 +618,8 @@ enum Refresh {
     RunningStale,
 }
 
-/// The simulator shown live at the foot of the sidebar: the one of the last focused pane that has
-/// one, unless it's pinned, so focusing a plain terminal keeps it in view.
+/// The simulator shown live in the right panel's Simulator tab: the one of the last focused pane
+/// that has one, unless it's pinned, so focusing a plain terminal keeps it in view.
 #[derive(Default)]
 struct SidebarSimulator {
     view: Option<Entity<crate::simulator_view::SimulatorView>>,
@@ -631,7 +631,8 @@ struct SidebarSimulator {
     hidden: bool,
     /// The simulator being read for the view, so a render doesn't read it twice.
     reading: Option<String>,
-    /// The sidebar's width and height as last drawn, for the screen's size at the phone's proportions.
+    /// The right panel's width and height as last drawn, for the screen's size at the phone's
+    /// proportions.
     room: std::rc::Rc<std::cell::Cell<gpui_kit::Size<Pixels>>>,
 }
 
@@ -4678,21 +4679,20 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Shows the pane in front's simulator in the sidebar, or brings back the one put away when that
-    /// pane has none.
+    /// Shows the pane in front's simulator in the right panel, or brings back the one put away when
+    /// that pane has none.
     fn show_simulator(&mut self, cx: &mut Context<Self>) {
         if let Some(tab) = self.focused_tab().filter(|tab| self.simulators.contains_key(tab)) {
             self.show_simulator_of(tab, cx);
-        } else {
-            self.sidebar_simulator.hidden = false;
-            cx.notify();
+        } else if !self.simulators.is_empty() {
+            self.open_simulator_tab(cx);
         }
     }
 
-    /// Shows `tab`'s simulator in the sidebar, pinned or not: asked for, it's what the person wants
-    /// to see.
+    /// Shows `tab`'s simulator in the right panel's Simulator tab, pinned or not: asked for, it's what
+    /// the person wants to see.
     fn show_simulator_of(&mut self, tab: TabId, cx: &mut Context<Self>) {
-        self.sidebar_simulator.hidden = false;
+        self.open_simulator_tab(cx);
         self.sidebar_simulator.tab = Some(tab);
         self.load_sidebar_simulator(cx);
         cx.notify();
@@ -4746,14 +4746,86 @@ impl Workspace {
         .detach();
     }
 
-    /// The simulator's card at the foot of the sidebar: its name, the pane it belongs to as a tag
-    /// (its iOS in a tooltip), Home, the pin and ×, then the screen as wide as the sidebar at the
-    /// phone's proportions, at most two thirds of its height.
-    fn render_sidebar_simulator(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let shown = &self.sidebar_simulator;
-        if shown.hidden {
+    /// Opens the right panel on its Simulator tab, the simulator back in view; a maximised pane would
+    /// cover the panel, so it's restored.
+    fn open_simulator_tab(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_simulator.hidden = false;
+        self.layout.maximized = None;
+        self.panels.tickets = true;
+        self.remember_panels(cx);
+        self.choose_right_tab(true, cx);
+    }
+
+    /// Picks the right panel's tab, remembered for next time.
+    pub fn choose_right_tab(&mut self, simulator: bool, cx: &mut Context<Self>) {
+        if self.settings.simulator_tab != simulator {
+            self.change_settings(|settings| settings.simulator_tab = simulator, cx);
+        }
+        if let Some(tickets) = &self.tickets_view {
+            tickets.update(cx, |_, cx| cx.notify());
+        }
+        cx.notify();
+    }
+
+    /// Whether the right panel has a Simulator tab: a simulator is chosen for some pane and not put
+    /// away.
+    pub fn simulator_tab_applies(&self) -> bool {
+        !self.simulators.is_empty() && !self.sidebar_simulator.hidden
+    }
+
+    /// Whether the right panel has its tickets: a tracker is connected, or there's nothing else to
+    /// show (it then says how to connect one).
+    fn tickets_tab_apply(&self) -> bool {
+        self.tracker.connected() || !self.simulator_tab_applies()
+    }
+
+    /// Whether the right panel is on its Simulator tab: the one remembered when both apply.
+    pub fn on_simulator_tab(&self) -> bool {
+        self.simulator_tab_applies() && (self.settings.simulator_tab || !self.tickets_tab_apply())
+    }
+
+    /// The right panel's two tabs, Tickets and Simulator, when both apply.
+    pub fn render_right_tabs(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !(self.simulator_tab_applies() && self.tickets_tab_apply()) {
             return None;
         }
+        let on_simulator = self.on_simulator_tab();
+        let tab = |label: &'static str, simulator: bool, cx: &mut Context<Self>| {
+            chrome::tab(label, on_simulator == simulator)
+                .px(len(space::SPACE_3))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| this.choose_right_tab(simulator, cx)))
+        };
+        Some(chrome::tab_row().child(tab("Tickets", false, cx)).child(tab("Simulator", true, cx)).into_any_element())
+    }
+
+    /// The right panel: the tickets, or the simulator on its tab, measured as it's drawn for the
+    /// simulator's screen.
+    fn render_right_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let room = std::rc::Rc::clone(&self.sidebar_simulator.room);
+        let measure = gpui_kit::canvas(
+            move |bounds, window, _| {
+                if room.replace(bounds.size) != bounds.size {
+                    window.refresh();
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let content = if self.on_simulator_tab() {
+            self.render_simulator_card(cx)?
+        } else {
+            self.tickets_view.clone()?.into_any_element()
+        };
+        Some(div().relative().size_full().flex().flex_col().child(measure).child(content).into_any_element())
+    }
+
+    /// The Simulator tab: the tabs when the tickets have one too, the simulator's name with the pane it
+    /// belongs to as a tag (its iOS in a tooltip), Home, the pin and ×, then the screen as wide as the
+    /// panel at the phone's proportions.
+    fn render_simulator_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let shown = &self.sidebar_simulator;
         let tab = shown.tab?;
         let view = shown.view.clone()?;
         let (name, runtime, ratio, said) = {
@@ -4765,10 +4837,12 @@ impl Workspace {
         };
         let pinned = shown.pinned;
         let room = shown.room.get();
-        // The screen fills the card's inside: the sidebar less the card's border and padding.
+        let tabs = self.render_right_tabs(cx);
+        // The screen fills the card's inside: the panel (measured inside its gap) less the card's
+        // padding and the screen's hairline. It's never taller than the panel leaves it.
         let inside = (f32::from(room.width) - space::SPACE_1 * 2. - 2.).max(80.);
-        let tallest = (f32::from(room.height) * 2. / 3.).max(160.);
-        let screen = (inside * ratio).min(tallest);
+        let above = chrome::CONTROL_HEIGHT * if tabs.is_some() { 2. } else { 1. } + space::SPACE_1 * 4. + 4.;
+        let screen = (inside * ratio).min((f32::from(room.height) - above).max(160.));
         let home = view.clone();
         let header = div()
             .flex()
@@ -4776,11 +4850,16 @@ impl Workspace {
             .items_center()
             .gap(len(space::SPACE_1))
             .h(len(chrome::CONTROL_HEIGHT))
-            .pl(len(space::SPACE_1))
-            .child(chrome::icon("smartphone", icon::SM, theme::color(color::INK_MUTED)))
+            // The phone glyph's outline lines up with the screen's hairline below it: the glyph is
+            // drawn inside its box, and the hairline sits 1pt outside the card's content edge.
+            .child(div().flex_none().ml(px(-2.)).child(chrome::icon(
+                "smartphone",
+                icon::SM,
+                theme::color(color::INK_MUTED),
+            )))
             .child(
                 div()
-                    .id("sidebar-simulator-name")
+                    .id("simulator-name")
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
@@ -4788,17 +4867,15 @@ impl Workspace {
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme::color(color::INK))
                     .child(chrome::name_with_tag(name, Some(self.tab_name(tab, cx).into())))
-                    .tooltip(move |window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(runtime.clone()).build(window, cx)
-                    }),
+                    .tooltip(move |window, cx| Tooltip::new(runtime.clone()).build(window, cx)),
             )
             .child(
-                chrome::icon_button("sidebar-simulator-home", "house", true)
+                chrome::icon_button("simulator-home", "house", true)
                     .tooltip(chrome::tip("Home"))
                     .on_click(move |_, _, cx| home.update(cx, crate::simulator_view::SimulatorView::home)),
             )
             .child(
-                chrome::icon_button("sidebar-simulator-pin", "pin", true)
+                chrome::icon_button("simulator-pin", "pin", true)
                     .when(pinned, |button| button.bg(theme::fill_pressed()))
                     .tooltip(chrome::tip(if pinned { "Follow the focused agent" } else { "Keep this simulator" }))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -4807,26 +4884,36 @@ impl Workspace {
                     })),
             )
             .child(
-                chrome::corner_button("sidebar-simulator-hide", "x", false)
-                    .tooltip(chrome::tip_for("Hide the simulator (it keeps running)", ShowSimulator))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.sidebar_simulator.hidden = true;
-                        cx.notify();
-                    })),
+                chrome::corner_button("simulator-hide", "x", false)
+                    .tooltip(chrome::tip_for("Close the simulator view (it keeps running)", ShowSimulator))
+                    .on_click(cx.listener(|this, _, _, cx| this.close_simulator_tab(cx))),
             );
-        // As tall as its header and screen: a panel otherwise fills the column.
-        let tall = chrome::CONTROL_HEIGHT + screen + space::SPACE_1 * 2. + 2. + if said.is_some() { 20. } else { 0. };
+        // As tall as its tabs, header and screen (a panel otherwise fills the column). The screen's
+        // hairline sits as far from the card's edge at the foot as at the sides: the side padding,
+        // plus the hairline's own pixel.
         let card = chrome::panel()
             .flex_none()
-            .h(px(tall))
+            .h_auto()
             .gap(len(space::SPACE_1))
-            .pb(len(space::SPACE_1))
+            .pb(len(space::SPACE_1) + px(1.))
+            .children(tabs)
             .child(header)
             .children(said.map(|said| {
                 div().px(len(space::SPACE_1)).text_scale(text::META).text_color(theme::color(color::RED)).child(said)
             }))
             .child(div().flex_none().h(px(screen)).child(view));
         Some(card.into_any_element())
+    }
+
+    /// × on the Simulator tab: the view closes (the simulator keeps running), back to the tickets, or
+    /// the panel closes when they have no tab.
+    fn close_simulator_tab(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_simulator.hidden = true;
+        if !self.tracker.connected() {
+            self.panels.tickets = false;
+            self.remember_panels(cx);
+        }
+        self.choose_right_tab(false, cx);
     }
 
     /// For a spike: draws marks (`tap:x,y;swipe:x,y,x2,y2`) on the simulator shown, as an
@@ -4882,7 +4969,7 @@ impl Workspace {
         .detach();
     }
 
-    /// For a spike: pins the sidebar's simulator, or puts it away.
+    /// For a spike: pins the simulator shown, or closes its view.
     pub fn spike_sidebar_simulator(&mut self, pinned: bool, hidden: bool, cx: &mut Context<Self>) {
         self.sidebar_simulator.pinned = pinned;
         self.sidebar_simulator.hidden = hidden;
@@ -6841,7 +6928,8 @@ impl Workspace {
     /// connected.
     pub fn panels_shown(&self) -> (bool, bool, Option<bool>) {
         let panels = self.panels.on_screen(self.layout.maximized.is_some());
-        (panels.sidebar, panels.editor, self.tracker.connected().then_some(panels.tickets))
+        let right = self.tracker.connected() || self.simulator_tab_applies();
+        (panels.sidebar, panels.editor, right.then_some(panels.tickets))
     }
 
     fn render_titlebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -7198,28 +7286,6 @@ impl Workspace {
         let header = self.render_sidebar_header(cx);
         // The folder's files or changes, then the pull requests under them when gh is signed in.
         let sidebar = chrome::sidebar(header, groups, switch, Some(content), self.render_pull_requests_section(cx));
-        // The simulator sits at the sidebar's foot, the files above it in what's left; the column's
-        // size, measured as it's drawn, sizes its screen.
-        let simulator_room = std::rc::Rc::clone(&self.sidebar_simulator.room);
-        let measure = gpui_kit::canvas(
-            move |bounds, window, _| {
-                if simulator_room.replace(bounds.size) != bounds.size {
-                    window.refresh();
-                }
-            },
-            |_, (), _, _| {},
-        )
-        .absolute()
-        .size_full();
-        let sidebar = div()
-            .relative()
-            .size_full()
-            .flex()
-            .flex_col()
-            .gap(len(chrome::pane_gap()))
-            .child(measure)
-            .child(div().flex_1().min_h_0().flex().flex_col().child(sidebar))
-            .children(self.render_sidebar_simulator(cx));
         let work = div().size_full().when(panels.sidebar, |main| main.pl(half_gap)).child(
             v_resizable("main")
                 .with_state(&self.panel_sizes.editor)
@@ -7242,7 +7308,7 @@ impl Workspace {
         );
         // The tickets panel joins the row only while it's shown: a hidden panel still counts in the
         // row's sizes, and the sidebar's handle then jumped as it was grabbed.
-        let tickets = self.tickets_view.clone().filter(|_| panels.tickets);
+        let tickets = if panels.tickets { self.render_right_panel(cx) } else { None };
         let work = match tickets {
             Some(tickets) => h_resizable("work-and-tickets")
                 .with_state(&self.panel_sizes.side)
@@ -7252,7 +7318,7 @@ impl Workspace {
                     resizable_panel()
                         .size(px(PanelSizes::SIDE))
                         .size_range(px(240.)..px(520.))
-                        .child(div().size_full().pl(half_gap).child(tickets)),
+                        .child(div().relative().size_full().pl(half_gap).child(tickets)),
                 )
                 .into_any_element(),
             None => work.into_any_element(),

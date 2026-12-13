@@ -79,7 +79,8 @@
 //! - `AKYBA_NEW_SIMULATOR=1` makes a fresh simulator for the focused pane, as New simulator would.
 //! - `AKYBA_SIMULATOR=<udid>[,<udid>…]` gives panes without a simulator those booted ones, in order,
 //!   as their Simulator menus would; `AKYBA_SIMULATOR_PINNED=1` pins the sidebar's,
-//!   `AKYBA_SIMULATOR_HIDDEN=1` puts it away.
+//!   `AKYBA_SIMULATOR_HIDDEN=1` closes its view; `AKYBA_RIGHT_TAB=tickets` puts the right panel back on
+//!   the tickets.
 //! - `AKYBA_MENU=new-agent|pane|repo|pr|comments|simulator` opens that button's menu (`pr` and `comments` on the
 //!   first pane with a pull request, or with review comments) after 2 seconds (`AKYBA_MENU_PICK=2`
 //!   picks its third line instead).
@@ -307,6 +308,13 @@ fn maximize_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
         cx.spawn_in(window, async move |workspace, cx| {
             cx.background_executor().timer(Duration::from_secs(2)).await;
             let _ = workspace.update_in(cx, |workspace, window, cx| workspace.spike_confirm(&which, window, cx));
+        })
+        .detach();
+    }
+    if std::env::var("AKYBA_RIGHT_TAB").is_ok_and(|tab| tab == "tickets") {
+        cx.spawn_in(window, async move |workspace, cx| {
+            cx.background_executor().timer(Duration::from_secs(5)).await;
+            let _ = workspace.update(cx, |workspace, cx| workspace.choose_right_tab(false, cx));
         })
         .detach();
     }
