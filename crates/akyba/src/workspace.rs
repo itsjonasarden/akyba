@@ -4784,7 +4784,7 @@ impl Workspace {
         self.simulator_tab_applies() && (self.settings.simulator_tab || !self.tickets_tab_apply())
     }
 
-    /// The right panel's two tabs, Tickets and Simulator, when both apply.
+    /// The right panel's two tabs, Your issues and Simulator, when both apply.
     pub fn render_right_tabs(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !(self.simulator_tab_applies() && self.tickets_tab_apply()) {
             return None;
@@ -4796,7 +4796,9 @@ impl Workspace {
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| this.choose_right_tab(simulator, cx)))
         };
-        Some(chrome::tab_row().child(tab("Tickets", false, cx)).child(tab("Simulator", true, cx)).into_any_element())
+        Some(
+            chrome::tab_row().child(tab("Your issues", false, cx)).child(tab("Simulator", true, cx)).into_any_element(),
+        )
     }
 
     /// The right panel: the tickets, or the simulator on its tab, measured as it's drawn for the
