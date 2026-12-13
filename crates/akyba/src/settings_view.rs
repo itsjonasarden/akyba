@@ -344,7 +344,7 @@ impl SettingsView {
         })
     }
 
-    /// A choice of a few values (`chrome::selector`).
+    /// A choice of a few values, as a dropdown (`chrome::choice`).
     fn choice<T: Copy + PartialEq + 'static>(
         &self,
         id: &'static str,
@@ -356,7 +356,8 @@ impl SettingsView {
         let values: Vec<T> = options.iter().map(|&(_, value)| value).collect();
         let current = values.iter().position(|value| *value == current).unwrap_or(0);
         let workspace = self.workspace.clone();
-        chrome::selector(id, &labels, current, move |index, _, cx| {
+        let shown: Vec<chrome::Choice> = labels.into_iter().map(chrome::Choice::new).collect();
+        chrome::choice(id, &shown, current, None, move |index, _, cx| {
             let value = values[index];
             let _ =
                 workspace.update(cx, |workspace, cx| workspace.change_settings(|settings| apply(settings, value), cx));
@@ -436,11 +437,12 @@ impl SettingsView {
                 "Text size",
                 "Of terminals and files, in points; the rest of Akyba stays as it is. ⌘+ and ⌘− change it too, ⌘0 goes back to 13.",
                 {
-                    // A selector, a step either way.
+                    // A dropdown of the sizes; ⌘+ and ⌘− step through them too.
                     let sizes: Vec<SharedString> = TEXT_SIZES.map(|size| size.to_string().into()).collect();
                     let current = usize::from(size.saturating_sub(*TEXT_SIZES.start()));
                     let workspace = self.workspace.clone();
-                    chrome::selector("text-size", &sizes, current, move |index, _, cx| {
+                    let sizes: Vec<chrome::Choice> = sizes.into_iter().map(chrome::Choice::new).collect();
+                    chrome::choice("text-size", &sizes, current, None, move |index, _, cx| {
                         let by = i16::try_from(index).unwrap_or(0) - i16::try_from(current).unwrap_or(0);
                         let _ = workspace.update(cx, |workspace, cx| workspace.change_text_size(Some(by), cx));
                     })
@@ -495,9 +497,14 @@ impl SettingsView {
                 Section::Editor,
                 "Tab width",
                 "How many columns Tab indents by. The project's formatter has the last word when it saves.",
-                self.choice("tab-size", &[("2", 2), ("4", 4), ("8", 8)], editor.tab_size, |settings, value| {
-                    settings.editor.tab_size = value;
-                }),
+                self.choice(
+                    "tab-size",
+                    &[("2 spaces", 2), ("4 spaces", 4), ("8 spaces", 8)],
+                    editor.tab_size,
+                    |settings, value| {
+                        settings.editor.tab_size = value;
+                    },
+                ),
             ),
         ]
     }
@@ -534,7 +541,7 @@ impl SettingsView {
                 "How many characters wide a pane stays at least while the grid scrolls sideways.",
                 self.choice(
                     "narrowest-pane",
-                    &[("60", 60), ("80", 80), ("100", 100), ("120", 120)],
+                    &[("60 characters", 60), ("80 characters", 80), ("100 characters", 100), ("120 characters", 120)],
                     settings.terminal.narrowest_pane,
                     |settings, value| settings.terminal.narrowest_pane = value,
                 ),
@@ -805,7 +812,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// The tracker row: a selector of the trackers Akyba knows, None first.
+    /// The tracker row: a choice of the trackers Akyba knows, None first.
     /// Which tickets the repo showing keeps to, as far as the tracker can narrow: its groups (Jira's
     /// projects, ClickUp's spaces), the open sprint, or this repo's own issues on GitHub.
     fn scope_rows(&self, project: &std::path::Path, cx: &mut Context<Self>) -> Vec<Row> {

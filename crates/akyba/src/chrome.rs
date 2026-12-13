@@ -69,30 +69,6 @@ pub fn agent_mark(agent: akyba_core::agents::Agent, size: f32, color: gpui_kit::
 /// agent there, its name only in the tooltip.
 pub const AGENT_MARK: f32 = 16.;
 
-/// Picks an agent by its mark alone: one square item per agent at control height, the chosen one
-/// in ink on the selected fill, the rest muted; each says its agent's name in its tooltip.
-pub fn agent_switch(
-    id: &'static str,
-    agents: &[akyba_core::agents::Agent],
-    chosen: akyba_core::agents::Agent,
-    pick: impl Fn(akyba_core::agents::Agent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let pick = std::rc::Rc::new(pick);
-    let mut track = track().p(len(space::SPACE_0));
-    for &agent in agents {
-        let pick = std::rc::Rc::clone(&pick);
-        let on = agent == chosen;
-        track = track.child(
-            track_item((id, agent as usize), on)
-                .w(len(CONTROL_HEIGHT))
-                .child(agent_mark(agent, AGENT_MARK, theme::color(if on { color::INK } else { color::INK_MUTED })))
-                .tooltip(tip(agent.name()))
-                .on_click(move |_, window, cx| pick(agent, window, cx)),
-        );
-    }
-    track.into_any_element()
-}
-
 /// The theme: what every component here draws by. Components ask it which version of themselves
 /// to draw, never which theme is on.
 pub fn look() -> &'static Look {
@@ -148,7 +124,7 @@ pub mod line {
     }
 
     /// The edge of what you press or what floats above the rest: buttons, fields, switches,
-    /// selectors, checkboxes, menus, dialogs.
+    /// dropdowns, checkboxes, menus, dialogs.
     pub fn control() -> Hsla {
         theme::tone(tone::OUTLINE)
     }
@@ -499,6 +475,23 @@ pub fn dropdown(
     value: impl Into<SharedString>,
     open: bool,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
+    dropdown_with(id, None, value, open)
+}
+
+/// A dropdown whose value has a mark before it (an agent's).
+pub fn dropdown_with(
+    id: impl Into<ElementId>,
+    mark: Option<AnyElement>,
+    value: impl Into<SharedString>,
+    open: bool,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let value = div()
+        .flex()
+        .items_center()
+        .gap(len(space::SPACE_2))
+        .min_w_0()
+        .children(mark)
+        .child(div().min_w_0().truncate().child(value.into()));
     div()
         .id(id)
         .relative()
@@ -510,14 +503,20 @@ pub fn dropdown(
         .h(len(CONTROL_HEIGHT))
         .w(px(look().control_column))
         .px(len(space::SPACE_3))
-        .bg(theme::fill_control())
-        .border_1()
-        .border_color(if open { theme::color(color::INK) } else { line::control() })
         .cursor_pointer()
         .text_scale(text::LABEL)
         .text_color(theme::color(color::INK))
-        .hover(|style| style.border_color(theme::color(color::INK_MUTED)))
-        .child(div().min_w_0().truncate().child(value.into()))
+        // Cut as every control is, its edge in ink while its list is open; lit under the pointer.
+        .group("dropdown-field")
+        .child(cut_surface(
+            if open { theme::color(color::INK) } else { line::control() },
+            theme::fill_control(),
+            1.,
+            control_cut(),
+            Cut::TopRight,
+        ))
+        .child(hover_outline("dropdown-field"))
+        .child(value)
         .child(icon("chevron-down", icon::SM, theme::color(color::INK_MUTED)))
 }
 
@@ -529,12 +528,23 @@ pub fn dropdown_list(
     rows: Vec<AnyElement>,
     dismiss: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    dropdown_list_sized(id, search, rows, px(look().control_column), dismiss)
+}
+
+/// A dropdown's open list as wide as its field, `width`.
+pub fn dropdown_list_sized(
+    id: &'static str,
+    search: Option<AnyElement>,
+    rows: Vec<AnyElement>,
+    width: Pixels,
+    dismiss: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
     let list = floating(div())
         .id(id)
         .flex()
         .flex_col()
         .gap(len(space::SPACE_1))
-        .w(px(look().control_column))
+        .w(width)
         .mt(len(space::SPACE_1))
         .p(len(space::SPACE_1))
         .occlude()
@@ -559,114 +569,145 @@ pub fn dropdown_list(
         .into_any_element()
 }
 
-/// A value in a dropdown's list, the chosen one outlined as the line you're on.
+/// A value in a dropdown's list, the chosen one checked and outlined as the line you're on.
 pub fn dropdown_row(
     id: impl Into<ElementId>,
     value: impl Into<SharedString>,
     chosen: bool,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
+    dropdown_row_with(id, None, value, chosen)
+}
+
+/// A value in a dropdown's list with a mark before its words (an agent's).
+pub fn dropdown_row_with(
+    id: impl Into<ElementId>,
+    mark: Option<AnyElement>,
+    value: impl Into<SharedString>,
+    chosen: bool,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
     track_item(id, chosen)
         .justify_start()
+        .gap(len(space::SPACE_2))
         .px(len(space::SPACE_2))
         .font_weight(FontWeight::NORMAL)
+        // Every value in ink: a quiet one would read as one that can't be picked.
+        .text_color(theme::color(color::INK))
+        // The check's column is there on every line, so the words line up whichever is chosen.
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .w(px(icon::SM))
+                .children(chosen.then(|| icon("check", icon::SM, theme::color(color::INK)))),
+        )
+        .children(mark)
         .child(div().min_w_0().truncate().child(value.into()))
+}
+
+/// A value to choose in a `choice`: its words, and an agent's mark before them when it names one.
+#[derive(Clone)]
+pub struct Choice {
+    pub label: SharedString,
+    pub agent: Option<akyba_core::agents::Agent>,
+}
+
+impl Choice {
+    pub fn new(label: impl Into<SharedString>) -> Self {
+        Self { label: label.into(), agent: None }
+    }
+
+    pub fn agent(agent: akyba_core::agents::Agent) -> Self {
+        Self { label: agent.name().into(), agent: Some(agent) }
+    }
+}
+
+/// The open choice, and the one a click outside just closed with when.
+type OpenChoice = (Option<SharedString>, Option<(SharedString, std::time::Instant)>);
+
+thread_local! {
+    /// Which choice's list is open (one at a time, as only one can be under the pointer), and the
+    /// one a click outside just closed, with when: the click on its own field that closed it must
+    /// not open it again.
+    // `AKYBA_CHOICE_OPEN=<id>` opens that choice's list from the start, for a spike's picture.
+    static OPEN_CHOICE: std::cell::RefCell<OpenChoice> =
+        std::cell::RefCell::new((std::env::var("AKYBA_CHOICE_OPEN").ok().map(SharedString::from), None));
+}
+
+/// One value out of several: a dropdown that keeps its own open state, so a view only says what
+/// the values are, which is chosen, and what picking one does. As wide as the settings' controls
+/// unless `width` says otherwise. Every choice of one value in Akyba is one of these; only on and
+/// off is a switch.
+pub fn choice(
+    id: impl Into<SharedString>,
+    values: &[Choice],
+    current: usize,
+    width: Option<Pixels>,
+    pick: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let Choices::Dropdown = look().choices;
+    let id: SharedString = id.into();
+    let open = OPEN_CHOICE.with(|open| open.borrow().0.as_ref() == Some(&id));
+    let width = width.unwrap_or_else(|| px(look().control_column));
+    let mark = |agent: Option<akyba_core::agents::Agent>, ink| {
+        agent.map(|agent| agent_mark(agent, icon::SM, theme::color(ink)).into_any_element())
+    };
+    let shown = values.get(current).cloned().unwrap_or_else(|| Choice::new(""));
+    let toggled = id.clone();
+    let field = dropdown_with(ElementId::Name(id.clone()), mark(shown.agent, color::INK), shown.label, open)
+        .w(width)
+        .on_click(move |_, window, _| {
+            OPEN_CHOICE.with(|open| {
+                let mut open = open.borrow_mut();
+                let just_closed =
+                    open.1.as_ref().is_some_and(|(closed, at)| *closed == toggled && at.elapsed().as_millis() < 400);
+                open.0 = (open.0.as_ref() != Some(&toggled) && !just_closed).then(|| toggled.clone());
+                open.1 = None;
+            });
+            window.refresh();
+        });
+    if !open {
+        return field.into_any_element();
+    }
+    let pick = std::rc::Rc::new(pick);
+    let rows = values
+        .iter()
+        .enumerate()
+        .map(|(index, value)| {
+            let pick = pick.clone();
+            dropdown_row_with(
+                ElementId::NamedInteger(id.clone(), index as u64),
+                mark(value.agent, color::INK),
+                value.label.clone(),
+                index == current,
+            )
+            .on_click(move |_, window, cx| {
+                OPEN_CHOICE.with(|open| open.borrow_mut().0 = None);
+                pick(index, window, cx);
+                window.refresh();
+            })
+            .into_any_element()
+        })
+        .collect();
+    let closed = id.clone();
+    field
+        .child(dropdown_list_sized("choice-list", None, rows, width, move |window, _| {
+            OPEN_CHOICE.with(|open| {
+                let mut open = open.borrow_mut();
+                if open.0.as_ref() == Some(&closed) {
+                    open.0 = None;
+                    open.1 = Some((closed.clone(), std::time::Instant::now()));
+                }
+            });
+            window.refresh();
+        }))
+        .into_any_element()
 }
 
 /// A text field as tall as every control, so it lines up with the button beside it.
 pub fn input(state: &gpui_kit::Entity<gpui_kit::component::input::InputState>) -> gpui_kit::component::input::Input {
     // The style's height: `Input::h` sets only a multi-line field's.
     gpui_kit::Styled::h(gpui_kit::component::input::Input::new(state), len(CONTROL_HEIGHT))
-}
-
-/// A choice of a few values, as a selector: the value between two arrows that step through the others, over a dash for
-/// each one, the chosen dash lit. Clicking the value steps on, round to the first.
-pub fn selector(
-    id: &'static str,
-    labels: &[SharedString],
-    current: usize,
-    pick: impl Fn(usize, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let Choices::Selector = look().choices;
-    let pick = std::rc::Rc::new(pick);
-    let last = labels.len().saturating_sub(1);
-    let step = |slot: usize, left: bool, to: Option<usize>| {
-        let pick = pick.clone();
-        div()
-            .id((id, slot))
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .w(px(24.))
-            .h_full()
-            .when(to.is_some(), gpui_kit::Styled::cursor_pointer)
-            .child(arrow(left, to.is_some()))
-            .when_some(to, |arrow, to| arrow.on_click(move |_, window, cx| pick(to, window, cx)))
-    };
-    // A dash for each value, while there are few enough to count at a glance.
-    let dashes = (labels.len() <= 8).then(|| {
-        div().absolute().bottom(px(3.)).left_0().right_0().flex().justify_center().gap(px(3.)).children(
-            (0..labels.len()).map(|index| {
-                div().w(px(10.)).h(px(2.)).bg(if index == current {
-                    theme::color(color::INK)
-                } else {
-                    theme::tone(tone::STRONG)
-                })
-            }),
-        )
-    });
-    let next = pick.clone();
-    div()
-        .relative()
-        .flex()
-        .flex_none()
-        .items_center()
-        .w(px(look().control_column))
-        .h(len(CONTROL_HEIGHT))
-        .text_scale(text::LABEL)
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme::color(color::INK))
-        .child(cut_surface(line::control(), theme::tone(tone::WASH), 1., control_cut(), Cut::TopRight))
-        .child(step(labels.len(), true, current.checked_sub(1)))
-        .child(
-            div()
-                .id((id, labels.len() + 2))
-                .relative()
-                .flex_1()
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .child(labels.get(current).cloned().unwrap_or_default())
-                .children(dashes)
-                .on_click(move |_, window, cx| next(if current >= last { 0 } else { current + 1 }, window, cx)),
-        )
-        .child(step(labels.len() + 1, false, (current < last).then_some(current + 1)))
-        .into_any_element()
-}
-
-/// The selector's arrow: an outlined triangle pointing left or right, faint where it can't step.
-fn arrow(left: bool, enabled: bool) -> impl IntoElement {
-    let ink = if enabled { theme::color(color::INK) } else { theme::tone(tone::STRONG) };
-    canvas(
-        |_, _, _| (),
-        move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
-            let (x, y) = (bounds.origin.x, bounds.origin.y);
-            let (width, height) = (bounds.size.width, bounds.size.height);
-            let (tip, back) = if left { (x, x + width) } else { (x + width, x) };
-            let mut path = PathBuilder::stroke(px(1.2));
-            path.move_to(point(back, y));
-            path.line_to(point(tip, y + height / 2.));
-            path.line_to(point(back, y + height));
-            path.close();
-            if let Ok(path) = path.build() {
-                window.paint_path(path, ink);
-            }
-        },
-    )
-    .w(px(9.))
-    .h(px(11.))
 }
 
 /// An on/off switch: the word, then a cut box with a block that sits right and lit when on, left
@@ -692,7 +733,7 @@ pub fn switch(id: &'static str, on: bool, toggle: impl Fn(&bool, &mut Window, &m
         .items_center()
         .justify_end()
         .gap(len(space::SPACE_3))
-        // As wide as a selector, the switch at its right end, so every setting's words wrap at the
+        // As wide as a dropdown, the switch at its right end, so every setting's words wrap at the
         // same place.
         .w(px(look().control_column))
         .cursor_pointer()

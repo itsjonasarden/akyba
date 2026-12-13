@@ -17,8 +17,8 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::{
     Action, AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    WeakEntity, Window, actions, div, prelude::FluentBuilder as _, px,
+    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity,
+    Window, actions, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::chrome;
@@ -158,6 +158,10 @@ enum Kind {
 const KINDS: [(Kind, &str); 3] =
     [(Kind::Daily, "Every day"), (Kind::Weekdays, "Weekdays"), (Kind::Every, "Every few hours")];
 const HOURS: [u32; 5] = [1, 2, 4, 6, 12];
+
+/// The schedule's dropdowns: wide enough for "Every few hours", with the time field beside them in
+/// the controls' column.
+const SCHEDULE_WIDTH: f32 = 148.;
 
 actions!(automations, [PauseAutomation, DuplicateAutomation, DeleteAutomation]);
 
@@ -716,24 +720,16 @@ impl RoutinesView {
             .into_any_element()
     }
 
-    /// The agents ready on this Mac, each by its mark and name.
+    /// The agents ready on this Mac, as a dropdown, each by its mark and name.
     fn render_agents(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut track = chrome::track().p(len(space::SPACE_0));
-        for agent in crate::agent_choice::ready(cx) {
-            let on = agent == self.form.agent;
-            track = track.child(
-                chrome::track_item(("automation-agent", agent as usize), on)
-                    .px(len(space::SPACE_3))
-                    .child(chrome::agent_mark(
-                        agent,
-                        icon::SM,
-                        theme::color(if on { color::INK } else { color::INK_MUTED }),
-                    ))
-                    .child(agent.name())
-                    .on_click(cx.listener(move |this, _, _, cx| this.set(|form| form.agent = agent, cx))),
-            );
-        }
-        track.into_any_element()
+        let ready = crate::agent_choice::ready(cx);
+        let values: Vec<chrome::Choice> = ready.iter().copied().map(chrome::Choice::agent).collect();
+        let chosen = ready.iter().position(|agent| *agent == self.form.agent).unwrap_or(0);
+        let view = cx.weak_entity();
+        chrome::choice("automation-agent", &values, chosen, None, move |index, _, cx| {
+            let agent = ready[index];
+            let _ = view.update(cx, |this, cx| this.set(|form| form.agent = agent, cx));
+        })
     }
 
     /// The automation's repository, as a dropdown of those Akyba knows; past a few, a field on top
@@ -783,22 +779,24 @@ impl RoutinesView {
 
     /// Every day, weekdays or every few hours, and the time or the hours.
     fn render_schedule(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut kinds = chrome::track().p(len(space::SPACE_0));
-        for (index, (kind, label)) in KINDS.iter().enumerate() {
-            let kind = *kind;
-            kinds = kinds.child(
-                chrome::track_item(("automation-kind", index), kind == self.form.kind)
-                    .px(len(space::SPACE_3))
-                    .child(*label)
-                    .on_click(cx.listener(move |this, _, _, cx| this.set(|form| form.kind = kind, cx))),
-            );
-        }
+        let view = cx.weak_entity();
+        let kinds = chrome::choice(
+            "automation-kind",
+            &KINDS.map(|(_, label)| chrome::Choice::new(label)),
+            KINDS.iter().position(|(kind, _)| *kind == self.form.kind).unwrap_or(0),
+            Some(px(SCHEDULE_WIDTH)),
+            move |index, _, cx| {
+                let kind = KINDS[index].0;
+                let _ = view.update(cx, |this, cx| this.set(|form| form.kind = kind, cx));
+            },
+        );
         let when = if self.form.kind == Kind::Every {
             let view = cx.weak_entity();
-            chrome::selector(
+            chrome::choice(
                 "automation-hours",
-                &HOURS.map(|count| SharedString::from(format!("{count} h"))),
+                &HOURS.map(|count| chrome::Choice::new(format!("{count} hours"))),
                 HOURS.iter().position(|count| *count == self.form.hours).unwrap_or(0),
+                Some(px(SCHEDULE_WIDTH)),
                 move |index, _, cx| {
                     let _ = view.update(cx, |this, cx| this.set(|form| form.hours = HOURS[index], cx));
                 },

@@ -57,6 +57,7 @@
 //! - `AKYBA_KEYS="e c h tab"` presses those keys in the focused pane, through the window, and prints
 //!   the tab count after each (`AKYBA_KEYS_AFTER` seconds in, else 2); `AKYBA_REBIND=new-tab=cmd-t` moves a shortcut first, as Settings
 //!   would. `AKYBA_SETTINGS_SECTION=keyboard` opens Settings on that section.
+//!   `AKYBA_CHOICE_OPEN=<id>` opens the dropdown with that id (`appearance`, `automation-agent`).
 //! - `AKYBA_USAGE_LIVE=1` reads the plans' real usage, as Akyba does when no spike runs it.
 //! - `AKYBA_PHONE=1` starts the Phone server, on this Mac only (127.0.0.1) until Akyba has a
 //!   Tailscale node of its own (`AKYBA_PHONE_ADDRESS` names another address, `AKYBA_PHONE_PORT`

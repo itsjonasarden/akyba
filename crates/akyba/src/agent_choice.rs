@@ -134,15 +134,14 @@ pub fn remember(agent: Agent) {
     }
 }
 
-/// The switch alone: each ready agent by its mark, the current one raised; picking one remembers
-/// it. `None` with fewer than two agents ready.
+/// The choice alone: a dropdown of the ready agents, each by its mark and name; picking one
+/// remembers it. `None` with fewer than two agents ready.
 pub fn switch(id: &'static str, cx: &App) -> Option<gpui_kit::AnyElement> {
     let ready = ready(cx);
     if ready.len() < 2 {
         return None;
     }
-    Some(crate::chrome::agent_switch(id, &ready, current(cx), |agent, window, _| {
-        remember(agent);
-        window.refresh();
-    }))
+    let values: Vec<crate::chrome::Choice> = ready.iter().copied().map(crate::chrome::Choice::agent).collect();
+    let chosen = ready.iter().position(|agent| *agent == current(cx)).unwrap_or(0);
+    Some(crate::chrome::choice(id, &values, chosen, None, move |index, _, _| remember(ready[index])))
 }

@@ -398,19 +398,15 @@ impl Render for CompareView {
         let Some(read) = groups.get(self.picked) else {
             return quiet("No attempts in this repository. Best of N (⌘⇧P) starts some.").into_any_element();
         };
-        let mut tasks = chrome::track();
-        for (index, other) in groups.iter().enumerate() {
-            tasks = tasks.child(
-                chrome::track_item(("attempt-group", index), self.picked == index)
-                    .px(len(space::SPACE_3))
-                    .text_scale(text::META)
-                    .child(other.group.stem.clone())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.picked = index;
-                        cx.notify();
-                    })),
-            );
-        }
+        let stems: Vec<chrome::Choice> =
+            groups.iter().map(|other| chrome::Choice::new(other.group.stem.clone())).collect();
+        let view = cx.weak_entity();
+        let tasks = chrome::choice("attempt-group", &stems, self.picked, None, move |index, _, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.picked = index;
+                cx.notify();
+            });
+        });
         let folders = best_of::folders(&read.group);
         let panes = self
             .workspace

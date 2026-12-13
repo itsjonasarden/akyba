@@ -198,19 +198,24 @@ impl PicturesView {
 
 impl Render for PicturesView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut servers = chrome::track();
-        for (index, server) in self.servers.iter().enumerate() {
-            servers = servers.child(
-                chrome::track_item(("picture-server", index), self.server == index)
-                    .px(len(space::SPACE_3))
-                    .text_scale(text::META)
-                    .child(format!("{} :{}", server.name, server.port))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.server = index;
-                        cx.notify();
-                    })),
-            );
-        }
+        let names: Vec<chrome::Choice> = self
+            .servers
+            .iter()
+            .map(|server| chrome::Choice::new(format!("{} :{}", server.name, server.port)))
+            .collect();
+        let view = cx.weak_entity();
+        let servers = chrome::choice(
+            "picture-server",
+            &names,
+            self.server,
+            Some(px(crate::preview_view::TOOL_WIDTH)),
+            move |index, _, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.server = index;
+                    cx.notify();
+                });
+            },
+        );
         let source = if self.servers.is_empty() {
             div()
                 .text_scale(text::LABEL)

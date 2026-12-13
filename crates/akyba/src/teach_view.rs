@@ -150,19 +150,14 @@ impl Render for TeachView {
                     })),
             );
         }
-        let mut files = chrome::track();
-        for (index, file) in self.files.iter().enumerate() {
-            files = files.child(
-                chrome::track_item(("teach-file", index), self.file == index)
-                    .px(len(space::SPACE_3))
-                    .text_scale(text::META)
-                    .child(file_label(file))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.file = index;
-                        cx.notify();
-                    })),
-            );
-        }
+        let labels: Vec<chrome::Choice> = self.files.iter().map(|file| chrome::Choice::new(file_label(file))).collect();
+        let view = cx.weak_entity();
+        let files = chrome::choice("teach-file", &labels, self.file, None, move |index, _, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.file = index;
+                cx.notify();
+            });
+        });
         div()
             .flex()
             .flex_col()

@@ -12,7 +12,7 @@ use akyba_design::{color, space};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Task, Window, div, img,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Task, Window, div, img, px,
 };
 
 use crate::chrome;
@@ -126,31 +126,37 @@ impl PreviewView {
     }
 }
 
+/// The width of a dropdown in a tool's own bar (the server, the size): enough for "web :3000".
+pub const TOOL_WIDTH: f32 = 168.;
+
 impl Render for PreviewView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut servers = chrome::track();
-        for (index, server) in self.servers.iter().enumerate() {
-            servers = servers.child(
-                chrome::track_item(("preview-server", index), self.server == index)
-                    .px(len(space::SPACE_3))
-                    .text_scale(text::META)
-                    .child(format!("{} :{}", server.name, server.port))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.server = index;
-                        this.draw(cx);
-                    })),
-            );
-        }
-        let size = |id: &'static str, label: &'static str, mobile: bool, cx: &mut Context<Self>| {
-            chrome::track_item(id, self.mobile == mobile)
-                .px(len(space::SPACE_3))
-                .text_scale(text::META)
-                .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.mobile = mobile;
+        let names: Vec<chrome::Choice> = self
+            .servers
+            .iter()
+            .map(|server| chrome::Choice::new(format!("{} :{}", server.name, server.port)))
+            .collect();
+        let view = cx.weak_entity();
+        let servers =
+            chrome::choice("preview-server", &names, self.server, Some(px(TOOL_WIDTH)), move |index, _, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.server = index;
                     this.draw(cx);
-                }))
-        };
+                });
+            });
+        let view = cx.weak_entity();
+        let size = chrome::choice(
+            "preview-size",
+            &[chrome::Choice::new("Desktop"), chrome::Choice::new("Phone")],
+            usize::from(self.mobile),
+            Some(px(TOOL_WIDTH)),
+            move |index, _, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.mobile = index == 1;
+                    this.draw(cx);
+                });
+            },
+        );
         let url = self.url(cx);
         let body = if self.servers.is_empty() {
             div()
@@ -181,12 +187,7 @@ impl Render for PreviewView {
                     .gap(len(space::SPACE_2))
                     .child(servers)
                     .child(div().flex_1().min_w_0().child(crate::chrome::input(&self.path)))
-                    .child(chrome::track().child(size("preview-desktop", "Desktop", false, cx)).child(size(
-                        "preview-mobile",
-                        "Phone",
-                        true,
-                        cx,
-                    )))
+                    .child(size)
                     .child(
                         chrome::icon_button("preview-refresh", "refresh-cw", true)
                             .tooltip(chrome::tip("Draw it again"))

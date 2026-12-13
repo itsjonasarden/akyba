@@ -102,8 +102,8 @@ pub enum Selection {
 /// How a choice of a few values is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choices {
-    /// The value between two arrows, over a dash for each value.
-    Selector,
+    /// A field with the chosen value and a chevron, over a list hung below it.
+    Dropdown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,7 +180,7 @@ pub struct Look {
     /// The gap between cards, and round the window's edge.
     pub card_gap: f32,
     /// The width a setting's control is given, right-aligned, so the words beside every control
-    /// wrap at one place; the selector and the boxed switch fill it.
+    /// wrap at one place; the dropdowns and the boxed switch fill it.
     pub control_column: f32,
     /// The colour of focus.
     pub focus: Token,

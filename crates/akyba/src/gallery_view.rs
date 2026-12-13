@@ -6,8 +6,8 @@
 use akyba_design::{color, icon, radius, shadow, space, text, tone};
 use gpui_kit::component::input::InputState;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Window, div, px,
+    AnyElement, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _, Render, Styled as _,
+    Window, div, px,
 };
 
 use crate::chrome;
@@ -328,11 +328,12 @@ fn tracks() -> impl IntoElement {
                 .child(chrome::track_item("one", true).px(len(space::SPACE_3)).child("Unified"))
                 .child(chrome::track_item("two", false).px(len(space::SPACE_3)).child("Split")),
         )
-        // The agents by their marks, as every place that picks one shows them.
-        .child(chrome::agent_switch(
+        // An agent picked from a dropdown, by its mark and name, as every place that picks one.
+        .child(chrome::choice(
             "gallery-agent",
-            &akyba_core::agents::Agent::ALL,
-            akyba_core::agents::Agent::Claude,
+            &akyba_core::agents::Agent::ALL.map(chrome::Choice::agent),
+            0,
+            None,
             |_, _, _| {},
         ))
         .child(
@@ -366,9 +367,14 @@ fn states() -> impl IntoElement {
 }
 
 fn choices() -> impl IntoElement {
-    let few: Vec<SharedString> = ["System", "Light", "Dark"].map(SharedString::from).to_vec();
     row()
-        .child(chrome::selector("appearance", &few, 1, |_, _, _| {}))
+        .child(chrome::choice(
+            "appearance",
+            &["System", "Light", "Dark"].map(chrome::Choice::new),
+            1,
+            None,
+            |_, _, _| {},
+        ))
         .child(chrome::dropdown("repository", "acme-web", false))
         .child(chrome::name_with_tag("Main", Some("Default".into())).text_scale(text::LABEL))
         .child(chrome::switch("on", true, |_, _, _| {}))
