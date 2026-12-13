@@ -39,6 +39,17 @@ pub fn from_hook(event: &str, input: &Value) -> Option<Option<Waiting>> {
     }
 }
 
+/// Whether `new` should replace what the pane waits for now. A permission or a question a subagent
+/// asks outlives the main agent's turn ending: while the agent still says it's blocked, the end of
+/// a turn doesn't hide what's unanswered (it would leave the pane needing you with nothing to
+/// answer).
+#[must_use]
+pub fn replaces(now: Option<&Waiting>, new: &Waiting, blocked: bool) -> bool {
+    let unanswered = matches!(now, Some(Waiting::Permission { .. } | Waiting::Question(_)));
+    let ending = matches!(new, Waiting::Done(_) | Waiting::Failed(_));
+    !(blocked && unanswered && ending)
+}
+
 /// What a Codex notification (OSC 9) says it waits for: an approval for a command or an edit, a plan
 /// to approve, else the end of its turn with the start of its answer ("Agent turn complete" when
 /// it has none to show).
@@ -97,6 +108,16 @@ fn first_line(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_subagents_permission_outlives_the_turn_ending() {
+        let asked = Waiting::Permission { tool: "Bash".into(), detail: "ls src".into() };
+        let done = Waiting::Done(Some("The subagent is still counting.".into()));
+        assert!(!replaces(Some(&asked), &done, true), "still blocked: the permission stays");
+        assert!(replaces(Some(&asked), &done, false), "answered or refused: the turn's end shows");
+        assert!(replaces(Some(&done), &asked, true), "a new question always shows");
+        assert!(replaces(None, &done, true));
+    }
     use serde_json::json;
 
     #[test]

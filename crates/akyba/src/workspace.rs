@@ -3517,7 +3517,10 @@ impl Workspace {
         }
         match waiting::from_hook(call.event(), &call.input) {
             Some(Some(waiting)) => {
-                self.waits.insert(tab, waiting);
+                let blocked = view.read(cx).state == AgentState::NeedsYou;
+                if waiting::replaces(self.waits.get(&tab), &waiting, blocked) {
+                    self.waits.insert(tab, waiting);
+                }
             }
             Some(None) => {
                 self.waits.remove(&tab);
