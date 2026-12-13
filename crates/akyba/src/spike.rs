@@ -45,7 +45,8 @@
 //!   would. `AKYBA_SETTINGS_SECTION=keyboard` opens Settings on that section.
 //! - `AKYBA_USAGE_LIVE=1` reads the plans' real usage, as Akyba does when no spike runs it.
 //! - `AKYBA_PHONE=1` starts the Phone server, on this Mac only (127.0.0.1) until Akyba has a
-//!   Tailscale node of its own (`AKYBA_PHONE_ADDRESS` names another address);
+//!   Tailscale node of its own (`AKYBA_PHONE_ADDRESS` names another address, `AKYBA_PHONE_PORT`
+//!   another port);
 //!   `AKYBA_PHONE_ANSWER=allow|deny` answers a phone asking to connect (after
 //!   `AKYBA_PHONE_ANSWER_AFTER` seconds, else 4); `AKYBA_PHONE_FORGET=6` removes every allowed phone
 //!   after 6 seconds.

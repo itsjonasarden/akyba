@@ -182,7 +182,12 @@ fn serve(cx: &mut App) -> Status {
         .and_then(|ip| ip.parse::<std::net::IpAddr>().ok())
         .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
     let mac_for_node = mac.clone();
-    let started = Server::start(std::net::SocketAddr::new(ip, akyba_phone::DEFAULT_PORT), PAGE);
+    // A test run serves on a port of its own, so it never meets the Akyba you're using.
+    let port = std::env::var("AKYBA_PHONE_PORT")
+        .ok()
+        .and_then(|port| port.parse::<u16>().ok())
+        .unwrap_or(akyba_phone::DEFAULT_PORT);
+    let started = Server::start(std::net::SocketAddr::new(ip, port), PAGE);
     let (server, events) = match started {
         Ok(started) => started,
         Err(error) => return Status::Unreachable(error.to_string()),
