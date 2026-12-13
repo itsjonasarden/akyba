@@ -247,10 +247,16 @@ pub enum FromPhone {
         #[serde(default)]
         to: Option<String>,
     },
-    /// Stages (`on`) or unstages files in the pane's checkout.
-    Stage { pane: String, paths: Vec<String>, on: bool },
-    /// Throws away the uncommitted changes to files in the pane's checkout.
-    Revert { pane: String, paths: Vec<String> },
+    /// Stages (`on`) or unstages files under a root (paths from the repository's top).
+    Stage { root: String, paths: Vec<String>, on: bool },
+    /// Throws away the uncommitted changes to files under a root.
+    Revert { root: String, paths: Vec<String> },
+    /// What a Changes list reads of a root; with `branch`, the branch's patch too.
+    GitState {
+        root: String,
+        #[serde(default)]
+        branch: bool,
+    },
     /// Closes a pane, as its × does once the person said yes: its program stops.
     ClosePane { pane: String },
 }
@@ -425,6 +431,12 @@ pub enum ToPhone {
         version: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         text: Option<String>,
+    },
+    /// A root's git state, at once on `git_state` and again when files change under a watched root.
+    GitState {
+        root: String,
+        #[serde(flatten)]
+        state: super::repo_files::GitState,
     },
     /// Paths that changed under a watched root, relative to it.
     FilesChanged { root: String, paths: Vec<String> },
@@ -934,8 +946,8 @@ mod tests {
             })
         );
         assert_eq!(
-            read(r#"{"type":"stage","pane":"1-2","paths":["a.ts"],"on":true}"#),
-            Some(FromPhone::Stage { pane: "1-2".into(), paths: vec!["a.ts".into()], on: true })
+            read(r#"{"type":"stage","root":"/r","paths":["a.ts"],"on":true}"#),
+            Some(FromPhone::Stage { root: "/r".into(), paths: vec!["a.ts".into()], on: true })
         );
         let written = ToPhone::FileWritten { root: "/r".into(), path: "a.ts".into(), version: "v2".into(), text: None };
         assert_eq!(

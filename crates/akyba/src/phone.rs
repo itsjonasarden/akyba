@@ -499,13 +499,14 @@ impl Phones {
                     self.file_watches.borrow_mut().remove(&key);
                 }
             }
-            FromPhone::Stage { pane, paths, on } => {
-                let (folder, _) = reading(&pane, cx);
-                crate::phone_files::stage_or_revert(Rc::clone(&self.server), client, pane, folder, paths, Some(on), cx);
+            FromPhone::Stage { root, paths, on } => {
+                crate::phone_files::stage_or_revert(Rc::clone(&self.server), client, root, paths, Some(on), cx);
             }
-            FromPhone::Revert { pane, paths } => {
-                let (folder, _) = reading(&pane, cx);
-                crate::phone_files::stage_or_revert(Rc::clone(&self.server), client, pane, folder, paths, None, cx);
+            FromPhone::Revert { root, paths } => {
+                crate::phone_files::stage_or_revert(Rc::clone(&self.server), client, root, paths, None, cx);
+            }
+            FromPhone::GitState { root, branch } => {
+                crate::phone_files::git_state(Rc::clone(&self.server), client, root, branch, cx);
             }
             _ => {}
         }
@@ -815,7 +816,8 @@ impl Phones {
             | FromPhone::FileOp { .. }
             | FromPhone::WatchFiles { .. }
             | FromPhone::Stage { .. }
-            | FromPhone::Revert { .. }) => self.answer_files(client, message, cx),
+            | FromPhone::Revert { .. }
+            | FromPhone::GitState { .. }) => self.answer_files(client, message, cx),
             FromPhone::ClosePane { pane } => match find(&pane, cx) {
                 // The shell ends, and the pane with it, as when it's closed here.
                 Some((_, _, found)) => found.view.update(cx, |view, _| view.kill()),

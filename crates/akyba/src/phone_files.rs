@@ -160,32 +160,33 @@ pub fn watch(server: Rc<Server>, client: ClientId, root: String, cx: &mut App) -
             paths.dedup();
             if !paths.is_empty() {
                 send(&server, client, &ToPhone::FilesChanged { root: root.clone(), paths });
+                // What changed may change what git says: the Changes list gets it without asking.
+                let reading = folder.clone();
+                let state = cx.background_spawn(async move { repo_files::git_state(&reading, false) }).await;
+                send(&server, client, &ToPhone::GitState { root: root.clone(), state });
             }
         }
     });
     Some((watcher, task))
 }
 
-/// Stages (`on`) or unstages files, or reverts them, in a pane's checkout; then its changes again.
+/// Stages (`on`) or unstages files, or reverts them, under a root; then its git state again.
 pub fn stage_or_revert(
     server: Rc<Server>,
     client: ClientId,
-    pane: String,
-    folder: Option<PathBuf>,
+    root: String,
     paths: Vec<String>,
     stage: Option<bool>,
     cx: &mut App,
 ) {
-    let Some(folder) = folder else { return failed(&server, client, &Refused::NotFound) };
+    let Some(folder) = root_of(&root, cx) else { return failed(&server, client, &Refused::NotAllowed) };
     let done = cx.background_spawn({
         let folder = folder.clone();
         async move {
-            let top =
-                akyba_core::git::toplevel(&folder).ok_or_else(|| "That isn't a repository any more.".to_owned())?;
             match stage {
-                Some(true) => akyba_core::git::stage(&top, &paths),
-                Some(false) => akyba_core::git::unstage(&top, &paths),
-                None => akyba_core::git::discard(&top, &paths),
+                Some(true) => akyba_core::git::stage(&folder, &paths),
+                Some(false) => akyba_core::git::unstage(&folder, &paths),
+                None => akyba_core::git::discard(&folder, &paths),
             }
         }
     });
@@ -193,16 +194,18 @@ pub fn stage_or_revert(
         if let Err(why) = done.await {
             failed(&server, client, &Refused::Failed(why));
         }
-        cx.update(|cx| {
-            crate::phone_data::changes(
-                server,
-                client,
-                pane,
-                Some(folder),
-                akyba_core::phone::protocol::DiffScope::Uncommitted,
-                cx,
-            );
-        });
+        cx.update(|cx| git_state(server, client, root, false, cx));
+    })
+    .detach();
+}
+
+/// A root's git state, as a Changes list reads it.
+pub fn git_state(server: Rc<Server>, client: ClientId, root: String, branch: bool, cx: &mut App) {
+    let Some(folder) = root_of(&root, cx) else { return failed(&server, client, &Refused::NotAllowed) };
+    let reading = cx.background_spawn(async move { repo_files::git_state(&folder, branch) });
+    cx.spawn(async move |_| {
+        let state = reading.await;
+        send(&server, client, &ToPhone::GitState { root, state });
     })
     .detach();
 }

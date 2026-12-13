@@ -687,15 +687,16 @@ resolved on this Mac, links included, and anything that leaves the root, or reac
 refused. Only a device that was allowed (a Mac or a phone) is heard, the same trust as typing into
 a terminal.
 
-| Sends                                                | Akyba answers                                                                                               |
-| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `list_files` `{root, dir}`                           | `files` `{root, dir, entries, truncated}`: folders first, by name; each `{name, kind, state?, ignored?}`    |
-| `read_file` `{root, path}`                           | `file_text` `{root, path, text, version}`, or `failed` (too big, not text, not there)                       |
-| `write_file` `{root, path, text, version?, format?}` | `file_written` `{root, path, version, text?}`, or `failed` when the file changed since `version`            |
-| `watch_files` `{root, watch}`                        | while watched, `files_changed` `{root, paths}` a moment after files change                                  |
-| `file_op` `{root, op, path, to?}`                    | makes a file or folder, renames one, or moves one to the Trash; `failed` when it can't; watchers hear of it |
-| `stage` `{pane, paths, on}`                          | stages (`on`) or unstages files in the pane's checkout, then `changes`                                      |
-| `revert` `{pane, paths}`                             | throws away their uncommitted changes (ask the person first), then `changes`                                |
+| Sends                                                | Akyba answers                                                                                                                 |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `list_files` `{root, dir}`                           | `files` `{root, dir, entries, truncated}`: folders first, by name; each `{name, kind, state?, ignored?}`                      |
+| `read_file` `{root, path}`                           | `file_text` `{root, path, text, version}`, or `failed` (too big, not text, not there)                                         |
+| `write_file` `{root, path, text, version?, format?}` | `file_written` `{root, path, version, text?}`, or `failed` when the file changed since `version`                              |
+| `watch_files` `{root, watch}`                        | while watched, `files_changed` `{root, paths}` a moment after files change                                                    |
+| `file_op` `{root, op, path, to?}`                    | makes a file or folder, renames one, or moves one to the Trash; `failed` when it can't; watchers hear of it                   |
+| `stage` `{root, paths, on}`                          | stages (`on`) or unstages files (paths from the repository's top), then `git_state`                                           |
+| `revert` `{root, paths}`                             | throws away their uncommitted changes (ask the person first), then `git_state`                                                |
+| `git_state` `{root, branch?}`                        | `git_state` `{root, patch, changes, commits_past_base, branch_patch?, conflicts?}`; again by itself when watched files change |
 
 - `kind` is `file` or `dir`; `state` is `added`, `modified`, `deleted`, `untracked` or `conflicted`
   (a folder: `modified` when something inside it changed); `ignored` when git ignores it. At most
@@ -706,3 +707,9 @@ a terminal.
 - A file is opened as text up to 2 MB. With `format`, the repo's own formatter runs on the saved
   file, as format-on-save does here, and `text` comes back when it changed it.
 - `op` is `new_file`, `new_folder`, `rename` (`to`: the new name, in the same folder) or `delete`.
+- `git_state` is what the Mac's own Changes list reads: `patch` the uncommitted unified diff,
+  `changes` git's list (`{path, untracked, staged}`, `staged` being `no`, `partly` or `yes`),
+  `commits_past_base` how far the branch is past its base, `branch_patch` the branch's whole diff
+  when `branch` was asked, and `conflicts` (`{operation, said, files}`) while a merge or rebase is
+  stopped on them. Each patch is at most 4 MB, cut at a file, with `patch_truncated` or
+  `branch_truncated` when it was.

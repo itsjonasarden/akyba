@@ -77,7 +77,8 @@ pub fn parse_porcelain(raw: &[u8]) -> Vec<(PathBuf, FileState)> {
 }
 
 /// How much of a changed file is staged for the next commit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Staged {
     No,
     /// Some of its changes are staged, some aren't.
@@ -87,7 +88,7 @@ pub enum Staged {
 
 /// A changed file as the Changes list shows it: its path from the repository's top, whether git
 /// tracks it yet, and how much of it is staged.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Change {
     pub path: String,
     pub untracked: bool,

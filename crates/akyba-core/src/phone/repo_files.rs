@@ -141,6 +141,56 @@ pub fn version(bytes: &[u8]) -> String {
     })
 }
 
+/// The most bytes of a patch sent; a longer one is cut at a file's start and marked truncated.
+pub const MOST_PATCH: usize = 4 * 1024 * 1024;
+
+/// What a Changes list reads of a root, as this Mac reads it for its own: the uncommitted patch,
+/// git's list of changes with what's staged, how far the branch is past its base, the branch's
+/// patch when asked, and the conflicts a merge or rebase stopped on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitState {
+    pub patch: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub patch_truncated: bool,
+    pub changes: Vec<crate::git::Change>,
+    pub commits_past_base: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_patch: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub branch_truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflicts: Option<crate::conflicts::Conflicts>,
+}
+
+/// Reads a root's git state; with `branch`, the branch's patch too.
+pub fn git_state(root: &Path, branch: bool) -> GitState {
+    let (patch, patch_truncated) = capped(crate::git::patch(root, crate::git::Scope::Uncommitted));
+    let (branch_patch, branch_truncated) = if branch {
+        let (patch, cut) = capped(crate::git::patch(root, crate::git::Scope::Branch));
+        (Some(patch), cut)
+    } else {
+        (None, false)
+    };
+    GitState {
+        patch,
+        patch_truncated,
+        changes: crate::git::changes(root),
+        commits_past_base: crate::git::commits_past_base(root),
+        branch_patch,
+        branch_truncated,
+        conflicts: crate::conflicts::read(root),
+    }
+}
+
+/// A patch, cut at the last file that starts within the cap.
+fn capped(patch: String) -> (String, bool) {
+    if patch.len() <= MOST_PATCH {
+        return (patch, false);
+    }
+    let cut = patch[..MOST_PATCH].rfind("\ndiff --git ").map_or(0, |at| at + 1);
+    (patch[..cut].to_owned(), true)
+}
+
 /// A file's text and version.
 pub fn read(root: &Path, path: &str) -> Result<(String, String), Refused> {
     let real = resolve(root, path, true)?;
@@ -255,6 +305,16 @@ mod tests {
         assert!(write(root, "src/new.ts", "new", None).is_ok());
         std::fs::write(root.join("src/bin"), [0xff, 0xfe, 0x00]).expect("bytes");
         assert_eq!(read(root, "src/bin"), Err(Refused::Binary));
+    }
+
+    #[test]
+    fn cuts_a_huge_patch_at_a_file() {
+        let one = format!("diff --git a/a b/a\n{}\n", "+x".repeat(10));
+        let huge = format!("{one}diff --git a/b b/b\n{}", "+".repeat(MOST_PATCH));
+        let (kept, cut) = capped(huge);
+        assert!(cut);
+        assert_eq!(kept, one);
+        assert_eq!(capped(one.clone()), (one, false));
     }
 
     #[test]

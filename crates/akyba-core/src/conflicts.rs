@@ -5,7 +5,8 @@
 use std::path::{Path, PathBuf};
 
 /// The git operation that stopped on conflicts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Operation {
     Merge,
     Rebase,
@@ -28,7 +29,7 @@ impl Operation {
 
 /// Conflicts in a checkout: the operation that stopped, when one did, what it was, in words, and the
 /// conflicted files from the repository's top.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Conflicts {
     pub operation: Option<Operation>,
     /// "A merge of main into abc-244-list-filters stopped on them."

@@ -30,11 +30,37 @@ pub struct FileTree {
     root: PathBuf,
     expanded: HashSet<PathBuf>,
     listings: HashMap<PathBuf, Vec<Child>>,
+    /// The listings come from elsewhere (another Mac's Akyba, through its link): a folder not
+    /// listed yet shows empty and is asked for, never read from this disk.
+    fed: bool,
+    /// The folders a fed tree needs listings of.
+    wanted: HashSet<PathBuf>,
 }
 
 impl FileTree {
     pub fn new(root: PathBuf) -> Self {
-        Self { root, expanded: HashSet::new(), listings: HashMap::new() }
+        Self { root, expanded: HashSet::new(), listings: HashMap::new(), fed: false, wanted: HashSet::new() }
+    }
+
+    /// A tree whose listings are fed to it (`feed`): another Mac's repo, for Machines.
+    pub fn fed(root: PathBuf) -> Self {
+        Self { fed: true, ..Self::new(root) }
+    }
+
+    /// A folder's entries, as another Mac listed them: each name, whether it's a folder, and
+    /// whether git ignores it.
+    pub fn feed(&mut self, dir: &Path, entries: Vec<(String, bool, bool)>) {
+        let children = entries
+            .into_iter()
+            .map(|(name, is_dir, ignored)| Child { path: dir.join(&name), name, is_dir, ignored })
+            .collect();
+        self.wanted.remove(dir);
+        self.listings.insert(dir.to_owned(), children);
+    }
+
+    /// The folders a fed tree showed without listings, to ask for; each asked once.
+    pub fn take_wanted(&mut self) -> Vec<PathBuf> {
+        self.wanted.drain().collect()
     }
 
     pub fn root(&self) -> &Path {
@@ -74,6 +100,10 @@ impl FileTree {
     }
 
     fn push_rows(&mut self, dir: &Path, depth: usize, in_ignored: bool, rows: &mut Vec<Row>) {
+        if self.fed && !self.listings.contains_key(dir) {
+            self.wanted.insert(dir.to_owned());
+            return;
+        }
         let children = self.listing(dir).to_vec();
         for child in children {
             let expanded = child.is_dir && self.expanded.contains(&child.path);
