@@ -1,4 +1,4 @@
-//! The Simulator tab of the editor panel: the iOS simulator a pane's agent may use, live, read
+//! The live screen of the iOS simulator a pane's agent may use, in its own card beside that pane: read
 //! from the simulator itself (`simctl io`, never the Mac's screen) a few times a second. Where
 //! the agent's finger goes shows as it happens: a tap as a blue ring that fades, a swipe as a short
 //! blue line ending in one. The person can use it too: a click taps, a drag swipes, and with the tab
@@ -11,12 +11,11 @@ use std::time::{Duration, Instant};
 
 use akyba_core::phone::simulators::{Input, Simulator};
 use akyba_core::simulator::Mark;
-use akyba_design::{color, icon, space};
+use akyba_design::{color, space};
 use gpui_kit::{
-    App, AppContext as _, Bounds, Context, FocusHandle, Focusable, FontWeight, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent, ObjectFit, ParentElement as _, PathBuilder, Pixels, Point,
-    Render, RenderImage, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Task, Window, canvas, div,
-    img, point, px,
+    App, AppContext as _, Bounds, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseUpEvent, ObjectFit, ParentElement as _, PathBuilder, Pixels, Point, Render,
+    RenderImage, Styled as _, StyledImage as _, Task, Window, canvas, div, img, point, px,
 };
 
 use crate::chrome;
@@ -253,7 +252,18 @@ impl SimulatorView {
         self.press(Input::Type { text });
     }
 
-    fn home(&mut self, cx: &mut Context<Self>) {
+    /// Why the last input or frame didn't work, until one works.
+    pub fn said(&self) -> Option<&str> {
+        self.said.as_deref()
+    }
+
+    /// The simulator shown.
+    pub fn simulator(&self) -> Option<&Simulator> {
+        self.simulator.as_ref()
+    }
+
+    /// Presses the simulator's Home button.
+    pub fn home(&mut self, cx: &mut Context<Self>) {
         self.press(Input::Button { button: akyba_core::phone::simulators::Button::Home });
         cx.notify();
     }
@@ -292,51 +302,6 @@ fn placed(room: Bounds<Pixels>, width: f64, height: f64) -> Bounds<Pixels> {
     )
 }
 
-impl SimulatorView {
-    /// The tab's line: the simulator's name and runtime, what went wrong lately, and Home.
-    fn render_header(&self, simulator: &Simulator, cx: &mut Context<Self>) -> gpui_kit::Div {
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(len(space::SPACE_2))
-            .h(len(chrome::CONTROL_HEIGHT))
-            .px(len(space::SPACE_2))
-            .child(chrome::icon("smartphone", icon::SM, theme::color(color::INK_MUTED)))
-            .child(
-                div()
-                    .flex()
-                    .items_baseline()
-                    .gap(len(space::SPACE_2))
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_scale(text::LABEL)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme::color(color::INK))
-                            .child(simulator.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_scale(text::META)
-                            .text_color(theme::color(color::INK_FAINT))
-                            .child(simulator.runtime.clone()),
-                    ),
-            )
-            .children(
-                self.said
-                    .clone()
-                    .map(|said| div().text_scale(text::META).text_color(theme::color(color::RED)).child(said)),
-            )
-            .child(
-                chrome::icon_button("simulator-home", "house", true)
-                    .tooltip(chrome::tip("Home"))
-                    .on_click(cx.listener(|this, _, _, cx| this.home(cx))),
-            )
-    }
-}
-
 impl Render for SimulatorView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(simulator) = self.simulator.clone() else {
@@ -363,7 +328,6 @@ impl Render for SimulatorView {
             .filter(|(_, left)| *left > 0.)
             .collect();
         let room_cell = Rc::clone(&self.room);
-        let header = self.render_header(&simulator, cx);
         let mut body = div().id("simulator-screen").relative().flex_1().min_h_0().child(
             // The panel's room, for the next frame; a new size draws that frame now.
             canvas(
@@ -378,6 +342,19 @@ impl Render for SimulatorView {
             .absolute()
             .size_full(),
         );
+        if self.frame.is_some() {
+            // A hairline round the screen, so a light app's edge reads against a light panel.
+            body = body.child(
+                div()
+                    .absolute()
+                    .left(local.origin.x - px(1.))
+                    .top(local.origin.y - px(1.))
+                    .w(local.size.width + px(2.))
+                    .h(local.size.height + px(2.))
+                    .border_1()
+                    .border_color(chrome::line::inside()),
+            );
+        }
         if let Some(frame) = self.frame.clone() {
             body = body.child(
                 img(frame)
@@ -409,10 +386,7 @@ impl Render for SimulatorView {
             .flex()
             .flex_col()
             .size_full()
-            .p(len(space::SPACE_1))
-            .gap(len(space::SPACE_1))
             .on_key_down(cx.listener(Self::key_down))
-            .child(header)
             .child(
                 body.cursor_pointer()
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))

@@ -276,7 +276,7 @@ pub fn fresh_name(repo: &str) -> String {
 /// is pasted instead.
 #[must_use]
 pub fn typeable(text: &str) -> bool {
-    // Backspace (\u{8}) too: the person typing in the Simulator tab deletes with it.
+    // Backspace (\u{8}) too: the person typing on the live simulator deletes with it.
     text.chars().all(|c| c.is_ascii_graphic() || matches!(c, ' ' | '\n' | '\t' | '\u{8}'))
 }
 

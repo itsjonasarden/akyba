@@ -181,7 +181,7 @@ fn screenshot(simulator: &Simulator) -> Result<Vec<u8>, String> {
     taken
 }
 
-/// The simulator's screen now, for the Simulator tab: a PNG as the simulator draws it, by UDID.
+/// The simulator's screen now, for the live simulator beside a pane: a PNG as the simulator draws it, by UDID.
 pub fn screen_now(udid: &str) -> Result<Vec<u8>, String> {
     static TAKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let number = TAKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -299,7 +299,7 @@ fn act(simulator: &Simulator, tool: &Tool, folder: &Path, mark: &mut Option<Mark
 
 /// Fingers on one simulator, in order: a thread that passes each input to the simulator's helper
 /// as the one before it finished (a typed word's letters, a finger down then up), and sends back
-/// why one didn't work. The phone's fingers and the Simulator tab's clicks and keys both use it.
+/// why one didn't work. The phone's fingers and the live simulator's clicks and keys both use it.
 /// Dropping it ends the thread.
 pub struct Fingers {
     inputs: std::sync::mpsc::Sender<simulators::Input>,

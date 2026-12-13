@@ -74,6 +74,8 @@
 //! - `AKYBA_MAXIMIZE_PANE=1` maximises the focused pane, over the grid and the panels.
 //! - `AKYBA_CONFIRM=close|undo` asks, after 2 seconds, what closing the focused pane or undoing its
 //!   agent's last turn would (`undo` only once the agent changed files).
+//! - `AKYBA_SIMULATOR_MARKS="tap:110,140;swipe:330,600,330,520"` draws an agent's touches on the
+//!   shown simulator after `AKYBA_SIMULATOR_MARKS_AFTER` seconds (else 5), as if they landed.
 //! - `AKYBA_NEW_SIMULATOR=1` makes a fresh simulator for the focused pane, as New simulator would.
 //! - `AKYBA_SIMULATOR=<udid>` gives the focused pane that booted simulator whenever it has none, as
 //!   its Simulator menu would.
@@ -304,6 +306,15 @@ fn maximize_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
         cx.spawn_in(window, async move |workspace, cx| {
             cx.background_executor().timer(Duration::from_secs(2)).await;
             let _ = workspace.update_in(cx, |workspace, window, cx| workspace.spike_confirm(&which, window, cx));
+        })
+        .detach();
+    }
+    if let Ok(marks) = std::env::var("AKYBA_SIMULATOR_MARKS") {
+        let after =
+            std::env::var("AKYBA_SIMULATOR_MARKS_AFTER").ok().and_then(|seconds| seconds.parse().ok()).unwrap_or(5.);
+        cx.spawn_in(window, async move |workspace, cx| {
+            cx.background_executor().timer(Duration::from_secs_f64(after)).await;
+            let _ = workspace.update(cx, |workspace, cx| workspace.spike_marks(&marks, cx));
         })
         .detach();
     }
