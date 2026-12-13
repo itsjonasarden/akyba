@@ -169,6 +169,56 @@ fn per_second(bytes: u64, seconds: f64) -> u64 {
     (bytes as f64 / seconds).round().max(0.0) as u64
 }
 
+/// Bytes as people read them, in the decimal units macOS uses: `12.4 GB`, `210 GB`, `1 TB`.
+pub fn bytes(count: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    #[expect(clippy::cast_precision_loss, reason = "a size to read, not to count")]
+    let mut value = count as f64;
+    let mut unit = 0;
+    while value >= 1000. && unit < UNITS.len() - 1 {
+        value /= 1000.;
+        unit += 1;
+    }
+    // One decimal below ten, and below a hundred unless it's whole: 12.4 GB, 210 GB, 1 TB.
+    if value < 100. && (value - value.round()).abs() >= 0.05 && unit > 0 {
+        format!("{value:.1} {}", UNITS[unit])
+    } else {
+        format!("{value:.0} {}", UNITS[unit])
+    }
+}
+
+/// A rate, as `182 KB/s`.
+pub fn rate(per_second: u64) -> String {
+    format!("{}/s", bytes(per_second))
+}
+
+/// How long a Mac has been up, in its largest whole unit: `3 hours`, `10 days`.
+pub fn uptime(seconds: u64) -> String {
+    let (count, unit) = match seconds {
+        0..3_600 => (seconds / 60, "minute"),
+        3_600..86_400 => (seconds / 3_600, "hour"),
+        _ => (seconds / 86_400, "day"),
+    };
+    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
+}
+
+impl Thermal {
+    /// In words, for the machine's card.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Nominal => "Normal",
+            Self::Fair => "Warm",
+            Self::Serious => "Hot, slowing down",
+            Self::Critical => "Too hot, slowing down a lot",
+        }
+    }
+
+    /// Whether the Mac slows itself down to cool: worth saying where the machine shows.
+    pub fn throttled(self) -> bool {
+        matches!(self, Self::Serious | Self::Critical)
+    }
+}
+
 /// Made-up stats for spikes and screenshots (`AKYBA_FAKE_STATS=1`): a Mac mini at work.
 pub fn fake(thermal: Option<Thermal>) -> Stats {
     Stats {
@@ -239,6 +289,21 @@ mod tests {
         assert!(worth_sending(Some(&calm), &Stats { thermal: Some(Thermal::Serious), ..calm.clone() }, EVERY));
         let more = Stats { memory: Some(Memory { used: 12_000, total: 100_000 }), ..calm.clone() };
         assert!(worth_sending(Some(&calm), &more, EVERY));
+    }
+
+    #[test]
+    fn says_sizes_rates_and_times_as_people_read_them() {
+        assert_eq!(bytes(12_400_000_000), "12.4 GB");
+        assert_eq!(bytes(32_000_000_000), "32 GB");
+        assert_eq!(bytes(210_000_000_000), "210 GB");
+        assert_eq!(bytes(1_000_000_000_000), "1 TB");
+        assert_eq!(bytes(512), "512 B");
+        assert_eq!(rate(182_000), "182 KB/s");
+        assert_eq!(rate(1_500_000), "1.5 MB/s");
+        assert_eq!(uptime(864_000), "10 days");
+        assert_eq!(uptime(3_600), "1 hour");
+        assert_eq!(uptime(120), "2 minutes");
+        assert!(Thermal::Serious.throttled() && !Thermal::Fair.throttled());
     }
 
     #[test]

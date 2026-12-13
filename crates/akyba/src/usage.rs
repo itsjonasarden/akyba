@@ -312,7 +312,7 @@ fn slants(percent: f64) -> gpui_kit::AnyElement {
 }
 
 /// A usage meter, as the theme draws meters.
-fn meter(percent: f64) -> gpui_kit::AnyElement {
+pub(crate) fn meter(percent: f64) -> gpui_kit::AnyElement {
     let akyba_design::Meters::Slants = crate::chrome::look().meters;
     slants(percent)
 }

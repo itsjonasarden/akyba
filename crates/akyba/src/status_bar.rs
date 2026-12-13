@@ -28,6 +28,16 @@ use akyba_design::tone;
 
 pub const HEIGHT: f32 = akyba_design::size::CONTROL;
 
+/// What a linked Mac's chip shows: its name, its CPU and heat in words and the heat's colour,
+/// and whether it's linked now.
+struct MachineChip {
+    key: u64,
+    name: String,
+    words: Option<String>,
+    heat: Option<gpui_kit::Hsla>,
+    linked: bool,
+}
+
 /// The branch checked out, and commits ahead of and behind its upstream.
 #[derive(Clone, PartialEq, Eq)]
 struct Branch {
@@ -46,6 +56,8 @@ pub struct StatusBar {
     file_watch: Option<Subscription>,
     /// The agent and account whose item has the agent's card open over the bar.
     usage_open: Option<(Agent, String)>,
+    /// The linked Mac whose card is open over the bar.
+    machine_open: Option<u64>,
 }
 
 impl StatusBar {
@@ -70,6 +82,8 @@ impl StatusBar {
             // A spike can open Claude's card, to see it.
             usage_open: std::env::var_os("AKYBA_USAGE_POPOVER")
                 .map(|_| (Agent::Claude, crate::accounts::default_for(Agent::Claude, &crate::settings::load()))),
+            // A spike opens the first linked Mac's card (`AKYBA_MACHINE_CARD=1`).
+            machine_open: std::env::var_os("AKYBA_MACHINE_CARD").map(|_| 1),
         };
         bar.refresh(cx);
         bar
@@ -229,6 +243,73 @@ impl StatusBar {
             }))
             .children(card)
             .into_any_element()
+    }
+
+    /// Each linked Mac: its name and how busy it is, its card as the pointer comes. A Mac that's
+    /// away shows its name faint, and says why on hover.
+    fn render_machines(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(machines) = cx.try_global::<crate::machines::Machines>() else { return Vec::new() };
+        let shown: Vec<MachineChip> = machines
+            .list
+            .iter()
+            .map(|machine| {
+                let linked = machine.standing == akyba_core::machines::Standing::Linked;
+                let words = machine.stats.as_ref().and_then(crate::machine_card::chip_words);
+                let heat = machine.stats.as_ref().and_then(|stats| crate::machine_card::heat_color(stats.thermal));
+                MachineChip { key: machine.key, name: machine.saved.name.clone(), words, heat, linked }
+            })
+            .collect();
+        shown
+            .into_iter()
+            .map(|MachineChip { key, name, words, heat, linked }| {
+                let open = self.machine_open == Some(key) && linked;
+                let card = open.then(|| {
+                    let machine = crate::machines::get(key, cx)?;
+                    Some(
+                        div().absolute().top_0().right_0().child(
+                            gpui_kit::deferred(
+                                gpui_kit::anchored()
+                                    .anchor(gpui_kit::Anchor::BottomRight)
+                                    .snap_to_window_with_margin(px(8.))
+                                    .child(div().pb(len(space::SPACE_2)).child(crate::machine_card::card(machine))),
+                            )
+                            .with_priority(1),
+                        ),
+                    )
+                });
+                let faint = theme::color(if linked { color::INK_MUTED } else { color::INK_FAINT });
+                let item = Self::item(SharedString::from(format!("machine-{key}")))
+                    .h(px(HEIGHT))
+                    .rounded_none()
+                    .relative()
+                    .text_color(faint)
+                    .when(open, |item| item.bg(theme::tone(tone::SEPARATOR)))
+                    .child(chrome::icon("monitor", icon::SM, faint))
+                    .child(
+                        div()
+                            .text_color(theme::color(if linked { color::INK } else { color::INK_FAINT }))
+                            .child(name.clone()),
+                    )
+                    .children(
+                        words.filter(|_| linked).map(|words| div().text_color(heat.unwrap_or(faint)).child(words)),
+                    )
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if *hovered {
+                            this.machine_open = Some(key);
+                        } else if this.machine_open == Some(key) {
+                            this.machine_open = None;
+                        }
+                        cx.notify();
+                    }))
+                    .children(card.flatten());
+                if linked {
+                    item.into_any_element()
+                } else {
+                    let away = format!("{name} is away right now");
+                    item.tooltip(move |window, cx| Tooltip::new(away.clone()).build(window, cx)).into_any_element()
+                }
+            })
+            .collect()
     }
 
     /// The repos' Docker Compose services with ports: shared by every terminal, so they sit here
@@ -414,6 +495,7 @@ impl Render for StatusBar {
             .children(server)
             .children(self.render_services(cx))
             .child(div().flex_1())
+            .children(self.render_machines(cx))
             .children(self.render_usage(cx))
             .children(
                 status
