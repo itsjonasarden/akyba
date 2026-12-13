@@ -218,6 +218,39 @@ pub enum FromPhone {
         #[serde(default)]
         agent: Option<String>,
     },
+    /// A folder of a repo's (or of one of its worktrees, `root`), `dir` relative to it.
+    ListFiles {
+        root: String,
+        #[serde(default)]
+        dir: String,
+    },
+    /// A file's text, to edit.
+    ReadFile { root: String, path: String },
+    /// Saves a file's text, unless it changed since `version` (none for a new file); with `format`,
+    /// the repo's own formatter runs on it after, as format-on-save does.
+    WriteFile {
+        root: String,
+        path: String,
+        text: String,
+        #[serde(default)]
+        version: Option<String>,
+        #[serde(default)]
+        format: bool,
+    },
+    /// Starts (`watch: true`) or stops hearing of changes under a root.
+    WatchFiles { root: String, watch: bool },
+    /// Makes a file or folder, renames one (`to`: its new name) or moves one to the Trash.
+    FileOp {
+        root: String,
+        op: super::repo_files::Op,
+        path: String,
+        #[serde(default)]
+        to: Option<String>,
+    },
+    /// Stages (`on`) or unstages files in the pane's checkout.
+    Stage { pane: String, paths: Vec<String>, on: bool },
+    /// Throws away the uncommitted changes to files in the pane's checkout.
+    Revert { pane: String, paths: Vec<String> },
     /// Closes a pane, as its × does once the person said yes: its program stops.
     ClosePane { pane: String },
 }
@@ -381,6 +414,20 @@ pub enum ToPhone {
         y2: Option<f64>,
         by: &'static str,
     },
+    /// A folder's entries: folders first, each with git's word on it.
+    Files { root: String, dir: String, entries: Vec<super::repo_files::Entry>, truncated: bool },
+    /// A file's text and its version, which a save carries back.
+    FileText { root: String, path: String, text: String, version: String },
+    /// Saved, at this version; `text` when the formatter changed it.
+    FileWritten {
+        root: String,
+        path: String,
+        version: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    /// Paths that changed under a watched root, relative to it.
+    FilesChanged { root: String, paths: Vec<String> },
     /// The Mac's stats, at once on `stats` and then while watched.
     Stats(super::stats::Stats),
     /// The slash commands the pane's agent takes, for the phone to type in; none without an agent.
@@ -858,6 +905,43 @@ mod tests {
             Some(FromPhone::Pair { name: "Studio".into(), code: None, kind: super::super::pairing::DeviceKind::Mac })
         );
         assert_eq!(read(r#"{"type":"stats","watch":true}"#), Some(FromPhone::Stats { watch: true }));
+    }
+
+    #[test]
+    fn reads_and_writes_a_linked_macs_files() {
+        let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
+        assert_eq!(
+            read(r#"{"type":"list_files","root":"/code/acme-api"}"#),
+            Some(FromPhone::ListFiles { root: "/code/acme-api".into(), dir: String::new() })
+        );
+        assert_eq!(
+            read(r#"{"type":"write_file","root":"/r","path":"a.ts","text":"x","version":"v1","format":true}"#),
+            Some(FromPhone::WriteFile {
+                root: "/r".into(),
+                path: "a.ts".into(),
+                text: "x".into(),
+                version: Some("v1".into()),
+                format: true
+            })
+        );
+        assert_eq!(
+            read(r#"{"type":"file_op","root":"/r","op":"rename","path":"a.ts","to":"b.ts"}"#),
+            Some(FromPhone::FileOp {
+                root: "/r".into(),
+                op: super::super::repo_files::Op::Rename,
+                path: "a.ts".into(),
+                to: Some("b.ts".into())
+            })
+        );
+        assert_eq!(
+            read(r#"{"type":"stage","pane":"1-2","paths":["a.ts"],"on":true}"#),
+            Some(FromPhone::Stage { pane: "1-2".into(), paths: vec!["a.ts".into()], on: true })
+        );
+        let written = ToPhone::FileWritten { root: "/r".into(), path: "a.ts".into(), version: "v2".into(), text: None };
+        assert_eq!(
+            serde_json::to_string(&written).expect("serialises"),
+            r#"{"type":"file_written","root":"/r","path":"a.ts","version":"v2"}"#
+        );
     }
 
     #[test]

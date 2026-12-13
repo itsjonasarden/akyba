@@ -13,6 +13,7 @@ pub mod pairing;
 pub mod protocol;
 pub mod push;
 pub mod remote;
+pub mod repo_files;
 pub mod servers;
 pub mod simulators;
 pub mod stats;

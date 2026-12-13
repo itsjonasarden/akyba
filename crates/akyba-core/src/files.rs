@@ -118,6 +118,12 @@ impl Ignored {
     }
 }
 
+/// One folder's entries, as the tree lists them: each name, whether it's a folder, and whether
+/// git ignores it. For another Mac's Akyba showing this repo's tree (Machines).
+pub fn entries(root: &Path, dir: &Path) -> Vec<(String, bool, bool)> {
+    read_dir(root, dir).into_iter().map(|child| (child.name, child.is_dir, child.ignored)).collect()
+}
+
 /// Never listed: git's own folder, and the folder settings macOS leaves everywhere.
 const NEVER: [&str; 2] = [".git", ".DS_Store"];
 

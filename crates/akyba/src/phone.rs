@@ -212,6 +212,7 @@ fn serve(cx: &mut App) -> Status {
         simulators: RefCell::default(),
         controls: RefCell::default(),
         uploads: RefCell::default(),
+        file_watches: RefCell::default(),
         machine: machine(cx),
         stats: Rc::default(),
     });
@@ -347,6 +348,8 @@ struct Phones {
     uploads: RefCell<HashMap<(ClientId, String), crate::phone_upload::Upload>>,
     /// The simulators phones touch, by simulator.
     controls: RefCell<HashMap<String, crate::phone_sim::Control>>,
+    /// The roots other Macs watch for changes, by client; dropping one stops it.
+    file_watches: RefCell<HashMap<(ClientId, String), crate::phone_files::Watching>>,
     /// Which Mac this is, for `welcome`; its model and system arrive a moment after the start.
     machine: Rc<RefCell<Option<Machine>>>,
     /// Who watches the Mac's stats, and the look that reads them while anyone does.
@@ -418,6 +421,7 @@ impl Phones {
         self.simulators.borrow_mut().retain(|(phone, _), _| *phone != client);
         self.uploads.borrow_mut().retain(|(phone, _), _| *phone != client);
         self.watch_stats(client, false, cx);
+        self.file_watches.borrow_mut().retain(|(watcher, _), _| *watcher != client);
         let sized: Vec<String> =
             self.owners.borrow().iter().filter(|(_, owner)| **owner == client).map(|(pane, _)| pane.clone()).collect();
         for pane in sized {
@@ -467,6 +471,43 @@ impl Phones {
         self.send(client, &ToPhone::Welcome { mac: self.mac.clone(), machine: self.machine.borrow().clone() });
         if let Some(json) = list_json(cx) {
             self.server.send_text(client, json);
+        }
+    }
+
+    /// Another Mac using this Mac's repos: their files, and staging or reverting their changes.
+    fn answer_files(&self, client: ClientId, message: FromPhone, cx: &mut App) {
+        match message {
+            FromPhone::ListFiles { root, dir } => {
+                crate::phone_files::list(Rc::clone(&self.server), client, root, dir, cx);
+            }
+            FromPhone::ReadFile { root, path } => {
+                crate::phone_files::read(Rc::clone(&self.server), client, root, path, cx);
+            }
+            FromPhone::WriteFile { root, path, text, version, format } => {
+                crate::phone_files::write(Rc::clone(&self.server), client, root, path, text, version, format, cx);
+            }
+            FromPhone::FileOp { root, op, path, to } => {
+                crate::phone_files::apply(Rc::clone(&self.server), client, &root, op, path, to, cx);
+            }
+            FromPhone::WatchFiles { root, watch } => {
+                let key = (client, root.clone());
+                if watch {
+                    if let Some(watching) = crate::phone_files::watch(Rc::clone(&self.server), client, root, cx) {
+                        self.file_watches.borrow_mut().insert(key, watching);
+                    }
+                } else {
+                    self.file_watches.borrow_mut().remove(&key);
+                }
+            }
+            FromPhone::Stage { pane, paths, on } => {
+                let (folder, _) = reading(&pane, cx);
+                crate::phone_files::stage_or_revert(Rc::clone(&self.server), client, pane, folder, paths, Some(on), cx);
+            }
+            FromPhone::Revert { pane, paths } => {
+                let (folder, _) = reading(&pane, cx);
+                crate::phone_files::stage_or_revert(Rc::clone(&self.server), client, pane, folder, paths, None, cx);
+            }
+            _ => {}
         }
     }
 
@@ -768,6 +809,13 @@ impl Phones {
             FromPhone::Sim { udid, watch, width } => self.watch_simulator(client, udid, watch, width, cx),
             FromPhone::SimInput { udid, input } => self.touch_simulator(client, udid, &input, cx),
             FromPhone::Stats { watch } => self.watch_stats(client, watch, cx),
+            message @ (FromPhone::ListFiles { .. }
+            | FromPhone::ReadFile { .. }
+            | FromPhone::WriteFile { .. }
+            | FromPhone::FileOp { .. }
+            | FromPhone::WatchFiles { .. }
+            | FromPhone::Stage { .. }
+            | FromPhone::Revert { .. }) => self.answer_files(client, message, cx),
             FromPhone::ClosePane { pane } => match find(&pane, cx) {
                 // The shell ends, and the pane with it, as when it's closed here.
                 Some((_, _, found)) => found.view.update(cx, |view, _| view.kill()),

@@ -677,3 +677,32 @@ they move and every 10 while they don't. `watch:false`, or the connection closin
 - `thermal` is macOS's thermal state: `nominal`, `fair`, `serious` (the Mac slows itself down) or
   `critical`. Exact temperatures need an administrator and aren't sent.
 - A part that couldn't be read is left out.
+
+## A repo's files
+
+Another Mac's Akyba shows this Mac's repos as its own (Machines): their trees, their files in its
+editor, and their changes to stage or revert. A `root` is a repo's id from `panes`, or the folder
+of one of that repo's panes (a worktree); every `path` and `dir` is relative to it. Paths are
+resolved on this Mac, links included, and anything that leaves the root, or reaches into `.git`, is
+refused. Only a device that was allowed (a Mac or a phone) is heard, the same trust as typing into
+a terminal.
+
+| Sends                                                | Akyba answers                                                                                               |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `list_files` `{root, dir}`                           | `files` `{root, dir, entries, truncated}`: folders first, by name; each `{name, kind, state?, ignored?}`    |
+| `read_file` `{root, path}`                           | `file_text` `{root, path, text, version}`, or `failed` (too big, not text, not there)                       |
+| `write_file` `{root, path, text, version?, format?}` | `file_written` `{root, path, version, text?}`, or `failed` when the file changed since `version`            |
+| `watch_files` `{root, watch}`                        | while watched, `files_changed` `{root, paths}` a moment after files change                                  |
+| `file_op` `{root, op, path, to?}`                    | makes a file or folder, renames one, or moves one to the Trash; `failed` when it can't; watchers hear of it |
+| `stage` `{pane, paths, on}`                          | stages (`on`) or unstages files in the pane's checkout, then `changes`                                      |
+| `revert` `{pane, paths}`                             | throws away their uncommitted changes (ask the person first), then `changes`                                |
+
+- `kind` is `file` or `dir`; `state` is `added`, `modified`, `deleted`, `untracked` or `conflicted`
+  (a folder: `modified` when something inside it changed); `ignored` when git ignores it. At most
+  2,000 entries, `truncated` when there were more.
+- `version` is the SHA-256 of the file's bytes, in hex. A save carries the version it was read at
+  (none for a new file); if the file moved on since, nothing is written and `failed` says "It
+  changed since you opened it", so an agent's edit is never overwritten.
+- A file is opened as text up to 2 MB. With `format`, the repo's own formatter runs on the saved
+  file, as format-on-save does here, and `text` comes back when it changed it.
+- `op` is `new_file`, `new_folder`, `rename` (`to`: the new name, in the same folder) or `delete`.

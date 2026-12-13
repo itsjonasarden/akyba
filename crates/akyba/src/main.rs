@@ -35,6 +35,7 @@ mod palette;
 mod phone;
 mod phone_agents;
 mod phone_data;
+mod phone_files;
 mod phone_sim;
 mod phone_upload;
 mod pictures_view;
