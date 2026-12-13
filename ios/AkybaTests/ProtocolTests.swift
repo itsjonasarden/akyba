@@ -183,6 +183,14 @@ struct ProtocolTests {
         #expect(fallback == .codex)
     }
 
+    @Test func readsAntigravityAndSkipsAgentsItDoesNotKnow() throws {
+        let message = try JSONDecoder().decode(MacMessage.self, from: Data(#"{"type":"panes","repos":[],"panes":[],"agents":["claude","antigravity","newcomer"],"default_agent":"antigravity"}"#.utf8))
+        guard case .panes(_, _, let agents, let fallback) = message else { Issue.record("not panes"); return }
+        #expect(agents == [.claude, .antigravity])
+        #expect(fallback == .antigravity)
+        #expect(Agent.antigravity.displayName == "Antigravity")
+    }
+
     @Test func countsWorkingAgentsInWords() {
         #expect(AgentsActivity.ContentState(needsYou: 0, working: 11, yourTurn: 0, focus: nil).sentence == "11 agents working")
         #expect(AgentsActivity.ContentState(needsYou: 0, working: 1, yourTurn: 0, focus: nil).sentence == "1 agent working")

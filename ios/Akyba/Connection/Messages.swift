@@ -309,11 +309,13 @@ nonisolated extension MacMessage: Decodable {
 nonisolated enum Agent: String, Codable, Equatable, Sendable, CaseIterable {
     case claude
     case codex
+    case antigravity
 
     var displayName: String {
         switch self {
         case .claude: "Claude Code"
         case .codex: "Codex"
+        case .antigravity: "Antigravity"
         }
     }
 

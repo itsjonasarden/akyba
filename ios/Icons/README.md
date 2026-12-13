@@ -3,4 +3,5 @@ Lucide's 24-unit grid. `scripts/ios-icons.mjs` puts them in the app's asset cata
 icons, which it sharpens with the Mac's own code.
 
 `claude.svg` and `codex.svg` are the agents' own marks (Claude's and OpenAI's), from Simple Icons
-(CC0), used only to name the agent a pane or a button runs. The marks belong to Anthropic and OpenAI.
+(CC0), and `antigravity.svg` is Antigravity's, the same file as the Mac's; all are used only to name
+the agent a pane or a button runs. The marks belong to Anthropic, OpenAI and Google.
