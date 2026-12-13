@@ -101,6 +101,8 @@ fn open_dialog(
         let Some(workspace) = workspace.upgrade() else { return dialog };
         let query = search.read(cx).value().to_string();
         let rows = picks(&workspace, &query, cx);
+        // On a linked Mac's repo, the agent starts on that Mac.
+        let on = workspace.read(cx).remote_machine_name(cx);
         let state = workspace.read(cx).tracker();
         let note = if let Some(problem) = state.problem().map(str::to_owned).filter(|_| state.connected()) {
             Some(problem)
@@ -125,14 +127,15 @@ fn open_dialog(
             // whole.
             .on_modifiers_changed(|_, window, _| window.refresh())
             // The field, and the rows under it, on the dialog's one inset and the field's width.
+            // Groups and the other repos here are this Mac's: none of it applies on another Mac.
             .child(
                 div()
                     .relative()
                     .child(crate::chrome::input(&search).px(len(FIELD_INSET)))
-                    .child(field_chips(&workspace, cx)),
+                    .children(on.is_none().then(|| field_chips(&workspace, cx))),
             )
-            .children(also_in_row(&workspace, cx))
-            .children(note.map(|note| {
+            .children(on.is_none().then(|| also_in_row(&workspace, cx)).flatten())
+            .children(note.filter(|_| on.is_none()).map(|note| {
                 div()
                     .py(len(space::SPACE_4))
                     .text_scale(text::BODY)
@@ -141,17 +144,17 @@ fn open_dialog(
             }))
             .child(list(&workspace, &rows, alt, cx));
         OPEN.with_borrow_mut(|open| *open = Some((handle, confirm.clone())));
-        crate::chrome::dialog(
-            dialog,
-            if ISSUES_ONLY.get() { "Start on an issue" } else { "New agent" },
-            akyba_design::size::DIALOG_MEDIUM,
-            content,
-        )
-        .on_ok(move |_, window, cx| {
-            confirmed(&confirm, crate::agent_choice::current(cx), window, cx);
-            false
-        })
-        .on_close(|_, _, _| OPEN.with_borrow_mut(|open| *open = None))
+        let title: gpui_kit::SharedString = match on {
+            Some(on) => format!("New agent on {on}").into(),
+            None if ISSUES_ONLY.get() => "Start on an issue".into(),
+            None => "New agent".into(),
+        };
+        crate::chrome::dialog(dialog, title, akyba_design::size::DIALOG_MEDIUM, content)
+            .on_ok(move |_, window, cx| {
+                confirmed(&confirm, crate::agent_choice::current(cx), window, cx);
+                false
+            })
+            .on_close(|_, _, _| OPEN.with_borrow_mut(|open| *open = None))
     });
 }
 
@@ -355,7 +358,9 @@ enum Pick {
 /// The rows for `query`: the tickets it matches, and the typed name as work of its own, first when
 /// no ticket matches so that Return starts it.
 fn picks(workspace: &Entity<Workspace>, query: &str, cx: &App) -> Vec<Pick> {
-    let tickets = workspace.read(cx).tickets_here().iter().filter(|ticket| ticket.matches(query)).cloned();
+    // This Mac's tickets don't start on another Mac: there, only a name or the agent on its own.
+    let remote = workspace.read(cx).remote_machine_name(cx).is_some();
+    let tickets = workspace.read(cx).tickets_here().iter().filter(|ticket| !remote && ticket.matches(query)).cloned();
     let mut picks: Vec<Pick> = tickets.map(|ticket| Pick::Ticket(Box::new(ticket))).collect();
     let name = query.trim();
     if !ISSUES_ONLY.get() && !git::branch_for(name).is_empty() {

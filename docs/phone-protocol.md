@@ -136,15 +136,16 @@ with `unpaired`. Binary frames are ignored.
 
 ## Doing things
 
-| Phone sends                          | What happens                                                                                    |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| `answer` `{pane, allow}`             | allows or refuses the agent's permission, with the agent's own keys                             |
-| `choose` `{pane, key}`               | picks one of the answers the agent shows (`waiting.choices`), by its key                        |
-| `fix_ci` `{pane}`                    | sends the pull request's failed checks to the pane's agent                                      |
-| `send_review_comments` `{pane}`      | sends the open review comments to the pane's agent                                              |
-| `send_check_failure` `{pane, check}` | sends a failed check run to the pane's agent                                                    |
-| `new_pane` `{repo, agent}`           | opens a pane in that repo (`agent`: `claude`, `codex` or `null` for a shell); `opened` `{pane}` |
-| `close_pane` `{pane}`                | closes the pane, its program stopped; ask the person first. `closed` `{pane}` follows           |
+| Phone sends                          | What happens                                                                                                                 |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `answer` `{pane, allow}`             | allows or refuses the agent's permission, with the agent's own keys                                                          |
+| `choose` `{pane, key}`               | picks one of the answers the agent shows (`waiting.choices`), by its key                                                     |
+| `fix_ci` `{pane}`                    | sends the pull request's failed checks to the pane's agent                                                                   |
+| `send_review_comments` `{pane}`      | sends the open review comments to the pane's agent                                                                           |
+| `send_check_failure` `{pane, check}` | sends a failed check run to the pane's agent                                                                                 |
+| `new_pane` `{repo, agent}`           | opens a pane in that repo (`agent`: `claude`, `codex` or `null` for a shell); `opened` `{pane}`                              |
+| `close_pane` `{pane}`                | closes the pane, its program stopped; ask the person first. `closed` `{pane}` follows                                        |
+| `start_named` `{repo, name, agent?}` | starts work named by hand, as New agent does with a typed name: its own worktree, set up, the agent in it; `opened` `{pane}` |
 
 ## Pushes
 

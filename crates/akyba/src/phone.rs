@@ -809,6 +809,21 @@ impl Phones {
                     }
                 }
             }
+            FromPhone::StartNamed { repo, name, agent } => {
+                let agent = agent
+                    .as_deref()
+                    .and_then(protocol::agent_named)
+                    .unwrap_or_else(|| crate::agent_choice::current(cx));
+                match start_named(Path::new(&repo), &name, agent, cx) {
+                    Some(pane) => {
+                        self.send(client, &ToPhone::Opened { pane });
+                        self.send_list_if_changed(cx);
+                    }
+                    None => {
+                        self.send(client, &ToPhone::Failed { message: "That repository isn't open any more.".into() });
+                    }
+                }
+            }
             FromPhone::Image { pane, id } => {
                 let (_, session) = reading(&pane, cx);
                 crate::phone_data::image(Rc::clone(&self.server), client, pane, session, id, cx);
@@ -1675,6 +1690,18 @@ fn start_ticket(repo: &Path, key: &str, agent: akyba_core::agents::Agent, cx: &m
     let tab = window
         .update(cx, |_, window, cx| {
             workspace.update(cx, |workspace, cx| workspace.start_ticket_in(repo, key, agent, window, cx))
+        })
+        .ok()
+        .flatten()?;
+    Some(pane_id(window, tab))
+}
+
+/// Starts work named by hand in `repo`, as New agent would with a typed name; the pane's id.
+fn start_named(repo: &Path, name: &str, agent: akyba_core::agents::Agent, cx: &mut App) -> Option<String> {
+    let (window, workspace) = workspace_of(repo, cx)?;
+    let tab = window
+        .update(cx, |_, window, cx| {
+            workspace.update(cx, |workspace, cx| workspace.start_named_in(repo, name, agent, window, cx))
         })
         .ok()
         .flatten()?;

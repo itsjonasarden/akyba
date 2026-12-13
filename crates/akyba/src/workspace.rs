@@ -2623,6 +2623,9 @@ impl Workspace {
     /// Starts `agent` in a new pane with no task and no worktree, where new terminals open; with
     /// `None`, the pane is a plain terminal.
     pub fn start_here(&mut self, agent: Option<Agent>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.start_on_remote(None, agent, cx) {
+            return;
+        }
         self.group_for_work("", window, cx);
         self.opening_for = agent.map(|agent| (agent, None));
         if let Some(tab) = self.open_terminal(Placement::New, window, cx)
@@ -2632,9 +2635,44 @@ impl Workspace {
         }
     }
 
+    /// Starts `agent` on work named by hand in `repo`, for another Mac or a phone: the new pane
+    /// goes on that repo's grid, whichever is showing.
+    pub fn start_named_in(
+        &mut self,
+        repo: &Path,
+        name: &str,
+        agent: Agent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<TabId> {
+        self.start_work(repo, (name, name), Some(agent), true, window, cx)
+    }
+
+    /// The linked Mac whose repo shows, by name: New agent starts there then.
+    pub fn remote_machine_name(&self, cx: &gpui_kit::App) -> Option<String> {
+        let (key, _) = self.remote.as_ref()?;
+        crate::machines::get(*key, cx).map(|machine| machine.saved.name.clone())
+    }
+
+    /// Starts an agent on the linked Mac whose repo shows: on named work, or on its own.
+    fn start_on_remote(&self, name: Option<&str>, agent: Option<Agent>, cx: &mut Context<Self>) -> bool {
+        let Some((key, repo)) = self.remote.clone() else { return false };
+        let agent = agent.map(|agent| akyba_core::phone::protocol::agent_name(agent).to_owned());
+        let message = match name {
+            Some(name) => akyba_core::phone::protocol::FromPhone::StartNamed { repo, name: name.to_owned(), agent },
+            None => akyba_core::phone::protocol::FromPhone::NewPane { repo, agent, group: None },
+        };
+        crate::machines::tell(key, &message, cx);
+        true
+    }
+
     /// Starts an agent (or only a shell) on work named by hand (`fix-login`), with no tracker:
-    /// always in a worktree of its own, which is the point of naming it.
+    /// always in a worktree of its own, which is the point of naming it. On a linked Mac's repo,
+    /// it starts there.
     pub fn start_named(&mut self, name: &str, agent: Option<Agent>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.start_on_remote(Some(name), agent, cx) {
+            return;
+        }
         self.group_for_work(name, window, cx);
         let repo = self.project.clone();
         self.start_work(&repo, (name, name), agent, true, window, cx);
@@ -7424,17 +7462,15 @@ impl Workspace {
                     .text_color(theme::color(color::INK))
                     .child(status_dot(state))
                     .child(div().min_w_0().truncate().child(pane.name.clone()))
+                    // The Mac it runs on, as a tag after its name, with the Mac's mark.
                     .child(
                         div()
                             .flex()
                             .flex_none()
                             .items_center()
                             .gap(len(space::SPACE_1))
-                            .text_scale(text::META)
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(theme::color(color::INK_FAINT))
                             .child(chrome::icon("monitor", icon::XS, theme::color(color::INK_FAINT)))
-                            .child(machine.to_owned()),
+                            .child(chrome::tag(machine.to_owned())),
                     ),
             )
             .child(
@@ -7724,6 +7760,14 @@ impl Workspace {
             })
         });
         let Some((pane, permission)) = first else { return };
+        if what == "new-agent" {
+            crate::ticket_picker::open(cx.weak_entity(), false, window, cx);
+            return;
+        }
+        if let Some(name) = what.strip_prefix("start:") {
+            self.start_named(name, Some(crate::agent_choice::current(cx)), window, cx);
+            return;
+        }
         if let Some(path) = what.strip_prefix("diff:") {
             self.focus_remote(key, &pane, window, cx);
             crate::machines::tell(

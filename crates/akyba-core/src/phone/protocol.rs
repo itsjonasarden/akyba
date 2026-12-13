@@ -210,6 +210,14 @@ pub enum FromPhone {
     },
     /// Starts (`watch: true`) or stops the Mac's stats: CPU, memory, network, disk and heat.
     Stats { watch: bool },
+    /// Starts `agent` (else the one the Mac starts) on work named by hand in a repo, as the Mac's
+    /// New agent does with a typed name: a worktree of its own, set up, the agent started in it.
+    StartNamed {
+        repo: String,
+        name: String,
+        #[serde(default)]
+        agent: Option<String>,
+    },
     /// Closes a pane, as its × does once the person said yes: its program stops.
     ClosePane { pane: String },
 }
