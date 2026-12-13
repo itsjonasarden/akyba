@@ -2063,10 +2063,21 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((key, repo)) = self.remote.clone() else {
+        if self.remote.is_none() {
             self.start_pull_request(pr, agent, window, cx);
             return;
-        };
+        }
+        self.start_pull_request_anywhere_now(&pr, agent, cx);
+    }
+
+    /// Starts an agent on a pull request on the linked Mac showing, in the group showing there.
+    fn start_pull_request_anywhere_now(
+        &mut self,
+        pr: &akyba_core::open_pull_requests::OpenPullRequest,
+        agent: Agent,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((key, repo)) = self.remote.clone() else { return };
         let start = akyba_core::phone::protocol::FromPhone::StartPullRequest {
             repo: repo.clone(),
             number: pr.number,
@@ -2082,6 +2093,76 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// Asks for a new group's name on the linked Mac (`suggested` filled in), makes it there, and
+    /// once that Mac lists it, starts an agent on `pr` in it and shows it.
+    pub fn start_pull_request_in_new_remote_group(
+        pr: akyba_core::open_pull_requests::OpenPullRequest,
+        agent: Agent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let suggested = format!("#{} {}", pr.number, pr.title);
+        let weak = cx.weak_entity();
+        crate::files_view::ask_name(
+            "New group",
+            String::new(),
+            suggested,
+            "Create group",
+            window,
+            cx,
+            move |typed, _, cx| {
+                let name = akyba_core::groups::name(&typed).ok_or("Give the group a name.")?;
+                let pr = pr.clone();
+                let _ = weak.update(cx, |this, cx| this.start_in_new_remote_group(pr, agent, name, cx));
+                Ok(())
+            },
+        );
+    }
+
+    /// Makes the group `name` on the linked Mac showing and, once that Mac lists it (a new group by
+    /// that name, within ten seconds), starts an agent on `pr` in it and shows it.
+    pub fn start_in_new_remote_group(
+        &mut self,
+        pr: akyba_core::open_pull_requests::OpenPullRequest,
+        agent: Agent,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((key, repo)) = self.remote.clone() else { return };
+        let known: Vec<String> = Self::remote_groups(key, &repo, cx).into_iter().map(|(id, _)| id).collect();
+        let new_group =
+            akyba_core::phone::protocol::FromPhone::NewGroup { repo: repo.clone(), name: name.clone(), pane: None };
+        crate::machines::tell(key, &new_group, cx);
+        cx.spawn(async move |this, cx| {
+            for _ in 0..40 {
+                cx.background_executor().timer(Duration::from_millis(250)).await;
+                let found = cx.update(|cx| {
+                    Self::remote_groups(key, &repo, cx)
+                        .into_iter()
+                        .find(|(id, named)| *named == name && !known.contains(id))
+                        .map(|(id, _)| id)
+                });
+                if let Some(group) = found {
+                    let _ = this.update(cx, |this, cx| {
+                        this.remote_group = Some(group);
+                        this.start_pull_request_anywhere_now(&pr, agent, cx);
+                        cx.notify();
+                    });
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// A linked Mac's repo's groups, by id and name.
+    fn remote_groups(key: u64, repo: &str, cx: &gpui_kit::App) -> Vec<(String, String)> {
+        crate::machines::get(key, cx)
+            .and_then(|machine| machine.repos.iter().find(|known| known.id == repo))
+            .map(|known| known.groups.iter().map(|group| (group.id.clone(), group.name.clone())).collect())
+            .unwrap_or_default()
     }
 
     /// Shows one of the linked Mac's panes, in its group, with the keyboard.
