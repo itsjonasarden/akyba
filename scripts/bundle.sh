@@ -48,6 +48,7 @@ bundle() {
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSLocalNetworkUsageDescription</key><string>Akyba finds your other Macs, and lets your phone find this one, on the local network.</string>
   <!-- Updates: the newest GitHub release's feed, signed with the key in the publisher's keychain;
        checked once a day, so an update put off with Remind me later comes back the next day. -->
   <key>SUFeedURL</key><string>https://github.com/itsjonasarden/akyba/releases/latest/download/appcast-$kind.xml</string>
