@@ -21,7 +21,7 @@ use tungstenite::{Message, WebSocket};
 const AGENTS: [&str; 3] = ["claude", "codex", "antigravity"];
 
 /// The scenarios, in the order they run; their names are the table's columns, the same on the phone.
-const SCENARIOS: [&str; 12] = [
+const SCENARIOS: [&str; 13] = [
     "start",
     "idle",
     "reply",
@@ -34,6 +34,7 @@ const SCENARIOS: [&str; 12] = [
     "name",
     "scroll",
     "ticket",
+    "resume",
 ];
 
 /// The Codex model the matrix runs, unless `AKYBA_TEST_CODEX_MODEL` names another: a Sol model.
@@ -333,30 +334,54 @@ fn free_port() -> Result<u16, String> {
 }
 
 /// Starts Akyba offscreen with its phone server on `port`, over `repo`, in settings of its own.
-fn start_akyba(binary: &Path, repo: &Path, root: &Path, port: u16) -> Result<Child, String> {
+fn start_akyba(binary: &Path, repo: &Path, root: &Path, port: u16, fresh: bool) -> Result<Child, String> {
     let data = root.join("user-data");
     std::fs::create_dir_all(&data).map_err(|error| error.to_string())?;
-    // The test's own settings: Codex on the model the matrix is meant to run, and Claude Code asking
-    // before it acts (an account may have it decide for itself), so permissions reach the phone.
-    let model = std::env::var("AKYBA_TEST_CODEX_MODEL").unwrap_or_else(|_| CODEX_MODEL.to_owned());
-    let settings = json!({ "agent_commands": {
-        "claude": "claude --permission-mode default",
-        "codex": format!("codex -m {model}"),
-    } });
-    std::fs::write(data.join("settings.json"), settings.to_string()).map_err(|error| error.to_string())?;
-    let log = std::fs::File::create(root.join("akyba.log")).map_err(|error| error.to_string())?;
+    if fresh {
+        // The test's own settings: Codex on the model the matrix is meant to run, and Claude Code
+        // asking before it acts (an account may have it decide for itself), so permissions reach
+        // the phone. Started again, it keeps them.
+        let model = std::env::var("AKYBA_TEST_CODEX_MODEL").unwrap_or_else(|_| CODEX_MODEL.to_owned());
+        let settings = json!({ "agent_commands": {
+            "claude": "claude --permission-mode default",
+            "codex": format!("codex -m {model}"),
+        } });
+        std::fs::write(data.join("settings.json"), settings.to_string()).map_err(|error| error.to_string())?;
+    }
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.join("akyba.log"))
+        .map_err(|error| error.to_string())?;
     let errors = log.try_clone().map_err(|error| error.to_string())?;
-    Command::new(binary)
-        .env("AKYBA_USER_DATA", &data)
+    spawn(binary, repo, &data, port, log, errors, fresh)
+}
+
+/// Starts the Akyba binary itself: with no panes at first, or (`fresh` false) with the ones it
+/// saved, to see agents resume.
+fn spawn(
+    binary: &Path,
+    repo: &Path,
+    data: &Path,
+    port: u16,
+    log: std::fs::File,
+    errors: std::fs::File,
+    fresh: bool,
+) -> Result<Child, String> {
+    let mut command = Command::new(binary);
+    if fresh {
+        command.env("AKYBA_PANES", "0");
+    }
+    command
+        .env("AKYBA_USER_DATA", data)
         .env("AKYBA_PROJECT", repo)
-        .env("AKYBA_PANES", "0")
         .env("AKYBA_PHONE", "1")
         .env("AKYBA_PHONE_ADDRESS", "::1")
         .env("AKYBA_PHONE_PORT", port.to_string())
         .env("AKYBA_PHONE_ANSWER", "allow")
         .env("AKYBA_PHONE_ANSWER_AFTER", "1")
         .env("AKYBA_FAKE_TICKETS", "1")
-        // An automated run stays offscreen and never takes the keyboard; this is its time limit.
+        // An automated run never takes the keyboard; this is its time limit.
         .env("AKYBA_QUIT_AFTER", "5400")
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(errors))
@@ -365,12 +390,46 @@ fn start_akyba(binary: &Path, repo: &Path, root: &Path, port: u16) -> Result<Chi
 }
 
 /// Pairs the way a phone does, with the Mac saying yes on its own.
-fn pair(phone: &mut Phone) -> Result<(), String> {
+/// Pairs the way a phone does, with the Mac saying yes on its own; the token, to come back with.
+fn pair(phone: &mut Phone) -> Result<String, String> {
     phone.send(&json!({"type": "pair", "name": "Agents test"}));
-    phone.take("paired", Duration::from_secs(30), |_| true).ok_or("the Mac never paired")?;
+    let paired = phone.take("paired", Duration::from_secs(30), |_| true).ok_or("the Mac never paired")?;
     phone
         .wait_for(Duration::from_secs(30), |phone| (!phone.agents.is_empty() || !phone.panes.is_empty()).then_some(()));
-    Ok(())
+    Ok(paired["token"].as_str().unwrap_or_default().to_owned())
+}
+
+/// The Akyba under test, and what it takes to start it again: its folders, its port, and the
+/// phone's token.
+struct Spike {
+    binary: PathBuf,
+    repo: PathBuf,
+    root: PathBuf,
+    port: u16,
+    child: Child,
+    token: String,
+    /// The agents it found the first time, to find again.
+    agents: Vec<String>,
+}
+
+impl Spike {
+    /// Quits Akyba and starts it again as it was left, and connects again as the same phone.
+    fn restart(&mut self) -> Result<Phone, String> {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        self.child = start_akyba(&self.binary, &self.repo, &self.root, self.port, false)?;
+        let log = std::fs::OpenOptions::new()
+            .append(true)
+            .open(self.root.join("phone.log"))
+            .map_err(|error| error.to_string())?;
+        let mut phone = Phone::connect(self.port, log)?;
+        phone.send(&json!({"type": "hello", "token": self.token}));
+        // Until it has looked again, Akyba offers Claude Code alone: wait for the agents it had.
+        phone
+            .wait_for(Duration::from_secs(60), |phone| (phone.agents == self.agents).then_some(()))
+            .ok_or("the phone wasn't let in again, or the agents didn't come back")?;
+        Ok(phone)
+    }
 }
 
 /// A small red picture, as PNG bytes, for the agent to describe.
@@ -421,6 +480,7 @@ fn crc32(bytes: &[u8]) -> u32 {
 /// One agent's run through the scenarios, sharing its pane where it can.
 struct Run<'a> {
     phone: &'a mut Phone,
+    spike: &'a mut Spike,
     agent: &'a str,
     repo: &'a Path,
     pane: Option<String>,
@@ -448,6 +508,7 @@ impl Run<'_> {
             "name" => self.name(),
             "scroll" => self.scroll(),
             "ticket" => self.ticket(),
+            "resume" => self.resume(),
             _ => Err(Outcome::Fail("unknown scenario".into())),
         };
         result.err().unwrap_or(Outcome::Pass)
@@ -703,6 +764,35 @@ impl Run<'_> {
         }
     }
 
+    /// Quits Akyba and starts it again: the agent's pane comes back, its session resumed, with
+    /// what was said before it.
+    fn resume(&mut self) -> Result<(), Outcome> {
+        self.pane()?;
+        *self.phone = self.spike.restart().map_err(Outcome::Fail)?;
+        let agent = self.agent;
+        let pane = self
+            .phone
+            .wait_for(Duration::from_secs(60), |phone| {
+                phone
+                    .panes
+                    .iter()
+                    .find(|pane| pane["agent"] == agent && pane["details"]["ticket"].is_null())
+                    .and_then(|pane| pane["id"].as_str())
+                    .map(str::to_owned)
+            })
+            .ok_or_else(|| Outcome::Fail(format!("no {agent} pane came back")))?;
+        self.phone.send(&json!({"type": "chat", "pane": pane, "follow": true}));
+        let back = self.phone.wait_for(Duration::from_secs(120), |phone| {
+            let state = phone.state(&pane);
+            if state == "needs_you" {
+                phone.answer_waiting(&pane);
+            }
+            phone.said(&pane, "you").iter().any(|text| text.contains("READY")).then_some(())
+        });
+        self.pane = Some(pane);
+        back.ok_or_else(|| Outcome::Fail("the pane came back without its conversation".into()))
+    }
+
     /// Whether the wheel over the pane on the Mac has something to scroll: the program takes the
     /// mouse (SGR reports), or it draws inline and what it said is in the pane's scrollback. In the
     /// alternate screen without the mouse, the wheel can only send arrow keys.
@@ -792,15 +882,26 @@ fn run(binary: &Path, agents: &[&str]) -> Result<bool, String> {
     let repo = made_up_repo(&root)?;
     let port = free_port()?;
     eprintln!("Akyba on [::1]:{port}, over {}; logs in {}", repo.display(), root.display());
-    let mut akyba = start_akyba(binary, &repo, &root, port)?;
+    let child = start_akyba(binary, &repo, &root, port, true)?;
+    let mut spike = Spike {
+        binary: binary.to_owned(),
+        repo: repo.clone(),
+        root: root.clone(),
+        port,
+        child,
+        token: String::new(),
+        agents: Vec::new(),
+    };
     let result: Result<Vec<(&str, Vec<Outcome>)>, String> = (|| {
         let log = std::fs::File::create(root.join("phone.log")).map_err(|error| error.to_string())?;
         let mut phone = Phone::connect(port, log)?;
-        pair(&mut phone)?;
+        spike.token = pair(&mut phone)?;
+        phone.wait_for(Duration::from_secs(30), |phone| (phone.agents.len() > 1).then_some(()));
+        spike.agents.clone_from(&phone.agents);
         let mut table: Vec<(&str, Vec<Outcome>)> = Vec::new();
         for agent in agents {
             let outcomes = if phone.agents.iter().any(|ready| ready == agent) {
-                let mut run = Run { phone: &mut phone, agent, repo: &repo, pane: None };
+                let mut run = Run { phone: &mut phone, spike: &mut spike, agent, repo: &repo, pane: None };
                 SCENARIOS
                     .iter()
                     .map(|scenario| {
@@ -821,8 +922,8 @@ fn run(binary: &Path, agents: &[&str]) -> Result<bool, String> {
         }
         Ok(table)
     })();
-    let _ = akyba.kill();
-    let _ = akyba.wait();
+    let _ = spike.child.kill();
+    let _ = spike.child.wait();
     let table = result?;
     print_table(&table);
     Ok(table.iter().any(|(_, outcomes)| outcomes.iter().any(|outcome| matches!(outcome, Outcome::Fail(_)))))
