@@ -13,7 +13,7 @@ use akyba_core::usage::{self, Limit};
 use akyba_design::space;
 use gpui_kit::{
     App, AppContext as _, Bounds, FontWeight, Global, Hsla, IntoElement, ParentElement as _, PathBuilder, Pixels,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point, px,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 
 use crate::theme::TypeScale as _;
@@ -254,8 +254,22 @@ pub fn render(cx: &App) -> Option<impl IntoElement> {
     let titled = plans.len() > 1;
     let mut card = card;
     for (name, limits) in plans {
-        let title =
-            div().relative().text_scale(text::META).text_color(white(0.62)).child(if titled { name } else { "Usage" });
+        let agent = if name == "Codex" { akyba_core::agents::Agent::Codex } else { akyba_core::agents::Agent::Claude };
+        let title = div()
+            .relative()
+            .flex()
+            .items_center()
+            .gap(len(space::SPACE_2))
+            .text_scale(text::META)
+            .text_color(white(0.62))
+            // Two plans are told apart by their agents' marks alone; one is "Usage".
+            .map(|title| {
+                if titled {
+                    title.child(crate::chrome::agent_mark(agent, akyba_design::icon::SM, white(0.62)))
+                } else {
+                    title.child("Usage")
+                }
+            });
         card = card.child(title).child(limit_rows(&limits));
     }
     Some(card)

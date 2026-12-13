@@ -55,6 +55,44 @@ pub fn icon(name: &str, size: f32, color: gpui_kit::Hsla) -> impl IntoElement {
     svg().path(SharedString::from(format!("icons-sharp/{name}.svg"))).size(px(size)).flex_none().text_color(color)
 }
 
+/// An agent's mark: its maker's logo, `size` square, in one colour. Claude Code's and Codex's are
+/// filled shapes, so no theme sharpens them as it does the icons.
+pub fn agent_mark(agent: akyba_core::agents::Agent, size: f32, color: gpui_kit::Hsla) -> impl IntoElement {
+    let path = match agent {
+        akyba_core::agents::Agent::Claude => "brand/claude.svg",
+        akyba_core::agents::Agent::Codex => "brand/codex.svg",
+    };
+    svg().path(path).size(px(size)).flex_none().text_color(color)
+}
+
+/// An agent's mark where it's picked: larger than an icon (12pt), since the mark alone names the
+/// agent there, its name only in the tooltip.
+pub const AGENT_MARK: f32 = 16.;
+
+/// Picks an agent by its mark alone: one square item per agent at control height, the chosen one
+/// in ink on the selected fill, the rest muted; each says its agent's name in its tooltip.
+pub fn agent_switch(
+    id: &'static str,
+    agents: &[akyba_core::agents::Agent],
+    chosen: akyba_core::agents::Agent,
+    pick: impl Fn(akyba_core::agents::Agent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let pick = std::rc::Rc::new(pick);
+    let mut track = track().p(len(space::SPACE_0));
+    for &agent in agents {
+        let pick = std::rc::Rc::clone(&pick);
+        let on = agent == chosen;
+        track = track.child(
+            track_item((id, agent as usize), on)
+                .w(len(CONTROL_HEIGHT))
+                .child(agent_mark(agent, AGENT_MARK, theme::color(if on { color::INK } else { color::INK_MUTED })))
+                .tooltip(tip(agent.name()))
+                .on_click(move |_, window, cx| pick(agent, window, cx)),
+        );
+    }
+    track.into_any_element()
+}
+
 /// The theme: what every component here draws by. Components ask it which version of themselves
 /// to draw, never which theme is on.
 pub fn look() -> &'static Look {

@@ -100,6 +100,9 @@ const ICONS: &[(&str, &[u8])] = &[
     ("icons/pencil.svg", include_bytes!("../assets/icons/pencil.svg")),
     // Akyba's own mark, outside `icons/` so no theme sharpens it.
     ("brand/akyba.svg", include_bytes!("../assets/brand/akyba.svg")),
+    // The agents' makers' marks (Simple Icons, CC0): filled shapes, drawn as they are.
+    ("brand/claude.svg", include_bytes!("../assets/brand/claude.svg")),
+    ("brand/codex.svg", include_bytes!("../assets/brand/codex.svg")),
 ];
 
 pub struct Assets;

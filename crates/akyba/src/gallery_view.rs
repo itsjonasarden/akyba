@@ -330,6 +330,13 @@ fn tracks() -> impl IntoElement {
                 .child(chrome::track_item("one", true).px(len(space::SPACE_3)).child("Unified"))
                 .child(chrome::track_item("two", false).px(len(space::SPACE_3)).child("Split")),
         )
+        // The agents by their marks, as every place that picks one shows them.
+        .child(chrome::agent_switch(
+            "gallery-agent",
+            &akyba_core::agents::Agent::ALL,
+            akyba_core::agents::Agent::Claude,
+            |_, _, _| {},
+        ))
         .child(
             chrome::tab_row()
                 .child(chrome::tab("files", true).px(len(space::SPACE_4)).child("Files"))

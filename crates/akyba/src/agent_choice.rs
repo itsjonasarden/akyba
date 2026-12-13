@@ -6,10 +6,7 @@ use std::time::Duration;
 
 use akyba_core::agents::{self, Agent, Found};
 use akyba_design::{color, space};
-use gpui_kit::{
-    App, AppContext as _, Global, IntoElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
-    div,
-};
+use gpui_kit::{App, AppContext as _, Global, IntoElement as _, ParentElement as _, Styled as _, div};
 
 use crate::settings;
 use crate::theme::TypeScale as _;
@@ -154,25 +151,15 @@ pub fn row(id: &'static str, label: &'static str, cx: &App) -> Option<gpui_kit::
     )
 }
 
-/// The switch alone: a track with one item per ready agent, the current one raised.
+/// The switch alone: each ready agent by its mark, the current one raised; picking one remembers
+/// it. `None` with fewer than two agents ready.
 pub fn switch(id: &'static str, cx: &App) -> Option<gpui_kit::AnyElement> {
     let ready = ready(cx);
     if ready.len() < 2 {
         return None;
     }
-    let current = current(cx);
-    let mut track = crate::chrome::track();
-    for agent in ready {
-        track = track.child(
-            crate::chrome::track_item((id, agent as usize), agent == current)
-                .px(len(space::SPACE_3))
-                .text_scale(text::META)
-                .child(agent.name())
-                .on_click(move |_, window, _| {
-                    remember(agent);
-                    window.refresh();
-                }),
-        );
-    }
-    Some(track.into_any_element())
+    Some(crate::chrome::agent_switch(id, &ready, current(cx), |agent, window, _| {
+        remember(agent);
+        window.refresh();
+    }))
 }

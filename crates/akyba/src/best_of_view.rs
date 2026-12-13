@@ -13,6 +13,7 @@ use akyba_core::worktrees;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
@@ -75,57 +76,103 @@ impl StartView {
 }
 
 impl StartView {
-    /// One switch per attempt, its agent raised: Claude Code against Codex on the same task.
-    fn attempt_agents(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let mut row = div().flex().flex_wrap().items_center().gap(len(space::SPACE_2));
-        for (index, chosen) in self.agents.iter().copied().enumerate() {
-            let mut track = chrome::track();
-            for agent in Agent::ALL {
-                track = track.child(
-                    chrome::track_item(("attempt-agent", index * 10 + agent as usize), chosen == agent)
-                        .px(len(space::SPACE_2))
-                        .text_scale(text::META)
-                        .child(agent.name())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(slot) = this.agents.get_mut(index) {
-                                *slot = agent;
-                            }
-                            cx.notify();
-                        })),
-                );
-            }
-            row = row.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(len(space::SPACE_1))
-                    .child(
+    /// The attempts, a tile each with its agent's mark: clicking a tile gives it the next agent
+    /// ready, its × (on the pointer) takes it away, down to two; + adds one with the agent the Mac
+    /// starts. Claude Code against Codex on the same task is two tiles.
+    fn attempts(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let ready = crate::agent_choice::ready(cx);
+        let switches = ready.len() > 1;
+        let removable = self.agents.len() > 2;
+        let mut row = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(len(space::SPACE_2))
+            .child(div().text_scale(text::LABEL).text_color(theme::color(color::INK_MUTED)).child("Attempts"));
+        for (index, agent) in self.agents.iter().copied().enumerate() {
+            let group = format!("attempt-{index}");
+            let next = ready.iter().position(|ready| *ready == agent).map_or(agent, |at| ready[(at + 1) % ready.len()]);
+            let tip = if switches {
+                format!("Attempt {}: {}. Click for {}", index + 1, agent.name(), next.name())
+            } else {
+                format!("Attempt {}: {}", index + 1, agent.name())
+            };
+            let tile = tile(("attempt", index), switches)
+                .group(group.clone())
+                .child(chrome::agent_mark(agent, chrome::AGENT_MARK, theme::color(color::INK)))
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .when(switches, |tile| {
+                    tile.on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(slot) = this.agents.get_mut(index) {
+                            *slot = next;
+                        }
+                        cx.notify();
+                    }))
+                })
+                .when(removable, |tile| {
+                    tile.child(
                         div()
-                            .text_scale(text::META)
-                            .text_color(theme::color(color::INK_FAINT))
-                            .child(format!("{}", index + 1)),
+                            .id(("attempt-remove", index))
+                            .absolute()
+                            .top(len(-space::SPACE_2))
+                            .right(len(-space::SPACE_2))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(len(akyba_design::size::CONTROL_SMALL))
+                            .rounded(theme::corner(radius::RADIUS_SM))
+                            .border_1()
+                            .border_color(chrome::line::control())
+                            .bg(chrome::dialog_surface())
+                            .cursor_pointer()
+                            .invisible()
+                            .group_hover(group, gpui_kit::Styled::visible)
+                            .child(chrome::icon("x", akyba_design::icon::XS, theme::color(color::INK_MUTED)))
+                            .tooltip(chrome::tip("Remove this attempt"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                if this.agents.len() > 2 && index < this.agents.len() {
+                                    this.agents.remove(index);
+                                }
+                                cx.notify();
+                            })),
                     )
-                    .child(track),
+                });
+            row = row.child(tile);
+        }
+        if self.agents.len() < best_of::MOST {
+            row = row.child(
+                tile("attempt-add", true)
+                    .child(chrome::icon("plus", akyba_design::icon::MD, theme::color(color::INK_MUTED)))
+                    .tooltip(chrome::tip("Add an attempt"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.agents.push(crate::agent_choice::current(cx));
+                        cx.notify();
+                    })),
             );
         }
         row
     }
 }
 
+/// An attempt's square, at control height; `pressable` when clicking it does something.
+fn tile(id: impl Into<gpui_kit::ElementId>, pressable: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(len(chrome::CONTROL_HEIGHT))
+        .rounded(theme::corner(radius::RADIUS_SM))
+        .border_1()
+        .border_color(chrome::line::control())
+        .when(pressable, |tile| tile.cursor_pointer().hover(|s| s.bg(theme::fill_hover())))
+}
+
 impl Render for StartView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let labels: Vec<gpui_kit::SharedString> =
-            (2..=best_of::MOST).map(|count| format!("{count} agents").into()).collect();
-        let view = cx.weak_entity();
-        let counts =
-            chrome::selector("best-of-count", &labels, self.agents.len().saturating_sub(2), move |index, _, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    let last = this.agents.last().copied().unwrap_or(Agent::Claude);
-                    this.agents.resize(index + 2, last);
-                    cx.notify();
-                });
-            });
-        let mixing = crate::agent_choice::ready(cx).len() > 1;
         div()
             .flex()
             .flex_col()
@@ -135,13 +182,12 @@ impl Render for StartView {
                 self.repo_name
             )))
             .child(Textarea::new(&self.task).h(px(140.)))
-            .when(mixing, |view| view.child(self.attempt_agents(cx)))
+            .child(self.attempts(cx))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(len(space::SPACE_2))
-                    .child(counts)
                     .child(
                         div()
                             .flex_1()
