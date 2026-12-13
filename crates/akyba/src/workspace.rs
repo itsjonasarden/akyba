@@ -8212,6 +8212,9 @@ impl Workspace {
             return;
         }
         self.leave_remote(cx);
+        // The pane that had the keyboard isn't drawn now: the window's own focus takes it, so the
+        // menu bar's and the shortcuts' actions still reach the workspace.
+        window.focus(&self.focus, cx);
         crate::machines::show(machine, &repo, true, cx);
         self.linked = Some(Self::linked_root(machine, &repo, window, cx));
         self.remote = Some((machine, repo));
