@@ -193,6 +193,9 @@ pub struct ProjectSettings {
     /// Which tickets the repo shows, per tracker. Nothing saved is everything assigned to you.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub ticket_scope: std::collections::BTreeMap<crate::tracker::Kind, akyba_core::tracker::Scope>,
+    /// The first message an agent started on a pull request gets, with `{number}`, `{title}`,
+    /// `{branch}` and `{url}` filled in; empty starts it without one.
+    pub pull_request_message: String,
 }
 
 impl Default for ProjectSettings {
@@ -203,6 +206,7 @@ impl Default for ProjectSettings {
             antigravity_command: Agent::Antigravity.ticket_command().to_owned(),
             create_worktree: true,
             ticket_scope: std::collections::BTreeMap::new(),
+            pull_request_message: akyba_core::open_pull_requests::FIRST_MESSAGE.to_owned(),
         }
     }
 }

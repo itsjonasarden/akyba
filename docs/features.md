@@ -106,7 +106,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   From a pull request, and Repo → Pull Requests): the repo's open pull requests with their checks,
   author, when they last changed and whether they're drafts. Start checks one's branch out in a
   worktree of its own and starts your agent there, in a pane named after it, in the group showing or
-  a new group; ⌥-click starts the other agent. One a pane already works on says Open.
+  a new group, with a first message asking it to review the pull request (Settings → the repo's
+  settings changes it, or empty starts it with none); ⌥-click starts the other agent. One a pane already works on says Open.
 - Several repos in one window, as tabs in the title bar (the + after them, or ⌘O, adds one). Each
   repo has its own groups and open files, as a browser tab has its own page: click a repo and its terminals and files show,
   while the others' keep running out of sight. A repo whose agent waits for you shows a dot on its

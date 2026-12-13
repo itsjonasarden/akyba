@@ -72,6 +72,23 @@ pub fn branch(pr: &OpenPullRequest) -> String {
     if name.is_empty() { format!("pr-{}", pr.number) } else { name }
 }
 
+/// The first message an agent started on a pull request gets, unless the person changed it.
+pub const FIRST_MESSAGE: &str = "Review pull request #{number} ({title}): read the changes, run the tests, and list the problems. Don't change anything yet.";
+
+/// `template` with the pull request filled in: `{number}`, `{title}`, `{branch}` and `{url}`. Nothing
+/// when it's empty, so the agent starts without a message.
+#[must_use]
+pub fn first_message(template: &str, pull_request: &OpenPullRequest) -> Option<String> {
+    let template = template.trim();
+    (!template.is_empty()).then(|| {
+        template
+            .replace("{number}", &pull_request.number.to_string())
+            .replace("{title}", &pull_request.title)
+            .replace("{branch}", &pull_request.branch)
+            .replace("{url}", &pull_request.url)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,5 +107,30 @@ mod tests {
         assert!(prs[0].updated.is_some());
         assert_eq!(branch(&prs[0]), "abc-236-vat");
         assert_eq!(parse("not json"), []);
+    }
+
+    #[test]
+    fn a_first_message_names_the_pull_request() {
+        let pull_request = OpenPullRequest {
+            number: 168,
+            title: "Filter on every list page".to_owned(),
+            url: "https://github.com/acme/acme-web/pull/168".to_owned(),
+            author: "riley-acme".to_owned(),
+            branch: "abc-244-list-filters".to_owned(),
+            draft: false,
+            checks: Checks::default(),
+            updated: None,
+        };
+        assert_eq!(
+            first_message(FIRST_MESSAGE, &pull_request).as_deref(),
+            Some(
+                "Review pull request #168 (Filter on every list page): read the changes, run the tests, and list the problems. Don't change anything yet."
+            )
+        );
+        assert_eq!(
+            first_message("Check {branch} at {url}", &pull_request).as_deref(),
+            Some("Check abc-244-list-filters at https://github.com/acme/acme-web/pull/168")
+        );
+        assert_eq!(first_message("  ", &pull_request), None);
     }
 }

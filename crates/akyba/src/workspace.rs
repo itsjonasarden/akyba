@@ -1834,7 +1834,10 @@ impl Workspace {
                 let name = format!("#{} {}", pr.number, pr.title);
                 let Some(tab) = this.start_work(&repo, (&branch, &pr.title), None, true, window, cx) else { return };
                 this.names.insert(tab, name);
-                this.type_into(tab, &agent.start(None, settings::shell_quote), cx);
+                // Its first message, as the repo has it, the same for every agent.
+                let template = this.settings.project(&repo).pull_request_message;
+                let message = akyba_core::open_pull_requests::first_message(&template, &pr);
+                this.type_into(tab, &agent.start(message.as_deref(), settings::shell_quote), cx);
             });
         })
         .detach();
