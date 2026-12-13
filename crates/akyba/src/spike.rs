@@ -29,7 +29,8 @@
 //!   shows Changes in the sidebar; `AKYBA_REPO_MENU=1` opens the repo's right-click menu.
 //! - `AKYBA_DROP=path` drops that file on the middle of the window, as Finder would (with
 //!   `AKYBA_DROP_HOLD=1`, holds it there without letting go, to see what lights up);
-//!   `AKYBA_DRAG=270,600:390,600` drags the mouse from one point to the other, a few pixels a frame.
+//!   `AKYBA_DRAG=270,600:390,600` drags the mouse from one point to the other, a few pixels a frame;
+//!   `AKYBA_DOUBLE_CLICK=390,600` double-clicks there four seconds in (a divider goes back).
 //! - `AKYBA_RUN_COMMAND="Start the app"` runs that command from the palette's list, by its name
 //!   (after `AKYBA_RUN_COMMAND_AFTER` seconds, else 1.5); `AKYBA_THEN_COMMAND` runs a second one
 //!   later (`AKYBA_THEN_AFTER`, else 8).
@@ -66,6 +67,7 @@
 //!   `AKYBA_PHONE_ANSWER=allow|deny` answers a phone asking to connect (after
 //!   `AKYBA_PHONE_ANSWER_AFTER` seconds, else 4); `AKYBA_PHONE_FORGET=6` removes every allowed phone
 //!   after 6 seconds.
+//! - `AKYBA_SIDEBAR_WIDTH=200` starts the sidebar that wide (200 is the narrowest it goes).
 //! - `AKYBA_MAXIMIZE_PANE=1` maximises the focused pane, over the grid and the panels.
 //! - `AKYBA_CONFIRM=close|undo` asks, after 2 seconds, what closing the focused pane or undoing its
 //!   agent's last turn would (`undo` only once the agent changed files).
@@ -535,6 +537,39 @@ fn input_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
     if let Ok(drag) = std::env::var("AKYBA_DRAG") {
         drag_mouse(&drag, window, cx);
     }
+    if let Ok(at) = std::env::var("AKYBA_DOUBLE_CLICK") {
+        double_click(&at, window, cx);
+    }
+}
+
+/// Clicks twice at a point, four seconds in, after a drag (`AKYBA_DOUBLE_CLICK=390,600`): how a
+/// divider's way back to its first place is tried.
+fn double_click(at: &str, window: &mut Window, cx: &mut Context<Workspace>) {
+    let Some((x, y)) = at.split_once(',') else { return };
+    let (Ok(x), Ok(y)) = (x.trim().parse::<f32>(), y.trim().parse::<f32>()) else { return };
+    let position = gpui_kit::point(gpui_kit::px(x), gpui_kit::px(y));
+    cx.spawn_in(window, async move |_, cx| {
+        cx.background_executor().timer(Duration::from_millis(4000)).await;
+        // The pointer comes to rest there first, as a hand's does, with no button held.
+        let _ = cx.update(|window, cx| {
+            let event =
+                gpui_kit::MouseMoveEvent { position, pressed_button: None, modifiers: gpui_kit::Modifiers::default() };
+            window.dispatch_event(gpui_kit::PlatformInput::MouseMove(event), cx);
+        });
+        cx.background_executor().timer(Duration::from_millis(80)).await;
+        for click_count in 1..=2 {
+            let _ = cx.update(|window, cx| {
+                let button = gpui_kit::MouseButton::Left;
+                let modifiers = gpui_kit::Modifiers::default();
+                let down = gpui_kit::MouseDownEvent { button, position, modifiers, click_count, first_mouse: false };
+                window.dispatch_event(gpui_kit::PlatformInput::MouseDown(down), cx);
+                let up = gpui_kit::MouseUpEvent { button, position, modifiers, click_count };
+                window.dispatch_event(gpui_kit::PlatformInput::MouseUp(up), cx);
+            });
+            cx.background_executor().timer(Duration::from_millis(80)).await;
+        }
+    })
+    .detach();
 }
 
 /// Presses the mouse at one point and drags it to another a few pixels a frame, as a hand would

@@ -32,7 +32,7 @@ use akyba_core::worktrees::Worktree;
 use akyba_design::{color, radius, shadow, space};
 use akyba_terminal::view::{TerminalView, TerminalViewEvent};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
+use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     Action, AnyElement, AppContext as _, Bounds, ClickEvent, Context, CursorStyle, DragMoveEvent, Entity, FocusHandle,
@@ -336,6 +336,43 @@ impl Render for DraggedTab {
     }
 }
 
+/// Where each panel's divider sits: the sidebar's width, the editor's height and the side panel's
+/// width, each as its group keeps it.
+struct PanelSizes {
+    sidebar: Entity<ResizableState>,
+    editor: Entity<ResizableState>,
+    side: Entity<ResizableState>,
+}
+
+impl PanelSizes {
+    /// The sidebar's width, the editor's height and the side panel's width to begin with, and to
+    /// go back to.
+    const SIDEBAR: f32 = 270.;
+    const EDITOR: f32 = 260.;
+    const SIDE: f32 = 300.;
+
+    fn new(cx: &mut gpui_kit::App) -> Self {
+        Self {
+            sidebar: cx.new(|_| ResizableState::default()),
+            editor: cx.new(|_| ResizableState::default()),
+            side: cx.new(|_| ResizableState::default()),
+        }
+    }
+
+    /// A divider's look, which a double click puts back: panel `index` of `state` to `size`.
+    fn handle(
+        id: &'static str,
+        state: &Entity<ResizableState>,
+        index: usize,
+        size: f32,
+    ) -> gpui_kit::base::ResizeHandleRenderer {
+        let state = state.downgrade();
+        chrome::resettable_resize_handle(id, move |window, cx| {
+            let _ = state.update(cx, |state, cx| state.resize_panel(index, px(size), window, cx));
+        })
+    }
+}
+
 /// A divider in the grid being dragged: between two rows, or between two cells of a row.
 #[derive(Clone, Copy)]
 enum GridDivider {
@@ -373,6 +410,9 @@ pub struct Workspace {
     keyboard_in: Option<TabId>,
     /// How far the grid has scrolled sideways, when its panes are wider together than the window.
     grid_scroll: ScrollHandle,
+    /// The sizes of the window's panels (the sidebar, the editor over the grid, the side panel),
+    /// kept here so a double click on a divider can put it back where it began.
+    panel_sizes: PanelSizes,
     /// The grid gliding to a pane being shown.
     grid_motion: Option<Task<()>>,
     renaming: Option<(TabId, Entity<InputState>)>,
@@ -1370,6 +1410,7 @@ impl Workspace {
         .detach();
     }
 
+    #[expect(clippy::too_many_lines, reason = "the window's state, one field to a line")]
     pub fn new(project: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self::keep_fresh(window, cx);
         // Pane sizes change by dragging, which saves nothing on its own; quitting saves them, and
@@ -1464,6 +1505,7 @@ impl Workspace {
             unseen: HashSet::new(),
             keyboard_in: None,
             grid_scroll: ScrollHandle::new(),
+            panel_sizes: PanelSizes::new(cx),
             grid_motion: None,
             renaming: None,
             next_tab: 0,
@@ -6188,10 +6230,16 @@ impl Workspace {
         let sidebar = chrome::sidebar(header, groups, switch, Some(content), self.render_pull_requests_section(cx));
         let work = div().size_full().when(panels.sidebar, |main| main.pl(half_gap)).child(
             v_resizable("main")
-                .with_handle_appearance(chrome::quiet_resize_handle())
+                .with_state(&self.panel_sizes.editor)
+                .with_handle_appearance(PanelSizes::handle(
+                    "editor-divider",
+                    &self.panel_sizes.editor,
+                    0,
+                    PanelSizes::EDITOR,
+                ))
                 .child(
                     resizable_panel()
-                        .size(px(260.))
+                        .size(px(PanelSizes::EDITOR))
                         .size_range(px(120.)..px(4000.))
                         .visible(panels.editor)
                         .child(div().size_full().pb(half_gap).child(self.editor.clone())),
@@ -6205,11 +6253,12 @@ impl Workspace {
         let tickets = self.tickets_view.clone().filter(|_| panels.tickets);
         let work = match tickets {
             Some(tickets) => h_resizable("work-and-tickets")
-                .with_handle_appearance(chrome::quiet_resize_handle())
+                .with_state(&self.panel_sizes.side)
+                .with_handle_appearance(PanelSizes::handle("side-divider", &self.panel_sizes.side, 1, PanelSizes::SIDE))
                 .child(resizable_panel().child(div().size_full().pr(half_gap).child(work)))
                 .child(
                     resizable_panel()
-                        .size(px(300.))
+                        .size(px(PanelSizes::SIDE))
                         .size_range(px(240.)..px(520.))
                         .child(div().size_full().pl(half_gap).child(tickets)),
                 )
@@ -6218,10 +6267,20 @@ impl Workspace {
         };
         div().flex_1().min_h_0().child(
             h_resizable("workbench")
-                .with_handle_appearance(chrome::quiet_resize_handle())
+                .with_state(&self.panel_sizes.sidebar)
+                .with_handle_appearance(PanelSizes::handle(
+                    "sidebar-divider",
+                    &self.panel_sizes.sidebar,
+                    0,
+                    PanelSizes::SIDEBAR,
+                ))
                 .child(
                     resizable_panel()
-                        .size(px(270.))
+                        // A spike sets its width (`AKYBA_SIDEBAR_WIDTH=200`, the narrowest), to see it there.
+                        .size(px(std::env::var("AKYBA_SIDEBAR_WIDTH")
+                            .ok()
+                            .and_then(|width| width.parse().ok())
+                            .unwrap_or(PanelSizes::SIDEBAR)))
                         .size_range(px(200.)..px(480.))
                         .visible(panels.sidebar)
                         .child(div().size_full().pr(half_gap).child(sidebar)),

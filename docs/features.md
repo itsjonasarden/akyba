@@ -87,7 +87,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   pane by its name onto another's edge to move it there, or onto its middle to swap the two.
   Maximise a pane over everything from its ⋯, or ⌘⇧↩. Panes share the space
   evenly whenever one opens or closes; drag a divider to change that, or double-click it to even
-  out its two panes. ⌘⌃= evens out them all.
+  out its two panes. ⌘⌃= evens out them all. The sidebar, the editor and the side panel keep the
+  size you drag them to; double-click their divider to put it back where it began, as in other Mac
+  apps.
 - Panes stay at least 80 characters wide (Settings → Terminal → Narrowest pane). With more in a row
   than fit, the grid scrolls sideways instead of squeezing them: two fingers on the trackpad, or
   Shift and the wheel. It stays where you leave it, and going to a pane out of sight scrolls
