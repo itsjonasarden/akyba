@@ -10,6 +10,7 @@ struct PullRequestsSection: View {
     @Binding var folded: Bool
     let open: (String) -> Void
     let otherAgents: [Agent]
+    @Environment(Menus.self) private var menus
 
     var body: some View {
         let list = session.pullRequests[repo.id]
@@ -51,15 +52,14 @@ struct PullRequestsSection: View {
                 }
                 ForEach(list?.items ?? []) { item in
                     Hairline()
-                    Button { tapped(item) } label: { PullRequestRow(item: item, working: item.pane.flatMap(session.pane)) }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            ForEach(otherAgents, id: \.self) { agent in
-                                Button { session.startPullRequest(item.number, in: repo.id, agent: agent) } label: {
-                                    Label { Text("Start with \(agent.displayName)") } icon: { Image(agent.icon) }
-                                }
-                            }
-                        }
+                    PullRequestRow(item: item, working: item.pane.flatMap(session.pane))
+                        .tapAndHold(tap: { tapped(item) }, hold: otherAgents.isEmpty ? nil : {
+                            menus.showSheet([.header(String(localized: "#\(item.number) \(item.title)"))] + otherAgents.map { agent in
+                                .item(.init(icon: agent.icon, title: String(localized: "Start with \(agent.displayName)")) {
+                                    session.startPullRequest(item.number, in: repo.id, agent: agent)
+                                })
+                            })
+                        })
                 }
             }
         }
@@ -87,7 +87,7 @@ struct PullRequestsSection: View {
 
 /// A pull request: its number and title, then its checks, author, age and whether it's a draft,
 /// and the pane on it if one is.
-private struct PullRequestRow: View {
+struct PullRequestRow: View {
     @Environment(\.theme) private var theme
     let item: PullRequestList.Item
     let working: Pane?
@@ -105,7 +105,7 @@ private struct PullRequestRow: View {
                     }
                     Text(item.author)
                     if let updated = item.updated {
-                        Text(updated, format: .relative(presentation: .named, unitsStyle: .abbreviated))
+                        Text(Self.age(updated))
                     }
                     if item.draft { Text("draft").foregroundStyle(theme.palette.inkFaint.color) }
                 }
@@ -124,6 +124,17 @@ private struct PullRequestRow: View {
         .padding(.bottom, 13)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+
+    /// How long ago, as the Mac's list says it: "25 min ago", "2 h ago", "2 days ago".
+    static func age(_ date: Date, now: Date = .now) -> String {
+        let minutes = max(Int(now.timeIntervalSince(date) / 60), 0)
+        if minutes < 1 { return String(localized: "just now") }
+        if minutes < 60 { return String(localized: "\(minutes) min ago") }
+        let hours = minutes / 60
+        if hours < 24 { return String(localized: "\(hours) h ago") }
+        let days = hours / 24
+        return days == 1 ? String(localized: "yesterday") : String(localized: "\(days) days ago")
     }
 
     /// The checks' icon in the colour that says how they went, as on the Mac.

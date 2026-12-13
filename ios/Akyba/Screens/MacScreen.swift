@@ -194,6 +194,7 @@ private struct RepoCard: View {
     /// A new pane: its agent (nil is a terminal) and its group (nil is Ungrouped).
     let new: (Agent?, String?) -> Void
     @Binding var folded: Set<String>
+    @Environment(Menus.self) private var menus
 
     var body: some View {
         VStack(spacing: 0) {
@@ -246,32 +247,40 @@ private struct RepoCard: View {
         let isFolded = folded.contains(key)
         Hairline()
         GroupLine(name: name, icon: icon, panes: panes, folded: isFolded, defaultAgent: defaultAgent, otherAgents: otherAgents,
-                  toggle: { foldBinding(key).wrappedValue.toggle() }, new: { new($0, id) })
-            .contextMenu {
-                if let id {
-                    Button { self.name(Naming(repo: repo.id, group: id, current: name)) } label: { Label(String(localized: "Rename"), image: "pencil") }
-                    Button(role: .destructive) { session.deleteGroup(id) } label: { Label(String(localized: "Delete group"), image: "trash") }
-                }
-            }
+                  toggle: { foldBinding(key).wrappedValue.toggle() },
+                  hold: id.map { id in { menus.showSheet(groupMenu(id: id, name: name)) } },
+                  new: { new($0, id) })
         if !isFolded { rows(panes, in: id) }
     }
 
     @ViewBuilder private func rows(_ panes: [Pane], in group: String? = nil) -> some View {
         ForEach(panes) { pane in
             Hairline()
-            Button { open(pane.id) } label: { PaneRow(pane: pane) }
-                .buttonStyle(.plain)
-                .contextMenu {
-                    // Moving between groups, as a pane's menu does on the Mac.
-                    if pane.group != nil, !repo.groups.isEmpty {
-                        Button { session.movePane(pane.id, to: nil) } label: { Label(String(localized: "Ungrouped"), image: "inbox") }
-                    }
-                    ForEach(repo.groups.filter { $0.id != pane.group }) { other in
-                        Button { session.movePane(pane.id, to: other.id) } label: { Label(other.name, image: "layers") }
-                    }
-                    Button { name(Naming(repo: repo.id, pane: pane.id)) } label: { Label(String(localized: "New group…"), image: "plus") }
-                }
+            PaneRow(pane: pane)
+                .tapAndHold(tap: { open(pane.id) }, hold: { menus.showSheet(moveMenu(pane)) })
         }
+    }
+
+    /// A pane's long press: the groups it can move to, as its menu on the Mac offers.
+    private func moveMenu(_ pane: Pane) -> [Menus.Entry] {
+        var entries: [Menus.Entry] = [.header(String(localized: "Move \(pane.name) to"))]
+        if pane.group != nil {
+            entries.append(.item(.init(icon: "inbox", title: String(localized: "Ungrouped")) { session.movePane(pane.id, to: nil) }))
+        }
+        for other in repo.groups where other.id != pane.group {
+            entries.append(.item(.init(icon: "layers", title: other.name) { session.movePane(pane.id, to: other.id) }))
+        }
+        entries.append(.item(.init(icon: "plus", title: String(localized: "New group…")) { name(Naming(repo: repo.id, pane: pane.id)) }))
+        return entries
+    }
+
+    /// A group's long press: rename it, or delete it (its panes go to Ungrouped).
+    private func groupMenu(id: String, name groupName: String) -> [Menus.Entry] {
+        [
+            .header(groupName),
+            .item(.init(icon: "pencil", title: String(localized: "Rename")) { name(Naming(repo: repo.id, group: id, current: groupName)) }),
+            .item(.init(icon: "trash", title: String(localized: "Delete group"), detail: String(localized: "Its panes go to Ungrouped"), role: .destructive) { session.deleteGroup(id) }),
+        ]
     }
 }
 
@@ -326,11 +335,13 @@ private struct GroupLine: View {
     let defaultAgent: Agent
     let otherAgents: [Agent]
     let toggle: () -> Void
+    /// A long press, for a group that can be renamed or deleted (not Ungrouped).
+    var hold: (() -> Void)?
     let new: (Agent?) -> Void
 
     var body: some View {
         HStack(spacing: 0) {
-            Button(action: toggle) {
+            Group {
                 HStack(spacing: Spacing.iconGap) {
                     AkybaIcon(name: folded ? "chevron-right" : "chevron-down", size: IconSize.inline)
                         .foregroundStyle(theme.palette.inkFaint.color)
@@ -345,9 +356,8 @@ private struct GroupLine: View {
                 }
                 .padding(.leading, Spacing.edge)
                 .frame(minHeight: Size.row)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .tapAndHold(tap: toggle, hold: hold)
             .accessibilityLabel(Text(folded ? String(localized: "\(name), \(panes.count) panes, folded") : String(localized: "\(name), \(panes.count) panes")))
             NewButton(label: String(localized: "New in \(name)"), defaultAgent: defaultAgent, otherAgents: otherAgents, new: new)
                 .padding(.trailing, Spacing.edge - (Size.target - IconSize.control) / 2 - 2)
@@ -469,5 +479,17 @@ struct PullRequestMark: View {
     static func failedWords(_ pullRequest: PullRequest) -> String {
         let count = max(pullRequest.failed.count, 1)
         return count == 1 ? String(localized: "1 check failed") : String(localized: "\(count) checks failed")
+    }
+}
+
+extension View {
+    /// A tap does one thing, a long press opens Akyba's own menu (not the system's), as a row
+    /// does on the Mac with its right click. VoiceOver gets the menu as a named action.
+    func tapAndHold(tap: @escaping () -> Void, hold: (() -> Void)?) -> some View {
+        contentShape(Rectangle())
+            .onTapGesture(perform: tap)
+            .onLongPressGesture(minimumDuration: 0.45) { hold?() }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(named: Text("More")) { hold?() }
     }
 }
