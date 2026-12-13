@@ -335,24 +335,25 @@ impl ChangesView {
             .border_t_1()
             .border_color(crate::chrome::line::inside())
             .child(chrome::icon("git-branch", icon::MD, theme::color(color::INK_FAINT)))
+            // The branch opens its history, as the status bar's does.
             .child(
                 div()
+                    .id("changes-branch")
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .cursor_pointer()
                     .text_scale(text::META)
                     .text_color(theme::color(color::INK_MUTED))
+                    .hover(|style| style.text_color(theme::color(color::INK)))
+                    .tooltip(chrome::tip_for("History", crate::workspace::ShowHistory))
+                    .on_click(cx.listener(|this, _, _, cx| cx.emit(ChangesEvent::History { repo: this.repo.clone() })))
                     .child(self.branch.clone().unwrap_or_else(|| "No branch".to_owned())),
             )
             .child(
                 chrome::icon_button("impact", "waypoints", true)
                     .tooltip(chrome::tip_for("Impact of the changes", crate::workspace::ShowImpact))
                     .on_click(cx.listener(|this, _, _, cx| cx.emit(ChangesEvent::Impact { repo: this.repo.clone() }))),
-            )
-            .child(
-                chrome::icon_button("history", "git-commit-horizontal", true)
-                    .tooltip(chrome::tip_for("History", crate::workspace::ShowHistory))
-                    .on_click(cx.listener(|this, _, _, cx| cx.emit(ChangesEvent::History { repo: this.repo.clone() }))),
             )
             .child(
                 chrome::icon_button("branch-diff", "git-pull-request", true)

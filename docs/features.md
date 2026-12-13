@@ -174,7 +174,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   how many in their header, and their ⋯ says with which worktrees.
 - **What was asked** (Claude Code): each file in the review says what you asked that changed it,
   read from the session's transcript on your Mac.
-- **History**: every branch as a graph, with tags, authors and dates; click a commit for its diff.
+- **History** (click the branch's name, under Changes or in the status bar): every branch as a graph, with tags, authors and dates; click a commit for its diff.
 - **Impact**: every file that depends on what changed, nearest first, following imports in
   JavaScript and TypeScript (with `tsconfig` aliases and a monorepo's packages), Rust and Python. In a
   dbt project it follows the lineage down to the exposures (dashboards, apps) that read it.
