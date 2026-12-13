@@ -62,6 +62,9 @@ pub struct ChangesView {
     changes: HashMap<String, Change>,
     /// Commits on this branch the default branch hasn't, so there's a branch to review.
     commits_past_base: usize,
+    /// The patches last read, uncommitted and for the branch: an open review is only given files
+    /// again when they changed, since that starts its highlighting and picked lines over.
+    patches: (String, Option<String>),
     collapsed: HashSet<Group>,
     items: Vec<Item>,
     selected: Option<String>,
@@ -85,6 +88,7 @@ impl ChangesView {
             files: Vec::new(),
             changes: HashMap::new(),
             commits_past_base: 0,
+            patches: (String::new(), None),
             collapsed: HashSet::new(),
             items: Vec::new(),
             selected: None,
@@ -101,14 +105,18 @@ impl ChangesView {
         let repo = self.repo.clone();
         let branch_too = self.reviewing_branch;
         cx.spawn(async move |this, cx| {
-            let (files, changes, commits_past_base, branch_files) = cx
+            let (patch, files, changes, commits_past_base, branch) = cx
                 .background_spawn(async move {
-                    let files = DiffFile::parse(&git::patch(&repo, Scope::Uncommitted)).unwrap_or_default();
+                    let patch = git::patch(&repo, Scope::Uncommitted);
+                    let files = DiffFile::parse(&patch).unwrap_or_default();
                     let changes: HashMap<String, Change> =
                         git::changes(&repo).into_iter().map(|change| (change.path.clone(), change)).collect();
-                    let branch_files =
-                        branch_too.then(|| DiffFile::parse(&git::patch(&repo, Scope::Branch)).unwrap_or_default());
-                    (files, changes, git::commits_past_base(&repo), branch_files)
+                    let branch = branch_too.then(|| {
+                        let patch = git::patch(&repo, Scope::Branch);
+                        let files = DiffFile::parse(&patch).unwrap_or_default();
+                        (patch, files)
+                    });
+                    (patch, files, changes, git::commits_past_base(&repo), branch)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -117,8 +125,14 @@ impl ChangesView {
                 this.commits_past_base = commits_past_base;
                 this.loaded = true;
                 this.rebuild_items();
-                cx.emit(ChangesEvent::Updated { files: this.files.clone(), scope: Scope::Uncommitted });
-                if let Some(files) = branch_files {
+                if patch != this.patches.0 {
+                    this.patches.0 = patch;
+                    cx.emit(ChangesEvent::Updated { files: this.files.clone(), scope: Scope::Uncommitted });
+                }
+                if let Some((patch, files)) = branch
+                    && this.patches.1.as_ref() != Some(&patch)
+                {
+                    this.patches.1 = Some(patch);
                     cx.emit(ChangesEvent::Updated { files, scope: Scope::Branch });
                 }
                 cx.notify();
