@@ -469,8 +469,8 @@ pub struct Workspace {
     last_group: HashMap<PathBuf, PathBuf>,
     /// Where the next work started from New agent goes: the group showing, or one of its own.
     next_work_in: Destination,
-    /// The sidebar's tab row's width and its tabs', as last laid out: how many view buttons fit.
-    sidebar_row: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
+    /// Where a right click on the repo's tab or on Files opened the repo's actions.
+    repo_menu_at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
 }
 
 /// A check run in a checkout, and how it went (`None` while it runs).
@@ -561,9 +561,8 @@ fn pane_menu(maximized: bool, pull_request: bool) -> Vec<menu::Item> {
     items
 }
 
-/// What applies to the repo the sidebar shows: its worktrees and its history.
-/// The repo's ⋯. The project's own views (a database diagram, dbt lineage) are here when it has
-/// them, as are History and Impact, so none is lost when the sidebar is too narrow for its button.
+/// What applies to the repo the sidebar shows, on a right click on its tab or on Files: new files,
+/// its worktrees, its history, and its database diagram and dbt lineage when it has them.
 fn repo_menu(schema: bool, lineage: bool) -> Vec<menu::Item> {
     let mut items: Vec<menu::Item> = vec![
         Some(("file-plus", "New file", Box::new(crate::files_view::NewFile))),
@@ -612,10 +611,6 @@ fn state_summary(states: &[AgentState]) -> gpui_kit::Div {
     }
     summary
 }
-
-/// One of the sidebar's views in its switch: its id, its name, a tooltip when the name is short,
-/// a count when there is one, and the view.
-type Segment = (&'static str, &'static str, Option<&'static str>, Option<usize>, SidebarTab);
 
 /// A group the person made of a repo's panes. Its grid sits among the repos' own, keyed by
 /// `group_key`.
@@ -1415,7 +1410,7 @@ impl Workspace {
             groups: Vec::new(),
             last_group: HashMap::new(),
             next_work_in: Destination::default(),
-            sidebar_row: std::rc::Rc::default(),
+            repo_menu_at: None,
             check_runs: HashMap::new(),
             roots,
             root: project.clone(),
@@ -3768,88 +3763,76 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Files / Changes, at the top of the sidebar.
+    /// Files / Changes, at the top of the sidebar's folder: a right click on Files offers the
+    /// repo's actions.
     fn render_sidebar_switch(&self, cx: &mut Context<Self>) -> AnyElement {
-        let changes = self.current_root().changes.read(cx).count();
-        let segments = [
-            ("files-tab", "Files", None, None, SidebarTab::Files),
-            ("changes-tab", "Changes", None, Some(changes), SidebarTab::Changes),
-        ];
-        Self::sidebar_switch(self.sidebar_tab, &segments, self.render_sidebar_tools(cx), &self.sidebar_row, cx)
-    }
-
-    /// How many of the project's view buttons fit in the sidebar's row beside its tabs, as last
-    /// measured: what's left after the tabs, the follow button and the ⋯, a control each.
-    fn sidebar_room(&self) -> usize {
-        let (row, track) = self.sidebar_row.get();
-        let mut free = row - track - space::SPACE_2 - 2. * chrome::CONTROL_HEIGHT;
-        let mut room = 0;
-        while free >= chrome::CONTROL_HEIGHT {
-            free -= chrome::CONTROL_HEIGHT;
-            room += 1;
-        }
-        room
-    }
-
-    /// The sidebar's views as one segmented control at the left, each its name (and a count when
-    /// there is one); the folder's tools at the right, a control high, centred with it.
-    fn sidebar_switch(
-        showing: SidebarTab,
-        segments: &[Segment],
-        tools: AnyElement,
-        measured: &std::rc::Rc<std::cell::Cell<(f32, f32)>>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        // The row's width and the tabs', measured as they're laid out, so the tools know their room;
-        // a change draws the row again.
-        let measure = |which: fn(&mut (f32, f32)) -> &mut f32| {
-            let measured = measured.clone();
-            gpui_kit::canvas(
-                move |bounds, window, _| {
-                    let width = bounds.size.width / px(1.);
-                    let mut both = measured.get();
-                    if (*which(&mut both) - width).abs() > 0.5 {
-                        *which(&mut both) = width;
-                        measured.set(both);
-                        window.refresh();
-                    }
-                },
-                |_, (), _, _| {},
+        let tab = |label: &'static str, target: SidebarTab, cx: &mut Context<Self>| {
+            chrome::tab(label, self.sidebar_tab == target).flex_1().px(len(space::SPACE_4)).child(label).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.sidebar_tab = target;
+                    cx.notify();
+                }),
             )
-            .absolute()
-            .size_full()
         };
-        let mut track = chrome::track();
-        for &(id, label, tip, count, target) in segments {
-            let on = showing == target;
-            track = track.child(
-                chrome::segment(id, on)
-                    .child(label)
-                    .children(count.filter(|count| *count > 0).map(|count| {
-                        div().text_scale(text::META).text_color(theme::color(color::INK_FAINT)).child(count.to_string())
-                    }))
-                    // A short name says the rest in its tooltip.
-                    .when_some(tip, |segment, tip| segment.tooltip(chrome::tip(tip)))
-                    .on_click(cx.listener(move |this, _, window, cx| this.show_sidebar_tab(target, window, cx))),
-            );
-        }
-        div()
-            .relative()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(len(space::SPACE_2))
-            .h(len(chrome::CONTROL_HEIGHT))
-            .child(measure(|both| &mut both.0))
-            .child(track.relative().child(measure(|both| &mut both.1)))
-            .child(tools)
+        chrome::tab_row()
+            .child(tab("Files", SidebarTab::Files, cx).on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &gpui_kit::MouseDownEvent, _, cx| {
+                    this.repo_menu_at = Some(event.position);
+                    cx.notify();
+                }),
+            ))
+            .child(tab("Changes", SidebarTab::Changes, cx))
             .into_any_element()
     }
 
-    /// Shows one of the sidebar's views.
-    fn show_sidebar_tab(&mut self, target: SidebarTab, _: &mut Window, cx: &mut Context<Self>) {
-        self.sidebar_tab = target;
+    /// Shows Changes in the sidebar, for spikes.
+    pub fn show_changes(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_tab = SidebarTab::Changes;
         cx.notify();
+    }
+
+    /// Opens the repo's actions at `position`, as a right click would, for spikes.
+    pub fn open_repo_menu_at(&mut self, position: gpui_kit::Point<gpui_kit::Pixels>, cx: &mut Context<Self>) {
+        self.repo_menu_at = Some(position);
+        cx.notify();
+    }
+
+    /// Whether the sidebar follows the focused pane into its folder.
+    pub fn follows_pane(&self) -> bool {
+        self.follow_pane
+    }
+
+    /// Follows the focused pane into its folder, or stops.
+    pub fn toggle_follow_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_pane = !self.follow_pane;
+        self.sync_root(window, cx);
+        cx.notify();
+    }
+
+    /// The repo's actions where a right click on its tab, or on Files, asked for them: its
+    /// worktrees, attempts and history, and its database diagram and dbt lineage when it has them.
+    fn render_repo_menu_at(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let position = self.repo_menu_at?;
+        let views = self.roots.get(&self.root);
+        let items = repo_menu(
+            views.is_some_and(|views| views.has_schema),
+            views.is_some_and(|views| views.dbt_project.is_some()),
+        );
+        let this = cx.weak_entity();
+        Some(menu::render_at(
+            "repo-menu-at",
+            items,
+            position,
+            |action, window, cx| window.dispatch_action(action, cx),
+            move |_, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.repo_menu_at = None;
+                    cx.notify();
+                });
+            },
+            cx,
+        ))
     }
 
     pub fn settings(&self) -> &Settings {
@@ -5776,65 +5759,6 @@ impl Workspace {
         });
     }
 
-    /// The sidebar's tools, beside its Files and Changes: the database diagram and dbt lineage when
-    /// the folder has them, following the focused pane, and the repo's ⋯.
-    fn render_sidebar_tools(&self, cx: &mut Context<Self>) -> AnyElement {
-        let follow = chrome::icon_button("follow-pane", if self.follow_pane { "locate-fixed" } else { "locate" }, true)
-            .when(self.follow_pane, |button| button.bg(theme::fill_pressed()))
-            .tooltip(chrome::tip("Follow the focused terminal: the sidebar shows the folder it works in"))
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.follow_pane = !this.follow_pane;
-                this.sync_root(window, cx);
-                cx.notify();
-            }));
-        // The project's views that open in the main area, the project's own first (the database
-        // diagram, dbt lineage), then History and Impact: as many as the row has room for beside the
-        // tabs; the rest are in the ⋯.
-        let views = self.roots.get(&self.root);
-        let mut buttons = Vec::new();
-        if views.is_some_and(|views| views.has_schema) {
-            buttons.push(
-                chrome::icon_button("show-schema", "database", true)
-                    .tooltip(chrome::tip("Database diagram: the tables and how they connect"))
-                    .on_click(cx.listener(|this, _, _, cx| this.show_schema(cx))),
-            );
-        }
-        if views.is_some_and(|views| views.dbt_project.is_some()) {
-            buttons.push(
-                chrome::icon_button("show-lineage", "workflow", true)
-                    .tooltip(chrome::tip_for("dbt lineage: which models build on which", ShowLineage))
-                    .on_click(cx.listener(|this, _, _, cx| this.show_lineage(cx))),
-            );
-        }
-        buttons.push(
-            chrome::icon_button("show-history", "git-branch", true)
-                .tooltip(chrome::tip_for("History", ShowHistory))
-                .on_click(cx.listener(|this, _, _, cx| this.show_history(cx))),
-        );
-        buttons.push(
-            chrome::icon_button("show-impact", "waypoints", true)
-                .tooltip(chrome::tip_for("Impact of the changes", ShowImpact))
-                .on_click(cx.listener(|_, _, window, cx| window.dispatch_action(Box::new(ShowImpact), cx))),
-        );
-        let room = self.sidebar_room();
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .children(buttons.into_iter().take(room))
-            .child(follow)
-            .child(
-                self.with_menu(
-                    OpenMenu::Repo,
-                    chrome::corner_button("repo-menu", "ellipsis", self.open_menu == Some(OpenMenu::Repo))
-                        .tooltip(chrome::tip("This repo: worktrees, attempts, history"))
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(OpenMenu::Repo, cx))),
-                    cx,
-                ),
-            )
-            .into_any_element()
-    }
-
     /// The window's repos, after the panel toggles in the title bar's one toolbar: the selected
     /// one raised, ✕ on hover to take one out (its panes join the one showing). The ＋ after them
     /// adds one.
@@ -5858,6 +5782,7 @@ impl Workspace {
             let name = project.file_name().map_or_else(|| "/".to_owned(), |name| name.to_string_lossy().into_owned());
             let picked = project.clone();
             let removed = project.clone();
+            let menu_for = project.clone();
             // Each tab its own hover group, so only the one under the mouse shows its ✕.
             let group = gpui_kit::SharedString::from(format!("repo-{index}"));
             track = track.child(
@@ -5900,7 +5825,18 @@ impl Workspace {
                                 })),
                         )
                     })
-                    .on_click(cx.listener(move |this, _, window, cx| this.select_project(picked.clone(), window, cx))),
+                    .on_click(cx.listener(move |this, _, window, cx| this.select_project(picked.clone(), window, cx)))
+                    // A right click offers the repo's actions, the repo showing first.
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &gpui_kit::MouseDownEvent, window, cx| {
+                            if this.project != menu_for {
+                                this.select_project(menu_for.clone(), window, cx);
+                            }
+                            this.repo_menu_at = Some(event.position);
+                            cx.notify();
+                        }),
+                    ),
             );
         }
         // Adding a repo belongs with the repos, set apart so it doesn't read as one. Square: a
@@ -6228,6 +6164,7 @@ impl Render for Workspace {
             .child(self.render_titlebar(cx))
             .child(self.render_workbench(cx))
             .child(self.status_bar.clone())
+            .children(self.render_repo_menu_at(cx))
     }
 }
 

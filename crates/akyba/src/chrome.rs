@@ -455,15 +455,6 @@ pub fn tab(id: impl Into<ElementId>, selected: bool) -> gpui_kit::Stateful<gpui_
 }
 
 /// A row of tabs: bare, as each tab carries its own bar.
-/// One segment of a segmented control in a `track`: the track and its segments a control high
-/// together, so the controls beside it line up.
-pub fn segment(id: impl Into<ElementId>, selected: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
-    track_item(id, selected)
-        .h(len(CONTROL_HEIGHT - 2. * space::SPACE_1))
-        .px(len(space::SPACE_3))
-        .gap(len(space::SPACE_1))
-}
-
 pub fn tab_row() -> gpui_kit::Div {
     let Tabs::Underline = look().tabs;
     div().flex().flex_none().items_center().gap(len(space::SPACE_0))

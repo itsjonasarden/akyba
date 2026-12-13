@@ -18,7 +18,8 @@
 //!   `AKYBA_PALETTE_QUERY` typed in it; `AKYBA_TICKET_PICKER=1` opens New agent (with
 //!   `AKYBA_NEW_AGENT_QUERY` typed in it, and `AKYBA_GROUP_CHIP=1` opening its group chip);
 //!   `AKYBA_TICKET_FILTERS=1` opens the Tickets panel's filters.
-//! - `AKYBA_USAGE_POPOVER=1` opens Claude's plan card over the status bar.
+//! - `AKYBA_USAGE_POPOVER=1` opens Claude's plan card over the status bar; `AKYBA_SIDEBAR_TAB=changes`
+//!   shows Changes in the sidebar; `AKYBA_REPO_MENU=1` opens the repo's right-click menu.
 //! - `AKYBA_DROP=path` drops that file on the middle of the window, as Finder would (with
 //!   `AKYBA_DROP_HOLD=1`, holds it there without letting go, to see what lights up);
 //!   `AKYBA_DRAG=270,600:390,600` drags the mouse from one point to the other, a few pixels a frame.
@@ -306,6 +307,14 @@ fn review_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
         cx.defer_in(window, move |workspace, _, cx| {
             let repo = workspace.root().to_owned();
             workspace.review_against(&repo, target, cx);
+        });
+    }
+    if std::env::var("AKYBA_SIDEBAR_TAB").is_ok_and(|tab| tab == "changes") {
+        cx.defer_in(window, |workspace, _, cx| workspace.show_changes(cx));
+    }
+    if std::env::var_os("AKYBA_REPO_MENU").is_some() {
+        cx.defer_in(window, |workspace, _, cx| {
+            workspace.open_repo_menu_at(gpui_kit::point(gpui_kit::px(120.), gpui_kit::px(110.)), cx);
         });
     }
     if std::env::var_os("AKYBA_REVIEW").is_none() {

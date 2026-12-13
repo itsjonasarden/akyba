@@ -2,7 +2,7 @@
 
 The [README](../README.md) has the short version. Here is all of it, by where you meet it.
 Every feature has a button: the arrow beside **New agent** holds the other ways to start agents,
-each pane's **⋯** what applies to it, the repo's **⋯** in the sidebar its worktrees and history, and
+each pane's **⋯** what applies to it, a right click on the repo's tab (or on Files) its worktrees and history, and
 the menu bar lists them all. ⌘⇧P finds any of them by name.
 
 ## Agents
@@ -107,12 +107,12 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   while the others' keep running out of sight. A repo whose agent waits for you shows a dot on its
   tab, and ⌘⇧A goes to it. The branch it's on is at the bottom right, with what waits to be pushed
   and pulled.
-- Turn on Follow (the target in the Files header), and the sidebar follows the focused pane into
+- Turn on Follow (the target with the panel toggles, bottom left), and the sidebar follows the focused pane into
   its worktree.
 
 ## Worktrees
 
-- **Worktrees** (the repo's ⋯): every worktree of the repo with its branch, last commit, pull
+- **Worktrees** (a right click on the repo's tab): every worktree of the repo with its branch, last commit, pull
   request and whether its work is merged (squash merges too). The finished ones, with nothing
   uncommitted, no open pull request and nothing running in them, go with one click, at once: the
   folder moves aside and its files are deleted in the background. One you're not working on now can
@@ -129,7 +129,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - ⌘P finds any file by a few letters of its name or path; ⌘⇧P finds any command.
 - A file tree with an icon for each kind of file and git badges; what git ignores is shown faint.
   Right-click to make a file or folder there, rename one, or move it to the Trash (New file and
-  New folder are in the repo's ⋯ too); drag a file or folder onto another folder to move it.
+  New folder are in the repo's right-click menu too); drag a file or folder onto another folder to move it.
 - Syntax highlighting for about 60 languages, saved with your project's own formatter (Prettier,
   Biome, oxfmt or rustfmt).
 - Files an agent changes reload by themselves; if you have unsaved edits, Akyba asks first.
@@ -152,7 +152,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   in one message, each with its file, lines and code; with no agent there, a new pane starts one.
 - **One change at a time**: click a line in the review to pick its change, then stage just that one,
   or revert it, leaving the file's other changes as they are. A revert can be undone.
-- **Compare with anything**: "Compare with a branch or commit" (the repo's ⋯, or the button under
+- **Compare with anything**: "Compare with a branch or commit" (the repo's right-click menu, or the button under
   Changes) reviews everything that differs from a branch, tag or commit, uncommitted work too.
 - **Undo a turn**: Akyba saves a worktree's files when its agent starts a turn and when it ends it
   (in git, under its own `refs/akyba/`, touching no branch and running no hook). The pane's ↶ puts
