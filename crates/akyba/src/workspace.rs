@@ -99,7 +99,6 @@ actions!(
         GoToFile,
         CommandPalette,
         ShowHistory,
-        ShowImpact,
         ShowSchema,
         ShowLineage,
         ShowProblems,
@@ -240,7 +239,6 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Smaller text in terminals and files", "zoom-out", Box::new(TextSmaller)),
         ("Usual text size", "scan", Box::new(TextReset)),
         ("History", "git-branch", Box::new(ShowHistory)),
-        ("Impact of the changes", "waypoints", Box::new(ShowImpact)),
         ("Set up this worktree", "wrench", Box::new(SetUpWorktree)),
         ("Start the app", "play", Box::new(StartApp)),
         ("Create worktree recipe", "file-code", Box::new(CreateRecipe)),
@@ -582,7 +580,6 @@ fn repo_menu(schema: bool, lineage: bool) -> Vec<menu::Item> {
         Some(("file-code", "Create worktree recipe", Box::new(CreateRecipe))),
         None,
         Some(("git-branch", "History", Box::new(ShowHistory))),
-        Some(("waypoints", "Impact of the changes", Box::new(ShowImpact))),
         Some(("git-compare", "Compare with a branch or commit", Box::new(CompareWith))),
     ];
     if schema {
@@ -3663,18 +3660,6 @@ impl Workspace {
         self.editor.update(cx, |editor, cx| editor.probe_language(line, character, window, cx));
     }
 
-    /// Opens the Impact tab for `repo`.
-    pub fn show_impact(&mut self, repo: &Path, cx: &mut Context<Self>) {
-        self.editor.update(cx, |editor, cx| {
-            editor.show_impact(repo, None, cx);
-            if std::env::var_os("AKYBA_IMPACT").is_some() {
-                editor.maximize(cx);
-            }
-        });
-        self.show_editor();
-        cx.notify();
-    }
-
     /// Opens the History tab for the folder the sidebar shows.
     pub fn show_history(&mut self, cx: &mut Context<Self>) {
         let root = self.root.clone();
@@ -6162,10 +6147,6 @@ impl Workspace {
             }))
             .on_action(cx.listener(|_, _: &CommandPalette, window, cx| palette::commands(window, cx)))
             .on_action(cx.listener(|this, _: &ShowHistory, _, cx| this.show_history(cx)))
-            .on_action(cx.listener(|this, _: &ShowImpact, _, cx| {
-                let root = this.root.clone();
-                this.show_impact(&root, cx);
-            }))
             .on_action(cx.listener(|this, _: &ShowSchema, _, cx| this.show_schema(cx)))
             .on_action(cx.listener(|this, _: &SetUpWorktree, window, cx| this.set_up_worktree(window, cx)))
             .on_action(cx.listener(|this, _: &StartApp, window, cx| this.start_app(window, cx)))

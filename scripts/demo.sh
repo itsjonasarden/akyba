@@ -1,7 +1,7 @@
 #!/bin/sh
 # `pnpm demo`: Akyba on a made-up project, to look around or show it off. Agents in every state,
 # ClickUp tickets in the right panel (made up, never sent anywhere), the database diagram, the
-# history, uncommitted changes and their impact, a type error for the language server.
+# history, uncommitted changes, a type error for the language server.
 #
 # Nothing of yours is touched: the demo has its own settings folder and its own project, in
 # $TMPDIR/akyba-demo, made again on every run.

@@ -19,7 +19,7 @@ pnpm health           # format check, clippy, tests, unused dependencies, licenc
 
 - **Conventional Commits**, checked by commitlint: `type(scope): subject`, the subject in lowercase,
   the header at most 100 characters, body lines too. The scope is the area you touched: `app`,
-  `editor`, `design`, `grid`, `impact`, `files`, `git`, `pty`, `clickup`.
+  `editor`, `design`, `grid`, `files`, `git`, `pty`, `clickup`.
 - One change per commit. A fix found on the way gets its own.
 - No secrets, tokens or personal paths in code, tests, docs or screenshots.
 

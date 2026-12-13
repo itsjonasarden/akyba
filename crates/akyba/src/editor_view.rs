@@ -22,7 +22,6 @@ use gpui_kit::component::tooltip::Tooltip;
 
 use crate::chrome;
 use crate::history_view::{HistoryEvent, HistoryView};
-use crate::impact_view::ImpactView;
 use crate::lineage_view::LineageView;
 use crate::lsp::{self, Provider, Servers, Status};
 use crate::preview_view::PreviewView;
@@ -152,7 +151,6 @@ enum Front {
     History,
     Schema,
     Lineage,
-    Impact,
     References,
     Problems,
     Preview,
@@ -176,8 +174,6 @@ pub struct EditorView {
     preview: Option<Entity<PreviewView>>,
     /// The dbt project's lineage graph, once opened.
     lineage: Option<Entity<LineageView>>,
-    /// What the changes reach, once opened.
-    impact: Option<Entity<ImpactView>>,
     /// Where a symbol is used, once asked.
     references: Option<Entity<ReferencesView>>,
     /// The rename in progress, if any.
@@ -984,22 +980,6 @@ impl EditorView {
         cx.notify();
     }
 
-    /// Opens the Impact tab for `repo`, reading the imports afresh, focused on `file` if given.
-    pub fn show_impact(&mut self, repo: &Path, file: Option<PathBuf>, cx: &mut Context<Self>) {
-        match &self.impact {
-            Some(impact) if impact.read(cx).repo() == repo => impact.update(cx, ImpactView::reload),
-            _ => {
-                let editor = cx.weak_entity();
-                self.impact = Some(cx.new(|cx| ImpactView::new(repo, editor, cx)));
-            }
-        }
-        if let (Some(impact), Some(file)) = (&self.impact, file) {
-            impact.update(cx, |impact, cx| impact.focus(file, cx));
-        }
-        self.front = Front::Impact;
-        cx.notify();
-    }
-
     /// Opens the History tab for `repo`, reading it afresh.
     pub fn show_history(&mut self, repo: &Path, cx: &mut Context<Self>) {
         match &self.history {
@@ -1249,60 +1229,6 @@ impl EditorView {
                     this.front = Front::Lineage;
                     cx.notify();
                 }))
-                .into_any_element(),
-        )
-    }
-
-    fn render_impact_tab(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.impact.as_ref()?;
-        let in_front = self.front == Front::Impact;
-        Some(
-            chrome::tab("impact-tab", in_front)
-                .group("impact-tab")
-                .pl(len(space::SPACE_3))
-                .pr(len(space::SPACE_1))
-                .child(chrome::icon("waypoints", icon::SM, theme::color(color::INK_MUTED)))
-                .child("Impact")
-                .child(
-                    div()
-                        .id("impact-close")
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(akyba_design::size::CONTROL_SMALL))
-                        .rounded(theme::corner(radius::RADIUS_XS))
-                        .hover(|s| s.bg(theme::fill_control()))
-                        .child(chrome::icon("x", icon::XS, theme::color(color::INK_MUTED)))
-                        .tooltip(chrome::tip("Close"))
-                        .when(!in_front, |slot| slot.invisible().group_hover("impact-tab", gpui_kit::Styled::visible))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.impact = None;
-                            this.front = if this.review.is_some() { Front::Review } else { Front::File };
-                            cx.notify();
-                        })),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.front = Front::Impact;
-                    cx.notify();
-                }))
-                .into_any_element(),
-        )
-    }
-
-    /// For a file whose imports Akyba follows (JavaScript, TypeScript, Rust, Python): a button
-    /// that shows what it uses and what uses it.
-    fn render_impact_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let file = self.files.get(self.active).filter(|_| self.front == Front::File)?;
-        if !akyba_core::imports::follows(&file.path) {
-            return None;
-        }
-        let repo = file.path.ancestors().skip(1).find(|folder| folder.join(".git").exists())?.to_owned();
-        let relative = file.path.strip_prefix(&repo).ok()?.to_owned();
-        Some(
-            chrome::icon_button("file-impact", "waypoints", true)
-                .tooltip(chrome::tip("Dependencies: what this file uses, and what uses it"))
-                .on_click(cx.listener(move |this, _, _, cx| this.show_impact(&repo, Some(relative.clone()), cx)))
                 .into_any_element(),
         )
     }
@@ -1571,7 +1497,6 @@ impl EditorView {
             Front::Schema => shown(self.schema.as_ref()),
             Front::Preview => shown(self.preview.as_ref()),
             Front::Lineage => shown(self.lineage.as_ref()),
-            Front::Impact => shown(self.impact.as_ref()),
             Front::References => shown(self.references.as_ref()),
             Front::Problems => shown(self.problems_view.as_ref()),
             Front::File => self.files.get(self.active).map(|file| {
@@ -1795,7 +1720,6 @@ impl Render for EditorView {
                     .children(self.render_schema_tab(cx))
                     .children(self.render_lineage_tab(cx))
                     .children(self.render_history_tab(cx))
-                    .children(self.render_impact_tab(cx))
                     .children(self.render_references_tab(cx))
                     .children(self.render_problems_tab(cx))
                     .children(self.render_review_tab(cx))
@@ -1805,7 +1729,6 @@ impl Render for EditorView {
                     .children(self.render_rename())
                     .children(self.render_language_notice(cx))
                     .children(self.render_problems_button(cx))
-                    .children(self.render_impact_button(cx))
                     .children(self.render_review_controls(cx))
                     .child(
                         chrome::corner_button(

@@ -11,9 +11,9 @@ use crate::workspace::{
     BestOfN, CloseTab, CommandPalette, CompareAttempts, CompareWith, CreateRecipe, EvenOutPanes, FocusDown, FocusLeft,
     FocusPane1, FocusPane2, FocusPane3, FocusPane4, FocusPane5, FocusPane6, FocusPane7, FocusPane8, FocusPane9,
     FocusRight, FocusUp, GoToFile, NewTab, NextAttention, NextGroup, NextTab, OpenProject, OpenSettings,
-    OpenTicketPicker, PreviousGroup, PreviousTab, SaveFile, SearchSessions, SendToSeveral, ShowHistory, ShowImpact,
-    ShowRoutines, ShowWorktrees, SplitDown, SplitRight, TextBigger, TextReset, TextSmaller, ToggleEditor,
-    ToggleGridScroll, ToggleMaximize, ToggleSidebar, ToggleTickets,
+    OpenTicketPicker, PreviousGroup, PreviousTab, SaveFile, SearchSessions, SendToSeveral, ShowHistory, ShowRoutines,
+    ShowWorktrees, SplitDown, SplitRight, TextBigger, TextReset, TextSmaller, ToggleEditor, ToggleGridScroll,
+    ToggleMaximize, ToggleSidebar, ToggleTickets,
 };
 
 /// One shortcut a user can change.
@@ -71,7 +71,6 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!("worktrees", "Worktrees", "The repository", ["cmd-alt-w"], ShowWorktrees),
     shortcut!("worktree-recipe", "Create worktree recipe", "The repository", ["cmd-alt-e"], CreateRecipe),
     shortcut!("history", "History", "The repository", ["cmd-shift-h"], ShowHistory),
-    shortcut!("impact", "Impact of the changes", "The repository", ["cmd-shift-i"], ShowImpact),
     shortcut!("compare-with", "Compare with a branch or commit", "The repository", ["cmd-shift-c"], CompareWith),
     shortcut!("go-to-file", "Go to file", "Files and views", ["cmd-p"], GoToFile),
     shortcut!("command-palette", "Command palette", "Files and views", ["cmd-shift-p"], CommandPalette),

@@ -35,7 +35,6 @@
 | ⌘⌥W          | Worktrees                                            |
 | ⌘⌥E          | Create a worktree recipe                             |
 | ⌘⇧H          | History                                              |
-| ⌘⇧I          | Impact of the changes                                |
 | ⌘⇧C          | Compare with a branch or commit                      |
 
 Every shortcut but copy, paste and quit can be changed in Settings → Keyboard shortcuts.

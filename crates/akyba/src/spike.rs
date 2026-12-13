@@ -11,7 +11,7 @@
 //! - `AKYBA_MORE_REPOS=a:b` adds more repos to the window, as ⌘O would (`AKYBA_SHOW_REPO=a`
 //!   clicks that repo's tab after 3 seconds); `AKYBA_FAKE_AGENTS=1`
 //!   gives the panes made-up agents and pull requests (`AKYBA_FAKE_AGENTS_AFTER=3` after 3 seconds) (`AKYBA_FAKE_STATES=working,needs-you,your-turn`
-//!   sets their states in order); `AKYBA_HISTORY=1` opens the History tab, `AKYBA_IMPACT=1` the Impact tab (focused on `AKYBA_IMPACT_FOCUS`), `AKYBA_SCHEMA=1`
+//!   sets their states in order); `AKYBA_HISTORY=1` opens the History tab, `AKYBA_SCHEMA=1`
 //!   the database diagram, `AKYBA_LINEAGE=1` the dbt lineage graph; `AKYBA_LSP_PROBE=line:col` asks the open file's language server about
 //!   that place (0-based) and prints its answers; `AKYBA_PROBLEMS=1` lists the
 //!   servers' errors and warnings; `AKYBA_PALETTE=files|commands` opens a palette, with
@@ -161,12 +161,6 @@ pub fn start(workspace: &Workspace, window: &mut Window, cx: &mut Context<Worksp
     }
     if std::env::var_os("AKYBA_SCHEMA").is_some() {
         cx.defer_in(window, |workspace, _, cx| workspace.show_schema(cx));
-    }
-    if std::env::var_os("AKYBA_IMPACT").is_some() {
-        cx.defer_in(window, |workspace, _, cx| {
-            let root = workspace.root().to_owned();
-            workspace.show_impact(&root, cx);
-        });
     }
     if std::env::var_os("AKYBA_HISTORY").is_some() {
         cx.defer_in(window, |workspace, _, cx| workspace.show_history(cx));

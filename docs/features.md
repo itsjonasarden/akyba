@@ -181,9 +181,6 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - **What was asked** (Claude Code): each file in the review says what you asked that changed it,
   read from the session's transcript on your Mac.
 - **History** (click the branch in the status bar): every branch as a graph, with tags, authors and dates; click a commit for its diff.
-- **Impact**: every file that depends on what changed, nearest first, following imports in
-  JavaScript and TypeScript (with `tsconfig` aliases and a monorepo's packages), Rust and Python. In a
-  dbt project it follows the lineage down to the exposures (dashboards, apps) that read it.
 - **Pull requests**: each pane shows the one it works on, with its state, from the `gh` CLI: the
   one it's named after (`241`, `#241`, `PR 241`), else one that names its ticket, the last one
   linked in it, its branch's, or, checked out on no branch, the one ending at its commit. Its icon
@@ -199,9 +196,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   errors and warnings, your plans' limits, the cursor, the language, and the branch with how many
   commits wait to be pushed and pulled.
 
-| ![History: every branch as a graph](images/history.png) | ![Impact: what the uncommitted changes reach](images/impact.png) |
-| :-----------------------------------------------------: | :--------------------------------------------------------------: |
-|                       **History**                       |                            **Impact**                            |
+![History: every branch as a graph](images/history.png)
 
 ## Data
 
@@ -212,8 +207,6 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   to light up what's upstream and downstream, double-click to open its SQL. dbt itself isn't needed.
 
 <img src="images/database.png" alt="The database diagram, grouped by schema file" width="640" />
-
-![Impact in a dbt project: a changed staging model, the models built from it and the exposures that read them](images/dbt-impact.png)
 
 ## Phone (optional)
 
