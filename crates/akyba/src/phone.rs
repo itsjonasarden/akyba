@@ -8,7 +8,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -604,10 +604,14 @@ impl Phones {
             FromPhone::SendCheckFailure { pane, check } => {
                 self.act(client, &pane, PhoneAction::SendCheckFailure(check), "That check didn't fail.", cx);
             }
-            FromPhone::NewPane { repo, agent } => {
+            FromPhone::NewPane { repo, agent, group } => {
                 let agent = agent.as_deref().and_then(protocol::agent_named);
                 match new_pane(Path::new(&repo), agent, cx) {
                     Some(pane) => {
+                        // In the group asked for, once it's open.
+                        if let Some(group) = group {
+                            move_pane(&pane, Some(PathBuf::from(group)), cx);
+                        }
                         self.send(client, &ToPhone::Opened { pane });
                         self.send_list_if_changed(cx);
                     }
@@ -619,7 +623,65 @@ impl Phones {
                     }
                 }
             }
-            message => self.answer_data(client, message, cx),
+            message => self.answer_groups(client, message, cx),
+        }
+    }
+
+    /// What a phone asks about a repo's groups and pull requests.
+    fn answer_groups(&self, client: ClientId, message: FromPhone, cx: &mut App) {
+        let done = match message {
+            FromPhone::NewGroup { repo, name, pane } => {
+                let made = akyba_core::groups::name(&name).and_then(|name| {
+                    let (_, workspace) = workspace_of(Path::new(&repo), cx)?;
+                    Some(workspace.update(cx, |workspace, cx| workspace.new_group_in(PathBuf::from(&repo), name, cx)))
+                });
+                match (made, pane) {
+                    (Some(group), Some(pane)) => move_pane(&pane, Some(group), cx),
+                    (made, _) => made.is_some(),
+                }
+            }
+            FromPhone::RenameGroup { group, name } => {
+                let group = PathBuf::from(group);
+                match (akyba_core::groups::name(&name), holding_group(&group, cx)) {
+                    (Some(name), Some((_, workspace))) => {
+                        workspace.update(cx, |workspace, cx| workspace.rename_group(&group, name, cx));
+                        true
+                    }
+                    _ => false,
+                }
+            }
+            FromPhone::DeleteGroup { group } => {
+                let group = PathBuf::from(group);
+                holding_group(&group, cx).is_some_and(|(window, workspace)| {
+                    window
+                        .update(cx, |_, window, cx| {
+                            workspace.update(cx, |workspace, cx| workspace.delete_group(&group, window, cx));
+                        })
+                        .is_ok()
+                })
+            }
+            FromPhone::MovePane { pane, group } => move_pane(&pane, group.map(PathBuf::from), cx),
+            FromPhone::PullRequests { repo } => {
+                pull_requests(Rc::clone(&self.server), client, repo, cx);
+                return;
+            }
+            FromPhone::StartPullRequest { repo, number, agent, group } => {
+                let agent = agent
+                    .as_deref()
+                    .and_then(protocol::agent_named)
+                    .unwrap_or_else(|| crate::agent_choice::current(cx));
+                start_pull_request(Rc::clone(&self.server), client, &repo, number, agent, group, cx);
+                return;
+            }
+            message => {
+                self.answer_data(client, message, cx);
+                return;
+            }
+        };
+        if done {
+            self.send_list_if_changed(cx);
+        } else {
+            self.send(client, &ToPhone::Failed { message: "That group or pane isn't there any more.".into() });
         }
     }
 
@@ -1028,13 +1090,21 @@ fn list_json(cx: &App) -> Option<String> {
             if !repos.iter().any(|known: &protocol::Repo| known.id == id) {
                 let name = repo.file_name().map_or_else(|| id.clone(), |name| name.to_string_lossy().into_owned());
                 let tracker = workspace.tracker().connected().then(|| workspace.tracker().name().to_owned());
-                repos.push(protocol::Repo { id, name, tracker });
+                let groups = workspace
+                    .phone_groups(repo)
+                    .into_iter()
+                    .map(|(key, name)| protocol::GroupRow { id: key.to_string_lossy().into_owned(), name })
+                    .collect();
+                let pull_requests = crate::github::known_ready();
+                repos.push(protocol::Repo { id, name, tracker, groups, pull_requests });
             }
         }
         panes.extend(workspace.phone_panes(cx).into_iter().map(|pane| {
             let waiting = waiting_for(&pane, cx);
             let id = pane_id(window, pane.tab);
+            let group = workspace.phone_group_of(pane.tab).map(|group| group.to_string_lossy().into_owned());
             protocol::Pane {
+                group,
                 id: id.clone(),
                 repo: pane.repo.to_string_lossy().into_owned(),
                 name: pane.name,
@@ -1253,6 +1323,109 @@ fn new_pane(repo: &Path, agent: Option<akyba_core::agents::Agent>, cx: &mut App)
         .ok()
         .flatten()?;
     Some(pane_id(window, tab))
+}
+
+/// Moves a pane (by its id) into `group`, or its repo's Ungrouped with none: `false` when the
+/// pane or group isn't there.
+fn move_pane(pane: &str, group: Option<PathBuf>, cx: &mut App) -> bool {
+    let Some((window, workspace, found)) = find(pane, cx) else { return false };
+    window
+        .update(cx, |_, window, cx| {
+            workspace.update(cx, |workspace, cx| workspace.move_to_group_or_ungrouped(found.tab, group, window, cx))
+        })
+        .unwrap_or(false)
+}
+
+/// The window and workspace with `group`.
+fn holding_group(group: &Path, cx: &App) -> Option<(AnyWindowHandle, Entity<Workspace>)> {
+    workspace::all().into_iter().find(|(_, workspace)| workspace.read(cx).has_group(group))
+}
+
+/// Reads a repo's open pull requests off the main thread and sends them, each with the pane
+/// already on it.
+fn pull_requests(server: Rc<Server>, client: ClientId, repo: String, cx: &mut App) {
+    if !crate::github::known_ready() {
+        let error = Some("Sign in to GitHub's `gh` on the Mac to see pull requests.".to_owned());
+        send_json(&server, client, &ToPhone::PullRequests { repo, items: Vec::new(), error });
+        return;
+    }
+    let root = PathBuf::from(&repo);
+    cx.spawn(async move |cx| {
+        let listed = cx.background_spawn(async move { crate::github::open_pull_requests(&root) }).await;
+        cx.update(|cx| {
+            let Some(listed) = listed else {
+                let error = Some("GitHub didn't answer.".to_owned());
+                send_json(&server, client, &ToPhone::PullRequests { repo, items: Vec::new(), error });
+                return;
+            };
+            let holder = workspace_of(Path::new(&repo), cx);
+            let items = listed
+                .iter()
+                .map(|pull_request| {
+                    let pane = holder.as_ref().and_then(|(window, workspace)| {
+                        workspace.read(cx).pane_for_pull_request(pull_request).map(|tab| pane_id(*window, tab))
+                    });
+                    protocol::PullRequestRow::new(pull_request, pane)
+                })
+                .collect();
+            send_json(&server, client, &ToPhone::PullRequests { repo, items, error: None });
+        });
+    })
+    .detach();
+}
+
+/// Starts `agent` on pull request `number` in `repo`, as the Mac's Start does, then answers with
+/// the new pane, or why it didn't start.
+fn start_pull_request(
+    server: Rc<Server>,
+    client: ClientId,
+    repo: &str,
+    number: u64,
+    agent: akyba_core::agents::Agent,
+    group: Option<String>,
+    cx: &mut App,
+) {
+    let root = PathBuf::from(repo);
+    cx.spawn(async move |cx| {
+        let listed = {
+            let root = root.clone();
+            cx.background_spawn(async move { crate::github::open_pull_requests(&root) }).await
+        };
+        cx.update(|cx| {
+            let failed = |message: &str| ToPhone::Failed { message: message.to_owned() };
+            let Some(pull_request) = listed.into_iter().flatten().find(|pull_request| pull_request.number == number)
+            else {
+                send_json(&server, client, &failed("That pull request isn't open any more."));
+                return;
+            };
+            let Some((window, workspace)) = workspace_of(&root, cx) else {
+                send_json(&server, client, &failed("That repository isn't open on the Mac."));
+                return;
+            };
+            let answer = Rc::clone(&server);
+            let started: workspace::Started = Box::new(move |tab, _| {
+                let message = match tab {
+                    Some(tab) => ToPhone::Opened { pane: pane_id(window, tab) },
+                    None => ToPhone::Failed { message: "The pull request's branch couldn't be checked out.".into() },
+                };
+                send_json(&answer, client, &message);
+            });
+            let _ = window.update(cx, |_, window, cx| {
+                workspace.update(cx, |_, cx| {
+                    Workspace::start_pull_request_in(
+                        root.clone(),
+                        pull_request,
+                        agent,
+                        group.map(PathBuf::from),
+                        started,
+                        window,
+                        cx,
+                    );
+                });
+            });
+        });
+    })
+    .detach();
 }
 
 /// The window and workspace holding `repo`.

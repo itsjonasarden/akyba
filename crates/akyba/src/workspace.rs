@@ -187,6 +187,9 @@ pub enum SessionFile {
     Antigravity(PathBuf),
 }
 
+/// Told the pane an agent started in, or none when it didn't start: what a phone waits on.
+pub type Started = Box<dyn FnOnce(Option<TabId>, &mut gpui_kit::App)>;
+
 /// A one-tap action a phone asks for on a pane, as the pane's header offers it.
 pub enum PhoneAction {
     FixCi,
@@ -1696,6 +1699,44 @@ impl Workspace {
         self.group_grids().into_iter().find(|(_, grid)| grid.tabs().any(|t| t == tab)).map(|(group, _)| group)
     }
 
+    /// A repo's groups for a phone, in the sidebar's order, without its Ungrouped: each one's key
+    /// and name.
+    pub fn phone_groups(&self, repo: &Path) -> Vec<(PathBuf, String)> {
+        self.groups
+            .iter()
+            .filter(|group| group.repo == repo)
+            .map(|group| (group.key.clone(), group.name.clone()))
+            .collect()
+    }
+
+    /// The group `tab` is in for a phone: none in its repo's Ungrouped.
+    pub fn phone_group_of(&self, tab: TabId) -> Option<PathBuf> {
+        self.group_of(tab).filter(|group| self.groups.iter().any(|known| known.key == *group))
+    }
+
+    /// Whether `group` is one of this window's groups.
+    pub fn has_group(&self, group: &Path) -> bool {
+        self.groups.iter().any(|known| known.key == group)
+    }
+
+    /// Moves `tab` into `group`, or into its repo's Ungrouped with none: for a phone.
+    pub fn move_to_group_or_ungrouped(
+        &mut self,
+        tab: TabId,
+        group: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(from) = self.group_of(tab) else { return false };
+        let to = match group {
+            Some(group) if self.has_group(&group) => group,
+            Some(_) => return false,
+            None => self.repo_of_group(&from),
+        };
+        self.move_to_group(tab, to, window, cx);
+        true
+    }
+
     /// Next and previous pane, and next and previous group, from the keyboard and the menu bar.
     fn on_cycle_actions<E: gpui_kit::InteractiveElement>(root: E, cx: &mut Context<Self>) -> E {
         root.on_action(
@@ -1784,6 +1825,20 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let repo = self.project.clone();
+        Self::start_pull_request_in(repo, pr, agent, None, Box::new(|_, _| {}), window, cx);
+    }
+
+    /// Starts `agent` on `pr` in `repo`, in `group` when one is given, then tells `started` the
+    /// pane, or none when it didn't start (a phone waits for it).
+    pub fn start_pull_request_in(
+        repo: PathBuf,
+        pr: akyba_core::open_pull_requests::OpenPullRequest,
+        agent: Agent,
+        group: Option<PathBuf>,
+        started: Started,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let branch = akyba_core::open_pull_requests::branch(&pr);
         cx.spawn_in(window, async move |this, cx| {
             let fetched = {
@@ -1798,10 +1853,18 @@ impl Workspace {
                         &why,
                         false,
                     );
+                    started(None, cx);
                     return;
                 }
                 let name = format!("#{} {}", pr.number, pr.title);
-                let Some(tab) = this.start_work(&repo, (&branch, &pr.title), None, true, window, cx) else { return };
+                let Some(tab) = this.start_work(&repo, (&branch, &pr.title), None, true, window, cx) else {
+                    started(None, cx);
+                    return;
+                };
+                if let Some(group) = group.filter(|group| this.has_group(group)) {
+                    this.move_to_group(tab, group, window, cx);
+                }
+                started(Some(tab), cx);
                 this.names.insert(tab, name);
                 // Its first message, as the repo has it, the same for every agent.
                 let template = this.settings.project(&repo).pull_request_message;
@@ -1896,6 +1959,11 @@ impl Workspace {
     /// Makes a group of the selected repo's, named `name`, and gives its key.
     pub fn new_group(&mut self, name: String, cx: &mut Context<Self>) -> PathBuf {
         let repo = self.project.clone();
+        self.new_group_in(repo, name, cx)
+    }
+
+    /// Makes a group of `repo`'s, named `name`, and gives its key.
+    pub fn new_group_in(&mut self, repo: PathBuf, name: String, cx: &mut Context<Self>) -> PathBuf {
         // One of as many numbers as there are groups, and one more, is free.
         let most = u64::try_from(self.groups.len()).unwrap_or(u64::MAX - 1) + 1;
         let key = (1..=most)
@@ -1961,7 +2029,7 @@ impl Workspace {
     }
 
     /// Renames a group.
-    fn rename_group(&mut self, group: &Path, name: String, cx: &mut Context<Self>) {
+    pub fn rename_group(&mut self, group: &Path, name: String, cx: &mut Context<Self>) {
         if let Some(known) = self.groups.iter_mut().find(|known| known.key == group) {
             known.name = name;
         }
@@ -1970,7 +2038,7 @@ impl Workspace {
     }
 
     /// Deletes a group: its panes go to its repo's Ungrouped, still running.
-    fn delete_group(&mut self, group: &Path, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn delete_group(&mut self, group: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let repo = self.repo_of_group(group);
         if self.page == group {
             self.show_group(repo.clone(), window, cx);
