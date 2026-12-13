@@ -646,6 +646,21 @@ impl Phones {
             FromPhone::UploadCancel { upload } => {
                 self.uploads.borrow_mut().remove(&(client, upload));
             }
+            FromPhone::Tickets { repo } => self.send_tickets(client, repo, cx),
+            FromPhone::StartTicket { repo, key, agent } => {
+                let agent = agent
+                    .as_deref()
+                    .and_then(protocol::agent_named)
+                    .unwrap_or_else(|| crate::agent_choice::current(cx));
+                match start_ticket(Path::new(&repo), &key, agent, cx) {
+                    Some(pane) => {
+                        self.send(client, &ToPhone::Opened { pane });
+                        self.send_list_if_changed(cx);
+                    }
+                    None => self
+                        .send(client, &ToPhone::Failed { message: "That ticket isn't in the list any more.".into() }),
+                }
+            }
             FromPhone::Image { pane, id } => {
                 let (_, session) = reading(&pane, cx);
                 crate::phone_data::image(Rc::clone(&self.server), client, pane, session, id, cx);
@@ -698,6 +713,39 @@ impl Phones {
                 &ToPhone::UploadFailed { upload: upload.to_owned(), message: "That upload has stopped.".into() },
             );
         }
+    }
+
+    /// Sends a repo's tickets as they are now, and reads them again: a second answer follows when
+    /// that changes them (or when the read ends, to say it's done loading).
+    fn send_tickets(&self, client: ClientId, repo: String, cx: &mut App) {
+        let first = tickets_json(&repo, cx);
+        if let Some(json) = &first {
+            self.server.send_text(client, json.clone());
+        }
+        let Some((window, workspace)) = workspace_of(Path::new(&repo), cx) else { return };
+        let _ = window.update(cx, |_, _, cx| workspace.update(cx, Workspace::refresh_tickets));
+        let server = Rc::clone(&self.server);
+        cx.spawn(async move |cx| {
+            let mut sent = first;
+            // The read is the trackers' own requests: a few seconds, half a minute at the most.
+            for _ in 0..60 {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                let (json, loading) = cx.update(|cx| {
+                    let loading = workspace.read(cx).tracker().loading;
+                    (tickets_json(&repo, cx), loading)
+                });
+                if json.is_some() && json != sent {
+                    if let Some(json) = &json {
+                        server.send_text(client, json.clone());
+                    }
+                    sent = json;
+                }
+                if !loading {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// Starts sending a simulator's frames to a phone, or stops.
@@ -969,7 +1017,8 @@ fn list_json(cx: &App) -> Option<String> {
             let id = repo.to_string_lossy().into_owned();
             if !repos.iter().any(|known: &protocol::Repo| known.id == id) {
                 let name = repo.file_name().map_or_else(|| id.clone(), |name| name.to_string_lossy().into_owned());
-                repos.push(protocol::Repo { id, name });
+                let tracker = workspace.tracker().connected().then(|| workspace.tracker().name().to_owned());
+                repos.push(protocol::Repo { id, name, tracker });
             }
         }
         panes.extend(workspace.phone_panes(cx).into_iter().map(|pane| {
@@ -1179,6 +1228,42 @@ fn new_pane(repo: &Path, agent: Option<akyba_core::agents::Agent>, cx: &mut App)
     let tab = window
         .update(cx, |_, window, cx| {
             workspace.update(cx, |workspace, cx| workspace.new_pane_in(repo, agent, window, cx))
+        })
+        .ok()
+        .flatten()?;
+    Some(pane_id(window, tab))
+}
+
+/// The window and workspace holding `repo`.
+fn workspace_of(repo: &Path, cx: &App) -> Option<(AnyWindowHandle, gpui_kit::Entity<Workspace>)> {
+    workspace::all().into_iter().find(|(_, workspace)| workspace.read(cx).repos().iter().any(|known| known == repo))
+}
+
+/// A repo's tickets, as the message phones get.
+fn tickets_json(repo: &str, cx: &App) -> Option<String> {
+    let (window, workspace) = workspace_of(Path::new(repo), cx)?;
+    let found = workspace.read(cx).phone_tickets(Path::new(repo), cx);
+    let tickets = found
+        .tickets
+        .iter()
+        .map(|(ticket, tab)| protocol::TicketRow::new(ticket, tab.map(|tab| pane_id(window, tab))))
+        .collect();
+    let message = ToPhone::Tickets {
+        repo: repo.to_owned(),
+        tracker: found.tracker,
+        tickets,
+        loading: found.loading,
+        error: found.problem,
+    };
+    serde_json::to_string(&message).ok()
+}
+
+/// Starts an agent on a ticket in `repo`, as its Tickets panel would: the new pane's id.
+fn start_ticket(repo: &Path, key: &str, agent: akyba_core::agents::Agent, cx: &mut App) -> Option<String> {
+    let (window, workspace) = workspace_of(repo, cx)?;
+    let tab = window
+        .update(cx, |_, window, cx| {
+            workspace.update(cx, |workspace, cx| workspace.start_ticket_in(repo, key, agent, window, cx))
         })
         .ok()
         .flatten()?;

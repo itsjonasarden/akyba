@@ -374,6 +374,50 @@ into the pane:
 - Codex's are its built-ins, in the order its own list shows them.
 - A pane without an agent gets none, with `agent` `null`.
 
+## Tickets
+
+A repo in the pane list says which tracker its tickets come from, when one is connected:
+`"repos": [{ "id": "/code/acme-web", "name": "acme-web", "tracker": "Linear" }]` (`"your trackers"` with
+several). Without `tracker`, the repo has no tickets to offer.
+
+`{"type":"tickets","repo":"/code/acme-web"}` lists them as the repo's Tickets panel does, with its
+filters (not its search), in its order:
+
+```json
+{
+  "type": "tickets",
+  "repo": "/code/acme-web",
+  "tracker": "Linear",
+  "loading": false,
+  "tickets": [
+    {
+      "key": "ABC-123",
+      "title": "Fix the login redirect",
+      "status": "in progress",
+      "status_color": "#5f55ee",
+      "url": "https://…",
+      "tracker": "Linear",
+      "pane": "1-2"
+    }
+  ]
+}
+```
+
+- `status_color` is the tracker's `#rrggbb`; a tracker without one says `stage` instead (`to_do`,
+  `doing`, `done`), for the phone to colour as Akyba does. The panel groups them by `status`, in
+  the order the statuses first come.
+- `pane`: the pane already working on the ticket, to open instead of starting another.
+- `tracker` is `null` and `tickets` empty when no tracker is connected. `error` is the tracker's own
+  words when reading failed (an expired token).
+- The answer comes at once from what the Mac has, and the Mac reads the tickets again: a second
+  answer follows when that changes them, with `loading` false once it's done.
+
+`{"type":"start_ticket","repo","key":"ABC-123","agent":"claude"}` starts an agent on it as the panel
+does: its worktree and branch, the repo's setup, then the repo's command for that agent with the
+ticket. `agent` (`claude` or `codex`) is optional: without it, the agent the Mac would start. The
+pane goes on that repo's grid; the answer is `opened` with its id, or `failed` ("That ticket isn't
+in the list any more.").
+
 ## Simulators
 
 `{"type":"simulators"}` lists the iOS simulators booted on the Mac:

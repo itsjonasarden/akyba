@@ -156,6 +156,14 @@ pub fn all() -> Vec<(gpui_kit::AnyWindowHandle, Entity<Workspace>)> {
         open.iter().filter_map(|(window, workspace)| Some((*window, workspace.upgrade()?))).collect()
     })
 }
+/// A repo's tickets as a phone gets them: see [`Workspace::phone_tickets`].
+pub struct PhoneTickets {
+    /// The tracker's name, when one is connected.
+    pub tracker: Option<String>,
+    pub tickets: Vec<(Ticket, Option<TabId>)>,
+    pub problem: Option<String>,
+    pub loading: bool,
+}
 
 /// One pane, as a phone sees it.
 pub struct PhonePane {
@@ -1836,7 +1844,53 @@ impl Workspace {
     /// worktree when the project asks Akyba to make one, running the project's ticket command.
     pub fn start_ticket(&mut self, ticket: &Ticket, agent: Option<Agent>, window: &mut Window, cx: &mut Context<Self>) {
         let make_worktree = self.settings.project(&self.project).create_worktree;
-        self.start_work(ticket.key(), &ticket.title, agent, make_worktree, window, cx);
+        let repo = self.project.clone();
+        self.start_work(&repo, (ticket.key(), &ticket.title), agent, make_worktree, window, cx);
+    }
+
+    /// Starts `agent` on the ticket `key` in `repo`, as its Tickets panel would, for a phone: the
+    /// new pane goes on that repo's grid, whichever is showing. `None` when the ticket isn't among the
+    /// repo's.
+    pub fn start_ticket_in(
+        &mut self,
+        repo: &Path,
+        key: &str,
+        agent: Agent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<TabId> {
+        let ticket = self.tracker.tickets_for(repo).iter().find(|ticket| ticket.key() == key)?.clone();
+        let make_worktree = self.settings.project(repo).create_worktree;
+        self.start_work(repo, (ticket.key(), &ticket.title), Some(agent), make_worktree, window, cx)
+    }
+
+    /// A repo's tickets for a phone, filtered as its Tickets panel is (without the panel's search),
+    /// each with the tab already working on it.
+    pub fn phone_tickets(&self, repo: &Path, cx: &gpui_kit::App) -> PhoneTickets {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(0));
+        let working: Vec<(String, TabId)> = self
+            .all_tabs()
+            .into_iter()
+            .filter_map(|tab| Some((self.ticket_of(tab, cx)?.key().to_owned(), tab)))
+            .collect();
+        let tickets = self
+            .tracker
+            .tickets_for(repo)
+            .iter()
+            .filter(|ticket| self.settings.ticket_filter.keeps(ticket, now))
+            .map(|ticket| {
+                let tab = working.iter().find(|(key, _)| key == ticket.key()).map(|(_, tab)| *tab);
+                (ticket.clone(), tab)
+            })
+            .collect();
+        PhoneTickets {
+            tracker: self.tracker.connected().then(|| self.tracker.name().to_owned()),
+            tickets,
+            problem: self.tracker.problem().map(str::to_owned),
+            loading: self.tracker.loading,
+        }
     }
 
     /// Starts `agent` in a new pane with no task and no worktree, where new terminals open; with
@@ -1852,7 +1906,8 @@ impl Workspace {
     /// Starts an agent (or only a shell) on work named by hand (`fix-login`), with no tracker:
     /// always in a worktree of its own, which is the point of naming it.
     pub fn start_named(&mut self, name: &str, agent: Option<Agent>, window: &mut Window, cx: &mut Context<Self>) {
-        self.start_work(name, name, agent, true, window, cx);
+        let repo = self.project.clone();
+        self.start_work(&repo, (name, name), agent, true, window, cx);
     }
 
     /// Starts `agent` on a piece of work, `key` (a ticket's id or a name) with its `title`, in a new
@@ -1860,36 +1915,43 @@ impl Workspace {
     /// project's command for that agent. With no agent, the pane is a shell there once set up.
     fn start_work(
         &mut self,
-        key: &str,
-        title: &str,
+        repo: &Path,
+        (key, title): (&str, &str),
         agent: Option<Agent>,
         make_worktree: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let project = self.settings.project(&self.project);
+    ) -> Option<TabId> {
+        let project = self.settings.project(repo);
         let mut problem = None;
         // A number-only key (GitHub's #12) names its branch with its title too.
         let work = git::ticket_work(key, title);
         let (cwd, made) = if make_worktree {
-            match git::work_worktree(&self.project, &work) {
+            match git::work_worktree(repo, &work) {
                 Ok((dir, made)) => {
                     self.furnish_worktree(&dir, made);
                     (dir, made)
                 }
                 Err(why) => {
                     problem = Some(format!("No worktree for {key}, so the agent works in the repo itself: {why}"));
-                    (self.project.clone(), false)
+                    (repo.to_owned(), false)
                 }
             }
         } else {
-            (self.project.clone(), false)
+            (repo.to_owned(), false)
         };
-        let Some(tab) = self.spawn_terminal(&cwd, window, cx) else { return };
-        if self.layout.is_empty() {
-            self.layout.add_tab(tab, None);
+        let tab = self.spawn_terminal(&cwd, window, cx)?;
+        // On the grid showing, as the Tickets panel starts it; a phone's start in another repo goes
+        // on that repo's own.
+        let layout = if repo == self.project || repo == self.page {
+            &mut self.layout
         } else {
-            self.layout.split_right(tab, None);
+            self.pages.entry(repo.to_owned()).or_default()
+        };
+        if layout.is_empty() {
+            layout.add_tab(tab, None);
+        } else {
+            layout.split_right(tab, None);
         }
         if let Some(problem) = problem {
             self.note(tab, &problem, cx);
@@ -1899,10 +1961,10 @@ impl Workspace {
                 self.type_into(tab, &setup, cx);
             }
             self.after_layout_change(window, cx);
-            return;
+            return Some(tab);
         };
         let mut command = project.command_for(agent, key, title);
-        if make_worktree && cwd != self.project {
+        if make_worktree && cwd != repo {
             let folders = self.also_in_worktrees(&work, tab, cx);
             command = multi_repo::with_folders(&command, &folders, settings::shell_quote);
         }
@@ -1913,6 +1975,7 @@ impl Workspace {
         }
         self.type_into(tab, &command, cx);
         self.after_layout_change(window, cx);
+        Some(tab)
     }
 
     /// Starts a routine for its time `due`: a pane in its folder, named after it, where its agent

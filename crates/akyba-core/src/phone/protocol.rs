@@ -118,6 +118,16 @@ pub enum FromPhone {
     Commands { pane: String },
     /// A picture in the pane's conversation, by its id in a turn's `images`.
     Image { pane: String, id: String },
+    /// A repo's tickets, as its Tickets panel lists them.
+    Tickets { repo: String },
+    /// Starts an agent on a ticket in a repo, as the Tickets panel does; `agent` names which, else
+    /// the one the Mac starts.
+    StartTicket {
+        repo: String,
+        key: String,
+        #[serde(default)]
+        agent: Option<String>,
+    },
     /// A photo or video coming for the pane: binary frames `up:<upload>` follow once it's ready.
     Upload {
         pane: String,
@@ -243,6 +253,17 @@ pub enum ToPhone {
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<&'static str>,
     },
+    /// A repo's tickets, filtered as its Tickets panel is: none and no `tracker` without one
+    /// connected. `loading` while they're read again; a second answer follows when they change.
+    Tickets {
+        repo: String,
+        tracker: Option<String>,
+        tickets: Vec<TicketRow>,
+        loading: bool,
+        /// What the tracker said when reading failed.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// An upload may start sending its chunks.
     UploadReady { upload: String },
     /// An upload arrived and was handed to the agent: `path` from the worktree, `attached` images
@@ -280,6 +301,54 @@ pub struct Repo {
     pub id: String,
     /// Its folder's name.
     pub name: String,
+    /// The tracker its tickets come from ("Jira", or "your trackers" with several), when one is
+    /// connected: the phone offers the repo's tickets only then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tracker: Option<String>,
+}
+
+/// A ticket as the phone lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TicketRow {
+    /// `ABC-123`, `#12`: what starting it names.
+    pub key: String,
+    pub title: String,
+    pub status: String,
+    /// The status's colour in the tracker, `#rrggbb`; trackers without one say its `stage`
+    /// instead (`to_do`, `doing`, `done`), for the phone to colour as Akyba does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage: Option<&'static str>,
+    pub url: String,
+    /// The tracker it comes from ("Jira").
+    pub tracker: String,
+    /// The pane already working on it, to open instead of starting another.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pane: Option<String>,
+}
+
+impl TicketRow {
+    pub fn new(ticket: &crate::tracker::Ticket, pane: Option<String>) -> Self {
+        use crate::tracker::Stage;
+        let stage = match ticket.stage {
+            _ if ticket.status_color.is_some() => None,
+            Some(Stage::ToDo) => Some("to_do"),
+            Some(Stage::Doing) => Some("doing"),
+            Some(Stage::Done) => Some("done"),
+            None => None,
+        };
+        Self {
+            key: ticket.key().to_owned(),
+            title: ticket.title.clone(),
+            status: ticket.status.clone(),
+            status_color: ticket.status_color.clone(),
+            stage,
+            url: ticket.url.clone(),
+            tracker: ticket.source.clone(),
+            pane,
+        }
+    }
 }
 
 /// One pane, as the phone lists it.
@@ -625,7 +694,7 @@ mod tests {
     #[test]
     fn writes_what_phones_read() {
         let panes = ToPhone::Panes {
-            repos: vec![Repo { id: "/code/acme-web".into(), name: "acme-web".into() }],
+            repos: vec![Repo { id: "/code/acme-web".into(), name: "acme-web".into(), tracker: None }],
             panes: vec![Pane {
                 id: "1-2".into(),
                 repo: "/code/acme-web".into(),
@@ -686,6 +755,70 @@ mod tests {
             read(r#"{"type":"conversation","pane":"1-2","agent":"a7f"}"#),
             Some(FromPhone::Conversation { pane: "1-2".into(), before: None, agent: Some("a7f".into()) })
         );
+    }
+
+    #[test]
+    fn reads_ticket_requests() {
+        let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
+        assert_eq!(
+            read(r#"{"type":"tickets","repo":"/code/acme-web"}"#),
+            Some(FromPhone::Tickets { repo: "/code/acme-web".into() })
+        );
+        assert_eq!(
+            read(r#"{"type":"start_ticket","repo":"/code/acme-web","key":"ABC-123","agent":"codex"}"#),
+            Some(FromPhone::StartTicket {
+                repo: "/code/acme-web".into(),
+                key: "ABC-123".into(),
+                agent: Some("codex".into())
+            })
+        );
+        assert_eq!(
+            read(r#"{"type":"start_ticket","repo":"/code/acme-web","key":"ABC-123"}"#),
+            Some(FromPhone::StartTicket { repo: "/code/acme-web".into(), key: "ABC-123".into(), agent: None })
+        );
+    }
+
+    #[test]
+    fn writes_a_repos_tickets() {
+        let ticket = crate::tracker::Ticket {
+            id: "a1".into(),
+            key: "ABC-123".into(),
+            title: "Fix the login redirect".into(),
+            status: "in progress".into(),
+            status_color: None,
+            source: "Linear".into(),
+            stage: Some(crate::tracker::Stage::Doing),
+            url: "https://tickets.example.com/ABC-123".into(),
+            group: None,
+            list: None,
+            priority: None,
+            tags: Vec::new(),
+            due: None,
+        };
+        let tickets = ToPhone::Tickets {
+            repo: "/code/acme-web".into(),
+            tracker: Some("Linear".into()),
+            tickets: vec![TicketRow::new(&ticket, Some("1-2".into()))],
+            loading: false,
+            error: None,
+        };
+        assert_eq!(
+            serde_json::to_value(tickets).expect("json"),
+            serde_json::json!({"type": "tickets", "repo": "/code/acme-web", "tracker": "Linear", "loading": false,
+                "tickets": [{"key": "ABC-123", "title": "Fix the login redirect", "status": "in progress",
+                    "stage": "doing", "url": "https://tickets.example.com/ABC-123", "tracker": "Linear", "pane": "1-2"}]})
+        );
+        let coloured = crate::tracker::Ticket { status_color: Some("#5f55ee".into()), ..ticket };
+        let row = serde_json::to_value(TicketRow::new(&coloured, None)).expect("json");
+        assert_eq!((row["status_color"].as_str(), row.get("stage"), row.get("pane")), (Some("#5f55ee"), None, None));
+        let none = ToPhone::Tickets {
+            repo: "/code/acme-web".into(),
+            tracker: None,
+            tickets: Vec::new(),
+            loading: false,
+            error: None,
+        };
+        assert_eq!(serde_json::to_value(none).expect("json")["tracker"], serde_json::Value::Null);
     }
 
     #[test]
