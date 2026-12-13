@@ -370,6 +370,7 @@ fn choices() -> impl IntoElement {
     row()
         .child(chrome::selector("appearance", &few, 1, |_, _, _| {}))
         .child(chrome::dropdown("repository", "acme-web", false))
+        .child(chrome::name_with_tag("Main", Some("Default".into())).text_scale(text::LABEL))
         .child(chrome::switch("on", true, |_, _, _| {}))
         .child(chrome::switch("off", false, |_, _, _| {}))
 }

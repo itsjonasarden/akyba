@@ -475,6 +475,23 @@ pub fn clear_button(field: &gpui_kit::Entity<gpui_kit::component::input::InputSt
         .on_click(move |_, window, cx| field.update(cx, |field, cx| field.set_value("", window, cx)))
 }
 
+/// A small word after a name ("Default", "paused"): the name's own size, on its baseline, in faint
+/// ink, so it reads as part of that line. Put it in a row that aligns by baseline.
+pub fn tag(words: impl Into<SharedString>) -> gpui_kit::Div {
+    div().flex_none().font_weight(FontWeight::NORMAL).text_color(theme::color(color::INK_FAINT)).child(words.into())
+}
+
+/// A name with its tag after it, on one baseline.
+pub fn name_with_tag(name: impl Into<SharedString>, tag_words: Option<SharedString>) -> gpui_kit::Div {
+    div()
+        .flex()
+        .items_baseline()
+        .gap(len(space::SPACE_2))
+        .min_w_0()
+        .child(div().min_w_0().truncate().child(name.into()))
+        .children(tag_words.map(tag))
+}
+
 /// A dropdown: a field showing the chosen value and a chevron; a click opens its list
 /// (`dropdown_list`) of the values to pick from.
 pub fn dropdown(
