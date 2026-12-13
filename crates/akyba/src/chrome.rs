@@ -875,54 +875,118 @@ pub fn dialog(
         .child(frame)
 }
 
-/// The sidebar: the repo's groups, the Files/Changes switch with the folder's tools, and the tab's
-/// content, all on a card like the panes'.
-pub fn sidebar(groups: impl IntoElement, switch: impl IntoElement, content: impl IntoElement) -> AnyElement {
+/// The sidebar: the folder's header, the repo's groups, then the Files / Changes tabs and what the
+/// one picked shows (none while that's folded), each set off by a line, on a card like the panes'.
+pub fn sidebar(
+    header: impl IntoElement,
+    groups: impl IntoElement,
+    switch: impl IntoElement,
+    content: Option<AnyElement>,
+) -> AnyElement {
     // A card like the panes, so the file names sit on a solid surface whatever the desktop is.
     panel()
         .gap(len(space::SPACE_1))
         .pb(len(space::SPACE_1))
+        .child(header)
+        .child(section_line())
         .child(groups)
-        // Between two sections of the card: from the card's inner edge to its inner edge, past its
-        // padding but never over its 1px border.
-        .child(div().h(px(1.)).mx(len(-space::SPACE_1) + px(1.)).bg(line::inside()))
+        .child(section_line())
         .child(switch)
-        .child(div().relative().flex_1().min_h_0().overflow_hidden().child(content))
+        .children(content.map(|content| div().relative().flex_1().min_h_0().overflow_hidden().child(content)))
         .into_any_element()
 }
 
-/// The repo's groups atop the sidebar: a quiet title with its action (a new group), then a row
-/// each, scrolling past eight.
-pub fn group_list(
-    title: &str,
-    action: impl IntoElement,
-    rows: Vec<gpui_kit::Stateful<gpui_kit::Div>>,
-) -> impl IntoElement {
+/// The line between two of the sidebar's sections: from the card's inner edge to its inner edge,
+/// past its padding but never over its 1px border.
+pub fn section_line() -> gpui_kit::Div {
+    div().flex_none().h(px(1.)).mx(len(-space::SPACE_1) + px(1.)).bg(line::inside())
+}
+
+/// The sidebar's header: the folder it shows, its branch and path below, and an action. Its two
+/// lines are as tall as a control together, so the folder's mark and the buttons sit as far from
+/// the card's top as from its sides.
+pub fn sidebar_header(name: &str, detail: &str, action: impl IntoElement) -> impl IntoElement {
     div()
         .flex()
-        .flex_col()
-        .gap(len(space::SPACE_0))
+        .items_center()
+        .gap(len(space::SPACE_3))
+        // The folder's mark, not a button: nothing happens on a click, so nothing on hover either.
         .child(
             div()
                 .flex()
+                .flex_none()
                 .items_center()
-                .justify_between()
-                .pl(len(space::SPACE_2))
-                .text_scale(text::META)
-                .text_color(theme::color(color::INK_FAINT))
-                .child(title.to_owned())
-                .child(action),
+                .justify_center()
+                .size(len(CONTROL_HEIGHT))
+                .rounded(theme::corner(radius::RADIUS_SM))
+                .bg(theme::fill_control())
+                .child(icon("folder", icon::MD, theme::color(color::INK))),
         )
         .child(
             div()
-                .id("groups")
-                .flex()
-                .flex_col()
-                .gap(len(space::SPACE_0))
-                .max_h(px(akyba_design::size::ROW * 8.))
-                .overflow_y_scroll()
-                .children(rows),
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_scale(text::SUBTITLE)
+                        .line_height(px(16.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme::color(color::INK))
+                        .truncate()
+                        .child(name.to_owned()),
+                )
+                .child(
+                    div()
+                        .text_scale(text::MICRO)
+                        .line_height(px(12.))
+                        .text_color(theme::color(color::INK_FAINT))
+                        .truncate()
+                        .child(detail.to_owned()),
+                ),
         )
+        .child(action)
+}
+
+/// A section's header in the sidebar, the same for each: a chevron that says whether it's open,
+/// its name and its count, a control high. A click on it folds or opens the section.
+pub fn section_header(
+    id: impl Into<ElementId>,
+    open: bool,
+    title: &str,
+    count: Option<usize>,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(len(space::SPACE_2))
+        .h(len(CONTROL_HEIGHT))
+        .pl(len(space::SPACE_2))
+        .cursor_pointer()
+        .text_scale(text::META)
+        .child(fold_chevron(open))
+        .child(div().text_color(theme::color(color::INK_MUTED)).child(title.to_owned()))
+        .children(count.map(|count| div().text_color(theme::color(color::INK_FAINT)).child(count.to_string())))
+}
+
+/// The chevron of a section that folds.
+pub fn fold_chevron(open: bool) -> impl IntoElement {
+    icon(if open { "chevron-down" } else { "chevron-right" }, icon::SM, theme::color(color::INK_FAINT))
+}
+
+/// The repo's groups under their header: a row each when open, scrolling past eight.
+pub fn group_list(header: impl IntoElement, rows: Option<Vec<gpui_kit::Stateful<gpui_kit::Div>>>) -> impl IntoElement {
+    div().flex().flex_col().gap(len(space::SPACE_0)).child(header).children(rows.map(|rows| {
+        div()
+            .id("groups")
+            .flex()
+            .flex_col()
+            .gap(len(space::SPACE_0))
+            .max_h(px(akyba_design::size::ROW * 8.))
+            .overflow_y_scroll()
+            .children(rows)
+    }))
 }
 
 /// A group in the sidebar's list: its mark, its name, and on its right its agents' states and pane

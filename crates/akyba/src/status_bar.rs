@@ -46,8 +46,6 @@ pub struct StatusBar {
     file_watch: Option<Subscription>,
     /// The agent whose plan's card is open over the bar.
     usage_open: Option<Agent>,
-    /// The agent whose percentage is under the pointer, its card showing after a moment.
-    usage_pointed: Option<Agent>,
 }
 
 impl StatusBar {
@@ -71,7 +69,6 @@ impl StatusBar {
             file_watch: None,
             // A spike can open Claude's card, to see it.
             usage_open: std::env::var_os("AKYBA_USAGE_POPOVER").map(|_| Agent::Claude),
-            usage_pointed: None,
         };
         bar.refresh(cx);
         bar
@@ -184,26 +181,14 @@ impl StatusBar {
                         .when(open, |item| item.bg(theme::tone(tone::SEPARATOR)))
                         .child(chrome::agent_mark(agent, icon::SM, ink))
                         .child(format!("{:.0}%", limit.percent.min(100.)))
-                        // Pointed at a moment, as a tooltip waits, its card shows; gone as the
-                        // pointer leaves, so passing over the bar doesn't flash it.
+                        // Its card shows as the pointer comes, and goes as it leaves.
                         .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                             if *hovered {
-                                this.usage_pointed = Some(agent);
-                                cx.spawn(async move |this, cx| {
-                                    cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
-                                    let _ = this.update(cx, |this, cx| {
-                                        if this.usage_pointed == Some(agent) {
-                                            this.usage_open = Some(agent);
-                                            cx.notify();
-                                        }
-                                    });
-                                })
-                                .detach();
-                            } else if this.usage_pointed == Some(agent) {
-                                this.usage_pointed = None;
+                                this.usage_open = Some(agent);
+                            } else if this.usage_open == Some(agent) {
                                 this.usage_open = None;
-                                cx.notify();
                             }
+                            cx.notify();
                         }))
                         .children(card)
                         .into_any_element(),

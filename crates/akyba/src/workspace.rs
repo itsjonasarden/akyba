@@ -469,6 +469,8 @@ pub struct Workspace {
     last_group: HashMap<PathBuf, PathBuf>,
     /// Where the next work started from New agent goes: the group showing, or one of its own.
     next_work_in: Destination,
+    /// Each repo's sections folded or opened against how they start (Groups and Files open).
+    toggled_sections: HashMap<PathBuf, HashSet<&'static str>>,
     /// Where a right click on the repo's tab or on Files opened the repo's actions.
     repo_menu_at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
 }
@@ -903,6 +905,8 @@ struct RootViews {
     changes: Entity<ChangesView>,
     /// Whether it describes a database (Prisma or SQL migrations), for the diagram's button.
     has_schema: bool,
+    /// The branch checked out there, for the sidebar's header.
+    branch: Option<String>,
     /// The dbt project in it, for the lineage graph's button.
     dbt_project: Option<PathBuf>,
     _events: [Subscription; 2],
@@ -1411,6 +1415,7 @@ impl Workspace {
             last_group: HashMap::new(),
             next_work_in: Destination::default(),
             repo_menu_at: None,
+            toggled_sections: HashMap::new(),
             check_runs: HashMap::new(),
             roots,
             root: project.clone(),
@@ -1514,7 +1519,14 @@ impl Workspace {
             });
         })
         .detach();
-        RootViews { files, changes, has_schema: false, dbt_project: None, _events: [files_events, changes_events] }
+        RootViews {
+            files,
+            changes,
+            branch: git::branch(root),
+            has_schema: false,
+            dbt_project: None,
+            _events: [files_events, changes_events],
+        }
     }
 
     /// The views of the folder the sidebar shows.
@@ -3763,6 +3775,22 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Whether a section of the sidebar is open for the repo showing: Groups and Files at first,
+    /// the rest folded.
+    fn section_open(&self, key: &str) -> bool {
+        let at_first = key != "pull-requests";
+        at_first != self.toggled_sections.get(&self.project).is_some_and(|toggled| toggled.contains(key))
+    }
+
+    /// Folds an open section, or opens a folded one, for the repo showing.
+    fn toggle_section(&mut self, key: &'static str, cx: &mut Context<Self>) {
+        let toggled = self.toggled_sections.entry(self.project.clone()).or_default();
+        if !toggled.remove(key) {
+            toggled.insert(key);
+        }
+        cx.notify();
+    }
+
     /// Files / Changes, at the top of the sidebar's folder: a right click on Files offers the
     /// repo's actions.
     fn render_sidebar_switch(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -3774,7 +3802,20 @@ impl Workspace {
                 }),
             )
         };
+        let open = self.section_open("files");
+        // The chevron that folds the files away, where every section's is.
+        let fold = div()
+            .id("files-fold")
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(len(chrome::CONTROL_HEIGHT))
+            .pl(len(space::SPACE_2))
+            .cursor_pointer()
+            .child(chrome::fold_chevron(open))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_section("files", cx)));
         chrome::tab_row()
+            .child(fold)
             .child(tab("Files", SidebarTab::Files, cx).on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &gpui_kit::MouseDownEvent, _, cx| {
@@ -3786,50 +3827,53 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// Under the files, as Changes has its footer: the folder and its ports at the left, cut short
-    /// when long; at the right, Follow, and the database diagram and dbt lineage when it has them.
-    fn render_files_footer(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The sidebar's header: the folder it shows (the selected repo, or a ticket's worktree when
+    /// following a pane in one), and the follow switch.
+    fn render_sidebar_header(&self, cx: &mut Context<Self>) -> AnyElement {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let short = match home.as_deref().and_then(|home| self.root.strip_prefix(home).ok()) {
+            Some(rest) => format!("~/{}", rest.display()),
+            None => self.root.display().to_string(),
+        };
         let name = self.root.file_name().map_or_else(|| "/".to_owned(), |name| name.to_string_lossy().into_owned());
+        let branch = self.roots.get(&self.root).and_then(|views| views.branch.clone());
         let ports =
             self.ports.get(&self.root).map(|port| format!("ports {port}–{}", port + akyba_core::ports::BLOCK - 1));
-        let views = self.roots.get(&self.root);
-        let schema = views.is_some_and(|views| views.has_schema).then(|| {
+        let detail = [branch, ports, Some(short.clone())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let follow = chrome::icon_button("follow-pane", if self.follow_pane { "locate-fixed" } else { "locate" }, true)
+            .when(self.follow_pane, |button| button.bg(theme::fill_pressed()))
+            .tooltip(chrome::tip("Follow the focused terminal: the sidebar shows the folder it works in"))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.follow_pane = !this.follow_pane;
+                this.sync_root(window, cx);
+                cx.notify();
+            }));
+        // The database diagram, when this folder describes a database.
+        let schema = self.roots.get(&self.root).is_some_and(|views| views.has_schema).then(|| {
             chrome::icon_button("show-schema", "database", true)
                 .tooltip(chrome::tip("Database diagram: the tables and how they connect"))
                 .on_click(cx.listener(|this, _, _, cx| this.show_schema(cx)))
         });
-        let lineage = views.is_some_and(|views| views.dbt_project.is_some()).then(|| {
+        // The dbt lineage graph, when this folder holds a dbt project.
+        let lineage = self.roots.get(&self.root).is_some_and(|views| views.dbt_project.is_some()).then(|| {
             chrome::icon_button("show-lineage", "workflow", true)
                 .tooltip(chrome::tip_for("dbt lineage: which models build on which", ShowLineage))
                 .on_click(cx.listener(|this, _, _, cx| this.show_lineage(cx)))
         });
-        let follow = chrome::icon_button("follow-pane", if self.follow_pane { "locate-fixed" } else { "locate" }, true)
-            .when(self.follow_pane, |button| button.bg(theme::fill_pressed()))
-            .tooltip(chrome::tip("Follow the focused terminal: the sidebar shows the folder it works in"))
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_follow_pane(window, cx)));
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(len(space::SPACE_2))
-            .p(len(space::SPACE_1))
-            .pl(len(space::SPACE_3))
-            .border_t_1()
-            .border_color(chrome::line::inside())
-            .child(chrome::icon("folder", icon::MD, theme::color(color::INK_FAINT)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_scale(text::META)
-                    .text_color(theme::color(color::INK_MUTED))
-                    .child([Some(name), ports].into_iter().flatten().collect::<Vec<_>>().join(" · ")),
-            )
-            .child(follow)
-            .children(schema)
-            .children(lineage)
-            .into_any_element()
+        chrome::sidebar_header(
+            &name,
+            &detail,
+            div().flex().items_center().children(lineage).children(schema).child(follow).child(
+                self.with_menu(
+                    OpenMenu::Repo,
+                    chrome::corner_button("repo-menu", "ellipsis", self.open_menu == Some(OpenMenu::Repo))
+                        .tooltip(chrome::tip("This repo: worktrees, attempts, history"))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(OpenMenu::Repo, cx))),
+                    cx,
+                ),
+            ),
+        )
+        .into_any_element()
     }
 
     /// Shows Changes in the sidebar, for spikes.
@@ -3841,13 +3885,6 @@ impl Workspace {
     /// Opens the repo's actions at `position`, as a right click would, for spikes.
     pub fn open_repo_menu_at(&mut self, position: gpui_kit::Point<gpui_kit::Pixels>, cx: &mut Context<Self>) {
         self.repo_menu_at = Some(position);
-        cx.notify();
-    }
-
-    /// Follows the focused pane into its folder, or stops.
-    fn toggle_follow_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.follow_pane = !self.follow_pane;
-        self.sync_root(window, cx);
         cx.notify();
     }
 
@@ -5782,12 +5819,18 @@ impl Workspace {
                     .on_click(cx.listener(move |this, _, window, cx| this.go_to_group(picked.clone(), window, cx))),
             );
         }
+        let open = self.section_open("groups");
         let add = chrome::icon_button("new-group", "plus", true).tooltip(chrome::tip("New group")).on_click(
             cx.listener(|_, _, window, cx| {
+                cx.stop_propagation();
                 Self::ask_group_name(Self::go_to_group, window, cx);
             }),
         );
-        chrome::group_list("Groups", add, rows).into_any_element()
+        let header = chrome::section_header("groups-header", open, "Groups", Some(rows.len()))
+            .child(div().flex_1())
+            .child(add)
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_section("groups", cx)));
+        chrome::group_list(header, open.then_some(rows)).into_any_element()
     }
 
     /// Asks for a group's new name.
@@ -5909,19 +5952,12 @@ impl Workspace {
         let root = self.current_root();
         let (files, changes) = (root.files.clone(), root.changes.clone());
         let groups = self.render_groups(cx);
-        let sidebar = match self.sidebar_tab {
-            SidebarTab::Files => chrome::sidebar(
-                groups,
-                switch,
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .child(div().flex_1().min_h_0().child(files))
-                    .child(self.render_files_footer(cx)),
-            ),
-            SidebarTab::Changes => chrome::sidebar(groups, switch, changes),
+        let content = match self.sidebar_tab {
+            SidebarTab::Files => files.into_any_element(),
+            SidebarTab::Changes => changes.into_any_element(),
         };
+        let header = self.render_sidebar_header(cx);
+        let sidebar = chrome::sidebar(header, groups, switch, self.section_open("files").then_some(content));
         let work = div().size_full().when(panels.sidebar, |main| main.pl(half_gap)).child(
             v_resizable("main")
                 .with_handle_appearance(chrome::quiet_resize_handle())

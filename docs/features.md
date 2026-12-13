@@ -95,7 +95,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - ⌘-click a link to open it, a pull request linked as `#123` too.
 - Each pane lists the servers its agent runs in its ⋯, named after their app and port (`web :5173`);
   click one to open it. The repo's Docker Compose services (`postgres :5432`) sit in the bar at the bottom.
-- **Groups**, atop the sidebar: put panes together however you like, whatever branch each works
+- **Groups**, under the folder's header in the sidebar (each section there, Groups and Files, folds under its chevron): put panes together however you like, whatever branch each works
   on. The + beside Groups makes one; a pane's ⋯ (or a right click on its header) adds it to a group,
   a new one, or takes it out. Panes in no group are under Ungrouped, first in the list. Pick a group
   and the grid shows only its panes, in the layout you left them in; each row shows its agents'
@@ -107,7 +107,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   while the others' keep running out of sight. A repo whose agent waits for you shows a dot on its
   tab, and ⌘⇧A goes to it. The branch it's on is at the bottom right, with what waits to be pushed
   and pulled.
-- Turn on Follow (the target under the files, beside the folder's name and ports; the database diagram and dbt lineage sit there too when the repo has them), and the sidebar follows the focused pane into
+- Turn on Follow (the target beside the repo's name), and the sidebar follows the focused pane into
   its worktree.
 
 ## Worktrees
