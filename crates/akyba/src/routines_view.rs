@@ -234,6 +234,15 @@ pub struct RoutinesView {
     repos_open: bool,
     repo_search: Entity<InputState>,
     _edits: [Subscription; 4],
+    /// The Mac the selected automation (or the draft) is on: none for this one, else a linked
+    /// Mac's key (Machines).
+    on: Option<u64>,
+    /// Each linked Mac's automations, by its key and name, as it last sent them.
+    linked: Vec<(u64, String, Book)>,
+    /// Keeps `linked` current while the window is open.
+    _machines: Subscription,
+    /// The linked Macs asked for their automations.
+    asked: Vec<u64>,
 }
 
 impl RoutinesView {
@@ -296,9 +305,65 @@ impl RoutinesView {
             repos_open: std::env::var_os("AKYBA_AUTOMATIONS_REPOS").is_some(),
             repo_search,
             _edits: edits,
+            on: None,
+            linked: linked_books(cx),
+            _machines: cx.observe_global::<crate::machines::Machines>(|this, cx| {
+                this.ask_linked(cx);
+                this.linked = linked_books(cx);
+                cx.notify();
+            }),
+            asked: Vec::new(),
         };
+        let mut view = view;
+        view.ask_linked(cx);
         Self::reload(window, cx);
+        // A spike picks a linked Mac's first automation once it's there (`AKYBA_AUTOMATION_LINKED=pick`),
+        // and pauses it too with `pause`.
+        if let Ok(what) = std::env::var("AKYBA_AUTOMATION_LINKED") {
+            cx.spawn_in(window, async move |this, cx| {
+                for _ in 0..80 {
+                    cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+                    let done = this.update_in(cx, |this, window, cx| {
+                        let Some((key, id)) = this
+                            .linked
+                            .first()
+                            .and_then(|(key, _, book)| Some((*key, book.routines.first()?.id.clone())))
+                        else {
+                            return false;
+                        };
+                        this.on = Some(key);
+                        this.select(Some(Selected::Automation(id)), window, cx);
+                        if what == "pause" {
+                            this.pick(&PauseAutomation, window, cx);
+                        }
+                        true
+                    });
+                    if done.unwrap_or(true) {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         view
+    }
+
+    /// Asks each linked Mac for its automations, once, as it links, so they show under its name.
+    fn ask_linked(&mut self, cx: &mut Context<Self>) {
+        for (key, _) in crate::machines::linked(cx) {
+            if !self.asked.contains(&key) {
+                self.asked.push(key);
+                crate::machines::tell(key, &akyba_core::phone::protocol::FromPhone::AutomationBook, cx);
+            }
+        }
+    }
+
+    /// The automations of the Mac the selection is on.
+    fn book_here(&self) -> Option<&Book> {
+        match self.on {
+            None => self.book.as_ref(),
+            Some(key) => self.linked.iter().find(|(known, ..)| *known == key).map(|(_, _, book)| book),
+        }
     }
 
     fn reload(window: &mut Window, cx: &mut Context<Self>) {
@@ -325,8 +390,29 @@ impl RoutinesView {
         .detach();
     }
 
-    /// Changes the book, then reads it again.
-    fn change(change: impl FnOnce(&mut Book) + Send + 'static, window: &mut Window, cx: &mut Context<Self>) {
+    /// Changes the book, then reads it again. A linked Mac's changes are sent to it, as the
+    /// automations they add, replace or delete, and it sends its book back.
+    fn change(&mut self, change: impl FnOnce(&mut Book) + Send + 'static, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(key) = self.on {
+            let Some(before) = self.book_here().cloned() else { return };
+            let mut after = before.clone();
+            change(&mut after);
+            for routine in &after.routines {
+                if before.routine(&routine.id) != Some(routine) {
+                    let save = akyba_core::phone::protocol::FromPhone::SaveAutomation { automation: routine.clone() };
+                    crate::machines::tell(key, &save, cx);
+                }
+            }
+            for gone in before.routines.iter().filter(|routine| after.routine(&routine.id).is_none()) {
+                let delete = akyba_core::phone::protocol::FromPhone::DeleteAutomation { id: gone.id.clone() };
+                crate::machines::tell(key, &delete, cx);
+            }
+            if let Some((_, _, book)) = self.linked.iter_mut().find(|(known, ..)| *known == key) {
+                *book = after;
+            }
+            cx.notify();
+            return;
+        }
         cx.spawn_in(window, async move |this, cx| {
             cx.background_spawn(async move { change_book(change) }).await;
             let _ = this.update_in(cx, |_, window, cx| Self::reload(window, cx));
@@ -335,7 +421,7 @@ impl RoutinesView {
     }
 
     fn routine(&self, id: &str) -> Option<&Routine> {
-        self.book.as_ref().and_then(|book| book.routine(id))
+        self.book_here().and_then(|book| book.routine(id))
     }
 
     /// Shows `selected` on the right, its fields filled from it (or empty, for a draft).
@@ -365,7 +451,11 @@ impl RoutinesView {
                 agent: crate::agent_choice::current(cx),
                 account: None,
                 fresh_worktree: std::env::var_os("AKYBA_AUTOMATIONS_FRESH").is_some(),
-                folder: self.folder.clone(),
+                // Another Mac's runs in one of its repositories.
+                folder: match self.on {
+                    Some(key) => self.repos_on(key, cx).into_iter().next().unwrap_or_default(),
+                    None => self.folder.clone(),
+                },
             },
         };
         self.filling = false;
@@ -429,6 +519,17 @@ impl RoutinesView {
             routine.fresh_worktree = form.fresh_worktree;
             routine.folder = form.folder;
         };
+        // Another Mac's is saved there.
+        if let Some(key) = self.on {
+            let book = self.linked.iter_mut().find(|(known, ..)| *known == key).map(|(_, _, book)| book);
+            if let Some(routine) = book.and_then(|book| book.routines.iter_mut().find(|r| r.id == id)) {
+                saved(routine);
+                let save = akyba_core::phone::protocol::FromPhone::SaveAutomation { automation: routine.clone() };
+                crate::machines::tell(key, &save, cx);
+            }
+            cx.notify();
+            return;
+        }
         // What's shown changes now; the book on disk off the main thread.
         if let Some(routine) = self.book.as_mut().and_then(|book| book.routines.iter_mut().find(|r| r.id == id)) {
             saved.clone()(routine);
@@ -471,7 +572,7 @@ impl RoutinesView {
             account: self.form.account.clone(),
         };
         self.selected = Some(Selected::Automation(id));
-        Self::change(move |book| book.routines.push(routine), window, cx);
+        self.change(move |book| book.routines.push(routine), window, cx);
     }
 
     fn pick(&mut self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
@@ -480,7 +581,7 @@ impl RoutinesView {
         let Some(routine) = self.routine(&id).cloned() else { return };
         let any = action.as_any();
         if any.is::<PauseAutomation>() {
-            Self::change(
+            self.change(
                 move |book| {
                     if let Some(routine) = book.routines.iter_mut().find(|routine| routine.id == id) {
                         routine.on = !routine.on;
@@ -497,7 +598,7 @@ impl RoutinesView {
                 ..routine
             };
             self.selected = Some(Selected::Automation(copy.id.clone()));
-            Self::change(move |book| book.routines.push(copy), window, cx);
+            self.change(move |book| book.routines.push(copy), window, cx);
         } else if any.is::<OpenLastRun>() {
             self.open_last_run(&routine, window, cx);
         } else if any.is::<DeleteAutomation>() {
@@ -510,7 +611,7 @@ impl RoutinesView {
                     let id = id.clone();
                     let _ = view.update(cx, |this, cx| {
                         this.selected = None;
-                        Self::change(
+                        this.change(
                             move |book| {
                                 book.routines.retain(|routine| routine.id != id);
                                 book.runs.retain(|run| run.routine != id);
@@ -528,23 +629,31 @@ impl RoutinesView {
     }
 
     /// A line on the left: its name, then its schedule and repository, and "missed" or "paused".
-    fn render_item(&self, index: usize, routine: &Routine, cx: &mut Context<Self>) -> AnyElement {
-        let selected = self.selected == Some(Selected::Automation(routine.id.clone()));
-        let missed = last_run(self.book.as_ref(), &routine.id).is_some_and(|run| run.ran.is_none());
+    fn render_item(
+        &self,
+        index: usize,
+        routine: &Routine,
+        (on, book): (Option<u64>, &Book),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let selected = self.on == on && self.selected == Some(Selected::Automation(routine.id.clone()));
+        let missed = last_run(Some(book), &routine.id).is_some_and(|run| run.ran.is_none());
         let (word, ink) = match (routine.on, missed) {
             (false, _) => (Some("paused"), color::INK_FAINT),
             (true, true) => (Some("missed"), color::ORANGE),
             _ => (None, color::INK_FAINT),
         };
         let id = routine.id.clone();
+        let line_id = on.map_or(index, |key| index + 1000 * usize::try_from(key % 1000).unwrap_or(0) + 1000);
         list_line(
-            ("automation", index),
+            ("automation", line_id),
             selected,
             routine.name.clone(),
             format!("{} · {}", routine.schedule.describe(), folder_name(&routine.folder)),
             word.map(|word| (word, ink)),
         )
         .on_click(cx.listener(move |this, _, window, cx| {
+            this.on = on;
             this.select(Some(Selected::Automation(id.clone())), window, cx);
         }))
         .into_any_element()
@@ -553,9 +662,9 @@ impl RoutinesView {
     fn render_list(&self, book: &Book, cx: &mut Context<Self>) -> AnyElement {
         let mut list = div().id("automations-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col();
         for (index, routine) in book.routines.iter().enumerate() {
-            list = list.child(self.render_item(index, routine, cx));
+            list = list.child(self.render_item(index, routine, (None, book), cx));
         }
-        if self.selected == Some(Selected::Draft) {
+        if self.on.is_none() && self.selected == Some(Selected::Draft) {
             list = list.child(list_line(
                 "automation-draft",
                 true,
@@ -563,6 +672,9 @@ impl RoutinesView {
                 "Not saved yet".to_owned(),
                 None,
             ));
+        }
+        for (key, name, book) in &self.linked {
+            list = list.child(self.render_linked(*key, name, book, cx));
         }
         div()
             .flex_none()
@@ -585,10 +697,72 @@ impl RoutinesView {
                         .hover(|style| style.text_color(theme::color(color::INK)))
                         .child(chrome::icon("plus", icon::SM, theme::color(color::INK_MUTED)))
                         .child("New automation")
-                        .on_click(cx.listener(|this, _, window, cx| this.select(Some(Selected::Draft), window, cx))),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.on = None;
+                            this.select(Some(Selected::Draft), window, cx);
+                        })),
                 ),
             )
             .into_any_element()
+    }
+
+    /// A linked Mac's automations under its name, as this Mac's are listed, then a draft there and
+    /// New automation on it.
+    fn render_linked(&self, key: u64, name: &str, book: &Book, cx: &mut Context<Self>) -> AnyElement {
+        let mut section = div().flex().flex_col().child(
+            div()
+                .flex()
+                .items_center()
+                .gap(len(space::SPACE_2))
+                .pt(len(space::SPACE_4))
+                .pb(len(space::SPACE_1))
+                .px(len(space::SPACE_3))
+                .text_scale(text::META)
+                .text_color(theme::color(color::INK_FAINT))
+                .child(chrome::icon("monitor", icon::XS, theme::color(color::INK_FAINT)))
+                .child(name.to_owned()),
+        );
+        for (index, routine) in book.routines.iter().enumerate() {
+            section = section.child(self.render_item(index, routine, (Some(key), book), cx));
+        }
+        if self.on == Some(key) && self.selected == Some(Selected::Draft) {
+            section = section.child(list_line(
+                ("automation-draft-on", key),
+                true,
+                format!("New automation on {name}"),
+                "Not saved yet".to_owned(),
+                None,
+            ));
+        }
+        section
+            .child(
+                div()
+                    .id(("automation-new-on", key))
+                    .flex()
+                    .items_center()
+                    .gap(len(space::SPACE_2))
+                    .h(len(chrome::CONTROL_HEIGHT))
+                    .px(len(space::SPACE_3))
+                    .cursor_pointer()
+                    .text_scale(text::META)
+                    .text_color(theme::color(color::INK_MUTED))
+                    .hover(|style| style.text_color(theme::color(color::INK)))
+                    .child(chrome::icon("plus", icon::XS, theme::color(color::INK_MUTED)))
+                    .child(format!("New automation on {name}"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.on = Some(key);
+                        this.select(Some(Selected::Draft), window, cx);
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// A linked Mac's repositories, by their folders there.
+    fn repos_on(&self, key: u64, cx: &App) -> Vec<PathBuf> {
+        let _ = self;
+        crate::machines::get(key, cx)
+            .map(|machine| machine.repos.iter().map(|repo| PathBuf::from(&repo.id)).collect())
+            .unwrap_or_default()
     }
 
     /// The name, typed in place, and for a saved automation Run now (primary when its last run was
@@ -609,10 +783,17 @@ impl RoutinesView {
                     ),
             );
         if let Some(routine) = routine {
-            let missed = last_run(self.book.as_ref(), &routine.id).is_some_and(|run| run.ran.is_none());
+            let missed = last_run(self.book_here(), &routine.id).is_some_and(|run| run.ran.is_none());
             let run = routine.clone();
+            let on = self.on;
             header = header
                 .child(chrome::button("automation-run", "Run now", None, missed).on_click(move |_, window, cx| {
+                    // Another Mac's runs there; its pane shows in its repository here.
+                    if let Some(key) = on {
+                        let run_there = akyba_core::phone::protocol::FromPhone::RunAutomation { id: run.id.clone() };
+                        crate::machines::tell(key, &run_there, cx);
+                        return;
+                    }
                     window.close_dialog(cx);
                     let _ = run_routine(run.clone(), crate::worktrees_view::now(), cx);
                 }))
@@ -694,6 +875,7 @@ impl RoutinesView {
                     .pt(len(space::SPACE_4))
                     .child(chrome::button("automation-cancel", "Cancel", None, false).on_click(cx.listener(
                         |this, _, window, cx| {
+                            this.on = None;
                             let first = this.book.as_ref().and_then(|book| book.routines.first()).map(|r| r.id.clone());
                             this.select(first.map(Selected::Automation), window, cx);
                         },
@@ -709,11 +891,15 @@ impl RoutinesView {
 
     /// The routine's last run that ran, newest first.
     fn last_run(&self, routine: &Routine) -> Option<Run> {
-        self.book.as_ref()?.runs.iter().rev().find(|run| run.routine == routine.id && run.ran.is_some()).cloned()
+        self.book_here()?.runs.iter().rev().find(|run| run.routine == routine.id && run.ran.is_some()).cloned()
     }
 
     /// Whether the last run can be opened: its pane is still open, or its session can be resumed.
     fn last_run_opens(&self, routine: &Routine, cx: &App) -> bool {
+        // Another Mac's runs are opened from its panes, in its repository's tab.
+        if self.on.is_some() {
+            return false;
+        }
         let Some(run) = self.last_run(routine) else { return false };
         let pane = self.workspace.upgrade().and_then(|workspace| workspace.read(cx).pane_of_run(&routine.id, run.due));
         pane.is_some() || (run.session.is_some() && routine.folder.is_dir())
@@ -810,6 +996,10 @@ impl RoutinesView {
     /// The account the agent runs on, as a dropdown, when it has more than one: its default (named,
     /// so you see which it is now), or one of them for good.
     fn render_accounts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // Another Mac's accounts are its own.
+        if self.on.is_some() {
+            return None;
+        }
         let settings = crate::settings::load();
         let accounts = crate::accounts::of(self.form.agent, &settings);
         if accounts.len() < 2 {
@@ -834,7 +1024,10 @@ impl RoutinesView {
     /// The automation's repository, as a dropdown of those Akyba knows; past a few, a field on top
     /// finds one by name.
     fn render_repos(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut repos = self.repos.clone();
+        let mut repos = match self.on {
+            Some(key) => self.repos_on(key, cx),
+            None => self.repos.clone(),
+        };
         if !repos.contains(&self.form.folder) {
             repos.insert(0, self.form.folder.clone());
         }
@@ -933,8 +1126,7 @@ impl RoutinesView {
     /// The automation's own runs, newest first: when, how it went, and its pane while it's open.
     fn render_runs(&self, routine: &Routine, cx: &mut Context<Self>) -> AnyElement {
         let runs: Vec<Run> = self
-            .book
-            .as_ref()
+            .book_here()
             .map(|book| book.runs.iter().rev().filter(|run| run.routine == routine.id).take(20).cloned().collect())
             .unwrap_or_default();
         let workspace = self.workspace.upgrade();
@@ -1038,7 +1230,9 @@ impl Render for RoutinesView {
                 )
                 .into_any_element();
         };
-        if book.routines.is_empty() && self.selected != Some(Selected::Draft) {
+        let none_anywhere =
+            book.routines.is_empty() && self.linked.iter().all(|(_, _, linked)| linked.routines.is_empty());
+        if none_anywhere && self.linked.is_empty() && self.selected != Some(Selected::Draft) {
             return frame.child(Self::render_empty(cx)).into_any_element();
         }
         frame
@@ -1048,6 +1242,14 @@ impl Render for RoutinesView {
             .child(self.render_detail(cx))
             .into_any_element()
     }
+}
+
+/// Each linked Mac's automations, by its key and name, as far as it has sent them.
+fn linked_books(cx: &App) -> Vec<(u64, String, Book)> {
+    crate::machines::linked(cx)
+        .into_iter()
+        .filter_map(|(key, name)| Some((key, name, crate::machines::get(key, cx)?.automations.clone()?)))
+        .collect()
 }
 
 /// The newest run of the automation `id`.

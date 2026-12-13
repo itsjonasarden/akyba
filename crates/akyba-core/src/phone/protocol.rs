@@ -254,6 +254,12 @@ pub enum FromPhone {
     /// Stages, reverts or puts back one change of a review under a root: `patch` is that hunk as a
     /// one-hunk unified diff.
     Hunk { root: String, op: super::repo_files::HunkOp, patch: String },
+    /// Every automation with its runs, as the Mac keeps them (Machines).
+    AutomationBook,
+    /// Adds an automation, or replaces the one with its id: the Mac's own shape, schedule and all.
+    SaveAutomation { automation: crate::routines::Routine },
+    /// Deletes an automation and its runs, by its id.
+    DeleteAutomation { id: String },
     /// What a Changes list reads of a root; with `branch`, the branch's patch too.
     GitState {
         root: String,
@@ -435,6 +441,8 @@ pub enum ToPhone {
         #[serde(skip_serializing_if = "Option::is_none")]
         text: Option<String>,
     },
+    /// Every automation with its runs, as the Mac keeps them; again after each change.
+    AutomationBook { book: crate::routines::Book },
     /// A root's git state, at once on `git_state` and again when files change under a watched root.
     GitState {
         root: String,
@@ -924,6 +932,26 @@ mod tests {
             Some(FromPhone::Pair { name: "Studio".into(), code: None, kind: super::super::pairing::DeviceKind::Mac })
         );
         assert_eq!(read(r#"{"type":"stats","watch":true}"#), Some(FromPhone::Stats { watch: true }));
+    }
+
+    #[test]
+    fn carries_a_macs_automations_as_it_keeps_them() {
+        let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
+        let saved = read(
+            r#"{"type":"save_automation","automation":{"id":"r1","name":"Morning check","folder":"/code/acme-api","prompt":"Run the tests","schedule":{"kind":"daily","at":"09:00"}}}"#,
+        );
+        let Some(FromPhone::SaveAutomation { automation }) = saved else { panic!("reads save_automation") };
+        assert_eq!((automation.id.as_str(), automation.on), ("r1", true));
+        assert_eq!(
+            read(r#"{"type":"delete_automation","id":"r1"}"#),
+            Some(FromPhone::DeleteAutomation { id: "r1".into() })
+        );
+        assert_eq!(read(r#"{"type":"automation_book"}"#), Some(FromPhone::AutomationBook));
+        let book = crate::routines::Book { routines: vec![automation], ..Default::default() };
+        let sent = serde_json::to_string(&ToPhone::AutomationBook { book: book.clone() }).expect("serialises");
+        let back: serde_json::Value = serde_json::from_str(&sent).expect("json");
+        assert_eq!(back["type"], "automation_book");
+        assert_eq!(serde_json::from_value::<crate::routines::Book>(back["book"].clone()).expect("a book"), book);
     }
 
     #[test]

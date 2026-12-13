@@ -717,3 +717,19 @@ a terminal.
   stopped on them, and `asked`: what the agents working there were asked that changed each file
   (`{path: [{prompt, at}]}`). Each patch is at most 4 MB, cut at a file, with `patch_truncated` or
   `branch_truncated` when it was.
+
+## Another Mac's automations
+
+A linked Mac shows this Mac's automations in its Automations, under this Mac's name, and edits
+them as its own.
+
+| Sends                            | Akyba answers                                                    |
+| -------------------------------- | ---------------------------------------------------------------- |
+| `automation_book`                | `automation_book` `{book}`: every automation and its runs        |
+| `save_automation` `{automation}` | adds it, or replaces the one with its id; then `automation_book` |
+| `delete_automation` `{id}`       | deletes it and its runs; then `automation_book`                  |
+
+`book` and `automation` are the Mac's own JSON, as it keeps them in `routines.json`
+(`{routines: [{id, name, folder, prompt, schedule, on, agent, fresh_worktree?, account?}], runs,
+checked}`), schedule included, so both Macs read it the same way. `run_automation` and
+`pause_automation` work as for the phone.

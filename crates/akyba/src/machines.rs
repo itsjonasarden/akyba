@@ -41,6 +41,8 @@ pub struct Machine {
     pub repos: Vec<remote::Repo>,
     pub panes: Vec<remote::Pane>,
     pub stats: Option<Stats>,
+    /// Its automations with their runs, once asked for (Automations shows them).
+    pub automations: Option<akyba_core::routines::Book>,
     /// What it is (`Mac mini`), as it said.
     pub model: Option<String>,
     /// The views listening to each of its roots; the root is watched while any listens.
@@ -221,6 +223,7 @@ pub fn add(linked: Linked, code: Option<String>, cx: &mut App) {
             stats: None,
             model: None,
             listeners: Vec::new(),
+            automations: None,
             code,
             link: None,
             shown: HashSet::new(),
@@ -416,6 +419,9 @@ fn heard(key: u64, message: FromMac, cx: &mut App) {
         }
         FromMac::FileWritten { root, path, version, text } => {
             tell_listeners(key, Some(&root), &RootNews::Written { path, version, text }, cx);
+        }
+        FromMac::AutomationBook { book } => {
+            with(key, cx, |machine, _| machine.automations = Some(book));
         }
         FromMac::Tickets { repo, tracker, tickets, loading, error } => {
             let issues = Issues { tracker, tickets, loading, error };
@@ -626,6 +632,20 @@ fn tell_listeners(key: u64, root: Option<&str>, news: &RootNews, cx: &mut App) {
             }
         }
     });
+}
+
+/// Every linked Mac that's linked now, by key and name.
+pub fn linked(cx: &App) -> Vec<(u64, String)> {
+    cx.try_global::<Machines>()
+        .map(|machines| {
+            machines
+                .list
+                .iter()
+                .filter(|machine| machine.standing == Standing::Linked)
+                .map(|machine| (machine.key, machine.saved.name.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// A linked Mac, to read.

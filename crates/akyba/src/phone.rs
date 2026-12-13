@@ -505,6 +505,25 @@ impl Phones {
             FromPhone::Revert { root, paths } => {
                 crate::phone_files::stage_or_revert(Rc::clone(&self.server), client, root, paths, None, cx);
             }
+            FromPhone::AutomationBook => automation_book(Rc::clone(&self.server), client, None, cx),
+            FromPhone::SaveAutomation { automation } => {
+                let save = move |book: &mut akyba_core::routines::Book| match book
+                    .routines
+                    .iter_mut()
+                    .find(|known| known.id == automation.id)
+                {
+                    Some(known) => *known = automation,
+                    None => book.routines.push(automation),
+                };
+                automation_book(Rc::clone(&self.server), client, Some(Box::new(save)), cx);
+            }
+            FromPhone::DeleteAutomation { id } => {
+                let delete = move |book: &mut akyba_core::routines::Book| {
+                    book.routines.retain(|known| known.id != id);
+                    book.runs.retain(|run| run.routine != id);
+                };
+                automation_book(Rc::clone(&self.server), client, Some(Box::new(delete)), cx);
+            }
             FromPhone::Hunk { root, op, patch } => {
                 crate::phone_files::hunk(Rc::clone(&self.server), client, root, op, patch, cx);
             }
@@ -2038,5 +2057,27 @@ fn is_about_files(message: &FromPhone) -> bool {
             | FromPhone::Revert { .. }
             | FromPhone::GitState { .. }
             | FromPhone::Hunk { .. }
+            | FromPhone::AutomationBook
+            | FromPhone::SaveAutomation { .. }
+            | FromPhone::DeleteAutomation { .. }
     )
+}
+
+/// A change to the automations, made off the main thread.
+type BookChange = Box<dyn FnOnce(&mut akyba_core::routines::Book) + Send>;
+
+/// Sends a client every automation with its runs, after `change` when there is one (Machines).
+fn automation_book(server: Rc<Server>, client: ClientId, change: Option<BookChange>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let book = cx
+            .background_spawn(async move {
+                if let Some(change) = change {
+                    crate::routines_view::change_book(change);
+                }
+                crate::routines_view::read_book()
+            })
+            .await;
+        send_json(&server, client, &ToPhone::AutomationBook { book });
+    })
+    .detach();
 }

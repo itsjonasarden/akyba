@@ -87,6 +87,10 @@ pub enum FromMac {
         #[serde(default)]
         error: Option<String>,
     },
+    /// Every automation with its runs, as that Mac keeps them.
+    AutomationBook {
+        book: crate::routines::Book,
+    },
     /// A repo's issues from its tracker there, assigned to you there.
     Tickets {
         repo: String,

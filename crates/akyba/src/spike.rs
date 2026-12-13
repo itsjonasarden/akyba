@@ -46,7 +46,8 @@
 //!   branches start where the repo is); `AKYBA_START_PR=168` starts one as soon as the list shows, and
 //!   `AKYBA_PR_MENU=168` opens its right-click choices.
 //! - `AKYBA_ROUTINES=1` lets automations run in an automated run (they never do otherwise);
-//!   `AKYBA_AUTOMATIONS=1` opens Automations, with "Run in a fresh worktree" on when
+//!   `AKYBA_AUTOMATIONS=1` opens Automations (`AKYBA_AUTOMATION_LINKED=pick|pause` picks a linked Mac's
+//!   first automation there, and pauses it), with "Run in a fresh worktree" on when
 //!   `AKYBA_AUTOMATIONS_FRESH=1`.
 //! - `AKYBA_TEAM=1` opens the first pane's agent team after 6 seconds.
 //! - `AKYBA_START_NAMED=fix-login` starts work by name, also in the other repos `AKYBA_ALSO_IN` names.
