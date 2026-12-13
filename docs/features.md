@@ -223,13 +223,12 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   (Settings → Agents turns that off). They need Xcode, nothing else. **New simulator**, in the same
   menu, makes a fresh iPhone for the pane ("Akyba · acme-web") and deletes it when the pane closes.
 - **The live simulator** (Show the simulator, in the Simulator menu or Pane → Show the Simulator; it
-  opens when you choose one): the pane's simulator live, in a narrow card to the pane's right, as
-  wide as the phone is at the pane's height; it moves, maximises and closes with its pane. Where the
-  agent's finger goes shows as it happens: a tap as a blue ring that fades, a swipe as a short line.
-  You can use it too: click to tap, drag to swipe, and type while it has focus; the house is Home,
-  its ⋯ is the Simulator menu, and × hides it (the simulator keeps running). When the pane is too
-  narrow to keep its terminal beside it, the card steps aside, and Show the simulator maximises the
-  pane.
+  shows when you choose one): at the sidebar's foot, under the files, as wide as the sidebar at the
+  phone's proportions. It follows focus: the simulator of the last focused pane that has one, so a
+  plain terminal in front leaves it showing; the pin keeps it on one simulator whatever has focus.
+  Where the agent's finger goes shows as it happens: a tap as a blue ring that fades, a swipe as a
+  short line. You can use it too: click to tap, drag to swipe, and type while it has focus; the
+  house is Home, and × puts it away (the simulator keeps running).
 - **What the agent is told** (the pane's ⋯): everything the pane's agent is given, found as it finds
   it. For Claude Code: instruction files (`CLAUDE.md`, `CLAUDE.local.md`, and `AGENTS.md` where
   there's no `CLAUDE.md`), rules, skills, commands, subagents, hooks and MCP servers. For Codex:

@@ -77,8 +77,9 @@
 //! - `AKYBA_SIMULATOR_MARKS="tap:110,140;swipe:330,600,330,520"` draws an agent's touches on the
 //!   shown simulator after `AKYBA_SIMULATOR_MARKS_AFTER` seconds (else 5), as if they landed.
 //! - `AKYBA_NEW_SIMULATOR=1` makes a fresh simulator for the focused pane, as New simulator would.
-//! - `AKYBA_SIMULATOR=<udid>` gives the focused pane that booted simulator whenever it has none, as
-//!   its Simulator menu would.
+//! - `AKYBA_SIMULATOR=<udid>[,<udid>…]` gives panes without a simulator those booted ones, in order,
+//!   as their Simulator menus would; `AKYBA_SIMULATOR_PINNED=1` pins the sidebar's,
+//!   `AKYBA_SIMULATOR_HIDDEN=1` puts it away.
 //! - `AKYBA_MENU=new-agent|pane|repo|pr|comments|simulator` opens that button's menu (`pr` and `comments` on the
 //!   first pane with a pull request, or with review comments) after 2 seconds (`AKYBA_MENU_PICK=2`
 //!   picks its third line instead).
@@ -306,6 +307,15 @@ fn maximize_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
         cx.spawn_in(window, async move |workspace, cx| {
             cx.background_executor().timer(Duration::from_secs(2)).await;
             let _ = workspace.update_in(cx, |workspace, window, cx| workspace.spike_confirm(&which, window, cx));
+        })
+        .detach();
+    }
+    let pinned = std::env::var_os("AKYBA_SIMULATOR_PINNED").is_some();
+    let hidden = std::env::var_os("AKYBA_SIMULATOR_HIDDEN").is_some();
+    if pinned || hidden {
+        cx.spawn_in(window, async move |workspace, cx| {
+            cx.background_executor().timer(Duration::from_secs(4)).await;
+            let _ = workspace.update(cx, |workspace, cx| workspace.spike_sidebar_simulator(pinned, hidden, cx));
         })
         .detach();
     }

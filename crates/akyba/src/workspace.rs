@@ -566,8 +566,8 @@ pub struct Workspace {
     booted_simulators: Option<Vec<Simulator>>,
     /// How many of each tab's simulator tool calls are under way: its chip is blue meanwhile.
     simulator_busy: HashMap<TabId, usize>,
-    /// The simulators shown live, each in its card beside its pane.
-    simulator_cards: SimulatorCards,
+    /// The simulator shown live in the sidebar.
+    sidebar_simulator: SidebarSimulator,
     /// The tabs a fresh simulator is being made for (New simulator), until it boots.
     making_simulator: HashSet<TabId>,
     /// The simulators Akyba made, by UDID: deleted when their pane closes.
@@ -618,19 +618,22 @@ enum Refresh {
     RunningStale,
 }
 
-/// The simulators shown live, each in its card beside its pane, and the cells' rooms they're sized by.
+/// The simulator shown live at the foot of the sidebar: the one of the last focused pane that has
+/// one, unless it's pinned, so focusing a plain terminal keeps it in view.
 #[derive(Default)]
-struct SimulatorCards {
-    /// By the pane's tab.
-    views: HashMap<TabId, Entity<crate::simulator_view::SimulatorView>>,
-    /// Each cell's room as last drawn, for the card's width (the phone's proportions at the cell's
-    /// height) and whether the terminal keeps enough room beside it.
-    rooms: std::rc::Rc<std::cell::RefCell<HashMap<CellId, Bounds<Pixels>>>>,
+struct SidebarSimulator {
+    view: Option<Entity<crate::simulator_view::SimulatorView>>,
+    /// The pane whose simulator shows.
+    tab: Option<TabId>,
+    /// Kept on its simulator whichever pane has focus.
+    pinned: bool,
+    /// Put away with ×: the simulator keeps running, and Show the simulator brings it back.
+    hidden: bool,
+    /// The simulator being read for the view, so a render doesn't read it twice.
+    reading: Option<String>,
+    /// The sidebar's width and height as last drawn, for the screen's size at the phone's proportions.
+    room: std::rc::Rc<std::cell::Cell<gpui_kit::Size<Pixels>>>,
 }
-
-/// The least a terminal keeps beside the simulator's card, about forty columns: narrower, the card
-/// hides and "Show the simulator" maximises the pane instead.
-const TERMINAL_BESIDE_SIMULATOR: f32 = 360.;
 
 /// A menu opened from a button (see `menu`): New agent's arrow, a pane's ⋯, or the repo's ⋯.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1585,7 +1588,7 @@ impl Workspace {
             simulators: HashMap::new(),
             booted_simulators: None,
             simulator_busy: HashMap::new(),
-            simulator_cards: SimulatorCards::default(),
+            sidebar_simulator: SidebarSimulator::default(),
             making_simulator: HashSet::new(),
             made_simulators: HashSet::new(),
             groups: Vec::new(),
@@ -4575,9 +4578,7 @@ impl Workspace {
 
     /// Where an agent's finger went on `udid`, for whoever shows that simulator.
     fn simulator_marked(&mut self, udid: &str, mark: akyba_core::simulator::Mark, cx: &mut Context<Self>) {
-        let shown: Vec<_> =
-            self.simulator_cards.views.values().filter(|view| view.read(cx).udid() == Some(udid)).cloned().collect();
-        for view in shown {
+        if let Some(view) = self.sidebar_simulator.view.clone().filter(|view| view.read(cx).udid() == Some(udid)) {
             view.update(cx, |view, cx| view.mark(mark, cx));
         }
         crate::phone::simulator_touched(udid, mark, cx);
@@ -4669,50 +4670,75 @@ impl Workspace {
             self.show_simulator_of(tab, cx);
         } else {
             self.simulators.remove(&tab);
-            self.simulator_cards.views.remove(&tab);
+            if self.sidebar_simulator.tab == Some(tab) {
+                self.sidebar_simulator.view = None;
+            }
         }
         self.open_menu = None;
         cx.notify();
     }
 
-    /// Shows the pane in front's simulator beside it.
+    /// Shows the pane in front's simulator in the sidebar, or brings back the one put away when that
+    /// pane has none.
     fn show_simulator(&mut self, cx: &mut Context<Self>) {
-        if let Some(tab) = self.focused_tab() {
+        if let Some(tab) = self.focused_tab().filter(|tab| self.simulators.contains_key(tab)) {
             self.show_simulator_of(tab, cx);
+        } else {
+            self.sidebar_simulator.hidden = false;
+            cx.notify();
         }
     }
 
-    /// Shows `tab`'s simulator live in its card beside the pane, once its screen's size is read; with
-    /// none chosen, the card goes. When the pane is too narrow for the card, the pane is maximised so
-    /// it has room.
+    /// Shows `tab`'s simulator in the sidebar, pinned or not: asked for, it's what the person wants
+    /// to see.
     fn show_simulator_of(&mut self, tab: TabId, cx: &mut Context<Self>) {
-        let Some(udid) = self.simulators.get(&tab).map(|(udid, _)| udid.clone()) else {
-            self.simulator_cards.views.remove(&tab);
-            cx.notify();
+        self.sidebar_simulator.hidden = false;
+        self.sidebar_simulator.tab = Some(tab);
+        self.load_sidebar_simulator(cx);
+        cx.notify();
+    }
+
+    /// Follows focus: the sidebar switches to the focused pane's simulator when it has one and the
+    /// shown one isn't pinned. A pane without one leaves the shown one in place.
+    fn follow_simulator(&mut self, cx: &mut Context<Self>) {
+        let shown = &self.sidebar_simulator;
+        if shown.pinned || shown.hidden {
+            return;
+        }
+        if let Some(tab) = self.focused_tab().filter(|tab| self.simulators.contains_key(tab))
+            && shown.tab != Some(tab)
+        {
+            self.sidebar_simulator.tab = Some(tab);
+        }
+        self.load_sidebar_simulator(cx);
+    }
+
+    /// Reads the shown pane's simulator (its name, iOS and screen size) and puts it in the view, unless
+    /// the view already shows it or it's being read.
+    fn load_sidebar_simulator(&mut self, cx: &mut Context<Self>) {
+        let Some(udid) =
+            self.sidebar_simulator.tab.and_then(|tab| self.simulators.get(&tab)).map(|(udid, _)| udid.clone())
+        else {
             return;
         };
+        let showing = self.sidebar_simulator.view.as_ref().and_then(|view| view.read(cx).udid().map(str::to_owned));
+        if showing.as_deref() == Some(udid.as_str()) || self.sidebar_simulator.reading.as_deref() == Some(udid.as_str())
+        {
+            return;
+        }
+        self.sidebar_simulator.reading = Some(udid.clone());
         let read = cx.background_spawn(async move {
             crate::simulator::list().into_iter().find(|simulator| simulator.udid == udid)
         });
         cx.spawn(async move |this, cx| {
             let simulator = read.await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(view) = this.simulator_cards.views.get(&tab) {
+                this.sidebar_simulator.reading = None;
+                if let Some(view) = this.sidebar_simulator.view.clone() {
                     view.update(cx, |view, cx| view.show(simulator, cx));
                 } else {
                     let view = cx.new(|cx| crate::simulator_view::SimulatorView::new(simulator, cx));
-                    this.simulator_cards.views.insert(tab, view);
-                }
-                let cell = this.layout.cell_of_tab(tab).map(|cell| cell.id);
-                // Only a cell already drawn is known to be too narrow.
-                let drawn = cell.is_some_and(|cell| this.simulator_cards.rooms.borrow().contains_key(&cell));
-                if let Some(cell) = cell
-                    && drawn
-                    && this.simulator_card_width(cell, cx).is_none()
-                    && this.layout.maximized != Some(cell)
-                {
-                    this.layout.focus_cell(cell);
-                    this.layout.toggle_maximize();
+                    this.sidebar_simulator.view = Some(view);
                 }
                 cx.notify();
             });
@@ -4720,89 +4746,86 @@ impl Workspace {
         .detach();
     }
 
-    /// The simulator card's width beside `cell`, or none when the terminal would keep less than
-    /// about forty columns (or the cell isn't drawn yet).
-    fn simulator_card_width(&self, cell: CellId, cx: &gpui_kit::App) -> Option<Pixels> {
-        let tab = self.layout.cell(cell)?.active;
-        let simulator = self.simulator_cards.views.get(&tab)?.read(cx).simulator()?.clone();
-        let room = *self.simulator_cards.rooms.borrow().get(&cell)?;
-        // The card's frame round the screen: its title strip and the well's padding.
-        let screen_height = f32::from(room.size.height) - TAB_HEIGHT - space::SPACE_1 * 2.;
-        #[expect(clippy::cast_possible_truncation, reason = "a screen's proportions fit an f32")]
-        let ratio = (simulator.width / simulator.height.max(1.)) as f32;
-        let width = screen_height * ratio + space::SPACE_1 * 2.;
-        let terminal = f32::from(room.size.width) - width - chrome::pane_gap();
-        (terminal >= TERMINAL_BESIDE_SIMULATOR).then(|| px(width.max(120.)))
-    }
-
-    /// The simulator's card beside `cell`'s pane, as wide as its screen's proportions allow at the
-    /// cell's height: its title (the simulator's name, its iOS as a tag), Home, its menu and ×, which
-    /// hides the view (the simulator stays chosen and running).
-    fn render_simulator_card(&self, cell: &Cell, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let tab = cell.active;
-        let view = self.simulator_cards.views.get(&tab)?.clone();
-        let width = self.simulator_card_width(cell.id, cx)?;
-        let (name, runtime, said) = {
-            let shown = view.read(cx);
-            let simulator = shown.simulator()?;
-            (simulator.name.clone(), simulator.runtime.clone(), shown.said().map(str::to_owned))
+    /// The simulator's card at the foot of the sidebar: its name, the pane it belongs to as a tag
+    /// (its iOS in a tooltip), Home, the pin and ×, then the screen as wide as the sidebar at the
+    /// phone's proportions, at most two thirds of its height.
+    fn render_sidebar_simulator(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let shown = &self.sidebar_simulator;
+        if shown.hidden {
+            return None;
+        }
+        let tab = shown.tab?;
+        let view = shown.view.clone()?;
+        let (name, runtime, ratio, said) = {
+            let read = view.read(cx);
+            let simulator = read.simulator()?;
+            #[expect(clippy::cast_possible_truncation, reason = "a screen's proportions fit an f32")]
+            let ratio = (simulator.height / simulator.width.max(1.)) as f32;
+            (simulator.name.clone(), simulator.runtime.clone(), ratio, read.said().map(str::to_owned))
         };
-        let which = OpenMenu::Simulator(cell.id);
-        let menu_button = chrome::icon_button(("simulator-menu", cell.id.key()), "ellipsis", true)
-            .when(self.open_menu == Some(which), |button| button.bg(theme::fill_pressed()))
-            .tooltip(chrome::tip_for("Which simulator this pane's agent can use", ChooseSimulator))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if this.open_menu != Some(which) {
-                    this.read_simulators(cx);
-                }
-                this.toggle_menu(which, cx);
-            }));
+        let pinned = shown.pinned;
+        let room = shown.room.get();
+        // The screen fills the card's inside: the sidebar less the card's border and padding.
+        let inside = (f32::from(room.width) - space::SPACE_1 * 2. - 2.).max(80.);
+        let tallest = (f32::from(room.height) * 2. / 3.).max(160.);
+        let screen = (inside * ratio).min(tallest);
         let home = view.clone();
         let header = div()
             .flex()
             .flex_none()
             .items_center()
             .gap(len(space::SPACE_1))
-            .h(len(TAB_HEIGHT))
-            .pl(len(space::SPACE_2))
+            .h(len(chrome::CONTROL_HEIGHT))
+            .pl(len(space::SPACE_1))
             .child(chrome::icon("smartphone", icon::SM, theme::color(color::INK_MUTED)))
             .child(
                 div()
+                    .id("sidebar-simulator-name")
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
                     .text_scale(text::LABEL)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme::color(color::INK))
-                    .child(chrome::name_with_tag(name, Some(runtime.into()))),
+                    .child(chrome::name_with_tag(name, Some(self.tab_name(tab, cx).into())))
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(runtime.clone()).build(window, cx)
+                    }),
             )
             .child(
-                chrome::icon_button(("simulator-home", cell.id.key()), "house", true)
+                chrome::icon_button("sidebar-simulator-home", "house", true)
                     .tooltip(chrome::tip("Home"))
                     .on_click(move |_, _, cx| home.update(cx, crate::simulator_view::SimulatorView::home)),
             )
-            .child(self.with_menu(which, menu_button, cx).into_any_element())
             .child(
-                chrome::corner_button(("simulator-hide", cell.id.key()), "x", false)
+                chrome::icon_button("sidebar-simulator-pin", "pin", true)
+                    .when(pinned, |button| button.bg(theme::fill_pressed()))
+                    .tooltip(chrome::tip(if pinned { "Follow the focused agent" } else { "Keep this simulator" }))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.sidebar_simulator.pinned = !this.sidebar_simulator.pinned;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                chrome::corner_button("sidebar-simulator-hide", "x", false)
                     .tooltip(chrome::tip_for("Hide the simulator (it keeps running)", ShowSimulator))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.simulator_cards.views.remove(&tab);
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.sidebar_simulator.hidden = true;
                         cx.notify();
                     })),
             );
-        let card = chrome::lit_panel(None)
+        // As tall as its header and screen: a panel otherwise fills the column.
+        let tall = chrome::CONTROL_HEIGHT + screen + space::SPACE_1 * 2. + 2. + if said.is_some() { 20. } else { 0. };
+        let card = chrome::panel()
             .flex_none()
-            .w(width)
+            .h(px(tall))
+            .gap(len(space::SPACE_1))
+            .pb(len(space::SPACE_1))
             .child(header)
             .children(said.map(|said| {
-                div()
-                    .px(len(space::SPACE_2))
-                    .pb(len(space::SPACE_1))
-                    .text_scale(text::META)
-                    .text_color(theme::color(color::RED))
-                    .child(said)
+                div().px(len(space::SPACE_1)).text_scale(text::META).text_color(theme::color(color::RED)).child(said)
             }))
-            .child(chrome::well().p(len(space::SPACE_1)).child(view));
+            .child(div().flex_none().h(px(screen)).child(view));
         Some(card.into_any_element())
     }
 
@@ -4810,7 +4833,7 @@ impl Workspace {
     /// agent's touches would.
     pub fn spike_marks(&mut self, marks: &str, cx: &mut Context<Self>) {
         use akyba_core::simulator::Mark;
-        let Some(udid) = self.simulator_cards.views.values().find_map(|view| view.read(cx).udid().map(str::to_owned))
+        let Some(udid) = self.sidebar_simulator.view.as_ref().and_then(|view| view.read(cx).udid().map(str::to_owned))
         else {
             return;
         };
@@ -4835,25 +4858,35 @@ impl Workspace {
 
     /// For a spike: gives the pane in front the booted simulator `udid`, once it's read, when it
     /// has none.
-    pub fn spike_simulator(&mut self, udid: &str, cx: &mut Context<Self>) {
-        let Some(tab) = self.focused_tab() else { return };
-        if self.simulators.contains_key(&tab) || self.simulators.values().any(|(held, _)| held == udid) {
-            // Held by another pane: it moves to the one in front only when that has none.
-            if self.simulators.contains_key(&tab) {
-                return;
-            }
+    pub fn spike_simulator(&mut self, udids: &str, cx: &mut Context<Self>) {
+        let tabs: Vec<TabId> = self.layout.tabs().filter(|tab| !self.simulators.contains_key(tab)).collect();
+        let free: Vec<String> = udids
+            .split(',')
+            .filter(|udid| !self.simulators.values().any(|(held, _)| held == udid))
+            .map(str::to_owned)
+            .collect();
+        if tabs.is_empty() || free.is_empty() {
+            return;
         }
-        let udid = udid.to_owned();
         let read = cx.background_spawn(async { crate::simulator::list() });
         cx.spawn(async move |this, cx| {
-            let found = read.await.into_iter().find(|simulator| simulator.udid == udid);
+            let found = read.await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(simulator) = found {
-                    this.set_simulator(tab, Some((simulator.udid, simulator.name)), cx);
+                for (tab, udid) in tabs.into_iter().zip(free) {
+                    if let Some(simulator) = found.iter().find(|simulator| simulator.udid == udid) {
+                        this.set_simulator(tab, Some((simulator.udid.clone(), simulator.name.clone())), cx);
+                    }
                 }
             });
         })
         .detach();
+    }
+
+    /// For a spike: pins the sidebar's simulator, or puts it away.
+    pub fn spike_sidebar_simulator(&mut self, pinned: bool, hidden: bool, cx: &mut Context<Self>) {
+        self.sidebar_simulator.pinned = pinned;
+        self.sidebar_simulator.hidden = hidden;
+        cx.notify();
     }
 
     /// The pane's simulator, when one is chosen: its name, blue while the agent uses it. A click
@@ -5445,7 +5478,10 @@ impl Workspace {
         self.terminals.remove(&tab);
         self.accounts.remove(&tab);
         self.pane_accounts.remove(&tab);
-        self.simulator_cards.views.remove(&tab);
+        if self.sidebar_simulator.tab == Some(tab) {
+            self.sidebar_simulator.tab = None;
+            self.sidebar_simulator.view = None;
+        }
         // A simulator Akyba made for the pane goes with it; one the person chose stays.
         if let Some((udid, _)) = self.simulators.remove(&tab)
             && self.made_simulators.remove(&udid)
@@ -6150,14 +6186,7 @@ impl Workspace {
             .flex_none()
             .items_center()
             .gap(len(space::SPACE_1))
-            // The Simulator menu hangs from the simulator's own card while it shows, else from here.
-            .map(|buttons| {
-                if self.simulator_card_width(cell_id, cx).is_some() {
-                    buttons.child(pane_button)
-                } else {
-                    buttons.child(self.with_menu(OpenMenu::Simulator(cell_id), pane_button, cx))
-                }
-            })
+            .child(self.with_menu(OpenMenu::Simulator(cell_id), pane_button, cx))
             .child({
                 let tab = cell.active;
                 chrome::corner_button(("close-pane", cell_id.key()), "x", false)
@@ -6454,30 +6483,8 @@ impl Workspace {
                             .map(|(_, side)| drop_preview(side)),
                     ),
             );
-        // The cell's room, measured as it's drawn, sizes the simulator's card beside the pane.
-        let rooms = std::rc::Rc::clone(&self.simulator_cards.rooms);
-        let measure = gpui_kit::canvas(
-            move |bounds, window, _| {
-                let before = rooms.borrow_mut().insert(cell_id, bounds);
-                if before != Some(bounds) {
-                    window.refresh();
-                }
-            },
-            |_, (), _, _| {},
-        )
-        .absolute()
-        .size_full();
-        let beside = self.render_simulator_card(cell, cx);
         // The ring is lit and still: nothing redraws a pane while it waits for you.
-        div()
-            .relative()
-            .size_full()
-            .flex()
-            .gap(len(chrome::pane_gap()))
-            .child(measure)
-            .child(pane.flex_1().min_w_0())
-            .children(beside)
-            .into_any_element()
+        pane.into_any_element()
     }
 
     /// The strip over a pane whose agent stopped at its account's limit: what ran out, in words, and
@@ -7191,6 +7198,28 @@ impl Workspace {
         let header = self.render_sidebar_header(cx);
         // The folder's files or changes, then the pull requests under them when gh is signed in.
         let sidebar = chrome::sidebar(header, groups, switch, Some(content), self.render_pull_requests_section(cx));
+        // The simulator sits at the sidebar's foot, the files above it in what's left; the column's
+        // size, measured as it's drawn, sizes its screen.
+        let simulator_room = std::rc::Rc::clone(&self.sidebar_simulator.room);
+        let measure = gpui_kit::canvas(
+            move |bounds, window, _| {
+                if simulator_room.replace(bounds.size) != bounds.size {
+                    window.refresh();
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let sidebar = div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(len(chrome::pane_gap()))
+            .child(measure)
+            .child(div().flex_1().min_h_0().flex().flex_col().child(sidebar))
+            .children(self.render_sidebar_simulator(cx));
         let work = div().size_full().when(panels.sidebar, |main| main.pl(half_gap)).child(
             v_resizable("main")
                 .with_state(&self.panel_sizes.editor)
@@ -7410,6 +7439,7 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.report_attention(window, cx);
+        self.follow_simulator(cx);
         // Pull requests is made once gh is known to be signed in, which is found after the window
         // opens; a window that opens on a repo without switching makes it here.
         self.refresh_pull_requests_view(window, cx);
