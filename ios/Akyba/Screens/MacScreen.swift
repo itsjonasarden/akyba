@@ -117,8 +117,9 @@ struct MacScreen: View {
                 Button(String(localized: "Ask again"), action: session.askAgain).buttonStyle(.akybaPrimary)
             }
         default:
-            if session.panes.isEmpty, session.status == .connected {
-                Message(icon: "square-terminal", tint: theme.palette.inkFaint.color, title: String(localized: "Nothing running on \(session.macName ?? session.mac.name)"), words: String(localized: "Start an agent in one of its repos.")) {
+            // A repo with nothing running still shows, with its +, so an agent can start there.
+            if session.panes.isEmpty, session.repos.isEmpty, session.status == .connected {
+                Message(icon: "square-terminal", tint: theme.palette.inkFaint.color, title: String(localized: "No repo open on \(session.macName ?? session.mac.name)"), words: String(localized: "Open one in Akyba on your Mac to start agents in it from here.")) {
                     EmptyView()
                 }
             } else {
