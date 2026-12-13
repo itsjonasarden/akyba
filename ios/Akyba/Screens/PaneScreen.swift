@@ -525,6 +525,8 @@ private struct AnswerCard: View {
                     Text(choice.label)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        // A long answer wraps; it keeps the room a one-line answer has around it.
+                        .padding(.vertical, Spacing.between)
                 }
                 .buttonStyle(.akyba)
                 .accessibilityIdentifier("answer-\(index + 1)")
