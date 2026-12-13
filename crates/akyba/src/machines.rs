@@ -214,6 +214,25 @@ pub fn remove(key: u64, cx: &mut App) {
 /// Links to a Mac: kept, and connected to at once; with its pairing code, it lets this Mac in
 /// without anyone clicking Allow there.
 pub fn add(linked: Linked, code: Option<String>, cx: &mut App) {
+    // The same Mac at the same address is the one already there, with what's new about it.
+    let already = cx
+        .global::<Machines>()
+        .list
+        .iter()
+        .find(|machine| machine.saved.host == linked.host && machine.saved.port == linked.port)
+        .map(|machine| machine.key);
+    if let Some(key) = already {
+        with(key, cx, |machine, _| {
+            if linked.token.is_some() {
+                machine.saved.token.clone_from(&linked.token);
+            }
+            if code.is_some() {
+                machine.code.clone_from(&code);
+            }
+        });
+        save(cx);
+        return;
+    }
     let key = cx.global::<Machines>().next + 1;
     let run = cx.spawn(async move |cx| run(key, cx).await);
     cx.update_global::<Machines, _>(|machines, _| {
@@ -373,6 +392,7 @@ fn apply(key: u64, steps: Vec<Step>, cx: &mut App) {
             }
             Step::Stand(standing) => set_standing_now(key, standing, cx),
             Step::Welcomed { name, machine: which } => {
+                let id = which.as_ref().map(|which| which.id.clone());
                 with(key, cx, |machine, _| {
                     machine.saved.name = name;
                     machine.model = which.as_ref().and_then(|which| which.model.clone());
@@ -380,6 +400,13 @@ fn apply(key: u64, steps: Vec<Step>, cx: &mut App) {
                         machine.saved.id = Some(which.id);
                     }
                 });
+                // The same Mac saved before at another address (added again by its name on the
+                // network, say) is this one now: one chip, one set of tabs.
+                if let Some(id) = id {
+                    cx.update_global::<Machines, _>(|machines, _| {
+                        machines.list.retain(|machine| machine.key == key || machine.saved.id.as_ref() != Some(&id));
+                    });
+                }
                 save(cx);
             }
         }
