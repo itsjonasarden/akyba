@@ -134,6 +134,12 @@ pub fn unstage(repo: &Path, paths: &[String]) -> Result<(), String> {
     change_index(repo, &["restore", "--staged", "--"], paths)
 }
 
+/// Puts tracked `paths` back as the last commit has them, staged and unstaged changes both. Files
+/// git doesn't track yet aren't touched: they have no last commit to go back to.
+pub fn discard(repo: &Path, paths: &[String]) -> Result<(), String> {
+    change_index(repo, &["restore", "--source=HEAD", "--staged", "--worktree", "--"], paths)
+}
+
 fn change_index(repo: &Path, command: &[&str], paths: &[String]) -> Result<(), String> {
     if paths.is_empty() {
         return Ok(());
@@ -485,6 +491,16 @@ mod tests {
         assert_eq!(staged_of(dir.path()), Some(Staged::Yes));
         unstage(dir.path(), &["new.txt".to_owned()]).expect("unstaged");
         assert_eq!(staged_of(dir.path()), Some(Staged::No));
+    }
+
+    #[test]
+    fn discarding_puts_tracked_files_back() {
+        let dir = repo();
+        stage(dir.path(), &["orders.ts".to_owned()]).expect("staged");
+        discard(dir.path(), &["orders.ts".to_owned()]).expect("discarded");
+        let text = std::fs::read_to_string(dir.path().join("orders.ts")).expect("read");
+        assert_eq!(text, "export const a = 1;\n");
+        assert!(changes(dir.path()).iter().all(|change| change.path != "orders.ts"));
     }
 
     #[test]

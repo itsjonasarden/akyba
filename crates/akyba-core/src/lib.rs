@@ -46,6 +46,7 @@ pub mod recipe;
 pub mod review;
 pub mod routines;
 pub mod schema;
+pub mod selection;
 pub mod servers;
 pub mod session_name;
 pub mod session_usage;
