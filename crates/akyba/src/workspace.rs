@@ -1799,6 +1799,11 @@ impl Workspace {
         }
     }
 
+    /// The linked Mac's repo showing, by the machine's key and the repo's id there.
+    pub fn remote_repo(&self) -> Option<(u64, String)> {
+        self.remote.clone()
+    }
+
     /// The views of the folder the sidebar shows.
     fn current_root(&self) -> &RootViews {
         self.roots.get(&self.root).or_else(|| self.roots.get(&self.project)).expect("the project's views exist")
@@ -7778,6 +7783,8 @@ impl Workspace {
             crate::machines::tell(key, &read, cx);
         } else if what == "changes" {
             self.review_first_change(cx);
+        } else if what == "issues" {
+            self.open_tickets(window, cx);
         } else if what == "repo-menu" {
             self.open_menu = Some(OpenMenu::Repo);
             cx.notify();
@@ -8033,6 +8040,11 @@ impl Workspace {
             RootNews::Written { path, version, text } => editor.update(cx, |editor, cx| {
                 editor.written_linked(&root, path, version.clone(), text.clone(), window, cx);
             }),
+            RootNews::Tickets(issues) => {
+                if let Some(view) = self.tickets_view.clone() {
+                    view.update(cx, |view, cx| view.heard(issues, cx));
+                }
+            }
             RootNews::PullRequests(items, error) => {
                 pull_requests.update(cx, |view, cx| view.heard(items, error.as_deref(), cx));
             }

@@ -73,8 +73,8 @@
 //! - `AKYBA_SIDEBAR_WIDTH=200` starts the sidebar that wide (200 is the narrowest it goes).
 //! - `AKYBA_LINK=[::1]:7392` links to another spike's phone server, as Machines links Macs, but
 //!   straight over loopback; `AKYBA_SHOW_MACHINE_REPO=acme-api` clicks that linked repo's tab
-//!   (`AKYBA_REMOTE_PANE=focus|menu|close|open:src/a.ts|changes|repo-menu|new-agent|start:fix-login` then
-//!   focuses its first pane, opens its ⋯, asks to close it, opens that file in the editor, reviews its first change, opens the repo's ⋯, opens New agent, or starts named work there); `AKYBA_MACHINE_CARD=1` opens the first linked Mac's card;
+//!   (`AKYBA_REMOTE_PANE=focus|menu|close|open:src/a.ts|changes|repo-menu|issues|new-agent|start:fix-login` then
+//!   focuses its first pane, opens its ⋯, asks to close it, opens that file in the editor, reviews its first change, opens the repo's ⋯, opens Your issues, opens New agent, or starts named work there); `AKYBA_MACHINE_CARD=1` opens the first linked Mac's card;
 //!   `AKYBA_FAKE_NEARBY=Office:akyba-office.acme.ts.net` lists made-up Macs on the network.
 //! - `AKYBA_MAXIMIZE_PANE=1` maximises the focused pane, over the grid and the panels.
 //! - `AKYBA_CONFIRM=close|undo` asks, after 2 seconds, what closing the focused pane or undoing its

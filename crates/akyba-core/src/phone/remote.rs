@@ -87,6 +87,18 @@ pub enum FromMac {
         #[serde(default)]
         error: Option<String>,
     },
+    /// A repo's issues from its tracker there, assigned to you there.
+    Tickets {
+        repo: String,
+        #[serde(default)]
+        tracker: Option<String>,
+        #[serde(default)]
+        tickets: Vec<TicketRow>,
+        #[serde(default)]
+        loading: bool,
+        #[serde(default)]
+        error: Option<String>,
+    },
     /// A folder of a root, listed.
     Files {
         root: String,
@@ -179,6 +191,55 @@ impl PullRequest {
             draft: self.draft,
             checks,
             updated: self.updated,
+        }
+    }
+}
+
+/// An issue as a linked Mac lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TicketRow {
+    pub key: String,
+    pub title: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub status_color: Option<String>,
+    /// `to_do`, `doing` or `done`, for trackers without colours.
+    #[serde(default)]
+    pub stage: Option<String>,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub tracker: String,
+    /// The pane there already working on it.
+    #[serde(default)]
+    pub pane: Option<String>,
+}
+
+impl TicketRow {
+    /// As this Mac's own tracker gives one; what the list doesn't carry (groups, tags, dates) is empty.
+    #[must_use]
+    pub fn ticket(&self) -> crate::tracker::Ticket {
+        use crate::tracker::Stage;
+        crate::tracker::Ticket {
+            id: self.key.clone(),
+            key: self.key.clone(),
+            title: self.title.clone(),
+            status: self.status.clone(),
+            status_color: self.status_color.clone(),
+            source: self.tracker.clone(),
+            stage: match self.stage.as_deref() {
+                Some("to_do") => Some(Stage::ToDo),
+                Some("doing") => Some(Stage::Doing),
+                Some("done") => Some(Stage::Done),
+                _ => None,
+            },
+            url: self.url.clone(),
+            group: None,
+            list: None,
+            priority: None,
+            tags: Vec::new(),
+            due: None,
         }
     }
 }

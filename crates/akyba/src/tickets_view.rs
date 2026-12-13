@@ -30,6 +30,9 @@ pub struct TicketsView {
     _search_events: Subscription,
     /// Redraws when the workspace's tickets change.
     _workspace: Option<Subscription>,
+    /// A linked Mac's repo's issues while one shows (Machines): its key, the repo's id there, and
+    /// what its tracker said, once it has.
+    linked: Option<(u64, String, Option<crate::machines::Issues>)>,
 }
 
 impl TicketsView {
@@ -43,7 +46,7 @@ impl TicketsView {
         let observed = workspace.upgrade().map(|workspace| cx.observe(&workspace, |_, _, cx| cx.notify()));
         // Spikes open the filters (`AKYBA_TICKET_FILTERS=1`).
         let filtering = std::env::var_os("AKYBA_TICKET_FILTERS").is_some();
-        Self { workspace, search, filtering, _search_events: search_events, _workspace: observed }
+        Self { workspace, search, filtering, _search_events: search_events, _workspace: observed, linked: None }
     }
 
     /// Changes the filter, which Akyba remembers.
@@ -165,7 +168,12 @@ impl TicketsView {
             })
     }
 
-    fn render_ticket(ticket: &Ticket, running: bool, tracker: &'static str, cx: &mut Context<Self>) -> AnyElement {
+    fn render_ticket(
+        ticket: &Ticket,
+        running: bool,
+        tracker: gpui_kit::SharedString,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let (picked, url) = (ticket.clone(), ticket.url.clone());
         let group = gpui_kit::SharedString::from(format!("ticket-{}", ticket.id));
         div()
@@ -232,6 +240,16 @@ impl TicketsView {
             .tooltip(chrome::tip("Start an agent on this issue"))
             .on_click(cx.listener(move |this, _, window, cx| {
                 let agent = crate::agent_choice::current(cx);
+                // Another Mac's issue starts there, as its own panel would.
+                if let Some((key, repo, _)) = &this.linked {
+                    let start = akyba_core::phone::protocol::FromPhone::StartTicket {
+                        repo: repo.clone(),
+                        key: picked.key().to_owned(),
+                        agent: Some(akyba_core::phone::protocol::agent_name(agent).to_owned()),
+                    };
+                    crate::machines::tell(*key, &start, cx);
+                    return;
+                }
                 let _ =
                     this.workspace.update(cx, |workspace, cx| workspace.start_ticket(&picked, Some(agent), window, cx));
             }))
@@ -279,7 +297,7 @@ impl TicketsView {
     fn render_list(
         tickets: &[Ticket],
         running: &HashSet<String>,
-        state_name: &'static str,
+        state_name: &gpui_kit::SharedString,
         several: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -307,7 +325,7 @@ impl TicketsView {
         mut list: gpui_kit::Stateful<gpui_kit::Div>,
         tickets: &[Ticket],
         running: &HashSet<String>,
-        state_name: &'static str,
+        state_name: &gpui_kit::SharedString,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
         for (status, group) in tracker::by_status(tickets) {
@@ -326,7 +344,7 @@ impl TicketsView {
                     .child(group.len().to_string()),
             );
             for ticket in group {
-                list = list.child(Self::render_ticket(ticket, running.contains(ticket.key()), state_name, cx));
+                list = list.child(Self::render_ticket(ticket, running.contains(ticket.key()), state_name.clone(), cx));
             }
         }
         list
@@ -339,9 +357,130 @@ fn capitalised(word: &str) -> String {
     chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
+impl TicketsView {
+    /// What the linked Mac's tracker said about the repo showing.
+    pub fn heard(&mut self, issues: &crate::machines::Issues, cx: &mut Context<Self>) {
+        if let Some((_, _, said)) = &mut self.linked {
+            *said = Some(issues.clone());
+            cx.notify();
+        }
+    }
+
+    /// Asks the linked Mac for the issues of the repo showing, when it's another than last asked.
+    fn follow_remote(&mut self, remote: Option<(u64, String)>, cx: &mut Context<Self>) {
+        let same = match (&self.linked, &remote) {
+            (Some((key, repo, _)), Some((shown_key, shown))) => key == shown_key && repo == shown,
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        self.linked = remote.map(|(key, repo)| {
+            let ask = akyba_core::phone::protocol::FromPhone::Tickets { repo: repo.clone() };
+            crate::machines::tell(key, &ask, cx);
+            (key, repo, None)
+        });
+    }
+
+    /// The panel for a linked Mac's repo: the same list, from its tracker, started there. Its
+    /// filters read what its list doesn't carry, so only the search is there; its tracker is chosen
+    /// in its own Settings.
+    fn render_linked(
+        &self,
+        key: u64,
+        repo: &str,
+        said: Option<&crate::machines::Issues>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mac = crate::machines::get(key, cx).map(|machine| machine.saved.name.clone()).unwrap_or_default();
+        let query = self.search.read(cx).value().to_string();
+        let all: Vec<Ticket> = said
+            .map(|said| said.tickets.iter().map(akyba_core::phone::remote::TicketRow::ticket).collect())
+            .unwrap_or_default();
+        let tickets: Vec<Ticket> = all.iter().filter(|ticket| ticket.matches(&query)).cloned().collect();
+        let running: HashSet<String> = said
+            .map(|said| said.tickets.iter().filter(|row| row.pane.is_some()).map(|row| row.key.clone()).collect())
+            .unwrap_or_default();
+        let connected = said.is_some_and(|said| said.tracker.is_some());
+        let note = match said {
+            None => Some(format!("Asking {mac}…")),
+            Some(said) if said.tracker.is_none() => {
+                Some(format!("Connect a tracker in Settings → Integrations on {mac} to see its issues here."))
+            }
+            Some(said) if said.loading => Some("Reading your issues…".to_owned()),
+            Some(_) if all.is_empty() => Some("No open issues assigned to you.".to_owned()),
+            Some(_) if tickets.is_empty() => Some("No issue matches.".to_owned()),
+            Some(_) => None,
+        };
+        let problem = said.and_then(|said| said.error.clone());
+        let tracker: gpui_kit::SharedString = said.and_then(|said| said.tracker.clone()).unwrap_or_default().into();
+        let repo = repo.to_owned();
+        let list = Self::render_list(&tickets, &running, &tracker, false, cx);
+        chrome::panel()
+            .pb(len(space::SPACE_1))
+            .gap(len(space::SPACE_1))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(len(space::SPACE_2))
+                    .h(len(chrome::CONTROL_HEIGHT))
+                    .pl(len(space::SPACE_2))
+                    .child(
+                        chrome::name_with_tag("Your issues", Some(mac.into()))
+                            .flex_1()
+                            .text_scale(text::LABEL)
+                            .font_weight(FontWeight::MEDIUM),
+                    )
+                    .when(connected, |head| {
+                        head.child(
+                            chrome::icon_button("tickets-refresh", "refresh-cw", true)
+                                .tooltip(chrome::tip("Read the issues again"))
+                                .on_click(move |_, _, cx| {
+                                    let ask = akyba_core::phone::protocol::FromPhone::Tickets { repo: repo.clone() };
+                                    crate::machines::tell(key, &ask, cx);
+                                }),
+                        )
+                    }),
+            )
+            .when(connected, |panel| {
+                panel.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(len(space::SPACE_2))
+                        .h(len(chrome::CONTROL_HEIGHT))
+                        .px(len(space::SPACE_2))
+                        .rounded(theme::corner(radius::RADIUS_SM))
+                        .bg(theme::fill_control())
+                        .child(chrome::icon("search", icon::SM, theme::color(color::INK_FAINT)))
+                        .child(div().flex_1().child(Input::new(&self.search).appearance(false))),
+                )
+            })
+            .children(problem.map(|problem| {
+                div().px(len(space::SPACE_2)).text_scale(text::META).text_color(theme::color(color::RED)).child(problem)
+            }))
+            .children(note.map(|note| {
+                div()
+                    .p(len(space::SPACE_2))
+                    .text_scale(text::LABEL)
+                    .text_color(theme::color(color::INK_MUTED))
+                    .child(note)
+            }))
+            .child(list)
+            .into_any_element()
+    }
+}
+
 impl Render for TicketsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(workspace) = self.workspace.upgrade() else { return div().into_any_element() };
+        let remote = workspace.read(cx).remote_repo();
+        self.follow_remote(remote, cx);
+        if let Some((key, repo, said)) = self.linked.clone() {
+            return self.render_linked(key, &repo, said.as_ref(), cx);
+        }
         let state = workspace.read(cx).tracker();
         let query = self.search.read(cx).value().to_string();
         let filter = workspace.read(cx).settings().ticket_filter.clone();
@@ -366,7 +505,7 @@ impl Render for TicketsView {
         };
         let problem = state.problem().map(str::to_owned);
         let connected = state.connected();
-        let list = Self::render_list(&tickets, &running, state_name, state.several(), cx);
+        let list = Self::render_list(&tickets, &running, &state_name.into(), state.several(), cx);
         // The panel's tabs when a simulator has one too (as the sidebar's Files | Changes), else the
         // title.
         let head = workspace.update(cx, |workspace, cx| workspace.render_right_head(Some("Your issues"), cx));

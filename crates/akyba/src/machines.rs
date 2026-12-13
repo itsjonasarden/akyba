@@ -55,6 +55,16 @@ pub struct Machine {
     _run: Task<()>,
 }
 
+/// A linked Mac's repo's issues, as its tracker gave them.
+#[derive(Clone, Debug, Default)]
+pub struct Issues {
+    /// Its tracker's name; none when that Mac has none connected.
+    pub tracker: Option<String>,
+    pub tickets: Vec<akyba_core::phone::remote::TicketRow>,
+    pub loading: bool,
+    pub error: Option<String>,
+}
+
 /// What a linked Mac said about one of its roots, for the views showing it (Files, Changes and
 /// the editor read through this, as they read this Mac's disk and git).
 #[derive(Clone, Debug)]
@@ -75,6 +85,8 @@ pub enum RootNews {
     },
     Changed(Vec<String>),
     Git(Box<akyba_core::phone::repo_files::GitState>),
+    /// Its issues, assigned to you there.
+    Tickets(Box<Issues>),
     /// Its open pull requests, or why there are none to show.
     PullRequests(Vec<akyba_core::phone::remote::PullRequest>, Option<String>),
     /// Something asked of it couldn't be done, in words.
@@ -404,6 +416,10 @@ fn heard(key: u64, message: FromMac, cx: &mut App) {
         }
         FromMac::FileWritten { root, path, version, text } => {
             tell_listeners(key, Some(&root), &RootNews::Written { path, version, text }, cx);
+        }
+        FromMac::Tickets { repo, tracker, tickets, loading, error } => {
+            let issues = Issues { tracker, tickets, loading, error };
+            tell_listeners(key, Some(&repo), &RootNews::Tickets(Box::new(issues)), cx);
         }
         FromMac::PullRequests { repo, items, error } => {
             tell_listeners(key, Some(&repo), &RootNews::PullRequests(items, error), cx);
