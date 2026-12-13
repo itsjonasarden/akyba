@@ -105,6 +105,17 @@ AKYBA_SCREENSHOT=/tmp/shot.png AKYBA_SCREENSHOT_AFTER=5 AKYBA_QUIT_AFTER=7
 - Language servers: `AKYBA_LSP_DEBUG=1` prints every message a server sends;
   `AKYBA_LSP_PROBE=line:col` asks the open file's server about a place and prints the answers.
 
+### Agent tests
+
+`pnpm agents-test [claude|codex|all]` checks every feature against the real agents, driven the way
+the phone drives them: it starts a spike Akyba (its own settings, a port of its own on `::1`) over
+a made-up repo in a temp folder, and runs each scenario (start, idle, reply, permission, message,
+conversation, subagent, picture, changes, name, scroll, ticket) with small prompts. It prints a
+table of pass, fail and not supported, keeps its logs in the temp folder, and exits non-zero on a
+failure. It spends real tokens, so it isn't part of `pnpm health`; run it after changing how
+Akyba starts, reads or answers an agent. A scenario an agent can't do is marked in
+`crates/akyba-phone/examples/agents_test.rs` (`unsupported`), not left to fail.
+
 ## Docs
 
 A change people can see updates the docs in the same commit: [docs/features.md](docs/features.md),

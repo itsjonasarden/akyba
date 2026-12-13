@@ -261,6 +261,8 @@ dependencies = [
  "async-channel",
  "httparse",
  "if-addrs 0.16.0",
+ "serde_json",
+ "sha2 0.11.1",
  "tungstenite",
 ]
 
