@@ -142,6 +142,7 @@ struct MacScreen: View {
     static let tourSteps = [
         TourStep(id: "pane", title: String(localized: "Your panes"), words: String(localized: "Each row is a terminal on your Mac. Its square is the agent: blue while it works, orange when it needs you, green when it's your turn.")),
         TourStep(id: "needs", title: String(localized: "When an agent needs you"), words: String(localized: "Tap it to see what it asks, and answer: allow, choose, or write back.")),
+        TourStep(id: "groups", title: String(localized: "Groups"), words: String(localized: "Groups keep a task's panes together. Tap one to fold it; hold a pane to move it to another group, or + to make one.")),
         TourStep(id: "new", title: String(localized: "Start something"), words: String(localized: "+ starts an agent or a terminal in this repository. Hold New agent to pick another agent.")),
         TourStep(id: "more", title: String(localized: "More for this Mac"), words: String(localized: "Automations, simulators and its pull requests. In a pane, swipe left or right for the next one.")),
     ]
@@ -300,6 +301,7 @@ private struct RepoCard: View {
                   toggle: { foldBinding(key).wrappedValue.toggle() },
                   hold: id.map { id in { menus.showSheet(groupMenu(id: id, name: name)) } },
                   new: { new($0, id) })
+            .tourStop("groups")
         if !isFolded { rows(panes, in: id) }
     }
 
