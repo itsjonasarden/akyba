@@ -208,6 +208,10 @@ extension MacScreen {
                 : repos == 1 ? String(localized: "\(panes) panes in 1 repository")
                 : String(localized: "\(panes) panes in \(repos) repositories")
         case .connecting: return String(localized: "Connecting…")
+        // A Mac this phone hasn't reached yet has nothing known to show: a phone that's new on
+        // the tailnet can take a minute before the Mac sees it.
+        case .offline where session.panes.isEmpty && session.macName == nil:
+            return String(localized: "Reaching this Mac…")
         case .offline: return String(localized: "Reconnecting · last known")
         case .waitingForAllow, .refused: return nil
         }
@@ -473,25 +477,30 @@ private struct GroupLine: View {
     }
 }
 
-/// A group's panes at a glance, as the Mac's group rows show them: one mark per state that wants
-/// attention or works (with how many when more than one), then the count.
+/// A group's panes at a glance, as the Mac's group rows show them: a mark and how many for each
+/// state the group has, idle ones included, in the order they want you.
 private struct GroupMarks: View {
     @Environment(\.theme) private var theme
     let panes: [Pane]
 
+    private static let order: [AgentState] = [.error, .needsYou, .yourTurn, .working, .idle]
+
+    /// A shell counts with the idle panes: both just wait.
+    private static func bucket(_ state: AgentState) -> AgentState {
+        state == .shell ? .idle : state
+    }
+
     var body: some View {
         HStack(spacing: Spacing.between) {
-            ForEach([AgentState.needsYou, .yourTurn, .working], id: \.self) { state in
-                let count = panes.filter { $0.state == state }.count
+            ForEach(Self.order, id: \.self) { state in
+                let count = panes.filter { Self.bucket($0.state) == state }.count
                 if count > 0 {
                     HStack(spacing: Spacing.chip) {
                         StateMark(state: state)
-                        if count > 1 { Text(verbatim: "\(count)") }
+                        Text(verbatim: "\(count)").monospacedDigit()
                     }
                 }
             }
-            Text(verbatim: "\(panes.count)")
-                .foregroundStyle(theme.palette.inkFaint.color)
         }
         .textStyle(.secondary)
         .foregroundStyle(theme.palette.inkMuted.color)
