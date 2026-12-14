@@ -1,26 +1,24 @@
 <div align="center">
 
-<img src="docs/images/icon.png" width="128" alt="Akyba's icon" />
+<img src="docs/images/icon.png" width="112" alt="Akyba's icon" />
 
 # Akyba
 
 **Run many coding agents side by side, and see which one needs you.**
 
-A native macOS workbench for [Claude Code](https://claude.com/claude-code),
-[Codex](https://developers.openai.com/codex) and Antigravity: a grid of terminals, a light editor, a
-diff review, and a clear signal when an agent needs you.
+A native Mac workbench for [Claude Code](https://claude.com/claude-code),
+[Codex](https://developers.openai.com/codex) and Antigravity, with an iPhone app to answer them
+from anywhere.
 
-<b>Download for macOS:</b> <a href="https://github.com/itsjonasarden/akyba/releases/latest/download/Akyba-apple-silicon.dmg"><b>Apple Silicon</b></a> or <a href="https://github.com/itsjonasarden/akyba/releases/latest/download/Akyba-intel.dmg">Intel</a>
+<a href="https://github.com/itsjonasarden/akyba/releases/latest/download/Akyba-apple-silicon.dmg"><b>Download for Mac</b></a>
 ·
-<a href="https://akyba.dev">Website and docs</a>
+<a href="https://testflight.apple.com/join/bH7W8Xdz">iPhone beta</a>
 ·
-<a href="docs/features.md">Everything it does</a>
+<a href="https://akyba.dev">akyba.dev</a>
 ·
-<a href="docs/shortcuts.md">Shortcuts</a>
-·
-<a href="docs/faq.md">FAQ</a>
+<a href="https://akyba.dev/docs/getting-started">Docs</a>
 
-<a href="https://github.com/itsjonasarden/akyba/releases/latest"><img src="https://img.shields.io/github/v/release/itsjonasarden/akyba?label=release&color=2f6bff" alt="Latest release" /></a>
+<a href="https://github.com/itsjonasarden/akyba/releases/latest"><img src="https://img.shields.io/github/v/release/itsjonasarden/akyba?label=release&color=3d9bff" alt="Latest release" /></a>
 <img src="https://img.shields.io/badge/macOS-12%2B-555" alt="macOS 12 or newer" />
 <a href="LICENSE"><img src="https://img.shields.io/github/license/itsjonasarden/akyba?color=555" alt="MIT licence" /></a>
 
@@ -31,77 +29,60 @@ diff review, and a clear signal when an agent needs you.
   <img src="docs/images/agents.gif" alt="Akyba with four agents at work on itself: one rings orange because it needs you, then three ring green because they're done, and the title bar counts them" />
 </picture>
 
-## Why
-
 One agent is a terminal. Five are a juggling act: which one finished, which one waits for a
-permission, which one broke the build. Akyba puts them on one screen, tells you where to look, and
-keeps the files and diffs they touch one click away. It isn't an IDE; it's where the agents live.
+permission, which one broke the build. Akyba puts them on one screen and tells you where to look.
+It isn't an IDE; it's where the agents live.
 
-## What you get
+## What it does
 
-- **Who needs you.** A pane rings orange when its agent waits for you and green when it's done. The
-  title bar counts them on every Mac, and ⌘⇧A jumps to the next one.
-- **Claude Code, Codex and Antigravity.** Pick one per agent, or give the same task to several and
-  compare (Best of N). Each resumes after a restart, as it was.
-- **Groups and worktrees.** New agent (⌘⇧N) makes a worktree on its own branch and starts the agent;
-  groups keep a task's panes together.
-- **Your issues.** ClickUp, GitHub, Jira or Linear in the side panel (⌘I): click one to start an
-  agent on it.
-- **Review and pull requests.** Every change with its diff, comments that go straight to the agent,
-  one change staged or reverted at a time. Each pane shows its pull request and its checks; a merge
-  conflict is resolved by the agent in one click.
-- **Several accounts.** More than one Claude or Codex account; when one hits its limit, carry on in
-  another.
-- **Other Macs.** Link your other Macs: their repositories and agents show beside this Mac's, with
-  their load in the status bar.
-- **A simulator for your app.** Give a pane an iPhone simulator: its agent taps and types in it, and
-  you watch it live.
-- **Automations.** Agents on a schedule: every morning, on weekdays, every few hours.
-- **A light editor**, with search, language servers and the project's own formatter.
-- **A first run that sets you up**: your agents installed and logged in, a repository, your
-  tracker, then a short tour of the window.
+- **Who needs you.** A pane rings orange when its agent waits for you, green when it's done. `⌘⇧A` jumps to the next one.
+- **A worktree per agent.** New agent (`⌘⇧N`) makes a branch and a worktree and starts the agent in it.
+- **Review every change.** Diffs, comments that go straight to the agent, pull requests and their checks.
+- **Your issues.** ClickUp, GitHub, Jira or Linear: click an issue to start an agent on it.
+- **Several accounts.** When one Claude or Codex account hits its limit, carry on in another.
+- **Your other Macs.** Their repositories and agents beside this Mac's, in one window.
+- **Automations.** Agents on a schedule: every weekday morning, every few hours.
+- **From your iPhone.** See every agent, allow a command or answer in one tap, wherever you are.
 
-| ![Release 0.7, a group of four agents: one working, one waiting for an answer, two done](docs/images/akyba-window.png) |    ![Another Mac's repository, and its load](docs/images/other-macs.png)    |
-| :--------------------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------: |
-|                    ![An iPhone simulator beside the agent that uses it](docs/images/simulator.png)                     | ![Automations: an agent every weekday morning](docs/images/automations.png) |
-
-[Everything Akyba does →](docs/features.md)
+[Everything Akyba does →](https://akyba.dev/docs/getting-started)
 
 ## Install
 
-Download Akyba for your Mac:
-[Apple Silicon](https://github.com/itsjonasarden/akyba/releases/latest/download/Akyba-apple-silicon.dmg)
-(M1 and later) or [Intel](https://github.com/itsjonasarden/akyba/releases/latest/download/Akyba-intel.dmg).
-Open the disk image and drag Akyba to Applications. It runs on macOS 12 (Monterey) or newer, with
-[Claude Code](https://claude.com/claude-code), [Codex](https://developers.openai.com/codex) or
-Antigravity; setup installs the one you pick if it isn't there. [Getting started](https://akyba.dev/docs/getting-started) walks through it.
+1. Download for [Apple Silicon](https://github.com/itsjonasarden/akyba/releases/latest/download/Akyba-apple-silicon.dmg)
+   or [Intel](https://github.com/itsjonasarden/akyba/releases/latest/download/Akyba-intel.dmg), open
+   it and drag Akyba to Applications. macOS 12 or newer.
+2. The first run installs and signs in your agents, adds a repository and, if you like, your
+   tracker.
+3. On your iPhone, join the [beta on TestFlight](https://testflight.apple.com/join/bH7W8Xdz) and add
+   your Mac.
 
-Akyba updates itself: once a day it looks for a new release and downloads it quietly, and the
-status bar offers **Restart to update**. To build it from the code, see [Develop](docs/develop.md).
+<p align="center">
+  <img src="docs/images/iphone.png" width="300" alt="The iPhone app: a Mac and its agents, one needing you" />
+</p>
 
-## The shortcuts that matter
+Akyba updates itself. Free, no account, and it collects nothing about you
+([privacy](https://akyba.dev/privacy)).
 
-| Keys     | Does                                  |
-| -------- | ------------------------------------- |
-| ⌘⇧N      | New agent, in a worktree of its own   |
-| ⌘⇧A      | Jump to the next agent that needs you |
-| ⌘D / ⌘⇧D | Split right / down                    |
-| ⌘⇧↩      | Maximise the focused pane             |
-| ⌘I       | Show or hide your issues              |
-| ⌘P       | Go to a file                          |
-| ⌘⇧P      | Every command, by name                |
+## Build from source
 
-[All shortcuts →](docs/shortcuts.md)
+```sh
+git clone https://github.com/itsjonasarden/akyba.git && cd akyba
+pnpm install && pnpm dev
+```
 
-## More
+You need [rustup](https://rustup.rs) and [pnpm](https://pnpm.io). See [Develop](docs/develop.md) and
+[Contributing](.github/CONTRIBUTING.md).
 
-- [Everything Akyba does](docs/features.md)
-- [Claude Code, Codex and Antigravity](docs/agents.md): how Akyba works with each, and what differs
-- [Worktree recipe](docs/worktree-recipe.md): set up, run and check a worktree
-- [Settings](docs/settings.md) · [Shortcuts](docs/shortcuts.md) · [FAQ](docs/faq.md)
-- [Develop](docs/develop.md): build it, change it, [the rules](AGENTS.md)
+## Learn more
+
+- [Docs](https://akyba.dev/docs/getting-started): every feature, with pictures
+- [Shortcuts](https://akyba.dev/docs/shortcuts) · [Settings](https://akyba.dev/docs/settings) · [FAQ](https://akyba.dev/docs/faq)
+- [Release notes](https://github.com/itsjonasarden/akyba/releases): what changed in each version
+- Found a bug? [Open an issue](https://github.com/itsjonasarden/akyba/issues/new/choose) · A security problem? [Report it privately](.github/SECURITY.md)
 
 ## Licence
 
-[MIT](LICENSE). Akyba bundles [Rajdhani](https://github.com/itfoundry/rajdhani) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/) (SIL Open Font Licence), a few
-[Lucide](https://lucide.dev) icons (ISC), and [Sparkle](https://sparkle-project.org) (MIT) for updates.
+[MIT](LICENSE), made by [Jonas Arden](https://jonasarden.com). Akyba bundles
+[Rajdhani](https://github.com/itfoundry/rajdhani) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/)
+(SIL Open Font Licence), a few [Lucide](https://lucide.dev) icons (ISC), and
+[Sparkle](https://sparkle-project.org) (MIT) for updates.
