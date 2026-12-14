@@ -147,11 +147,9 @@ pub fn lines(cx: &App) -> Vec<Line> {
         },
         Line {
             title: "Local network",
-            detail: "Finds your other Macs, and lets your phone find this one. macOS asks the first time.",
-            control: control(
-                status(false, "Asked when needed"),
-                open("Local network", &format!("{PRIVACY}?privacy-localnetwork")),
-            ),
+            // macOS 26 has no link to Local Network itself: the row says where it is.
+            detail: "Finds your other Macs and lets your phone find this one. In Privacy & Security, scroll to Local Network.",
+            control: control(status(false, "Asked when needed"), open("Local network", PRIVACY)),
         },
         Line {
             title: "Developer Tools",
