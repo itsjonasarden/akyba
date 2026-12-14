@@ -28,6 +28,8 @@ struct TokenColor: Equatable, Sendable {
 struct Palette: Equatable, Sendable {
     /// The window behind every panel, under the dot grid. Quarn's Black.
     let ground: TokenColor
+    /// The dim over the window while the tour lights one part of it.
+    let scrim: TokenColor
     /// Content wells: the terminal, the editor text, the lists in the sidebar. The darker inside of every panel.
     let surface: TokenColor
     /// Panels: the sidebar, the editor and each terminal pane. Holds the tabs and controls; its content sits in a `surface` well.
@@ -101,6 +103,7 @@ struct Palette: Equatable, Sendable {
 extension Palette {
     static let cyberdeck = Palette(
         ground: TokenColor(dark: RGBA(0.0353, 0.0353, 0.0392, 1), light: RGBA(0.9137, 0.9137, 0.9137, 1)),
+        scrim: TokenColor(dark: RGBA(0.0000, 0.0000, 0.0000, 0.6), light: RGBA(0.0000, 0.0000, 0.0000, 0.6)),
         surface: TokenColor(dark: RGBA(0.0627, 0.0627, 0.0667, 1), light: RGBA(0.9647, 0.9647, 0.9647, 1)),
         surfaceRaised: TokenColor(dark: RGBA(0.0863, 0.0863, 0.0902, 1), light: RGBA(0.9373, 0.9373, 0.9373, 1)),
         control: TokenColor(dark: RGBA(0.0980, 0.0980, 0.1020, 1), light: RGBA(0.8941, 0.8941, 0.8941, 1)),
