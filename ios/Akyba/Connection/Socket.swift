@@ -13,8 +13,8 @@ actor Socket {
     private let continuation: AsyncStream<Event>.Continuation
     let events: AsyncStream<Event>
 
-    init(url: URL) {
-        task = URLSession.shared.webSocketTask(with: url)
+    init(url: URL, session: URLSession = .shared) {
+        task = session.webSocketTask(with: url)
         // Large enough for a pane's whole screen and scrollback in one frame.
         task.maximumMessageSize = 64 * 1024 * 1024
         (events, continuation) = AsyncStream.makeStream(of: Event.self)

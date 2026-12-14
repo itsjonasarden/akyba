@@ -39,6 +39,9 @@ targets:
           - 'JetBrainsMono-*.ttf'
     dependencies:
       - package: SwiftTerm
+      # Tailscale inside the app (scripts/tailscalekit.sh builds it; not in git).
+      - framework: build/TailscaleKit.xcframework
+        embed: true
       - target: AkybaWidgets
       - target: AkybaNotifications
     info:
@@ -49,7 +52,7 @@ targets:
         # Only HTTPS/TLS and CryptoKit (sealing our own pushes): exempt, so no export questions per build.
         ITSAppUsesNonExemptEncryption: false
         NSCameraUsageDescription: To scan the code your Mac shows, which adds it.
-        NSLocalNetworkUsageDescription: To find your Macs on this Wi-Fi.
+        NSLocalNetworkUsageDescription: To reach your Macs directly when they are on this Wi-Fi.
         # Macs with Akyba's phone access on announce themselves with their tailnet name.
         NSBonjourServices:
           - _akyba._tcp

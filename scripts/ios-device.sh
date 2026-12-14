@@ -10,6 +10,8 @@ team=${1:?"usage: sh scripts/ios-device.sh TEAM_ID (Xcode → Settings → Accou
 root=$(cd "$(dirname "$0")/.." && pwd)
 build="$root/ios/build/device"
 mkdir -p "$build"
+# Tailscale, built into the app (once; scripts/tailscalekit.sh --again rebuilds it).
+sh "$root/scripts/tailscalekit.sh"
 
 device=$(xcrun devicectl list devices 2>/dev/null | awk '/available \(paired\)|connected/ {print $3; exit}')
 [ -n "$device" ] || { echo "no iPhone plugged in and paired" >&2; exit 1; }

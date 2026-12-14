@@ -168,7 +168,16 @@ final class MacSession {
                     status = .offline(reason: String(localized: "That address isn't one Akyba can reach."))
                     return
                 }
-                socket = Socket(url: url)
+                if let host = url.host(), Tailnet.isTailnet(host) {
+                    // Only Akyba's own Tailscale reaches a tailnet name.
+                    guard let session = await Tailnet.shared.urlSession() else {
+                        status = .offline(reason: String(localized: "Sign in to Tailscale in Add a Mac to reach this Mac."))
+                        return
+                    }
+                    socket = Socket(url: url, session: session)
+                } else {
+                    socket = Socket(url: url)
+                }
             }
             status = .connecting
             self.socket = socket

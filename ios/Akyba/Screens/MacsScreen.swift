@@ -217,6 +217,8 @@ struct AddMacScreen: View {
     @Environment(\.theme) private var theme
     @State private var nearby = NearbyMacs()
     @State private var typing = false
+    @State private var scanning = false
+    @State private var tailnet = Tailnet.shared
     @State private var name = ""
     @State private var address = ""
     let added: (SavedMac) -> Void
@@ -226,9 +228,14 @@ struct AddMacScreen: View {
             Header(title: String(localized: "Add a Mac"))
             ScrollView {
                 VStack(alignment: .leading, spacing: Spacing.between) {
-                    scanner
-                    SectionLabel(text: String(localized: "On this Wi-Fi")).padding(.top, Spacing.group)
-                    nearbyList
+                    TailnetCard()
+                    if tailnet.state == .running {
+                        SectionLabel(text: String(localized: "Your Macs")).padding(.top, Spacing.group)
+                        yourMacs
+                        if scanning {
+                            scanner.padding(.top, Spacing.group)
+                        }
+                    }
                     if typing {
                         SectionLabel(text: String(localized: "Address")).padding(.top, Spacing.group)
                         Field(text: $address, prompt: "studio.example.ts.net")
@@ -243,9 +250,15 @@ struct AddMacScreen: View {
                         .buttonStyle(.akybaPrimary)
                         .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
                     } else {
-                        Button(String(localized: "Enter an address")) { typing = true }
-                            .buttonStyle(.akyba)
-                            .padding(.top, Spacing.group)
+                        HStack(spacing: Spacing.between) {
+                            if tailnet.state == .running, !scanning, CodeScanner.hasCamera {
+                                Button(String(localized: "Scan code")) { scanning = true }
+                                    .buttonStyle(.akyba)
+                            }
+                            Button(String(localized: "Enter an address")) { typing = true }
+                                .buttonStyle(.akyba)
+                        }
+                        .padding(.top, Spacing.group)
                     }
                 }
                 .padding(.horizontal, Spacing.edge)
@@ -255,6 +268,13 @@ struct AddMacScreen: View {
         .akybaScreen(readable: true)
         .onAppear { nearby.start() }
         .onDisappear { nearby.stop() }
+        // The tailnet's list changes as Macs wake, sleep and turn phones on.
+        .task {
+            while !Task.isCancelled {
+                await tailnet.findMacs()
+                try? await Task.sleep(for: .seconds(4))
+            }
+        }
     }
 
     /// The camera, square, with what to point it at.
@@ -286,24 +306,42 @@ struct AddMacScreen: View {
         .panel()
     }
 
-    @ViewBuilder private var nearbyList: some View {
-        if nearby.macs.isEmpty {
-            Text("No Mac with Akyba's phone access on yet.")
+    /// The Macs on the tailnet not added yet, with the name the Mac gives itself on this Wi-Fi
+    /// when it's here.
+    private var unsaved: [TailnetMac] {
+        let saved = Set(macs.macs.map { $0.address.split(separator: ":").first.map(String.init)?.lowercased() ?? $0.address })
+        return tailnet.macs.filter { !saved.contains($0.host.lowercased()) }
+    }
+
+    private func name(of mac: TailnetMac) -> String {
+        nearby.macs.first { $0.host.lowercased() == mac.host.lowercased() }?.name ?? mac.name
+    }
+
+    @ViewBuilder private var yourMacs: some View {
+        if unsaved.isEmpty {
+            Text(tailnet.macs.isEmpty
+                ? String(localized: "No Mac on your tailnet has phone access on yet. On your Mac: Settings → Phone.")
+                : String(localized: "Every Mac on your tailnet is added."))
                 .textStyle(.secondary)
                 .foregroundStyle(theme.palette.inkFaint.color)
         } else {
             VStack(spacing: 0) {
-                ForEach(Array(nearby.macs.enumerated()), id: \.element.id) { index, mac in
+                ForEach(Array(unsaved.enumerated()), id: \.element.id) { index, mac in
                     if index > 0 { Hairline() }
                     Button {
-                        added(macs.add(name: mac.name, address: mac.host))
+                        added(macs.add(name: name(of: mac), address: mac.host))
                     } label: {
                         HStack(spacing: Spacing.iconGap) {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text(mac.name).textStyle(.name).foregroundStyle(theme.palette.ink.color)
+                                Text(name(of: mac)).textStyle(.name).foregroundStyle(theme.palette.ink.color)
                                 Text(mac.host).textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            if !mac.online {
+                                Text("Offline").textStyle(.secondary).foregroundStyle(theme.palette.inkFaint.color)
+                            }
                             AkybaIcon(name: "chevron-right", size: IconSize.control)
                                 .foregroundStyle(theme.palette.inkFaint.color)
                         }

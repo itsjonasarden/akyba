@@ -1,0 +1,151 @@
+import Foundation
+import TailscaleKit
+import UIKit
+
+/// This phone's own place on the person's tailnet: Tailscale inside Akyba (TailscaleKit), so
+/// nobody installs the Tailscale app. Signed in once in the browser, with the account Akyba on the
+/// Mac uses; after that it starts with the app and Macs' tailnet names connect through it.
+@MainActor @Observable
+final class Tailnet {
+    enum State: Equatable {
+        case off
+        case starting
+        /// Waiting for the person to sign in at this address.
+        case needsLogin(URL)
+        /// Signed in, but the tailnet's admin has to approve this phone first.
+        case needsApproval
+        case running
+        case failed(String)
+    }
+
+    static let shared = Tailnet()
+
+    private(set) var state: State = .off
+    /// The Macs on this tailnet that run Akyba with phones on, online first.
+    private(set) var macs: [TailnetMac] = []
+    @ObservationIgnored private var node: TailscaleNode?
+    @ObservationIgnored private var processor: MessageProcessor?
+    @ObservationIgnored private var client: LocalAPIClient?
+    @ObservationIgnored private var session: URLSession?
+    @ObservationIgnored private let bus = Bus()
+
+    /// Starts the node if it isn't already; what it needs next shows in `state`.
+    func start() {
+        switch state {
+        case .off, .failed: break
+        default: return
+        }
+        state = .starting
+        Task { await run() }
+    }
+
+    /// The session that reaches tailnet names, once the node runs; nil while it's signing in or
+    /// can't start. Waits a little for a node that's still starting.
+    func urlSession() async -> URLSession? {
+        start()
+        for _ in 0..<40 {
+            if let session { return session }
+            switch state {
+            case .needsLogin, .needsApproval, .failed: return nil
+            default: try? await Task.sleep(for: .milliseconds(250))
+            }
+        }
+        return session
+    }
+
+    /// Whether an address is a tailnet name, which only this node can reach.
+    nonisolated static func isTailnet(_ host: String) -> Bool {
+        host.hasSuffix(".ts.net") || host.hasSuffix(".ts.net.")
+    }
+
+    private func run() async {
+        do {
+            let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            let directory = support.appending(path: "tailscale", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            // Not ephemeral: the phone stays one machine on the tailnet across launches.
+            let config = Configuration(hostName: Self.hostName, path: directory.path(), authKey: nil, controlURL: kDefaultControlURL, ephemeral: false)
+            let node = try TailscaleNode(config: config, logger: nil)
+            self.node = node
+            await bus.handle { [weak self] notify in await self?.apply(notify) }
+            // The bus has to listen before up(): a node waiting for its sign-in never finishes
+            // up(), and the bus is where the sign-in address arrives.
+            let client = LocalAPIClient(localNode: node, logger: nil)
+            self.client = client
+            processor = try await client.watchIPNBus(mask: [.initialState, .prefs], consumer: bus)
+            try await node.up()
+            let (configuration, _) = try await URLSessionConfiguration.tailscaleSession(node)
+            session = URLSession(configuration: configuration)
+            state = .running
+            await findMacs()
+        } catch {
+            node = nil
+            state = .failed(error.localizedDescription)
+        }
+    }
+
+    /// Asks the tailnet which of its machines are Macs running Akyba: each one's node is named
+    /// "akyba-" and the Mac's name, the way Akyba on the Mac names it.
+    func findMacs() async {
+        guard state == .running, let client, let status = try? await client.backendStatus() else { return }
+        macs = (status.Peer ?? [:]).values
+            .filter { $0.HostName.hasPrefix("akyba-") && $0.OS.lowercased().hasPrefix("mac") }
+            .map { TailnetMac(name: TailnetMac.name(from: $0.HostName), host: $0.DNSName.trimmingCharacters(in: CharacterSet(charactersIn: ".")), online: $0.Online) }
+            .sorted { ($0.online ? 0 : 1, $0.name) < ($1.online ? 0 : 1, $1.name) }
+    }
+
+    private func apply(_ notify: Ipn.Notify) {
+        if let address = notify.BrowseToURL, let url = URL(string: address) {
+            state = .needsLogin(url)
+        }
+        switch notify.State {
+        case .NeedsMachineAuth: state = .needsApproval
+        case .Starting where state != .running: state = .starting
+        default: break
+        }
+    }
+
+    /// How this phone is named on the tailnet: "akyba-iphone", "akyba-ipad".
+    private static var hostName: String {
+        "akyba-" + UIDevice.current.model.lowercased().replacingOccurrences(of: " ", with: "-")
+    }
+}
+
+/// A Mac on the tailnet running Akyba, found without being on the same network.
+nonisolated struct TailnetMac: Equatable, Identifiable, Sendable {
+    let name: String
+    /// Its tailnet name, which the phone connects to.
+    let host: String
+    let online: Bool
+    var id: String { host }
+
+    /// "akyba-jonas-s-macbook-pro" reads as "Jonas's MacBook Pro": the node's name is the Mac's
+    /// own, with its punctuation lost.
+    static func name(from hostName: String) -> String {
+        var words: [String] = []
+        for word in hostName.dropFirst("akyba-".count).split(separator: "-").map(String.init) {
+            if word == "s", let last = words.popLast() {
+                words.append(last + "'s")
+            } else {
+                words.append(word.prefix(1).uppercased() + word.dropFirst())
+            }
+        }
+        let known = ["Macbook": "MacBook", "Imac": "iMac", "Mac": "Mac", "Studio": "Studio"]
+        return words.map { known[$0] ?? $0 }.joined(separator: " ").replacingOccurrences(of: "Mac Mini", with: "Mac mini")
+    }
+}
+
+/// Hands the tailnet's notices to Tailnet, in the order they come.
+private actor Bus: MessageConsumer {
+    private var handler: (@Sendable (Ipn.Notify) async -> Void)?
+
+    func handle(_ handler: @escaping @Sendable (Ipn.Notify) async -> Void) {
+        self.handler = handler
+    }
+
+    func notify(_ notify: Ipn.Notify) async {
+        await handler?(notify)
+    }
+
+    func error(_ error: any Error) {}
+}
