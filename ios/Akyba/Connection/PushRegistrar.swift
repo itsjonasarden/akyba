@@ -12,11 +12,18 @@ final class PushRegistrar {
         /// (on this Mac: `node relay/dev.mjs`, http://127.0.0.1:8787).
         static let relayKey = "akybaRelayURL"
         static let relayURL = URL(string: "https://akyba-relay.akyba.workers.dev")
-        #if DEBUG
-        static let environment = "sandbox"
-        #else
-        static let environment = "production"
-        #endif
+        /// Which APNs the phone's token belongs to. It follows how the app was signed, not how it
+        /// was compiled: a build installed from Xcode (even a Release one) gets sandbox tokens,
+        /// while TestFlight and the App Store get production ones. Only a development-signed app
+        /// carries a provisioning profile, which says so.
+        static let environment: String = {
+            guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+                  let data = try? Data(contentsOf: url),
+                  let text = String(data: data, encoding: .isoLatin1)
+            else { return "production" }
+            let squeezed = text.replacingOccurrences(of: "\\s", with: "", options: .regularExpression)
+            return squeezed.contains("<key>aps-environment</key><string>development</string>") ? "sandbox" : "production"
+        }()
     }
 
     /// The handles as the relay gave them, to send to Macs as they connect.
