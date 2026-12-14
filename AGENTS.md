@@ -131,6 +131,10 @@ the repo's settings).
 
 ## Building the app
 
+A release always brings its docs: `docs/releases/<version>.md` written for people, and the README,
+features, settings, shortcuts and screenshots updated for what changed. `pnpm release` refuses
+without the notes, and when there are new features but the docs haven't moved.
+
 ```sh
 pnpm install-app      # Akyba.app in /Applications, for this Mac
 pnpm dist:dmg         # a disk image each for Apple Silicon and Intel, to share

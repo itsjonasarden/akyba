@@ -28,6 +28,16 @@ git rev-parse -q --verify "refs/tags/$tag" >/dev/null && { echo "$tag already ex
 
 previous=$(git describe --tags --abbrev=0 2>/dev/null || true)
 
+# Every release comes with its docs: notes written for people, and the docs brought up to date
+# with what changed. A release with new features and untouched docs stops here.
+[ -f "docs/releases/$version.md" ] || { echo "Write docs/releases/$version.md first: what changed, for people." >&2; exit 1; }
+if [ -n "$previous" ] && git log --format='%s' "$previous..HEAD" | grep -qE '^feat'; then
+  git diff --quiet "$previous..HEAD" -- README.md docs/features.md docs/settings.md docs/shortcuts.md docs/images && {
+    echo "Features since $previous, but the README and docs are unchanged. Update them first." >&2
+    exit 1
+  }
+fi
+
 # The version, everywhere it's read from.
 sed -i '' "s/^version = \".*\"/version = \"$version\"/" Cargo.toml
 cargo update -q --workspace
