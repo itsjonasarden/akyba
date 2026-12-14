@@ -34,11 +34,12 @@ private struct PanelModifier: ViewModifier {
     @Environment(\.theme) private var theme
     let ring: Color?
     let cut: CGFloat?
+    var raised = false
 
     func body(content: Content) -> some View {
         let shape = CutCorner(cut: cut ?? theme.panelCut)
         content
-            .background(theme.palette.surface.color, in: shape)
+            .background(raised ? theme.palette.surfaceRaised.color : theme.palette.surface.color, in: shape)
             .overlay(shape.strokeBorder(ring ?? .tone(Line.card), lineWidth: 1))
             .contentShape(shape)
     }
@@ -49,6 +50,12 @@ extension View {
     /// state (the open pane's terminal).
     func panel(ring: Color? = nil, cut: CGFloat? = nil) -> some View {
         modifier(PanelModifier(ring: ring, cut: cut))
+    }
+
+    /// What floats above the rest (menus, sheets, questions): the raised surface with a control's
+    /// stronger edge, as the Mac's `chrome::floating` draws it.
+    func floating() -> some View {
+        modifier(PanelModifier(ring: .tone(Line.control), cut: nil, raised: true))
     }
 }
 

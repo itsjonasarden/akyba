@@ -266,7 +266,7 @@ private struct MenuPanel: View {
             .padding(.vertical, Spacing.chip)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .panel(ring: .tone(Line.control))
+        .floating()
         .sensoryFeedback(.selection, trigger: entries.count)
     }
 }
@@ -340,7 +340,7 @@ private struct ConfirmSheet: View {
             }
             .padding(Spacing.edge)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .panel(ring: .tone(Line.control))
+            .floating()
             // A card floating at the screen's edge inset, above the home bar, like the panes' cards.
             .padding(.horizontal, Spacing.between)
             .padding(.bottom, Spacing.between)
