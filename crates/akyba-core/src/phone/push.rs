@@ -42,6 +42,9 @@ pub struct PaneView {
     pub state: AgentState,
     /// What it waits for, in words.
     pub waiting: Option<String>,
+    /// Whether what it waits for is a permission, which Yes or No answers. A question (choices)
+    /// isn't: its answer is one of its choices, in the pane.
+    pub answerable: bool,
 }
 
 /// A notification to send.
@@ -52,6 +55,10 @@ pub struct Alert {
     pub kind: &'static str,
     pub title: String,
     pub body: String,
+    /// Yes and No on the notification answer it: only a permission. This Mac's own; the phone reads
+    /// the category instead.
+    #[serde(skip)]
+    pub answerable: bool,
 }
 
 impl Alert {
@@ -94,7 +101,8 @@ pub fn alerts<S: std::hash::BuildHasher>(before: &HashMap<String, AgentState, S>
                 ),
                 AgentState::Shell | AgentState::Idle | AgentState::Working => return None,
             };
-            Some(Alert { pane: pane.id.clone(), kind, title, body })
+            let answerable = pane.state == AgentState::NeedsYou && pane.answerable;
+            Some(Alert { pane: pane.id.clone(), kind, title, body, answerable })
         })
         .collect()
 }
@@ -109,8 +117,9 @@ pub fn alert_payload(key: &str, alert: &Alert, mac: &str) -> Option<Value> {
             "mutable-content": 1,
             "sound": "default",
             "thread-id": alert.pane,
-            // A pane that needs you gets Yes and No on the notification itself.
-            "category": if alert.kind == "needs_you" { "akyba.needs-you" } else { "akyba.agent" },
+            // A permission gets Yes and No on the notification itself; anything else (a question
+            // and its choices among them) opens the pane.
+            "category": if alert.answerable { "akyba.needs-you" } else { "akyba.agent" },
         },
         "pane": alert.pane,
         "mac": mac,
@@ -232,7 +241,13 @@ mod tests {
     use super::*;
 
     fn pane(id: &str, state: AgentState, waiting: Option<&str>) -> PaneView {
-        PaneView { id: id.into(), name: format!("ABC-{id}"), state, waiting: waiting.map(str::to_owned) }
+        PaneView {
+            id: id.into(),
+            name: format!("ABC-{id}"),
+            state,
+            waiting: waiting.map(str::to_owned),
+            answerable: state == AgentState::NeedsYou,
+        }
     }
 
     const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
@@ -261,17 +276,35 @@ mod tests {
                     pane: "1".into(),
                     kind: "needs_you",
                     title: "ABC-1 needs you".into(),
-                    body: "Bash: pnpm db:migrate".into()
+                    body: "Bash: pnpm db:migrate".into(),
+                    answerable: true,
                 },
                 Alert {
                     pane: "2".into(),
                     kind: "your_turn",
                     title: "ABC-2 is done".into(),
-                    body: "It's your turn.".into()
+                    body: "It's your turn.".into(),
+                    answerable: false,
                 },
             ],
             "a pane that already needed you, or is new, says nothing"
         );
+    }
+
+    #[test]
+    fn only_a_permission_gets_yes_and_no() {
+        let before: HashMap<String, AgentState> =
+            [("1".into(), AgentState::Working), ("2".into(), AgentState::Working)].into();
+        let question =
+            PaneView { answerable: false, ..pane("2", AgentState::NeedsYou, Some("Which notes go in 0.7?")) };
+        let now = [pane("1", AgentState::NeedsYou, Some("Bash: rm -rf build")), question];
+        let found = alerts(&before, &now);
+        let category =
+            |alert: &Alert| alert_payload(KEY, alert, "Studio").expect("a payload")["aps"]["category"].clone();
+        assert_eq!(category(&found[0]), "akyba.needs-you", "a permission: Yes and No");
+        assert_eq!(category(&found[1]), "akyba.agent", "a question: no buttons, a tap opens the pane");
+        assert_eq!(found[1].body, "Which notes go in 0.7?", "the question itself, in its words");
+        assert_eq!(found[1].kind, "needs_you", "still an agent that needs you");
     }
 
     #[test]
@@ -281,6 +314,7 @@ mod tests {
             kind: "needs_you",
             title: "ABC-1 needs you".into(),
             body: "Bash: rm -rf build".into(),
+            answerable: true,
         };
         let payload = alert_payload(KEY, &alert, "Studio").expect("a payload");
         let text = payload.to_string();

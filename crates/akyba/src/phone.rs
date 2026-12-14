@@ -2152,6 +2152,10 @@ fn pane_views(cx: &App) -> Vec<push::PaneView> {
                 name: pane.name,
                 state: pane.state,
                 waiting: pane.waiting.as_ref().map(|waiting| protocol::Waiting::of(waiting).text),
+                answerable: pane
+                    .waiting
+                    .as_ref()
+                    .is_some_and(|waiting| protocol::Waiting::of(waiting).kind == "permission"),
             })
         })
         .collect()
