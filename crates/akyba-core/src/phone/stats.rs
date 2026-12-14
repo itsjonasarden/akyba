@@ -1,11 +1,14 @@
 //! What a Mac says about itself to a phone or another Mac (Machines): which Mac it is, and how
-//! busy it is (CPU, memory, network, disk) and how hot (macOS's thermal state). Exact
-//! temperatures need an administrator, so they aren't here.
+//! busy it is (CPU, GPU, memory and its pressure, network, disk and its activity), how hot (macOS's
+//! thermal state) and, on a laptop, its battery. Exact temperatures need an administrator, so they
+//! aren't here.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+
+use super::system_tools;
 
 /// How often stats go out while they move, and while they don't.
 pub const EVERY: Duration = Duration::from_secs(2);
@@ -33,6 +36,9 @@ pub struct Stats {
     /// How many cores share that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cores: Option<u16>,
+    /// The busiest GPU's use, in whole percent (0–100).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<Memory>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -40,17 +46,64 @@ pub struct Stats {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk: Option<Disk>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_io: Option<DiskIo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thermal: Option<Thermal>,
+    /// None on a Mac without a battery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery: Option<Battery>,
     /// Seconds since the Mac started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uptime: Option<u64>,
 }
 
-/// Memory in bytes: what's in use (as Activity Monitor's Memory Used), of the whole.
+/// Memory in bytes: what's in use (as Activity Monitor's Memory Used), of the whole, and how hard
+/// the system is pressed for it. A Mac can fill its memory and be fine; pressure is what says it
+/// isn't.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Memory {
     pub used: u64,
     pub total: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pressure: Option<Pressure>,
+    /// Swap in use, of what the system has set aside so far; left out while there's none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swap: Option<Swap>,
+}
+
+/// The system's memory pressure, as Activity Monitor's graph colours it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pressure {
+    Normal,
+    Warn,
+    Critical,
+}
+
+/// Swap in bytes: what's in use of the swap files macOS has made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Swap {
+    pub used: u64,
+    pub total: u64,
+}
+
+/// Bytes a second read from and written to every disk, since the last look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskIo {
+    pub read: u64,
+    pub write: u64,
+}
+
+/// A laptop's battery: how full, whether it charges and whether it's plugged in (a full battery
+/// on power doesn't charge), and minutes to full while charging or to empty on battery, when macOS
+/// knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Battery {
+    pub percent: u8,
+    pub charging: bool,
+    pub on_power: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<u32>,
 }
 
 /// Bytes a second, over every network interface but loopback, since the last look.
@@ -102,7 +155,14 @@ pub struct Sampler {
     disks: sysinfo::Disks,
     /// When the network was last read, to turn bytes into bytes a second.
     last: Option<Instant>,
+    /// The disks' bytes read and written at the last look, for the same.
+    disk_bytes: Option<(u64, u64)>,
+    /// The battery as last read, and when: it changes slowly, so it's read every `BATTERY_EVERY`.
+    battery: Option<(Instant, Option<Battery>)>,
 }
+
+/// How often the battery is read again.
+const BATTERY_EVERY: Duration = Duration::from_secs(30);
 
 impl Default for Sampler {
     fn default() -> Self {
@@ -120,6 +180,9 @@ impl Sampler {
             networks: sysinfo::Networks::new_with_refreshed_list(),
             disks: sysinfo::Disks::new_with_refreshed_list(),
             last: Some(Instant::now()),
+            // Counted from the first full look, so nothing runs while nobody watches.
+            disk_bytes: None,
+            battery: None,
         }
     }
 
@@ -153,15 +216,49 @@ impl Sampler {
             .fold((0, 0), |(received, sent), (_, data)| (received + data.received(), sent + data.transmitted()));
         // The startup disk; on APFS its free space is the whole container's, as Finder shows.
         let disk = self.disks.iter().find(|disk| disk.mount_point() == Path::new("/"));
+        let disk_bytes = system_tools::ioreg("IOBlockStorageDriver").as_deref().and_then(system_tools::disk_bytes);
+        // A disk ejected since the last look takes its bytes with it: that look says nothing.
+        let disk_io = match (self.disk_bytes, disk_bytes, seconds) {
+            (Some((read, write)), Some((now_read, now_write)), Some(seconds))
+                if now_read >= read && now_write >= write =>
+            {
+                Some(DiskIo {
+                    read: per_second(now_read - read, seconds),
+                    write: per_second(now_write - write, seconds),
+                })
+            }
+            _ => None,
+        };
+        self.disk_bytes = disk_bytes;
+        let swap =
+            Some(Swap { used: self.system.used_swap(), total: self.system.total_swap() }).filter(|swap| swap.total > 0);
+        let pressure = system_tools::run("/usr/sbin/sysctl", &["-n", "kern.memorystatus_vm_pressure_level"])
+            .as_deref()
+            .and_then(system_tools::pressure);
         Stats {
             cpu: (cpus > 0).then(|| percent(self.system.global_cpu_usage())),
             cores: u16::try_from(cpus).ok().filter(|cores| *cores > 0),
-            memory: (total > 0).then(|| Memory { used: self.system.used_memory(), total }),
+            gpu: system_tools::ioreg("IOAccelerator").as_deref().and_then(system_tools::gpu),
+            memory: (total > 0).then(|| Memory { used: self.system.used_memory(), total, pressure, swap }),
             network: seconds
                 .map(|seconds| Network { received: per_second(received, seconds), sent: per_second(sent, seconds) }),
             disk: disk.map(|disk| Disk { free: disk.available_space(), total: disk.total_space() }),
+            disk_io,
             thermal,
+            battery: self.battery(now),
             uptime: Some(sysinfo::System::uptime()).filter(|uptime| *uptime > 0),
+        }
+    }
+
+    /// The battery, read again once the last reading is `BATTERY_EVERY` old.
+    fn battery(&mut self, now: Instant) -> Option<Battery> {
+        match self.battery {
+            Some((at, battery)) if now.duration_since(at) < BATTERY_EVERY => battery,
+            _ => {
+                let battery = system_tools::ioreg("AppleSmartBattery").as_deref().and_then(system_tools::battery);
+                self.battery = Some((now, battery));
+                battery
+            }
         }
     }
 }
@@ -231,15 +328,24 @@ impl Thermal {
     }
 }
 
-/// Made-up stats for spikes and screenshots (`AKYBA_FAKE_STATS=1`): a Mac mini at work.
+/// Made-up stats for spikes and screenshots (`AKYBA_FAKE_STATS=1`): a laptop at work, so the
+/// battery shows too.
 pub fn fake(thermal: Option<Thermal>) -> Stats {
     Stats {
         cpu: Some(23),
         cores: Some(10),
-        memory: Some(Memory { used: 12_400_000_000, total: 32_000_000_000 }),
+        gpu: Some(31),
+        memory: Some(Memory {
+            used: 12_400_000_000,
+            total: 32_000_000_000,
+            pressure: Some(Pressure::Normal),
+            swap: Some(Swap { used: 1_400_000_000, total: 2_000_000_000 }),
+        }),
         network: Some(Network { received: 182_000, sent: 40_000 }),
         disk: Some(Disk { free: 210_000_000_000, total: 1_000_000_000_000 }),
+        disk_io: Some(DiskIo { read: 2_400_000, write: 512_000 }),
         thermal: thermal.or(Some(Thermal::Nominal)),
+        battery: Some(Battery { percent: 84, charging: true, on_power: true, minutes: Some(90) }),
         uptime: Some(864_000),
     }
 }
@@ -307,6 +413,56 @@ fn share(part: u64, whole: u64) -> f64 {
     if whole == 0 { 0. } else { part as f64 / whole as f64 * 100. }
 }
 
+impl From<Pressure> for Level {
+    fn from(pressure: Pressure) -> Self {
+        match pressure {
+            Pressure::Normal => Self::Normal,
+            Pressure::Warn => Self::Warn,
+            Pressure::Critical => Self::Alarm,
+        }
+    }
+}
+
+impl Pressure {
+    /// In words beside the memory, once it's worth saying.
+    pub fn words(self) -> Option<&'static str> {
+        match self {
+            Self::Normal => None,
+            Self::Warn => Some("Pressure high"),
+            Self::Critical => Some("Pressure critical"),
+        }
+    }
+}
+
+impl Battery {
+    /// What it's doing, beside its percent: `Charging, 1 h 30 min to full`, `3 h 12 min left`,
+    /// `On power`.
+    pub fn words(self) -> String {
+        let time = self.minutes.map(minutes);
+        match (self.charging, self.on_power, time) {
+            (true, _, Some(time)) => format!("Charging, {time} to full"),
+            (true, _, None) => "Charging".to_owned(),
+            (false, true, _) => "On power".to_owned(),
+            (false, false, Some(time)) => format!("{time} left"),
+            (false, false, None) => "On battery".to_owned(),
+        }
+    }
+
+    /// Orange once it's low and nothing charges it.
+    pub fn level(self) -> Level {
+        if !self.on_power && self.percent <= 10 { Level::Warn } else { Level::Normal }
+    }
+}
+
+/// A time left, as `45 min`, `2 h` or `1 h 30 min`.
+fn minutes(count: u32) -> String {
+    match (count / 60, count % 60) {
+        (0, minutes) => format!("{minutes} min"),
+        (hours, 0) => format!("{hours} h"),
+        (hours, minutes) => format!("{hours} h {minutes} min"),
+    }
+}
+
 impl Stats {
     /// The card's rows, in the order it shows them; a part that wasn't read has no row.
     pub fn readings(&self) -> Vec<Reading> {
@@ -315,17 +471,38 @@ impl Stats {
             let cores = self.cores.map(|cores| format!("{cores} cores")).unwrap_or_default();
             rows.push(Reading::new("CPU", cores, format!("{cpu}%")).metered(f64::from(cpu)));
         }
+        if let Some(gpu) = self.gpu {
+            rows.push(Reading::new("GPU", "", format!("{gpu}%")).metered(f64::from(gpu)));
+        }
         if let Some(memory) = self.memory {
             let value = format!("{} of {}", bytes(memory.used), bytes(memory.total));
-            rows.push(Reading::new("Memory", "", value).metered(share(memory.used, memory.total)));
+            // Full memory is fine on a Mac; pressure is what says it isn't, so it colours the value.
+            let pressed = memory.pressure.and_then(Pressure::words);
+            let swap = memory.swap.filter(|swap| swap.used > 0).map(|swap| format!("{} swap", bytes(swap.used)));
+            let detail = [pressed.map(str::to_owned), swap].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            let level = memory.pressure.map_or(Level::Normal, Level::from);
+            rows.push(Reading {
+                level,
+                ..Reading::new("Memory", detail, value).metered(share(memory.used, memory.total))
+            });
         }
         if let Some(disk) = self.disk {
             let used = share(disk.total.saturating_sub(disk.free), disk.total);
             rows.push(Reading::new("Disk", format!("{} free", bytes(disk.free)), bytes(disk.total)).metered(used));
         }
+        if let Some(io) = self.disk_io {
+            let value = format!("Read {}   Write {}", rate(io.read), rate(io.write));
+            rows.push(Reading::new("Disk activity", "", value));
+        }
         if let Some(network) = self.network {
             let value = format!("↓ {}   ↑ {}", rate(network.received), rate(network.sent));
             rows.push(Reading::new("Network", "", value));
+        }
+        if let Some(battery) = self.battery {
+            rows.push(Reading {
+                level: battery.level(),
+                ..Reading::new("Battery", battery.words(), format!("{}%", battery.percent))
+            });
         }
         if let Some(thermal) = self.thermal {
             rows.push(Reading { level: thermal.into(), ..Reading::new("Heat", "", thermal.words()) });
@@ -370,7 +547,13 @@ impl Report {
 /// quiet interval has passed since the last one sent.
 pub fn worth_sending(last: Option<&Stats>, next: &Stats, since: Duration) -> bool {
     let Some(last) = last else { return true };
-    if since >= QUIET_EVERY || last.thermal != next.thermal {
+    let pressure = |stats: &Stats| stats.memory.and_then(|memory| memory.pressure);
+    let power = |stats: &Stats| stats.battery.map(|battery| (battery.charging, battery.on_power));
+    if since >= QUIET_EVERY
+        || last.thermal != next.thermal
+        || pressure(last) != pressure(next)
+        || power(last) != power(next)
+    {
         return true;
     }
     let moved = |a: Option<u64>, b: Option<u64>, by: u64| match (a, b) {
@@ -381,6 +564,9 @@ pub fn worth_sending(last: Option<&Stats>, next: &Stats, since: Duration) -> boo
     moved(last.cpu.map(u64::from), next.cpu.map(u64::from), 3)
         || moved(last.memory.map(|m| m.used), next.memory.map(|m| m.used), memory_step)
         || moved(last.network.map(|n| n.received + n.sent), next.network.map(|n| n.received + n.sent), 64 * 1024)
+        || moved(last.gpu.map(u64::from), next.gpu.map(u64::from), 3)
+        || moved(last.disk_io.map(|io| io.read + io.write), next.disk_io.map(|io| io.read + io.write), 1_000_000)
+        || moved(last.battery.map(|b| u64::from(b.percent)), next.battery.map(|b| u64::from(b.percent)), 1)
 }
 
 /// This Mac's id for `welcome`: read from `file`, or made and kept there the first time. None
@@ -415,14 +601,49 @@ mod tests {
 
     #[test]
     fn sends_what_moved_and_otherwise_now_and_then() {
-        let calm = Stats { cpu: Some(20), memory: Some(Memory { used: 10_000, total: 100_000 }), ..Default::default() };
+        let memory = |used| Memory { used, total: 100_000, pressure: Some(Pressure::Normal), swap: None };
+        let calm = Stats { cpu: Some(20), memory: Some(memory(10_000)), ..Default::default() };
         assert!(worth_sending(None, &calm, Duration::ZERO));
         assert!(!worth_sending(Some(&calm), &Stats { cpu: Some(21), ..calm.clone() }, EVERY));
         assert!(worth_sending(Some(&calm), &Stats { cpu: Some(30), ..calm.clone() }, EVERY));
         assert!(worth_sending(Some(&calm), &calm, QUIET_EVERY));
         assert!(worth_sending(Some(&calm), &Stats { thermal: Some(Thermal::Serious), ..calm.clone() }, EVERY));
-        let more = Stats { memory: Some(Memory { used: 12_000, total: 100_000 }), ..calm.clone() };
+        let more = Stats { memory: Some(memory(12_000)), ..calm.clone() };
         assert!(worth_sending(Some(&calm), &more, EVERY));
+        let pressed =
+            Stats { memory: Some(Memory { pressure: Some(Pressure::Warn), ..memory(10_000) }), ..calm.clone() };
+        assert!(worth_sending(Some(&calm), &pressed, EVERY));
+        let drawing = Stats { gpu: Some(30), ..calm.clone() };
+        assert!(!worth_sending(Some(&drawing), &Stats { gpu: Some(32), ..calm.clone() }, EVERY));
+        assert!(worth_sending(Some(&drawing), &Stats { gpu: Some(40), ..calm.clone() }, EVERY));
+        let battery = Battery { percent: 80, charging: false, on_power: false, minutes: Some(200) };
+        let on_battery = Stats { battery: Some(battery), ..calm.clone() };
+        assert!(!worth_sending(
+            Some(&on_battery),
+            &Stats { battery: Some(Battery { minutes: Some(190), ..battery }), ..calm.clone() },
+            EVERY
+        ));
+        assert!(worth_sending(
+            Some(&on_battery),
+            &Stats { battery: Some(Battery { percent: 79, ..battery }), ..calm.clone() },
+            EVERY
+        ));
+        assert!(worth_sending(
+            Some(&on_battery),
+            &Stats { battery: Some(Battery { on_power: true, ..battery }), ..calm.clone() },
+            EVERY
+        ));
+        let reading = Stats { disk_io: Some(DiskIo { read: 100_000, write: 0 }), ..calm.clone() };
+        assert!(!worth_sending(
+            Some(&reading),
+            &Stats { disk_io: Some(DiskIo { read: 600_000, write: 0 }), ..calm.clone() },
+            EVERY
+        ));
+        assert!(worth_sending(
+            Some(&reading),
+            &Stats { disk_io: Some(DiskIo { read: 5_000_000, write: 0 }), ..calm.clone() },
+            EVERY
+        ));
     }
 
     #[test]
@@ -466,6 +687,12 @@ mod tests {
         assert!(chip.cpu.is_some() && chip.memory.is_none() && chip.network.is_none());
         let stats = sampler.sample(None, true);
         assert!(stats.cores.is_some_and(|cores| cores > 0));
+        assert!(stats.memory.is_some_and(|memory| memory.pressure.is_some()));
+        assert!(stats.disk_io.is_none(), "no rate on the first full look after a light one");
+        std::thread::sleep(Duration::from_millis(150));
+        let next = sampler.sample(None, true);
+        assert!(next.disk_io.is_some() && next.network.is_some(), "the disks' bytes, compared with the last look");
+        assert!(stats.gpu.is_none_or(|gpu| gpu <= 100));
         assert!(stats.memory.is_some_and(|memory| memory.used <= memory.total));
         assert!(stats.disk.is_some_and(|disk| disk.free <= disk.total));
         assert!(stats.cpu.is_some_and(|cpu| cpu <= 100));
@@ -475,19 +702,50 @@ mod tests {
     fn words_each_reading_for_the_card() {
         let rows = fake(Some(Thermal::Serious)).readings();
         let labels: Vec<_> = rows.iter().map(|row| row.label.as_str()).collect();
-        assert_eq!(labels, ["CPU", "Memory", "Disk", "Network", "Heat"]);
+        assert_eq!(labels, ["CPU", "GPU", "Memory", "Disk", "Disk activity", "Network", "Battery", "Heat"]);
         assert_eq!((rows[0].detail.as_str(), rows[0].value.as_str(), rows[0].meter), ("10 cores", "23%", Some(23.)));
-        assert_eq!((rows[1].value.as_str(), rows[1].meter), ("12.4 GB of 32 GB", Some(38.8)));
+        assert_eq!((rows[1].value.as_str(), rows[1].meter), ("31%", Some(31.)));
         assert_eq!(
             (rows[2].detail.as_str(), rows[2].value.as_str(), rows[2].meter),
+            ("1.4 GB swap", "12.4 GB of 32 GB", Some(38.8))
+        );
+        assert_eq!(
+            (rows[3].detail.as_str(), rows[3].value.as_str(), rows[3].meter),
             ("210 GB free", "1 TB", Some(79.))
         );
-        assert_eq!((rows[3].value.as_str(), rows[3].meter), ("↓ 182 KB/s   ↑ 40 KB/s", None));
-        assert_eq!((rows[4].value.as_str(), rows[4].level), ("Hot, slowing down", Level::Warn));
+        assert_eq!((rows[4].value.as_str(), rows[4].meter), ("Read 2.4 MB/s   Write 512 KB/s", None));
+        assert_eq!((rows[5].value.as_str(), rows[5].meter), ("↓ 182 KB/s   ↑ 40 KB/s", None));
+        assert_eq!((rows[6].detail.as_str(), rows[6].value.as_str()), ("Charging, 1 h 30 min to full", "84%"));
+        assert_eq!((rows[7].value.as_str(), rows[7].level), ("Hot, slowing down", Level::Warn));
         assert_eq!(rows[0].level, Level::Normal);
         assert_eq!(Stats::default().readings(), Vec::<Reading>::new());
         assert_eq!(fake(None).about(Some("Mac mini")), "Mac mini · up 10 days");
         assert_eq!(Stats::default().about(None), "");
+    }
+
+    #[test]
+    fn words_memory_pressure_and_the_battery() {
+        let pressed = |pressure| Stats {
+            memory: Some(Memory {
+                used: 30,
+                total: 32,
+                pressure: Some(pressure),
+                swap: Some(Swap { used: 0, total: 1 }),
+            }),
+            ..Default::default()
+        };
+        let row = &pressed(Pressure::Warn).readings()[0];
+        assert_eq!((row.detail.as_str(), row.level), ("Pressure high", Level::Warn));
+        let row = &pressed(Pressure::Critical).readings()[0];
+        assert_eq!((row.detail.as_str(), row.level), ("Pressure critical", Level::Alarm));
+        assert_eq!(pressed(Pressure::Normal).readings()[0].detail, "");
+        let battery = Battery { percent: 9, charging: false, on_power: false, minutes: Some(45) };
+        assert_eq!((battery.words(), battery.level()), ("45 min left".to_owned(), Level::Warn));
+        assert_eq!(Battery { minutes: Some(192), ..battery }.words(), "3 h 12 min left");
+        assert_eq!(Battery { minutes: None, ..battery }.words(), "On battery");
+        let plugged = Battery { percent: 100, charging: false, on_power: true, minutes: None };
+        assert_eq!((plugged.words(), plugged.level()), ("On power".to_owned(), Level::Normal));
+        assert_eq!(Battery { charging: true, minutes: Some(120), ..plugged }.words(), "Charging, 2 h to full");
     }
 
     #[test]
@@ -510,21 +768,18 @@ mod tests {
 
     #[test]
     fn says_its_stats_as_the_protocol_does() {
-        let stats = Stats {
-            cpu: Some(23),
-            cores: Some(10),
-            memory: Some(Memory { used: 12_400_000_000, total: 32_000_000_000 }),
-            network: Some(Network { received: 182_000, sent: 40_000 }),
-            disk: Some(Disk { free: 210_000_000_000, total: 1_000_000_000_000 }),
-            thermal: Some(Thermal::Nominal),
-            uptime: Some(864_000),
-        };
+        let stats = fake(None);
         let json = serde_json::to_string(&stats).expect("serialises");
         assert_eq!(
             json,
-            r#"{"cpu":23,"cores":10,"memory":{"used":12400000000,"total":32000000000},"network":{"in":182000,"out":40000},"disk":{"free":210000000000,"total":1000000000000},"thermal":"nominal","uptime":864000}"#
+            r#"{"cpu":23,"cores":10,"gpu":31,"memory":{"used":12400000000,"total":32000000000,"pressure":"normal","swap":{"used":1400000000,"total":2000000000}},"network":{"in":182000,"out":40000},"disk":{"free":210000000000,"total":1000000000000},"disk_io":{"read":2400000,"write":512000},"thermal":"nominal","battery":{"percent":84,"charging":true,"on_power":true,"minutes":90},"uptime":864000}"#
         );
         assert_eq!(serde_json::from_str::<Stats>(&json).expect("reads"), stats);
+        // What an older Mac sends still reads, the new readings unknown.
+        let older = r#"{"cpu":23,"memory":{"used":12400000000,"total":32000000000},"disk":{"free":1,"total":2}}"#;
+        let older = serde_json::from_str::<Stats>(older).expect("reads");
+        assert_eq!(older.memory.and_then(|memory| memory.pressure), None);
+        assert_eq!((older.gpu, older.disk_io, older.battery), (None, None, None));
         assert_eq!(serde_json::to_string(&Stats::default()).expect("serialises"), "{}");
     }
 }

@@ -664,16 +664,27 @@ they move and every 10 while they don't. `watch:false`, or the connection closin
   "type": "stats",
   "cpu": 23,
   "cores": 10,
-  "memory": { "used": 12400000000, "total": 32000000000 },
+  "gpu": 31,
+  "memory": {
+    "used": 12400000000,
+    "total": 32000000000,
+    "pressure": "normal",
+    "swap": { "used": 1400000000, "total": 2000000000 }
+  },
   "network": { "in": 182000, "out": 40000 },
   "disk": { "free": 210000000000, "total": 1000000000000 },
+  "disk_io": { "read": 2400000, "write": 512000 },
   "thermal": "nominal",
+  "battery": { "percent": 84, "charging": true, "on_power": true, "minutes": 90 },
   "uptime": 864000,
   "readings": [
     { "label": "CPU", "detail": "10 cores", "value": "23%", "meter": 23.0 },
-    { "label": "Memory", "value": "12.4 GB of 32 GB", "meter": 38.8 },
+    { "label": "GPU", "value": "31%", "meter": 31.0 },
+    { "label": "Memory", "detail": "1.4 GB swap", "value": "12.4 GB of 32 GB", "meter": 38.8 },
     { "label": "Disk", "detail": "210 GB free", "value": "1 TB", "meter": 79.0 },
+    { "label": "Disk activity", "value": "Read 2.4 MB/s   Write 512 KB/s" },
     { "label": "Network", "value": "↓ 182 KB/s   ↑ 40 KB/s" },
+    { "label": "Battery", "detail": "Charging, 1 h 30 min to full", "value": "84%" },
     { "label": "Heat", "value": "Normal" }
   ]
 }
@@ -683,6 +694,13 @@ they move and every 10 while they don't. `watch:false`, or the connection closin
   Memory Used. `network`: bytes a second in and out over every interface but loopback, since the
   last one. `disk`: the startup disk in bytes; `free` leaves out space macOS could purge.
   `uptime` in seconds.
+- `gpu`: the busiest GPU's use, in whole percent. `memory.pressure` is the system's memory
+  pressure, `normal`, `warn` or `critical`; `memory.swap` the swap in use of what macOS has set
+  aside, left out while there's none. `disk_io`: bytes a second read from and written to every disk,
+  since the last one.
+- `battery` only on a Mac with one: `percent`, `charging`, `on_power` (plugged in, charging or
+  not), and `minutes` to full while charging or to empty on battery, left out when macOS doesn't
+  know yet.
 - `thermal` is macOS's thermal state: `nominal`, `fair`, `serious` (the Mac slows itself down) or
   `critical`. Exact temperatures need an administrator and aren't sent.
 - A part that couldn't be read is left out.

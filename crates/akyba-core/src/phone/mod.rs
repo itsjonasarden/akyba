@@ -19,6 +19,7 @@ pub mod simulators;
 pub mod stats;
 pub mod status;
 pub mod subagents;
+pub mod system_tools;
 pub mod upload;
 
 /// Whether `ip` is one Tailscale gives devices: IPv4 from the shared address space `100.64.0.0/10`,
