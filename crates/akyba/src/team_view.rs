@@ -92,7 +92,7 @@ impl Render for TeamView {
 fn task_row(task: &Task) -> impl IntoElement {
     let (status, tone) = match task.status.as_str() {
         "completed" => ("Done", color::INK_FAINT),
-        "in_progress" => ("Working", color::BLUE),
+        "in_progress" => ("Working", if crate::theme::marks_only() { color::INK } else { color::BLUE }),
         _ => ("To do", color::INK_MUTED),
     };
     div()
@@ -137,7 +137,14 @@ fn message_row(message: &Message) -> impl IntoElement {
                         .child(format!("{} → {}", message.from, message.to)),
                 )
                 .child(div().text_color(theme::color(color::INK_FAINT)).child(time))
-                .children((!message.read).then(|| div().text_color(theme::color(color::BLUE)).child("Unread"))),
+                .children((!message.read).then(|| {
+                    div()
+                        .flex()
+                        .gap(len(space::SPACE_1))
+                        .text_color(theme::word(color::BLUE))
+                        .child(div().text_color(theme::color(color::BLUE)).child("●"))
+                        .child("Unread")
+                })),
         )
         .child(div().text_scale(text::LABEL).text_color(theme::color(color::INK_MUTED)).child(message.text.clone()))
 }

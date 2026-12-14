@@ -733,9 +733,7 @@ pub fn ask_name(
                     .child(note.clone()),
             )
             .child(crate::chrome::input(&input))
-            .children(wrong.map(|why| {
-                div().pt(len(space::SPACE_2)).text_scale(text::LABEL).text_color(theme::color(color::RED)).child(why)
-            }))
+            .children(wrong.map(|why| chrome::problem(why).pt(len(space::SPACE_2)).text_scale(text::LABEL)))
             .child(
                 div().flex().justify_end().pt(len(space::SPACE_4)).child(
                     chrome::button(("ask-name", 0usize), button, None, true)

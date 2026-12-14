@@ -153,5 +153,15 @@ fn line(label: &'static str, detail: &str, value: String, tint: Option<Hsla>) ->
         .child(
             div().flex_1().min_w_0().truncate().text_scale(text::MICRO).text_color(ink(0.5)).child(detail.to_owned()),
         )
-        .child(div().font_weight(FontWeight::MEDIUM).text_color(tint.unwrap_or_else(|| ink(1.))).child(value))
+        // A reading's words are ink; its warmth shows as a mark before it.
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(len(space::SPACE_1))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if crate::theme::marks_only() { ink(1.) } else { tint.unwrap_or_else(|| ink(1.)) })
+                .children(tint.filter(|_| crate::theme::marks_only()).map(|tint| div().size(px(6.)).bg(tint)))
+                .child(value),
+        )
 }

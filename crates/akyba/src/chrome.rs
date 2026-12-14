@@ -93,7 +93,7 @@ pub fn chip(
         .text_scale(text::META)
         .map(|chip| {
             if on {
-                chip.bg(theme::color(color::BLUE).opacity(0.16)).text_color(theme::color(color::BLUE))
+                chip.bg(theme::color(color::BLUE).opacity(0.16)).text_color(theme::word(color::BLUE))
             } else {
                 chip.bg(theme::fill_control())
                     .hover(|s| s.bg(theme::fill_pressed()))
@@ -138,6 +138,17 @@ pub fn pill<E: gpui_kit::Styled>(element: E) -> E {
 
 /// The colour of an agent's state: blue working, orange needs you, green your turn, red an error,
 /// faint when idle or a plain shell.
+/// The token of a state's colour, for words that say it (`theme::word`).
+pub fn state_token(state: AgentState) -> akyba_design::Token {
+    match state {
+        AgentState::Shell | AgentState::Idle => color::STATUS_IDLE,
+        AgentState::Working => color::STATUS_WORKING,
+        AgentState::NeedsYou => color::STATUS_NEEDS_YOU,
+        AgentState::YourTurn => color::STATUS_YOUR_TURN,
+        AgentState::Error => color::STATUS_ERROR,
+    }
+}
+
 pub fn state_color(state: AgentState) -> gpui_kit::Hsla {
     theme::color(match state {
         AgentState::Shell | AgentState::Idle => color::STATUS_IDLE,
@@ -1317,6 +1328,22 @@ pub fn section_header(
         .children(count.map(|count| {
             div().text_scale(text::META).text_color(theme::color(color::INK_FAINT)).child(count.to_string())
         }))
+}
+
+/// What went wrong, in words: ink words beside a red mark, as every signal is a mark and words
+/// stay ink.
+pub fn problem(words: impl Into<SharedString>) -> gpui_kit::Div {
+    // In dark the words are red, as they always were; in light they're ink beside a red mark.
+    let marks_only = theme::marks_only();
+    div()
+        .flex()
+        .items_start()
+        .gap(len(space::SPACE_2))
+        .text_color(theme::word(color::RED))
+        .when(marks_only, |row| {
+            row.child(div().flex_none().pt(px(1.)).child(icon("circle-alert", icon::SM, theme::color(color::RED))))
+        })
+        .child(div().min_w_0().child(words.into()))
 }
 
 /// The chevron of a section that folds.

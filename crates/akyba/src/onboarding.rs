@@ -407,10 +407,9 @@ impl Setup {
                         .items_center()
                         .gap(len(space::SPACE_4))
                         .child(
-                            div()
-                                .text_scale(text::LABEL)
-                                .text_color(theme::color(color::RED))
-                                .child(if doing == Doing::Install { "Didn't install" } else { "Didn't log in" }),
+                            chrome::problem(if doing == Doing::Install { "Didn't install" } else { "Didn't log in" })
+                                .items_center()
+                                .text_scale(text::LABEL),
                         )
                         .child(chrome::button(("try-again", agent as u64), "Try again", None, false).on_click(
                             cx.listener(move |this, _, window, cx| {
@@ -819,7 +818,8 @@ pub fn status(done: bool, words: impl Into<gpui_kit::SharedString>) -> AnyElemen
         .items_center()
         .gap(len(space::SPACE_2))
         .text_scale(text::LABEL)
-        .text_color(ink)
+        // The check is green; the words are ink.
+        .text_color(if done { theme::word(color::STATUS_YOUR_TURN) } else { theme::color(color::INK_MUTED) })
         .children(done.then(|| chrome::icon("check", icon::SM, ink)))
         .child(words.into())
         .into_any_element()

@@ -2311,13 +2311,11 @@ impl Render for EditorView {
                             cx.notify();
                         })),
                     )
-                    .children(self.problem.clone().map(|problem| {
-                        div()
-                            .px(len(space::SPACE_3))
-                            .text_scale(text::META)
-                            .text_color(theme::color(color::RED))
-                            .child(problem)
-                    })),
+                    .children(
+                        self.problem
+                            .clone()
+                            .map(|problem| chrome::problem(problem).px(len(space::SPACE_3)).text_scale(text::META)),
+                    ),
             )
             .child(chrome::well().child(body))
             .into_any_element()

@@ -158,7 +158,8 @@ impl TicketsView {
                     div()
                         .id("filter-clear")
                         .text_scale(text::META)
-                        .text_color(theme::color(color::BLUE))
+                        .text_color(theme::word(color::BLUE))
+                        .hover(|style| style.text_color(theme::color(color::INK)))
                         .cursor_pointer()
                         .child("Clear filters")
                         .on_click(
@@ -211,9 +212,12 @@ impl TicketsView {
                             .when(running, |line| {
                                 line.child(
                                     div()
+                                        .flex()
+                                        .gap(len(space::SPACE_1))
                                         .font_family(akyba_design::look().sans)
-                                        .text_color(theme::color(color::BLUE))
-                                        .child("● agent running"),
+                                        .text_color(theme::word(color::BLUE))
+                                        .child(div().text_color(theme::color(color::BLUE)).child("●"))
+                                        .child("agent running"),
                                 )
                             }),
                     )
@@ -462,9 +466,7 @@ impl TicketsView {
                         .child(div().flex_1().child(Input::new(&self.search).appearance(false))),
                 )
             })
-            .children(problem.map(|problem| {
-                div().px(len(space::SPACE_2)).text_scale(text::META).text_color(theme::color(color::RED)).child(problem)
-            }))
+            .children(problem.map(|problem| chrome::problem(problem).px(len(space::SPACE_2)).text_scale(text::META)))
             .children(note.map(|note| {
                 div()
                     .p(len(space::SPACE_2))
@@ -552,9 +554,7 @@ impl Render for TicketsView {
                 )
             })
             .when(connected && self.filtering, |panel| panel.child(self.render_filters(&all, &filter, cx)))
-            .children(problem.map(|problem| {
-                div().px(len(space::SPACE_2)).text_scale(text::META).text_color(theme::color(color::RED)).child(problem)
-            }))
+            .children(problem.map(|problem| chrome::problem(problem).px(len(space::SPACE_2)).text_scale(text::META)))
             .children(note.map(|note| {
                 div()
                     .flex()

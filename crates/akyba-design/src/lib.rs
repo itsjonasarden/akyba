@@ -311,10 +311,12 @@ mod tests {
         // Amber text darkens in light mode; the amber fill stays, always with dark text on it.
         assert_ne!(color::AMBER_TEXT.of("cyberdeck", light), color::AMBER.of("cyberdeck", light));
         assert_eq!(color::AMBER.of("cyberdeck", light), color::AMBER.of("cyberdeck", dark));
-        // Needs you is orange, darkened in light mode; your turn is the terminal's green.
+        // Needs you is orange, vivid in light mode; your turn is the state green, not the
+        // terminal's, which keeps its own readable light value.
         assert_eq!(color::STATUS_NEEDS_YOU.of("cyberdeck", light), color::ORANGE.of("cyberdeck", light));
         assert_ne!(color::ORANGE.of("cyberdeck", light), color::ORANGE.of("cyberdeck", dark));
-        assert_eq!(color::STATUS_YOUR_TURN.of("cyberdeck", dark), color::TERM_GREEN.of("cyberdeck", dark));
+        assert_eq!(color::STATUS_YOUR_TURN.of("cyberdeck", light), color::GREEN.of("cyberdeck", light));
+        assert_ne!(color::GREEN.of("cyberdeck", light), color::TERM_GREEN.of("cyberdeck", light));
         assert_eq!(color::INK_ON_ACCENT.of("cyberdeck", light), color::INK_ON_ACCENT.of("cyberdeck", dark));
     }
 
@@ -386,8 +388,10 @@ mod tests {
             }
         }
         let light = Appearance::Light;
+        // Colours still drawn as words in light mode: the terminal's green and amber text. The
+        // state colours (orange, green, red, blue) are marks only there, so they aren't held to it.
         for ground in [color::SURFACE, color::GROUND] {
-            for signal in [color::ORANGE, color::TERM_GREEN, color::AMBER_TEXT] {
+            for signal in [color::TERM_GREEN, color::AMBER_TEXT] {
                 let ratio = contrast(signal.of("cyberdeck", light), ground.of("cyberdeck", light));
                 assert!(ratio >= 4.45, "{signal:?} {ratio:.2}");
             }
@@ -411,7 +415,7 @@ mod tests {
                 (*channels.iter().max().expect("a channel"), *channels.iter().min().expect("a channel"));
             f64::from(most - least) / f64::from(most.max(1))
         };
-        for signal in [color::BLUE, color::ORANGE, color::RED, color::TERM_GREEN] {
+        for signal in [color::BLUE, color::ORANGE, color::RED, color::GREEN, color::TERM_GREEN] {
             assert!(saturation(signal.of("cyberdeck", Appearance::Dark).rgb) > 0.75, "{signal:?}");
         }
     }

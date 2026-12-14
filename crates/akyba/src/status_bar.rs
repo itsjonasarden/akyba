@@ -244,7 +244,9 @@ impl StatusBar {
             .h(px(HEIGHT))
             .rounded_none()
             .relative()
-            .text_color(ink)
+            // In light the agent's mark says how close the limit is and the words stay quiet; in
+            // dark the words take its colour too, as they did.
+            .text_color(if theme::marks_only() { theme::color(color::INK_MUTED) } else { ink })
             .when(open, |item| item.bg(theme::tone(tone::SEPARATOR)))
             .child(chrome::agent_mark(agent, icon::SM, ink))
             .children(plan.name.clone())
@@ -308,7 +310,17 @@ impl StatusBar {
                             .child(name.clone()),
                     )
                     .children(
-                        words.filter(|_| linked).map(|words| div().text_color(heat.unwrap_or(faint)).child(words)),
+                        // The words stay quiet; a Mac that runs hot gets a mark in the heat's colour.
+                        words.filter(|_| linked).map(|words| {
+                            let marks_only = theme::marks_only();
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(len(space::SPACE_1))
+                                .text_color(if marks_only { faint } else { heat.unwrap_or(faint) })
+                                .children(heat.filter(|_| marks_only).map(|heat| div().size(px(6.)).bg(heat)))
+                                .child(words)
+                        }),
                     )
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         if *hovered {

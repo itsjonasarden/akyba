@@ -315,7 +315,7 @@ impl ChangesView {
                         .text_scale(text::LABEL)
                         .line_height(px(text::LABEL.line_height))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(orange)
+                        .text_color(theme::word(color::ORANGE))
                         .child(chrome::icon("git-merge", icon::SM, orange))
                         .child(title),
                 )
@@ -812,13 +812,11 @@ impl Render for ChangesView {
             .child(list)
             .children(self.render_menu(cx))
             .children(self.problem.clone().map(|problem| {
-                div()
+                chrome::problem(problem)
                     .flex_none()
                     .px(len(space::SPACE_3))
                     .py(len(space::SPACE_2))
                     .text_scale(text::META)
-                    .text_color(theme::color(color::RED))
-                    .child(problem)
             }))
             .children(self.render_footer(cx))
     }

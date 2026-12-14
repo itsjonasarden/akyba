@@ -233,7 +233,11 @@ impl SessionsView {
                             .w(px(110.))
                             .text_right()
                             .text_scale(text::META)
-                            .text_color(theme::color(if pane.is_some() { color::BLUE } else { color::INK_MUTED }))
+                            .text_color(if pane.is_some() {
+                                theme::word(color::BLUE)
+                            } else {
+                                theme::color(color::INK_MUTED)
+                            })
                             .child(what),
                     ),
             )

@@ -1407,7 +1407,7 @@ fn team_unread_chip(cell: CellId, tab: TabId, team: &Team, cx: &mut Context<Work
             .rounded(theme::corner(radius::RADIUS_SM))
             .text_scale(text::META)
             .font_weight(FontWeight::MEDIUM)
-            .text_color(theme::color(color::BLUE))
+            .text_color(theme::word(color::BLUE))
             .cursor_pointer()
             .hover(|s| s.bg(theme::fill_hover()))
             .child(chrome::icon("users", icon::SM, theme::color(color::BLUE)))
@@ -5550,9 +5550,7 @@ impl Workspace {
             .gap(len(space::SPACE_1))
             .children(self.render_right_head(None, cx))
             .child(row)
-            .children(said.map(|said| {
-                div().px(len(space::SPACE_2)).text_scale(text::META).text_color(theme::color(color::RED)).child(said)
-            }))
+            .children(said.map(|said| chrome::problem(said).px(len(space::SPACE_2)).text_scale(text::META)))
             .child(body);
         Some(card.into_any_element())
     }
@@ -5652,7 +5650,7 @@ impl Workspace {
                 .cursor_pointer()
                 .text_scale(text::META)
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(theme::color(tint))
+                .text_color(if busy { theme::word(color::BLUE) } else { theme::color(color::INK_MUTED) })
                 .hover(|s| s.bg(theme::fill_hover()))
                 .when(self.open_menu == Some(which), |chip| chip.bg(theme::fill_pressed()))
                 .child(chrome::icon("smartphone", icon::SM, theme::color(tint)))
@@ -7722,9 +7720,10 @@ impl Workspace {
                         .h(len(titlebar_control()))
                         .px(len(space::SPACE_3))
                         .when(state == AgentState::Working, |item| {
-                            item.bg(theme::color(color::BLUE_VIVID).opacity(0.14)).text_color(theme::color(color::BLUE))
+                            item.bg(theme::color(color::BLUE_VIVID).opacity(0.14))
                         })
-                        .when(state != AgentState::Working, |item| item.text_color(state_color(state)))
+                        // In light the words are ink and the square says the state; in dark they're its colour.
+                        .text_color(theme::word(chrome::state_token(state)))
                         .child(status_dot(state))
                         .child(format!("{n} {label}"))
                         .when(state == AgentState::Working, |item| {

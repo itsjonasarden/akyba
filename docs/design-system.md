@@ -53,7 +53,9 @@ A state's colour (blue working or focused, orange needs you, green your turn) re
 
 Orange and green split "come back" in two: orange is waiting on you, green is done and safe to read.
 
-An agent's state is a square in its colour, and each state has its own fill, so colour is never the only sign (`chrome::state_mark`, the same on the iPhone): needs you filled, working filled in its bottom half, your turn outlined, an error outlined round a dot, idle a faint outline. Squares mean an agent's state and nothing else (a ticket's status, beside its words, is the one other square). A pane shows its state as its edge: orange, green, or blue while its agent works.
+In light mode the colour is on the mark and the words beside it are ink: a count's square, an error's red alert icon, a dot before "Unread". In dark the words take the colour too (`theme::word` gives ink in light and the colour in dark, `theme::marks_only` adds the light-only marks). Primary and danger buttons keep their coloured words in both.
+
+An agent's state is a square in its colour, and each state has its own fill, so colour is never the only sign (`chrome::state_mark`, the same on the iPhone): needs you filled, working filled in its bottom half, your turn outlined, an error outlined round a dot, idle a faint outline. Squares mean an agent's state and nothing else (a ticket's status, beside its words, is the one other square, drawn in the nearest of Akyba's blue, orange, green, red or grey whatever colour its tracker gave it: `akyba_core::status_hue`). A pane shows its state as its edge: orange, green, or blue while its agent works.
 
 ## Cyberdeck
 

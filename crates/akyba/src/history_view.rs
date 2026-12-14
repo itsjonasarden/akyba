@@ -174,7 +174,7 @@ fn ref_chip(name: &str) -> impl IntoElement {
         .font_family(akyba_design::font::MONO)
         .text_scale(text::MICRO)
         .font_weight(FontWeight::MEDIUM)
-        .text_color(theme::color(if head { color::BLUE } else { color::INK_MUTED }))
+        .text_color(if head { theme::word(color::BLUE) } else { theme::color(color::INK_MUTED) })
         .max_w(px(220.))
         .truncate()
         .child(label)

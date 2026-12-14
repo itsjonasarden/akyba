@@ -389,7 +389,7 @@ impl CompareView {
                     .child(
                         div()
                             .text_scale(text::META)
-                            .text_color(theme::color(if working { color::BLUE } else { color::INK_MUTED }))
+                            .text_color(if working { theme::word(color::BLUE) } else { theme::color(color::INK_MUTED) })
                             .child(state),
                     ),
             )

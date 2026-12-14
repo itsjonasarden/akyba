@@ -646,7 +646,7 @@ impl RoutinesView {
         let missed = last_run(Some(book), &routine.id).is_some_and(|run| run.ran.is_none());
         let (word, ink) = match (routine.on, missed) {
             (false, _) => (Some("paused"), color::INK_FAINT),
-            (true, true) => (Some("missed"), color::ORANGE),
+            (true, true) => (Some("missed"), if theme::marks_only() { color::INK } else { color::ORANGE }),
             _ => (None, color::INK_FAINT),
         };
         let id = routine.id.clone();
@@ -893,9 +893,11 @@ impl RoutinesView {
             .pr(len(space::SPACE_2))
             .child(header)
             .child(rows)
-            .children(self.problem.clone().map(|problem| {
-                div().pt(len(space::SPACE_2)).text_scale(text::META).text_color(theme::color(color::RED)).child(problem)
-            }));
+            .children(
+                self.problem
+                    .clone()
+                    .map(|problem| chrome::problem(problem).pt(len(space::SPACE_2)).text_scale(text::META)),
+            );
         if let Some(routine) = &routine {
             detail = detail.child(self.render_runs(routine, cx));
         }
@@ -1244,7 +1246,7 @@ impl RoutinesView {
             let pane = workspace.as_ref().and_then(|workspace| workspace.read(cx).pane_of_run(&routine.id, run.due));
             let (what, ink) = match run.ran {
                 Some(_) => ("Ran", color::INK_BODY),
-                None => ("Missed: Akyba wasn't open", color::ORANGE),
+                None => ("Missed: Akyba wasn't open", if theme::marks_only() { color::INK } else { color::ORANGE }),
             };
             let action = match (pane, &run.session) {
                 (Some(tab), _) => {
@@ -1431,7 +1433,7 @@ fn quiet_action(id: impl Into<gpui_kit::ElementId>, words: &'static str) -> gpui
         .id(id)
         .flex_none()
         .cursor_pointer()
-        .text_color(theme::color(color::BLUE))
+        .text_color(theme::word(color::BLUE))
         .hover(|style| style.text_color(theme::color(color::INK)))
         .child(words)
 }

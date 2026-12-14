@@ -187,7 +187,12 @@ pub fn status(done: bool, words: &'static str) -> AnyElement {
         .flex()
         .items_center()
         .gap(len(space::SPACE_2))
-        .text_color(ink)
+        // The check is green; the words are ink.
+        .text_color(if done {
+            crate::theme::word(color::STATUS_YOUR_TURN)
+        } else {
+            crate::theme::color(color::INK_MUTED)
+        })
         .when(done, |status| status.child(chrome::icon("check", akyba_design::icon::SM, ink)))
         .child(words)
         .into_any_element()

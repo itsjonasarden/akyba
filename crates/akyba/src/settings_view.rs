@@ -1052,7 +1052,7 @@ impl SettingsView {
             .text_scale(text::LABEL)
             .map(|button| {
                 if recording {
-                    button.bg(theme::color(color::BLUE).opacity(0.16)).text_color(theme::color(color::BLUE))
+                    button.bg(theme::color(color::BLUE).opacity(0.16)).text_color(theme::word(color::BLUE))
                 } else {
                     button
                         .bg(theme::fill_control())
@@ -1939,7 +1939,14 @@ impl SettingsView {
                         .to_owned(),
                     color::INK_MUTED,
                 ))
-                .children(self.note.clone().map(|note| muted(note, color::ORANGE)));
+                .children(self.note.clone().map(|note| {
+                    // In dark the note is orange words, as it was; in light ink beside a mark.
+                    if theme::marks_only() {
+                        chrome::problem(note).text_scale(text::META).into_any_element()
+                    } else {
+                        muted(note, color::ORANGE).into_any_element()
+                    }
+                }));
         }
         let mut group: Option<SharedString> = None;
         let mut index = 0;
@@ -2093,12 +2100,12 @@ fn add_account(workspace: &WeakEntity<Workspace>, agent: Agent, window: &mut Win
                     .child(format!("A name to tell it apart. A pane opens where {} asks you to log in.", agent.name())),
             )
             .child(
-                div().flex().flex_col().gap(len(space::SPACE_2)).child(chrome::input(&name)).children(
-                    problem
-                        .borrow()
-                        .clone()
-                        .map(|why| div().text_scale(text::LABEL).text_color(theme::color(color::RED)).child(why)),
-                ),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(len(space::SPACE_2))
+                    .child(chrome::input(&name))
+                    .children(problem.borrow().clone().map(|why| chrome::problem(why).text_scale(text::LABEL))),
             )
             .child(
                 div()

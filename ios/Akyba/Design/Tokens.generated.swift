@@ -58,7 +58,7 @@ struct Palette: Equatable, Sendable {
     let inkOnAccent: TokenColor
     /// Text on `amber` fills (11:1), in both themes.
     let inkOnSignal: TokenColor
-    /// The accent as text or a mark: the working dot, links, the focused pane's ring. 10:1 on dark `surface`, 6:1 on light.
+    /// The accent, as a mark only in light mode (option D): the working square, the focused pane's ring, a primary button and its label. Words are ink. Vivid in light mode, since it no longer has to read as text.
     let blue: TokenColor
     /// The bright stop of the blue gradient and solid blue fills that carry white text.
     let blueVivid: TokenColor
@@ -68,10 +68,12 @@ struct Palette: Equatable, Sendable {
     let amber: TokenColor
     /// Warm text and marks that aren't status: numbers in code, git M, the shared-files warning. Darkened in light mode (5.1:1 on `surface`).
     let amberText: TokenColor
-    /// Needs you: an agent is waiting on a question, a permission prompt, or stopped. Darkened in light mode for contrast: 5.1:1 on `surface`, 4.5:1 on the ground. A hidden tab that needs you is filled with it, white text in light mode and `ink-on-signal` in dark.
+    /// Needs you: an agent is waiting on a question, a permission prompt, or stopped. A mark only: the square, the pane's ring, the needs-you outline; words are ink. A hidden tab that needs you is filled with it, white text in light mode and `ink-on-signal` in dark.
     let orange: TokenColor
-    /// Errors and destructive actions (close a running agent). Always with a word or icon. In dark mode it sits at the palette's lightness and saturation (OKLCH 0.78 / 0.13, like blue and green), 7.9:1 on `surface`; a red fill there takes `ink-on-signal` text.
+    /// Errors and destructive actions, as a mark beside ink words (an icon, a ring); a danger button's label is the one red word, as the button is the mark. In dark mode it sits at the palette's lightness and saturation (OKLCH 0.78 / 0.13, like blue and green); a red fill there takes `ink-on-signal` text.
     let red: TokenColor
+    /// Your turn and done, as a mark only (squares, icons, edges): never words. The terminal's own green is term-green.
+    let green: TokenColor
     /// Working: Claude is thinking or running tools.
     let statusWorking: TokenColor
     /// Needs you: a permission prompt or a question is open, or the turn stopped. Orange.
@@ -118,17 +120,18 @@ extension Palette {
         inkInverse: TokenColor(dark: RGBA(0.0392, 0.0392, 0.0431, 1), light: RGBA(0.9569, 0.9569, 0.9569, 1)),
         inkOnAccent: TokenColor(dark: RGBA(1.0000, 1.0000, 1.0000, 1), light: RGBA(1.0000, 1.0000, 1.0000, 1)),
         inkOnSignal: TokenColor(dark: RGBA(0.0667, 0.0667, 0.0667, 1), light: RGBA(0.0667, 0.0667, 0.0667, 1)),
-        blue: TokenColor(dark: RGBA(0.2392, 0.6078, 1.0000, 1), light: RGBA(0.0000, 0.3216, 0.8588, 1)),
+        blue: TokenColor(dark: RGBA(0.2392, 0.6078, 1.0000, 1), light: RGBA(0.0000, 0.3333, 1.0000, 1)),
         blueVivid: TokenColor(dark: RGBA(0.1216, 0.4353, 1.0000, 1), light: RGBA(0.0392, 0.3373, 0.9098, 1)),
         blueDeep: TokenColor(dark: RGBA(0.0275, 0.1569, 0.4118, 1), light: RGBA(0.0275, 0.1569, 0.4118, 1)),
         amber: TokenColor(dark: RGBA(1.0000, 0.7804, 0.1216, 1), light: RGBA(1.0000, 0.7804, 0.1216, 1)),
         amberText: TokenColor(dark: RGBA(1.0000, 0.7804, 0.1216, 1), light: RGBA(0.5608, 0.3765, 0.0000, 1)),
-        orange: TokenColor(dark: RGBA(1.0000, 0.4824, 0.1216, 1), light: RGBA(0.7294, 0.2510, 0.0000, 1)),
-        red: TokenColor(dark: RGBA(1.0000, 0.2392, 0.3412, 1), light: RGBA(0.8118, 0.0588, 0.1804, 1)),
-        statusWorking: TokenColor(dark: RGBA(0.2392, 0.6078, 1.0000, 1), light: RGBA(0.0000, 0.3216, 0.8588, 1)),
-        statusNeedsYou: TokenColor(dark: RGBA(1.0000, 0.4824, 0.1216, 1), light: RGBA(0.7294, 0.2510, 0.0000, 1)),
-        statusYourTurn: TokenColor(dark: RGBA(0.2000, 1.0000, 0.5412, 1), light: RGBA(0.0000, 0.4784, 0.1529, 1)),
-        statusError: TokenColor(dark: RGBA(1.0000, 0.2392, 0.3412, 1), light: RGBA(0.8118, 0.0588, 0.1804, 1)),
+        orange: TokenColor(dark: RGBA(1.0000, 0.4824, 0.1216, 1), light: RGBA(0.9176, 0.3451, 0.0471, 1)),
+        red: TokenColor(dark: RGBA(1.0000, 0.2392, 0.3412, 1), light: RGBA(0.9373, 0.2667, 0.2667, 1)),
+        green: TokenColor(dark: RGBA(0.2000, 1.0000, 0.5412, 1), light: RGBA(0.0863, 0.6392, 0.2902, 1)),
+        statusWorking: TokenColor(dark: RGBA(0.2392, 0.6078, 1.0000, 1), light: RGBA(0.0000, 0.3333, 1.0000, 1)),
+        statusNeedsYou: TokenColor(dark: RGBA(1.0000, 0.4824, 0.1216, 1), light: RGBA(0.9176, 0.3451, 0.0471, 1)),
+        statusYourTurn: TokenColor(dark: RGBA(0.2000, 1.0000, 0.5412, 1), light: RGBA(0.0863, 0.6392, 0.2902, 1)),
+        statusError: TokenColor(dark: RGBA(1.0000, 0.2392, 0.3412, 1), light: RGBA(0.9373, 0.2667, 0.2667, 1)),
         statusIdle: TokenColor(dark: RGBA(0.5059, 0.5059, 0.5059, 1), light: RGBA(0.4000, 0.4000, 0.4000, 1)),
         termBlack: TokenColor(dark: RGBA(0.0392, 0.0392, 0.0431, 1), light: RGBA(0.0431, 0.0431, 0.0471, 1)),
         termRed: TokenColor(dark: RGBA(1.0000, 0.2392, 0.3412, 1), light: RGBA(0.8118, 0.0588, 0.1804, 1)),

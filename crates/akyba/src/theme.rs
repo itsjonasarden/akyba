@@ -35,6 +35,18 @@ pub fn layers(layers: &[Shadow]) -> Vec<BoxShadow> {
 
 /// Black in light mode, white in dark, at `alpha`: a fill or stroke relative to what's under it.
 /// A relative fill or stroke at a named strength (design/tokens.json's tones).
+/// Whether marks carry the signals alone, words staying ink: light mode (option D). In dark the
+/// signal colours are words too, as they were.
+pub fn marks_only() -> bool {
+    akyba_design::appearance() == Appearance::Light
+}
+
+/// The colour of words that say a signal ("1 needs you", "Missed"): ink in light mode, where the
+/// mark beside them carries the colour, and the signal's own colour in dark.
+pub fn word(token: Token) -> Hsla {
+    color(if marks_only() { akyba_design::color::INK } else { token })
+}
+
 pub fn tone(tone: akyba_design::Tone) -> Hsla {
     overlay(tone.get())
 }
