@@ -265,6 +265,7 @@ fn main() {
         migrate::from_saturn();
         // After the move from Saturn, so someone who used it isn't taken for new.
         onboarding::note_first_run();
+        tour::find_xcode();
         theme::apply(&settings::load(), cx);
         theme::set_text_size(settings::load().text_size, cx);
         agent_choice::start(cx);

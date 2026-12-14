@@ -96,12 +96,12 @@ enum Fit {
     Around,
 }
 
-/// The tour showing: its window, the stop it's on, and the frame it started in.
+/// The tour showing: its window, the stop it's on, and when it came to that stop.
 #[derive(Clone, Copy)]
 struct Showing {
     window: WindowId,
     stop: usize,
-    since: u64,
+    since: std::time::Instant,
 }
 
 /// Where a part was drawn, how its outline meets it, and in which frame.
@@ -121,9 +121,11 @@ thread_local! {
 static XCODE: OnceLock<bool> = OnceLock::new();
 
 fn has_xcode() -> bool {
-    if let Some(known) = XCODE.get() {
-        return *known;
-    }
+    XCODE.get().copied().unwrap_or(false)
+}
+
+/// Asks whether this Mac has Xcode, as Akyba starts, so the tour knows before it begins.
+pub fn find_xcode() {
     std::thread::spawn(|| {
         let found = std::process::Command::new("xcrun")
             .args(["--find", "simctl"])
@@ -131,7 +133,6 @@ fn has_xcode() -> bool {
             .is_ok_and(|output| output.status.success());
         let _ = XCODE.set(found);
     });
-    false
 }
 
 fn frame(window: WindowId) -> u64 {
@@ -141,8 +142,7 @@ fn frame(window: WindowId) -> u64 {
 /// Starts the tour in `window`, from its first stop.
 pub fn start(window: &mut Window) {
     let id = window.window_handle().window_id();
-    has_xcode();
-    TOUR.set(Some(Showing { window: id, stop: 0, since: frame(id) }));
+    TOUR.set(Some(Showing { window: id, stop: 0, since: std::time::Instant::now() }));
     window.refresh();
 }
 
@@ -195,7 +195,7 @@ fn step(showing: Showing, forward: bool, window: &mut Window) {
         (None, _) => on.first().copied(),
     };
     match next {
-        Some(stop) => TOUR.set(Some(Showing { stop, ..showing })),
+        Some(stop) => TOUR.set(Some(Showing { stop, since: std::time::Instant::now(), ..showing })),
         None => TOUR.set(None),
     }
     window.refresh();
@@ -321,15 +321,17 @@ pub fn overlay(window: &mut Window) -> Option<AnyElement> {
     };
     HINT_SHOWN.set(None);
     let on = available(id);
-    // A stop whose part isn't drawn yet (the window just opened) waits a frame or two; after that
+    // A stop whose part isn't drawn yet (the window just opened) waits up to a second; after that
     // the tour goes on to the next it can show.
     if !on.contains(&showing.stop) {
-        if now <= showing.since + 3 {
+        // The simulator stop also waits for macOS to say whether there's Xcode.
+        let asking_xcode = STOPS[showing.stop].target == Some(SIMULATOR_STOP) && XCODE.get().is_none();
+        if asking_xcode || showing.since.elapsed() < std::time::Duration::from_secs(1) {
             window.request_animation_frame();
             return None;
         }
         let next = on.iter().copied().find(|stop| *stop > showing.stop);
-        TOUR.set(next.map(|stop| Showing { stop, ..showing }));
+        TOUR.set(next.map(|stop| Showing { stop, since: std::time::Instant::now(), ..showing }));
         window.request_animation_frame();
         return None;
     }

@@ -6886,8 +6886,13 @@ impl Workspace {
                 div()
                     .relative()
                     .child(self.with_menu(OpenMenu::Simulator(cell_id), pane_button, cx))
-                    // The tour's simulator stop points at the ⋯ of the pane it shows.
-                    .when(self.tour_pane(cx) == Some(cell_id), |button| button.child(crate::tour::target("pane-menu"))),
+                    // The tour's simulator stop points at the ⋯ of the pane it shows: an agent's, or
+                    // the first pane's when none has one yet.
+                    .when(
+                        self.tour_pane(cx).or_else(|| self.layout.rows.first()?.cells.first().map(|cell| cell.id))
+                            == Some(cell_id),
+                        |button| button.child(crate::tour::target("pane-menu")),
+                    ),
             )
             .child({
                 let tab = cell.active;
