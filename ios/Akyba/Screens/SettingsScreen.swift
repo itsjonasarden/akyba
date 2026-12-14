@@ -70,7 +70,7 @@ struct SettingsScreen: View {
                 .padding(.top, Spacing.between)
             }
         }
-        .akybaScreen()
+        .akybaScreen(readable: true)
     }
 }
 

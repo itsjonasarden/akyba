@@ -24,6 +24,8 @@ enum Size {
     static let button: CGFloat = 44
     static let compactButton: CGFloat = 32
     static let target: CGFloat = 44
+    /// The widest a list of rows grows on an iPad, centred in the screen.
+    static let readableWidth: CGFloat = 720
     /// A chip's look; its touch area is `target`.
     static let chip: CGFloat = 30
     /// The agent state's square.

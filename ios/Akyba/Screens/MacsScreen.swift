@@ -54,7 +54,7 @@ struct MacsScreen: View {
                     }
                 }
             }
-            .akybaScreen()
+            .akybaScreen(readable: true)
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .mac(let mac): MacScreen(session: macs.session(for: mac))
@@ -240,7 +240,7 @@ struct AddMacScreen: View {
                 .padding(.bottom, Spacing.group)
             }
         }
-        .akybaScreen()
+        .akybaScreen(readable: true)
         .onAppear { nearby.start() }
         .onDisappear { nearby.stop() }
     }

@@ -89,16 +89,20 @@ struct BackSwipe: UIViewControllerRepresentable {
 
 extension View {
     /// A screen of Akyba's: our header instead of iOS's bar, swipe-back kept, the ground behind.
-    func akybaScreen() -> some View {
-        modifier(ScreenModifier())
+    func akybaScreen(readable: Bool = false) -> some View {
+        modifier(ScreenModifier(readable: readable))
     }
 }
 
 private struct ScreenModifier: ViewModifier {
     @Environment(\.theme) private var theme
+    /// A list of rows, not a pane: on an iPad's width it keeps to a column a row can be read
+    /// across, centred, instead of stretching its switches to the far edge.
+    var readable = false
 
     func body(content: Content) -> some View {
         content
+            .frame(maxWidth: readable ? Size.readableWidth : .infinity)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(theme.palette.ground.color.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)

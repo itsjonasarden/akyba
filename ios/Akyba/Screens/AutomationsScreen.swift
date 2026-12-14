@@ -40,7 +40,7 @@ struct AutomationsScreen: View {
             }
             .refreshable { session.askAutomations() }
         }
-        .akybaScreen()
+        .akybaScreen(readable: true)
         .onAppear { session.askAutomations() }
     }
 
