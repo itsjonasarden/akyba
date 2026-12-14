@@ -232,6 +232,128 @@ pub fn fake(thermal: Option<Thermal>) -> Stats {
     }
 }
 
+/// One row of a Mac's card, in words to show: CPU, Memory, Disk, Network, Heat, and whatever a
+/// newer Mac reads. The Mac that read the stats words them, so a phone or an older Mac shows a
+/// reading it has never heard of without learning it first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Reading {
+    pub label: String,
+    /// A small aside after the label (`10 cores`, `210 GB free`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+    pub value: String,
+    /// How full, 0–100, for a reading drawn with a meter under it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meter: Option<f64>,
+    #[serde(default, skip_serializing_if = "Level::is_normal")]
+    pub level: Level,
+}
+
+/// How much a reading should be noticed: its value turns orange at `warn`, red at `alarm`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    #[default]
+    Normal,
+    Warn,
+    Alarm,
+    /// A level a newer Mac knows and this one doesn't: shown as normal.
+    #[serde(other)]
+    Unknown,
+}
+
+impl Level {
+    pub fn is_normal(&self) -> bool {
+        matches!(self, Self::Normal | Self::Unknown)
+    }
+}
+
+impl From<Thermal> for Level {
+    fn from(thermal: Thermal) -> Self {
+        match thermal {
+            Thermal::Nominal | Thermal::Fair => Self::Normal,
+            Thermal::Serious => Self::Warn,
+            Thermal::Critical => Self::Alarm,
+        }
+    }
+}
+
+impl Reading {
+    fn new(label: &str, detail: impl Into<String>, value: impl Into<String>) -> Self {
+        Self { label: label.to_owned(), detail: detail.into(), value: value.into(), meter: None, level: Level::Normal }
+    }
+
+    fn metered(mut self, percent: f64) -> Self {
+        // One decimal is finer than any meter draws, and keeps the message short.
+        self.meter = Some((percent.clamp(0., 100.) * 10.).round() / 10.);
+        self
+    }
+}
+
+#[expect(clippy::cast_precision_loss, reason = "a share to draw")]
+fn share(part: u64, whole: u64) -> f64 {
+    if whole == 0 { 0. } else { part as f64 / whole as f64 * 100. }
+}
+
+impl Stats {
+    /// The card's rows, in the order it shows them; a part that wasn't read has no row.
+    pub fn readings(&self) -> Vec<Reading> {
+        let mut rows = Vec::new();
+        if let Some(cpu) = self.cpu {
+            let cores = self.cores.map(|cores| format!("{cores} cores")).unwrap_or_default();
+            rows.push(Reading::new("CPU", cores, format!("{cpu}%")).metered(f64::from(cpu)));
+        }
+        if let Some(memory) = self.memory {
+            let value = format!("{} of {}", bytes(memory.used), bytes(memory.total));
+            rows.push(Reading::new("Memory", "", value).metered(share(memory.used, memory.total)));
+        }
+        if let Some(disk) = self.disk {
+            let used = share(disk.total.saturating_sub(disk.free), disk.total);
+            rows.push(Reading::new("Disk", format!("{} free", bytes(disk.free)), bytes(disk.total)).metered(used));
+        }
+        if let Some(network) = self.network {
+            let value = format!("↓ {}   ↑ {}", rate(network.received), rate(network.sent));
+            rows.push(Reading::new("Network", "", value));
+        }
+        if let Some(thermal) = self.thermal {
+            rows.push(Reading { level: thermal.into(), ..Reading::new("Heat", "", thermal.words()) });
+        }
+        rows
+    }
+
+    /// The card's line under the name: what the Mac is and how long it's been up
+    /// (`Mac mini · up 10 days`).
+    pub fn about(&self, model: Option<&str>) -> String {
+        [model.map(str::to_owned), self.uptime.map(|up| format!("up {}", uptime(up)))]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+}
+
+/// The `stats` message: the readings as numbers, and the same in words for the card. A Mac too
+/// old to send the words leaves them out, and whoever shows them words the numbers itself.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Report {
+    #[serde(flatten)]
+    pub stats: Stats,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub readings: Vec<Reading>,
+}
+
+impl Report {
+    pub fn new(stats: Stats) -> Self {
+        let readings = stats.readings();
+        Self { stats, readings }
+    }
+
+    /// The rows to show: as the Mac worded them, or worded here for a Mac that didn't.
+    pub fn rows(&self) -> Vec<Reading> {
+        if self.readings.is_empty() { self.stats.readings() } else { self.readings.clone() }
+    }
+}
+
 /// Whether a new look is worth sending: something a person would see change on the card, or the
 /// quiet interval has passed since the last one sent.
 pub fn worth_sending(last: Option<&Stats>, next: &Stats, since: Duration) -> bool {
@@ -333,6 +455,40 @@ mod tests {
         assert!(stats.memory.is_some_and(|memory| memory.used <= memory.total));
         assert!(stats.disk.is_some_and(|disk| disk.free <= disk.total));
         assert!(stats.cpu.is_some_and(|cpu| cpu <= 100));
+    }
+
+    #[test]
+    fn words_each_reading_for_the_card() {
+        let rows = fake(Some(Thermal::Serious)).readings();
+        let labels: Vec<_> = rows.iter().map(|row| row.label.as_str()).collect();
+        assert_eq!(labels, ["CPU", "Memory", "Disk", "Network", "Heat"]);
+        assert_eq!((rows[0].detail.as_str(), rows[0].value.as_str(), rows[0].meter), ("10 cores", "23%", Some(23.)));
+        assert_eq!((rows[1].value.as_str(), rows[1].meter), ("12.4 GB of 32 GB", Some(38.8)));
+        assert_eq!((rows[2].detail.as_str(), rows[2].value.as_str(), rows[2].meter), ("210 GB free", "1 TB", Some(79.)));
+        assert_eq!((rows[3].value.as_str(), rows[3].meter), ("↓ 182 KB/s   ↑ 40 KB/s", None));
+        assert_eq!((rows[4].value.as_str(), rows[4].level), ("Hot, slowing down", Level::Warn));
+        assert_eq!(rows[0].level, Level::Normal);
+        assert!(Stats::default().readings().is_empty());
+        assert_eq!(fake(None).about(Some("Mac mini")), "Mac mini · up 10 days");
+        assert_eq!(Stats::default().about(None), "");
+    }
+
+    #[test]
+    fn sends_the_words_with_the_numbers_and_reads_a_mac_without_them() {
+        let report = Report::new(Stats { cpu: Some(23), thermal: Some(Thermal::Critical), ..Default::default() });
+        let json = serde_json::to_string(&report).expect("serialises");
+        assert_eq!(
+            json,
+            r#"{"cpu":23,"thermal":"critical","readings":[{"label":"CPU","value":"23%","meter":23.0},{"label":"Heat","value":"Too hot, slowing down a lot","level":"alarm"}]}"#
+        );
+        assert_eq!(serde_json::from_str::<Report>(&json).expect("reads"), report);
+        // An older Mac sends only the numbers; a newer one may send a level this one doesn't know.
+        let older: Report = serde_json::from_str(r#"{"cpu":23}"#).expect("reads");
+        assert_eq!(older.rows(), Stats { cpu: Some(23), ..Default::default() }.readings());
+        let newer: Report =
+            serde_json::from_str(r#"{"gpu":40,"readings":[{"label":"GPU","value":"40%","level":"glowing"}]}"#)
+                .expect("reads");
+        assert_eq!((newer.rows()[0].label.as_str(), newer.rows()[0].level), ("GPU", Level::Unknown));
     }
 
     #[test]
