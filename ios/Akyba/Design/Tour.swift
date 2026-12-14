@@ -78,24 +78,26 @@ private struct TourOverlay: View {
 
     private func card(_ step: TourStep, number: Int, pointsAt x: CGFloat, below: Bool) -> some View {
         VStack(alignment: .leading, spacing: Spacing.between) {
-            HStack(alignment: .firstTextBaseline) {
+            // The usual tour card, as on the Mac: its close at the top right, where it is at the
+            // bottom left, the way on at the bottom right.
+            HStack(alignment: .center) {
                 Text(step.title)
                     .textStyle(.name)
                     .foregroundStyle(theme.palette.ink.color)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Text("\(number) of \(stops.count)")
-                    .textStyle(.secondary)
-                    .foregroundStyle(theme.palette.inkFaint.color)
+                // A full-size target that doesn't make the title's line taller.
+                IconButton(icon: "x", label: String(localized: "Skip tour"), action: done)
+                    .padding(.vertical, -12)
+                    .padding(.trailing, -12)
             }
             Text(step.words)
                 .textStyle(.secondary)
                 .foregroundStyle(theme.palette.inkMuted.color)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: Spacing.between) {
-                Button(String(localized: "Skip tour"), action: done)
+                Text("\(number) of \(stops.count)")
                     .textStyle(.secondary)
-                    .foregroundStyle(theme.palette.inkMuted.color)
-                    .buttonStyle(.plain)
+                    .foregroundStyle(theme.palette.inkFaint.color)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if number > 1 {
                     Button(String(localized: "← Back")) { index -= 1 }.buttonStyle(.akybaCompact)

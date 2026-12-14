@@ -41,7 +41,7 @@ const STOPS: [Stop; 11] = [
     Stop {
         target: Some("groups"),
         title: "Groups",
-        body: "Groups keep a task's panes together. + makes one; a pane's ⋯ → Add to group puts it in one. ⌃⌘↑ and ⌃⌘↓ switch between them.",
+        body: "Groups keep a task's panes together. {+} makes one; a pane's {⋯ > Add to group} puts it in one. ⌃⌘↑ and ⌃⌘↓ switch between them.",
     },
     Stop {
         target: Some("new-agent"),
@@ -51,7 +51,7 @@ const STOPS: [Stop; 11] = [
     Stop {
         target: Some("pane"),
         title: "An agent's pane",
-        body: "Its square is the agent: blue while it works, orange when it needs you, green when it's your turn. ⋯ holds what you can do with it.",
+        body: "Its square is the agent: blue while it works, orange when it needs you, green when it's your turn. {⋯} holds what you can do with it.",
     },
     Stop {
         target: Some("counts"),
@@ -71,7 +71,7 @@ const STOPS: [Stop; 11] = [
     Stop {
         target: Some("pane-menu"),
         title: "A simulator for your app",
-        body: "Building an iPhone app? Give a pane a simulator from its ⋯. Its agent can tap and type in it, and you watch it live in the side panel.",
+        body: "Building an iPhone app? Give a pane a simulator from its {⋯}. Its agent can tap and type in it, and you watch it live in the side panel.",
     },
     Stop {
         target: Some("status-bar"),
@@ -81,7 +81,7 @@ const STOPS: [Stop; 11] = [
     Stop {
         target: None,
         title: "Everything else",
-        body: "⌘P finds any file, ⌘⇧P any command, and ⌘, opens Settings. Help → Take the tour shows this again.",
+        body: "⌘P finds any file, ⌘⇧P any command, and ⌘, opens Settings. {Help > Take the tour} shows this again.",
     },
 ];
 
@@ -578,10 +578,74 @@ fn arrow(side: Side, at: gpui_kit::Point<Pixels>) -> impl IntoElement {
 
 /// Text that wraps only between words. GPUI may break a line before any symbol, which splits a
 /// shortcut (⌃ at a line's end, ⌘↑ on the next): each word here is whole, a shortcut included.
+/// A shortcut in it ("⌘⇧N", "(⌘,)") is drawn as a key cap; a part of Akyba in braces, a button by
+/// its symbol or a path to a menu item ("{⋯ > Add to group}", "{+}"), as `chrome::ui_path` draws it.
+pub fn words(body: &str) -> gpui_kit::Div {
+    div().flex().flex_wrap().items_center().children(pieces(body).into_iter().map(|piece| {
+        match piece {
+            Piece::Reference { items, after } => div()
+                .flex()
+                .items_center()
+                .whitespace_nowrap()
+                .child(chrome::ui_path(&items))
+                .child(format!("{after} ")),
+            Piece::Word(word) => match shortcut_in(word) {
+                Some((before, keys, after)) => div()
+                    .flex()
+                    .items_center()
+                    .whitespace_nowrap()
+                    .child(before.to_owned())
+                    .child(chrome::key_caps(keys))
+                    .child(format!("{after} ")),
+                None => div().whitespace_nowrap().child(format!("{word} ")),
+            },
+        }
+    }))
+}
+
 fn unbroken_words(body: &'static str) -> impl IntoElement {
-    div().flex().flex_wrap().children(
-        body.split(' ').filter(|word| !word.is_empty()).map(|word| div().whitespace_nowrap().child(format!("{word} "))),
-    )
+    words(body)
+}
+
+/// A piece of a card's text: a word, or a part of Akyba named in braces with what follows it up
+/// to the next space (a full stop).
+#[derive(Debug, PartialEq, Eq)]
+enum Piece<'a> {
+    Word(&'a str),
+    Reference { items: Vec<&'a str>, after: &'a str },
+}
+
+fn pieces(body: &str) -> Vec<Piece<'_>> {
+    let mut found = Vec::new();
+    let mut rest = body;
+    loop {
+        let (plain, reference) = match rest.split_once('{') {
+            Some((plain, after)) => (plain, after.split_once('}')),
+            None => (rest, None),
+        };
+        found.extend(plain.split(' ').filter(|word| !word.is_empty()).map(Piece::Word));
+        let Some((inside, tail)) = reference else { break };
+        let end = tail.find(' ').unwrap_or(tail.len());
+        found.push(Piece::Reference { items: inside.split(" > ").collect(), after: &tail[..end] });
+        rest = &tail[end..];
+    }
+    found
+}
+
+/// A word's shortcut, if it has one: what comes before it (an opening bracket), its keys (the
+/// modifiers and one key after them) and what follows (")." or ","). "⌘," is a shortcut whose key
+/// is the comma.
+fn shortcut_in(word: &str) -> Option<(&str, &str, &str)> {
+    const MODIFIERS: [char; 4] = ['⌘', '⌃', '⌥', '⇧'];
+    let start = word.find(|character: char| MODIFIERS.contains(&character))?;
+    let (before, rest) = word.split_at(start);
+    if !before.chars().all(|character| character == '(') {
+        return None;
+    }
+    let modifiers = rest.find(|character: char| !MODIFIERS.contains(&character))?;
+    let key = rest[modifiers..].chars().next()?;
+    let end = modifiers + key.len_utf8();
+    Some((before, &rest[..end], &rest[end..]))
 }
 
 /// The card: what the part is, and the way on: where the tour is (its stop among those on screen)
@@ -599,9 +663,11 @@ fn callout(title: &'static str, body: &'static str, at: Option<(usize, usize, Sh
         .p(len(space::SPACE_5))
         .child(chrome::cut_surface(theme::color(color::BLUE), chrome::floating_surface(), 1., 9., Cut::TopRight))
         .child(
+            // The usual tour card: its close at the top right, where it is at the bottom left, the
+            // way on at the bottom right.
             div()
                 .flex()
-                .items_baseline()
+                .items_center()
                 .justify_between()
                 .child(
                     div()
@@ -610,11 +676,10 @@ fn callout(title: &'static str, body: &'static str, at: Option<(usize, usize, Sh
                         .text_color(theme::color(color::INK))
                         .child(title),
                 )
-                .children(at.map(|(number, of, _)| {
-                    div()
-                        .text_scale(text::META)
-                        .text_color(theme::color(color::INK_FAINT))
-                        .child(format!("{number} of {of}"))
+                .children(at.map(|_| {
+                    chrome::icon_button("tour-skip", "x", true)
+                        .tooltip(chrome::tip("Skip tour"))
+                        .on_click(|_, window, _| stop(window))
                 })),
         )
         .child(div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(unbroken_words(body)))
@@ -631,13 +696,12 @@ fn callout(title: &'static str, body: &'static str, at: Option<(usize, usize, Sh
                 ),
                 Some((number, of, showing)) => {
                     let last = number == of;
-                    row.when(!last, |row| {
-                        row.child(
-                            chrome::quiet_button("tour-skip", "x", "Skip tour")
-                                .ml(len(-space::SPACE_3))
-                                .on_click(|_, window, _| stop(window)),
-                        )
-                    })
+                    row.child(
+                        div()
+                            .text_scale(text::META)
+                            .text_color(theme::color(color::INK_FAINT))
+                            .child(format!("{number} of {of}")),
+                    )
                     .child(div().flex_1())
                     .when(number > 1, |row| {
                         row.child(
@@ -658,4 +722,33 @@ fn callout(title: &'static str, body: &'static str, at: Option<(usize, usize, Sh
             }
         }))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Piece, pieces, shortcut_in};
+
+    #[test]
+    fn a_part_of_akyba_in_braces_is_one_piece() {
+        assert_eq!(
+            pieces("a pane's {⋯ > Add to group} puts it"),
+            [
+                Piece::Word("a"),
+                Piece::Word("pane's"),
+                Piece::Reference { items: vec!["⋯", "Add to group"], after: "" },
+                Piece::Word("puts"),
+                Piece::Word("it"),
+            ]
+        );
+        assert_eq!(pieces("its {⋯}."), [Piece::Word("its"), Piece::Reference { items: vec!["⋯"], after: "." }]);
+    }
+
+    #[test]
+    fn a_shortcut_is_found_in_its_word() {
+        assert_eq!(shortcut_in("(⌘⇧N)."), Some(("(", "⌘⇧N", ").")));
+        assert_eq!(shortcut_in("⌘,"), Some(("", "⌘,", "")));
+        assert_eq!(shortcut_in("⌃⌘↑"), Some(("", "⌃⌘↑", "")));
+        assert_eq!(shortcut_in("⌘I"), Some(("", "⌘I", "")));
+        assert_eq!(shortcut_in("panes."), None);
+    }
 }

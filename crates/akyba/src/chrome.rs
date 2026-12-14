@@ -149,6 +149,66 @@ pub fn state_token(state: AgentState) -> akyba_design::Token {
     }
 }
 
+/// A key cap: a small outline round its slots, each slot as wide as the widest glyph so a slim
+/// one sits like a wide one, the glyphs ink-muted. Tour and hint cards draw shortcuts and the
+/// buttons they name this way.
+fn cap(slot: f32, slots: impl IntoIterator<Item = AnyElement>) -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(KEY_GAP))
+        .h(px(KEY_CAP))
+        .min_w(px(KEY_CAP))
+        .px(len(space::SPACE_1))
+        // The glyphs sit high in their line box (room kept for descenders they don't have): a
+        // point of padding on top centres them on the glyphs themselves.
+        .pt(px(1.))
+        .border_1()
+        .border_color(theme::tone(tone::EDGE))
+        .rounded(theme::corner(radius::RADIUS_SM))
+        .text_scale(text::META)
+        .text_color(theme::color(color::INK_MUTED))
+        .children(slots.into_iter().map(|glyph| div().flex().flex_none().justify_center().w(px(slot)).child(glyph)))
+}
+
+/// A shortcut as one key cap: "⌘", "⇧" and "A" side by side in it.
+pub fn key_caps(keys: &str) -> gpui_kit::Div {
+    cap(KEY_SLOT, keys.chars().map(|key| key.to_string().into_any_element()))
+}
+
+/// A button named by its symbol (⋯, +), as a key cap holding the button's own icon.
+pub fn icon_cap(name: &'static str) -> gpui_kit::Div {
+    cap(icon::XS, [icon(name, icon::XS, theme::color(color::INK_MUTED)).into_any_element()])
+}
+
+/// Where to click, as a path ("⋯ › Add to group"): a button by its symbol in a cap, a menu item in
+/// ink at 500, a faint chevron between them.
+pub fn ui_path(items: &[&str]) -> gpui_kit::Div {
+    let mut path = div().flex().flex_none().items_center().gap(len(space::SPACE_1));
+    for (index, item) in items.iter().enumerate() {
+        if index > 0 {
+            path = path.child(icon("chevron-right", icon::XS, theme::color(color::INK_FAINT)));
+        }
+        path = match *item {
+            "⋯" => path.child(icon_cap("ellipsis")),
+            "+" => path.child(icon_cap("plus")),
+            words => path.child(
+                div().font_weight(FontWeight::MEDIUM).text_color(theme::color(color::INK)).child((*words).to_owned()),
+            ),
+        };
+    }
+    path
+}
+
+/// A key cap's height: a META glyph with a hair of room round it.
+const KEY_CAP: f32 = 18.; // off-scale: sized to the glyph, as a cap is
+/// A key's slot in a cap: ⌘'s width at META size, the widest key drawn.
+const KEY_SLOT: f32 = 10.; // off-scale: the widest glyph's own width
+/// Between a cap's glyphs: apart enough to read as keys, close enough to read as one shortcut.
+const KEY_GAP: f32 = 3.; // off-scale: between SPACE_0 and SPACE_1, for glyphs this small
+
 /// Digits all one width (OpenType `tnum`), so counts line up from row to row.
 pub fn tabular_digits() -> gpui_kit::FontFeatures {
     gpui_kit::FontFeatures(std::sync::Arc::new(vec![("tnum".to_owned(), 1)]))
