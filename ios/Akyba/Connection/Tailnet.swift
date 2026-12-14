@@ -20,6 +20,29 @@ final class Tailnet {
 
     static let shared = Tailnet()
 
+    /// iOS takes a suspended app's sockets away, the node's and its local proxy's, and they don't
+    /// come back. So the node stops when the app leaves the screen and starts again, as the same
+    /// machine, when it returns; connections wait for it in urlSession().
+    private init() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            // Not while signing in: that happens in the browser, with Akyba in the background.
+            MainActor.assumeIsolated {
+                if Tailnet.shared.state == .running { Tailnet.shared.stop() }
+            }
+        }
+        center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                if Tailnet.shared.wanted { Tailnet.shared.start() }
+            }
+        }
+    }
+
+    /// Whether something asked for the node, so it comes back with the app.
+    @ObservationIgnored private var wanted = false
+    /// Which start this is, so a start that a stop overtook doesn't come back to life.
+    @ObservationIgnored private var generation = 0
+
     private(set) var state: State = .off
     /// The Macs on this tailnet that run Akyba with phones on, online first.
     private(set) var macs: [TailnetMac] = []
@@ -31,12 +54,15 @@ final class Tailnet {
 
     /// Starts the node if it isn't already; what it needs next shows in `state`.
     func start() {
+        wanted = true
         switch state {
         case .off, .failed: break
         default: return
         }
         state = .starting
-        Task { await run() }
+        generation += 1
+        let generation = generation
+        Task { await run(generation) }
     }
 
     /// The session that reaches tailnet names, once the node runs; nil while it's signing in or
@@ -58,7 +84,7 @@ final class Tailnet {
         host.hasSuffix(".ts.net") || host.hasSuffix(".ts.net.")
     }
 
-    private func run() async {
+    private func run(_ generation: Int) async {
         do {
             let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             let directory = support.appending(path: "tailscale", directoryHint: .isDirectory)
@@ -75,12 +101,34 @@ final class Tailnet {
             processor = try await client.watchIPNBus(mask: [.initialState, .prefs], consumer: bus)
             try await node.up()
             let (configuration, _) = try await URLSessionConfiguration.tailscaleSession(node)
+            guard generation == self.generation else { try? await node.close(); return }
             session = URLSession(configuration: configuration)
             state = .running
             await findMacs()
         } catch {
+            guard generation == self.generation else { return }
             node = nil
             state = .failed(error.localizedDescription)
+        }
+    }
+
+    /// Stops the node and forgets its connections; start() brings it back.
+    func stop() {
+        generation += 1
+        guard let node else {
+            if state == .starting { state = .off }
+            return
+        }
+        let processor = processor
+        self.node = nil
+        self.processor = nil
+        self.client = nil
+        session?.invalidateAndCancel()
+        session = nil
+        state = .off
+        Task {
+            await processor?.cancel()
+            try? await node.close()
         }
     }
 
