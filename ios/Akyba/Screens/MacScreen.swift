@@ -36,15 +36,8 @@ struct MacScreen: View {
         .akybaScreen()
         .tour(Self.tourSteps, showing: $touring)
         .onChange(of: touring) { _, now in if !now { tourDone = true } }
-        .onChange(of: session.panes.isEmpty) { _, empty in
-            if !empty, !tourDone, !touring {
-                Task {
-                    // Once the list has settled where the tour points.
-                    try? await Task.sleep(for: .milliseconds(600))
-                    touring = true
-                }
-            }
-        }
+        .onChange(of: session.panes.isEmpty) { _, empty in if !empty { startTour() } }
+        .onAppear { if !session.panes.isEmpty { startTour() } }
         .navigationDestination(item: $model.opened) { link in
             PaneScreen(session: session, paneID: link.id)
         }
@@ -119,6 +112,15 @@ struct MacScreen: View {
             default:
                 break
             }
+        }
+    }
+
+    /// The first time panes show here, the tour starts, once the list has settled where it points.
+    private func startTour() {
+        guard !tourDone, !touring else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            touring = true
         }
     }
 
