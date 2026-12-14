@@ -120,8 +120,11 @@ Akyba starts, reads or answers an agent. A scenario an agent can't do is marked 
 
 A change people can see updates the docs in the same commit: [docs/features.md](docs/features.md),
 [shortcuts](docs/shortcuts.md) and [settings](docs/settings.md), and the [README](README.md) when it
-changes what Akyba is about. The README stays short: what Akyba is, a few lines per area, install. Screenshots in `docs/images` come from spikes over a made-up project, never
-a real one. The README's animation, `docs/images/agents.gif`, is four
+changes what Akyba is about. The README stays short: what Akyba is, a few lines per area, install. Screenshots in `docs/images` come from spikes over the demo set, never a real
+checkout: made-up copies of Akyba's own repos (`akyba`, `akyba-phone`, `akyba-site`, and
+`akyba-relay` on a linked Mac named Studio) that `scripts/demo/make-project.sh` builds in a temp
+folder, with made-up AKY- issues, pull requests and panes; examples in code and tests stay
+generic (`acme-web`, `ABC-123`). The README's animation, `docs/images/agents.gif`, is four
 such screenshots with `AKYBA_FAKE_AGENTS=1` and `AKYBA_FAKE_STATES` set to the panes' states, joined
 with ffmpeg after the window buttons are drawn on (an offscreen render has none); `docs/images/social-preview.png` is the card GitHub shows when the repo is linked (set in
 the repo's settings).

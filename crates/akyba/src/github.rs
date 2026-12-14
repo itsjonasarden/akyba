@@ -82,7 +82,7 @@ fn made_up() -> bool {
 /// The repo's open pull requests, newest first (`None` when `gh` can't say).
 pub fn open_pull_requests(root: &Path) -> Option<Vec<OpenPullRequest>> {
     if made_up() {
-        return Some(made_up_pull_requests());
+        return Some(made_up_pull_requests(root));
     }
     let output =
         gh(root, &["pr", "list", "--state", "open", "--limit", "50", "--json", open_pull_requests::GH_FIELDS])?;
@@ -108,7 +108,8 @@ pub fn fetch_pull_request(root: &Path, number: u64, branch: &str) -> Result<(), 
 }
 
 /// Made-up open pull requests, for screenshots.
-fn made_up_pull_requests() -> Vec<OpenPullRequest> {
+/// The made-up pull requests of the repo at `root`: the relay's own for `akyba-relay`, else the app's.
+fn made_up_pull_requests(root: &Path) -> Vec<OpenPullRequest> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .ok()
@@ -122,42 +123,73 @@ fn made_up_pull_requests() -> Vec<OpenPullRequest> {
     let pr = |number, title: &str, author: &str, branch: &str, draft, checks, ago: i64| OpenPullRequest {
         number,
         title: title.to_owned(),
-        url: format!("https://github.com/acme/acme-web/pull/{number}"),
+        url: format!("https://github.com/akyba-demo/akyba/pull/{number}"),
         author: author.to_owned(),
         branch: branch.to_owned(),
         draft,
         checks,
         updated: Some(now - ago),
     };
+    if root.file_name().is_some_and(|name| name == "akyba-relay") {
+        return vec![
+            pr(
+                31,
+                "Reconnect after the Mac sleeps",
+                "theo-codes",
+                "aky-48-reconnect",
+                false,
+                checks(3, &[], &[]),
+                2_400,
+            ),
+            pr(
+                29,
+                "Hold messages while a Mac is away",
+                "mira-dev",
+                "relay-queue",
+                false,
+                checks(2, &["load"], &[]),
+                14_400,
+            ),
+            pr(27, "Pair by a one-time code", "ines-k", "pair-by-code", true, checks(0, &[], &[]), 259_200),
+        ];
+    }
     vec![
         pr(
-            171,
-            "Retry failed webhooks with backoff",
-            "sam-acme",
-            "abc-251-webhooks",
+            218,
+            "Tour skips stops that aren't on screen",
+            "mira-dev",
+            "aky-44-tour-stops",
             false,
             checks(4, &[], &[]),
             1_500,
         ),
         pr(
-            168,
-            "Filter on every list page",
-            "riley-acme",
-            "abc-244-list-filters",
+            216,
+            "Taps reach a linked Mac's simulator",
+            "theo-codes",
+            "aky-45-studio-taps",
             false,
-            checks(2, &["e2e"], &[]),
+            checks(2, &["ui-tests"], &[]),
             7_200,
         ),
         pr(
-            166,
-            "Round VAT half up on invoices",
-            "dev-acme",
-            "abc-236-vat-rounding",
+            214,
+            "Release notes from docs/releases",
+            "ines-k",
+            "aky-47-release-notes",
             false,
-            checks(3, &[], &["test"]),
+            checks(3, &[], &["clippy"]),
             18_000,
         ),
-        pr(163, "Dark mode for the admin pages", "kim-acme", "abc-229-admin-dark", true, checks(0, &[], &[]), 172_800),
+        pr(
+            212,
+            "Dock badge counts agents that need you",
+            "lukas-b",
+            "aky-46-dock-badge",
+            true,
+            checks(0, &[], &[]),
+            172_800,
+        ),
     ]
 }
 

@@ -53,6 +53,8 @@
 //! - `AKYBA_HELP=1` opens the Help menu; `AKYBA_TAKE_TOUR=1` sends Help → Take the tour.
 //! - `AKYBA_ONBOARDING=agents` shows setup on that step; a fresh `AKYBA_USER_DATA` shows it from the start.
 //! - `AKYBA_SETTINGS_SCROLL=1` scrolls the Settings section shown to its end.
+//! - `AKYBA_FAKE_GROUPS=Onboarding:1+4,Release 0.7:2` makes groups with those panes in them, and
+//!   `AKYBA_SHOW_GROUP=Onboarding` shows one; `AKYBA_FAKE_STATES` takes `shell` for a plain pane.
 //! - `AKYBA_TEAM=1` opens the first pane's agent team after 6 seconds.
 //! - `AKYBA_START_NAMED=fix-login` starts work by name, also in the other repos `AKYBA_ALSO_IN` names.
 //! - `AKYBA_UNDO_TURN=6` presses the first pane's "Undo the agent's last turn" after 6 seconds.
@@ -198,6 +200,8 @@ fn start_fake_agents(window: &mut Window, cx: &mut Context<Workspace>) {
     } else if std::env::var_os("AKYBA_FAKE_AGENTS").is_some() {
         cx.defer_in(window, |workspace, _, cx| workspace.fake_agents(cx));
     }
+    // After the agents, so each pane keeps its made-up agent in its group.
+    cx.defer_in(window, Workspace::fake_groups);
 }
 
 pub fn start(workspace: &Workspace, window: &mut Window, cx: &mut Context<Workspace>) {

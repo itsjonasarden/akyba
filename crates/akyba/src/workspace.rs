@@ -852,16 +852,18 @@ thread_local! {
 }
 
 /// Made-up session names for screenshots' made-up agents.
-const FAKE_SESSIONS: [&str; 9] = [
-    "Round VAT half up",
-    "Which branch to deploy",
-    "Filter on list pages",
-    "Webhook retries",
-    "Invoice PDF layout",
-    "Admin dark mode",
-    "Flaky checkout test",
-    "Search index rebuild",
-    "Upgrade the router",
+const FAKE_SESSIONS: [&str; 11] = [
+    "Tour skips missing stops",
+    "Pick the release notes",
+    "Studio simulator taps",
+    "Dock badge count",
+    "Dev server",
+    "Setup skips ready agents",
+    "Hints show once",
+    "Linked Mac's pull requests",
+    "Relay reconnects",
+    "Pair by code",
+    "Download button",
 ];
 
 /// Where work started from New agent goes.
@@ -3190,7 +3192,9 @@ impl Workspace {
             return None;
         }
         let settings = &self.settings;
-        let fake = std::env::var("AKYBA_FAKE_LIMIT").ok();
+        // The spike's limit is on the first pane alone, as one account runs out while the others work.
+        let first = self.terminals.keys().min().copied();
+        let fake = std::env::var("AKYBA_FAKE_LIMIT").ok().filter(|_| first == Some(tab));
         let (agent, account, limit) = if let Some(name) = fake {
             let agent = Agent::Claude;
             let account = crate::accounts::of(agent, settings).into_iter().find(|choice| choice.name == name)?.id;
@@ -4697,51 +4701,67 @@ impl Workspace {
         self.tracker.tickets = vec![
             ticket(
                 "a1",
-                "ABC-240",
-                "Filter on every list page",
+                "AKY-44",
+                "Tour skips stops that aren't on screen",
                 "in progress",
                 "#5f55ee",
-                ("Web", "high", "frontend", Some(2)),
+                ("Mac", "high", "onboarding", Some(2)),
             ),
             ticket(
                 "a2",
-                "ABC-236",
-                "Round VAT half up on invoices",
+                "AKY-47",
+                "Release notes from docs/releases",
                 "in progress",
                 "#5f55ee",
-                ("Billing", "urgent", "billing", Some(-1)),
+                ("Mac", "urgent", "release", Some(-1)),
             ),
             ticket(
                 "a3",
-                "ABC-251",
-                "Retry failed webhooks with backoff",
+                "AKY-45",
+                "Taps reach a linked Mac's simulator",
                 "review",
                 "#f8ae00",
-                ("API", "normal", "backend", Some(5)),
+                ("Mac", "normal", "other-macs", Some(5)),
             ),
             ticket(
                 "a4",
-                "ABC-224",
-                "Name sessions after their issue",
-                "to do",
-                "#87909e",
-                ("Web", "low", "frontend", None),
+                "AKY-46",
+                "Dock badge counts agents that need you",
+                "review",
+                "#f8ae00",
+                ("Mac", "normal", "mac", None),
             ),
             ticket(
                 "a5",
-                "ABC-258",
-                "Show refunds on the order page",
+                "AKY-41",
+                "Remember the last account per repo",
                 "to do",
                 "#87909e",
-                ("Billing", "high", "billing", Some(12)),
+                ("Mac", "low", "accounts", None),
             ),
             ticket(
                 "a6",
-                "ABC-262",
-                "Export the customer list as CSV",
+                "AKY-42",
+                "Pair a phone by scanning a code",
                 "to do",
                 "#87909e",
-                ("API", "normal", "backend", None),
+                ("Phone", "high", "phone", Some(12)),
+            ),
+            ticket(
+                "a7",
+                "AKY-43",
+                "Download button picks the Mac's chip",
+                "to do",
+                "#87909e",
+                ("Site", "normal", "site", None),
+            ),
+            ticket(
+                "a8",
+                "AKY-48",
+                "Relay reconnects after sleep",
+                "to do",
+                "#87909e",
+                ("Relay", "normal", "relay", None),
             ),
         ];
         // The tickets come through a tracker like any other's, so everything that shows them is
@@ -4756,13 +4776,47 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Made-up groups for screenshots, each with the panes named by their number
+    /// (`AKYBA_FAKE_GROUPS=Onboarding:1+4,Release 0.7:2`); `AKYBA_SHOW_GROUP=Onboarding` shows one.
+    pub fn fake_groups(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(groups) = std::env::var("AKYBA_FAKE_GROUPS") else { return };
+        for entry in groups.split(',').map(str::trim).filter(|entry| !entry.is_empty()) {
+            let (name, panes) = entry.split_once(':').unwrap_or((entry, ""));
+            let key = self.new_group(name.trim().to_owned(), cx);
+            for pane in panes.split('+').filter_map(|pane| pane.trim().parse::<u64>().ok()) {
+                self.move_to_group(TabId(pane), key.clone(), window, cx);
+            }
+            // In rows of two, as someone would arrange four agents, not one narrow row.
+            if let Some(grid) = self.pages.get_mut(&key)
+                && grid.tabs().count() > 2
+            {
+                let tabs: Vec<TabId> = grid.tabs().collect();
+                let mut rows = Layout::default();
+                for (index, tab) in tabs.into_iter().enumerate() {
+                    match index {
+                        0 => rows.add_tab(tab, None),
+                        _ if index % 2 == 1 => rows.split_right(tab, None),
+                        _ => rows.split_down(tab, None),
+                    }
+                }
+                rows.even_out();
+                *grid = rows;
+            }
+        }
+        if let Ok(shown) = std::env::var("AKYBA_SHOW_GROUP")
+            && let Some(group) = self.groups.iter().find(|group| group.name == shown).map(|group| group.key.clone())
+        {
+            self.show_group(group, window, cx);
+        }
+    }
+
     /// Gives the panes made-up agents, so screenshots show agents in every state without running Claude.
     pub fn fake_agents(&mut self, cx: &mut Context<Self>) {
         let samples = [
-            (AgentState::Working, Some(40), "Running the tests", None),
-            (AgentState::NeedsYou, None, "Which branch should I deploy?", Some((158, PrState::Open))),
-            (AgentState::YourTurn, None, "Done: the filter is on every list page", Some((161, PrState::Draft))),
-            (AgentState::Working, Some(72), "Writing the migration", None),
+            (AgentState::Working, Some(40), "Running cargo test", None),
+            (AgentState::NeedsYou, None, "Which notes go in 0.7?", Some((214, PrState::Open))),
+            (AgentState::YourTurn, None, "Done: taps reach Studio's simulator", Some((216, PrState::Draft))),
+            (AgentState::Working, Some(72), "Counting the panes that need you", None),
         ];
         // `AKYBA_FAKE_STATES=working,needs-you,…` sets the panes' states in order, so the frames of
         // a demo clip can show agents moving from one to the next.
@@ -4786,15 +4840,22 @@ impl Workspace {
         put_aside.sort_by_key(|(task, _)| (*task).clone());
         let tabs: Vec<TabId> =
             self.layout.tabs().chain(put_aside.into_iter().flat_map(|(_, grid)| grid.tabs())).collect();
+        // `shell` leaves that pane a plain terminal, as a dev server's would be.
+        let shells: Vec<bool> = std::env::var("AKYBA_FAKE_STATES")
+            .map(|states| states.split(',').map(|state| state.trim() == "shell").collect())
+            .unwrap_or_default();
         let mut pull_requests = 0;
         for (index, (tab, (state, progress, message, pull_request))) in
             tabs.into_iter().zip(samples.into_iter().cycle()).enumerate()
         {
+            if shells.get(index).copied().unwrap_or(false) {
+                continue;
+            }
             let state = states.get(index).copied().flatten().unwrap_or(state);
             if let Some((number, state)) = pull_request {
                 let number = number + 10 * (index as u64 / 4);
-                let url = format!("https://github.com/acme/acme-shop/pull/{number}");
-                let title = "Round VAT half up".to_owned();
+                let url = format!("https://github.com/akyba-demo/akyba/pull/{number}");
+                let title = FAKE_SESSIONS[index % FAKE_SESSIONS.len()].to_owned();
                 // Made-up checks too: one pane's failed, one's running, the rest passed.
                 pull_requests += 1;
                 let checks = match pull_requests {
@@ -4807,7 +4868,7 @@ impl Workspace {
                     _ => pull_request::Checks { passed: 4, ..Default::default() },
                 };
                 let preview = (pull_requests == 2).then(|| pull_request::Preview {
-                    url: Some(format!("https://pr-{number}.acme.dev")),
+                    url: Some(format!("https://pr-{number}.akyba-demo.dev")),
                     name: format!("pr-{number}"),
                     ready: true,
                 });
@@ -4822,16 +4883,19 @@ impl Workspace {
                         tab,
                         ReviewNotes {
                             threads: vec![
-                                thread("src/vat.ts", 12, "Round half up, not to even."),
-                                thread("src/vat.test.ts", 4, "Add a case for 0.005."),
+                                thread("crates/akyba/src/simulator.rs", 112, "Scale the tap to the screen's points."),
+                                thread("crates/akyba/src/simulator.rs", 140, "Add a test for a rotated screen."),
                             ],
                             changes_requested: Vec::new(),
                         },
                     );
                 }
             }
-            // Each its own made-up session name, as Claude Code titles its terminal.
-            let session = FAKE_SESSIONS[index % FAKE_SESSIONS.len()];
+            // Each its own made-up session name, as Claude Code titles its terminal; another Mac's
+            // spike starts further down the list (`AKYBA_FAKE_SESSIONS_FROM=5`).
+            let from =
+                std::env::var("AKYBA_FAKE_SESSIONS_FROM").ok().and_then(|from| from.parse::<usize>().ok()).unwrap_or(0);
+            let session = FAKE_SESSIONS[(index + from) % FAKE_SESSIONS.len()];
             if let Some(view) = self.terminals.get(&tab) {
                 view.update(cx, |view, _| {
                     view.title = Some(format!("✳ {session}"));
