@@ -45,6 +45,8 @@ struct PaneScreen: View {
             if let pane {
                 DetailsRow(pane: pane, session: session)
                     .padding(.horizontal, Spacing.edge - 6)
+                    // The header already leaves room under the name; its chips' own padding is enough.
+                    .padding(.top, -Spacing.chip)
                     .padding(.bottom, Spacing.between)
                 if let limit = pane.details.limit, let first = limit.to.first {
                     LimitStrip(limit: limit, first: first) { session.continueOn(pane.id, account: $0) }
