@@ -508,7 +508,9 @@ struct PaneRow: View {
         let waiting = pane.waiting.map(\.text).flatMap { $0.isEmpty ? nil : $0 }
         // The mark and the work centred on the whole row, as the chevron on a Mac's card.
         HStack(spacing: Spacing.iconGap) {
+            // As wide as a group's chevron, so the marks sit centred under it.
             StateMark(state: pane.state)
+                .frame(width: IconSize.inline)
             VStack(alignment: .leading, spacing: 1) {
                 Text(pane.name)
                     .textStyle(.name)

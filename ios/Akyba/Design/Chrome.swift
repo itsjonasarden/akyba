@@ -129,7 +129,7 @@ struct StateMark: View, @MainActor Equatable {
                 Rectangle().strokeBorder(color, lineWidth: 1.5)
                 Rectangle().fill(color).frame(width: 3, height: 3)
             case .shell, .idle:
-                Rectangle().strokeBorder(theme.palette.inkFaint.color, lineWidth: 1.5).padding(1)
+                Rectangle().strokeBorder(theme.palette.inkFaint.color, lineWidth: 1.5)
             }
         }
         .frame(width: side, height: side)
