@@ -59,9 +59,9 @@ keeps the files and diffs they touch one click away. It isn't an IDE; it's where
 - **A first run that sets you up**: your agents installed and logged in, a repository, your
   tracker, then a short tour of the window.
 
-| ![Release 0.7, a group of four agents: one working, one waiting for an answer, one done](docs/images/akyba-window.png) |          ![The same window in dark](docs/images/akyba-window-dark.png)          |
-| :--------------------------------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------: |
-|                         ![Another Mac's repository, and its load](docs/images/other-macs.png)                          | ![An iPhone simulator beside the agent that uses it](docs/images/simulator.png) |
+| ![Release 0.7, a group of four agents: one working, one waiting for an answer, two done](docs/images/akyba-window.png) |    ![Another Mac's repository, and its load](docs/images/other-macs.png)    |
+| :--------------------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------: |
+|                    ![An iPhone simulator beside the agent that uses it](docs/images/simulator.png)                     | ![Automations: an agent every weekday morning](docs/images/automations.png) |
 
 [Everything Akyba does →](docs/features.md)
 
