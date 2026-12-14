@@ -12,6 +12,53 @@ out=target/bundle.noindex
 rm -rf target/release/Akyba.app target/release/dmg
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 
+# Who signs: the publisher's "Developer ID Application" certificate when it's in the keychain, so
+# the app can be notarised and opens like any other; else the self-signed "Akyba Code Signing"
+# (same identity every version, but a downloaded copy is opened once with Open Anyway); else an
+# ad-hoc signature, for anyone building it themselves.
+developer_id=$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/"Developer ID Application: / { print $2; exit }')
+self_signed=$(security find-identity -p codesigning 2>/dev/null | awk '/"Akyba Code Signing"/ { print $2; exit }')
+# The notarytool profile holding the Apple ID's app-specific password (`xcrun notarytool
+# store-credentials`).
+notary_profile=${AKYBA_NOTARY_PROFILE:-akyba-notary}
+
+# Signs `$1` (Akyba.app). With a Developer ID, every piece is signed inside out with the hardened
+# runtime and a secure timestamp, which notarisation requires; Sparkle's helpers first, as its
+# documentation lists them.
+sign_app() {
+  if [ -n "$developer_id" ]; then
+    sign="codesign --force --timestamp --options runtime --sign"
+    sparkle_dir="$1/Contents/Frameworks/Sparkle.framework/Versions/B"
+    $sign "$developer_id" "$sparkle_dir/XPCServices/Installer.xpc"
+    $sign "$developer_id" --preserve-metadata=entitlements "$sparkle_dir/XPCServices/Downloader.xpc"
+    $sign "$developer_id" "$sparkle_dir/Autoupdate"
+    $sign "$developer_id" "$sparkle_dir/Updater.app"
+    $sign "$developer_id" "$1/Contents/Frameworks/Sparkle.framework"
+    $sign "$developer_id" "$1/Contents/MacOS/akyba-mcp"
+    $sign "$developer_id" "$1/Contents/MacOS/akyba-sim"
+    $sign "$developer_id" "$1"
+    echo "Signed with $developer_id"
+  else
+    codesign --force --deep --sign "${self_signed:--}" "$1"
+    if [ -n "$self_signed" ]; then echo "Signed with Akyba Code Signing ($self_signed)"; fi
+  fi
+}
+
+# Sends the disk image `$1` to Apple and staples the ticket to it, so it opens without a warning,
+# offline too. Only with a Developer ID and the notary profile; a failure stops the build, so an
+# un-notarised image never goes out as a notarised one.
+notarise() {
+  [ -n "$developer_id" ] || return 0
+  if ! xcrun notarytool history --keychain-profile "$notary_profile" >/dev/null 2>&1; then
+    echo "No notary profile \"$notary_profile\": $1 is signed but not notarised." >&2
+    return 0
+  fi
+  codesign --force --timestamp --sign "$developer_id" "$1"
+  xcrun notarytool submit "$1" --keychain-profile "$notary_profile" --wait
+  xcrun stapler staple "$1"
+  echo "Notarised $1"
+}
+
 # Akyba.app for one kind of Mac (`apple-silicon` or `intel`) from its program, in `$app`. Each
 # kind reads its own update feed, so Sparkle only ever offers it the build made for it.
 bundle() {
@@ -59,17 +106,7 @@ bundle() {
 </plist>
 PLIST
 
-  # Without an Apple Developer ID it isn't notarised, so a Mac that downloaded it asks once
-  # (System Settings → Privacy & Security → Open Anyway).
-  #
-  # Signed with the publisher's own "Akyba Code Signing" certificate when it's in the keychain
-  # (self-signed: it needn't be trusted, so it's named by its fingerprint). Every version then
-  # carries the same identity, and macOS keeps "Always Allow" for Akyba's Keychain items across
-  # updates; an ad-hoc signature changes with every build, so each update asked again. Anyone
-  # building without it gets the ad-hoc signature.
-  identity=$(security find-identity -p codesigning 2>/dev/null | awk '/"Akyba Code Signing"/ { print $2; exit }')
-  codesign --force --deep --sign "${identity:--}" "$app"
-  if [ -n "$identity" ]; then echo "Signed with Akyba Code Signing ($identity)"; fi
+  sign_app "$app"
   echo "Built $app ($version, $kind)"
 }
 
@@ -81,7 +118,8 @@ disk_image() {
   rm -rf "$stage"
   mkdir -p "$stage"
   cp -R "$app" "$stage/Akyba.app"
-  cp scripts/how-to-open.txt "$stage/How to open Akyba.txt"
+  # How to get past Gatekeeper, only where it's needed: a notarised Akyba opens like any app.
+  if [ -z "$developer_id" ]; then cp scripts/how-to-open.txt "$stage/How to open Akyba.txt"; fi
   dmg="target/Akyba-$version-$kind.dmg"
   rm -f "$dmg"
   if command -v uvx >/dev/null 2>&1; then
@@ -93,6 +131,7 @@ disk_image() {
     hdiutil create -quiet -volname "Akyba $version" -srcfolder "$stage" -format ULMO "$dmg"
   fi
   rm -rf "$stage"
+  notarise "$dmg"
   echo "Built $dmg"
 }
 

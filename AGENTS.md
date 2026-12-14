@@ -148,5 +148,7 @@ The app is code-signed with the publisher's self-signed "Akyba Code Signing" cer
 it's in the keychain (`scripts/bundle.sh` finds it), so every version has the same identity. Without it, builds are
 signed ad hoc.
 
-Akyba isn't notarised (there's no Apple Developer ID), so a downloaded copy is opened once with
-Open Anyway; the disk image explains how.
+With the publisher's "Developer ID Application" certificate in the keychain and the `akyba-notary`
+notarytool profile (`xcrun notarytool store-credentials akyba-notary`), `pnpm dist:dmg` signs
+every piece with the hardened runtime and has each disk image notarised and stapled. Without
+them, builds fall back to the self-signed certificate, and the disk image explains Open Anyway.

@@ -10,7 +10,10 @@ stage = defines["stage"]  # noqa: F821, set by dmgbuild from `-D stage=…`
 
 # LZMA: tighter than the default zlib, and opened by every macOS Akyba runs on.
 format = "ULMO"
-files = [os.path.join(stage, "Akyba.app"), os.path.join(stage, "How to open Akyba.txt")]
+# The how-to only travels in an image that isn't notarised (scripts/bundle.sh leaves it out).
+files = [os.path.join(stage, "Akyba.app")] + [
+    path for path in [os.path.join(stage, "How to open Akyba.txt")] if os.path.exists(path)
+]
 symlinks = {"Applications": "/Applications"}
 
 # The disk itself wears Akyba's icon on the desktop and in Finder's sidebar.
