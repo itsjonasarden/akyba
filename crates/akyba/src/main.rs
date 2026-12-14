@@ -18,12 +18,14 @@ mod editor_view;
 mod files_view;
 mod gallery_view;
 mod github;
+mod help;
 mod history_view;
 mod jira;
 mod keymap;
 mod languages;
 mod lineage_view;
 mod linear;
+mod login;
 mod lsp;
 mod machine_card;
 mod machines;
@@ -31,7 +33,9 @@ mod menu;
 mod menu_bar;
 mod migrate;
 mod notify;
+mod onboarding;
 mod palette;
+mod permissions;
 mod phone;
 mod phone_agents;
 mod phone_data;
@@ -62,6 +66,7 @@ mod team_view;
 mod theme;
 mod ticket_picker;
 mod tickets_view;
+mod tour;
 mod tracker;
 mod updates;
 mod usage;
@@ -209,6 +214,17 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::action("Actual Size", TextReset),
         ]),
         Menu::new("Edit").items([MenuItem::action("Copy", Copy), MenuItem::action("Paste", Paste)]),
+        Menu::new("Help").items([
+            MenuItem::action("Take the Tour", help::TakeTour),
+            MenuItem::action("Getting Started", help::GettingStarted),
+            MenuItem::action("Keyboard Shortcuts", help::ShowShortcuts),
+            MenuItem::separator(),
+            MenuItem::action("What's New in This Version", help::ShowWhatsNew),
+            MenuItem::action("Check for Updates…", CheckForUpdates),
+            MenuItem::separator(),
+            MenuItem::action("Documentation", help::OpenDocs),
+            MenuItem::action("Report a Problem…", help::ReportProblem),
+        ]),
     ]);
 }
 
@@ -247,6 +263,8 @@ fn main() {
         gpui_kit::init(cx);
         languages::register();
         migrate::from_saturn();
+        // After the move from Saturn, so someone who used it isn't taken for new.
+        onboarding::note_first_run();
         theme::apply(&settings::load(), cx);
         theme::set_text_size(settings::load().text_size, cx);
         agent_choice::start(cx);
@@ -257,15 +275,17 @@ fn main() {
         phone::start(settings::load().phone, cx);
         machines::init(cx);
         workspace::apply_app_settings(&settings::load(), cx);
-        if settings::load().notifications && !spike::is_automated() {
+        // A first run asks in setup's Permissions, when it can say why.
+        if settings::load().notifications && !spike::is_automated() && !onboarding::first_run() {
             notify::request_permission();
         }
         cx.text_system()
             .add_fonts(FONTS.iter().map(|font| Cow::Borrowed(*font)).collect())
             .expect("the bundled fonts load");
         bind_keys(cx);
-        cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.on_action(|_: &Quit, cx| workspace::quit_asking(cx));
         cx.on_action(|_: &CheckForUpdates, _| updates::check());
+        help::bind(cx);
         // Only when the window's own handlers didn't get them: nothing had the keyboard.
         cx.on_action(|_: &GoToFile, cx| {
             workspace::in_front(cx, |workspace, window, cx| {
@@ -345,7 +365,7 @@ fn show_menu_bar(cx: &mut App) {
         while let Ok(choice) = clicked.recv().await {
             cx.update(|cx| {
                 if choice == menu_bar::Choice::Quit {
-                    cx.quit();
+                    workspace::quit_asking(cx);
                     return;
                 }
                 cx.activate(true);

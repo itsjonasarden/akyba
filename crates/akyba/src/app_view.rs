@@ -21,18 +21,71 @@ use akyba_design::text;
 
 pub struct AppView {
     workspace: Option<Entity<Workspace>>,
+    /// First run's setup, or Help → Getting started: shown instead of the window until it's done.
+    setup: Option<(Entity<crate::onboarding::Setup>, gpui_kit::Subscription)>,
     focus: FocusHandle,
 }
 
 impl AppView {
     pub fn new(project: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut view = Self { workspace: None, focus: cx.focus_handle() };
+        let mut view = Self { workspace: None, setup: None, focus: cx.focus_handle() };
         spike::start_window(window, cx);
         match project {
             Some(project) => view.open(&project, window, cx),
             None => window.focus(&view.focus, cx),
         }
+        // A first run shows setup, over the folder Akyba was started in if there was one.
+        if crate::onboarding::first_run() {
+            view.show_setup(window, cx);
+        }
+        // A spike starts the tour (`AKYBA_TOUR=4`, the stop to show).
+        crate::tour::spike_start(window);
         view
+    }
+
+    /// Shows setup: first run's, or again from Help → Getting started.
+    fn show_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let project = self.workspace.as_ref().map(|workspace| workspace.read(cx).root().to_owned());
+        let setup = cx.new(|cx| crate::onboarding::Setup::new(project, window, cx));
+        if let Some(workspace) = &self.workspace {
+            let workspace = workspace.downgrade();
+            setup.update(cx, |setup, _| setup.opened(workspace));
+        }
+        let events = cx.subscribe_in(&setup, window, |this, _, event, window, cx| this.setup_said(event, window, cx));
+        self.setup = Some((setup, events));
+        cx.notify();
+    }
+
+    fn setup_said(&mut self, event: &crate::onboarding::SetupEvent, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::onboarding::SetupEvent;
+        match event {
+            SetupEvent::Open(project) => {
+                let same =
+                    self.workspace.as_ref().is_some_and(|workspace| workspace.read(cx).root() == project.as_path());
+                if !same {
+                    self.open(project, window, cx);
+                }
+                if let (Some((setup, _)), Some(workspace)) = (&self.setup, &self.workspace) {
+                    let workspace = workspace.downgrade();
+                    setup.update(cx, |setup, _| setup.opened(workspace));
+                }
+            }
+            SetupEvent::Done | SetupEvent::Skipped => {
+                // Finished: the next start isn't taken for the first.
+                crate::onboarding::mark_open(false);
+                self.setup = None;
+                if matches!(event, SetupEvent::Done) && self.workspace.is_some() {
+                    crate::tour::start(window);
+                }
+                // With nothing holding the keyboard, the workspace takes it as it draws.
+                if self.workspace.is_some() {
+                    window.blur(cx);
+                } else {
+                    window.focus(&self.focus, cx);
+                }
+                cx.notify();
+            }
+        }
     }
 
     /// Opens `project`: its saved grid, else one shell in it.
@@ -48,7 +101,8 @@ impl AppView {
                     }
                 }
                 None => {
-                    if !workspace.restore(window, cx) {
+                    // Last session's panes come back unless Settings → General says not to.
+                    if !(settings::load().reopen_panes && workspace.restore(window, cx)) {
                         workspace.open_terminal(Placement::New, window, cx);
                     }
                 }
@@ -186,12 +240,34 @@ impl AppView {
 }
 
 impl Render for AppView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = match &self.workspace {
-            Some(workspace) => workspace.clone().into_any_element(),
-            None => self.render_welcome(cx).into_any_element(),
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let setup = self.setup.as_ref().map(|(setup, _)| setup.clone());
+        let content = match (&setup, &self.workspace) {
+            (Some(setup), _) => setup.clone().into_any_element(),
+            (None, Some(workspace)) => workspace.clone().into_any_element(),
+            (None, None) => self.render_welcome(cx).into_any_element(),
         };
         // The theme's own ground, not the desktop, the same over any wallpaper. The cards stand on it.
-        div().relative().size_full().bg(theme::color(color::GROUND)).child(content)
+        div()
+            .relative()
+            .size_full()
+            .bg(theme::color(color::GROUND))
+            .on_action(cx.listener(|this, _: &crate::help::GettingStarted, window, cx| this.show_setup(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::help::TakeTour, window, cx| {
+                if this.setup.is_none() && this.workspace.is_some() {
+                    crate::tour::start(window);
+                    cx.notify();
+                }
+            }))
+            // The tour's keys, before anything in the window gets them: Esc skips it, the arrows
+            // step through it, Return goes on.
+            .capture_key_down(|event: &gpui_kit::KeyDownEvent, window, cx| {
+                if crate::tour::key(&event.keystroke.key, window) {
+                    cx.stop_propagation();
+                }
+            })
+            .child(content)
+            // The tour, over everything while it shows; never with setup, and no hint either.
+            .when(setup.is_none(), |root| root.children(crate::tour::overlay(window)))
     }
 }

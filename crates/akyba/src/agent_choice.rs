@@ -36,6 +36,15 @@ pub fn start(cx: &mut App) {
         }
         return;
     }
+    rescan(cx);
+}
+
+/// Finds them again, off the main thread: after an install or a login, or as setup waits for
+/// one. A spike's named agents stay as named.
+pub fn rescan(cx: &mut App) {
+    if std::env::var_os("AKYBA_AGENTS").is_some() {
+        return;
+    }
     cx.spawn(async move |cx| {
         // The login shell's PATH is read as Akyba starts; it can take a moment.
         for _ in 0..50 {
