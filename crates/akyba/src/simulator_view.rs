@@ -29,11 +29,14 @@ const EVERY: Duration = Duration::from_millis(200);
 pub const FADES: Duration = Duration::from_millis(1200);
 /// A tap's ring, in the panel's pixels.
 const RING: f32 = 14.;
+/// How wide a linked Mac's screens are sent, in pixels.
+const LINKED_WIDTH: u32 = 900;
 
 /// Where a shown simulator's screen comes from and where its touches go: this Mac's own, through
-/// the helper. One arm for now, so another source (a linked Mac's) is one more arm here.
+/// the helper, or a linked Mac's, through the link (its screens as JPEG, its touches as messages).
 enum Source {
     Local(crate::simulator::Fingers),
+    Linked { machine: u64, udid: String },
 }
 
 impl Source {
@@ -43,9 +46,17 @@ impl Source {
         (Self::Local(fingers), failures)
     }
 
-    fn send(&self, input: Input) {
+    fn send(&self, input: Input, cx: &mut App) {
         match self {
             Self::Local(fingers) => fingers.send(input),
+            Self::Linked { machine, udid } => crate::machines::touch_simulator(*machine, udid, input, cx),
+        }
+    }
+
+    /// Stops a linked Mac sending this simulator's screens; this Mac's own stop with their task.
+    fn stop(&self, cx: &mut App) {
+        if let Self::Linked { machine, udid } = self {
+            crate::machines::unwatch_simulator(*machine, udid, cx);
         }
     }
 }
@@ -88,6 +99,13 @@ impl SimulatorView {
             failures: None,
             fading: None,
         };
+        // A linked Mac stops sending screens nobody here shows.
+        cx.on_release(|this, cx| {
+            if let Some(source) = this.source.take() {
+                source.stop(cx);
+            }
+        })
+        .detach();
         view.show(simulator, cx);
         view
     }
@@ -106,7 +124,9 @@ impl SimulatorView {
         self.marks.clear();
         self.said = None;
         self.simulator = simulator;
-        self.source = None;
+        if let Some(source) = self.source.take() {
+            source.stop(cx);
+        }
         self.failures = None;
         self.reading = None;
         let Some(simulator) = &self.simulator else {
@@ -114,25 +134,28 @@ impl SimulatorView {
             return;
         };
         let udid = simulator.udid.clone();
-        match Source::local(udid.clone()) {
-            (source @ Source::Local(_), failures) => {
-                self.source = Some(source);
-                self.reading = Some(Self::read_local(udid, cx));
-                self.failures = Some(cx.spawn(async move |this, cx| {
-                    while let Ok(why) = failures.recv().await {
-                        if this
-                            .update(cx, |this, cx| {
-                                this.said = Some(why);
-                                cx.notify();
-                            })
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                }));
-            }
+        if let Some(machine) = simulator.machine {
+            self.source = Some(Source::Linked { machine, udid: udid.clone() });
+            self.reading = Some(Self::read_linked(machine, &udid, cx));
+            cx.notify();
+            return;
         }
+        let (source, failures) = Source::local(udid.clone());
+        self.source = Some(source);
+        self.reading = Some(Self::read_local(udid, cx));
+        self.failures = Some(cx.spawn(async move |this, cx| {
+            while let Ok(why) = failures.recv().await {
+                if this
+                    .update(cx, |this, cx| {
+                        this.said = Some(why);
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
         cx.notify();
     }
 
@@ -150,7 +173,7 @@ impl SimulatorView {
                     .background_spawn(async move {
                         match crate::simulator::screen_now(&target) {
                             Ok(png) if previous.as_ref() == Some(&png) => (Ok(None), Some(png)),
-                            Ok(png) => (decode(&png).map(Some), Some(png)),
+                            Ok(png) => (decode(&png, image::ImageFormat::Png).map(Some), Some(png)),
                             Err(why) => (Err(why), previous),
                         }
                     })
@@ -168,6 +191,28 @@ impl SimulatorView {
                     break;
                 }
                 cx.background_executor().timer(EVERY.saturating_sub(started.elapsed())).await;
+            }
+        })
+    }
+
+    /// A linked Mac's simulator `udid`: its screens come through the link as JPEG, each decoded off
+    /// the main thread into a frame ready to draw.
+    fn read_linked(machine: u64, udid: &str, cx: &mut Context<Self>) -> Task<()> {
+        // Twice the panel's widest, for a sharp screen at 2x without sending more than is drawn.
+        let frames = crate::machines::watch_simulator(machine, udid, Some(LINKED_WIDTH), cx);
+        cx.spawn(async move |this, cx| {
+            while let Ok(jpeg) = frames.recv().await {
+                let decoded = cx.background_spawn(async move { decode(&jpeg, image::ImageFormat::Jpeg) }).await;
+                let shown = this.update(cx, |this, cx| match decoded {
+                    Ok(frame) => this.new_frame(frame, cx),
+                    Err(why) => {
+                        this.said = Some(why);
+                        cx.notify();
+                    }
+                });
+                if shown.is_err() {
+                    break;
+                }
             }
         })
     }
@@ -215,9 +260,9 @@ impl SimulatorView {
         cx.notify();
     }
 
-    fn press(&self, input: Input) {
+    fn press(&self, input: Input, cx: &mut App) {
         if let Some(source) = &self.source {
-            source.send(input);
+            source.send(input, cx);
         }
     }
 
@@ -251,10 +296,10 @@ impl SimulatorView {
         let Some((x2, y2)) = self.on_screen(clamped) else { return };
         // Moved less than a fingertip: a tap.
         if (x2 - x).hypot(y2 - y) < 4. {
-            self.press(Input::Tap { x, y });
+            self.press(Input::Tap { x, y }, cx);
         } else {
             let duration = at.elapsed().as_secs_f64().clamp(0.1, 2.);
-            self.press(Input::Swipe { x, y, x2, y2, duration: Some(duration) });
+            self.press(Input::Swipe { x, y, x2, y2, duration: Some(duration) }, cx);
         }
         let _ = simulator;
         self.said = None;
@@ -276,7 +321,7 @@ impl SimulatorView {
             },
         };
         cx.stop_propagation();
-        self.press(Input::Type { text });
+        self.press(Input::Type { text }, cx);
     }
 
     /// Why the last input or frame didn't work, until one works.
@@ -291,14 +336,14 @@ impl SimulatorView {
 
     /// Presses the simulator's Home button.
     pub fn home(&mut self, cx: &mut Context<Self>) {
-        self.press(Input::Button { button: akyba_core::phone::simulators::Button::Home });
+        self.press(Input::Button { button: akyba_core::phone::simulators::Button::Home }, cx);
         cx.notify();
     }
 }
 
-/// A PNG as GPUI draws it: its pixels in BGRA.
-fn decode(png: &[u8]) -> Result<Arc<RenderImage>, String> {
-    let mut pixels = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+/// A screen (this Mac's PNG, a linked Mac's JPEG) as GPUI draws it: its pixels in BGRA.
+fn decode(bytes: &[u8], format: image::ImageFormat) -> Result<Arc<RenderImage>, String> {
+    let mut pixels = image::load_from_memory_with_format(bytes, format)
         .map_err(|_| "The screen couldn't be read.".to_owned())?
         .into_rgba8();
     for pixel in pixels.pixels_mut() {

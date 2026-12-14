@@ -5079,6 +5079,14 @@ impl Workspace {
                 true,
             ));
         };
+        if let Some((machine, _)) =
+            crate::machines::simulators_there(cx).into_iter().find(|(_, simulator)| simulator.udid == udid)
+        {
+            return call.answer(&tools::said(
+                &format!("This pane's simulator is on {machine}: only agents on {machine} can use it. Ask the person to choose one on this Mac."),
+                true,
+            ));
+        }
         let folder = self.terminals.get(&tab).map_or_else(|| self.root.clone(), |view| view.read(cx).cwd.clone());
         *self.simulator_busy.entry(tab).or_default() += 1;
         cx.notify();
@@ -5131,6 +5139,8 @@ impl Workspace {
     /// Reads which simulators are booted, for the Simulator menu, off the main thread.
     fn read_simulators(&mut self, cx: &mut Context<Self>) {
         self.booted_simulators = None;
+        // Linked Macs' come with their answers; the menu lists them as they're heard.
+        crate::machines::ask_all_simulators(cx);
         let read = cx.background_spawn(async { crate::simulator::list() });
         cx.spawn(async move |this, cx| {
             let booted = read.await;
@@ -5256,6 +5266,13 @@ impl Workspace {
         {
             return;
         }
+        // A linked Mac's is known from what it last said; no need to read this Mac's.
+        if let Some((_, simulator)) =
+            crate::machines::simulators_there(cx).into_iter().find(|(_, simulator)| simulator.udid == udid)
+        {
+            self.put_sidebar_simulator(Some(simulator), cx);
+            return;
+        }
         self.sidebar_simulator.reading = Some(udid.clone());
         let read = cx.background_spawn(async move {
             crate::simulator::list().into_iter().find(|simulator| simulator.udid == udid)
@@ -5264,16 +5281,21 @@ impl Workspace {
             let simulator = read.await;
             let _ = this.update(cx, |this, cx| {
                 this.sidebar_simulator.reading = None;
-                if let Some(view) = this.sidebar_simulator.view.clone() {
-                    view.update(cx, |view, cx| view.show(simulator, cx));
-                } else {
-                    let view = cx.new(|cx| crate::simulator_view::SimulatorView::new(simulator, cx));
-                    this.sidebar_simulator.view = Some(view);
-                }
-                cx.notify();
+                this.put_sidebar_simulator(simulator, cx);
             });
         })
         .detach();
+    }
+
+    /// Shows `simulator` in the right panel's view, made when there's none yet.
+    fn put_sidebar_simulator(&mut self, simulator: Option<Simulator>, cx: &mut Context<Self>) {
+        if let Some(view) = self.sidebar_simulator.view.clone() {
+            view.update(cx, |view, cx| view.show(simulator, cx));
+        } else {
+            let view = cx.new(|cx| crate::simulator_view::SimulatorView::new(simulator, cx));
+            self.sidebar_simulator.view = Some(view);
+        }
+        cx.notify();
     }
 
     /// Opens the right panel on its Simulator tab, the simulator back in view; a maximised pane would
@@ -5373,6 +5395,20 @@ impl Workspace {
     /// The Simulator tab: the tabs when the tickets have one too, a row with the simulator's name and
     /// the pane it belongs to as a tag (its iOS in a tooltip), Home, the pin and ×, then the screen
     /// centred in the room under it at the phone's proportions, as large as fits.
+    /// What the Simulator tab tags its simulator with: the linked Mac it's on, else the pane it's for.
+    fn simulator_tag(
+        &self,
+        tab: TabId,
+        view: &Entity<crate::simulator_view::SimulatorView>,
+        cx: &mut Context<Self>,
+    ) -> String {
+        let machine = view.read(cx).simulator().and_then(|simulator| simulator.machine);
+        match machine.and_then(|key| crate::machines::name_of(key, cx)) {
+            Some(machine) => machine,
+            None => self.tab_name(tab, cx),
+        }
+    }
+
     fn render_simulator_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let shown = &self.sidebar_simulator;
         let tab = shown.tab?;
@@ -5382,6 +5418,7 @@ impl Workspace {
             let simulator = read.simulator()?;
             (simulator.name.clone(), simulator.runtime.clone(), read.said().map(str::to_owned))
         };
+        let tag = self.simulator_tag(tab, &view, cx);
         let pinned = shown.pinned;
         let home = view.clone();
         let row = div()
@@ -5400,7 +5437,7 @@ impl Workspace {
                     .text_scale(text::LABEL)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme::color(color::INK))
-                    .child(chrome::name_with_tag(name, Some(self.tab_name(tab, cx).into())))
+                    .child(chrome::name_with_tag(name, Some(tag.into())))
                     .tooltip(move |window, cx| Tooltip::new(runtime.clone()).build(window, cx)),
             )
             .child(
@@ -5487,8 +5524,11 @@ impl Workspace {
             return;
         }
         let read = cx.background_spawn(async { crate::simulator::list() });
+        let there: Vec<Simulator> =
+            crate::machines::simulators_there(cx).into_iter().map(|(_, simulator)| simulator).collect();
         cx.spawn(async move |this, cx| {
-            let found = read.await;
+            let mut found = read.await;
+            found.extend(there);
             let _ = this.update(cx, |this, cx| {
                 for (tab, udid) in tabs.into_iter().zip(free) {
                     if let Some(simulator) = found.iter().find(|simulator| simulator.udid == udid) {
@@ -5550,21 +5590,29 @@ impl Workspace {
         let chosen = self.simulators.get(&tab).map(|(udid, _)| udid.clone());
         let tick = || chrome::icon("circle-check", icon::SM, theme::color(color::BLUE));
         let mut facts = Vec::new();
-        match &self.booted_simulators {
+        // This Mac's, then each linked Mac's with its name.
+        let there = crate::machines::simulators_there(cx);
+        let listed: Option<Vec<(Option<String>, Simulator)>> = self.booted_simulators.as_ref().map(|booted| {
+            let here = booted.iter().map(|simulator| (None, simulator.clone()));
+            here.chain(there.into_iter().map(|(machine, simulator)| (Some(machine), simulator))).collect()
+        });
+        match &listed {
             None => facts.push(menu::Fact::new(faint("smartphone"), "Looking for simulators…")),
             Some(booted) if booted.is_empty() => facts.push(
                 menu::Fact::new(faint("smartphone"), "No simulator is running")
                     .detail("Start one in Xcode or Simulator, then choose it here"),
             ),
             Some(booted) => {
-                for simulator in booted {
+                for (machine, simulator) in booted {
                     let on = chosen.as_deref() == Some(simulator.udid.as_str());
                     let elsewhere = !on && self.simulators.values().any(|(udid, _)| *udid == simulator.udid);
-                    let detail = if elsewhere {
-                        format!("{} · another pane's", simulator.runtime)
-                    } else {
-                        simulator.runtime.clone()
-                    };
+                    let mut detail = simulator.runtime.clone();
+                    if let Some(machine) = machine {
+                        detail = format!("{detail} · {machine}");
+                    }
+                    if elsewhere {
+                        detail = format!("{detail} · another pane's");
+                    }
                     let mark = if on { tick().into_any_element() } else { faint("smartphone").into_any_element() };
                     let (workspace, picked) = (cx.weak_entity(), (simulator.udid.clone(), simulator.name.clone()));
                     facts.push(menu::Fact::new(mark, simulator.name.clone()).detail(detail).act(move |_, cx| {

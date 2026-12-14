@@ -450,7 +450,10 @@ fn heard(key: u64, message: FromMac, cx: &mut App) {
         FromMac::Stats(stats) => {
             with(key, cx, |machine, _| machine.stats = Some(stats));
         }
-        FromMac::Simulators { simulators, control } => {
+        FromMac::Simulators { mut simulators, control } => {
+            for simulator in &mut simulators {
+                simulator.machine = Some(key);
+            }
             with(key, cx, |machine, _| machine.simulators = Some((simulators, control)));
         }
         FromMac::Attempts { repo, groups } => {
@@ -708,6 +711,32 @@ pub fn linked(cx: &App) -> Vec<(u64, String)> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The simulators booted on every linked Mac, as each last said, with the Mac's name.
+pub fn simulators_there(cx: &App) -> Vec<(String, akyba_core::phone::simulators::Simulator)> {
+    let Some(machines) = cx.try_global::<Machines>() else { return Vec::new() };
+    machines
+        .list
+        .iter()
+        .filter(|machine| machine.standing == Standing::Linked)
+        .flat_map(|machine| {
+            let booted = machine.simulators.as_ref().map(|(simulators, _)| simulators.clone()).unwrap_or_default();
+            booted.into_iter().map(|simulator| (machine.saved.name.clone(), simulator))
+        })
+        .collect()
+}
+
+/// Asks every linked Mac which simulators are booted there.
+pub fn ask_all_simulators(cx: &mut App) {
+    for (key, _) in linked(cx) {
+        ask_simulators(key, cx);
+    }
+}
+
+/// A linked Mac's name, by its key.
+pub fn name_of(key: u64, cx: &App) -> Option<String> {
+    get(key, cx).map(|machine| machine.saved.name.clone())
 }
 
 /// Asks a linked Mac which simulators are booted there; `simulators` has them once it says.

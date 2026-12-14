@@ -18,6 +18,10 @@ pub struct Simulator {
     pub scale: f64,
     /// The pane whose agent may use it (its phone id), when one is chosen for one.
     pub pane: Option<String>,
+    /// The linked Mac it's booted on (Machines), by its key here; none for this Mac's own. Never sent
+    /// to a phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<u64>,
 }
 
 /// A booted simulator before its screen is known, and where its device type's profile is.
@@ -92,6 +96,7 @@ pub fn listed(booted: Booted, (width, height, scale): (f64, f64, f64)) -> Simula
         height: height / scale,
         scale,
         pane: None,
+        machine: None,
     }
 }
 
