@@ -158,11 +158,13 @@ struct AkybaButtonStyle: ButtonStyle {
     var kind: Kind = .normal
     /// Words on the left (a list of answers), not centred.
     var leading = false
+    /// A compact button in the primary action's blue (a tour's Next).
+    var accent = false
 
     func makeBody(configuration: Configuration) -> some View {
         let palette = theme.palette
         let (edge, fill, ink): (Color, Color, Color) = switch kind {
-        case .primary: (palette.blue.color, palette.blue.color.opacity(0.12), palette.blue.color)
+        case _ where accent, .primary: (palette.blue.color, palette.blue.color.opacity(0.12), palette.blue.color)
         case .danger: (palette.red.color, .clear, palette.red.color)
         case .normal, .compact: (.tone(Line.control), .clear, palette.ink.color)
         }

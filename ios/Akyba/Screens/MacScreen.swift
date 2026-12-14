@@ -294,8 +294,7 @@ private struct RepoCard: View {
             Hairline()
             PaneRow(pane: pane)
                 .tapAndHold(tap: { open(pane.id) }, hold: { menus.showSheet(moveMenu(pane)) })
-                .tourStop("pane")
-                .modifier(NeedsYouStop(needsYou: pane.state == .needsYou))
+                .modifier(PaneStops(pane: pane))
         }
     }
 
@@ -532,10 +531,17 @@ extension View {
     }
 }
 
-/// Marks the first pane that needs you for the tour's second stop.
-private struct NeedsYouStop: ViewModifier {
-    let needsYou: Bool
+/// Marks panes for the tour: the first agent at work for its first stop (its square says the most
+/// there), the first one that needs you for the second.
+private struct PaneStops: ViewModifier {
+    let pane: Pane
     func body(content: Content) -> some View {
-        if needsYou { content.tourStop("needs") } else { content }
+        if pane.state == .needsYou {
+            content.tourStop("needs")
+        } else if pane.agent != nil {
+            content.tourStop("pane")
+        } else {
+            content
+        }
     }
 }

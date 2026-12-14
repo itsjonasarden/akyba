@@ -49,18 +49,19 @@ private struct TourOverlay: View {
     var body: some View {
         let at = min(index, stops.count - 1)
         let (step, area) = stops[at]
-        let lit = area.insetBy(dx: -4, dy: -4)
+        // Exactly on the part's own edge: rows and buttons here have square corners.
+        let lit = area
         let below = lit.maxY + 200 < size.height
         ZStack(alignment: .topLeading) {
             // Everything but the lit part dims, its cut corner included.
             Path { path in
                 path.addRect(CGRect(origin: .zero, size: size))
-                path.addPath(CutCorner(cut: theme.controlCut).path(in: lit))
+                path.addRect(lit)
             }
             .fill(Color.black.opacity(0.6), style: FillStyle(eoFill: true))
             .contentShape(Rectangle())
             .onTapGesture {}
-            CutCorner(cut: theme.controlCut)
+            Rectangle()
                 .strokeBorder(theme.palette.blue.color, lineWidth: 1.5)
                 .frame(width: lit.width, height: lit.height)
                 .offset(x: lit.minX, y: lit.minY)
@@ -100,7 +101,7 @@ private struct TourOverlay: View {
                 Button(number == stops.count ? String(localized: "Done") : String(localized: "Next →")) {
                     if number == stops.count { done() } else { index += 1 }
                 }
-                .buttonStyle(.akybaCompact)
+                .buttonStyle(AkybaButtonStyle(kind: .compact, accent: true))
             }
             .padding(.top, 2)
         }
