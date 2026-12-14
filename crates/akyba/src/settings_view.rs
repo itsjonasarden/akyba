@@ -28,6 +28,7 @@ use crate::workspace::Workspace;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     General,
+    Permissions,
     Appearance,
     Editor,
     Terminal,
@@ -42,8 +43,9 @@ pub enum Section {
 impl Section {
     /// In the order the sidebar lists them: how Akyba looks, then the work (agents,
     /// repositories, terminals, the editor), then what connects to it, then the keys.
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::General,
+        Self::Permissions,
         Self::Appearance,
         Self::Agents,
         Self::Repos,
@@ -63,6 +65,7 @@ impl Section {
     fn name(self) -> &'static str {
         match self {
             Self::General => "General",
+            Self::Permissions => "Permissions",
             Self::Appearance => "Appearance",
             Self::Editor => "Editor",
             Self::Terminal => "Terminal",
@@ -78,6 +81,7 @@ impl Section {
     fn icon(self) -> &'static str {
         match self {
             Self::General => "settings",
+            Self::Permissions => "shield",
             Self::Appearance => "sun-moon",
             Self::Editor => "file-code",
             Self::Terminal => "square-terminal",
@@ -89,6 +93,22 @@ impl Section {
             Self::Integrations => "link-2",
         }
     }
+}
+
+/// The sounds an agent needing you can make: macOS's own, by name, and none.
+const SOUNDS: [(&str, Option<&str>); 6] = [
+    ("None", None),
+    ("Tink", Some("Tink")),
+    ("Glass", Some("Glass")),
+    ("Pop", Some("Pop")),
+    ("Ping", Some("Ping")),
+    ("Submarine", Some("Submarine")),
+];
+
+/// Plays one of macOS's own sounds by name (`Tink`): to hear one before choosing it, and when an
+/// agent starts waiting for you.
+pub fn play_sound(name: &str) {
+    let _ = std::process::Command::new("afplay").arg(format!("/System/Library/Sounds/{name}.aiff")).spawn();
 }
 
 /// One setting, as Settings lists it and search finds it.
@@ -214,6 +234,8 @@ pub struct SettingsView {
     recording: Option<(&'static str, Subscription)>,
     /// What the last shortcut change did besides itself ("Taken from Close tab").
     note: Option<String>,
+    /// How far the section's rows have scrolled.
+    content_scroll: gpui_kit::ScrollHandle,
     /// Whether Claude Code shows Akyba's status line, read as Settings opens; and why the last
     /// change to it failed.
     status_line: bool,
@@ -234,6 +256,17 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let content_scroll = gpui_kit::ScrollHandle::new();
+        // A spike scrolls the section to its end, to see its last rows (`AKYBA_SETTINGS_SCROLL=1`).
+        if std::env::var_os("AKYBA_SETTINGS_SCROLL").is_some() {
+            let scroll = content_scroll.clone();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                scroll.scroll_to_bottom();
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
         // Spikes type a search up front (`AKYBA_SETTINGS_SEARCH=issues`).
         let typed = std::env::var("AKYBA_SETTINGS_SEARCH").unwrap_or_default();
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings").default_value(typed));
@@ -278,6 +311,13 @@ impl SettingsView {
         let phone = cx.observe_global::<crate::phone::PhoneState>(|_, cx| cx.notify());
         // Who each account is logged in as arrives after Settings opens.
         let logins = cx.observe_global::<crate::accounts::Logins>(|_, cx| cx.notify());
+        // Permissions are changed in System Settings: read as Settings opens and again on coming back.
+        crate::permissions::refresh(cx);
+        let activation = cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                crate::permissions::refresh(cx);
+            }
+        });
         // Spikes open a section by name (`AKYBA_SETTINGS_SECTION=keyboard`).
         let section = std::env::var("AKYBA_SETTINGS_SECTION")
             .ok()
@@ -299,6 +339,7 @@ impl SettingsView {
             start_antigravity,
             recording: None,
             note: None,
+            content_scroll,
             status_line: crate::status_line::is_installed(),
             status_line_problem: None,
             account_menu: None,
@@ -306,7 +347,7 @@ impl SettingsView {
                 .into_iter()
                 .chain(ticket_saves)
                 .chain(observed)
-                .chain([phone, logins])
+                .chain([phone, logins, activation])
                 .collect(),
         }
     }
@@ -399,12 +440,69 @@ impl SettingsView {
     fn general(&self, settings: &Settings) -> Vec<Row> {
         let version =
             format!("Akyba {}. It looks for a new version once a day and offers it.", env!("CARGO_PKG_VERSION"));
+        let sound = SOUNDS.iter().position(|(_, name)| *name == settings.needs_you_sound.as_deref()).unwrap_or(0);
         vec![
+            Row::new(
+                Section::General,
+                "Open at login",
+                "Akyba opens when you log in to this Mac.",
+                self.switch("open-at-login", settings.open_at_login, |settings, on| settings.open_at_login = on),
+            ),
+            Row::new(
+                Section::General,
+                "Reopen panes",
+                "A new window opens with the panes it had when Akyba last quit, each agent resumed.",
+                self.switch("reopen-panes", settings.reopen_panes, |settings, on| settings.reopen_panes = on),
+            ),
+            Row::new(
+                Section::General,
+                "Ask before quitting",
+                "While an agent works, quitting asks first.",
+                self.switch("ask-before-quitting", settings.ask_before_quitting, |settings, on| {
+                    settings.ask_before_quitting = on;
+                }),
+            ),
+            Row::new(
+                Section::General,
+                "Keep the Mac awake",
+                "While an agent works, the Mac doesn't go to sleep. The display still may.",
+                self.switch("keep-awake", settings.keep_awake, |settings, on| settings.keep_awake = on),
+            ),
             Row::new(
                 Section::General,
                 "Notifications",
                 "When an agent needs you or finishes while Akyba is in the background, macOS shows a notification. Only in Akyba.app.",
                 self.switch("notifications", settings.notifications, |settings, on| settings.notifications = on),
+            ),
+            Row::new(
+                Section::General,
+                "Sound",
+                "Plays when an agent starts waiting for you and you're not looking at it.",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(len(space::SPACE_1))
+                    .child(
+                        chrome::icon_button("play-sound", "volume-2", true).tooltip(chrome::tip("Play it")).on_click(
+                            move |_, _, _| {
+                                if let Some(name) = SOUNDS[sound].1 {
+                                    play_sound(name);
+                                }
+                            },
+                        ),
+                    )
+                    .child(self.choice(
+                        "needs-you-sound",
+                        &SOUNDS.iter().enumerate().map(|(index, (label, _))| (*label, index)).collect::<Vec<_>>(),
+                        sound,
+                        |settings, index| settings.needs_you_sound = SOUNDS[index].1.map(str::to_owned),
+                    )),
+            ),
+            Row::new(
+                Section::General,
+                "Dock badge",
+                "Akyba's Dock icon says how many agents need you.",
+                self.switch("dock-badge", settings.dock_badge, |settings, on| settings.dock_badge = on),
             ),
             Row::new(
                 Section::General,
@@ -420,12 +518,35 @@ impl SettingsView {
             ),
             Row::new(
                 Section::General,
+                "Show hints",
+                "A short hint the first time you meet something new. Help → Take the tour shows the window again.",
+                self.switch("show-hints", settings.show_hints, |settings, on| settings.show_hints = on),
+            ),
+            Row::new(
+                Section::General,
+                "Check for updates automatically",
+                "Once a day. A new version is offered, never installed without you.",
+                self.switch("check-for-updates", settings.check_for_updates, |settings, on| {
+                    settings.check_for_updates = on;
+                }),
+            ),
+            Row::new(
+                Section::General,
                 "Updates",
                 version,
                 chrome::button("check-updates", "Check now", None, false)
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::CheckForUpdates), cx)),
             ),
         ]
+    }
+
+    /// Each macOS permission Akyba uses or is better with: whether it's given, why it helps, and
+    /// the way to System Settings' page for it (`permissions`, as setup shows them).
+    fn permissions(cx: &App) -> Vec<Row> {
+        crate::permissions::lines(cx)
+            .into_iter()
+            .map(|line| Row::new(Section::Permissions, line.title, line.detail, line.control))
+            .collect()
     }
 
     fn appearance(&self, settings: &Settings) -> Vec<Row> {
@@ -1392,6 +1513,7 @@ impl SettingsView {
             self.workspace.upgrade().map(|workspace| workspace.read(cx).settings().clone()).unwrap_or_default();
         // In the sidebar's order, so a search lists what it finds the same way.
         let mut rows = self.general(&settings);
+        rows.extend(Self::permissions(cx));
         rows.extend(self.appearance(&settings));
         // Agents: which one new panes start, then each agent under its own name.
         rows.extend(Self::new_agents_start(cx));
@@ -1703,8 +1825,10 @@ impl SettingsView {
         let mut nav = div().flex().flex_col().gap(len(space::SPACE_0));
         for section in Section::ALL {
             let selected = !searching && section == self.section;
+            // Groups part at a menu's separator: the faint line, the row's full width, as far from
+            // the row above as from the row below.
             if section.starts_group() {
-                nav = nav.child(div().h(len(space::SPACE_3)));
+                nav = nav.child(div().h(px(1.)).my(len(space::SPACE_2)).bg(chrome::line::inside()));
             }
             nav = nav.child(
                 chrome::track_item(ElementId::Name(format!("section-{}", section.name()).into()), selected)
@@ -1820,6 +1944,7 @@ impl Render for SettingsView {
                 .min_w_0()
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(&self.content_scroll)
                 .ml(len(-space::SPACE_1))
                 .pl(len(space::SPACE_1))
                 .pr(len(space::SPACE_2));

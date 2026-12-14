@@ -5,8 +5,8 @@ use block2::RcBlock;
 use objc2::runtime::Bool;
 use objc2_foundation::{NSBundle, NSError, NSString};
 use objc2_user_notifications::{
-    UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest, UNNotificationSound,
-    UNUserNotificationCenter,
+    UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotificationRequest,
+    UNNotificationSettings, UNNotificationSound, UNUserNotificationCenter,
 };
 
 /// Whether Akyba runs as Akyba.app; outside a bundle the notification center refuses to start.
@@ -31,6 +31,26 @@ fn note(line: &str) {
 fn describe(error: *mut NSError) -> String {
     // SAFETY: AppKit passes a valid NSError or null, alive for the handler's call.
     unsafe { error.as_ref() }.map_or_else(|| "no error".to_owned(), |error| error.localizedDescription().to_string())
+}
+
+/// Whether macOS lets Akyba notify: `Some(true)` allowed, `Some(false)` turned off, `None` not asked
+/// yet, sent once macOS answers. Outside Akyba.app nothing is sent.
+#[expect(unsafe_code, reason = "the completion handler hands the settings over as a pointer")]
+pub fn allowed(answer: async_channel::Sender<Option<bool>>) {
+    if !available() {
+        return;
+    }
+    let done = RcBlock::new(move |settings: std::ptr::NonNull<UNNotificationSettings>| {
+        // SAFETY: the notification center passes settings that live for the handler's call.
+        let status = unsafe { settings.as_ref() }.authorizationStatus();
+        let given = if status == UNAuthorizationStatus::NotDetermined {
+            None
+        } else {
+            Some(status != UNAuthorizationStatus::Denied)
+        };
+        let _ = answer.try_send(given);
+    });
+    UNUserNotificationCenter::currentNotificationCenter().getNotificationSettingsWithCompletionHandler(&done);
 }
 
 /// Asks once for permission; macOS remembers the answer.
