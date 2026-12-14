@@ -217,13 +217,10 @@ fn line(
 /// A reading icon's slot: as wide as the widest drawn, the plug.
 const READING_ICON: f32 = icon::SM;
 
-/// How big a reading's icon is drawn: the bolt at 10, so its ink is as tall as the value's
-/// capitals (its stroke is thickened in its file to match the plug's at 12).
-fn icon_size(name: &str) -> f32 {
-    if name == "bolt" { BOLT } else { icon::SM }
+/// How big a reading's icon is drawn: every one at the small size, drawn to suit it.
+fn icon_size(_name: &str) -> f32 {
+    icon::SM
 }
-
-const BOLT: f32 = 10.; // off-scale: the bolt's 20 units of ink at the capitals' 8.4pt
 
 /// Where a card's lines set their words: the label's baseline and the detail's in a line box, and
 /// the middle of the value's capitals, from the box's top.

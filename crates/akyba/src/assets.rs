@@ -111,8 +111,9 @@ const ICONS: &[(&str, &[u8])] = &[
     ("icons/circle-help.svg", include_bytes!("../assets/icons/circle-help.svg")),
     ("icons/sparkles.svg", include_bytes!("../assets/icons/sparkles.svg")),
     // Where a Mac's power comes from, on its card.
-    // Lucide's zap with its stroke thickened, as it's drawn at 10 so its height is the digits'.
+    // Akyba's own: a slim filled bolt, the digits' capitals tall at 12, its corners square.
     ("icons/bolt.svg", include_bytes!("../assets/icons/bolt.svg")),
+    // Lucide's plug with its body squared off, as Cyberdeck draws its corners.
     ("icons/plug.svg", include_bytes!("../assets/icons/plug.svg")),
     // Akyba's own mark, outside `icons/` so no theme sharpens it.
     ("brand/akyba.svg", include_bytes!("../assets/brand/akyba.svg")),

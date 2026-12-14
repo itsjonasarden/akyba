@@ -116,9 +116,7 @@ private struct Value: View {
             // Where the value's power comes from (the battery charging, on power) as its icon, in
             // its colour, centred on the value's capitals. An icon this app doesn't have is left out.
             if let icon = reading.icon, UIImage(named: icon) != nil {
-                // The bolt a size down, so its ink is the capitals' height; its file thickens its
-                // stroke to match the plug's.
-                AkybaIcon(name: icon, size: icon == "bolt" ? IconSize.inline * 10 / 12 : IconSize.inline)
+                AkybaIcon(name: icon, size: IconSize.inline)
                     .foregroundStyle(ink)
                     .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + capHeight / 2 }
             }
