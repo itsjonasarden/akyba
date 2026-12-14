@@ -5,6 +5,24 @@ Every feature has a button: the arrow beside **New agent** holds the other ways 
 each pane's **⋯** what applies to it, a right click on the repository's tab (or on Files) its worktrees and history, and
 the menu bar lists them all. ⌘⇧P finds any of them by name.
 
+## First run
+
+- **Setup**, the first time Akyba opens on a Mac (never for someone who already uses it, nor after
+  an update): one centred column of steps, each skippable, with Skip all. Your agents: Claude Code,
+  Codex and Antigravity, each Ready, or Install or Log in, which runs the agent's own installer or
+  login in a terminal under the rows, the command and its output in view; the row says Installing…
+  and turns green when it's done (or Didn't install, with Try again). A repository: a recent one,
+  Open folder…, or Clone from GitHub when `gh` is signed in. Your issues: connect a tracker, as
+  Settings → Integrations does, or later. Permissions: as Settings → Permissions shows them. Done
+  opens the repository and starts the tour. Setup left unfinished comes back on the next start.
+- **The tour**: the window dims, and one part at a time stays lit in blue with a card beside it that
+  says what it is: the repositories, the sidebar, groups, New agent, a pane and its state, who needs
+  you, automations, your issues, a simulator for an iPhone app (with Xcode), the status bar, and
+  everything else. Parts not on screen are left out. Next and ← Back, or → and ←; Esc ends it.
+  Help → Take the tour shows it again.
+- **Hints**, once each: the first time an agent waits for you, and the first time your pull requests
+  show. Got it puts one away for good; Settings → General turns them off.
+
 ## Agents
 
 Akyba runs [Claude Code](https://claude.com/claude-code) and
@@ -318,6 +336,13 @@ projects and only the open sprint, Linear's teams and only the open cycle, Click
 where it starts; with nothing chosen, everything assigned to you shows. Pick
 one, and Akyba opens a pane (in its own worktree if you like) and starts your agent on it. Without a
 tracker, New agent starts work you name, and the rest doesn't show up.
+
+## Help
+
+- **Help** (the ? beside Settings at the window's foot, and the menu bar's Help): Take the tour,
+  Getting started, the keyboard shortcuts, what's new in the version you run (its release notes),
+  checking for updates, the documentation, and Report a problem, which opens a new issue on GitHub
+  that asks what happened and says which Akyba, macOS and chip it's about, and nothing else.
 
 ## Looks
 

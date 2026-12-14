@@ -74,5 +74,13 @@ In a review:
 | ⇧⌘↩     | Fill the window with the review |
 | Esc     | Close the review                |
 
-Every shortcut but copy, paste, quit and the review's own can be changed in Settings → Keyboard
-shortcuts.
+In the tour (Help → Take the tour):
+
+| Keys  | What it does    |
+| ----- | --------------- |
+| → / ↩ | Next stop       |
+| ←     | The stop before |
+| Esc   | End the tour    |
+
+Every shortcut but copy, paste, quit, the review's own and the tour's can be changed in Settings →
+Keyboard shortcuts.

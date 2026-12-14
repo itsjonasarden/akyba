@@ -1,11 +1,21 @@
 # Settings
 
-Open them with ⌘, or the gear in the title bar: sections on the left, with a search across all of
-them. They're stored in `~/Library/Application Support/Akyba/settings.json`, along with which
+Open them with ⌘, or the gear in the title bar: sections on the left, in groups parted by a line,
+with a search across all of them. They're stored in `~/Library/Application Support/Akyba/settings.json`, along with which
 panels (sidebar, editor, issues) were showing, so Akyba opens with the same ones.
 
-- **General**: notifications when an agent needs you while Akyba is in the background; the menu bar
-  icon with how many agents wait for you; sharing `.env` and Claude's local files with worktrees; checking for updates now.
+- **General**: open at login; reopening last session's panes (on); asking before quitting while an
+  agent works (on); keeping the Mac awake while one works (off); notifications when an agent needs
+  you while Akyba is in the background; a sound when an agent starts waiting for you (one of macOS's
+  own, off by default, with a button to hear it); the Dock badge with how many agents need you (on);
+  the menu bar icon with how many wait for you; sharing `.env` and Claude's local files with
+  worktrees; hints the first time you meet something new (on); checking for updates automatically,
+  once a day (on), and now.
+- **Permissions**: each macOS permission Akyba uses or works better with, whether it's given, why it
+  helps and Open System Settings on its page: notifications (Allow… while never asked), Full Disk
+  Access (agents read and write anywhere without macOS asking for each folder), the local network
+  (asked the first time Akyba looks for your other Macs) and Developer Tools (optional). Read again
+  whenever Akyba comes to the front.
 - **Appearance**: System, Light or Dark; the text size of terminals and files; the plans' limits in the status bar. Akyba has one theme, Cyberdeck; the theme row shows up here once there's more than one to choose from.
 - **Agents**: which agents Akyba found (Claude Code, Codex, Antigravity: installed and logged in) and which one
   new agents start. Akyba's status line under Claude Code's prompt (model, context, the task list's
