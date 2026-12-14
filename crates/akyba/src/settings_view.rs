@@ -257,6 +257,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let content_scroll = gpui_kit::ScrollHandle::new();
+        Self::check_sign_in(cx);
         // A spike scrolls the section to its end, to see its last rows (`AKYBA_SETTINGS_SCROLL=1`).
         if std::env::var_os("AKYBA_SETTINGS_SCROLL").is_some() {
             let scroll = content_scroll.clone();
@@ -1269,7 +1270,7 @@ impl SettingsView {
     }
 
     /// One tracker's card: connected, who to and Disconnect; or what connects it.
-    fn integration(&self, kind: tracker::Kind, connection: Option<&Connection>) -> Row {
+    fn integration(&self, kind: tracker::Kind, connection: Option<&Connection>, view: &WeakEntity<Self>) -> Row {
         let name = kind.name();
         let status = connection
             .and_then(|connection| {
@@ -1343,31 +1344,57 @@ impl SettingsView {
                 )
                 .wide()
             }
-            tracker::Connect::Cli { .. } => {
+            tracker::Connect::Cli { command } => {
+                // It says what it will do: use the account gh is already signed in to, or how to
+                // sign gh in first. Only GitHub connects through a command line.
+                let tool = command.split(' ').next().unwrap_or(command);
                 let workspace = self.workspace.clone();
-                Row::new(
-                    Section::Integrations,
-                    name,
-                    format!("Uses your gh sign-in. {status}"),
-                    connect("check").on_click(move |_, _, cx| {
-                        let _ = workspace.update(cx, |workspace, cx| workspace.check_tracker(kind, cx));
-                    }),
-                )
+                let view = view.clone();
+                let (detail, control) = match crate::github::sign_in() {
+                    crate::github::SignIn::As(login) => (
+                        format!("Signed in with {tool} as {login}. {status}"),
+                        chrome::button(SharedString::from(format!("use-{name}")), "Use", None, true)
+                            .on_click(move |_, _, cx| {
+                                let _ = workspace.update(cx, |workspace, cx| workspace.check_tracker(kind, cx));
+                            })
+                            .into_any_element(),
+                    ),
+                    crate::github::SignIn::SignedOut => (
+                        format!("Run `{command}` in Terminal. {status}"),
+                        chrome::button(SharedString::from(format!("check-{name}")), "Check again", None, false)
+                            .on_click(move |_, _, cx| {
+                                let _ = view.update(cx, |_, cx| Self::check_sign_in(cx));
+                            })
+                            .into_any_element(),
+                    ),
+                    crate::github::SignIn::Unknown => (format!("Checking {tool}'s sign-in…"), div().into_any_element()),
+                };
+                Row::new(Section::Integrations, name, detail.trim_end().to_owned(), control)
             }
             tracker::Connect::Nothing => Row::new(Section::Integrations, name, status, div()),
         }
+    }
+
+    /// Asks who gh is signed in as, in the background, and shows the answer.
+    fn check_sign_in(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_spawn(async { crate::github::check_sign_in() }).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
     }
 
     /// Integrations: a card for each tracker, any number connected at once. What each repo does
     /// with them is in Repos.
     fn integrations(&self, cx: &mut Context<Self>) -> Vec<Row> {
         let Some(workspace) = self.workspace.upgrade() else { return Vec::new() };
+        let view = cx.weak_entity();
         let workspace_view = workspace.read(cx);
         let state = workspace_view.tracker();
         tracker::Kind::CHOICES
             .iter()
             .filter(|&&kind| kind != tracker::Kind::None)
-            .map(|&kind| self.integration(kind, state.get(kind)))
+            .map(|&kind| self.integration(kind, state.get(kind), &view))
             .collect()
     }
 
@@ -1799,7 +1826,7 @@ impl SettingsView {
                         .text_scale(text::META)
                         .line_height(px(text::META.line_height))
                         .text_color(theme::color(color::INK_MUTED))
-                        .child(row.detail),
+                        .child(chrome::words_with_code(row.detail)),
                 )
             });
         // Each setting its own slab, a few pixels from the next.

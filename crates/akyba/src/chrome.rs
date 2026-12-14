@@ -429,6 +429,28 @@ pub fn list_item(id: impl Into<ElementId>, selected: bool) -> gpui_kit::Stateful
     }
 }
 
+/// Words with a command in backticks ("Run `gh auth login` in Terminal"): the command in the code
+/// font and in ink, the backticks gone, so it reads as something to type.
+pub fn words_with_code(words: impl Into<SharedString>) -> gpui_kit::StyledText {
+    let words: SharedString = words.into();
+    if !words.contains('`') {
+        return gpui_kit::StyledText::new(words);
+    }
+    let mut plain = String::new();
+    let mut code = Vec::new();
+    for (index, part) in words.split('`').enumerate() {
+        let start = plain.len();
+        plain.push_str(part);
+        if index % 2 == 1 {
+            code.push(start..plain.len());
+        }
+    }
+    let ink = gpui_kit::HighlightStyle { color: Some(theme::color(color::INK)), ..Default::default() };
+    gpui_kit::StyledText::new(plain)
+        .with_highlights(code.iter().map(|range| (range.clone(), ink)))
+        .with_font_family_overrides(code.into_iter().map(|range| (range, SharedString::from(akyba_design::font::MONO))))
+}
+
 /// One of several things that are each on or off (a schedule's days): a square as tall as a
 /// control, so a row of them reads as one control. On is the selection's ink outline and fill with
 /// ink words; off is the control's outline, bare, with muted words. Square, its corners uncut: at

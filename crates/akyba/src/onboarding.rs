@@ -169,6 +169,7 @@ impl Setup {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         Self::watch(cx);
+        Self::check_sign_in(cx);
         crate::agent_choice::rescan(cx);
         Self {
             steps: (plan != Plan::Short).then(|| STEPS.to_vec()),
@@ -183,6 +184,15 @@ impl Setup {
             focus,
             _activation: activation,
         }
+    }
+
+    /// Asks who gh is signed in as, in the background, for the issues step's GitHub row.
+    fn check_sign_in(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_spawn(async { crate::github::check_sign_in() }).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
     }
 
     /// The step showing, once the steps are known.
@@ -500,9 +510,25 @@ impl Setup {
         let mut rows = div().flex().flex_col().gap(len(space::SPACE_1));
         for kind in crate::tracker::Kind::CHOICES.iter().copied().filter(|kind| *kind != crate::tracker::Kind::None) {
             let connection = trackers.get(kind).filter(|connection| connection.tracker.is_some());
+            // GitHub says what it will do, as in Settings: use gh's account, or sign gh in first.
+            let gh = matches!(kind.connect(), crate::tracker::Connect::Cli { .. }).then(crate::github::sign_in);
             let control = if let Some(connection) = connection {
                 let who = connection.account.as_ref();
                 status(true, who.map_or_else(|| "Connected".to_owned(), |who| format!("Connected · {who}")))
+            } else if let Some(signed) = gh.clone().filter(|signed| *signed != crate::github::SignIn::Unknown) {
+                let (workspace, view) = (workspace.downgrade(), cx.weak_entity());
+                match signed {
+                    crate::github::SignIn::As(_) => chrome::button(("use-tracker", kind as u64), "Use", None, false)
+                        .on_click(move |_, _, cx| {
+                            let _ = workspace.update(cx, |workspace, cx| workspace.check_tracker(kind, cx));
+                        })
+                        .into_any_element(),
+                    _ => chrome::button(("check-tracker", kind as u64), "Check again", None, false)
+                        .on_click(move |_, _, cx| {
+                            let _ = view.update(cx, |_, cx| Self::check_sign_in(cx));
+                        })
+                        .into_any_element(),
+                }
             } else {
                 // Connecting is Settings → Integrations' own, over setup.
                 let workspace = workspace.downgrade();
@@ -518,7 +544,12 @@ impl Setup {
                 crate::tracker::Connect::Token { .. } => "With a personal token, kept only on this Mac.".to_owned(),
                 crate::tracker::Connect::Site { .. } => "With your site, email and an API token.".to_owned(),
                 crate::tracker::Connect::Cli { command } => {
-                    format!("Through {}'s sign-in.", command.split(' ').next().unwrap_or(command))
+                    let tool = command.split(' ').next().unwrap_or(command);
+                    match &gh {
+                        Some(crate::github::SignIn::As(login)) => format!("Signed in with {tool} as {login}."),
+                        Some(crate::github::SignIn::SignedOut) => format!("Run `{command}` in Terminal."),
+                        _ => format!("Checking {tool}'s sign-in…"),
+                    }
                 }
                 crate::tracker::Connect::Nothing => "Made-up issues, to try Akyba with.".to_owned(),
             };
@@ -773,7 +804,7 @@ fn row(
                         .text_scale(text::META)
                         .line_height(px(text::META.line_height))
                         .text_color(theme::color(color::INK_MUTED))
-                        .child(detail.into()),
+                        .child(chrome::words_with_code(detail.into())),
                 ),
         )
         .child(div().flex_none().child(control))

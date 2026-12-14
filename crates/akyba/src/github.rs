@@ -75,6 +75,33 @@ pub fn known_ready() -> bool {
 
 static READY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
+/// Who `gh` is signed in as. Settings and setup ask as they open, so GitHub's card can say what
+/// turning it on will do.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum SignIn {
+    /// Not asked yet, or still asking.
+    #[default]
+    Unknown,
+    SignedOut,
+    As(String),
+}
+
+/// What `check_sign_in` last found, without asking (for the main thread).
+pub fn sign_in() -> SignIn {
+    SIGNED_IN_AS.lock().map(|known| known.clone()).unwrap_or_default()
+}
+
+/// Asks `gh` who it's signed in as and keeps the answer (off the main thread: it runs `gh`).
+pub fn check_sign_in() {
+    use crate::tracker::Tracker as _;
+    let found = GitHubIssues.account().ok().filter(|login| !login.is_empty()).map_or(SignIn::SignedOut, SignIn::As);
+    if let Ok(mut known) = SIGNED_IN_AS.lock() {
+        *known = found;
+    }
+}
+
+static SIGNED_IN_AS: std::sync::Mutex<SignIn> = std::sync::Mutex::new(SignIn::Unknown);
+
 /// Which repos have a remote on GitHub, once asked: a repo only on this Mac has no pull requests.
 static ON_GITHUB: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, bool>>> =
     std::sync::LazyLock::new(Default::default);

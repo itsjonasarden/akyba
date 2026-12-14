@@ -49,8 +49,9 @@ panels (sidebar, editor, issues) were showing, so Akyba opens with the same ones
   line numbers, indent guides, visible whitespace, tab width.
 - **Integrations** (optional): where issues come from: ClickUp, GitHub Issues, Jira and Linear,
   each with its own Connect, any number at once. For ClickUp and Linear your API key, for Jira your
-  site, email and API token, kept in a file only you can read; GitHub Issues uses `gh`'s own
-  sign-in.
+  site, email and API token, kept in a file only you can read. GitHub Issues uses `gh`'s own
+  sign-in: its card says which account gh is signed in as, and Use turns it on; if gh isn't signed
+  in, it says to run `gh auth login` in Terminal, then Check again.
 - **Phone** (off until you turn it on): Akyba on your phone, over Tailscale. Each phone asks once and
   you allow it in a dialog, or scans the QR code shown here, which lets it in without asking; the phones allowed are listed here, and removing one lets it go at once.
   Also in the menu bar: Akyba → Connect Phone….

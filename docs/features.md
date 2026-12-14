@@ -340,7 +340,7 @@ has: status, priority, due date, its grouping (ClickUp's spaces, GitHub's reposi
 tag. ClickUp and Linear take a personal API key, and Jira your site, email and an API token; Create a
 token opens the page that makes one. With more than one connected, the panel has a section per
 tracker and New agent names each issue's tracker; the same key in two trackers stays two issues (Jira shows your
-open issues, by project and issue type, the square blue while one is in progress). GitHub Issues uses `gh`'s sign-in (`gh auth login`) and shows
+open issues, by project and issue type, the square blue while one is in progress). GitHub Issues uses the account `gh` is already signed in to (Settings and setup name it; Use turns it on, or they say to run `gh auth login` first) and shows
 the open issues assigned to you in every repository; an issue's branch is its number and title
 (`12-filter-on-every-list-page`). Each repository can keep to its own issues in each tracker (Settings → Integrations): Jira's
 projects and only the open sprint, Linear's teams and only the open cycle, ClickUp's spaces, and on GitHub the repository's own issues, which is
