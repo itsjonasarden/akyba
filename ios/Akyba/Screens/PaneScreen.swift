@@ -71,6 +71,9 @@ struct PaneScreen: View {
                              },
                              openAgent: { agentsShown = $0 })
                         .panel(ring: ring(pane?.state))
+                        // A tap in the conversation puts the keyboard away, as Messages does; the
+                        // links and buttons in it still get their own taps.
+                        .simultaneousGesture(TapGesture().onEnded { if writing { writing = false } })
                 } else {
                     TerminalSurface(pane: model.paneID, session: session, palette: theme.palette)
                         .padding(Spacing.iconGap)
@@ -179,7 +182,7 @@ struct PaneScreen: View {
                 }
             }
         }
-        .sheet(item: $picture) { PictureSheet(picture: $0) }
+        .fullScreenCover(item: $picture) { PictureSheet(picture: $0) }
         // Anything dragged in (a screenshot's thumbnail, a photo or a file from another app) goes
         // with the next message, as one picked does.
         .onDrop(of: [.data], isTargeted: $dropping) { dropped($0, agent: pane?.agent != nil) }
