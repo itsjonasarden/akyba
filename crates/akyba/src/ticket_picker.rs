@@ -13,7 +13,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::{
     App, AppContext as _, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px, rgb,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::theme::TypeScale as _;
@@ -517,23 +517,25 @@ fn row(workspace: &Entity<Workspace>, ticket: &Ticket, alt: bool, top: bool, cx:
         })
 }
 
-/// A dot in the status's own colour in the tracker, so statuses read as they do there.
+/// A dot for the status in Akyba's own colours: the tracker's colour moved to the nearest of
+/// blue, orange, green, red or grey, so statuses read alike in every tracker and each appearance
+/// has one set.
 pub fn status_dot(ticket: &Ticket) -> impl IntoElement {
-    let colour = ticket
-        .status_color
-        .as_deref()
-        .and_then(|hex| u32::from_str_radix(hex.trim_start_matches('#'), 16).ok())
-        .map_or_else(
-            || {
-                // A tracker that gives a stage, not a colour, is drawn in Akyba's own: blue while it's
-                // being worked on, neutral otherwise (green means your turn, so a done ticket
-                // doesn't borrow it).
-                theme::color(match ticket.stage {
-                    Some(Stage::Doing) => color::BLUE,
-                    Some(Stage::ToDo | Stage::Done) | None => color::INK_FAINT,
-                })
-            },
-            |value| rgb(value).into(),
-        );
+    use akyba_core::status_hue::{self, Hue};
+    let hue = ticket.status_color.as_deref().and_then(status_hue::of).unwrap_or(
+        // A tracker that gives a stage, not a colour: blue while it's being worked on, neutral
+        // otherwise (green means your turn, so a done ticket doesn't borrow it).
+        match ticket.stage {
+            Some(Stage::Doing) => Hue::Blue,
+            Some(Stage::ToDo | Stage::Done) | None => Hue::Neutral,
+        },
+    );
+    let colour = theme::color(match hue {
+        Hue::Blue => color::BLUE,
+        Hue::Orange => color::ORANGE,
+        Hue::Green => color::GREEN,
+        Hue::Red => color::RED,
+        Hue::Neutral => color::INK_FAINT,
+    });
     div().flex_none().size(px(akyba_design::size::DOT_LARGE)).map(crate::chrome::pill).bg(colour)
 }
