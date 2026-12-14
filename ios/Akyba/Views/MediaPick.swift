@@ -4,13 +4,15 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// A photo or video picked on the phone, ready to send: its bytes, a name and its type. A video
-/// is made small first (720p H.264), so it travels well over the tailnet.
+/// Something picked on the phone, ready to send: a file of the app's own (in a folder of its own,
+/// under its name), its type, and a small picture for a photo's chip. A video is made small first
+/// (720p H.264), so it travels well over the tailnet.
 enum MediaPick {
     struct Ready {
-        let data: Data
+        let url: URL
         let name: String
         let mime: String
+        var thumbnail: UIImage?
     }
 
     static func load(_ item: PhotosPickerItem) async -> Ready? {
@@ -18,26 +20,54 @@ enum MediaPick {
         if types.contains(where: { $0.conforms(to: .movie) }) {
             guard let movie = try? await item.loadTransferable(type: Movie.self) else { return nil }
             defer { try? FileManager.default.removeItem(at: movie.url) }
-            guard let small = await smaller(movie.url), let data = try? Data(contentsOf: small) else { return nil }
-            try? FileManager.default.removeItem(at: small)
-            return Ready(data: data, name: "Video.mp4", mime: "video/mp4")
+            let out = Attachments.place(for: "Video.mp4")
+            guard await smaller(movie.url, to: out) else { return nil }
+            return Ready(url: out, name: "Video.mp4", mime: "video/mp4")
         }
         guard let data = try? await item.loadTransferable(type: Data.self) else { return nil }
         let type = types.first { $0.conforms(to: .image) } ?? .jpeg
-        let ending = type.preferredFilenameExtension ?? "jpg"
-        return Ready(data: data, name: "Photo.\(ending)", mime: type.preferredMIMEType ?? "image/jpeg")
+        return photo(data, type: type)
     }
 
-    /// The video at 720p, H.264 in MP4.
-    private static func smaller(_ url: URL) async -> URL? {
+    /// A photo's bytes (from the library or the camera) as a file to send.
+    static func photo(_ data: Data, type: UTType) -> Ready? {
+        let name = "Photo.\(type.preferredFilenameExtension ?? "jpg")"
+        let url = Attachments.place(for: name)
+        guard (try? data.write(to: url)) != nil else { return nil }
+        let thumbnail = UIImage(data: data)?.preparingThumbnail(of: CGSize(width: 96, height: 96))
+        return Ready(url: url, name: name, mime: type.preferredMIMEType ?? "image/jpeg", thumbnail: thumbnail)
+    }
+
+    /// A file from Files (or dropped from another app) copied to the app's own, under its name;
+    /// nil when it can't be read. Blocks: call it off the main thread.
+    nonisolated static func copy(_ url: URL, scoped: Bool) -> Ready? {
+        let reading = scoped && url.startAccessingSecurityScopedResource()
+        defer { if reading { url.stopAccessingSecurityScopedResource() } }
+        let name = url.lastPathComponent
+        let out = Attachments.place(for: name)
+        guard (try? FileManager.default.copyItem(at: url, to: out)) != nil else { return nil }
+        let type = UTType(filenameExtension: url.pathExtension)
+        let mime = type?.preferredMIMEType ?? "application/octet-stream"
+        return Ready(url: out, name: name, mime: mime)
+    }
+
+    /// A file's size and type before it's copied, to refuse one too big without copying it.
+    nonisolated static func measure(_ url: URL, scoped: Bool) -> (size: Int, mime: String) {
+        let reading = scoped && url.startAccessingSecurityScopedResource()
+        defer { if reading { url.stopAccessingSecurityScopedResource() } }
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        return (size, UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream")
+    }
+
+    /// The video at 720p, H.264 in MP4, written to `out`.
+    private static func smaller(_ url: URL, to out: URL) async -> Bool {
         let asset = AVURLAsset(url: url)
-        guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1280x720) else { return nil }
-        let out = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".mp4")
+        guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1280x720) else { return false }
         do {
             try await export.export(to: out, as: .mp4)
-            return out
+            return true
         } catch {
-            return nil
+            return false
         }
     }
 

@@ -51,7 +51,7 @@ targets:
         UILaunchScreen: {}
         # Only HTTPS/TLS and CryptoKit (sealing our own pushes): exempt, so no export questions per build.
         ITSAppUsesNonExemptEncryption: false
-        NSCameraUsageDescription: To scan the code your Mac shows, which adds it.
+        NSCameraUsageDescription: To scan the code your Mac shows, which adds it, and to take photos for your agents.
         NSLocalNetworkUsageDescription: To reach your Macs directly when they are on this Wi-Fi.
         # Macs with Akyba's phone access on announce themselves with their tailnet name.
         NSBonjourServices:

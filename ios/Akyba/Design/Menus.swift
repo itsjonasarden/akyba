@@ -70,6 +70,10 @@ final class Menus {
         var edge: Edge
         /// As wide as the cards, edge to edge, for lists of panes.
         var wide = false
+        /// Over what opened it, for a button at the bottom of the screen (the message box's paperclip):
+        /// its left edge on the button's, its icons centred on the button's column at the button's
+        /// own icon size, its words where the box's start.
+        var above = false
     }
 
     /// A question before something that can't be undone: what it costs, Cancel, and the action.
@@ -88,8 +92,8 @@ final class Menus {
     /// from where it really is.
     var openOnAppear: String?
 
-    func show(_ entries: [Entry], from anchor: CGRect, edge: Edge = .trailing, wide: Bool = false) {
-        open = Open(entries: entries, anchor: anchor, edge: edge, wide: wide)
+    func show(_ entries: [Entry], from anchor: CGRect, edge: Edge = .trailing, wide: Bool = false, above: Bool = false) {
+        open = Open(entries: entries, anchor: anchor, edge: edge, wide: wide, above: above)
     }
 
     func close() {
@@ -114,6 +118,7 @@ struct MenuButton<Label: View>: View {
     @State private var frame = CGRect.zero
     var edge: Menus.Edge = .trailing
     var wide = false
+    var above = false
     /// The name scripted screenshots open it by (`-akybaShowMenu`).
     var testName: String?
     var accessibilityLabel: String
@@ -121,19 +126,19 @@ struct MenuButton<Label: View>: View {
     @ViewBuilder var label: Label
 
     var body: some View {
-        Button { menus.show(entries(), from: frame, edge: edge, wide: wide) } label: { label }
+        Button { menus.show(entries(), from: frame, edge: edge, wide: wide, above: above) } label: { label }
             .buttonStyle(.plain)
             .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }, action: { new in
                 frame = new
                 if let testName, menus.openOnAppear == testName, new.width > 0 {
                     menus.openOnAppear = nil
-                    Task { menus.show(entries(), from: new, edge: edge, wide: wide) }
+                    Task { menus.show(entries(), from: new, edge: edge, wide: wide, above: above) }
                 }
             })
             .onChange(of: menus.openOnAppear) { _, name in
                 if let testName, name == testName, frame.width > 0 {
                     menus.openOnAppear = nil
-                    menus.show(entries(), from: frame, edge: edge, wide: wide)
+                    menus.show(entries(), from: frame, edge: edge, wide: wide, above: above)
                 }
             }
             .accessibilityLabel(Text(accessibilityLabel))
@@ -164,17 +169,20 @@ private struct MenuHost: ViewModifier {
                                 .onTapGesture { menus.close() }
                                 .accessibilityLabel(Text("Close menu"))
                                 .accessibilityAddTraits(.isButton)
-                            MenuPanel(entries: open.entries) { menus.close() }
+                            MenuPanel(entries: open.entries, column: open.above ? anchor.width : nil) { menus.close() }
                                 // As wide as its longest line, like the Mac's menus, within the screen.
                                 .frame(minWidth: open.wide ? root.size.width - Spacing.edge * 2 : 200, maxWidth: root.size.width - Spacing.edge * 2)
                                 .fixedSize(horizontal: !open.wide, vertical: true)
                                 // Top-aligned: a taller box would centre the panel in it, away from what opened it.
-                                .frame(maxHeight: root.size.height * 0.7, alignment: .top)
+                                // Above what opened it, it's bottom-aligned instead, so it ends there.
+                                .frame(maxHeight: root.size.height * 0.7, alignment: open.above ? .bottom : .top)
                                 .alignmentGuide(.leading) { panel in
-                                    let x = open.wide ? Spacing.edge : trailing ? right - origin.x - panel.width : left - origin.x
+                                    let x = open.wide ? Spacing.edge : open.above ? anchor.minX - origin.x : trailing ? right - origin.x - panel.width : left - origin.x
                                     return -min(max(x, 16), width - panel.width - 16)
                                 }
-                                .alignmentGuide(.top) { _ in -(anchor.maxY - origin.y + 4) }
+                                .alignmentGuide(.top) { panel in
+                                    open.above ? -(anchor.minY - origin.y - 4 - panel.height) : -(anchor.maxY - origin.y + 4)
+                                }
                         }
                         .accessibilityAddTraits(.isModal)
                         .accessibilityAction(.escape) { menus.close() }
@@ -197,6 +205,8 @@ private struct MenuHost: ViewModifier {
 private struct MenuPanel: View {
     @Environment(\.theme) private var theme
     let entries: [Menus.Entry]
+    /// The icon column's width when the menu lines up with the button that opened it.
+    var column: CGFloat?
     let close: () -> Void
 
     var body: some View {
@@ -209,7 +219,7 @@ private struct MenuPanel: View {
                             close()
                             item.action()
                         } label: {
-                            MenuRow(item: item)
+                            MenuRow(item: item, column: column)
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
@@ -264,14 +274,20 @@ private struct MenuPanel: View {
 private struct MenuRow: View {
     @Environment(\.theme) private var theme
     let item: Menus.Item
+    var column: CGFloat?
 
     var body: some View {
         let tint = item.role == .destructive ? theme.palette.red.color : theme.palette.ink.color
-        HStack(spacing: Spacing.iconGap) {
+        HStack(spacing: column == nil ? Spacing.iconGap : 0) {
             if let state = item.state {
                 StateMark(state: state).frame(width: IconSize.control)
             } else if let square = item.square {
                 Rectangle().fill(square).frame(width: Size.stateMark, height: Size.stateMark).frame(width: IconSize.control)
+            } else if let icon = item.icon, let column {
+                // On the opening button's column, at its icon's size.
+                AkybaIcon(name: icon, size: IconSize.inline)
+                    .foregroundStyle(item.iconTint ?? tint)
+                    .frame(width: column)
             } else if let icon = item.icon {
                 AkybaIcon(name: icon, size: IconSize.control)
                     .foregroundStyle(item.iconTint ?? tint)
@@ -291,7 +307,8 @@ private struct MenuRow: View {
             }
         }
         .foregroundStyle(tint)
-        .padding(.horizontal, Spacing.edge)
+        .padding(.leading, column == nil ? Spacing.edge : 0)
+        .padding(.trailing, Spacing.edge)
         .frame(minHeight: Size.row)
         .contentShape(Rectangle())
         .accessibilityAddTraits(item.checked ? .isSelected : [])

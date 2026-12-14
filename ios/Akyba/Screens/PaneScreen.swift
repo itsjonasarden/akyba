@@ -105,15 +105,6 @@ struct PaneScreen: View {
                     .padding(.bottom, Spacing.between)
                     .accessibilityLabel(Text("Opening \(receiving.name)"))
             }
-            if let sending = session.sending {
-                HStack(spacing: Spacing.between) {
-                    ProgressView(value: sending.progress).tint(theme.palette.blue.color)
-                    Button(String(localized: "Cancel")) { session.cancelUpload() }.buttonStyle(.akyba)
-                }
-                .padding(.horizontal, Spacing.edge)
-                .padding(.bottom, Spacing.between)
-                .accessibilityLabel(Text("Sending \(sending.name)"))
-            }
             if let banner = model.banner ?? session.notice.map({ Model.Banner(icon: "circle-x", words: $0, tint: .red) }) {
                 BannerLine(banner: banner)
                     .padding(.horizontal, Spacing.edge)
@@ -124,20 +115,17 @@ struct PaneScreen: View {
                     .padding(.horizontal, Spacing.edge + 2)
                     .padding(.bottom, Spacing.chip)
             }
-            if let attached = session.attached[model.paneID], !attached.isEmpty {
-                AttachedRow(attachments: attached)
-                    .padding(.horizontal, Spacing.edge)
-                    .padding(.bottom, Spacing.between)
-            }
+            attachmentRow
             Composer(
                 text: $model.draft,
                 placeholder: pane?.agent == nil ? String(localized: "Run a command…") : String(localized: "Message \(pane?.name ?? "")…"),
                 working: pane?.state == .working,
-                attachments: !(session.attached[model.paneID] ?? []).isEmpty,
+                attachments: session.attachments.ready(in: model.paneID),
+                uploading: session.attachments.sending(in: model.paneID),
                 writing: $writing,
                 send: send,
                 stop: { if model.mayStop { session.stop(model.paneID) } },
-                attach: pane?.agent == nil ? nil : { picking = true }
+                attach: attachOffer(pane)
             )
             .padding(.horizontal, Spacing.edge)
             .padding(.bottom, Spacing.between)
@@ -153,18 +141,15 @@ struct PaneScreen: View {
             try? await Task.sleep(for: .seconds(2))
             menus.openOnAppear = UserDefaults.standard.string(forKey: "akybaShowMenu")
             if UserDefaults.standard.bool(forKey: "akybaShowCommands") { model.draft = "/" }
+            // `-akybaShowAttachments`: a row of attachments in each kind and stage.
+            if UserDefaults.standard.bool(forKey: "akybaShowAttachments") { session.attachments.showcase(in: model.paneID) }
             // `-akybaShowAgent <id>` opens that subagent's conversation.
             if let id = UserDefaults.standard.string(forKey: "akybaShowAgent") {
                 agentsShown = session.conversations[model.paneID]?.agents.first { $0.id == id }
             }
         }
         .quickLookPreview($preview)
-        .photosPicker(isPresented: $picking, selection: $picked, matching: .any(of: [.images, .videos]))
-        .onChange(of: picked) { _, item in
-            guard let item else { return }
-            picked = nil
-            Task { await send(item) }
-        }
+        .modifier(attachPickers)
         .fullScreenCover(item: $page) { PageView(url: $0.url) }
         // Typing "/" first in the box lists the agent's commands, as Claude Code and Codex do.
         .onChange(of: model.draft) { _, draft in
@@ -195,20 +180,9 @@ struct PaneScreen: View {
             }
         }
         .sheet(item: $picture) { PictureSheet(picture: $0) }
-        // A picture dragged in (a screenshot's thumbnail, a photo from another app) goes to the
-        // agent as one picked from the library does.
-        .onDrop(of: [.image], isTargeted: $dropping) { providers in
-            guard pane?.agent != nil else { return false }
-            for provider in providers {
-                provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
-                    guard let data else { return }
-                    let mime = UTType(provider.registeredTypeIdentifiers.first ?? "")?.preferredMIMEType ?? "image/png"
-                    let ext = UTType(mimeType: mime)?.preferredFilenameExtension ?? "png"
-                    Task { @MainActor in session.upload(data, name: provider.suggestedName.map { $0 + "." + ext } ?? "Screenshot.\(ext)", mime: mime, to: model.paneID) }
-                }
-            }
-            return true
-        }
+        // Anything dragged in (a screenshot's thumbnail, a photo or a file from another app) goes
+        // with the next message, as one picked does.
+        .onDrop(of: [.data], isTargeted: $dropping) { dropped($0, agent: pane?.agent != nil) }
         .overlay {
             if dropping {
                 Rectangle().strokeBorder(theme.palette.blue.color, lineWidth: 2).ignoresSafeArea().allowsHitTesting(false)
@@ -245,24 +219,108 @@ struct PaneScreen: View {
     /// The Mac didn't answer for the conversation (an older Akyba): the terminal instead.
     @State private var chatUnavailable = false
     @State private var picking = false
-    @State private var picked: PhotosPickerItem?
+    @State private var importing = false
+    @State private var shooting = false
 
     /// The agent's slash commands, from the bottom; one goes into the message box. Known ones show
     /// at once while the Mac reads them again.
-    /// A picked photo goes at once; a big video over mobile data asks first.
-    private func send(_ item: PhotosPickerItem) async {
-        guard let ready = await MediaPick.load(item) else {
-            session.notice = String(localized: "That couldn't be read.")
-            return
-        }
+    /// Anything dragged in (a screenshot's thumbnail, a photo or a file from another app) goes with
+    /// the next message, as one picked does.
+    private func dropped(_ providers: [NSItemProvider], agent: Bool) -> Bool {
+        guard agent else { return false }
         let pane = model.paneID
-        if ready.mime.hasPrefix("video/"), ready.data.count > 50_000_000, await MediaPick.onCellular() {
-            let size = ByteCountFormatter.string(fromByteCount: Int64(ready.data.count), countStyle: .file)
-            menus.confirm(String(localized: "Send \(size) over mobile data?"), words: String(localized: "It's a big video. On Wi-Fi it goes faster and costs nothing."), action: String(localized: "Send")) {
-                session.upload(ready.data, name: ready.name, mime: ready.mime, to: pane)
+        let attachments = session.attachments
+        for provider in providers {
+            guard let type = provider.registeredTypeIdentifiers.first else { continue }
+            _ = provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
+                // The file is only there during this call: copied now.
+                guard let url, let ready = MediaPick.copy(url, scoped: false) else { return }
+                Task { @MainActor in
+                    let thumbnail = ready.mime.hasPrefix("image/") ? Attachments.thumbnail(of: ready.url) : nil
+                    attachments.add(ready.url, name: ready.name, mime: ready.mime, thumbnail: thumbnail, to: pane)
+                }
+            }
+        }
+        return true
+    }
+
+    private var attachPickers: AttachPickers {
+        AttachPickers(
+            photos: $picking,
+            files: $importing,
+            camera: $shooting,
+            photosPicked: { items in Task { await attach(items) } },
+            filesPicked: { urls in Task { await attach(urls, scoped: true) } },
+            photoTaken: { ready in
+                session.attachments.add(ready.url, name: ready.name, mime: ready.mime, thumbnail: ready.thumbnail, to: model.paneID)
+            }
+        )
+    }
+
+    @ViewBuilder private var attachmentRow: some View {
+        let attached = session.attachments.items(in: model.paneID)
+        if !attached.isEmpty {
+            AttachmentRow(items: attached) { session.attachments.remove($0, from: model.paneID) }
+                .padding(.bottom, Spacing.between)
+        }
+    }
+
+    /// The paperclip's choices, for a pane with an agent; a shell's message box has none.
+    private func attachOffer(_ pane: Pane?) -> (() -> [Menus.Entry])? {
+        guard pane?.agent != nil else { return nil }
+        return { attachMenu() }
+    }
+
+    /// What the paperclip offers: the photo library, the camera when there is one, and Files.
+    private func attachMenu() -> [Menus.Entry] {
+        var entries: [Menus.Entry] = [.item(.init(icon: "image", title: String(localized: "Photos")) { picking = true })]
+        if CameraPick.available {
+            entries.append(.item(.init(icon: "camera", title: String(localized: "Camera")) { shooting = true }))
+        }
+        entries.append(.item(.init(icon: "files", title: String(localized: "Files")) { importing = true }))
+        return entries
+    }
+
+    /// Picked photos and videos, in the order picked.
+    private func attach(_ items: [PhotosPickerItem]) async {
+        for item in items {
+            guard let ready = await MediaPick.load(item) else {
+                session.notice = String(localized: "That couldn't be read.")
+                continue
+            }
+            await add(ready)
+        }
+    }
+
+    /// Files from Files or dropped from another app: one too big shows as such without being copied.
+    private func attach(_ urls: [URL], scoped: Bool) async {
+        let pane = model.paneID
+        for url in urls {
+            let measured = await Task.detached { MediaPick.measure(url, scoped: scoped) }.value
+            if Attachments.refusal(size: measured.size, mime: measured.mime) != nil {
+                session.attachments.refuse(name: url.lastPathComponent, size: measured.size, mime: measured.mime, in: pane)
+                continue
+            }
+            guard var ready = await Task.detached(operation: { MediaPick.copy(url, scoped: scoped) }).value else {
+                session.notice = String(localized: "That couldn't be read.")
+                continue
+            }
+            if ready.mime.hasPrefix("image/") { ready.thumbnail = Attachments.thumbnail(of: ready.url) }
+            await add(ready)
+        }
+    }
+
+    /// Into the row; something big over mobile data asks first.
+    private func add(_ ready: MediaPick.Ready) async {
+        let pane = model.paneID
+        let size = (try? ready.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        if size > 50_000_000, await MediaPick.onCellular() {
+            let words = ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
+            menus.confirm(String(localized: "Send \(words) over mobile data?"), words: String(localized: "It's a big file. On Wi-Fi it goes faster and costs nothing."), action: String(localized: "Send")) {
+                session.attachments.add(ready.url, name: ready.name, mime: ready.mime, thumbnail: ready.thumbnail, to: pane)
             }
         } else {
-            session.upload(ready.data, name: ready.name, mime: ready.mime, to: pane)
+            session.attachments.add(ready.url, name: ready.name, mime: ready.mime, thumbnail: ready.thumbnail, to: pane)
         }
     }
 
@@ -280,7 +338,8 @@ struct PaneScreen: View {
 
     private func send() {
         let text = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !(session.attached[model.paneID] ?? []).isEmpty else { return }
+        let attachments = session.attachments
+        guard !attachments.sending(in: model.paneID), !text.isEmpty || attachments.ready(in: model.paneID) else { return }
         session.message(text, to: model.paneID)
         model.draft = ""
         model.sent()
@@ -603,25 +662,25 @@ private struct Composer: View {
     @Binding var text: String
     let placeholder: String
     let working: Bool
-    /// Pictures wait to go: sending works without words.
+    /// Attachments are ready: sending works without words.
     var attachments = false
+    /// Attachments are still on their way: the message waits for them.
+    var uploading = false
     var writing: FocusState<Bool>.Binding
     let send: () -> Void
     let stop: () -> Void
-    /// A photo or video for the agent.
-    var attach: (() -> Void)?
+    /// What the paperclip offers: photos, the camera, files.
+    var attach: (() -> [Menus.Entry])?
 
     var body: some View {
         let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachments
         HStack(alignment: .bottom, spacing: 0) {
             if let attach {
-                Button(action: attach) {
-                    AkybaIcon(name: "image", size: IconSize.inline)
+                MenuButton(edge: .leading, above: true, testName: "attach", accessibilityLabel: String(localized: "Attach")) { attach() } label: {
+                    AkybaIcon(name: "paperclip", size: IconSize.inline)
                         .foregroundStyle(theme.palette.inkMuted.color)
                         .frame(width: Size.target, height: Size.target)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("Photo or video"))
             }
             TextField(text: $text, prompt: Text(placeholder).foregroundStyle(theme.palette.inkFaint.color), axis: .vertical) { Text(placeholder) }
                 .textStyle(.body)
@@ -645,11 +704,11 @@ private struct Composer: View {
             } else {
                 Button(action: send) {
                     AkybaIcon(name: "return", size: IconSize.control)
-                        .foregroundStyle(hasText ? theme.palette.blue.color : theme.palette.inkFaint.color)
+                        .foregroundStyle(hasText && !uploading ? theme.palette.blue.color : theme.palette.inkFaint.color)
                         .frame(width: Size.target, height: Size.target)
                 }
                 .buttonStyle(.plain)
-                .disabled(!hasText)
+                .disabled(!hasText || uploading)
                 .accessibilityLabel(Text("Send"))
                 .accessibilityIdentifier("send")
             }
@@ -672,36 +731,106 @@ struct PageLink: Identifiable {
     var id: URL { url }
 }
 
-/// The pictures and videos sent to the pane since the last message: they wait in the agent's
-/// message box on the Mac and go with what you write next.
-private struct AttachedRow: View {
+/// Where the paperclip's choices open: the photo library (several, in the order picked), Files (any
+/// kind, several) and the camera.
+private struct AttachPickers: ViewModifier {
+    @Binding var photos: Bool
+    @Binding var files: Bool
+    @Binding var camera: Bool
+    let photosPicked: ([PhotosPickerItem]) -> Void
+    let filesPicked: ([URL]) -> Void
+    let photoTaken: (MediaPick.Ready) -> Void
+    @State private var picked: [PhotosPickerItem] = []
+
+    func body(content: Content) -> some View {
+        content
+            .photosPicker(isPresented: $photos, selection: $picked, maxSelectionCount: 10, selectionBehavior: .ordered, matching: .any(of: [.images, .videos]))
+            .onChange(of: picked) { _, items in
+                guard !items.isEmpty else { return }
+                picked = []
+                photosPicked(items)
+            }
+            .fileImporter(isPresented: $files, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
+                if case .success(let urls) = result { filesPicked(urls) }
+            }
+            .fullScreenCover(isPresented: $camera) {
+                CameraPick { data in
+                    camera = false
+                    if let data, let ready = MediaPick.photo(data, type: .jpeg) { photoTaken(ready) }
+                }
+                .ignoresSafeArea()
+            }
+    }
+}
+
+/// What goes with the next message, as chips in the order they go: each kind's icon (a photo's
+/// own picture), the name and the size, and an x to take it off. One on its way draws a blue line
+/// along its bottom; one refused turns red, with the Mac's words under the row.
+private struct AttachmentRow: View {
     @Environment(\.theme) private var theme
-    let attachments: [MacSession.Attachment]
+    let items: [Attachments.Item]
+    let remove: (String) -> Void
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: Spacing.between) {
-                ForEach(attachments) { attachment in
-                    Group {
-                        if let data = attachment.thumbnail, let image = UIImage(data: data) {
-                            Image(uiImage: image).resizable().scaledToFill()
-                        } else {
-                            AkybaIcon(name: attachment.video ? "camera" : "image", size: IconSize.control)
-                                .foregroundStyle(theme.palette.inkMuted.color)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .background(Color.tone(Tone.pressed))
-                        }
-                    }
-                    .frame(width: 52, height: 52)
-                    .clipped()
-                    .overlay(Rectangle().strokeBorder(theme.palette.line.color, lineWidth: 1))
-                    .accessibilityLabel(Text(attachment.name))
+        VStack(alignment: .leading, spacing: Spacing.between) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Spacing.chip) {
+                    ForEach(items) { AttachmentChip(item: $0) { remove($0) } }
                 }
-                Text("^[\(attachments.count) attachment](inflect: true), sent with your message")
-                    .textStyle(.secondary)
-                    .foregroundStyle(theme.palette.inkFaint.color)
+                .padding(.horizontal, Spacing.edge)
+            }
+            if let words = items.lazy.compactMap(\.failure).first {
+                BannerLine(banner: .init(icon: "circle-x", words: words, tint: .red))
+                    .padding(.horizontal, Spacing.edge)
             }
         }
+    }
+}
+
+private struct AttachmentChip: View {
+    @Environment(\.theme) private var theme
+    let item: Attachments.Item
+    let remove: (String) -> Void
+
+    var body: some View {
+        let failed = item.failure != nil
+        HStack(spacing: 6) {
+            if let thumbnail = item.thumbnail, !failed {
+                Image(uiImage: thumbnail).resizable().scaledToFill()
+                    .frame(width: IconSize.control, height: IconSize.control)
+                    .clipped()
+            } else {
+                AkybaIcon(name: failed ? "circle-x" : item.icon, size: IconSize.inline)
+                    .foregroundStyle(failed ? theme.palette.red.color : theme.palette.inkMuted.color)
+            }
+            Text(item.name)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: 150, alignment: .leading)
+                .foregroundStyle(theme.palette.ink.color)
+            Text(ByteCountFormatter.string(fromByteCount: Int64(item.size), countStyle: .file))
+                .foregroundStyle(theme.palette.inkFaint.color)
+            Button { remove(item.id) } label: {
+                AkybaIcon(name: "x", size: IconSize.inline)
+                    .foregroundStyle(theme.palette.inkMuted.color)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Remove \(item.name)"))
+        }
+        .textStyle(.secondary)
+        .chip()
+        .padding(.horizontal, 2)
+        .panel(cut: theme.controlCut)
+        .overlay(alignment: .bottomLeading) {
+            if let progress = item.progress {
+                GeometryReader { box in
+                    Rectangle().fill(theme.palette.blue.color).frame(width: box.size.width * progress, height: 2)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

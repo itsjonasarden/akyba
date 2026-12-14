@@ -65,6 +65,18 @@ struct ProtocolTests {
         #expect(try write(.paste(pane: "1-2", text: "read these", submit: true, uploads: ["u2", "u1"])) == #"{"pane":"1-2","submit":true,"text":"read these","type":"paste","uploads":["u2","u1"]}"#)
         #expect(try write(.uploadRemove(upload: "u1")) == #"{"type":"upload_remove","upload":"u1"}"#)
     }
+
+    @Test func filesAreMarkedByKind() {
+        #expect(Attachments.icon(for: Attachments.type(mime: "application/pdf", name: "Q3 plan.pdf")) == "file-text")
+        #expect(Attachments.icon(for: Attachments.type(mime: "", name: "costs.xlsx")) == "table-2")
+        #expect(Attachments.icon(for: Attachments.type(mime: "text/csv", name: "counts.csv")) == "table-2")
+        #expect(Attachments.icon(for: Attachments.type(mime: "application/zip", name: "logs.zip")) == "file-archive")
+        #expect(Attachments.icon(for: Attachments.type(mime: "image/png", name: "shot.png")) == "image")
+        #expect(Attachments.icon(for: Attachments.type(mime: "application/octet-stream", name: "blob")) == "file")
+        #expect(Attachments.refusal(size: 101 * 1024 * 1024, mime: "application/pdf") == "That's too big to send: files up to 100 MB.")
+        #expect(Attachments.refusal(size: 200 * 1024 * 1024, mime: "video/mp4") == nil)
+    }
+
     @Test func readsGroupsAndPullRequests() throws {
         func read(_ json: String) throws -> MacMessage { try JSONDecoder().decode(MacMessage.self, from: Data(json.utf8)) }
         let list = """

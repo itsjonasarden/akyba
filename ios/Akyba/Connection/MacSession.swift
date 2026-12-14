@@ -74,8 +74,6 @@ final class MacSession {
     private(set) var commands: [String: SlashCommands] = [:]
     /// Pictures from the conversation, by id, as they arrive.
     private(set) var images: [String: Data] = [:]
-    /// The photo or video being sent, and how far along.
-    private(set) var sending: Sending?
     /// A big file coming in parts, and how far along.
     private(set) var receiving: Sending?
     /// A big file that has all come, to show.
@@ -99,19 +97,8 @@ final class MacSession {
 
     /// Pictures asked for and not yet come.
     @ObservationIgnored private var askedImages: Set<String> = []
-    /// Uploads' bytes, kept until the Mac has them.
-    @ObservationIgnored private var outgoing: [String: Data] = [:]
-    /// Which pane each upload goes to, and what it is.
-    @ObservationIgnored private var uploads: [String: (pane: String, name: String, mime: String)] = [:]
-    /// Pictures and videos waiting in a pane's message box on the Mac, sent with the next message.
-    private(set) var attached: [String: [Attachment]] = [:]
-
-    struct Attachment: Identifiable, Equatable {
-        let id: String
-        let name: String
-        let video: Bool
-        let thumbnail: Data?
-    }
+    /// Files waiting to go with each pane's next message.
+    let attachments = Attachments()
     /// Panes whose conversation this phone follows, to follow again after a reconnect.
     @ObservationIgnored private var following: Set<String> = []
     /// Panes whose next conversation page is an earlier one, to put before the rest.
@@ -133,6 +120,9 @@ final class MacSession {
         self.mac = mac
         self.tokens = tokens
         pairingCode = mac.code
+        attachments.send = { [weak self] message in self?.send(message) }
+        // Bytes go only to a Mac that has welcomed this phone.
+        attachments.link = { [weak self] in self?.status == .connected ? self?.socket : nil }
     }
 
     // MARK: Connecting
@@ -195,6 +185,7 @@ final class MacSession {
                     outputs[pane]?(bytes)
                 case .closed(let reason):
                     status = .offline(reason: reason)
+                    attachments.connectionLost()
                 }
             }
             if Task.isCancelled { return }
@@ -227,6 +218,7 @@ final class MacSession {
                 send(.attach(pane: pane, cols: size.cols, rows: size.rows))
             }
             for pane in following { send(.chat(pane: pane, follow: true)) }
+            attachments.connected()
         case .paired(let token):
             tokens.save(token, for: mac.id)
         case .refused:
@@ -301,19 +293,11 @@ final class MacSession {
         case .image(let image):
             if let data = image.data { images[image.id] = data }
         case .uploadReady(let upload):
-            sendBytes(of: upload)
+            attachments.macReady(upload)
         case .uploaded(let upload, _, _):
-            if sending?.id == upload { sending = nil }
-            if let sent = uploads.removeValue(forKey: upload) {
-                let video = sent.mime.hasPrefix("video/")
-                attached[sent.pane, default: []].append(Attachment(id: upload, name: sent.name, video: video, thumbnail: video ? nil : outgoing[upload]))
-            }
-            outgoing[upload] = nil
+            attachments.arrived(upload)
         case .uploadFailed(let upload, let message):
-            if sending?.id == upload { sending = nil }
-            uploads[upload] = nil
-            outgoing[upload] = nil
-            notice = message.isEmpty ? String(localized: "That couldn't be sent.") : message
+            attachments.failed(upload, message: message)
         case .simulators(let list, let control):
             simulators = list
             simulatorsControl = control
@@ -406,48 +390,12 @@ final class MacSession {
         send(.commands(pane: pane))
     }
 
-    // MARK: Pictures and uploads
+    // MARK: Pictures
 
     func askImage(_ id: String, in pane: String) {
         guard images[id] == nil, !askedImages.contains(id) else { return }
         askedImages.insert(id)
         send(.image(pane: pane, id: id))
-    }
-
-    /// Sends a photo or video to a pane: the Mac saves it in the project and, for a photo,
-    /// attaches it for the agent; for a video it gives the agent its path.
-    func upload(_ data: Data, name: String, mime: String, to pane: String) {
-        let id = UUID().uuidString.prefix(8).lowercased()
-        outgoing[id] = data
-        uploads[id] = (pane, name, mime)
-        sending = Sending(id: id, name: name, progress: 0)
-        let insert = mime.hasPrefix("video/") ? "path" : "attach"
-        send(.upload(pane: pane, upload: id, name: name, mime: mime, size: data.count, insert: insert))
-    }
-
-    func cancelUpload() {
-        guard let id = sending?.id else { return }
-        outgoing[id] = nil
-        sending = nil
-        send(.uploadCancel(upload: id))
-    }
-
-    /// The bytes in frames of 256 KB, then the checksum that tells the Mac they all came.
-    private func sendBytes(of upload: String) {
-        guard let data = outgoing[upload], let socket else { return }
-        Task {
-            let chunk = 256 * 1024
-            var offset = 0
-            while offset < data.count {
-                guard self.outgoing[upload] != nil else { return }
-                let end = min(offset + chunk, data.count)
-                await socket.send(bytes: Frame.make(pane: "up:" + upload, bytes: data[offset..<end]))
-                offset = end
-                if self.sending?.id == upload { self.sending?.progress = Double(offset) / Double(max(data.count, 1)) }
-            }
-            let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-            await socket.send(.uploadDone(upload: upload, sha256: digest))
-        }
     }
 
     // MARK: Simulators
@@ -589,8 +537,7 @@ final class MacSession {
     /// What you write to the agent, with the pictures attached since: the Mac pastes it and
     /// presses Return, from the conversation as from the terminal.
     func message(_ text: String, to pane: String) {
-        send(.paste(pane: pane, text: text, submit: true))
-        attached[pane] = nil
+        send(.paste(pane: pane, text: text, submit: true, uploads: attachments.take(for: pane)))
     }
 
     /// Starts the pane's agent again on another account of the same agent.
