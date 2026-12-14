@@ -21,7 +21,7 @@ use tungstenite::{Message, WebSocket};
 const AGENTS: [&str; 3] = ["claude", "codex", "antigravity"];
 
 /// The scenarios, in the order they run; their names are the table's columns, the same on the phone.
-const SCENARIOS: [&str; 14] = [
+const SCENARIOS: [&str; 15] = [
     "start",
     "idle",
     "reply",
@@ -30,6 +30,7 @@ const SCENARIOS: [&str; 14] = [
     "conversation",
     "subagent",
     "picture",
+    "file",
     "changes",
     "name",
     "scroll",
@@ -520,6 +521,7 @@ impl Run<'_> {
             "conversation" => self.conversation(),
             "subagent" => self.subagent(),
             "picture" => self.picture(),
+            "file" => self.file(),
             "changes" => self.changes(),
             "name" => self.name(),
             "scroll" => self.scroll(),
@@ -716,34 +718,59 @@ impl Run<'_> {
         }
     }
 
-    fn picture(&mut self) -> Result<(), Outcome> {
-        let pane = self.pane()?;
-        let png = red_png();
-        let upload = format!("u-{}", self.agent);
+    /// Sends a file the way the phone does: declared to wait for the message (`insert` `none`),
+    /// its bytes, then its checksum. Its id, once the Mac has it.
+    fn upload(&mut self, pane: &str, name: &str, mime: &str, bytes: &[u8]) -> Result<String, Outcome> {
+        let upload = format!("u-{}-{}", self.agent, name.replace('.', "-"));
         self.phone.send(&json!({
-            "type": "upload", "pane": pane, "upload": upload, "name": "swatch.png",
-            "mime": "image/png", "size": png.len(), "insert": "attach",
+            "type": "upload", "pane": pane, "upload": upload, "name": name,
+            "mime": mime, "size": bytes.len(), "insert": "none",
         }));
         self.phone
             .take("upload_ready", Duration::from_secs(20), |message| message["upload"] == upload.as_str())
-            .ok_or_else(|| Outcome::Fail("the Mac never took the upload".into()))?;
-        self.phone.send_bytes(&format!("up:{upload}"), &png);
-        let sha = sha2::Sha256::digest(&png).iter().fold(String::new(), |mut hex, byte| {
+            .ok_or_else(|| Outcome::Fail(format!("the Mac never took {name}")))?;
+        self.phone.send_bytes(&format!("up:{upload}"), bytes);
+        let sha = sha2::Sha256::digest(bytes).iter().fold(String::new(), |mut hex, byte| {
             let _ = write!(hex, "{byte:02x}");
             hex
         });
         self.phone.send(&json!({"type": "upload_done", "upload": upload, "sha256": sha}));
         self.phone
             .take("uploaded", Duration::from_secs(30), |message| message["upload"] == upload.as_str())
-            .ok_or_else(|| Outcome::Fail("the picture never arrived".into()))?;
+            .ok_or_else(|| Outcome::Fail(format!("{name} never arrived")))?;
+        Ok(upload)
+    }
+
+    /// A message with what was sent before it, as the phone's Send does.
+    fn say_with(&mut self, pane: &str, text: &str, uploads: &[String]) {
+        self.phone.send(&json!({"type": "paste", "pane": pane, "text": text, "submit": true, "uploads": uploads}));
+    }
+
+    fn picture(&mut self) -> Result<(), Outcome> {
+        let pane = self.pane()?;
+        let upload = self.upload(&pane, "swatch.png", "image/png", &red_png())?;
         let since = self.phone.seen(&pane);
-        self.phone.say(&pane, " What colour is the attached image? Reply with one word.");
+        self.say_with(&pane, " What colour is the attached image? Reply with one word.", &[upload]);
         self.phone.finish_turn(&pane, since, true).map_err(Outcome::Fail)?;
         let seen = self.phone.wait_for(Duration::from_secs(20), |phone| {
             let said = phone.said(&pane, "agent");
             said.last().is_some_and(|text| text.to_lowercase().contains("red")).then_some(())
         });
         seen.ok_or_else(|| Outcome::Fail("the agent didn't say red".into()))
+    }
+
+    /// A file that isn't a picture, under a name with a space: the agent reads it from its path.
+    fn file(&mut self) -> Result<(), Outcome> {
+        let pane = self.pane()?;
+        let csv = b"repo,ticket,count\nacme-web,ABC-123,4217\n";
+        let upload = self.upload(&pane, "acme counts.csv", "text/csv", csv)?;
+        let since = self.phone.seen(&pane);
+        self.say_with(&pane, "What is the count in the attached csv? Reply with the number only.", &[upload]);
+        self.phone.finish_turn(&pane, since, true).map_err(Outcome::Fail)?;
+        let seen = self.phone.wait_for(Duration::from_secs(20), |phone| {
+            phone.said(&pane, "agent").last().is_some_and(|text| text.contains("4217")).then_some(())
+        });
+        seen.ok_or_else(|| Outcome::Fail("the agent didn't read the file".into()))
     }
 
     fn changes(&mut self) -> Result<(), Outcome> {
