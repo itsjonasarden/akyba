@@ -168,11 +168,11 @@ pub fn state_mark(state: AgentState) -> gpui_kit::Div {
 }
 
 /// How far along each edge the theme cuts a panel's corner, and a selection's or a button's.
-fn panel_cut() -> f32 {
+pub(crate) fn panel_cut() -> f32 {
     look().panel_cut
 }
 
-fn control_cut() -> f32 {
+pub(crate) fn control_cut() -> f32 {
     look().control_cut
 }
 

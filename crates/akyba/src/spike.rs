@@ -49,6 +49,9 @@
 //!   `AKYBA_AUTOMATIONS=1` opens Automations (`AKYBA_AUTOMATION_LINKED=pick|pause` picks a linked Mac's
 //!   first automation there, and pauses it), with "Run in a fresh worktree" on when
 //!   `AKYBA_AUTOMATIONS_FRESH=1`.
+//! - `AKYBA_HELP=1` opens the Help menu; `AKYBA_TAKE_TOUR=1` sends Help → Take the tour.
+//! - `AKYBA_ONBOARDING=agents` shows setup on that step; a fresh `AKYBA_USER_DATA` shows it from the start.
+//! - `AKYBA_SETTINGS_SCROLL=1` scrolls the Settings section shown to its end.
 //! - `AKYBA_TEAM=1` opens the first pane's agent team after 6 seconds.
 //! - `AKYBA_START_NAMED=fix-login` starts work by name, also in the other repos `AKYBA_ALSO_IN` names.
 //! - `AKYBA_UNDO_TURN=6` presses the first pane's "Undo the agent's last turn" after 6 seconds.
@@ -682,6 +685,14 @@ fn input_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
     }
     if let Ok(drag) = std::env::var("AKYBA_DRAG") {
         drag_mouse(&drag, window, cx);
+    }
+    // Help → Take the tour, as the menu sends it (`AKYBA_TAKE_TOUR=1`), two seconds in.
+    if std::env::var_os("AKYBA_TAKE_TOUR").is_some() {
+        cx.spawn_in(window, async move |_, cx| {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            let _ = cx.update(|window, cx| window.dispatch_action(Box::new(crate::help::TakeTour), cx));
+        })
+        .detach();
     }
     if let Ok(at) = std::env::var("AKYBA_DOUBLE_CLICK") {
         double_click(&at, window, cx);

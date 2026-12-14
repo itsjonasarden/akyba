@@ -309,6 +309,12 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Connect a phone", "smartphone", Box::new(ConnectPhone)),
         ("Link another Mac", "monitor", Box::new(LinkMac)),
         ("Check for updates", "square-arrow-right", Box::new(crate::CheckForUpdates)),
+        ("Keyboard shortcuts", "keyboard", Box::new(crate::help::ShowShortcuts)),
+        ("What's new in this version", "sparkles", Box::new(crate::help::ShowWhatsNew)),
+        ("Take the tour", "map", Box::new(crate::help::TakeTour)),
+        ("Getting started", "list-checks", Box::new(crate::help::GettingStarted)),
+        ("Documentation", "book-open", Box::new(crate::help::OpenDocs)),
+        ("Report a problem", "bug", Box::new(crate::help::ReportProblem)),
     ]
 }
 
@@ -451,6 +457,8 @@ pub struct Workspace {
     keyboard_in: Option<TabId>,
     /// How far the grid has scrolled sideways, when its panes are wider together than the window.
     grid_scroll: ScrollHandle,
+    /// `caffeinate`, keeping the Mac awake while agents work, when asked to.
+    awake: Option<std::process::Child>,
     /// The sizes of the window's panels (the sidebar, the editor over the grid, the side panel),
     /// kept here so a double click on a divider can put it back where it began.
     panel_sizes: PanelSizes,
@@ -1137,10 +1145,50 @@ enum SidebarTab {
 /// terminals'.
 pub fn apply_app_settings(settings: &Settings, cx: &mut gpui_kit::App) {
     use std::sync::atomic::Ordering;
+    crate::login::apply(settings.open_at_login);
+    crate::updates::set_automatic(settings.check_for_updates);
     cx.set_global(settings.editor.clone());
     akyba_terminal::view::OPTION_AS_META.store(settings.terminal.option_as_meta, Ordering::Relaxed);
     akyba_terminal::view::COPY_ON_SELECT.store(settings.terminal.copy_on_select, Ordering::Relaxed);
     cx.refresh_windows();
+}
+
+thread_local! {
+    /// How many agents work in each window, for quitting to ask about.
+    static WORKING: std::cell::RefCell<HashMap<gpui_kit::WindowId, usize>> = std::cell::RefCell::new(HashMap::new());
+}
+
+/// Quits, asking first while agents work (Settings → General → Ask before quitting).
+pub fn quit_asking(cx: &mut gpui_kit::App) {
+    let working: usize = WORKING.with_borrow(|working| working.values().sum());
+    if working == 0 || !crate::settings::load().ask_before_quitting {
+        cx.quit();
+        return;
+    }
+    let Some(window) = cx.active_window().or_else(|| cx.windows().first().copied()) else {
+        cx.quit();
+        return;
+    };
+    let question = if working == 1 {
+        "Quit while an agent works?".to_owned()
+    } else {
+        format!("Quit while {working} agents work?")
+    };
+    let _ = window.update(cx, |_, window, cx| {
+        let answer = window.prompt(
+            gpui_kit::PromptLevel::Warning,
+            &question,
+            Some("They stop when Akyba quits, and resume when it opens again."),
+            &["Quit", "Cancel"],
+            cx,
+        );
+        cx.spawn(async move |cx| {
+            if answer.await == Ok(0) {
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
+    });
 }
 
 /// The Akyba plugin that Claude sessions in Akyba's panes load: inside Akyba.app
@@ -1708,6 +1756,7 @@ impl Workspace {
             unseen: HashSet::new(),
             keyboard_in: None,
             grid_scroll: ScrollHandle::new(),
+            awake: None,
             panel_sizes: PanelSizes::new(cx),
             grid_motion: None,
             renaming: None,
@@ -1865,6 +1914,21 @@ impl Workspace {
 
     fn connect_phone(&mut self, _: &ConnectPhone, window: &mut Window, cx: &mut Context<Self>) {
         self.open_settings_on(Some(settings_view::Section::Phone), window, cx);
+    }
+
+    /// Next and previous pane, and Help's shortcuts and what's new, from the keyboard, the Help
+    /// menu and the menu bar.
+    fn on_more_actions<E: gpui_kit::InteractiveElement>(root: E, cx: &mut Context<Self>) -> E {
+        root.on_action(
+            cx.listener(|this, _: &NextTab, window, cx| this.update_layout(window, cx, |l| l.cycle_pane(true))),
+        )
+        .on_action(cx.listener(|this, _: &PreviousTab, window, cx| {
+            this.update_layout(window, cx, |l| l.cycle_pane(false));
+        }))
+        .on_action(cx.listener(|this, _: &crate::help::ShowShortcuts, window, cx| {
+            this.open_settings_on(Some(settings_view::Section::Keymap), window, cx);
+        }))
+        .on_action(cx.listener(|_, _: &crate::help::ShowWhatsNew, window, cx| crate::help::open_whats_new(window, cx)))
     }
 
     /// Opens Settings on one section (Connect phone opens it on Phone).
@@ -5915,6 +5979,13 @@ impl Workspace {
                 if asks && !window.is_window_active() && self.settings.notifications {
                     self.notify_about(tab, cx);
                 }
+                // The sound chosen in Settings → General, when an agent starts waiting for you.
+                if self.tab_state(tab, cx) == AgentState::NeedsYou
+                    && !self.is_looking_at(tab, window, cx)
+                    && let Some(sound) = &self.settings.needs_you_sound
+                {
+                    crate::settings_view::play_sound(sound);
+                }
                 if asks && !self.is_looking_at(tab, window, cx) {
                     self.unseen.insert(tab);
                 } else if !asks {
@@ -6059,14 +6130,37 @@ impl Workspace {
     /// Tells the Dock and the menu bar how many agents wait for you. Called when states change,
     /// not only on redraw: macOS doesn't redraw a hidden window, which is when these matter.
     fn report_attention(&mut self, window: &Window, cx: &gpui_kit::App) {
-        if self.unseen.len() != self.badge {
-            self.badge = self.unseen.len();
+        // The Dock's number, unless Settings → General turned it off.
+        let badge = if self.settings.dock_badge { self.unseen.len() } else { 0 };
+        if badge != self.badge {
+            self.badge = badge;
             dock::set_badge(self.badge);
         }
+        // Agents at work: quitting asks first while there are any, and the Mac stays awake if asked.
+        let working = self.terminals.values().filter(|view| view.read(cx).state == AgentState::Working).count();
+        WORKING.with_borrow_mut(|working_in| working_in.insert(window.window_handle().window_id(), working));
+        self.keep_awake(working > 0 && self.settings.keep_awake);
         let waiting = self.terminals.values().filter(|view| view.read(cx).state.asks_for_you()).count();
         if waiting != self.waiting {
             self.waiting = waiting;
             menu_bar::set_waiting(window.window_handle().window_id().as_u64(), waiting);
+        }
+    }
+
+    /// Keeps the Mac from sleeping while `on` (an agent works, and Settings → General asks), with
+    /// macOS's own `caffeinate`, which ends with Akyba too.
+    fn keep_awake(&mut self, on: bool) {
+        if on == self.awake.is_some() {
+            return;
+        }
+        if on {
+            self.awake = std::process::Command::new("caffeinate")
+                .args(["-i", "-w", &std::process::id().to_string()])
+                .spawn()
+                .ok();
+        } else if let Some(mut awake) = self.awake.take() {
+            let _ = awake.kill();
+            let _ = awake.wait();
         }
     }
 
@@ -6493,7 +6587,12 @@ impl Workspace {
             .text_color(foreground)
             .text_scale(text::LABEL)
             .font_weight(FontWeight::MEDIUM)
-            .child(status_dot(state))
+            // The square is where the first hint that an agent needs you points.
+            .child(
+                div().relative().child(status_dot(state)).when(selected && state == AgentState::NeedsYou, |mark| {
+                    mark.child(crate::tour::target("needs-you"))
+                }),
+            )
             .map(|tab_element| match renaming {
                 Some(input) => tab_element.child(div().w(px(140.)).child(Input::new(&input).appearance(false))),
                 None => tab_element.child(div().min_w_0().truncate().child(name.clone())),
@@ -6783,7 +6882,13 @@ impl Workspace {
             .flex_none()
             .items_center()
             .gap(len(space::SPACE_1))
-            .child(self.with_menu(OpenMenu::Simulator(cell_id), pane_button, cx))
+            .child(
+                div()
+                    .relative()
+                    .child(self.with_menu(OpenMenu::Simulator(cell_id), pane_button, cx))
+                    // The tour's simulator stop points at the ⋯ of the pane it shows.
+                    .when(self.tour_pane(cx) == Some(cell_id), |button| button.child(crate::tour::target("pane-menu"))),
+            )
             .child({
                 let tab = cell.active;
                 chrome::corner_button(("close-pane", cell_id.key()), "x", false)
@@ -7017,6 +7122,15 @@ impl Workspace {
         div().relative().flex_none().child(button).children(menu)
     }
 
+    /// The pane the tour shows an agent in: one whose agent works, else any with an agent.
+    fn tour_pane(&self, cx: &gpui_kit::App) -> Option<CellId> {
+        let cells = || self.layout.rows.iter().flat_map(|row| &row.cells);
+        cells()
+            .find(|cell| self.tab_state(cell.active, cx) == AgentState::Working)
+            .or_else(|| cells().find(|cell| self.agent_in(cell.active).is_some()))
+            .map(|cell| cell.id)
+    }
+
     fn render_cell(&self, cell: &Cell, cx: &mut Context<Self>) -> AnyElement {
         let focused = self.layout.focused == Some(cell.id);
         let unseen_states: Vec<AgentState> =
@@ -7090,6 +7204,11 @@ impl Workspace {
                             .map(|(_, side)| drop_preview(side)),
                     ),
             );
+        // The tour's panes: the first one, and the agent's it picks.
+        let first = self.layout.rows.first().and_then(|row| row.cells.first()).map(|first| first.id) == Some(cell.id);
+        let pane = pane
+            .when(first, |pane| pane.child(crate::tour::on_panel("pane")))
+            .when(self.tour_pane(cx) == Some(cell.id), |pane| pane.child(crate::tour::on_panel("agent-pane")));
         // The ring is lit and still: nothing redraws a pane while it waits for you.
         pane.into_any_element()
     }
@@ -7271,7 +7390,7 @@ impl Workspace {
                         row_element.child(Self::render_divider(GridDivider::Cells(row_id, cell_index - 1), true, cx));
                 }
                 let mut cell_element =
-                    div().flex().min_w_0().flex_basis(relative(0.)).child(self.render_cell(cell, cx));
+                    div().relative().flex().min_w_0().flex_basis(relative(0.)).child(self.render_cell(cell, cx));
                 cell_element.style().flex_grow = Some(if maximized.is_some() { 1.0 } else { cell.size });
                 row_element = row_element.child(cell_element);
             }
@@ -7517,11 +7636,17 @@ impl Workspace {
             // The repos, as a browser's tabs, then where the one showing works. The panels'
             // toggles and Settings are in the status bar, at the window's foot.
             // The tabs stand bare, each over its own bar, a little way from the window's buttons.
-            .child(self.render_repo_tabs(chrome::tab_row().ml(len(space::SPACE_3)).gap(len(space::SPACE_2)), cx))
+            .child(
+                self.render_repo_tabs(chrome::tab_row().ml(len(space::SPACE_3)).gap(len(space::SPACE_2)), cx)
+                    .relative()
+                    .child(crate::tour::target("tabs")),
+            )
             .child(empty("titlebar-middle").flex_1())
-            .children(activity)
-            .child(Self::render_automations_button(cx))
-            .child(self.render_new_agent(cx))
+            .children(activity.map(|counts| div().relative().child(counts).child(crate::tour::target("counts"))))
+            .child(
+                div().relative().child(Self::render_automations_button(cx)).child(crate::tour::target("automations")),
+            )
+            .child(div().relative().child(self.render_new_agent(cx)).child(crate::tour::on_control("new-agent")))
     }
 
     /// Automations, beside New agent: their way in from the window, with an orange dot while one
@@ -8495,7 +8620,8 @@ impl Workspace {
         let switch = self.render_sidebar_switch(cx);
         let root = self.current_root();
         let (files, changes) = (root.files.clone(), root.changes.clone());
-        let groups = self.render_groups(cx);
+        // The tour's groups stop lights them alone.
+        let groups = div().relative().child(self.render_groups(cx)).child(crate::tour::target("groups"));
         let content = match self.sidebar_tab {
             SidebarTab::Files => files.into_any_element(),
             SidebarTab::Changes => changes.into_any_element(),
@@ -8545,10 +8671,11 @@ impl Workspace {
                 .with_handle_appearance(PanelSizes::handle("side-divider", &self.panel_sizes.side, 1, PanelSizes::SIDE))
                 .child(resizable_panel().child(div().size_full().pr(half_gap).child(work)))
                 .child(
-                    resizable_panel()
-                        .size(px(PanelSizes::SIDE))
-                        .size_range(px(240.)..px(520.))
-                        .child(div().relative().size_full().pl(half_gap).child(tickets)),
+                    resizable_panel().size(px(PanelSizes::SIDE)).size_range(px(240.)..px(520.)).child(
+                        div().relative().size_full().pl(half_gap).child(
+                            div().relative().size_full().child(tickets).child(crate::tour::on_panel("side-panel")),
+                        ),
+                    ),
                 )
                 .into_any_element(),
             None => work.into_any_element(),
@@ -8571,7 +8698,9 @@ impl Workspace {
                             .unwrap_or(PanelSizes::SIDEBAR)))
                         .size_range(px(200.)..px(480.))
                         .visible(panels.sidebar)
-                        .child(div().size_full().pr(half_gap).child(sidebar)),
+                        .child(div().size_full().pr(half_gap).child(
+                            div().relative().size_full().child(sidebar).child(crate::tour::on_panel("sidebar")),
+                        )),
                 )
                 .child(resizable_panel().child(work)),
         )
@@ -8764,6 +8893,7 @@ impl Workspace {
 }
 
 impl Render for Workspace {
+    #[expect(clippy::too_many_lines, reason = "the window's actions, one to a line")]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.report_attention(window, cx);
         self.follow_simulator(cx);
@@ -8810,6 +8940,7 @@ impl Render for Workspace {
                 }
             }))
             .map(|root| Self::on_cycle_actions(root, cx))
+            .map(|root| Self::on_more_actions(root, cx))
             .on_action(cx.listener(|this, _: &FocusLeft, window, cx| {
                 this.update_layout(window, cx, |l| l.focus_direction(Direction::Left));
             }))

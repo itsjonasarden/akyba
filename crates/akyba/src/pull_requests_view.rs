@@ -501,7 +501,11 @@ impl Render for PullRequestsView {
         };
         for (index, pr) in prs.iter().enumerate() {
             let pane = self.working_on(pr, cx);
-            list = list.child(self.row(index, pr, pane, (default, other), cx));
+            let row = self.row(index, pr, pane, (default, other), cx);
+            // The first row, for the hint pull requests get the first time they show.
+            list = list.child(
+                div().relative().child(row).when(index == 0, |row| row.child(crate::tour::target("pull-request"))),
+            );
         }
         let menu = self.menu.and_then(|(index, position)| {
             let pr = prs.get(index)?;
