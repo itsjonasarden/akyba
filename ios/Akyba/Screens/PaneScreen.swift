@@ -144,6 +144,8 @@ struct PaneScreen: View {
         .contentShape(Rectangle())
         .gesture(swipe)
         .sensoryFeedback(.selection, trigger: model.paneID)
+        // Dragging the conversation down puts the keyboard away, as Messages does.
+        .scrollDismissesKeyboard(.interactively)
         .task {
             // For screenshots driven by a script: `-akybaShowMenu pane|switch` opens that menu.
             try? await Task.sleep(for: .seconds(2))
