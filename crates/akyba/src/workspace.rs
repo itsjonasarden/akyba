@@ -821,33 +821,24 @@ struct Checkout {
 }
 
 /// A group's agents' states: a mark and its count for each state that has panes, the most urgent
-/// first (an error, needs you, your turn, working, then idle, which counts shells too). Every count
-/// shows, 1 included, in tabular digits so they line up from row to row; the phone draws the same.
-fn state_summary(states: &[AgentState]) -> gpui_kit::Div {
-    let mut summary = div().flex().items_center().gap(len(space::SPACE_3));
-    for state in [AgentState::Error, AgentState::NeedsYou, AgentState::YourTurn, AgentState::Working, AgentState::Idle]
-    {
-        let count = states
-            .iter()
-            .filter(|known| match state {
-                AgentState::Idle => matches!(known, AgentState::Idle | AgentState::Shell),
-                _ => **known == state,
-            })
-            .count();
-        if count == 0 {
-            continue;
-        }
-        summary = summary.child(
+/// first. Every count shows, 1 included, in `digits` slots a widest digit wide, `digits` being the
+/// longest count among the rows shown together: Rajdhani's digits aren't all one width, and a 12 in
+/// one row would otherwise push its marks out of line with a 1 in another. The phone draws the same.
+fn state_summary(states: &[AgentState], digits: usize, cx: &gpui_kit::App) -> gpui_kit::Div {
+    #[expect(clippy::cast_precision_loss, reason = "a count has a few digits")]
+    let slot = chrome::digit_width(text::META, cx) * digits as f32;
+    div().flex().items_center().gap(len(space::SPACE_3)).children(
+        akyba_core::agent_state::group_counts(states).into_iter().map(|(state, count)| {
             div().flex().items_center().gap(len(space::SPACE_2)).child(chrome::state_mark(state)).child(
                 div()
+                    .flex_none()
+                    .w(slot)
                     .text_scale(text::META)
-                    .font_features(chrome::tabular_digits())
                     .text_color(theme::color(color::INK_MUTED))
                     .child(count.to_string()),
-            ),
-        );
-    }
-    summary
+            )
+        }),
+    )
 }
 
 /// A group the person made of a repo's panes. Its grid sits among the repos' own, keyed by
@@ -7961,14 +7952,22 @@ impl Workspace {
     /// the pointer, a group's pencil renames it and its bin deletes it (its panes go to Ungrouped).
     fn render_groups(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut rows = Vec::new();
-        for (index, group) in self.groups_of(&self.project).into_iter().enumerate() {
+        let groups: Vec<(PathBuf, Vec<AgentState>)> = self
+            .groups_of(&self.project)
+            .into_iter()
+            .map(|group| {
+                let grid = if group == self.page { Some(&self.layout) } else { self.pages.get(&group) };
+                let tabs: Vec<TabId> = grid.into_iter().flat_map(Layout::tabs).collect();
+                let states = tabs.iter().map(|tab| self.tab_state(*tab, cx)).collect();
+                (group, states)
+            })
+            .collect();
+        let digits = akyba_core::agent_state::count_digits(groups.iter().map(|(_, states)| states.as_slice()));
+        for (index, (group, states)) in groups.into_iter().enumerate() {
             let selected = group == self.page;
-            let grid = if selected { Some(&self.layout) } else { self.pages.get(&group) };
-            let tabs: Vec<TabId> = grid.into_iter().flat_map(Layout::tabs).collect();
             let ungrouped = group == self.project;
             let name = self.group_name(&group);
-            let states: Vec<AgentState> = tabs.iter().map(|tab| self.tab_state(*tab, cx)).collect();
-            let marks = state_summary(&states);
+            let marks = state_summary(&states, digits, cx);
             let hover = gpui_kit::SharedString::from(format!("group-{index}"));
             let actions = (!ungrouped).then(|| {
                 let (renamed, deleted, old) = (group.clone(), group.clone(), name.clone());
@@ -8344,10 +8343,20 @@ impl Workspace {
             known.into_iter().flat_map(|known| known.groups.into_iter()).map(|group| (Some(group.id), group.name)),
         );
         let mut rows = Vec::new();
-        for (index, (group, name)) in groups.into_iter().enumerate() {
+        let groups: Vec<(Option<String>, String, Vec<AgentState>)> = groups
+            .into_iter()
+            .map(|(group, name)| {
+                let states = panes
+                    .iter()
+                    .filter(|pane| pane.group == group)
+                    .map(akyba_core::phone::remote::Pane::state)
+                    .collect();
+                (group, name, states)
+            })
+            .collect();
+        let digits = akyba_core::agent_state::count_digits(groups.iter().map(|(_, _, states)| states.as_slice()));
+        for (index, (group, name, states)) in groups.into_iter().enumerate() {
             let ungrouped = group.is_none();
-            let states: Vec<AgentState> =
-                panes.iter().filter(|pane| pane.group == group).map(akyba_core::phone::remote::Pane::state).collect();
             let hover = gpui_kit::SharedString::from(format!("remote-group-{index}"));
             let actions = group.clone().map(|id| Self::remote_group_actions(key, index, id, name.clone(), &hover, cx));
             let picked = group.clone();
@@ -8367,7 +8376,7 @@ impl Workspace {
                             .flex_none()
                             .items_center()
                             .when(!ungrouped, |column| column.group_hover(hover.clone(), gpui_kit::Styled::invisible))
-                            .child(state_summary(&states)),
+                            .child(state_summary(&states, digits, cx)),
                     )
                     .children(actions)
                     .on_click(cx.listener(move |this, _, _, cx| {

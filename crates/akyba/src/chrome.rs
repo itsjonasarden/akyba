@@ -209,9 +209,16 @@ const KEY_SLOT: f32 = 10.; // off-scale: the widest glyph's own width
 /// Between a cap's glyphs: apart enough to read as keys, close enough to read as one shortcut.
 const KEY_GAP: f32 = 3.; // off-scale: between SPACE_0 and SPACE_1, for glyphs this small
 
-/// Digits all one width (OpenType `tnum`), so counts line up from row to row.
-pub fn tabular_digits() -> gpui_kit::FontFeatures {
-    gpui_kit::FontFeatures(std::sync::Arc::new(vec![("tnum".to_owned(), 1)]))
+/// The widest digit's width in the theme's face at `style`'s size: a count's slot is this wide per
+/// digit, so counts line up from row to row whatever their digits (Rajdhani's 1 is narrower than its
+/// 3, and it has no tabular figures to fix that).
+pub fn digit_width(style: akyba_design::TextStyle, cx: &App) -> Pixels {
+    let text = cx.text_system();
+    let font = text.resolve_font(&gpui_kit::font(look().sans));
+    let size = px(style.size);
+    ('0'..='9')
+        .filter_map(|digit| text.advance(font, size, digit).ok().map(|advance| advance.width))
+        .fold(px(0.), Pixels::max)
 }
 
 pub fn state_color(state: AgentState) -> gpui_kit::Hsla {

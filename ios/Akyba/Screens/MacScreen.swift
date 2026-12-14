@@ -338,6 +338,14 @@ private struct RepoCard: View {
         .panel()
     }
 
+    /// The digits of the longest count among the card's group lines: each count gets that many digit
+    /// slots, so a 12 in one line keeps every state's mark in line with a 1 in another.
+    private var countDigits: Int {
+        let groups = [panes.filter { pane in pane.group == nil || !repo.groups.contains { $0.id == pane.group } }]
+            + repo.groups.map { group in panes.filter { $0.group == group.id } }
+        return groups.flatMap(GroupMarks.counts).map { String($0.count).count }.max() ?? 1
+    }
+
     /// Pull requests start folded, so their key marks them open rather than folded.
     static func pullRequestsKey(_ repo: Repo) -> String { repo.id + "\u{1}pull requests open" }
 
@@ -354,7 +362,7 @@ private struct RepoCard: View {
         let key = repo.id + "\u{1}" + (id ?? "")
         let isFolded = folded.contains(key)
         Hairline()
-        GroupLine(name: name, icon: icon, panes: panes, folded: isFolded, defaultAgent: defaultAgent, otherAgents: otherAgents,
+        GroupLine(name: name, icon: icon, panes: panes, digits: countDigits, folded: isFolded, defaultAgent: defaultAgent, otherAgents: otherAgents,
                   toggle: { foldBinding(key).wrappedValue.toggle() },
                   hold: id.map { id in { menus.showSheet(groupMenu(id: id, name: name)) } },
                   new: { new($0, id) })
@@ -443,6 +451,8 @@ private struct GroupLine: View {
     let name: String
     let icon: String
     let panes: [Pane]
+    /// The digit slots each count gets, the same on every line of the card.
+    let digits: Int
     let folded: Bool
     let defaultAgent: Agent
     let otherAgents: [Agent]
@@ -464,7 +474,7 @@ private struct GroupLine: View {
                         .foregroundStyle(theme.palette.inkMuted.color)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    GroupMarks(panes: panes)
+                    GroupMarks(panes: panes, digits: digits)
                 }
                 .padding(.leading, Spacing.edge)
                 .frame(minHeight: Size.row)
@@ -482,6 +492,10 @@ private struct GroupLine: View {
 private struct GroupMarks: View {
     @Environment(\.theme) private var theme
     let panes: [Pane]
+    /// How many digit slots each count gets (the card's longest count's digits).
+    let digits: Int
+    /// The secondary style's size as Dynamic Type sets it, to measure its digits at.
+    @ScaledMetric(relativeTo: .subheadline) private var size: CGFloat = TextStyle.secondary.size
 
     private static let order: [AgentState] = [.error, .needsYou, .yourTurn, .working, .idle]
 
@@ -490,15 +504,26 @@ private struct GroupMarks: View {
         state == .shell ? .idle : state
     }
 
+    /// The widest digit in the theme's face at the secondary size.
+    private var digitWidth: CGFloat {
+        let font = UIFont(name: theme.fontName, size: size) ?? .systemFont(ofSize: size)
+        return (0...9).map { (String($0) as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+    }
+
+    /// Each state the panes are in, with how many, in the order they want you.
+    static func counts(_ panes: [Pane]) -> [(state: AgentState, count: Int)] {
+        order.map { state in (state, panes.filter { bucket($0.state) == state }.count) }.filter { $0.count > 0 }
+    }
+
     var body: some View {
         HStack(spacing: Spacing.between) {
-            ForEach(Self.order, id: \.self) { state in
-                let count = panes.filter { Self.bucket($0.state) == state }.count
-                if count > 0 {
-                    HStack(spacing: Spacing.chip) {
-                        StateMark(state: state)
-                        Text(verbatim: "\(count)").monospacedDigit()
-                    }
+            ForEach(Self.counts(panes), id: \.state) { state, count in
+                HStack(spacing: Spacing.chip) {
+                    StateMark(state: state)
+                    // A widest digit's width per slot: Rajdhani's digits aren't one width, so a 1
+                    // and a 3 (or a 12) would leave the marks after them out of line, line to line.
+                    Text(verbatim: String(count))
+                        .frame(width: digitWidth * CGFloat(digits), alignment: .leading)
                 }
             }
         }

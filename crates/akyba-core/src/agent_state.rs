@@ -166,6 +166,33 @@ pub fn tab_title(title: &str, codex: bool) -> Option<String> {
     Some(trimmed.to_owned())
 }
 
+/// A group's panes counted by state, as its line shows them: the most urgent first (an error,
+/// needs you, your turn, working, then idle, which counts shells too), only states it has.
+#[must_use]
+pub fn group_counts(states: &[AgentState]) -> Vec<(AgentState, usize)> {
+    [AgentState::Error, AgentState::NeedsYou, AgentState::YourTurn, AgentState::Working, AgentState::Idle]
+        .into_iter()
+        .map(|state| {
+            let count = states
+                .iter()
+                .filter(|known| match state {
+                    AgentState::Idle => matches!(known, AgentState::Idle | AgentState::Shell),
+                    _ => **known == state,
+                })
+                .count();
+            (state, count)
+        })
+        .filter(|(_, count)| *count > 0)
+        .collect()
+}
+
+/// How many digits the longest count among groups shown together has: each count gets that many
+/// digit slots, so every state's mark lines up from row to row.
+#[must_use]
+pub fn count_digits<'a>(groups: impl IntoIterator<Item = &'a [AgentState]>) -> usize {
+    groups.into_iter().flat_map(group_counts).map(|(_, count)| count.to_string().len()).max().unwrap_or(1)
+}
+
 /// What a pane last called you about, so a notification (and the needs-you sound) goes once per
 /// change: an agent repeats its report while it waits (its message, its progress), and each repeat
 /// mustn't post again. Cleared when the agent works again.
@@ -190,6 +217,17 @@ impl Called {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn groups_count_their_states_and_share_a_width() {
+        use AgentState::{Error, Idle, NeedsYou, Shell, Working};
+        assert_eq!(group_counts(&[Working, Shell, Idle, NeedsYou, Working]), [(NeedsYou, 1), (Working, 2), (Idle, 2)]);
+        assert_eq!(group_counts(&[]), []);
+        let many = [Idle; 12];
+        assert_eq!(count_digits([&[Error][..], &many[..]]), 2, "a 12 anywhere widens every row");
+        assert_eq!(count_digits([&[Error, Idle][..]]), 1);
+        assert_eq!(count_digits(std::iter::empty::<&[AgentState]>()), 1);
+    }
 
     #[test]
     fn a_pane_calls_once_per_change_not_per_report() {
