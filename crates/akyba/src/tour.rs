@@ -576,6 +576,14 @@ fn arrow(side: Side, at: gpui_kit::Point<Pixels>) -> impl IntoElement {
     .size_full()
 }
 
+/// Text that wraps only between words. GPUI may break a line before any symbol, which splits a
+/// shortcut (⌃ at a line's end, ⌘↑ on the next): each word here is whole, a shortcut included.
+fn unbroken_words(body: &'static str) -> impl IntoElement {
+    div().flex().flex_wrap().children(
+        body.split(' ').filter(|word| !word.is_empty()).map(|word| div().whitespace_nowrap().child(format!("{word} "))),
+    )
+}
+
 /// The card: what the part is, and the way on: where the tour is (its stop among those on screen)
 /// and its buttons, or a hint's "Got it" (`at` none).
 fn callout(title: &'static str, body: &'static str, at: Option<(usize, usize, Showing)>) -> AnyElement {
@@ -609,7 +617,7 @@ fn callout(title: &'static str, body: &'static str, at: Option<(usize, usize, Sh
                         .child(format!("{number} of {of}"))
                 })),
         )
-        .child(div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(body))
+        .child(div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(unbroken_words(body)))
         .child(div().flex().items_center().gap(len(space::SPACE_2)).pt(len(space::SPACE_1)).map(|row| {
             match at {
                 // A hint: one way on, and it's gone for good.
