@@ -37,12 +37,18 @@ git tag "$tag"
 pnpm dist:dmg
 sparkle=$(sh scripts/sparkle.sh)
 
-# What changed, from the commit subjects since the last release: features and fixes.
-range=${previous:+$previous..}HEAD
-notes=$(git log --format='%s' "$range" | grep -E '^(feat|fix)' | sed -E 's/^[a-z]+(\([^)]*\))?!?: //' || true)
-[ -n "$notes" ] || notes="Small improvements."
-html=$(printf '%s\n' "$notes" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/^/<li>/; s/$/<\/li>/' | tr -d '\n')
-markdown=$(printf '%s\n' "$notes" | sed 's/^/- /')
+# What changed: written for people in docs/releases/<version>.md when it's there (headings and
+# items); else the commit subjects since the last release, features and fixes. The same words go
+# to the GitHub release and to the update window installed copies show.
+if [ -f "docs/releases/$version.md" ]; then
+  markdown=$(cat "docs/releases/$version.md")
+else
+  range=${previous:+$previous..}HEAD
+  notes=$(git log --format='%s' "$range" | grep -E '^(feat|fix)' | sed -E 's/^[a-z]+(\([^)]*\))?!?: //' || true)
+  [ -n "$notes" ] || notes="Small improvements."
+  markdown=$(printf '%s\n' "$notes" | sed 's/^/- /')
+fi
+html=$(printf '%s\n' "$markdown" | sh scripts/notes-html.sh)
 
 date=$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')
 assets=""
@@ -62,7 +68,7 @@ for kind in apple-silicon intel; do
       <sparkle:version>$version</sparkle:version>
       <sparkle:shortVersionString>$version</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[<ul>$html</ul>]]></description>
+      <description><![CDATA[$html]]></description>
       <enclosure url="$url" type="application/octet-stream" $signature />
     </item>
   </channel>
