@@ -490,7 +490,8 @@ private struct AnswerCard: View {
                     .buttonStyle(.akybaPrimary)
             }
         }
-        .padding(Spacing.iconGap)
+        // One inset all round, so the title and the answers share an edge.
+        .padding(Spacing.edge)
         .frame(maxWidth: .infinity, alignment: .leading)
         .panel(ring: tint)
     }
@@ -515,8 +516,7 @@ private struct AnswerCard: View {
                 .textStyle(.body, strong: true)
                 .foregroundStyle(theme.palette.ink.color)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                // On the answers' words, which sit inside their buttons by the button's padding.
-                .padding(.horizontal, Spacing.edge)
+                // In line with the answers' edges below it.
                 // The line's own room above its capitals would make the top look deeper than the sides.
                 .padding(.top, -5)
         }
