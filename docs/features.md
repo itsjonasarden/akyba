@@ -302,7 +302,7 @@ Turn it on in Settings → Phone (or Akyba → Connect Phone…), and Akyba on y
 through Akyba's own Tailscale, signed in to your account, apart from any Tailscale the Mac already
 runs (while it's being built, only the iPhone simulator on this Mac can connect). A phone asks once; Akyba asks you, and you allow it or not. Or scan the QR code in Settings →
 Phone with the iPhone's camera (or Add a Mac in the app): it adds this Mac and lets the phone in
-without asking. Its code works for ten minutes and one phone, and is kept only in memory. A phone on the same
+without asking. Its code works for ten minutes and one phone, and is kept only in memory. When an agent needs you, the phone hears it even while the app is closed: notifications reach its lock screen through Akyba's relay, which carries them sealed, so it can't read them. A phone on the same
 network also finds this Mac in Add a Mac: Akyba says it's there over Bonjour while the tailnet
 runs, and the phone still connects through the tailnet. An allowed phone sees the
 repositories and panes of every window, what each agent waits for, and what each pane's header shows (its
