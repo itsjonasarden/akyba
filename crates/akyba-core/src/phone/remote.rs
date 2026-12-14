@@ -5,7 +5,7 @@
 
 use serde::Deserialize;
 
-use super::stats::{Machine, Stats};
+use super::stats::{Machine, Report};
 use crate::agent_state::AgentState;
 
 /// What the other Mac says, by its `type`.
@@ -64,7 +64,7 @@ pub enum FromMac {
     Failed {
         message: String,
     },
-    Stats(Stats),
+    Stats(Report),
     /// A pane's changed files, uncommitted.
     Changes {
         pane: String,
@@ -555,9 +555,9 @@ mod tests {
 
         let welcome = serde_json::to_string(&ToPhone::Welcome { mac: "Studio".into(), machine: None }).expect("json");
         assert_eq!(read(&welcome), Some(FromMac::Welcome { mac: "Studio".into(), machine: None }));
-        let stats = ToPhone::Stats(Stats { cpu: Some(23), ..Stats::default() });
-        let stats = serde_json::to_string(&stats).expect("serialises");
-        assert_eq!(read(&stats), Some(FromMac::Stats(Stats { cpu: Some(23), ..Stats::default() })));
+        let report = Report::new(super::super::stats::Stats { cpu: Some(23), ..Default::default() });
+        let stats = serde_json::to_string(&ToPhone::Stats(report.clone())).expect("serialises");
+        assert_eq!(read(&stats), Some(FromMac::Stats(report)));
         assert_eq!(read(r#"{"type":"chat_update","pane":"1-2","turns":[]}"#), Some(FromMac::Other));
         let changes = r#"{"type":"changes","pane":"1-2","scope":"uncommitted","branch":"b","files":[{"path":"src/a.ts","state":"modified","added":12,"removed":3}],"truncated":false}"#;
         let Some(FromMac::Changes { files, .. }) = read(changes) else { panic!("reads changes") };

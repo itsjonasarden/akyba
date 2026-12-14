@@ -64,6 +64,7 @@ mod status_line;
 mod teach_view;
 mod team_view;
 mod theme;
+mod this_mac;
 mod ticket_picker;
 mod tickets_view;
 mod tour;
@@ -273,6 +274,7 @@ fn main() {
         cx.background_spawn(async { simulator::clean_leftovers() }).detach();
         usage::start(cx);
         routines_view::start(cx);
+        this_mac::start(cx);
         phone::start(settings::load().phone, cx);
         machines::init(cx);
         workspace::apply_app_settings(&settings::load(), cx);

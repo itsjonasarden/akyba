@@ -487,7 +487,7 @@ pub enum ToPhone {
     /// Paths that changed under a watched root, relative to it.
     FilesChanged { root: String, paths: Vec<String> },
     /// The Mac's stats, at once on `stats` and then while watched.
-    Stats(super::stats::Stats),
+    Stats(super::stats::Report),
     /// The slash commands the pane's agent takes, for the phone to type in; none without an agent.
     Commands { pane: String, agent: Option<&'static str>, commands: Vec<super::commands::Command> },
     /// A file the phone asked for: its kind, size and bytes in base64; or why not (`not_found`,
@@ -1246,7 +1246,8 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            serde_json::to_string(&ToPhone::Stats(stats)).expect("serialises"),
+            serde_json::to_string(&ToPhone::Stats(super::super::stats::Report { stats, readings: Vec::new() }))
+                .expect("serialises"),
             r#"{"type":"stats","cpu":23,"thermal":"serious"}"#
         );
         assert_eq!(

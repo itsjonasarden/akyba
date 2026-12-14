@@ -11,7 +11,7 @@ use akyba_core::agent_state::AgentState;
 use akyba_core::machines::{Greeting, Linked, Saved, Standing, Step};
 use akyba_core::phone::protocol::{self, FromPhone};
 use akyba_core::phone::remote::{self, FromMac};
-use akyba_core::phone::stats::Stats;
+use akyba_core::phone::stats::Report;
 use akyba_phone::client::{Incoming, Link};
 use akyba_terminal::pty::PtyEvent;
 use akyba_terminal::remote::ToRemote;
@@ -40,7 +40,8 @@ pub struct Machine {
     pub standing: Standing,
     pub repos: Vec<remote::Repo>,
     pub panes: Vec<remote::Pane>,
-    pub stats: Option<Stats>,
+    /// Its stats, and the card's readings as it worded them.
+    pub stats: Option<Report>,
     /// Each agent's accounts there, by the agent's name, when it has more than one.
     pub accounts: std::collections::BTreeMap<String, Vec<akyba_core::phone::protocol::AccountRow>>,
     /// Each repo's attempts there (Best of N), by the repo's id, as it last sent them.

@@ -17,7 +17,7 @@ use akyba_core::layout::TabId;
 use akyba_core::phone::pairing::{self, Devices};
 use akyba_core::phone::protocol::{self, FromPhone, ToPhone};
 use akyba_core::phone::push;
-use akyba_core::phone::stats::{self, Machine, Stats};
+use akyba_core::phone::stats::{self, Machine, Report, Stats};
 use akyba_phone::{ClientId, Event, Server};
 use akyba_terminal::terminal::GridSize;
 use akyba_terminal::view::{Tap, TerminalView};
@@ -214,7 +214,7 @@ fn serve(cx: &mut App) -> Status {
         uploads: RefCell::default(),
         file_watches: RefCell::default(),
         usage_watches: RefCell::default(),
-        machine: machine(cx),
+        machine: machine(),
         stats: Rc::default(),
     });
     let listening = Rc::clone(&phones);
@@ -472,7 +472,12 @@ impl Phones {
 
     fn welcome(&self, client: ClientId, device: String, cx: &App) {
         self.trusted.borrow_mut().insert(client, device);
-        self.send(client, &ToPhone::Welcome { mac: self.mac.clone(), machine: self.machine.borrow().clone() });
+        // What the Mac is comes from its own look, read once at start.
+        let machine = self.machine.borrow().clone().map(|machine| match cx.try_global::<crate::this_mac::ThisMac>() {
+            Some(mac) => Machine { model: mac.model.clone(), os: mac.os.clone(), ..machine },
+            None => machine,
+        });
+        self.send(client, &ToPhone::Welcome { mac: self.mac.clone(), machine });
         if let Some(json) = list_json(cx) {
             self.server.send_text(client, json);
         }
@@ -569,8 +574,11 @@ impl Phones {
     fn watch_stats(&self, client: ClientId, watch: bool, cx: &mut App) {
         let mut watching = self.stats.borrow_mut();
         if !watch {
-            watching.watchers.remove(&client);
+            if !watching.watchers.remove(&client) {
+                return;
+            }
             if watching.watchers.is_empty() {
+                crate::this_mac::watch(false, cx);
                 watching.task = None;
                 watching.last = None;
             }
@@ -578,9 +586,10 @@ impl Phones {
         }
         watching.watchers.insert(client);
         if let Some((last, _)) = &watching.last {
-            self.send(client, &ToPhone::Stats(last.clone()));
+            self.send(client, &ToPhone::Stats(Report::new(last.clone())));
         }
         if watching.task.is_none() {
+            crate::this_mac::watch(true, cx);
             watching.task = Some(look_at_stats(Rc::clone(&self.server), Rc::clone(&self.stats), cx));
         }
     }
@@ -1851,35 +1860,22 @@ fn start_named(repo: &Path, name: &str, agent: akyba_core::agents::Agent, cx: &m
     Some(pane_id(window, tab))
 }
 
-/// Reads the Mac's stats every couple of seconds and sends them to whoever watches, when they
-/// moved or a while has passed. Runs until dropped.
+/// Sends this Mac's stats (`this_mac` reads them) to whoever watches every couple of seconds,
+/// when they moved or a while has passed. Runs until dropped.
 fn look_at_stats(server: Rc<Server>, watch: Rc<RefCell<StatsWatch>>, cx: &mut App) -> Task<()> {
     cx.spawn(async move |cx| {
-        let sampler =
-            cx.background_spawn(async { std::sync::Arc::new(std::sync::Mutex::new(stats::Sampler::new())) }).await;
-        // CPU use needs a moment between two looks before the first one means anything.
-        let mut wait = Duration::from_millis(300);
+        // The first look comes a moment after start.
+        let mut wait = Duration::from_millis(400);
         loop {
             cx.background_executor().timer(wait).await;
             wait = stats::EVERY;
-            let thermal = thermal_state();
-            let sampling = std::sync::Arc::clone(&sampler);
-            let fake = std::env::var_os("AKYBA_FAKE_STATS").is_some();
-            let next = cx
-                .background_spawn(async move {
-                    // A spike shows the same made-up Mac every time (`AKYBA_FAKE_STATS=1`).
-                    if fake {
-                        return stats::fake(thermal);
-                    }
-                    sampling.lock().unwrap_or_else(std::sync::PoisonError::into_inner).sample(thermal)
-                })
-                .await;
+            let Some(next) = cx.update(|cx| crate::this_mac::stats(cx)) else { continue };
             let mut watching = watch.borrow_mut();
             let since = watching.last.as_ref().map_or(Duration::MAX, |(_, at)| at.elapsed());
             if !stats::worth_sending(watching.last.as_ref().map(|(last, _)| last), &next, since) {
                 continue;
             }
-            let Ok(json) = serde_json::to_string(&ToPhone::Stats(next.clone())) else { continue };
+            let Ok(json) = serde_json::to_string(&ToPhone::Stats(Report::new(next.clone()))) else { continue };
             for client in &watching.watchers {
                 server.send_text(*client, json.clone());
             }
@@ -1888,44 +1884,11 @@ fn look_at_stats(server: Rc<Server>, watch: Rc<RefCell<StatsWatch>>, cx: &mut Ap
     })
 }
 
-/// macOS's thermal state: how hard the Mac cools, and whether it slows itself down.
-fn thermal_state() -> Option<stats::Thermal> {
-    // A spike shows a hot Mac (`AKYBA_FAKE_THERMAL=serious`).
-    if let Ok(fake) = std::env::var("AKYBA_FAKE_THERMAL") {
-        return serde_json::from_value(serde_json::Value::String(fake)).ok();
-    }
-    stats::Thermal::from_raw(objc2_foundation::NSProcessInfo::processInfo().thermalState().0)
-}
-
-/// Which Mac this is: its id kept in the data folder, then its model and system, read in the
-/// background (`system_profiler` takes a moment).
-fn machine(cx: &mut App) -> Rc<RefCell<Option<Machine>>> {
+/// Which Mac this is: its id, kept in the data folder. Its model and system are `this_mac`'s,
+/// added as it's welcomed.
+fn machine() -> Rc<RefCell<Option<Machine>>> {
     let id = settings::data_dir().and_then(|dir| stats::machine_id(&dir.join("machine-id")));
-    let machine = Rc::new(RefCell::new(id.map(|id| Machine { id, model: None, os: None })));
-    if machine.borrow().is_some() {
-        let filling = Rc::clone(&machine);
-        cx.spawn(async move |cx| {
-            let (model, os) = cx
-                .background_spawn(async {
-                    if std::env::var_os("AKYBA_FAKE_STATS").is_some() {
-                        return (Some("Mac mini".to_owned()), Some("macOS 26.1".to_owned()));
-                    }
-                    let model = std::process::Command::new("system_profiler")
-                        .args(["SPHardwareDataType", "-json"])
-                        .output()
-                        .ok()
-                        .and_then(|output| stats::model_from_profiler(&String::from_utf8_lossy(&output.stdout)));
-                    (model, stats::os_name())
-                })
-                .await;
-            if let Some(machine) = filling.borrow_mut().as_mut() {
-                machine.model = model;
-                machine.os = os;
-            }
-        })
-        .detach();
-    }
-    machine
+    Rc::new(RefCell::new(id.map(|id| Machine { id, model: None, os: None })))
 }
 
 /// Akyba's own Tailscale node while it runs, which links to other Macs go through (Machines).

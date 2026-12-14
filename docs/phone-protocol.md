@@ -668,7 +668,14 @@ they move and every 10 while they don't. `watch:false`, or the connection closin
   "network": { "in": 182000, "out": 40000 },
   "disk": { "free": 210000000000, "total": 1000000000000 },
   "thermal": "nominal",
-  "uptime": 864000
+  "uptime": 864000,
+  "readings": [
+    { "label": "CPU", "detail": "10 cores", "value": "23%", "meter": 23.0 },
+    { "label": "Memory", "value": "12.4 GB of 32 GB", "meter": 38.8 },
+    { "label": "Disk", "detail": "210 GB free", "value": "1 TB", "meter": 79.0 },
+    { "label": "Network", "value": "↓ 182 KB/s   ↑ 40 KB/s" },
+    { "label": "Heat", "value": "Normal" }
+  ]
 }
 ```
 
@@ -679,6 +686,11 @@ they move and every 10 while they don't. `watch:false`, or the connection closin
 - `thermal` is macOS's thermal state: `nominal`, `fair`, `serious` (the Mac slows itself down) or
   `critical`. Exact temperatures need an administrator and aren't sent.
 - A part that couldn't be read is left out.
+- `readings` are the Mac's card in words, in the order it shows them: a `label`, a small `detail`
+  (left out when empty), the `value`, a `meter` from 0 to 100 for a reading drawn with one, and a
+  `level`, `warn` (orange) or `alarm` (red), left out when normal. A phone or Mac shows them as
+  they come, so a reading a newer Mac adds shows without an update; a level it doesn't know shows
+  as normal. A Mac too old to send them leaves them out, and they're worded from the numbers.
 
 ## A repo's files
 

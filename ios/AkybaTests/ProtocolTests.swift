@@ -152,6 +152,20 @@ struct ProtocolTests {
         #expect(stats.thermal == .serious)
         #expect(StatsLine.gigabytes(12_400_000_000) == "12.4")
         #expect(StatsLine.gigabytes(32_000_000_000) == "32")
+        // An older Mac sends no words: they're worded here as the Mac words them.
+        #expect(stats.rows.map(\.label) == ["CPU", "Memory", "Network", "Heat"])
+        #expect(stats.rows[0] == .init(label: "CPU", detail: "10 cores", value: "23%", meter: 23))
+        #expect(stats.rows[1] == .init(label: "Memory", value: "12.4 GB of 32 GB", meter: 38.8))
+        #expect(stats.rows[2].value == "↓ 182 KB/s   ↑ 40 KB/s")
+        #expect(stats.rows[3] == .init(label: "Heat", value: "Hot, slowing down", level: .warn))
+        #expect(MachineStats.bytes(1e12) == "1 TB" && MachineStats.bytes(210e9) == "210 GB" && MachineStats.bytes(1.5e6) == "1.5 MB")
+        #expect(MachineStats(uptime: 864_000).about(model: "Mac mini") == "Mac mini · up 10 days")
+        // A newer Mac's words show as sent, a reading or level this app doesn't know included.
+        guard case .stats(let newer) = try read(#"{"type":"stats","cpu":23,"readings":[{"label":"GPU","value":"31%","meter":31,"level":"glowing"},{"label":"Broken"},{"label":"Battery","detail":"Charging","value":"84%"}]}"#) else {
+            Issue.record("not stats")
+            return
+        }
+        #expect(newer.rows == [.init(label: "GPU", value: "31%", meter: 31), .init(label: "Battery", detail: "Charging", value: "84%")])
         let data = try JSONEncoder().encode(PhoneMessage.stats(watch: true))
         #expect(String(decoding: try JSONSerialization.data(withJSONObject: try JSONSerialization.jsonObject(with: data), options: [.sortedKeys]), as: UTF8.self) == #"{"type":"stats","watch":true}"#)
     }

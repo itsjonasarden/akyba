@@ -123,16 +123,28 @@ impl Sampler {
         }
     }
 
-    /// One look; `thermal` comes from the app, which asks macOS for it.
-    pub fn sample(&mut self, thermal: Option<Thermal>) -> Stats {
+    /// One look; `thermal` comes from the app, which asks macOS for it. Without `full`, only the
+    /// CPU and heat a chip shows, which cost next to nothing to read; the rest only while a card,
+    /// a phone or a linked Mac shows them.
+    pub fn sample(&mut self, thermal: Option<Thermal>, full: bool) -> Stats {
         self.system.refresh_cpu_usage();
+        let cpus = self.system.cpus().len();
+        if !full {
+            // The next full look has no rate to give: there's no recent count to compare with.
+            self.last = None;
+            return Stats {
+                cpu: (cpus > 0).then(|| percent(self.system.global_cpu_usage())),
+                cores: u16::try_from(cpus).ok().filter(|cores| *cores > 0),
+                thermal,
+                ..Stats::default()
+            };
+        }
         self.system.refresh_memory();
         self.networks.refresh();
         self.disks.refresh();
         let now = Instant::now();
         let seconds = self.last.map(|last| now.duration_since(last).as_secs_f64()).filter(|s| *s > 0.1);
         self.last = Some(now);
-        let cpus = self.system.cpus().len();
         let total = self.system.total_memory();
         let (received, sent) = self
             .networks
@@ -450,7 +462,9 @@ mod tests {
     fn samples_this_mac() {
         let mut sampler = Sampler::new();
         std::thread::sleep(Duration::from_millis(250));
-        let stats = sampler.sample(None);
+        let chip = sampler.sample(None, false);
+        assert!(chip.cpu.is_some() && chip.memory.is_none() && chip.network.is_none());
+        let stats = sampler.sample(None, true);
         assert!(stats.cores.is_some_and(|cores| cores > 0));
         assert!(stats.memory.is_some_and(|memory| memory.used <= memory.total));
         assert!(stats.disk.is_some_and(|disk| disk.free <= disk.total));
@@ -464,11 +478,14 @@ mod tests {
         assert_eq!(labels, ["CPU", "Memory", "Disk", "Network", "Heat"]);
         assert_eq!((rows[0].detail.as_str(), rows[0].value.as_str(), rows[0].meter), ("10 cores", "23%", Some(23.)));
         assert_eq!((rows[1].value.as_str(), rows[1].meter), ("12.4 GB of 32 GB", Some(38.8)));
-        assert_eq!((rows[2].detail.as_str(), rows[2].value.as_str(), rows[2].meter), ("210 GB free", "1 TB", Some(79.)));
+        assert_eq!(
+            (rows[2].detail.as_str(), rows[2].value.as_str(), rows[2].meter),
+            ("210 GB free", "1 TB", Some(79.))
+        );
         assert_eq!((rows[3].value.as_str(), rows[3].meter), ("↓ 182 KB/s   ↑ 40 KB/s", None));
         assert_eq!((rows[4].value.as_str(), rows[4].level), ("Hot, slowing down", Level::Warn));
         assert_eq!(rows[0].level, Level::Normal);
-        assert!(Stats::default().readings().is_empty());
+        assert_eq!(Stats::default().readings(), Vec::<Reading>::new());
         assert_eq!(fake(None).about(Some("Mac mini")), "Mac mini · up 10 days");
         assert_eq!(Stats::default().about(None), "");
     }

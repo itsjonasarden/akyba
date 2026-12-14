@@ -58,6 +58,10 @@ pub struct StatusBar {
     usage_open: Option<(Agent, String)>,
     /// The linked Mac whose card is open over the bar.
     machine_open: Option<u64>,
+    /// Whether this Mac's card is open over the bar.
+    this_mac_open: bool,
+    /// Redraws the bar as this Mac's stats come in.
+    _this_mac: Subscription,
     /// This bar, for the Help menu's buttons to reach.
     this: WeakEntity<Self>,
     /// Whether the Help menu is open.
@@ -86,12 +90,18 @@ impl StatusBar {
             // A spike can open Claude's card, to see it.
             usage_open: std::env::var_os("AKYBA_USAGE_POPOVER")
                 .map(|_| (Agent::Claude, crate::accounts::default_for(Agent::Claude, &crate::settings::load()))),
-            // A spike opens the first linked Mac's card (`AKYBA_MACHINE_CARD=1`).
-            machine_open: std::env::var_os("AKYBA_MACHINE_CARD").map(|_| 1),
+            // A spike opens the first linked Mac's card (`AKYBA_MACHINE_CARD=1`), or this Mac's
+            // (`AKYBA_MACHINE_CARD=this`).
+            machine_open: std::env::var("AKYBA_MACHINE_CARD").ok().filter(|card| card != "this").map(|_| 1),
+            this_mac_open: std::env::var("AKYBA_MACHINE_CARD").is_ok_and(|card| card == "this"),
+            _this_mac: cx.observe_global::<crate::this_mac::ThisMac>(|_, cx| cx.notify()),
             this: cx.weak_entity(),
             // A spike opens it (`AKYBA_HELP=1`).
             help_open: std::env::var_os("AKYBA_HELP").is_some(),
         };
+        if bar.this_mac_open {
+            crate::this_mac::watch(true, cx);
+        }
         bar.refresh(cx);
         bar
     }
@@ -264,6 +274,64 @@ impl StatusBar {
             .into_any_element()
     }
 
+    /// A Mac chip's words. They stay quiet; a Mac that runs hot gets a mark in the heat's colour in
+    /// light, and its words in that colour in dark.
+    fn heat_words(words: String, heat: Option<gpui_kit::Hsla>, faint: gpui_kit::Hsla) -> impl IntoElement {
+        let marks_only = theme::marks_only();
+        div()
+            .flex()
+            .items_center()
+            .gap(len(space::SPACE_1))
+            .text_color(if marks_only { faint } else { heat.unwrap_or(faint) })
+            .children(heat.filter(|_| marks_only).map(|heat| div().size(px(6.)).bg(heat)))
+            .child(words)
+    }
+
+    /// A Mac's card, over the bar above its chip.
+    fn card_above(card: AnyElement) -> impl IntoElement {
+        div().absolute().top_0().right_0().child(
+            gpui_kit::deferred(
+                gpui_kit::anchored()
+                    .anchor(gpui_kit::Anchor::BottomRight)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(div().pb(len(space::SPACE_2)).child(card)),
+            )
+            .with_priority(1),
+        )
+    }
+
+    /// This Mac's chip: quiet, its CPU alone, and Hot in orange once it slows itself down; its card
+    /// as the pointer comes. Nothing until the first look.
+    fn render_this_mac(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let mac = cx.try_global::<crate::this_mac::ThisMac>()?;
+        let stats = mac.stats.as_ref()?;
+        let words = crate::machine_card::chip_words(stats)?;
+        let heat = crate::machine_card::heat_color(stats.thermal);
+        let open = self.this_mac_open;
+        let card = open.then(|| Self::card_above(crate::machine_card::this_mac(mac).into_any_element()));
+        let faint = theme::color(color::INK_MUTED);
+        Some(
+            Self::item("this-mac")
+                .h(px(HEIGHT))
+                .rounded_none()
+                .relative()
+                .text_color(faint)
+                .when(open, |item| item.bg(theme::tone(tone::SEPARATOR)))
+                .child(chrome::icon("monitor", icon::SM, faint))
+                .child(Self::heat_words(words, heat, faint))
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    if this.this_mac_open != *hovered {
+                        // The card shows every reading, so they're read while it's open.
+                        crate::this_mac::watch(*hovered, cx);
+                        this.this_mac_open = *hovered;
+                    }
+                    cx.notify();
+                }))
+                .children(card)
+                .into_any_element(),
+        )
+    }
+
     /// Each linked Mac: its name and how busy it is, its card as the pointer comes. A Mac that's
     /// away shows its name faint, and says why on hover.
     fn render_machines(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -273,8 +341,9 @@ impl StatusBar {
             .iter()
             .map(|machine| {
                 let linked = machine.standing == akyba_core::machines::Standing::Linked;
-                let words = machine.stats.as_ref().and_then(crate::machine_card::chip_words);
-                let heat = machine.stats.as_ref().and_then(|stats| crate::machine_card::heat_color(stats.thermal));
+                let stats = machine.stats.as_ref().map(|report| &report.stats);
+                let words = stats.and_then(crate::machine_card::chip_words);
+                let heat = stats.and_then(|stats| crate::machine_card::heat_color(stats.thermal));
                 MachineChip { key: machine.key, name: machine.saved.name.clone(), words, heat, linked }
             })
             .collect();
@@ -284,17 +353,7 @@ impl StatusBar {
                 let open = self.machine_open == Some(key) && linked;
                 let card = open.then(|| {
                     let machine = crate::machines::get(key, cx)?;
-                    Some(
-                        div().absolute().top_0().right_0().child(
-                            gpui_kit::deferred(
-                                gpui_kit::anchored()
-                                    .anchor(gpui_kit::Anchor::BottomRight)
-                                    .snap_to_window_with_margin(px(8.))
-                                    .child(div().pb(len(space::SPACE_2)).child(crate::machine_card::card(machine))),
-                            )
-                            .with_priority(1),
-                        ),
-                    )
+                    Some(Self::card_above(crate::machine_card::linked(machine).into_any_element()))
                 });
                 let faint = theme::color(if linked { color::INK_MUTED } else { color::INK_FAINT });
                 let item = Self::item(SharedString::from(format!("machine-{key}")))
@@ -309,19 +368,7 @@ impl StatusBar {
                             .text_color(theme::color(if linked { color::INK } else { color::INK_FAINT }))
                             .child(name.clone()),
                     )
-                    .children(
-                        // The words stay quiet; a Mac that runs hot gets a mark in the heat's colour.
-                        words.filter(|_| linked).map(|words| {
-                            let marks_only = theme::marks_only();
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(len(space::SPACE_1))
-                                .text_color(if marks_only { faint } else { heat.unwrap_or(faint) })
-                                .children(heat.filter(|_| marks_only).map(|heat| div().size(px(6.)).bg(heat)))
-                                .child(words)
-                        }),
-                    )
+                    .children(words.filter(|_| linked).map(|words| Self::heat_words(words, heat, faint)))
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         if *hovered {
                             this.machine_open = Some(key);
@@ -577,6 +624,7 @@ impl Render for StatusBar {
             .children(server)
             .children(self.render_services(cx))
             .child(div().flex_1())
+            .children(self.render_this_mac(cx))
             .children(self.render_machines(cx))
             .children(self.render_usage(cx))
             .children(

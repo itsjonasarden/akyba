@@ -275,8 +275,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   (faint while it deploys). "Edit the pull request's description" (the pane's ⋯) edits it
   against the repository's template, or hands the writing to the agent.
 - **Status bar**: first the toggles for the sidebar, the editor and the issues, and Settings; then
-  errors and warnings, your plans' limits, the cursor, the language, and the branch with how many
-  commits wait to be pushed and pulled.
+  errors and warnings, this Mac's CPU (Hot once it slows itself down; pointing at it shows its CPU,
+  memory, disk, network and heat on the same card a linked Mac has), your plans' limits, the cursor,
+  the language, and the branch with how many commits wait to be pushed and pulled.
 
 ![History: every branch as a graph](images/history.png)
 

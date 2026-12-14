@@ -1401,8 +1401,10 @@ nonisolated struct MachineStats: Decodable, Equatable, Sendable {
     var disk: Amount?
     var thermal: Thermal?
     var uptime: Double?
+    /// The card's rows as the Mac worded them; empty from a Mac too old to send them.
+    var readings: [Reading] = []
 
-    private enum CodingKeys: String, CodingKey { case cpu, cores, memory, network, disk, thermal, uptime }
+    private enum CodingKeys: String, CodingKey { case cpu, cores, memory, network, disk, thermal, uptime, readings }
 
     init(cpu: Double? = nil, cores: Int? = nil, memory: Amount? = nil, network: Traffic? = nil, disk: Amount? = nil, thermal: Thermal? = nil, uptime: Double? = nil) {
         self.cpu = cpu
@@ -1423,6 +1425,136 @@ nonisolated struct MachineStats: Decodable, Equatable, Sendable {
         disk = try? container.decodeIfPresent(Amount.self, forKey: .disk)
         thermal = try? container.decodeIfPresent(Thermal.self, forKey: .thermal)
         uptime = try? container.decodeIfPresent(Double.self, forKey: .uptime)
+        // One reading this app can't read leaves out that row, not the rest.
+        let rows = (try? container.decodeIfPresent([Lenient<Reading>].self, forKey: .readings)) ?? []
+        readings = rows.compactMap(\.value)
+    }
+}
+
+/// A value that may fail to decode without failing what holds it.
+nonisolated struct Lenient<Value: Decodable & Sendable>: Decodable, Sendable {
+    let value: Value?
+
+    init(from decoder: Decoder) throws {
+        value = try? Value(from: decoder)
+    }
+}
+
+extension MachineStats {
+    /// One row of a Mac's card, in words to show, as the Mac worded it (`stats::Reading`): so a
+    /// reading this app has never heard of still shows.
+    nonisolated struct Reading: Decodable, Equatable, Sendable, Identifiable {
+        /// How much a reading should be noticed: orange at `warn`, red at `alarm`.
+        enum Level: String, Decodable, Sendable { case normal, warn, alarm }
+
+        let label: String
+        var detail = ""
+        let value: String
+        /// How full, 0–100, for a reading drawn with a meter.
+        var meter: Double?
+        var level = Level.normal
+
+        var id: String { label }
+
+        private enum CodingKeys: String, CodingKey { case label, detail, value, meter, level }
+
+        init(label: String, detail: String = "", value: String, meter: Double? = nil, level: Level = .normal) {
+            self.label = label
+            self.detail = detail
+            self.value = value
+            self.meter = meter
+            self.level = level
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            label = try container.decode(String.self, forKey: .label)
+            value = try container.decode(String.self, forKey: .value)
+            detail = (try? container.decodeIfPresent(String.self, forKey: .detail)) ?? ""
+            meter = try? container.decodeIfPresent(Double.self, forKey: .meter)
+            // A level a newer Mac knows and this app doesn't shows as normal.
+            level = (try? container.decodeIfPresent(Level.self, forKey: .level)) ?? .normal
+        }
+    }
+
+    /// The rows to show: as the Mac worded them, or worded here, as the Mac would, for a Mac that
+    /// sent only the numbers.
+    var rows: [Reading] {
+        if !readings.isEmpty { return readings }
+        var rows: [Reading] = []
+        if let cpu {
+            let percent = Int(cpu.rounded())
+            rows.append(Reading(label: String(localized: "CPU"), detail: cores.map { String(localized: "\($0) cores") } ?? "", value: "\(percent)%", meter: Double(percent)))
+        }
+        if let used = memory?.used, let total = memory?.total {
+            rows.append(Reading(label: String(localized: "Memory"), value: String(localized: "\(Self.bytes(used)) of \(Self.bytes(total))"), meter: Self.share(used, of: total)))
+        }
+        if let free = disk?.free, let total = disk?.total {
+            rows.append(Reading(label: String(localized: "Disk"), detail: String(localized: "\(Self.bytes(free)) free"), value: Self.bytes(total), meter: Self.share(total - free, of: total)))
+        }
+        if let incoming = network?.incoming, let outgoing = network?.outgoing {
+            rows.append(Reading(label: String(localized: "Network"), value: "↓ \(Self.bytes(incoming))/s   ↑ \(Self.bytes(outgoing))/s"))
+        }
+        if let thermal {
+            rows.append(Reading(label: String(localized: "Heat"), value: thermal.words, level: thermal.level))
+        }
+        return rows
+    }
+
+    /// The line under the Mac's name: what it is and how long it's been up ("Mac mini · up 10 days").
+    func about(model: String?) -> String {
+        [model, uptime.map { String(localized: "up \(Self.uptime($0))") }].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// Bytes in the decimal units macOS uses, as the Mac says them: "12.4 GB", "210 GB", "1 TB".
+    static func bytes(_ count: Double) -> String {
+        let units = ["B", "KB", "MB", "GB", "TB"]
+        var value = max(count, 0)
+        var unit = 0
+        while value >= 1000, unit < units.count - 1 {
+            value /= 1000
+            unit += 1
+        }
+        // One decimal below a hundred unless it's whole.
+        if value < 100, abs(value - value.rounded()) >= 0.05, unit > 0 {
+            return String(format: "%.1f %@", value, units[unit])
+        }
+        return "\(Int(value.rounded())) \(units[unit])"
+    }
+
+    /// How long a Mac has been up, in its largest whole unit: "3 hours", "10 days".
+    static func uptime(_ seconds: Double) -> String {
+        let seconds = Int(max(seconds, 0))
+        let (count, unit) = switch seconds {
+        case ..<3_600: (seconds / 60, "minute")
+        case ..<86_400: (seconds / 3_600, "hour")
+        default: (seconds / 86_400, "day")
+        }
+        return "\(count) \(unit)\(count == 1 ? "" : "s")"
+    }
+
+    private static func share(_ part: Double, of whole: Double) -> Double {
+        whole > 0 ? (part / whole * 1000).rounded() / 10 : 0
+    }
+}
+
+extension MachineStats.Thermal {
+    /// In words, for the card.
+    var words: String {
+        switch self {
+        case .nominal: String(localized: "Normal")
+        case .fair: String(localized: "Warm")
+        case .serious: String(localized: "Hot, slowing down")
+        case .critical: String(localized: "Too hot, slowing down a lot")
+        }
+    }
+
+    var level: MachineStats.Reading.Level {
+        switch self {
+        case .nominal, .fair: .normal
+        case .serious: .warn
+        case .critical: .alarm
+        }
     }
 }
 
