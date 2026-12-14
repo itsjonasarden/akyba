@@ -115,8 +115,7 @@ struct PullRequestRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let working {
-                StateMark(state: working.state)
-                    .accessibilityLabel(Text("An agent works on it"))
+                WorkingMark(pane: working)
             }
         }
         .padding(.horizontal, Spacing.edge)
@@ -194,5 +193,36 @@ struct GroupNameSheet: View {
             session.newGroup(name, in: naming.repo, moving: naming.pane)
         }
         dismiss()
+    }
+}
+
+/// Who works on a pull request and how, in one mark: the agent's own mark in its state's colour
+/// (orange needs you, blue working, green your turn, red an error), as the Mac's rows show it. A
+/// pane with no agent keeps the state square.
+struct WorkingMark: View {
+    @Environment(\.theme) private var theme
+    let pane: Pane
+
+    var body: some View {
+        Group {
+            if let agent = pane.agent {
+                AkybaIcon(name: agent.icon, size: IconSize.inline)
+                    .foregroundStyle(pane.state.color(theme.palette))
+            } else {
+                StateMark(state: pane.state)
+            }
+        }
+        .accessibilityLabel(Text(Self.words(pane)))
+    }
+
+    static func words(_ pane: Pane) -> String {
+        let who = pane.agent?.displayName ?? String(localized: "A pane")
+        return switch pane.state {
+        case .needsYou: String(localized: "\(who) needs you")
+        case .working: String(localized: "\(who) is working")
+        case .yourTurn: String(localized: "\(who) is done: your turn")
+        case .error: String(localized: "\(who) stopped on an error")
+        default: String(localized: "\(who) works on it")
+        }
     }
 }

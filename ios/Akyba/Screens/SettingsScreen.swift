@@ -9,6 +9,7 @@ struct SettingsScreen: View {
     @AppStorage("notifyNeedsYou") private var notifyNeedsYou = true
     @AppStorage("notifyYourTurn") private var notifyYourTurn = true
     @AppStorage("liveActivity") private var liveActivity = true
+    @AppStorage("tourDone") private var tourDone = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -18,7 +19,7 @@ struct SettingsScreen: View {
                     SectionLabel(text: String(localized: "Look"))
                     VStack(spacing: 0) {
                         SettingRow(title: String(localized: "Appearance")) {
-                            AkybaSelector(label: String(localized: "Appearance"), values: Appearance.allCases.map(\.rawValue), name: { Appearance(rawValue: $0)?.name ?? "" }, selection: $appearance)
+                            AkybaDropdown(label: String(localized: "Appearance"), values: Appearance.allCases.map(\.rawValue), name: { Appearance(rawValue: $0)?.name ?? "" }, selection: $appearance)
                         }
                     }
                     .panel()
@@ -50,6 +51,18 @@ struct SettingsScreen: View {
                         }
                         .panel()
                     }
+
+                    SectionLabel(text: String(localized: "Help")).padding(.top, Spacing.edge)
+                    VStack(spacing: 0) {
+                        Button { tourDone = false } label: {
+                            SettingRow(title: String(localized: "Take the tour"), detail: String(localized: "Shows on your Mac's screen")) {
+                                AkybaIcon(name: "chevron-right", size: IconSize.inline).foregroundStyle(theme.palette.inkFaint.color)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .panel()
                 }
                 .padding(.horizontal, Spacing.edge)
                 .padding(.top, Spacing.between)

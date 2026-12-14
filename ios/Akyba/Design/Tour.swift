@@ -1,0 +1,136 @@
+import SwiftUI
+
+/// A guided tour over the real screen, as the Mac's: the rest dims, one part stays lit with a blue
+/// outline, and a card beside it says what it is. Each part marks itself with `tourStop(_:)`; the
+/// tour shows the stops that are on screen, in its own order, and skips the rest.
+struct TourStep: Identifiable {
+    let id: String
+    let title: String
+    let words: String
+}
+
+/// Where each part of the screen is, by its stop's id; the first one marked wins.
+struct TourAnchors: PreferenceKey {
+    static let defaultValue: [String: Anchor<CGRect>] = [:]
+    static func reduce(value: inout [String: Anchor<CGRect>], nextValue: () -> [String: Anchor<CGRect>]) {
+        value.merge(nextValue()) { first, _ in first }
+    }
+}
+
+extension View {
+    /// Marks this as the part a tour step is about.
+    func tourStop(_ id: String) -> some View {
+        anchorPreference(key: TourAnchors.self, value: .bounds) { [id: $0] }
+    }
+
+    /// Runs `steps` over this screen while `showing` is true; finishing or skipping sets it false.
+    func tour(_ steps: [TourStep], showing: Binding<Bool>) -> some View {
+        overlayPreferenceValue(TourAnchors.self) { anchors in
+            if showing.wrappedValue {
+                GeometryReader { proxy in
+                    let present = steps.compactMap { step in anchors[step.id].map { (step, proxy[$0]) } }
+                    if !present.isEmpty {
+                        TourOverlay(stops: present, size: proxy.size) { showing.wrappedValue = false }
+                    }
+                }
+                .ignoresSafeArea()
+            }
+        }
+    }
+}
+
+private struct TourOverlay: View {
+    @Environment(\.theme) private var theme
+    let stops: [(TourStep, CGRect)]
+    let size: CGSize
+    let done: () -> Void
+    @State private var index = 0
+
+    var body: some View {
+        let at = min(index, stops.count - 1)
+        let (step, area) = stops[at]
+        let lit = area.insetBy(dx: -4, dy: -4)
+        let below = lit.maxY + 200 < size.height
+        ZStack(alignment: .topLeading) {
+            // Everything but the lit part dims, its cut corner included.
+            Path { path in
+                path.addRect(CGRect(origin: .zero, size: size))
+                path.addPath(CutCorner(cut: theme.controlCut).path(in: lit))
+            }
+            .fill(Color.black.opacity(0.6), style: FillStyle(eoFill: true))
+            .contentShape(Rectangle())
+            .onTapGesture {}
+            CutCorner(cut: theme.controlCut)
+                .strokeBorder(theme.palette.blue.color, lineWidth: 1.5)
+                .frame(width: lit.width, height: lit.height)
+                .offset(x: lit.minX, y: lit.minY)
+                .allowsHitTesting(false)
+            card(step, number: at + 1, pointsAt: lit.midX, below: below)
+                .frame(width: size.width - Spacing.edge * 2)
+                .offset(x: Spacing.edge, y: below ? lit.maxY + 12 : max(lit.minY - 12 - 168, 8))
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+    }
+
+    private func card(_ step: TourStep, number: Int, pointsAt x: CGFloat, below: Bool) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.between) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(step.title)
+                    .textStyle(.name)
+                    .foregroundStyle(theme.palette.ink.color)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("\(number) of \(stops.count)")
+                    .textStyle(.secondary)
+                    .foregroundStyle(theme.palette.inkFaint.color)
+            }
+            Text(step.words)
+                .textStyle(.secondary)
+                .foregroundStyle(theme.palette.inkMuted.color)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: Spacing.between) {
+                Button(String(localized: "Skip tour"), action: done)
+                    .textStyle(.secondary)
+                    .foregroundStyle(theme.palette.inkMuted.color)
+                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if number > 1 {
+                    Button(String(localized: "← Back")) { index -= 1 }.buttonStyle(.akybaCompact)
+                }
+                Button(number == stops.count ? String(localized: "Done") : String(localized: "Next →")) {
+                    if number == stops.count { done() } else { index += 1 }
+                }
+                .buttonStyle(.akybaCompact)
+            }
+            .padding(.top, 2)
+        }
+        .padding(Spacing.edge)
+        .background(CutCorner(cut: theme.panelCut).fill(theme.palette.surfaceRaised.color))
+        .overlay(CutCorner(cut: theme.panelCut).strokeBorder(Color.tone(Line.control), lineWidth: 1))
+        .overlay(alignment: below ? .topLeading : .bottomLeading) {
+            // The arrow, pointing at the lit part from the card's edge.
+            Triangle(up: below)
+                .fill(theme.palette.surfaceRaised.color)
+                .overlay(Triangle(up: below).stroke(Color.tone(Line.control), lineWidth: 1))
+                .frame(width: 14, height: 7)
+                .offset(x: min(max(x - Spacing.edge - 7, 16), size.width - Spacing.edge * 2 - 30), y: below ? -7 : 7)
+        }
+    }
+}
+
+private struct Triangle: Shape {
+    let up: Bool
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        if up {
+            path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.midX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        } else {
+            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        }
+        return path
+    }
+}

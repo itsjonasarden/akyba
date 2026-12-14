@@ -14,6 +14,9 @@ struct MacScreen: View {
     @State private var ticketsOf: Repo?
     @State private var naming: Naming?
     @State private var automationsShown = false
+    /// Once, the first time a Mac's panes show: what each part of this screen is. Settings can show it again.
+    @AppStorage("tourDone") private var tourDone = false
+    @State private var touring = false
     /// Which groups are folded, and which pull request lists open, by repo: kept on this phone.
     @AppStorage("akybaFolded") private var foldedWords = ""
     let session: MacSession
@@ -26,10 +29,22 @@ struct MacScreen: View {
                         .foregroundStyle(theme.palette.ink.color)
                         .frame(width: Size.target, height: Size.target)
                 }
+                .tourStop("more")
             }
             content
         }
         .akybaScreen()
+        .tour(Self.tourSteps, showing: $touring)
+        .onChange(of: touring) { _, now in if !now { tourDone = true } }
+        .onChange(of: session.panes.isEmpty) { _, empty in
+            if !empty, !tourDone, !touring {
+                Task {
+                    // Once the list has settled where the tour points.
+                    try? await Task.sleep(for: .milliseconds(600))
+                    touring = true
+                }
+            }
+        }
         .navigationDestination(item: $model.opened) { link in
             PaneScreen(session: session, paneID: link.id)
         }
@@ -106,6 +121,14 @@ struct MacScreen: View {
             }
         }
     }
+
+    /// The tour's stops on this screen, in order; one whose part isn't showing is left out.
+    static let tourSteps = [
+        TourStep(id: "pane", title: String(localized: "Your panes"), words: String(localized: "Each row is a terminal on your Mac. Its square is the agent: blue while it works, orange when it needs you, green when it's your turn.")),
+        TourStep(id: "needs", title: String(localized: "When an agent needs you"), words: String(localized: "Tap it to see what it asks, and answer: allow, choose, or write back.")),
+        TourStep(id: "new", title: String(localized: "Start something"), words: String(localized: "+ starts an agent or a terminal in this repository. Hold New agent to pick another agent.")),
+        TourStep(id: "more", title: String(localized: "More for this Mac"), words: String(localized: "Automations, simulators and its pull requests. In a pane, swipe left or right for the next one.")),
+    ]
 
     private var subtitle: String? {
         switch session.status {
@@ -216,6 +239,7 @@ private struct RepoCard: View {
                     .accessibilityAddTraits(.isHeader)
                 NewButton(label: String(localized: "New in \(repo.name)"), testName: "new", defaultAgent: defaultAgent, otherAgents: otherAgents,
                           tickets: repo.tracker == nil ? nil : tickets) { new($0, nil) }
+                    .tourStop("new")
             }
             .padding(.leading, Spacing.edge)
             // The + glyph's own edge in line with the rows' pull requests and counts under it.
@@ -268,6 +292,8 @@ private struct RepoCard: View {
             Hairline()
             PaneRow(pane: pane)
                 .tapAndHold(tap: { open(pane.id) }, hold: { menus.showSheet(moveMenu(pane)) })
+                .tourStop("pane")
+                .modifier(NeedsYouStop(needsYou: pane.state == .needsYou))
         }
     }
 
@@ -323,7 +349,7 @@ private struct NewButton: View {
                 .item(.init(icon: "square-terminal", title: String(localized: "Terminal")) { new(nil) }),
             ]
             if let tickets {
-                entries.append(.item(.init(icon: "tag", title: String(localized: "From a ticket"), action: tickets)))
+                entries.append(.item(.init(icon: "tag", title: String(localized: "From an issue"), action: tickets)))
             }
             return entries
         } label: {
@@ -501,5 +527,13 @@ extension View {
             .onLongPressGesture(minimumDuration: 0.45) { hold?() }
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(named: Text("More")) { hold?() }
+    }
+}
+
+/// Marks the first pane that needs you for the tour's second stop.
+private struct NeedsYouStop: ViewModifier {
+    let needsYou: Bool
+    func body(content: Content) -> some View {
+        if needsYou { content.tourStop("needs") } else { content }
     }
 }

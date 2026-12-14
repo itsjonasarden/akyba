@@ -314,9 +314,9 @@ struct AkybaSwitch: View {
     }
 }
 
-/// Akyba's choice of a few values, drawn as the Mac draws it: outlined arrows either side of the
-/// value, a dash under it for each value with the chosen one lit. Tapping the value steps on.
-struct AkybaSelector<Value: Hashable>: View {
+/// A choice of one value, as the Mac's dropdowns: the value with a ⌄ in a cut field; tapping it
+/// opens Akyba's menu under it, the chosen value ticked.
+struct AkybaDropdown<Value: Hashable>: View {
     @Environment(\.theme) private var theme
     let label: String
     let values: [Value]
@@ -324,69 +324,27 @@ struct AkybaSelector<Value: Hashable>: View {
     @Binding var selection: Value
 
     var body: some View {
-        let index = values.firstIndex(of: selection) ?? 0
-        HStack(spacing: 0) {
-            step(left: true, to: index > 0 ? index - 1 : nil)
-            Button { selection = values[(index + 1) % values.count] } label: {
+        MenuButton(accessibilityLabel: label) {
+            values.map { value in
+                .item(.init(title: name(value), checked: value == selection) { selection = value })
+            }
+        } label: {
+            HStack(spacing: Spacing.iconGap) {
                 Text(name(selection))
                     .textStyle(.secondary, strong: true)
                     .foregroundStyle(theme.palette.ink.color)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .bottom) {
-                        HStack(spacing: 3) {
-                            ForEach(values.indices, id: \.self) { position in
-                                Rectangle()
-                                    .fill(position == index ? theme.palette.ink.color : Color.tone(Tone.strong))
-                                    .frame(width: 10, height: 2)
-                            }
-                        }
-                        .padding(.bottom, 3)
-                    }
-                    .contentShape(Rectangle())
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                AkybaIcon(name: "chevron-down", size: IconSize.inline)
+                    .foregroundStyle(theme.palette.inkMuted.color)
             }
-            .buttonStyle(.plain)
-            step(left: false, to: index < values.count - 1 ? index + 1 : nil)
+            .padding(.horizontal, Spacing.iconGap)
+            .frame(width: ControlColumn.width, height: Size.compactButton)
+            .background(CutCorner(cut: theme.controlCut).fill(Color.tone(Tone.wash)))
+            .overlay(CutCorner(cut: theme.controlCut).strokeBorder(Color.tone(Line.control), lineWidth: 1))
+            .contentShape(Rectangle())
         }
-        .frame(width: ControlColumn.width, height: Size.compactButton)
-        .background(CutCorner(cut: theme.controlCut).fill(Color.tone(Tone.wash)))
-        .overlay(CutCorner(cut: theme.controlCut).strokeBorder(Color.tone(Line.control), lineWidth: 1))
         .sensoryFeedback(.selection, trigger: selection)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(label))
         .accessibilityValue(Text(name(selection)))
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: if index < values.count - 1 { selection = values[index + 1] }
-            case .decrement: if index > 0 { selection = values[index - 1] }
-            @unknown default: break
-            }
-        }
-    }
-
-    private func step(left: Bool, to: Int?) -> some View {
-        Button { if let to { selection = values[to] } } label: {
-            Arrow(left: left)
-                .stroke(to == nil ? Color.tone(Tone.strong) : theme.palette.ink.color, lineWidth: 1.2)
-                .frame(width: 9, height: 11)
-                .frame(width: 32, height: Size.compactButton)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(to == nil)
-    }
-}
-
-/// The selector's arrow: an outlined triangle pointing left or right.
-private struct Arrow: Shape {
-    let left: Bool
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let (tip, back) = left ? (rect.minX, rect.maxX) : (rect.maxX, rect.minX)
-        path.move(to: CGPoint(x: back, y: rect.minY))
-        path.addLine(to: CGPoint(x: tip, y: rect.midY))
-        path.addLine(to: CGPoint(x: back, y: rect.maxY))
-        path.closeSubpath()
-        return path
     }
 }
