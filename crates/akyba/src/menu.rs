@@ -150,6 +150,32 @@ pub fn facts_at(
         .into_any_element()
 }
 
+/// The menu's lines above the button that opened it, its left edge on the button's: for a button
+/// at the window's foot.
+pub fn render_above(
+    id: &'static str,
+    items: Vec<Item>,
+    pick: impl Fn(Box<dyn Action>, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+    dismiss: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+    cx: &gpui_kit::App,
+) -> AnyElement {
+    let list = lines(id, items, pick, dismiss, cx);
+    above(list.mb(len(space::SPACE_1)).into_any_element())
+}
+
+/// Something drawn above the element it's in, its left edge on that element's, over everything.
+pub fn above(content: AnyElement) -> AnyElement {
+    div()
+        .absolute()
+        .bottom_full()
+        .left_0()
+        .child(
+            deferred(anchored().anchor(Anchor::BottomLeft).snap_to_window_with_margin(px(8.)).child(content))
+                .with_priority(MENU_LAYER),
+        )
+        .into_any_element()
+}
+
 /// The menu's lines at `position` in the window, where a right click opened it.
 pub fn render_at(
     id: &'static str,

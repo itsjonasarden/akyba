@@ -58,6 +58,10 @@ pub struct StatusBar {
     usage_open: Option<(Agent, String)>,
     /// The linked Mac whose card is open over the bar.
     machine_open: Option<u64>,
+    /// This bar, for the Help menu's buttons to reach.
+    this: WeakEntity<Self>,
+    /// Whether the Help menu is open.
+    help_open: bool,
 }
 
 impl StatusBar {
@@ -84,6 +88,9 @@ impl StatusBar {
                 .map(|_| (Agent::Claude, crate::accounts::default_for(Agent::Claude, &crate::settings::load()))),
             // A spike opens the first linked Mac's card (`AKYBA_MACHINE_CARD=1`).
             machine_open: std::env::var_os("AKYBA_MACHINE_CARD").map(|_| 1),
+            this: cx.weak_entity(),
+            // A spike opens it (`AKYBA_HELP=1`).
+            help_open: std::env::var_os("AKYBA_HELP").is_some(),
         };
         bar.refresh(cx);
         bar
@@ -343,6 +350,56 @@ impl StatusBar {
             .collect()
     }
 
+    /// Help: its menu above it while open.
+    fn render_help(&self, cx: &App) -> AnyElement {
+        let this = self.this.clone();
+        let close = this.clone();
+        let menu = self.help_open.then(|| {
+            let (pick, dismiss) = (close.clone(), close.clone());
+            crate::menu::render_above(
+                "help-menu",
+                crate::help::items(),
+                move |action, window, cx| {
+                    let _ = pick.update(cx, |bar, cx| {
+                        bar.help_open = false;
+                        cx.notify();
+                    });
+                    window.dispatch_action(action, cx);
+                },
+                move |_, cx| {
+                    let _ = dismiss.update(cx, |bar, cx| {
+                        bar.help_open = false;
+                        cx.notify();
+                    });
+                },
+                cx,
+            )
+        });
+        let open = self.help_open;
+        Self::item("help")
+            .relative()
+            .justify_center()
+            .w(px(24.))
+            .px_0()
+            .cursor_pointer()
+            .when(open, |item| item.bg(theme::tone(tone::SEPARATOR)))
+            .hover(|s| s.bg(theme::fill_hover()))
+            .child(chrome::icon(
+                "circle-help",
+                icon::SM,
+                theme::color(if open { color::INK } else { color::INK_MUTED }),
+            ))
+            .when(!self.help_open, |item| item.tooltip(chrome::tip("Help: shortcuts, what's new, feedback")))
+            .on_click(move |_, _, cx| {
+                let _ = this.update(cx, |bar, cx| {
+                    bar.help_open = !bar.help_open;
+                    cx.notify();
+                });
+            })
+            .children(menu)
+            .into_any_element()
+    }
+
     /// Settings and the panels' toggles, first in the bar as an editor's are: lit while their
     /// panel is on screen.
     fn render_toggles(&self, cx: &App) -> Vec<AnyElement> {
@@ -359,13 +416,14 @@ impl StatusBar {
                 .hover(|s| s.bg(theme::fill_hover()))
                 .child(chrome::icon(icon, icon::SM, theme::color(if on { color::INK } else { color::INK_MUTED })))
         };
-        // Settings first, then the window's panels in the order they sit (left, top, right), then
-        // how the grid behaves.
+        // Settings and Help first, then the window's panels in the order they sit (left, top,
+        // right), then how the grid behaves.
         let mut toggles = vec![
             toggle("open-settings", "settings", false)
                 .tooltip(chrome::tip_for("Settings", OpenSettings))
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx))
                 .into_any_element(),
+            self.render_help(cx),
             chrome::track_separator().into_any_element(),
             toggle("toggle-sidebar", "panel-left", sidebar)
                 .tooltip(chrome::tip_for("Show or hide the sidebar", ToggleSidebar))
@@ -491,6 +549,8 @@ impl Render for StatusBar {
                 .tooltip(chrome::tip(tip))
         });
         chrome::card_cut(chrome::Cut::BottomRight)
+            // Where the tour finds the bar.
+            .child(crate::tour::on_panel_at("status-bar", chrome::Cut::BottomRight))
             .flex_row()
             .flex_none()
             .items_center()
