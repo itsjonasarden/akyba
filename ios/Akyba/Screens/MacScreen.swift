@@ -42,9 +42,9 @@ struct MacScreen: View {
     /// is opened, the first agent waiting for you (or the first pane) shows there.
     private var split: some View {
         HStack(spacing: 0) {
-            column.frame(width: 380)
+            column.frame(width: 380).environment(\.shownPaneID, shownPane)
             Rectangle().fill(Color.tone(Line.inside)).frame(width: 1).ignoresSafeArea()
-            if let shown = model.opened?.id ?? session.panes.first(where: { $0.state == .needsYou })?.id ?? session.panes.first?.id {
+            if let shown = shownPane {
                 PaneScreen(session: session, paneID: shown)
                     .environment(\.inSplit, true)
                     .id(shown)
@@ -53,6 +53,13 @@ struct MacScreen: View {
                 Spacer()
             }
         }
+    }
+
+    /// The pane beside the list on an iPad: the opened one, else the first waiting for you, else
+    /// the first. None on a phone, where opening one covers the list.
+    private var shownPane: String? {
+        guard sizeClass == .regular else { return nil }
+        return model.opened?.id ?? session.panes.first(where: { $0.state == .needsYou })?.id ?? session.panes.first?.id
     }
 
     private var column: some View {
@@ -270,6 +277,7 @@ struct PaneLink: Hashable {
 /// line, Ungrouped first, as the Mac's sidebar lists them; its pull requests fold at the bottom.
 private struct RepoCard: View {
     @Environment(\.theme) private var theme
+    @Environment(\.shownPaneID) private var shownPaneID
     let repo: Repo
     let panes: [Pane]
     /// The agent New agent starts, and the others a long press offers.
@@ -350,6 +358,8 @@ private struct RepoCard: View {
             Hairline()
             PaneRow(pane: pane)
                 .tapAndHold(tap: { open(pane.id) }, hold: { menus.showSheet(moveMenu(pane)) })
+                // Which pane shows beside the list, on an iPad: a plain fill, square like the row.
+                .background { if pane.id == shownPaneID { Rectangle().fill(Color.tone(Tone.pressed)) } }
                 .modifier(PaneStops(pane: pane))
         }
     }
@@ -599,5 +609,17 @@ private struct PaneStops: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// The pane showing beside the list on an iPad, so its row can show it's the one open.
+private struct ShownPaneKey: EnvironmentKey {
+    static let defaultValue: String? = nil
+}
+
+extension EnvironmentValues {
+    var shownPaneID: String? {
+        get { self[ShownPaneKey.self] }
+        set { self[ShownPaneKey.self] = newValue }
     }
 }
