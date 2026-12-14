@@ -56,12 +56,15 @@ pub enum FromPhone {
     Detach { pane: String },
     /// Text pasted into a pane it has open or whose conversation it follows, marked as a paste
     /// when the program asked for that; with `submit`, Return after it, so the agent gets it as a
-    /// message.
+    /// message. `uploads` are files the phone sent before (with `insert` `none`), handed to the
+    /// agent before the text in the order given.
     Paste {
         pane: String,
         text: String,
         #[serde(default)]
         submit: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        uploads: Vec<String>,
     },
     /// The phone's size changed (it turned, its keyboard showed), or it came back to the front;
     /// the pane takes it.
@@ -188,7 +191,7 @@ pub enum FromPhone {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         account: Option<String>,
     },
-    /// A photo or video coming for the pane: binary frames `up:<upload>` follow once it's ready.
+    /// A file coming for the pane: binary frames `up:<upload>` follow once it's ready.
     Upload {
         pane: String,
         upload: String,
@@ -202,6 +205,8 @@ pub enum FromPhone {
     UploadDone { upload: String, sha256: String },
     /// Stops an upload and removes what arrived.
     UploadCancel { upload: String },
+    /// An upload taken off the message before it went: its file is removed.
+    UploadRemove { upload: String },
     /// The iOS simulators booted on the Mac.
     Simulators,
     /// Starts (`watch: true`) or stops a simulator's frames, `width` pixels wide at most.
@@ -1163,11 +1168,11 @@ mod tests {
         );
         assert_eq!(
             read(r#"{"type":"paste","pane":"1-2","text":"fix it"}"#),
-            Some(FromPhone::Paste { pane: "1-2".into(), text: "fix it".into(), submit: false })
+            Some(FromPhone::Paste { pane: "1-2".into(), text: "fix it".into(), submit: false, uploads: Vec::new() })
         );
         assert_eq!(
             read(r#"{"type":"paste","pane":"1-2","text":"fix it","submit":true}"#),
-            Some(FromPhone::Paste { pane: "1-2".into(), text: "fix it".into(), submit: true })
+            Some(FromPhone::Paste { pane: "1-2".into(), text: "fix it".into(), submit: true, uploads: Vec::new() })
         );
         assert_eq!(
             read(r#"{"type":"resize","pane":"1-2","cols":60,"rows":20}"#),
@@ -1197,6 +1202,24 @@ mod tests {
         );
         assert_eq!(read(r#"{"type":"rm -rf"}"#), None);
         assert_eq!(read("not json"), None);
+    }
+
+    #[test]
+    fn reads_messages_with_uploads_in_their_order() {
+        let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
+        assert_eq!(
+            read(r#"{"type":"paste","pane":"1-2","text":"read these","submit":true,"uploads":["u2","u1"]}"#),
+            Some(FromPhone::Paste {
+                pane: "1-2".into(),
+                text: "read these".into(),
+                submit: true,
+                uploads: vec!["u2".into(), "u1".into()]
+            })
+        );
+        assert_eq!(
+            read(r#"{"type":"upload_remove","upload":"u1"}"#),
+            Some(FromPhone::UploadRemove { upload: "u1".into() })
+        );
     }
 
     #[test]

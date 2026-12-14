@@ -1,6 +1,7 @@
-//! Photos and videos a phone sends to a pane: checked, written into the worktree's
-//! `.akyba/uploads` (kept out of git by the checkout's own `info/exclude`), and handed to the agent
-//! by pasting their paths, which Claude Code and Codex both attach as images.
+//! Files a phone sends to a pane: checked, written under their own name into a folder of their own
+//! in the worktree's `.akyba/uploads` (kept out of git by the checkout's own `info/exclude`), and
+//! handed to the agent by pasting their paths: a photo's absolute path, which Claude Code and Codex
+//! both attach as an image, and any other file's path from the worktree, as text the agent reads.
 
 use std::fmt::Write as _;
 
@@ -11,6 +12,8 @@ use sha2::{Digest as _, Sha256};
 pub const MOST_IMAGE: u64 = 30 * 1024 * 1024;
 /// The largest video.
 pub const MOST_VIDEO: u64 = 500 * 1024 * 1024;
+/// The largest of any other file (a PDF, a spreadsheet, an archive).
+pub const MOST_FILE: u64 = 100 * 1024 * 1024;
 /// Uploads older than this are removed when a new one starts.
 pub const KEEP_SECONDS: u64 = 7 * 24 * 60 * 60;
 /// Where uploads go, from the worktree.
@@ -19,8 +22,11 @@ pub const FOLDER: &str = ".akyba/uploads";
 /// What an upload is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    /// A photo an agent can attach.
     Image,
     Video,
+    /// Anything else, which the agent reads from its path.
+    File,
 }
 
 /// What the Mac does with an upload once it's there.
@@ -31,45 +37,95 @@ pub enum Insert {
     Attach,
     /// Pastes the path from the worktree, as text.
     Path,
-    /// Leaves it in the folder.
+    /// Leaves it in the folder until a message names it (`paste`'s `uploads`).
     None,
 }
 
 /// Why an upload was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refused {
-    NotMedia,
-    TooBig,
+    TooBig(Kind),
     Damaged,
 }
 
 impl Refused {
     pub fn message(self) -> &'static str {
         match self {
-            Refused::NotMedia => "Only photos and videos can be sent.",
-            Refused::TooBig => "That's too big to send: photos up to 30 MB, videos up to 500 MB.",
+            Refused::TooBig(Kind::Video) => "That's too big to send: videos up to 500 MB.",
+            Refused::TooBig(_) => "That's too big to send: files up to 100 MB.",
             Refused::Damaged => "That didn't arrive whole. Try again.",
         }
     }
 }
 
-/// What a declared upload is, if it may come: a photo or a video, within its size.
+/// Photo types an agent attaches (HEIC, HEIF, AVIF and TIFF once made a JPEG); other pictures, an
+/// SVG say, are files it reads.
+const ATTACHABLE: [&str; 9] = [
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/heic",
+    "image/heif",
+    "image/avif",
+    "image/tiff",
+    "image/jpg",
+];
+
+/// What a declared upload is, if it may come: anything up to its kind's size. A picture too big to
+/// attach goes as a file, which the agent can still open.
 pub fn check(mime: &str, size: u64) -> Result<Kind, Refused> {
-    let kind = match mime.split('/').next() {
-        Some("image") => Kind::Image,
-        Some("video") => Kind::Video,
-        _ => return Err(Refused::NotMedia),
+    let mime = mime.trim().to_ascii_lowercase();
+    let kind = if ATTACHABLE.contains(&mime.as_str()) && size <= MOST_IMAGE {
+        Kind::Image
+    } else if mime.starts_with("video/") {
+        Kind::Video
+    } else {
+        Kind::File
     };
-    let most = if kind == Kind::Image { MOST_IMAGE } else { MOST_VIDEO };
+    let most = match kind {
+        Kind::Image => MOST_IMAGE,
+        Kind::Video => MOST_VIDEO,
+        Kind::File => MOST_FILE,
+    };
     if size == 0 || size > most {
-        return Err(Refused::TooBig);
+        return Err(Refused::TooBig(kind));
     }
     Ok(kind)
 }
 
-/// What's done by default: photos attached, videos' paths pasted.
+/// What's done by default: photos attached, other files' paths pasted.
 pub fn default_insert(kind: Kind) -> Insert {
     if kind == Kind::Image { Insert::Attach } else { Insert::Path }
+}
+
+/// A phone's file name kept as it was, only made safe for a path: its last part, without control
+/// characters, `:` or a leading dot, at most 120 characters with its extension kept.
+pub fn real_name(name: &str) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let cleaned: String = last
+        .chars()
+        .map(|character| if character.is_control() || character == ':' { '-' } else { character })
+        .collect();
+    let trimmed = cleaned.trim().trim_start_matches(['.', ' ']).trim_end_matches(['.', ' ']);
+    let characters: Vec<char> = trimmed.chars().collect();
+    let short: String = if characters.len() > 120 {
+        let extension = trimmed
+            .rsplit_once('.')
+            .map(|(_, extension)| extension.chars().count() + 1)
+            .filter(|length| *length <= 16)
+            .unwrap_or(0);
+        characters[..120 - extension].iter().chain(&characters[characters.len() - extension..]).collect()
+    } else {
+        trimmed.to_owned()
+    };
+    if short.is_empty() { "upload".to_owned() } else { short }
+}
+
+/// The folder an upload gets of its own, so it keeps its name: when it came (`yyyymmdd-hhmmss`,
+/// the Mac's clock) and the upload's id.
+pub fn folder_name(unix: u64, upload: &str) -> String {
+    file_name(unix, upload)
 }
 
 /// A phone's file name made safe for a path: its last part, letters, digits, `.`, `-` and `_`
@@ -148,6 +204,7 @@ pub fn pastes(kind: Kind, insert: Insert, relative: &str, attach: &[String]) -> 
     let mut pastes = Vec::new();
     match (kind, insert) {
         (_, Insert::None) => {}
+        (Kind::File, _) => pastes.push(format!("{} ", pasted_path(relative))),
         (Kind::Image, Insert::Attach) => pastes.extend(attach.iter().map(|path| pasted_path(path))),
         (Kind::Image, Insert::Path) => pastes.push(pasted_path(relative)),
         (Kind::Video, _) => {
@@ -209,12 +266,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_photos_and_videos_within_their_sizes_come() {
+    fn anything_within_its_size_comes() {
         assert_eq!(check("image/heic", 1_000), Ok(Kind::Image));
         assert_eq!(check("video/mp4", 200 * 1024 * 1024), Ok(Kind::Video));
-        assert_eq!(check("image/png", 31 * 1024 * 1024), Err(Refused::TooBig));
-        assert_eq!(check("video/mp4", 0), Err(Refused::TooBig));
-        assert_eq!(check("application/zip", 10), Err(Refused::NotMedia));
+        assert_eq!(check("image/png", 31 * 1024 * 1024), Ok(Kind::File));
+        assert_eq!(check("image/svg+xml", 10), Ok(Kind::File));
+        assert_eq!(check("video/mp4", 0), Err(Refused::TooBig(Kind::Video)));
+        assert_eq!(check("application/zip", 10), Ok(Kind::File));
+        assert_eq!(check("application/pdf", 101 * 1024 * 1024), Err(Refused::TooBig(Kind::File)));
+        assert_eq!(Refused::TooBig(Kind::File).message(), "That's too big to send: files up to 100 MB.");
         assert_eq!((default_insert(Kind::Image), default_insert(Kind::Video)), (Insert::Attach, Insert::Path));
     }
 
@@ -227,6 +287,19 @@ mod tests {
         assert_eq!(clean_name(".env"), "env");
         assert_eq!(clean_name("a; rm -rf ~.jpg"), "a--rm--rf--.jpg");
         assert_eq!(file_name(1_765_533_600, "IMG_1.jpg"), "20251212-100000-IMG_1.jpg");
+        assert_eq!(folder_name(1_765_533_600, "u1"), "20251212-100000-u1");
+    }
+
+    #[test]
+    fn real_names_are_kept() {
+        assert_eq!(real_name("Quarterly report (final).pdf"), "Quarterly report (final).pdf");
+        assert_eq!(real_name("Résumé.docx"), "Résumé.docx");
+        assert_eq!(real_name("../../etc/passwd"), "passwd");
+        assert_eq!(real_name(".env"), "env");
+        assert_eq!(real_name(".."), "upload");
+        assert_eq!(real_name("a:b\nc.csv"), "a-b-c.csv");
+        let long = format!("{}.xlsx", "a".repeat(200));
+        assert_eq!(real_name(&long), format!("{}.xlsx", "a".repeat(115)));
     }
 
     #[test]
@@ -256,6 +329,10 @@ mod tests {
             [".akyba/uploads/v.mp4 ", "/f/1.jpg", "/f/2.jpg"]
         );
         assert!(needs_jpeg("IMG_1.HEIC") && !needs_jpeg("IMG_1.jpg"));
+        assert_eq!(
+            pastes(Kind::File, Insert::Path, ".akyba/uploads/u/Q3 plan.pdf", &[]),
+            ["'.akyba/uploads/u/Q3 plan.pdf' "]
+        );
     }
 
     #[test]

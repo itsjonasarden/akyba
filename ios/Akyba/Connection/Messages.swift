@@ -13,7 +13,8 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     case detach(pane: String)
     case resize(pane: String, cols: Int, rows: Int)
     case release(pane: String)
-    case paste(pane: String, text: String, submit: Bool = false)
+    /// With `uploads`, files sent before go first, in that order.
+    case paste(pane: String, text: String, submit: Bool = false, uploads: [String] = [])
     case answer(pane: String, allow: Bool)
     case fixCI(pane: String)
     case sendReviewComments(pane: String)
@@ -51,10 +52,12 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     case commands(pane: String)
     /// A picture from a turn, by its id.
     case image(pane: String, id: String)
-    /// Starts sending a photo or video to a pane; its bytes follow once the Mac is ready.
+    /// Starts sending a file to a pane; its bytes follow once the Mac is ready.
     case upload(pane: String, upload: String, name: String, mime: String, size: Int, insert: String)
     case uploadDone(upload: String, sha256: String)
     case uploadCancel(upload: String)
+    /// An upload taken off the message before it went.
+    case uploadRemove(upload: String)
     /// The simulators running on the Mac.
     case simulators
     /// The Mac's automations: agents it starts on a schedule.
@@ -83,7 +86,7 @@ nonisolated extension PhoneMessage: Encodable {
     private enum Keys: String, CodingKey {
         case type, token, name, pane, cols, rows, text, allow, check, repo, agent
         case submit, group, number, on, account
-        case device, activity, key, scope, path, before, code, follow, udid, watch, width, id, upload, mime, size, insert, sha256, offset, length
+        case device, activity, key, scope, path, before, code, follow, udid, watch, width, id, upload, uploads, mime, size, insert, sha256, offset, length
         case activityStart = "activity_start"
     }
 
@@ -115,11 +118,12 @@ nonisolated extension PhoneMessage: Encodable {
         case .release(let pane):
             try container.encode("release", forKey: .type)
             try container.encode(pane, forKey: .pane)
-        case .paste(let pane, let text, let submit):
+        case .paste(let pane, let text, let submit, let uploads):
             try container.encode("paste", forKey: .type)
             try container.encode(pane, forKey: .pane)
             try container.encode(text, forKey: .text)
             if submit { try container.encode(true, forKey: .submit) }
+            if !uploads.isEmpty { try container.encode(uploads, forKey: .uploads) }
         case .answer(let pane, let allow):
             try container.encode("answer", forKey: .type)
             try container.encode(pane, forKey: .pane)
@@ -229,6 +233,9 @@ nonisolated extension PhoneMessage: Encodable {
             try container.encode(sha256, forKey: .sha256)
         case .uploadCancel(let upload):
             try container.encode("upload_cancel", forKey: .type)
+            try container.encode(upload, forKey: .upload)
+        case .uploadRemove(let upload):
+            try container.encode("upload_remove", forKey: .type)
             try container.encode(upload, forKey: .upload)
         case .simulators:
             try container.encode("simulators", forKey: .type)

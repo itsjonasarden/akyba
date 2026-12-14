@@ -4239,7 +4239,12 @@ impl Workspace {
                     }
                     Reach::Busy(_) => continue,
                 };
-                let paste = akyba_core::phone::protocol::FromPhone::Paste { pane: id.clone(), text, submit: true };
+                let paste = akyba_core::phone::protocol::FromPhone::Paste {
+                    pane: id.clone(),
+                    text,
+                    submit: true,
+                    uploads: Vec::new(),
+                };
                 crate::machines::tell(*key, &paste, cx);
                 continue;
             }
@@ -8616,8 +8621,12 @@ impl Workspace {
         // Review comments go to the agent working in the repo there, as a message.
         let editor_events = cx.subscribe_in(&editor, window, move |this, _, event: &SendToAgent, _, cx| {
             if let Some(pane) = this.remote_target_pane(cx) {
-                let paste =
-                    akyba_core::phone::protocol::FromPhone::Paste { pane, text: event.message.clone(), submit: true };
+                let paste = akyba_core::phone::protocol::FromPhone::Paste {
+                    pane,
+                    text: event.message.clone(),
+                    submit: true,
+                    uploads: Vec::new(),
+                };
                 crate::machines::tell(machine, &paste, cx);
             }
         });

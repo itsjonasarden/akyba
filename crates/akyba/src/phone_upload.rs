@@ -1,8 +1,10 @@
-//! A photo or video from a phone, into a pane: written in chunks off the main thread into the
-//! worktree's `.akyba/uploads`, checked whole, made a JPEG when Codex couldn't attach it, and its path
-//! pasted into the pane so the agent attaches it. A partial file is removed however the upload
-//! stops.
+//! A file from a phone, into a pane: written in chunks off the main thread, under its own name, into
+//! a folder of its own in the worktree's `.akyba/uploads`, checked whole, made a JPEG when Codex
+//! couldn't attach it, and its path pasted into the pane, at once or with the message that names it
+//! (`Waiting`). A partial file is removed however the upload stops.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -12,6 +14,20 @@ use akyba_core::phone::protocol::ToPhone;
 use akyba_core::phone::upload::{self, Insert, Kind, Progress, Refused};
 use akyba_phone::{ClientId, Server};
 use gpui_kit::{App, AppContext as _, Task};
+
+/// An upload that arrived and waits for the message that names it: what to paste for it, and its
+/// folder, removed when it's taken off the message.
+pub struct Waiting {
+    pub pane: String,
+    pub pastes: Vec<String>,
+    /// Whether its pastes are pictures the agent attaches, which takes it a moment.
+    pub pictures: bool,
+    pub folder: PathBuf,
+}
+
+/// Arrived uploads waiting for their message, by upload id. Kept past a phone's reconnect: the
+/// phone still shows them as chips.
+pub type Waitings = Rc<RefCell<HashMap<String, Waiting>>>;
 
 /// What a phone sends for an upload after declaring it.
 pub enum Piece {
@@ -54,6 +70,10 @@ impl Drop for Partial {
     fn drop(&mut self) {
         if !self.keep {
             let _ = std::fs::remove_file(&self.path);
+            // The upload's own folder goes too when nothing else is in it.
+            if let Some(folder) = self.path.parent() {
+                let _ = std::fs::remove_dir(folder);
+            }
         }
     }
 }
@@ -65,7 +85,7 @@ fn send(server: &Server, client: ClientId, message: &ToPhone) {
 }
 
 /// Starts an upload: checks it, makes its file, says it's ready, then writes what comes.
-pub fn start(server: Rc<Server>, client: ClientId, declared: Declared, cx: &mut App) -> Upload {
+pub fn start(server: Rc<Server>, client: ClientId, declared: Declared, waitings: Waitings, cx: &mut App) -> Upload {
     let (pieces, received) = async_channel::unbounded::<Piece>();
     let task = cx.spawn(async move |cx| {
         let upload = declared.upload.clone();
@@ -76,8 +96,8 @@ pub fn start(server: Rc<Server>, client: ClientId, declared: Declared, cx: &mut 
             Ok(kind) => kind,
             Err(refused) => return fail(refused.message()),
         };
-        let (worktree, name) = (declared.worktree.clone(), declared.name.clone());
-        let made = cx.background_spawn(async move { prepare(&worktree, &name) }).await;
+        let (worktree, name, id) = (declared.worktree.clone(), declared.name.clone(), upload.clone());
+        let made = cx.background_spawn(async move { prepare(&worktree, &id, &name) }).await;
         let Ok((file, path)) = made else { return fail("The Mac couldn't make a place for it.") };
         let mut partial = Partial { path, keep: false };
         send(&server, client, &ToPhone::UploadReady { upload: upload.clone() });
@@ -117,11 +137,20 @@ pub fn start(server: Rc<Server>, client: ClientId, declared: Declared, cx: &mut 
         }
         let relative = ready.strip_prefix(&declared.worktree).unwrap_or(&ready).to_string_lossy().into_owned();
         let insert = declared.insert.unwrap_or_else(|| upload::default_insert(kind));
-        let attach: Vec<String> = if kind == Kind::Image {
-            vec![ready.to_string_lossy().into_owned()]
-        } else {
-            frames.iter().map(|frame| frame.to_string_lossy().into_owned()).collect()
+        let attach: Vec<String> = match kind {
+            Kind::Image => vec![ready.to_string_lossy().into_owned()],
+            Kind::Video => frames.iter().map(|frame| frame.to_string_lossy().into_owned()).collect(),
+            Kind::File => Vec::new(),
         };
+        if insert == Insert::None {
+            // Kept for the message: what it would paste, as the phone would have it by default.
+            let pastes = upload::pastes(kind, upload::default_insert(kind), &relative, &attach);
+            let folder = ready.parent().map(Path::to_path_buf).unwrap_or_default();
+            let pictures = !attach.is_empty();
+            waitings
+                .borrow_mut()
+                .insert(upload.clone(), Waiting { pane: declared.pane.clone(), pastes, pictures, folder });
+        }
         let pastes = upload::pastes(kind, insert, &relative, &attach);
         let mut landed = 0;
         for (index, text) in pastes.iter().enumerate() {
@@ -139,15 +168,17 @@ pub fn start(server: Rc<Server>, client: ClientId, declared: Declared, cx: &mut 
     Upload { pieces, _task: task }
 }
 
-/// Makes the uploads folder (kept out of git, old uploads cleared) and the new upload's file.
-/// Blocks.
-fn prepare(worktree: &Path, name: &str) -> std::io::Result<(std::fs::File, PathBuf)> {
+/// Makes the uploads folder (kept out of git, old uploads cleared), the upload's own folder in it,
+/// and its file under its real name. Blocks.
+fn prepare(worktree: &Path, upload: &str, name: &str) -> std::io::Result<(std::fs::File, PathBuf)> {
     exclude(worktree);
-    let folder = worktree.join(upload::FOLDER);
-    std::fs::create_dir_all(&folder)?;
-    clear_old(&folder);
+    let uploads = worktree.join(upload::FOLDER);
+    std::fs::create_dir_all(&uploads)?;
+    clear_old(&uploads);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
-    let path = folder.join(upload::file_name(now, name));
+    let folder = uploads.join(upload::folder_name(now, upload));
+    std::fs::create_dir_all(&folder)?;
+    let path = folder.join(upload::real_name(name));
     let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
     Ok((file, path))
 }
@@ -199,10 +230,19 @@ const VIDEO_FRAMES: usize = 4;
 /// a JPEG beside it (the original then removed), a video's frames taken with ffmpeg when the login
 /// shell has it (none without). Blocks.
 fn finished(kind: Kind, path: &Path, login_path: &str) -> (PathBuf, Vec<PathBuf>) {
-    if kind == Kind::Video {
-        return (path.to_owned(), video_frames(path, login_path));
+    match kind {
+        Kind::Video => (path.to_owned(), video_frames(path, login_path)),
+        Kind::Image => (jpeg(path), Vec::new()),
+        Kind::File => (path.to_owned(), Vec::new()),
     }
-    (jpeg(path), Vec::new())
+}
+
+/// Removes an upload taken off its message. Blocks.
+pub fn remove(folder: &Path) {
+    // Only ever a folder inside an uploads folder: never what a stray path names.
+    if folder.parent().is_some_and(|parent| parent.ends_with(upload::FOLDER)) {
+        let _ = std::fs::remove_dir_all(folder);
+    }
 }
 
 /// A video's stills, evenly through it, as JPEGs at most 1280 wide in `<name>-frames/`; none when

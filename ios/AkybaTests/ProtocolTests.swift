@@ -54,6 +54,17 @@ struct ProtocolTests {
         #expect(try write(.newPane(repo: "/code/acme-web", agent: .codex)) == #"{"agent":"codex","repo":"\/code\/acme-web","type":"new_pane"}"#)
     }
 
+    @Test func writesMessagesWithTheirFilesInOrder() throws {
+        let write = { (message: PhoneMessage) in
+            String(decoding: try JSONSerialization.data(
+                withJSONObject: try JSONSerialization.jsonObject(with: JSONEncoder().encode(message)),
+                options: [.sortedKeys]
+            ), as: UTF8.self)
+        }
+        #expect(try write(.paste(pane: "1-2", text: "fix it", submit: true)) == #"{"pane":"1-2","submit":true,"text":"fix it","type":"paste"}"#)
+        #expect(try write(.paste(pane: "1-2", text: "read these", submit: true, uploads: ["u2", "u1"])) == #"{"pane":"1-2","submit":true,"text":"read these","type":"paste","uploads":["u2","u1"]}"#)
+        #expect(try write(.uploadRemove(upload: "u1")) == #"{"type":"upload_remove","upload":"u1"}"#)
+    }
     @Test func readsGroupsAndPullRequests() throws {
         func read(_ json: String) throws -> MacMessage { try JSONDecoder().decode(MacMessage.self, from: Data(json.utf8)) }
         let list = """

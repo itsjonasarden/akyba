@@ -41,7 +41,8 @@ actor DemoMac: MacLink {
 
     func send(bytes: Data) async {
         // Typing into a pane comes back as its echo, as a shell would show it.
-        guard let (pane, typed) = Frame.read(bytes) else { return }
+        // An upload's bytes ("up:<id>") aren't typing.
+        guard let (pane, typed) = Frame.read(bytes), !pane.hasPrefix("up:") else { return }
         let shown = Data(typed.flatMap { $0 == 13 ? [UInt8(13), 10] : [$0] })
         continuation.yield(.bytes(pane: pane, shown))
     }
@@ -57,7 +58,7 @@ actor DemoMac: MacLink {
         case .attach(let pane, let cols, let rows):
             emit(["type": "attached", "pane": pane, "cols": cols, "rows": rows, "yours": true])
             continuation.yield(.bytes(pane: pane, Data(Self.screen(pane).utf8)))
-        case .paste(let pane, let text, _):
+        case .paste(let pane, let text, _, _):
             said[pane, default: []].append(Conversation.Turn(id: "you-\(UUID().uuidString)", who: .you, text: text))
             set(pane, state: "working", waiting: nil)
             if following.contains(pane) { sendConversation(pane) }
@@ -107,6 +108,10 @@ actor DemoMac: MacLink {
                 ["id": "demo-morning", "name": String(localized: "Morning dependency check"), "repo": "/demo/acme-web", "schedule": String(localized: "Weekdays at 09:00"), "agent": "claude", "on": true, "fresh_worktree": true, "next": tomorrow],
                 ["id": "demo-nightly", "name": String(localized: "Nightly test sweep"), "repo": "/demo/acme-api", "schedule": String(localized: "Every day at 02:00"), "agent": "codex", "on": true, "fresh_worktree": false, "next": tomorrow - 7 * 3_600],
             ]])
+        case .upload(_, let upload, _, _, _, _):
+            emit(["type": "upload_ready", "upload": upload])
+        case .uploadDone(let upload, _):
+            emit(["type": "uploaded", "upload": upload, "path": ".akyba/uploads/" + upload, "attached": 0])
         case .runAutomation:
             open(name: String(localized: "Morning dependency check"), repo: "/demo/acme-web", agent: "claude")
         case .newPane(let repo, let agent, let group, _):

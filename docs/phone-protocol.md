@@ -320,37 +320,45 @@ tool's turn those the tool showed the agent (an image it read, a screenshot):
 the file a Codex prompt attached), or `{"type":"image","pane","id","error"}` with `not_found` or
 `too_big` (over 20 MB).
 
-## Sending a photo or video
+## Sending a file
 
 ```json
 {
   "type": "upload",
   "pane": "1-2",
   "upload": "u1",
-  "name": "IMG_0042.HEIC",
-  "mime": "image/heic",
+  "name": "Q3 plan.pdf",
+  "mime": "application/pdf",
   "size": 1234567,
-  "insert": "attach"
+  "insert": "none"
 }
 ```
 
-- Photos (`image/*`) up to 30 MB, videos (`video/*`) up to 500 MB. `upload` is the phone's own id.
-- `insert`: `attach` (photos' default) pastes the file's absolute path into the pane, which Claude Code
-  and Codex attach as an image; `path` (videos' default) pastes its path from the worktree as text;
-  `none` leaves it in the folder.
+- Any file. Photos an agent can attach (PNG, JPEG, GIF, WebP, HEIC, HEIF, AVIF, TIFF) up to 30 MB,
+  videos (`video/*`) up to 500 MB, anything else up to 100 MB (a bigger photo goes as a file). Past
+  that it's refused in words: "That's too big to send: files up to 100 MB." `upload` is the phone's
+  own id.
+- `insert`: `none` (what the phone sends) keeps it until a message names it (below); `attach` pastes
+  a photo's absolute path into the pane at once, which Claude Code and Codex attach as an image;
+  `path` pastes its path from the worktree as text.
 - The Mac answers `{"type":"upload_ready","upload":"u1"}`. Then the phone sends the file as binary
-  frames whose id is `up:u1`, in order, up to 256 KB each, and
-  `{"type":"upload_done","upload":"u1","sha256":"<hex>"}`.
-- It goes into `<worktree>/.akyba/uploads/<yyyymmdd-hhmmss>-<name>`; `.akyba/` is added to the
-  checkout's `info/exclude`, so it's never committed, and uploads older than a week are removed. HEIC,
-  AVIF and TIFF photos become JPEGs, which both agents attach.
-- `{"type":"uploaded","upload":"u1","path":".akyba/uploads/…","attached":1}` when it's there and
-  pasted; `{"type":"upload_failed","upload":"u1","message":"…"}` when it's refused, more than `size`
-  arrives, or the checksum differs. Nothing is left behind then.
+  frames whose id is `up:u1`, in order, up to 256 KB each (the phone sends 64 KB, so typing gets
+  through between them), and `{"type":"upload_done","upload":"u1","sha256":"<hex>"}`.
+- It goes into `<worktree>/.akyba/uploads/<yyyymmdd-hhmmss>-<upload>/<name>`, under its own name
+  (only made safe for a path); `.akyba/` is added to the checkout's `info/exclude`, so it's never
+  committed, and uploads older than a week are removed. HEIC, AVIF and TIFF photos become JPEGs,
+  which both agents attach.
+- `{"type":"uploaded","upload":"u1","path":".akyba/uploads/…","attached":1}` when it's there (and
+  pasted, unless `none`); `{"type":"upload_failed","upload":"u1","message":"…"}` when it's refused,
+  more than `size` arrives, or the checksum differs. Nothing is left behind then.
+- `{"type":"paste","pane","text","submit":true,"uploads":["u2","u1"]}` sends the message with the
+  uploads kept for it, in that order: each photo's absolute path as a paste of its own (attached),
+  every other file's path from the worktree as text, then `text`, then Return.
 - A video's path is pasted as text: neither agent looks inside a video. When ffmpeg is on the Mac,
   four stills from through it (JPEGs at most 1280 wide, in `<name>-frames/`) are pasted after it, for
   the agent to attach. Without ffmpeg it's the path alone; Akyba never installs it.
-- `{"type":"upload_cancel","upload":"u1"}`, or the connection closing, stops it and removes what came.
+- `{"type":"upload_cancel","upload":"u1"}`, or the connection closing, stops one on its way and
+  removes what came. `{"type":"upload_remove","upload":"u1"}` removes one kept for a message.
 
 ## Opening a file
 

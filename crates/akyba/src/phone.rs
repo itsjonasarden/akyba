@@ -212,6 +212,7 @@ fn serve(cx: &mut App) -> Status {
         simulators: RefCell::default(),
         controls: RefCell::default(),
         uploads: RefCell::default(),
+        waitings: Rc::default(),
         file_watches: RefCell::default(),
         usage_watches: RefCell::default(),
         machine: machine(),
@@ -345,8 +346,10 @@ struct Phones {
     follows: RefCell<HashMap<(ClientId, String), Task<()>>>,
     /// The simulators phones watch, by phone and simulator; dropping one stops its frames.
     simulators: RefCell<HashMap<(ClientId, String), Task<()>>>,
-    /// Photos and videos coming from phones, by phone and upload; dropping one stops it.
+    /// Files coming from phones, by phone and upload; dropping one stops it.
     uploads: RefCell<HashMap<(ClientId, String), crate::phone_upload::Upload>>,
+    /// Files that arrived and wait for the message that names them.
+    waitings: crate::phone_upload::Waitings,
     /// The simulators phones touch, by simulator.
     controls: RefCell<HashMap<String, crate::phone_sim::Control>>,
     /// The roots other Macs watch for changes, by client; dropping one stops it.
@@ -705,29 +708,7 @@ impl Phones {
                 }
             }
             FromPhone::Release { pane } => self.release(client, &pane, cx),
-            FromPhone::Paste { pane, text, submit } => {
-                // A phone writes from the pane's terminal or from its conversation, which follows
-                // the pane without opening its terminal.
-                let key = (client, pane.clone());
-                let open = self.watching.borrow().contains(&key) || self.follows.borrow().contains_key(&key);
-                if !open {
-                    self.send(client, &ToPhone::Failed { message: "That pane isn't open here.".into() });
-                } else if let Some((_, _, found)) = find(&pane, cx) {
-                    if !text.is_empty() {
-                        found.view.update(cx, |view, _| view.paste(&text));
-                    }
-                    if submit {
-                        // Return a moment after the paste, so the agent takes it as Return and not
-                        // as part of what was pasted.
-                        let view = found.view.downgrade();
-                        cx.spawn(async move |cx| {
-                            cx.background_executor().timer(Duration::from_millis(80)).await;
-                            let _ = view.update(cx, |view, _| view.write(b"\r".to_vec()));
-                        })
-                        .detach();
-                    }
-                }
-            }
+            FromPhone::Paste { pane, text, submit, uploads } => self.paste(client, pane, text, submit, &uploads, cx),
             FromPhone::Answer { pane, allow } => {
                 let answered = find(&pane, cx).is_some_and(|(_, workspace, found)| {
                     workspace.update(cx, |workspace, cx| workspace.answer_permission(found.tab, allow, cx))
@@ -882,23 +863,14 @@ impl Phones {
                 Some((_, _, found)) => found.view.update(cx, |view, _| view.kill()),
                 None => self.send(client, &ToPhone::Failed { message: "That pane has already closed.".into() }),
             },
-            FromPhone::Upload { pane, upload, name, mime, size, insert } => {
-                let (worktree, _) = reading(&pane, cx);
-                let Some(worktree) = worktree else {
-                    self.send(client, &ToPhone::UploadFailed { upload, message: "That pane has closed.".into() });
-                    return;
-                };
-                let declared =
-                    crate::phone_upload::Declared { pane, upload: upload.clone(), name, mime, size, insert, worktree };
-                let started = crate::phone_upload::start(Rc::clone(&self.server), client, declared, cx);
-                self.uploads.borrow_mut().insert((client, upload), started);
-            }
+            upload @ FromPhone::Upload { .. } => self.start_upload(client, upload, cx),
             FromPhone::UploadDone { upload, sha256 } => {
                 self.upload_piece(client, &upload, crate::phone_upload::Piece::Done(sha256));
             }
             FromPhone::UploadCancel { upload } => {
                 self.uploads.borrow_mut().remove(&(client, upload));
             }
+            FromPhone::UploadRemove { upload } => self.remove_upload(client, &upload, cx),
             FromPhone::Tickets { repo } => self.send_tickets(client, repo, cx),
             FromPhone::StartTicket { repo, key, agent, account } => {
                 let agent = agent
@@ -976,6 +948,108 @@ impl Phones {
     }
 
     /// Passes a chunk or the end to an upload; one that has stopped is told so once.
+    /// Text from a phone into a pane, with the files it named first; with `submit`, Return after.
+    fn paste(&self, client: ClientId, pane: String, text: String, submit: bool, uploads: &[String], cx: &mut App) {
+        // A phone writes from the pane's terminal or from its conversation, which follows
+        // the pane without opening its terminal.
+        let key = (client, pane.clone());
+        let open = self.watching.borrow().contains(&key) || self.follows.borrow().contains_key(&key);
+        if !open {
+            self.send(client, &ToPhone::Failed { message: "That pane isn't open here.".into() });
+        } else if !uploads.is_empty() {
+            self.paste_with_uploads(client, pane, text, submit, uploads, cx);
+        } else if let Some((_, _, found)) = find(&pane, cx) {
+            if !text.is_empty() {
+                found.view.update(cx, |view, _| view.paste(&text));
+            }
+            if submit {
+                // Return a moment after the paste, so the agent takes it as Return and not
+                // as part of what was pasted.
+                let view = found.view.downgrade();
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(Duration::from_millis(80)).await;
+                    let _ = view.update(cx, |view, _| view.write(b"\r".to_vec()));
+                })
+                .detach();
+            }
+        }
+    }
+
+    /// A file a phone declared (`FromPhone::Upload`): into the pane's worktree, once it's checked.
+    fn start_upload(&self, client: ClientId, declared: FromPhone, cx: &mut App) {
+        let FromPhone::Upload { pane, upload, name, mime, size, insert } = declared else { return };
+        let (worktree, _) = reading(&pane, cx);
+        let Some(worktree) = worktree else {
+            self.send(client, &ToPhone::UploadFailed { upload, message: "That pane has closed.".into() });
+            return;
+        };
+        let declared =
+            crate::phone_upload::Declared { pane, upload: upload.clone(), name, mime, size, insert, worktree };
+        let started =
+            crate::phone_upload::start(Rc::clone(&self.server), client, declared, Rc::clone(&self.waitings), cx);
+        self.uploads.borrow_mut().insert((client, upload), started);
+    }
+
+    /// An upload taken off its message: stopped if it's still coming, its file removed.
+    fn remove_upload(&self, client: ClientId, upload: &str, cx: &mut App) {
+        self.uploads.borrow_mut().remove(&(client, upload.to_owned()));
+        if let Some(waiting) = self.waitings.borrow_mut().remove(upload) {
+            cx.background_spawn(async move { crate::phone_upload::remove(&waiting.folder) }).detach();
+        }
+    }
+
+    /// A message with files the phone sent before: each file's paste, in the order the phone gave
+    /// them (an agent attaches a pasted photo only when it's a paste of its own), then the words,
+    /// then Return.
+    fn paste_with_uploads(
+        &self,
+        client: ClientId,
+        pane: String,
+        text: String,
+        submit: bool,
+        uploads: &[String],
+        cx: &mut App,
+    ) {
+        let mut pastes = Vec::new();
+        let mut missing = false;
+        {
+            let mut waitings = self.waitings.borrow_mut();
+            for upload in uploads {
+                match waitings.remove(upload).filter(|waiting| waiting.pane == pane) {
+                    Some(waiting) => {
+                        let settle = if waiting.pictures { PICTURE_SETTLES } else { PASTE_SETTLES };
+                        pastes.extend(waiting.pastes.into_iter().map(|paste| (paste, settle)));
+                    }
+                    None => missing = true,
+                }
+            }
+        }
+        if missing {
+            self.send(client, &ToPhone::Failed { message: "A file didn't reach the Mac. Attach it again.".into() });
+        }
+        if !text.is_empty() {
+            pastes.push((text, PASTE_SETTLES));
+        }
+        cx.spawn(async move |cx| {
+            // Each paste has its moment before the next, and the last before Return: an agent
+            // still attaching a picture drops what's typed meanwhile.
+            for (text, settle) in &pastes {
+                if !cx.update(|cx| paste_into(&pane, text, cx)) {
+                    return;
+                }
+                cx.background_executor().timer(*settle).await;
+            }
+            if submit {
+                cx.update(|cx| {
+                    if let Some((_, _, found)) = find(&pane, cx) {
+                        found.view.update(cx, |view, _| view.write(b"\r".to_vec()));
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
     fn upload_piece(&self, client: ClientId, upload: &str, piece: crate::phone_upload::Piece) {
         let key = (client, upload.to_owned());
         let given = self.uploads.borrow().get(&key).is_some_and(|started| started.give(piece));
@@ -1576,6 +1650,11 @@ fn find(pane: &str, cx: &App) -> Option<(AnyWindowHandle, Entity<Workspace>, Pho
 }
 
 /// What a phone reads about the pane it named besides its terminal; nothing once it has closed.
+/// How long a pasted picture takes the agent to attach, before anything more is typed.
+const PICTURE_SETTLES: Duration = Duration::from_millis(1200);
+/// How long any other paste takes to land.
+const PASTE_SETTLES: Duration = Duration::from_millis(200);
+
 /// Pastes `text` into a pane as if dropped there; `false` when the pane has gone.
 pub(crate) fn paste_into(pane: &str, text: &str, cx: &mut App) -> bool {
     let Some((_, _, found)) = find(pane, cx) else { return false };
