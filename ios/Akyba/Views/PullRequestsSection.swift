@@ -39,6 +39,8 @@ struct PullRequestsSection: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // The chevron flips at once, as a group's does: a button's own fade made it swim.
+            .transaction { $0.animation = nil; $0.disablesAnimations = true }
             if !folded {
                 if let error = list?.error {
                     Hairline()
