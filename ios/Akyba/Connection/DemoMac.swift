@@ -50,7 +50,7 @@ actor DemoMac: MacLink {
         switch message {
         case .hello, .pair:
             emit(["type": "paired", "token": "demo"])
-            emit(["type": "welcome", "mac": String(localized: "Demo Mac"), "machine": ["id": "demo", "model": "Mac mini", "os": "macOS 26.2"]])
+            emit(["type": "welcome", "mac": String(localized: "Demo Mac"), "machine": ["id": "demo", "model": "MacBook Pro", "os": "macOS 26.2"]])
             sendPanes()
         case .list:
             sendPanes()
@@ -119,7 +119,14 @@ actor DemoMac: MacLink {
             sendPanes()
         case .stats(let watch):
             guard watch else { return }
-            emit(["type": "stats", "cpu": 23, "cores": 10, "memory": ["used": 13.3e9, "total": 34.4e9], "network": ["in": 182_000, "out": 40_000], "disk": ["free": 210e9, "total": 1e12], "thermal": "nominal", "uptime": 864_000])
+            // The made-up Mac the Mac's own spikes show (`stats::fake`), worded as it words them.
+            emit(["type": "stats", "cpu": 23, "cores": 10, "memory": ["used": 12.4e9, "total": 32e9], "network": ["in": 182_000, "out": 40_000], "disk": ["free": 210e9, "total": 1e12], "thermal": "nominal", "uptime": 864_000, "readings": [
+                ["label": "CPU", "detail": "10 cores", "value": "23%", "meter": 23.0],
+                ["label": "Memory", "value": "12.4 GB of 32 GB", "meter": 38.8],
+                ["label": "Disk", "detail": "210 GB free", "value": "1 TB", "meter": 79.0],
+                ["label": "Network", "value": "↓ 182 KB/s   ↑ 40 KB/s"],
+                ["label": "Heat", "value": "Normal"],
+            ]])
         default:
             break
         }

@@ -695,10 +695,11 @@ final class MacSession {
 #if DEBUG
 extension MacSession {
     /// A session with made-up panes, for previews.
-    static func preview(panes: [Pane], repos: [Repo]) -> MacSession {
+    static func preview(panes: [Pane], repos: [Repo], stats: MachineStats? = nil) -> MacSession {
         let session = MacSession(mac: SavedMac(name: "Studio", address: "127.0.0.1:7377"), tokens: MemoryTokenStore())
         session.repos = repos
         session.panes = panes
+        session.stats = stats
         session.status = .connected
         session.macName = "Studio"
         return session

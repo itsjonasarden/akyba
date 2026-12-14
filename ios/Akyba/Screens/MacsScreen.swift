@@ -50,7 +50,7 @@ struct MacsScreen: View {
                             SectionLabel(text: String(localized: "Your Macs"))
                             ForEach(macs.macs) { mac in
                                 NavigationLink(value: Route.mac(mac)) {
-                                    MacCard(session: macs.session(for: mac))
+                                    MacCard(session: macs.session(for: mac)) { model.statsOf = mac }
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -61,6 +61,7 @@ struct MacsScreen: View {
                 }
             }
             .akybaScreen(readable: true)
+            .sheet(item: $model.statsOf) { MacStatsSheet(session: macs.session(for: $0)) }
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .mac(let mac): MacScreen(session: macs.session(for: mac))
@@ -101,6 +102,7 @@ enum Route: Hashable {
 private struct MacCard: View {
     @Environment(\.theme) private var theme
     let session: MacSession
+    let showStats: () -> Void
 
     var body: some View {
         let reachable = session.status == .connected || session.status == .connecting
@@ -117,7 +119,10 @@ private struct MacCard: View {
                 } else {
                     Counts(panes: session.panes)
                     if session.status == .connected, let stats = session.stats {
-                        StatsLine(stats: stats)
+                        // Its card, with every reading, opens over the list.
+                        Button(action: showStats) { StatsLine(stats: stats) }
+                            .buttonStyle(.plain)
+                            .accessibilityHint(String(localized: "Shows every reading"))
                     }
                 }
             }
@@ -163,7 +168,7 @@ struct StatsLine: View {
                 Text("Hot").foregroundStyle(theme.palette.orange.color)
             case .critical:
                 Text(verbatim: "·")
-                Text("Too hot, slowing down").foregroundStyle(theme.palette.red.color)
+                Text("Too hot").foregroundStyle(theme.palette.red.color)
             default:
                 EmptyView()
             }
