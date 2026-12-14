@@ -8,9 +8,10 @@ import UserNotifications
 @MainActor @Observable
 final class PushRegistrar {
     private enum Constants {
-        /// The relay, until it has a home of its own: `-akybaRelayURL` names it (on this Mac:
-        /// `node relay/dev.mjs`, http://127.0.0.1:8787).
+        /// Akyba's relay, on Cloudflare (relay/). `-akybaRelayURL` points a test at another one
+        /// (on this Mac: `node relay/dev.mjs`, http://127.0.0.1:8787).
         static let relayKey = "akybaRelayURL"
+        static let relayURL = URL(string: "https://akyba-relay.akyba.workers.dev")
         #if DEBUG
         static let environment = "sandbox"
         #else
@@ -25,7 +26,7 @@ final class PushRegistrar {
     @ObservationIgnored private var watchingStart = false
 
     private var relay: URL? {
-        UserDefaults.standard.string(forKey: Constants.relayKey).flatMap(URL.init(string:))
+        UserDefaults.standard.string(forKey: Constants.relayKey).flatMap(URL.init(string:)) ?? Constants.relayURL
     }
 
     /// Asks for permission to notify, then registers with Apple; the token arrives in
