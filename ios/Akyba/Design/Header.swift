@@ -6,6 +6,7 @@ import SwiftUI
 struct Header<Trailing: View>: View {
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.inSplit) private var inSplit
     @Environment(Menus.self) private var menus
     var back = true
     let title: String
@@ -16,7 +17,7 @@ struct Header<Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: Spacing.chip) {
-            if back {
+            if back, !inSplit {
                 IconButton(icon: "chevron-left", label: String(localized: "Back")) { dismiss() }
             }
             Group {
@@ -35,7 +36,7 @@ struct Header<Trailing: View>: View {
                     titleText()
                 }
             }
-            .padding(.leading, back ? 2 : Spacing.edge)
+            .padding(.leading, back && !inSplit ? 2 : Spacing.edge)
             .frame(maxWidth: .infinity, alignment: .leading)
             trailing
         }
@@ -97,5 +98,18 @@ private struct ScreenModifier: ViewModifier {
             .background(theme.palette.ground.color.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .background(BackSwipe().frame(width: 0, height: 0))
+    }
+}
+
+/// Whether a screen sits beside the list it was opened from (an iPad's width) rather than over
+/// it: then there's nothing to go back to, and its header shows no back button.
+private struct InSplitKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var inSplit: Bool {
+        get { self[InSplitKey.self] }
+        set { self[InSplitKey.self] = newValue }
     }
 }

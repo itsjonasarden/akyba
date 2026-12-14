@@ -6,6 +6,7 @@ struct MacScreen: View {
     @Environment(\.theme) private var theme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(MacList.self) private var macs
     @Environment(Menus.self) private var menus
     @State private var model = Model()
@@ -22,6 +23,39 @@ struct MacScreen: View {
     let session: MacSession
 
     var body: some View {
+        Group {
+            if sizeClass == .regular { split } else { column }
+        }
+        .akybaScreen()
+        .tour(Self.tourSteps, showing: $touring)
+        .onChange(of: touring) { _, now in if !now { tourDone = true } }
+        .onChange(of: session.panes.isEmpty) { _, empty in if !empty { startTour() } }
+        .onAppear { if !session.panes.isEmpty { startTour() } }
+        // On an iPad the opened pane shows beside the list instead of over it.
+        .navigationDestination(item: sizeClass == .regular ? .constant(nil) : $model.opened) { link in
+            PaneScreen(session: session, paneID: link.id)
+        }
+        .modifier(MacScreenEvents(screen: self))
+    }
+
+    /// An iPad's width: the panes stay listed on the left, the opened one fills the rest; until one
+    /// is opened, the first agent waiting for you (or the first pane) shows there.
+    private var split: some View {
+        HStack(spacing: 0) {
+            column.frame(width: 380)
+            Rectangle().fill(Color.tone(Line.inside)).frame(width: 1).ignoresSafeArea()
+            if let shown = model.opened?.id ?? session.panes.first(where: { $0.state == .needsYou })?.id ?? session.panes.first?.id {
+                PaneScreen(session: session, paneID: shown)
+                    .environment(\.inSplit, true)
+                    .id(shown)
+                    .frame(maxWidth: .infinity)
+            } else {
+                Spacer()
+            }
+        }
+    }
+
+    private var column: some View {
         VStack(spacing: 0) {
             Header(title: session.macName ?? session.mac.name, subtitle: subtitle, titleMenu: nil) {
                 MenuButton(accessibilityLabel: String(localized: "More")) { macMenu } label: {
@@ -33,14 +67,20 @@ struct MacScreen: View {
             }
             content
         }
-        .akybaScreen()
-        .tour(Self.tourSteps, showing: $touring)
-        .onChange(of: touring) { _, now in if !now { tourDone = true } }
-        .onChange(of: session.panes.isEmpty) { _, empty in if !empty { startTour() } }
-        .onAppear { if !session.panes.isEmpty { startTour() } }
-        .navigationDestination(item: $model.opened) { link in
-            PaneScreen(session: session, paneID: link.id)
-        }
+    }
+}
+
+/// The rest of the Mac screen's events, kept apart from its two layouts.
+private struct MacScreenEvents: ViewModifier {
+    let screen: MacScreen
+    func body(content: Content) -> some View {
+        screen.events(content)
+    }
+}
+
+extension MacScreen {
+    @ViewBuilder fileprivate func events(_ content: some View) -> some View {
+        content
         .navigationDestination(isPresented: $automationsShown) {
             AutomationsScreen(session: session) { pane in
                 automationsShown = false
