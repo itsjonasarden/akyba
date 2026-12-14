@@ -17,6 +17,12 @@ struct SavedMac: Codable, Equatable, Hashable, Identifiable, Sendable {
         self.code = code
     }
 
+    /// The demo Mac inside the app has this address instead of a real one.
+    static let demoAddress = "demo"
+
+    /// Whether this is the made-up Mac, for trying Akyba without one.
+    var isDemo: Bool { address == Self.demoAddress }
+
     /// Where its Akyba listens for phones.
     var socketURL: URL? {
         let trimmed = address.trimmingCharacters(in: .whitespaces)
@@ -93,9 +99,19 @@ final class MacList {
             return macs[index]
         }
         let mac = SavedMac(name: name, address: address, code: code)
+        // A real Mac takes the demo's place: it was only there to try Akyba without one.
+        if !mac.isDemo {
+            for demo in macs where demo.isDemo { remove(demo) }
+        }
         macs.append(mac)
         save()
         return mac
+    }
+
+    /// Adds the made-up Mac, to try everything without a real one; Remove takes it away again.
+    @discardableResult
+    func addDemo() -> SavedMac {
+        add(name: String(localized: "Demo Mac"), address: SavedMac.demoAddress)
     }
 
     /// Adds the Mac an `akyba://add` link names, from its QR code or the camera.

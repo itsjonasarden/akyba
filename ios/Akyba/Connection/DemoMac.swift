@@ -1,0 +1,231 @@
+import Foundation
+
+/// How a session reaches its Mac: a real one over the network, or the demo below.
+protocol MacLink: Actor {
+    nonisolated var events: AsyncStream<Socket.Event> { get }
+    func open()
+    func send(_ message: PhoneMessage) async
+    func send(bytes: Data) async
+    func close()
+}
+
+extension Socket: MacLink {}
+
+/// A made-up Mac inside the app, for trying Akyba without one: two repositories, four panes in
+/// every state, a permission to answer, a conversation, changes, pull requests and automations.
+/// It answers in the protocol's own words, so every screen works as it does with a real Mac.
+actor DemoMac: MacLink {
+    nonisolated let events: AsyncStream<Socket.Event>
+    private let continuation: AsyncStream<Socket.Event>.Continuation
+
+    private var panes: [[String: Any]]
+    /// What was said to each pane here, after the made-up conversation.
+    private var said: [String: [Conversation.Turn]] = [:]
+    private var next = 5
+    /// The panes whose conversation the phone follows, to send again as it grows.
+    private var following: Set<String> = []
+
+    init() {
+        (events, continuation) = AsyncStream.makeStream(of: Socket.Event.self)
+        panes = Self.madeUpPanes()
+    }
+
+    func open() {
+        continuation.yield(.opened)
+    }
+
+    func close() {
+        continuation.yield(.closed(reason: String(localized: "Disconnected.")))
+        continuation.finish()
+    }
+
+    func send(bytes: Data) async {
+        // Typing into a pane comes back as its echo, as a shell would show it.
+        guard let (pane, typed) = Frame.read(bytes) else { return }
+        let shown = Data(typed.flatMap { $0 == 13 ? [UInt8(13), 10] : [$0] })
+        continuation.yield(.bytes(pane: pane, shown))
+    }
+
+    func send(_ message: PhoneMessage) async {
+        switch message {
+        case .hello, .pair:
+            emit(["type": "paired", "token": "demo"])
+            emit(["type": "welcome", "mac": String(localized: "Demo Mac"), "machine": ["id": "demo", "model": "Mac mini", "os": "macOS 26.2"]])
+            sendPanes()
+        case .list:
+            sendPanes()
+        case .attach(let pane, let cols, let rows):
+            emit(["type": "attached", "pane": pane, "cols": cols, "rows": rows, "yours": true])
+            continuation.yield(.bytes(pane: pane, Data(Self.screen(pane).utf8)))
+        case .paste(let pane, let text, _):
+            said[pane, default: []].append(Conversation.Turn(id: "you-\(UUID().uuidString)", who: .you, text: text))
+            set(pane, state: "working", waiting: nil)
+            if following.contains(pane) { sendConversation(pane) }
+            continuation.yield(.bytes(pane: pane, Data("\r\n\(text)\r\n".utf8)))
+            finishLater(pane, reply: String(localized: "Done. This is the demo Mac, so nothing changed, but a real agent would answer here."))
+        case .answer(let pane, let allow):
+            set(pane, state: "working", waiting: nil)
+            finishLater(pane, reply: allow ? String(localized: "Migrated the database and ran the tests: all 41 pass.") : String(localized: "Understood, I won't run the migration. What should I do instead?"))
+        case .choose(let pane, let key):
+            await send(.answer(pane: pane, allow: key != "esc"))
+        case .conversation(let pane, _, _):
+            sendConversation(pane)
+        case .chat(let pane, let follow):
+            if follow {
+                following.insert(pane)
+                sendConversation(pane)
+            } else {
+                following.remove(pane)
+            }
+        case .changes(let pane, let scope):
+            emit(["type": "changes", "pane": pane, "scope": scope.rawValue, "branch": "abc-123-round-vat", "files": [
+                ["path": "src/invoices/total.ts", "state": "modified", "added": 6, "removed": 2],
+                ["path": "src/invoices/total.test.ts", "state": "added", "added": 24, "removed": 0],
+            ], "truncated": false])
+        case .diff(let pane, let path, let scope):
+            emit(["type": "diff", "pane": pane, "path": path, "scope": scope.rawValue, "binary": false, "truncated": false, "hunks": [[
+                "header": "@@ -1,6 +1,10 @@ export function total(",
+                "lines": [
+                    ["kind": "context", "old": 1, "new": 1, "text": "export function total(cents: number[]): number {"],
+                    ["kind": "removed", "old": 2, "new": NSNull(), "text": "  return cents.reduce((sum, cent) => sum + cent, 0);"],
+                    ["kind": "added", "old": NSNull(), "new": 2, "text": "  // Invoices are rounded half up, to the cent."],
+                    ["kind": "added", "old": NSNull(), "new": 3, "text": "  return cents.reduce((sum, cent) => sum + Math.round(cent), 0);"],
+                    ["kind": "context", "old": 3, "new": 4, "text": "}"],
+                ],
+            ]]])
+        case .pullRequests(let repo):
+            let now = Date().timeIntervalSince1970
+            emit(["type": "pull_requests", "repo": repo, "items": [
+                ["number": 171, "title": "Retry failed webhooks with backoff", "author": "sam-acme", "branch": "abc-251-webhooks", "draft": false, "checks": "passing", "updated": now - 1_500, "pane": "demo-3"],
+                ["number": 168, "title": "Filter on every list page", "author": "riley-acme", "branch": "abc-244-list-filters", "draft": false, "checks": "pending", "updated": now - 7_200],
+                ["number": 166, "title": "Round VAT half up on invoices", "author": "dev-acme", "branch": "abc-123-round-vat", "draft": false, "checks": "failing", "updated": now - 18_000, "pane": "demo-1"],
+                ["number": 163, "title": "Dark mode for the admin pages", "author": "kim-acme", "branch": "abc-230-dark-admin", "draft": true, "checks": "none", "updated": now - 172_800],
+            ]])
+        case .automations, .pauseAutomation:
+            let tomorrow = Calendar.current.startOfDay(for: Date().addingTimeInterval(86_400)).addingTimeInterval(9 * 3_600).timeIntervalSince1970
+            emit(["type": "automations", "items": [
+                ["id": "demo-morning", "name": String(localized: "Morning dependency check"), "repo": "/demo/acme-web", "schedule": String(localized: "Weekdays at 09:00"), "agent": "claude", "on": true, "fresh_worktree": true, "next": tomorrow],
+                ["id": "demo-nightly", "name": String(localized: "Nightly test sweep"), "repo": "/demo/acme-api", "schedule": String(localized: "Every day at 02:00"), "agent": "codex", "on": true, "fresh_worktree": false, "next": tomorrow - 7 * 3_600],
+            ]])
+        case .runAutomation:
+            open(name: String(localized: "Morning dependency check"), repo: "/demo/acme-web", agent: "claude")
+        case .newPane(let repo, let agent, let group, _):
+            open(name: agent == nil ? String(localized: "Terminal") : String(localized: "New agent"), repo: repo, agent: agent?.rawValue, group: group)
+        case .startPullRequest(let repo, let number, let agent, _):
+            open(name: "#\(number)", repo: repo, agent: agent?.rawValue ?? "claude")
+        case .closePane(let pane):
+            panes.removeAll { $0["id"] as? String == pane }
+            emit(["type": "closed", "pane": pane])
+            sendPanes()
+        case .stats(let watch):
+            guard watch else { return }
+            emit(["type": "stats", "cpu": 23, "cores": 10, "memory": ["used": 13.3e9, "total": 34.4e9], "network": ["in": 182_000, "out": 40_000], "disk": ["free": 210e9, "total": 1e12], "thermal": "nominal", "uptime": 864_000])
+        default:
+            break
+        }
+    }
+
+    // MARK: Making things up
+
+    private func sendConversation(_ pane: String) {
+        let made = MacSession.madeUpChat(pane)
+        var chat = Conversation(pane: pane, agent: agent(of: pane) ?? .claude, turns: made.turns + (said[pane] ?? []), earlier: nil, truncatedTurns: [])
+        chat.agents = made.agents
+        continuation.yield(.message(.conversation(chat)))
+    }
+
+    private func emit(_ object: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: object),
+              let message = try? JSONDecoder().decode(MacMessage.self, from: data) else { return }
+        continuation.yield(.message(message))
+    }
+
+    private func sendPanes() {
+        emit(["type": "panes", "agents": ["claude", "codex"], "default_agent": "claude", "panes": panes, "repos": [
+            ["id": "/demo/acme-web", "name": "acme-web", "pull_requests": true, "groups": [["id": "/demo/acme-web/billing", "name": String(localized: "Billing")]]],
+            ["id": "/demo/acme-api", "name": "acme-api", "pull_requests": true],
+        ]])
+    }
+
+    private func agent(of pane: String) -> Agent? {
+        (panes.first { $0["id"] as? String == pane }?["agent"] as? String).flatMap(Agent.init(rawValue:))
+    }
+
+    private func set(_ pane: String, state: String, waiting: [String: Any]?) {
+        guard let index = panes.firstIndex(where: { $0["id"] as? String == pane }) else { return }
+        panes[index]["state"] = state
+        panes[index]["waiting"] = waiting ?? NSNull()
+        sendPanes()
+    }
+
+    /// A short while later the agent is done, as a real one would be, and says so.
+    private func finishLater(_ pane: String, reply: String) {
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            await self.finish(pane, reply: reply)
+        }
+    }
+
+    private func finish(_ pane: String, reply: String) {
+        said[pane, default: []].append(Conversation.Turn(id: "agent-\(UUID().uuidString)", who: .agent, text: reply))
+        if following.contains(pane) { sendConversation(pane) }
+        set(pane, state: agent(of: pane) == nil ? "shell" : "your_turn", waiting: agent(of: pane) == nil ? nil : ["kind": "done", "text": reply])
+    }
+
+    private func open(name: String, repo: String, agent: String?, group: String? = nil) {
+        let id = "demo-\(next)"
+        next += 1
+        var pane: [String: Any] = ["id": id, "repo": repo, "name": name, "state": agent == nil ? "shell" : "working", "agent": agent ?? NSNull(), "details": [String: Any]()]
+        if let group { pane["group"] = group }
+        panes.append(pane)
+        emit(["type": "opened", "pane": id])
+        sendPanes()
+        if agent != nil { finishLater(id, reply: String(localized: "Started. This is the demo Mac, so it only pretends to work.")) }
+    }
+
+    private static func madeUpPanes() -> [[String: Any]] {
+        let link = "https://example.com"
+        return [
+            ["id": "demo-1", "repo": "/demo/acme-web", "name": "Round VAT half up", "state": "needs_you", "agent": "claude",
+             "waiting": ["kind": "permission", "text": "Bash: pnpm db:migrate", "choices": [
+                 ["key": "1", "label": "Yes"],
+                 ["key": "2", "label": "Yes, and don't ask again for pnpm db:* commands"],
+                 ["key": "esc", "label": "No, and tell Claude what to do differently"],
+             ]],
+             "details": [
+                 "ticket": ["key": "ABC-123", "title": "Round VAT half up", "status": "In progress", "status_color": "#4194f6", "url": link],
+                 "pull_request": ["number": 166, "title": "Round VAT half up on invoices", "url": link, "state": "open", "checks": "failed", "failed": ["test"]],
+             ]],
+            ["id": "demo-2", "repo": "/demo/acme-web", "name": "Filter on every list page", "state": "working", "agent": "claude", "group": "/demo/acme-web/billing", "details": [String: Any]()],
+            ["id": "demo-3", "repo": "/demo/acme-api", "name": "Retry failed webhooks", "state": "your_turn", "agent": "codex",
+             "waiting": ["kind": "done", "text": "Webhooks now retry with backoff, up to five times."], "details": [String: Any]()],
+            ["id": "demo-4", "repo": "/demo/acme-web", "name": "Dev server", "state": "shell", "agent": NSNull(), "details": [String: Any]()],
+        ]
+    }
+
+    /// What each pane's terminal shows when it opens.
+    private static func screen(_ pane: String) -> String {
+        let green = "\u{1b}[32m", cyan = "\u{1b}[36m", blue = "\u{1b}[34m", red = "\u{1b}[31m", faint = "\u{1b}[2m", reset = "\u{1b}[0m"
+        let prompt = "\(green)➜\(reset)  \(cyan)acme-web\(reset) \(blue)git:(\(red)main\(blue))\(reset) "
+        let lines: [String] = switch pane {
+        case "demo-4": [
+            prompt + "pnpm dev",
+            "",
+            "  \(green)VITE v7.1.2\(reset)  ready in 412 ms",
+            "",
+            "  ➜  Local:   \(cyan)http://localhost:5173/\(reset)",
+            "  ➜  Network: \(faint)use --host to expose\(reset)",
+        ]
+        default: [
+            prompt + "pnpm test invoices",
+            "",
+            " \(green)✓\(reset) src/invoices/total.test.ts (8 tests) 41ms",
+            " \(green)✓\(reset) src/invoices/list.test.ts (5 tests) 18ms",
+            "",
+            " Tests  \(green)13 passed\(reset) (13)",
+            prompt,
+        ]
+        }
+        return "\u{1b}c" + lines.joined(separator: "\r\n")
+    }
+}

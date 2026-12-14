@@ -193,6 +193,21 @@ struct ProtocolTests {
         #expect(object?["account"] as? String == "a1")
     }
 
+    @Test func demoMacAnswersInTheProtocol() async throws {
+        let demo = DemoMac()
+        await demo.open()
+        await demo.send(.pair(name: "test"))
+        var panes: [Pane] = []
+        for await event in demo.events {
+            if case .message(.panes(_, let list, _, _, _)) = event {
+                panes = list
+                break
+            }
+        }
+        #expect(panes.count == 4)
+        #expect(panes.first?.waiting?.choices.count == 3)
+    }
+
     @Test func writesPushRegistration() throws {
         let data = try JSONEncoder().encode(PhoneMessage.registerPush(device: "h1", activity: nil, activityStart: "h2", key: "k"))
         let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: String])

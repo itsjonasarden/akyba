@@ -122,7 +122,7 @@ final class MacSession {
     @ObservationIgnored private let activity = ActivityController()
     /// Registers this phone for pushes; told when the Mac welcomes it.
     @ObservationIgnored weak var pushes: PushRegistrar?
-    @ObservationIgnored private var socket: Socket?
+    @ObservationIgnored private var socket: (any MacLink)?
     @ObservationIgnored private var loop: Task<Void, Never>?
     /// Who draws each open pane's bytes.
     @ObservationIgnored private var outputs: [String: (Data) -> Void] = [:]
@@ -160,12 +160,17 @@ final class MacSession {
     private func run() async {
         var wait = Constants.firstWait
         while !Task.isCancelled {
-            guard let url = mac.socketURL else {
-                status = .offline(reason: String(localized: "That address isn't one Akyba can reach."))
-                return
+            let socket: any MacLink
+            if mac.isDemo {
+                socket = DemoMac()
+            } else {
+                guard let url = mac.socketURL else {
+                    status = .offline(reason: String(localized: "That address isn't one Akyba can reach."))
+                    return
+                }
+                socket = Socket(url: url)
             }
             status = .connecting
-            let socket = Socket(url: url)
             self.socket = socket
             await socket.open()
             var welcomed = false
@@ -190,7 +195,7 @@ final class MacSession {
         }
     }
 
-    private func greet(_ socket: Socket) async {
+    private func greet(_ socket: any MacLink) async {
         if let token = tokens.token(for: mac.id) {
             await socket.send(.hello(token: token))
         } else {
@@ -731,7 +736,7 @@ extension MacSession {
 
 extension MacSession {
     /// For scripted screenshots (`-akybaFakeChat YES`): a conversation as an agent writes one.
-    static func madeUpChat(_ pane: String) -> Conversation {
+    nonisolated static func madeUpChat(_ pane: String) -> Conversation {
         func turn(_ id: String, _ who: Conversation.Turn.Who, _ text: String, tool: String? = nil, path: String? = nil, added: Int? = nil, removed: Int? = nil, status: Conversation.Turn.Status? = .ok, output: String? = nil) -> Conversation.Turn {
             var turn = Conversation.Turn(id: id, who: who, text: text)
             turn.tool = tool
