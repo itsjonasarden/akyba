@@ -785,30 +785,39 @@ impl SettingsView {
         let is_default = account.id == crate::accounts::default_for(agent, settings);
         let several = crate::accounts::of(agent, settings).len() > 1;
         let login = crate::accounts::login(agent, &account.id, cx);
+        let key = (agent, account.id.clone());
+        let (waiting, just) = self.workspace.upgrade().map_or((false, false), |workspace| {
+            let workspace = workspace.read(cx);
+            (workspace.logging_in.contains_key(&key), workspace.just_logged_in.as_ref() == Some(&key))
+        });
         let detail = match &login {
+            _ if waiting => "Waiting for you to log in, in its pane".to_owned(),
             None => "Looking it up…".to_owned(),
             Some(Login::LoggedOut) => "Not logged in".to_owned(),
+            Some(Login::As(None)) if just => format!("{} is logged in", account.name),
             Some(Login::As(None)) => "Logged in".to_owned(),
+            Some(Login::As(Some(email))) if just => format!("{email}. {} is logged in.", account.name),
             Some(Login::As(Some(email))) => email.clone(),
         };
         let id = SharedString::from(format!("account-{}-{index}", agent.program()));
         let workspace = self.workspace.clone();
         let mut controls = div().flex().items_center().gap(len(space::SPACE_1));
-        if !main && matches!(login, Some(Login::LoggedOut)) {
+        if !main && !waiting && matches!(login, Some(Login::LoggedOut)) {
             let folder = crate::accounts::folder(agent, &account.id, settings);
             let workspace = workspace.clone();
+            let id_for_login = account.id.clone();
             controls = controls.child(
                 chrome::button(SharedString::from(format!("{id}-log-in")), "Log in", None, false).on_click(
                     move |_, window, cx| {
                         let Some(folder) = folder.clone() else { return };
                         window.close_all_dialogs(cx);
-                        let _ =
-                            workspace.update(cx, |workspace, cx| workspace.log_in_account(agent, &folder, window, cx));
+                        let _ = workspace.update(cx, |workspace, cx| {
+                            workspace.log_in_account(agent, &id_for_login, &folder, window, cx);
+                        });
                     },
                 ),
             );
         }
-        let key = (agent, account.id.clone());
         // A spike opens one account's menu by its name (`AKYBA_ACCOUNT_MENU=Work`).
         let spiked = std::env::var("AKYBA_ACCOUNT_MENU").is_ok_and(|name| name == account.name);
         let open = self.account_menu.as_ref() == Some(&key) || (spiked && self.account_menu.is_none());
@@ -2074,7 +2083,7 @@ fn add_account(workspace: &WeakEntity<Workspace>, agent: Agent, window: &mut Win
                     return;
                 }
                 let mut settings = entity.read(cx).settings().clone();
-                let Some((_, folder)) = crate::accounts::add(agent, &typed, share.get(), &mut settings) else {
+                let Some((id, folder)) = crate::accounts::add(agent, &typed, share.get(), &mut settings) else {
                     *problem.borrow_mut() = Some("Akyba couldn't make the account's folder.".to_owned());
                     window.refresh();
                     return;
@@ -2082,7 +2091,7 @@ fn add_account(workspace: &WeakEntity<Workspace>, agent: Agent, window: &mut Win
                 window.close_all_dialogs(cx);
                 entity.update(cx, |workspace, cx| {
                     workspace.change_settings(|now| *now = settings, cx);
-                    workspace.log_in_account(agent, &folder, window, cx);
+                    workspace.log_in_account(agent, &id.id, &folder, window, cx);
                 });
             }
         };

@@ -518,6 +518,10 @@ pub struct Workspace {
     /// The agent and account each pane's shell was opened for.
     pane_accounts: HashMap<TabId, (Agent, String)>,
     limit_offers: LimitOffers,
+    /// Accounts being logged in, each in its own pane, by agent and account id.
+    pub logging_in: HashMap<(Agent, String), TabId>,
+    /// The account a login just landed for: its row in Settings says so, for a minute.
+    pub just_logged_in: Option<(Agent, String)>,
     /// When each tab's foreground program was last looked up, to find an agent typed by hand without
     /// running `ps` on every title change.
     program_checked: HashMap<TabId, Instant>,
@@ -1714,6 +1718,8 @@ impl Workspace {
             opening_for: None,
             pane_accounts: HashMap::new(),
             limit_offers: LimitOffers::default(),
+            logging_in: HashMap::new(),
+            just_logged_in: None,
             routine_tabs: HashMap::new(),
             teams: HashMap::new(),
             also_in: Vec::new(),
@@ -3183,7 +3189,14 @@ impl Workspace {
 
     /// Opens a pane that logs `agent` in to a new account, its folder in `folder`: the agent's own
     /// login, there to follow, pointed at the folder.
-    pub fn log_in_account(&mut self, agent: Agent, folder: &Path, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn log_in_account(
+        &mut self,
+        agent: Agent,
+        id: &str,
+        folder: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (Some(login), Some(variable)) =
             (akyba_core::accounts::login_command(agent), akyba_core::accounts::variable(agent))
         else {
@@ -3194,6 +3207,67 @@ impl Workspace {
         self.place_new(tab);
         self.type_into(tab, &akyba_core::accounts::with_account(login, variable, folder), cx);
         self.after_layout_change(window, cx);
+        let key = (agent, id.to_owned());
+        self.logging_in.insert(key.clone(), tab);
+        Self::watch_login(key, tab, folder.to_path_buf(), window, cx);
+    }
+
+    /// Watches a login in its pane until it lands or the pane closes. Landed: Akyba knows the
+    /// account's email, closes the pane (it was only there for the login), reads its usage at once
+    /// and shows its row in Settings saying so. Closed first: the account is logged out, with Log in
+    /// again on its row.
+    fn watch_login(key: (Agent, String), tab: TabId, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::accounts::{Login, Logins};
+        let path = crate::lsp::login_path();
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+                let Ok(open) = this
+                    .update(cx, |this, _| this.logging_in.get(&key) == Some(&tab) && this.terminals.contains_key(&tab))
+                else {
+                    return;
+                };
+                let (agent, folder_now, path_now) = (key.0, folder.clone(), path.clone());
+                let found = cx
+                    .background_spawn(
+                        async move { akyba_core::accounts::logged_in_as(agent, Some(&folder_now), &path_now) },
+                    )
+                    .await;
+                if found.is_none() && open {
+                    continue;
+                }
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if this.logging_in.get(&key) == Some(&tab) {
+                        this.logging_in.remove(&key);
+                    }
+                    let login = found
+                        .clone()
+                        .map_or(Login::LoggedOut, |email| Login::As(Some(email).filter(|email| !email.is_empty())));
+                    cx.default_global::<Logins>().0.insert(key.clone(), login);
+                    if found.is_some() {
+                        if this.terminals.contains_key(&tab) {
+                            this.close_tab(tab, window, cx);
+                        }
+                        this.just_logged_in = Some(key.clone());
+                        crate::usage::refresh(true, cx);
+                        this.open_settings_on(Some(settings_view::Section::Agents), window, cx);
+                    }
+                    cx.notify();
+                });
+                if found.is_some() {
+                    // The row says it for a minute, then shows the email alone.
+                    cx.background_executor().timer(std::time::Duration::from_mins(1)).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.just_logged_in.as_ref() == Some(&key) {
+                            this.just_logged_in = None;
+                            cx.notify();
+                        }
+                    });
+                }
+                return;
+            }
+        })
+        .detach();
     }
 
     /// What a pane offers when its agent stopped at its account's limit: `None` while it works, when
@@ -4791,6 +4865,30 @@ impl Workspace {
 
     /// Made-up groups for screenshots, each with the panes named by their number
     /// (`AKYBA_FAKE_GROUPS=Onboarding:1+4,Release 0.7:2`); `AKYBA_SHOW_GROUP=Onboarding` shows one.
+    /// A spike's account login, as Settings shows it (`AKYBA_FAKE_LOGIN=Work:waiting` or `Work:done`):
+    /// waiting on the first pane, or just landed.
+    pub fn fake_login(&mut self, cx: &mut Context<Self>) {
+        let Ok(wanted) = std::env::var("AKYBA_FAKE_LOGIN") else { return };
+        let Some((name, how)) = wanted.split_once(':') else { return };
+        let agent = Agent::Claude;
+        let Some(id) = crate::accounts::of(agent, &self.settings)
+            .into_iter()
+            .find(|choice| choice.name == name)
+            .map(|choice| choice.id)
+        else {
+            return;
+        };
+        match how {
+            "waiting" => {
+                if let Some(tab) = self.terminals.keys().min().copied() {
+                    self.logging_in.insert((agent, id), tab);
+                }
+            }
+            _ => self.just_logged_in = Some((agent, id)),
+        }
+        cx.notify();
+    }
+
     pub fn fake_groups(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(groups) = std::env::var("AKYBA_FAKE_GROUPS") else { return };
         for entry in groups.split(',').map(str::trim).filter(|entry| !entry.is_empty()) {
