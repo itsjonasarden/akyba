@@ -260,7 +260,9 @@ struct Message<Actions: View>: View {
                 .textStyle(.body)
                 .foregroundStyle(theme.palette.inkMuted.color)
 
-            actions
+            // One stack, so its buttons sit a control's gap apart rather than each taking the
+            // space above meant for the whole group.
+            VStack(spacing: Spacing.between) { actions }
                 .frame(minWidth: 220)
                 .fixedSize()
                 .padding(.top, Spacing.edge)
