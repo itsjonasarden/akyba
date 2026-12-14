@@ -5,21 +5,31 @@ import SwiftUI
 struct MacStatsSheet: View {
     @Environment(\.theme) private var theme
     let session: MacSession
+    /// How tall the readings are, so the sheet opens exactly that tall: no row cut off at its
+    /// bottom edge, and nothing of the screen behind showing under it.
+    @State private var contentHeight: CGFloat = 400
 
     var body: some View {
         let stats = session.stats ?? MachineStats()
-        VStack(alignment: .leading, spacing: Spacing.edge) {
-            StatsTitle(name: session.macName ?? session.mac.name, about: stats.about(model: session.machine?.model))
+        ScrollView {
+            VStack(alignment: .leading, spacing: Spacing.edge) {
+                StatsTitle(name: session.macName ?? session.mac.name, about: stats.about(model: session.machine?.model))
 
-            ForEach(stats.rows) { ReadingRow(reading: $0) }
+                ForEach(stats.rows) { ReadingRow(reading: $0) }
+            }
+            // Room under the drag indicator, so the title doesn't sit on the sheet's edge.
+            .padding(.top, Spacing.group + Spacing.between)
+            .padding(.horizontal, Spacing.edge)
+            .padding(.bottom, Spacing.group)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         }
-        .padding(Spacing.edge)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(theme.palette.ground.color)
-        .presentationDetents([.medium, .large])
+        .scrollBounceBehavior(.basedOnSize)
+        .background(theme.palette.surfaceRaised.color.ignoresSafeArea())
+        .presentationDetents([.height(contentHeight), .large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(0)
-        .presentationBackground(theme.palette.ground.color)
+        // Raised, as menus and the other sheets are, so it reads above the screen behind it.
+        .presentationBackground(theme.palette.surfaceRaised.color)
         .onAppear { session.watchStats(true) }
         .onDisappear { session.watchStats(false) }
     }

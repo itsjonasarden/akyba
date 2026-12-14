@@ -15,6 +15,8 @@ struct MacScreen: View {
     @State private var ticketsOf: Repo?
     @State private var naming: Naming?
     @State private var automationsShown = false
+    /// Every reading of this Mac, from its ⋯.
+    @State private var statsShown = false
     /// Once, the first time a Mac's panes show: what each part of this screen is. Settings can show it again.
     @AppStorage("tourDone") private var tourDone = false
     @State private var touring = false
@@ -93,6 +95,7 @@ private struct MacScreenEvents: ViewModifier {
 extension MacScreen {
     @ViewBuilder fileprivate func events(_ content: some View) -> some View {
         content
+        .sheet(isPresented: $statsShown) { MacStatsSheet(session: session) }
         .navigationDestination(isPresented: $automationsShown) {
             AutomationsScreen(session: session) { pane in
                 automationsShown = false
@@ -145,6 +148,8 @@ extension MacScreen {
                 menus.openOnAppear = "new"
             case "automations":
                 automationsShown = true
+            case "stats":
+                statsShown = true
             case "tickets":
                 ticketsOf = session.repos.first { $0.tracker != nil }
             case "remove":
@@ -236,7 +241,29 @@ extension MacScreen {
             } else {
                 ScrollView {
                     VStack(spacing: Spacing.between) {
-                        SectionLabel(text: String(localized: "Panes"))
+                        // A glance at the Mac's load; a tap opens every reading.
+                        if let stats = session.stats {
+                            SectionLabel(text: String(localized: "Stats"))
+                            Button { statsShown = true } label: {
+                                HStack(spacing: Spacing.iconGap) {
+                                    AkybaIcon(name: "monitor", size: IconSize.inline)
+                                        .foregroundStyle(theme.palette.inkMuted.color)
+                                    StatsLine(stats: stats)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    AkybaIcon(name: "chevron-right", size: IconSize.control)
+                                        .foregroundStyle(theme.palette.inkFaint.color)
+                                }
+                                .padding(.horizontal, Spacing.edge)
+                                .frame(minHeight: Size.row)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .panel()
+                            .accessibilityLabel(Text("Stats"))
+                            .accessibilityHint(String(localized: "Shows every reading"))
+                        }
+                        SectionLabel(text: String(localized: "Repositories"))
+                            .padding(.top, session.stats == nil ? 0 : Spacing.group - Spacing.between)
                         ForEach(session.repos) { repo in
                             RepoCard(repo: repo, panes: session.panes.filter { $0.repo == repo.id }, defaultAgent: session.defaultAgent, otherAgents: session.otherAgents,
                                      session: session, open: { model.opened = PaneLink(id: $0) }, tickets: { ticketsOf = repo }, name: { naming = $0 }, new: { agent, group in
@@ -261,6 +288,7 @@ extension MacScreen {
 
     private var macMenu: [Menus.Entry] {
         [
+            .item(.init(icon: "monitor", title: String(localized: "Stats")) { statsShown = true }),
             .item(.init(icon: "calendar-clock", title: String(localized: "Automations")) { automationsShown = true }),
             .item(.init(icon: "smartphone", title: String(localized: "Simulator")) {
                 simulatorWanted = true

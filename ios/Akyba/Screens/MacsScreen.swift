@@ -50,7 +50,7 @@ struct MacsScreen: View {
                             SectionLabel(text: String(localized: "Your Macs"))
                             ForEach(macs.macs) { mac in
                                 NavigationLink(value: Route.mac(mac)) {
-                                    MacCard(session: macs.session(for: mac)) { model.statsOf = mac }
+                                    MacCard(session: macs.session(for: mac))
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -61,7 +61,6 @@ struct MacsScreen: View {
                 }
             }
             .akybaScreen(readable: true)
-            .sheet(item: $model.statsOf) { MacStatsSheet(session: macs.session(for: $0)) }
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .mac(let mac): MacScreen(session: macs.session(for: mac))
@@ -102,7 +101,6 @@ enum Route: Hashable {
 private struct MacCard: View {
     @Environment(\.theme) private var theme
     let session: MacSession
-    let showStats: () -> Void
 
     var body: some View {
         let reachable = session.status == .connected || session.status == .connecting
@@ -118,11 +116,9 @@ private struct MacCard: View {
                         .foregroundStyle(theme.palette.inkMuted.color)
                 } else {
                     Counts(panes: session.panes)
+                    // Only a glance: every reading is in the Mac's ⋯, so a tap here opens the Mac.
                     if session.status == .connected, let stats = session.stats {
-                        // Its card, with every reading, opens over the list.
-                        Button(action: showStats) { StatsLine(stats: stats) }
-                            .buttonStyle(.plain)
-                            .accessibilityHint(String(localized: "Shows every reading"))
+                        StatsLine(stats: stats)
                     }
                 }
             }
