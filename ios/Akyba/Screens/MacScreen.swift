@@ -70,6 +70,8 @@ struct MacScreen: View {
     private var column: some View {
         VStack(spacing: 0) {
             Header(title: session.macName ?? session.mac.name, subtitle: subtitle, titleMenu: nil) {
+                // In view, as the Mac's title bar has it, not only in the ⋯.
+                IconButton(icon: "calendar-clock", label: String(localized: "Automations")) { automationsShown = true }
                 MenuButton(accessibilityLabel: String(localized: "More")) { macMenu } label: {
                     AkybaIcon(name: "ellipsis", size: IconSize.control)
                         .foregroundStyle(theme.palette.ink.color)
