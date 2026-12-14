@@ -52,7 +52,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   When that agent has more than one account, New agent's Account row picks which one it runs on.
 - **Several accounts** per agent (Settings → Agents → Add account): a second Claude Code or Codex
   login, Work beside Personal, say. Each has a folder of Akyba's, so its login stays its own, and it
-  shares your settings, commands, plugins and sessions with the main one unless you choose otherwise.
+  shares your settings, commands, plugins and sessions with the main one unless you choose otherwise. Adding one opens a pane where the agent asks you to log in; its row says it's waiting, and once the login lands the pane closes and Settings shows the account logged in.
   New agents start on the agent's default account; a pane resumes on the account it ran on, and so
   does a session resumed from Search sessions, which lists every account's sessions and says whose. An automation can run on an account of its own
   (its Account row), and a pane's ⋯ says which account its agent runs on.
@@ -138,8 +138,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - **Groups**, under the folder's header in the sidebar (it folds under its chevron): put panes together however you like, whatever branch each works
   on. The + beside Groups makes one; a pane's ⋯ (or a right click on its header) adds it to a group,
   a new one, or takes it out. Panes in no group are under Ungrouped, first in the list. Pick a group
-  and the grid shows only its panes, in the layout you left them in; each row shows its agents'
-  states and how many panes it has, and under the pointer, Rename and Delete (its panes go to
+  and the grid shows only its panes, in the layout you left them in; each row shows each state
+  its panes are in (an error, needs you, your turn, working, idle) as a mark and how many, and under the pointer, Rename and Delete (its panes go to
   Ungrouped, never closed). ⌘⌃↓ and ⌘⌃↑ (or Terminal → Next Group) go through them. New agent
   starts in the group showing, or in a new group named after the work.
 - **Pull requests**, under the files when `gh` is signed in (folded until you open it) (also New agent's arrow →
