@@ -134,6 +134,7 @@ struct StatsMeter: View {
     }
 }
 
+#if DEBUG
 #Preview {
     @Previewable @State var shown = true
     Color.clear.sheet(isPresented: $shown) {
@@ -143,3 +144,4 @@ struct StatsMeter: View {
         )))
     }
 }
+#endif
