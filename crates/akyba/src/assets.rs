@@ -24,6 +24,9 @@ const ICONS: &[(&str, &[u8])] = &[
     ("icons/ellipsis.svg", include_bytes!("../assets/icons/ellipsis.svg")),
     ("icons/chevron-down.svg", include_bytes!("../assets/icons/chevron-down.svg")),
     ("icons/list-checks.svg", include_bytes!("../assets/icons/list-checks.svg")),
+    ("icons/map.svg", include_bytes!("../assets/icons/map.svg")),
+    ("icons/bug.svg", include_bytes!("../assets/icons/bug.svg")),
+    ("icons/volume-2.svg", include_bytes!("../assets/icons/volume-2.svg")),
     ("icons/folder-git.svg", include_bytes!("../assets/icons/folder-git.svg")),
     ("icons/git-compare.svg", include_bytes!("../assets/icons/git-compare.svg")),
     ("icons/locate.svg", include_bytes!("../assets/icons/locate.svg")),
@@ -105,6 +108,8 @@ const ICONS: &[(&str, &[u8])] = &[
     ("icons/diff.svg", include_bytes!("../assets/icons/diff.svg")),
     ("icons/arrow-up-right.svg", include_bytes!("../assets/icons/arrow-up-right.svg")),
     ("icons/inbox.svg", include_bytes!("../assets/icons/inbox.svg")),
+    ("icons/circle-help.svg", include_bytes!("../assets/icons/circle-help.svg")),
+    ("icons/sparkles.svg", include_bytes!("../assets/icons/sparkles.svg")),
     // Akyba's own mark, outside `icons/` so no theme sharpens it.
     ("brand/akyba.svg", include_bytes!("../assets/brand/akyba.svg")),
     // The agents' makers' marks (Simple Icons, CC0): filled shapes, drawn as they are.

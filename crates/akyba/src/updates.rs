@@ -192,6 +192,22 @@ pub fn start() {
     });
 }
 
+/// Whether Sparkle looks for new versions by itself, once a day (Settings → General).
+#[expect(unsafe_code, reason = "setting Sparkle's updater's property")]
+pub fn set_automatic(on: bool) {
+    STATE.with_borrow(|state| {
+        if let Some(controller) = &state.controller {
+            // SAFETY: the controller is Sparkle's, alive in STATE; its updater is checked.
+            unsafe {
+                let updater: *mut AnyObject = msg_send![&**controller, updater];
+                if let Some(updater) = updater.as_ref() {
+                    let () = msg_send![updater, setAutomaticallyChecksForUpdates: Bool::new(on)];
+                }
+            }
+        }
+    });
+}
+
 /// Checks for a new version now, showing Sparkle's window with the answer. Nothing happens in a
 /// development build, which has no Sparkle.
 #[expect(unsafe_code, reason = "calling Sparkle's controller")]

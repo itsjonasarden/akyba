@@ -25,6 +25,27 @@ pub struct Settings {
     pub notifications: bool,
     /// Akyba's item in the menu bar, with how many agents are waiting for you.
     pub menu_bar: bool,
+    /// Akyba opens when you log in to the Mac.
+    pub open_at_login: bool,
+    /// A new window opens with the panes it had when Akyba last quit.
+    pub reopen_panes: bool,
+    /// Quitting while an agent works asks first.
+    pub ask_before_quitting: bool,
+    /// The Mac doesn't sleep while an agent works.
+    pub keep_awake: bool,
+    /// The macOS sound played when an agent needs you (`Tink`); none when missing.
+    pub needs_you_sound: Option<String>,
+    /// Akyba's Dock icon says how many agents need you.
+    pub dock_badge: bool,
+    /// A short hint the first time you meet a part the tour couldn't show.
+    pub show_hints: bool,
+    /// The hints already seen ("Got it"), by name: each shows once.
+    pub hints_seen: Vec<String>,
+    /// First run's setup was started and not yet finished (Done, Skip all): it shows again on the
+    /// next start. Never set for anyone who used Akyba before setup existed.
+    pub setup_open: bool,
+    /// Akyba looks for a new version once a day by itself.
+    pub check_for_updates: bool,
     pub appearance: AppearanceSetting,
     /// The theme, by its id in design/tokens.json (`cyberdeck`); missing or unknown (`saturn`, a
     /// theme Akyba once had), the default.
@@ -297,6 +318,16 @@ impl Default for Settings {
             format_on_save: true,
             notifications: true,
             menu_bar: true,
+            open_at_login: false,
+            reopen_panes: true,
+            ask_before_quitting: true,
+            keep_awake: false,
+            needs_you_sound: None,
+            dock_badge: true,
+            show_hints: true,
+            hints_seen: Vec::new(),
+            setup_open: false,
+            check_for_updates: true,
             appearance: AppearanceSetting::System,
             theme: default_theme(),
             text_size: TEXT_SIZE,

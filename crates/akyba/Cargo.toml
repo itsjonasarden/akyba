@@ -145,6 +145,7 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
   "UNUserNotificationCenter",
   "UNNotificationContent",
   "UNNotificationRequest",
+  "UNNotificationSettings",
   "UNNotificationSound",
   "UNNotificationTrigger",
 ] }
