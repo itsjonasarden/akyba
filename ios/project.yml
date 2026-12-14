@@ -70,6 +70,12 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        # An iPad turns every way, upside down too, so it can sit beside another app.
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         # Akyba on the Mac is reached over Tailscale (and, while that's being built, on this
         # Mac's loopback from the simulator): plain WebSocket inside an encrypted tunnel.
         NSAppTransportSecurity:
