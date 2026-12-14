@@ -92,6 +92,13 @@ private struct Value: View {
     @Environment(\.theme) private var theme
     let reading: MachineStats.Reading
     let marksOnly: Bool
+    /// The value's size as Dynamic Type sets it, for its capitals' height.
+    @ScaledMetric(relativeTo: .callout) private var size: CGFloat = TextStyle.body.size
+
+    /// How tall the value's capitals are: an icon beside them is centred on them, not the line.
+    private var capHeight: CGFloat {
+        (UIFont(name: theme.fontName, size: size) ?? .systemFont(ofSize: size)).capHeight
+    }
 
     var body: some View {
         let tint: Color? = switch reading.level {
@@ -100,12 +107,24 @@ private struct Value: View {
         case .normal: nil
         }
         HStack(alignment: .firstTextBaseline, spacing: Spacing.chip) {
-            if marksOnly, let tint {
+            // A level's colour as a mark in light mode, unless an icon is there to carry it; the
+            // battery's row takes none, as on the Mac.
+            if marksOnly, let tint, reading.icon == nil, reading.label != "Battery" {
                 Rectangle().fill(tint).frame(width: 6, height: 6)
+            }
+            let ink = marksOnly ? theme.palette.ink.color : tint ?? theme.palette.ink.color
+            // Where the value's power comes from (the battery charging, on power) as its icon, in
+            // its colour, centred on the value's capitals. An icon this app doesn't have is left out.
+            if let icon = reading.icon, UIImage(named: icon) != nil {
+                // The bolt a size down, so its ink is the capitals' height; its file thickens its
+                // stroke to match the plug's.
+                AkybaIcon(name: icon, size: icon == "bolt" ? IconSize.inline * 10 / 12 : IconSize.inline)
+                    .foregroundStyle(ink)
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + capHeight / 2 }
             }
             Text(reading.value)
                 .fontWeight(.medium)
-                .foregroundStyle(marksOnly ? theme.palette.ink.color : tint ?? theme.palette.ink.color)
+                .foregroundStyle(ink)
         }
         .lineLimit(1)
     }

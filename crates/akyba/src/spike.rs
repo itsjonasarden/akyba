@@ -53,6 +53,8 @@
 //! - `AKYBA_HELP=1` opens the Help menu; `AKYBA_TAKE_TOUR=1` sends Help → Take the tour.
 //! - `AKYBA_ONBOARDING=agents` shows setup on that step; a fresh `AKYBA_USER_DATA` shows it from the start.
 //! - `AKYBA_SETTINGS_SCROLL=1` scrolls the Settings section shown to its end.
+//! - `AKYBA_FAKE_BATTERY=9,battery,45` gives the made-up Mac (`AKYBA_FAKE_STATS`) that battery: its
+//!   percent, `charging`, `power` or `battery`, and minutes left or to full.
 //! - `AKYBA_FAKE_LOGIN=Work:waiting` shows that account logging in in its pane; `Work:done`, its
 //!   login just landed.
 //! - `AKYBA_FAKE_GROUPS=Onboarding:1+4,Release 0.7:2` makes groups with those panes in them, and

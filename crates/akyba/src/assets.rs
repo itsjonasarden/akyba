@@ -110,6 +110,10 @@ const ICONS: &[(&str, &[u8])] = &[
     ("icons/inbox.svg", include_bytes!("../assets/icons/inbox.svg")),
     ("icons/circle-help.svg", include_bytes!("../assets/icons/circle-help.svg")),
     ("icons/sparkles.svg", include_bytes!("../assets/icons/sparkles.svg")),
+    // Where a Mac's power comes from, on its card.
+    // Lucide's zap with its stroke thickened, as it's drawn at 10 so its height is the digits'.
+    ("icons/bolt.svg", include_bytes!("../assets/icons/bolt.svg")),
+    ("icons/plug.svg", include_bytes!("../assets/icons/plug.svg")),
     // Akyba's own mark, outside `icons/` so no theme sharpens it.
     ("brand/akyba.svg", include_bytes!("../assets/brand/akyba.svg")),
     // The agents' makers' marks (Simple Icons, CC0): filled shapes, drawn as they are.

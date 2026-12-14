@@ -4,7 +4,7 @@
 
 use akyba_core::phone::stats::{Level, Reading, Stats, Thermal};
 use akyba_design::{color, icon, space, text};
-use gpui_kit::{FontWeight, Hsla, IntoElement, ParentElement as _, Styled as _, div, px};
+use gpui_kit::{App, FontWeight, Hsla, IntoElement, ParentElement as _, Pixels, Styled as _, div, px};
 
 use crate::machines::Machine;
 use crate::theme::TypeScale as _;
@@ -48,24 +48,28 @@ pub struct Shown<'a> {
 }
 
 /// A linked Mac's card: its readings as it worded them, and its plans, which only show here.
-pub fn linked(machine: &Machine) -> impl IntoElement {
+pub fn linked(machine: &Machine, cx: &App) -> impl IntoElement {
     let report = machine.stats.clone().unwrap_or_default();
-    card(Shown {
-        name: &machine.saved.name,
-        about: report.stats.about(machine.model.as_deref()),
-        rows: report.rows(),
-        plans: machine.usage.as_deref().unwrap_or_default(),
-    })
+    card(
+        Shown {
+            name: &machine.saved.name,
+            about: report.stats.about(machine.model.as_deref()),
+            rows: report.rows(),
+            plans: machine.usage.as_deref().unwrap_or_default(),
+        },
+        cx,
+    )
 }
 
 /// This Mac's card. Its plans sit beside its chip in the status bar already, so they aren't here.
-pub fn this_mac(mac: &ThisMac) -> impl IntoElement {
+pub fn this_mac(mac: &ThisMac, cx: &App) -> impl IntoElement {
     let stats = mac.stats.clone().unwrap_or_default();
-    card(Shown { name: "This Mac", about: stats.about(mac.model.as_deref()), rows: stats.readings(), plans: &[] })
+    card(Shown { name: "This Mac", about: stats.about(mac.model.as_deref()), rows: stats.readings(), plans: &[] }, cx)
 }
 
 /// A Mac's card: its name, what it is and how long it's been up, then a row for each reading.
-pub fn card(shown: Shown<'_>) -> impl IntoElement {
+pub fn card(shown: Shown<'_>, cx: &App) -> impl IntoElement {
+    let set = Set::new(cx);
     let title = div()
         .flex()
         .items_center()
@@ -75,7 +79,11 @@ pub fn card(shown: Shown<'_>) -> impl IntoElement {
         .child(crate::chrome::icon("monitor", icon::SM, ink(0.62)))
         .child(div().flex_1().min_w_0().truncate().child(shown.name.to_owned()))
         .child(div().flex_none().child(shown.about));
-    let rows = div().flex().flex_col().gap(len(space::SPACE_3)).children(shown.rows.into_iter().map(row));
+    let rows = div()
+        .flex()
+        .flex_col()
+        .gap(len(space::SPACE_3))
+        .children(shown.rows.into_iter().map(|reading| row(reading, set)));
     crate::agents_view::surface("machine-card")
         .w(px(akyba_design::size::ROW * 10.))
         .gap(len(space::SPACE_3))
@@ -94,13 +102,13 @@ fn level_color(level: Level) -> Option<Hsla> {
 }
 
 /// One reading: its line, and its meter under it when it has one.
-fn row(reading: Reading) -> impl IntoElement {
+fn row(reading: Reading, set: Set) -> impl IntoElement {
     let meter = reading.meter;
     div()
         .flex()
         .flex_col()
         .gap(len(space::SPACE_2))
-        .child(line(reading.label, &reading.detail, reading.value, level_color(reading.level)))
+        .child(line(reading.label, &reading.detail, reading.value, reading.icon, level_color(reading.level), set))
         .children(meter.map(crate::usage::meter))
 }
 
@@ -134,35 +142,103 @@ fn usage(plans: &[akyba_core::usage::Plan]) -> Option<impl IntoElement> {
     Some(div().flex().flex_col().gap(len(space::SPACE_5)).pt(len(space::SPACE_2)).children(plans))
 }
 
-fn line(label: String, detail: &str, value: String, tint: Option<Hsla>) -> impl IntoElement {
+fn line(
+    label: String,
+    detail: &str,
+    value: String,
+    icon: Option<String>,
+    tint: Option<Hsla>,
+    set: Set,
+) -> impl IntoElement {
+    // Words are ink in light mode, a mark beside them carrying the colour; in dark they take it.
+    let value_ink = if crate::theme::marks_only() { ink(1.) } else { tint.unwrap_or_else(|| ink(1.)) };
+    let height = px(text::LABEL.line_height);
+    // The battery's row takes no mark: its icon says where its power comes from, and a low one
+    // is orange in dark mode alone (Jonas's call).
+    let battery = label == "Battery";
+    // Each part in a box one line tall, tops together: the detail moved down to the label's
+    // baseline, as its smaller type sets its own higher in the box.
     div()
         .flex()
-        .items_baseline()
+        .items_start()
         .gap(len(space::SPACE_2))
         .text_scale(text::LABEL)
+        .line_height(height)
         .text_color(ink(1.))
         .child(label)
         .child(
-            div().flex_1().min_w_0().truncate().text_scale(text::MICRO).text_color(ink(0.5)).child(detail.to_owned()),
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .pt(set.label_baseline - set.detail_baseline)
+                .text_scale(text::MICRO)
+                .text_color(ink(0.5))
+                .child(detail.to_owned()),
         )
-        // A reading's words are ink; its warmth shows as a mark before it. The mark hangs beside the
-        // words rather than among them, so the row's baseline stays the words'.
         .child(
             div()
                 .relative()
+                .flex()
+                .items_start()
+                .gap(len(space::SPACE_1))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(if crate::theme::marks_only() { ink(1.) } else { tint.unwrap_or_else(|| ink(1.)) })
-                .children(tint.filter(|_| crate::theme::marks_only()).map(|tint| {
+                .text_color(value_ink)
+                // A level's colour as a mark before the words, in light mode, for a reading with no
+                // icon to carry it; centred on the capitals, hanging beside the value.
+                .children(tint.filter(|_| crate::theme::marks_only() && icon.is_none() && !battery).map(|tint| {
                     div()
                         .absolute()
-                        .top_0()
-                        .bottom_0()
+                        .top(set.caps_centre - px(3.))
                         .right_full()
                         .pr(len(space::SPACE_1))
-                        .flex()
-                        .items_center()
                         .child(div().size(px(6.)).bg(tint))
+                }))
+                // A state the value has (the battery charging, on power) as its icon, in a square
+                // slot as wide as the widest, centred on the value's capitals. It is the mark: in
+                // its level's colour in both appearances.
+                .children(icon.map(|name| {
+                    let size = icon_size(&name);
+                    div().relative().flex_none().w(px(READING_ICON)).h(height).child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .top(set.caps_centre - px(size / 2.))
+                            .flex()
+                            .justify_center()
+                            .child(crate::chrome::icon(&name, size, tint.unwrap_or(value_ink))),
+                    )
                 }))
                 .child(value),
         )
+}
+
+/// A reading icon's slot: as wide as the widest drawn, the plug.
+const READING_ICON: f32 = icon::SM;
+
+/// How big a reading's icon is drawn: the bolt at 10, so its ink is as tall as the value's
+/// capitals (its stroke is thickened in its file to match the plug's at 12).
+fn icon_size(name: &str) -> f32 {
+    if name == "bolt" { BOLT } else { icon::SM }
+}
+
+const BOLT: f32 = 10.; // off-scale: the bolt's 20 units of ink at the capitals' 8.4pt
+
+/// Where a card's lines set their words: the label's baseline and the detail's in a line box, and
+/// the middle of the value's capitals, from the box's top.
+#[derive(Clone, Copy)]
+struct Set {
+    label_baseline: Pixels,
+    detail_baseline: Pixels,
+    caps_centre: Pixels,
+}
+
+impl Set {
+    fn new(cx: &App) -> Self {
+        let height = px(text::LABEL.line_height);
+        let (label_baseline, caps) = crate::chrome::baseline_and_caps(text::LABEL, height, cx);
+        let (detail_baseline, _) = crate::chrome::baseline_and_caps(text::MICRO, height, cx);
+        Self { label_baseline, detail_baseline, caps_centre: label_baseline - caps / 2. }
+    }
 }

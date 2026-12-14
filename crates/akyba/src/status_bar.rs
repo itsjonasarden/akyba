@@ -308,7 +308,7 @@ impl StatusBar {
         let words = crate::machine_card::chip_words(stats)?;
         let heat = crate::machine_card::heat_color(stats.thermal);
         let open = self.this_mac_open;
-        let card = open.then(|| Self::card_above(crate::machine_card::this_mac(mac).into_any_element()));
+        let card = open.then(|| Self::card_above(crate::machine_card::this_mac(mac, cx).into_any_element()));
         let faint = theme::color(color::INK_MUTED);
         Some(
             Self::item("this-mac")
@@ -353,7 +353,7 @@ impl StatusBar {
                 let open = self.machine_open == Some(key) && linked;
                 let card = open.then(|| {
                     let machine = crate::machines::get(key, cx)?;
-                    Some(Self::card_above(crate::machine_card::linked(machine).into_any_element()))
+                    Some(Self::card_above(crate::machine_card::linked(machine, cx).into_any_element()))
                 });
                 let faint = theme::color(if linked { color::INK_MUTED } else { color::INK_FAINT });
                 let item = Self::item(SharedString::from(format!("machine-{key}")))

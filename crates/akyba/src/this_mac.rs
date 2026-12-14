@@ -77,7 +77,10 @@ async fn look(sampler: &Arc<Mutex<stats::Sampler>>, cx: &mut gpui_kit::AsyncApp)
     let next = cx
         .background_spawn(async move {
             if fake {
-                return stats::fake(thermal);
+                return stats::Stats {
+                    battery: fake_battery().or(stats::fake(thermal).battery),
+                    ..stats::fake(thermal)
+                };
             }
             sampling.lock().unwrap_or_else(PoisonError::into_inner).sample(thermal, full)
         })
@@ -111,4 +114,15 @@ fn thermal_state() -> Option<Thermal> {
         return serde_json::from_value(serde_json::Value::String(fake)).ok();
     }
     Thermal::from_raw(objc2_foundation::NSProcessInfo::processInfo().thermalState().0)
+}
+
+/// A spike's battery (`AKYBA_FAKE_BATTERY=9,battery,45`: its percent, `charging`, `power` or
+/// `battery`, and minutes left or to full, if any), to see each state's icon.
+fn fake_battery() -> Option<stats::Battery> {
+    let wanted = std::env::var("AKYBA_FAKE_BATTERY").ok()?;
+    let mut parts = wanted.split(',');
+    let percent = parts.next()?.trim().parse().ok()?;
+    let how = parts.next()?.trim().to_owned();
+    let minutes = parts.next().and_then(|minutes| minutes.trim().parse().ok());
+    Some(stats::Battery { percent, charging: how == "charging", on_power: how != "battery", minutes })
 }

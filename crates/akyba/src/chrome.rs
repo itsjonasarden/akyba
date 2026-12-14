@@ -47,7 +47,7 @@ pub const CONTROL_HEIGHT: f32 = akyba_design::size::CONTROL;
 
 /// A Lucide icon from gpui-kit's bundled set, e.g. `panel-left`. SVGs don't inherit the text
 /// colour, so it is given here.
-pub fn icon(name: &str, size: f32, color: gpui_kit::Hsla) -> impl IntoElement {
+pub fn icon(name: &str, size: f32, color: gpui_kit::Hsla) -> impl IntoElement + use<> {
     // A theme may draw an angular icon in place of a round one, and with sharp icons draws them
     // squared off (see `assets`).
     let name = look().icon_swaps.iter().find(|(from, _)| *from == name).map_or(name, |(_, to)| *to);
@@ -208,6 +208,28 @@ const KEY_CAP: f32 = 18.; // off-scale: sized to the glyph, as a cap is
 const KEY_SLOT: f32 = 10.; // off-scale: the widest glyph's own width
 /// Between a cap's glyphs: apart enough to read as keys, close enough to read as one shortcut.
 const KEY_GAP: f32 = 3.; // off-scale: between SPACE_0 and SPACE_1, for glyphs this small
+
+/// Where a line of `style` puts its baseline in a box `line_height` tall, from the box's top, and
+/// how tall its capitals are: to set words of two sizes on one baseline, and to centre an icon on
+/// the capitals beside it rather than on the line box.
+/// The baseline is where a laid-out line puts it, as text is painted: from the shaped line's own
+/// ascent and descent, which differ from the font's table metrics for Rajdhani.
+pub fn baseline_and_caps(style: akyba_design::TextStyle, line_height: Pixels, cx: &App) -> (Pixels, Pixels) {
+    let text = cx.text_system();
+    let font = gpui_kit::font(look().sans);
+    let size = px(style.size);
+    let caps = text.cap_height(text.resolve_font(&font), size);
+    let run = gpui_kit::TextRun {
+        len: 1,
+        font,
+        color: gpui_kit::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = gpui_kit::WindowTextSystem::new(text.clone()).layout_line("0", size, &[run], None);
+    ((line_height - line.ascent - line.descent) / 2. + line.ascent, caps)
+}
 
 /// The widest digit's width in the theme's face at `style`'s size: a count's slot is this wide per
 /// digit, so counts line up from row to row whatever their digits (Rajdhani's 1 is narrower than its

@@ -365,6 +365,10 @@ pub struct Reading {
     pub meter: Option<f64>,
     #[serde(default, skip_serializing_if = "Level::is_normal")]
     pub level: Level,
+    /// An icon before the value, saying its state where words would (the battery's): an icon's
+    /// name in Akyba's set. A phone or Mac that doesn't know the field shows the value alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 /// How much a reading should be noticed: its value turns orange at `warn`, red at `alarm`.
@@ -398,7 +402,14 @@ impl From<Thermal> for Level {
 
 impl Reading {
     fn new(label: &str, detail: impl Into<String>, value: impl Into<String>) -> Self {
-        Self { label: label.to_owned(), detail: detail.into(), value: value.into(), meter: None, level: Level::Normal }
+        Self {
+            label: label.to_owned(),
+            detail: detail.into(),
+            value: value.into(),
+            meter: None,
+            level: Level::Normal,
+            icon: None,
+        }
     }
 
     fn metered(mut self, percent: f64) -> Self {
@@ -435,16 +446,24 @@ impl Pressure {
 }
 
 impl Battery {
-    /// What it's doing, beside its percent: `Charging, 1 h 30 min to full`, `3 h 12 min left`,
-    /// `On power`.
+    /// How long it has, beside its percent: `1 h 30 min to full` while charging, `3 h 12 min
+    /// left` on battery; nothing when macOS doesn't know. What it's doing is its icon's to say.
     pub fn words(self) -> String {
         let time = self.minutes.map(minutes);
         match (self.charging, self.on_power, time) {
-            (true, _, Some(time)) => format!("Charging, {time} to full"),
-            (true, _, None) => "Charging".to_owned(),
-            (false, true, _) => "On power".to_owned(),
+            (true, _, Some(time)) => format!("{time} to full"),
             (false, false, Some(time)) => format!("{time} left"),
-            (false, false, None) => "On battery".to_owned(),
+            _ => String::new(),
+        }
+    }
+
+    /// Where its power comes from, as an icon before the percent: charging, or on power and not
+    /// charging (full, or held there). On battery nothing: the percent and the time say enough.
+    pub fn icon(self) -> Option<&'static str> {
+        match (self.charging, self.on_power) {
+            (true, _) => Some("bolt"),
+            (false, true) => Some("plug"),
+            (false, false) => None,
         }
     }
 
@@ -501,6 +520,7 @@ impl Stats {
         if let Some(battery) = self.battery {
             rows.push(Reading {
                 level: battery.level(),
+                icon: battery.icon().map(str::to_owned),
                 ..Reading::new("Battery", battery.words(), format!("{}%", battery.percent))
             });
         }
@@ -715,7 +735,8 @@ mod tests {
         );
         assert_eq!((rows[4].value.as_str(), rows[4].meter), ("Read 2.4 MB/s   Write 512 KB/s", None));
         assert_eq!((rows[5].value.as_str(), rows[5].meter), ("↓ 182 KB/s   ↑ 40 KB/s", None));
-        assert_eq!((rows[6].detail.as_str(), rows[6].value.as_str()), ("Charging, 1 h 30 min to full", "84%"));
+        assert_eq!((rows[6].detail.as_str(), rows[6].value.as_str()), ("1 h 30 min to full", "84%"));
+        assert_eq!(rows[6].icon.as_deref(), Some("bolt"));
         assert_eq!((rows[7].value.as_str(), rows[7].level), ("Hot, slowing down", Level::Warn));
         assert_eq!(rows[0].level, Level::Normal);
         assert_eq!(Stats::default().readings(), Vec::<Reading>::new());
@@ -742,10 +763,12 @@ mod tests {
         let battery = Battery { percent: 9, charging: false, on_power: false, minutes: Some(45) };
         assert_eq!((battery.words(), battery.level()), ("45 min left".to_owned(), Level::Warn));
         assert_eq!(Battery { minutes: Some(192), ..battery }.words(), "3 h 12 min left");
-        assert_eq!(Battery { minutes: None, ..battery }.words(), "On battery");
+        assert_eq!(Battery { minutes: None, ..battery }.words(), "", "no time known: the icon says it all");
+        assert_eq!(battery.icon(), None, "on battery: no icon");
         let plugged = Battery { percent: 100, charging: false, on_power: true, minutes: None };
-        assert_eq!((plugged.words(), plugged.level()), ("On power".to_owned(), Level::Normal));
-        assert_eq!(Battery { charging: true, minutes: Some(120), ..plugged }.words(), "Charging, 2 h to full");
+        assert_eq!((plugged.words(), plugged.level(), plugged.icon()), (String::new(), Level::Normal, Some("plug")));
+        let charging = Battery { charging: true, minutes: Some(120), ..plugged };
+        assert_eq!((charging.words().as_str(), charging.icon()), ("2 h to full", Some("bolt")));
     }
 
     #[test]

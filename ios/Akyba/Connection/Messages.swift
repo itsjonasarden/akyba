@@ -1460,17 +1460,21 @@ extension MachineStats {
         /// How full, 0–100, for a reading drawn with a meter.
         var meter: Double?
         var level = Level.normal
+        /// An icon before the value saying its state (the battery charging, on power), by name in
+        /// Akyba's set; nil for most readings.
+        var icon: String?
 
         var id: String { label }
 
-        private enum CodingKeys: String, CodingKey { case label, detail, value, meter, level }
+        private enum CodingKeys: String, CodingKey { case label, detail, value, meter, level, icon }
 
-        init(label: String, detail: String = "", value: String, meter: Double? = nil, level: Level = .normal) {
+        init(label: String, detail: String = "", value: String, meter: Double? = nil, level: Level = .normal, icon: String? = nil) {
             self.label = label
             self.detail = detail
             self.value = value
             self.meter = meter
             self.level = level
+            self.icon = icon
         }
 
         init(from decoder: Decoder) throws {
@@ -1481,6 +1485,7 @@ extension MachineStats {
             meter = try? container.decodeIfPresent(Double.self, forKey: .meter)
             // A level a newer Mac knows and this app doesn't shows as normal.
             level = (try? container.decodeIfPresent(Level.self, forKey: .level)) ?? .normal
+            icon = try? container.decodeIfPresent(String.self, forKey: .icon)
         }
     }
 
