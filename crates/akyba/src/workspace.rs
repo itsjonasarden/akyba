@@ -843,6 +843,14 @@ struct Group {
     name: String,
 }
 
+/// How wide a pane's limit strip must be for its button to name the account it continues on.
+const LIMIT_STRIP_WIDE: f32 = 460.; // off-scale: the message and the long button side by side
+
+thread_local! {
+    /// Each limit strip's width when it was last drawn, by its pane.
+    static LIMIT_STRIP_WIDTHS: std::cell::RefCell<HashMap<u64, f32>> = std::cell::RefCell::new(HashMap::new());
+}
+
 /// Made-up session names for screenshots' made-up agents.
 const FAKE_SESSIONS: [&str; 9] = [
     "Round VAT half up",
@@ -7255,9 +7263,17 @@ impl Workspace {
             };
             menu::render("limit-offer-menu", None, facts, Vec::new(), |_, _, _| {}, dismiss, cx)
         });
-        let carry_on =
-            chrome::quiet_button(("limit-continue", key), "square-arrow-right", format!("Continue on {}", first.name))
-                .on_click(cx.listener(move |this, _, window, cx| this.continue_on(tab, &first.id, window, cx)));
+        // In a narrow pane the button goes short before the message is cut: the strip's width is
+        // the one it was drawn at last.
+        let wide =
+            LIMIT_STRIP_WIDTHS.with_borrow(|widths| widths.get(&key).is_none_or(|width| *width >= LIMIT_STRIP_WIDE));
+        let words = if wide { format!("Continue on {}", first.name) } else { "Continue".to_owned() };
+        let carry_on = chrome::quiet_button(("limit-continue", key), "square-arrow-right", words)
+            .tooltip({
+                let tip = format!("Continue on {}", first.name);
+                move |window, cx| Tooltip::new(tip.clone()).build(window, cx)
+            })
+            .on_click(cx.listener(move |this, _, window, cx| this.continue_on(tab, &first.id, window, cx)));
         let more = several.then(|| {
             div()
                 .relative()
@@ -7272,8 +7288,24 @@ impl Workspace {
                 )
                 .children(list)
         });
+        let measure = gpui_kit::canvas(
+            move |bounds, window, _| {
+                let width = f32::from(bounds.size.width);
+                let was = LIMIT_STRIP_WIDTHS.with_borrow_mut(|widths| widths.insert(key, width));
+                if was.is_none_or(|was| (was >= LIMIT_STRIP_WIDE) != (width >= LIMIT_STRIP_WIDE)) {
+                    window.refresh();
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
         Some(
             div()
+                .relative()
+                .child(measure)
                 .flex()
                 .flex_none()
                 .items_center()
