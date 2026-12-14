@@ -7,6 +7,7 @@ struct Header<Trailing: View>: View {
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
     @Environment(\.inSplit) private var inSplit
+    @Environment(\.listToggle) private var listToggle
     @Environment(Menus.self) private var menus
     var back = true
     let title: String
@@ -17,7 +18,11 @@ struct Header<Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: Spacing.chip) {
-            if back, !inSplit {
+            if inSplit, let listToggle {
+                // Beside the list on an iPad: hides it for the whole width, and brings it back.
+                IconButton(icon: "panel-right", label: listToggle.hidden ? String(localized: "Show the list") : String(localized: "Hide the list")) { listToggle.toggle() }
+                    .scaleEffect(x: -1)
+            } else if back, !inSplit {
                 IconButton(icon: "chevron-left", label: String(localized: "Back")) { dismiss() }
             }
             Group {
@@ -36,7 +41,7 @@ struct Header<Trailing: View>: View {
                     titleText()
                 }
             }
-            .padding(.leading, back && !inSplit ? 2 : Spacing.edge)
+            .padding(.leading, (back && !inSplit) || (inSplit && listToggle != nil) ? 2 : Spacing.edge)
             .frame(maxWidth: .infinity, alignment: .leading)
             trailing
         }
@@ -111,5 +116,22 @@ extension EnvironmentValues {
     var inSplit: Bool {
         get { self[InSplitKey.self] }
         set { self[InSplitKey.self] = newValue }
+    }
+}
+
+/// On an iPad, the pane's header button that hides the list beside it, and whether it's hidden.
+struct ListToggle {
+    let hidden: Bool
+    let toggle: () -> Void
+}
+
+private struct ListToggleKey: EnvironmentKey {
+    static let defaultValue: ListToggle? = nil
+}
+
+extension EnvironmentValues {
+    var listToggle: ListToggle? {
+        get { self[ListToggleKey.self] }
+        set { self[ListToggleKey.self] = newValue }
     }
 }

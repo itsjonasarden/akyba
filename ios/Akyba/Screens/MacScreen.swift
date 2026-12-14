@@ -18,6 +18,8 @@ struct MacScreen: View {
     /// Once, the first time a Mac's panes show: what each part of this screen is. Settings can show it again.
     @AppStorage("tourDone") private var tourDone = false
     @State private var touring = false
+    /// On an iPad, the list folded away so the open pane has the whole width.
+    @State private var listHidden = false
     /// Which groups are folded, and which pull request lists open, by repo: kept on this phone.
     @AppStorage("akybaFolded") private var foldedWords = ""
     let session: MacSession
@@ -42,11 +44,14 @@ struct MacScreen: View {
     /// is opened, the first agent waiting for you (or the first pane) shows there.
     private var split: some View {
         HStack(spacing: 0) {
-            column.frame(width: 380).environment(\.shownPaneID, shownPane)
-            Rectangle().fill(Color.tone(Line.inside)).frame(width: 1).ignoresSafeArea()
+            if !listHidden {
+                column.frame(width: 380).environment(\.shownPaneID, shownPane)
+                Rectangle().fill(Color.tone(Line.inside)).frame(width: 1).ignoresSafeArea()
+            }
             if let shown = shownPane {
                 PaneScreen(session: session, paneID: shown)
                     .environment(\.inSplit, true)
+                    .environment(\.listToggle, ListToggle(hidden: listHidden) { listHidden.toggle() })
                     .id(shown)
                     .frame(maxWidth: .infinity)
             } else {
