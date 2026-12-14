@@ -15,7 +15,7 @@ struct ProtocolTests {
           {"id":"4294967297-3","repo":"/code/acme-web","name":"zsh","state":"shell","agent":null,"waiting":null,"details":{}}]}
         """
         let message = try JSONDecoder().decode(MacMessage.self, from: Data(json.utf8))
-        guard case .panes(let repos, let panes, _, _) = message else {
+        guard case .panes(let repos, let panes, _, _, _) = message else {
             Issue.record("not a pane list: \(message)")
             return
         }
@@ -62,7 +62,7 @@ struct ProtocolTests {
          "panes":[{"id":"1-2","repo":"/code/acme-web","name":"ABC-236","state":"working","agent":"claude","waiting":null,"details":{},"group":"g1"},
           {"id":"1-3","repo":"/code/acme-web","name":"zsh","state":"shell","agent":null,"waiting":null,"details":{}}]}
         """
-        guard case .panes(let repos, let panes, _, _) = try read(list) else {
+        guard case .panes(let repos, let panes, _, _, _) = try read(list) else {
             Issue.record("not a pane list")
             return
         }
@@ -178,6 +178,19 @@ struct ProtocolTests {
         #expect(try write(.continueOn(pane: "1-2", account: "main")) == #"{"account":"main","pane":"1-2","type":"continue_on"}"#)
         #expect(try write(.resolveConflicts(pane: "1-2")) == #"{"pane":"1-2","type":"resolve_conflicts"}"#)
         #expect(try write(.closePane(pane: "1-2")) == #"{"pane":"1-2","type":"close_pane"}"#)
+    }
+
+    @Test func readsAccountsAndAsksForOne() throws {
+        let json = #"{"type":"panes","repos":[],"panes":[{"id":"1-2","repo":"/r","name":"a","state":"working","agent":"claude","details":{},"account":{"id":"a1","name":"Work"}}],"accounts":{"claude":[{"id":"main","name":"Personal"},{"id":"a1","name":"Work","default":true}]}}"#
+        guard case .panes(_, let panes, _, _, let accounts) = try JSONDecoder().decode(MacMessage.self, from: Data(json.utf8)) else {
+            Issue.record("not panes")
+            return
+        }
+        #expect(panes.first?.account?.name == "Work")
+        #expect(accounts[.claude]?.first { $0.isDefault }?.id == "a1")
+        let data = try JSONEncoder().encode(PhoneMessage.newPane(repo: "/r", agent: .claude, account: "a1"))
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        #expect(object?["account"] as? String == "a1")
     }
 
     @Test func writesPushRegistration() throws {
@@ -304,14 +317,14 @@ struct ProtocolTests {
 
     @Test func readsTheMacsAgentsAndItsDefault() throws {
         let message = try JSONDecoder().decode(MacMessage.self, from: Data(#"{"type":"panes","repos":[],"panes":[],"agents":["claude","codex"],"default_agent":"codex"}"#.utf8))
-        guard case .panes(_, _, let agents, let fallback) = message else { Issue.record("not panes"); return }
+        guard case .panes(_, _, let agents, let fallback, _) = message else { Issue.record("not panes"); return }
         #expect(agents == [.claude, .codex])
         #expect(fallback == .codex)
     }
 
     @Test func readsAntigravityAndSkipsAgentsItDoesNotKnow() throws {
         let message = try JSONDecoder().decode(MacMessage.self, from: Data(#"{"type":"panes","repos":[],"panes":[],"agents":["claude","antigravity","newcomer"],"default_agent":"antigravity"}"#.utf8))
-        guard case .panes(_, _, let agents, let fallback) = message else { Issue.record("not panes"); return }
+        guard case .panes(_, _, let agents, let fallback, _) = message else { Issue.record("not panes"); return }
         #expect(agents == [.claude, .antigravity])
         #expect(fallback == .antigravity)
         #expect(Agent.antigravity.displayName == "Antigravity")

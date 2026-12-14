@@ -115,6 +115,20 @@ struct MacScreen: View {
         }
     }
 
+    /// A new pane; an agent with several accounts on the Mac asks which one first, the default on top.
+    private func startNew(in repo: String, agent: Agent?, group: String?) {
+        guard let agent, let accounts = session.accounts[agent], accounts.count > 1 else {
+            session.newPane(in: repo, agent: agent, group: group)
+            return
+        }
+        let ordered = accounts.filter(\.isDefault) + accounts.filter { !$0.isDefault }
+        menus.showSheet([.header(String(localized: "Start \(agent.displayName) as"))] + ordered.map { account in
+            .item(.init(icon: agent.icon, title: account.name, detail: account.isDefault ? String(localized: "Default") : nil) {
+                session.newPane(in: repo, agent: agent, group: group, account: account.id)
+            })
+        })
+    }
+
     /// The first time panes show here, the tour starts, once the list has settled where it points.
     private func startTour() {
         guard !tourDone, !touring else { return }
@@ -169,7 +183,7 @@ struct MacScreen: View {
                         ForEach(session.repos) { repo in
                             RepoCard(repo: repo, panes: session.panes.filter { $0.repo == repo.id }, defaultAgent: session.defaultAgent, otherAgents: session.otherAgents,
                                      session: session, open: { model.opened = PaneLink(id: $0) }, tickets: { ticketsOf = repo }, name: { naming = $0 }, new: { agent, group in
-                                session.newPane(in: repo.id, agent: agent, group: group)
+                                startNew(in: repo.id, agent: agent, group: group)
                             }, folded: foldedBinding)
                         }
                     }

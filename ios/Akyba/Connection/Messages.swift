@@ -19,7 +19,7 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     case sendReviewComments(pane: String)
     case sendCheckFailure(pane: String, check: String)
     /// A new pane in a repo, in one of its groups when `group` says which (none is Ungrouped).
-    case newPane(repo: String, agent: Agent?, group: String? = nil)
+    case newPane(repo: String, agent: Agent?, group: String? = nil, account: String? = nil)
     /// Makes a group in a repo, and moves `pane` into it when one is given.
     case newGroup(repo: String, name: String, pane: String? = nil)
     case renameGroup(group: String, name: String)
@@ -134,11 +134,12 @@ nonisolated extension PhoneMessage: Encodable {
             try container.encode("send_check_failure", forKey: .type)
             try container.encode(pane, forKey: .pane)
             try container.encode(check, forKey: .check)
-        case .newPane(let repo, let agent, let group):
+        case .newPane(let repo, let agent, let group, let account):
             try container.encode("new_pane", forKey: .type)
             try container.encode(repo, forKey: .repo)
             try container.encode(agent?.rawValue, forKey: .agent)
             try container.encodeIfPresent(group, forKey: .group)
+            try container.encodeIfPresent(account, forKey: .account)
         case .newGroup(let repo, let name, let pane):
             try container.encode("new_group", forKey: .type)
             try container.encode(repo, forKey: .repo)
@@ -275,7 +276,7 @@ nonisolated enum MacMessage: Equatable, Sendable {
     case paired(token: String)
     case refused
     case unpaired
-    case panes(repos: [Repo], panes: [Pane], agents: [Agent]?, defaultAgent: Agent?)
+    case panes(repos: [Repo], panes: [Pane], agents: [Agent]?, defaultAgent: Agent?, accounts: [Agent: [PaneAccount]] = [:])
     case attached(pane: String, cols: Int, rows: Int, yours: Bool)
     case resized(pane: String, cols: Int, rows: Int, yours: Bool)
     case closed(pane: String)
@@ -311,7 +312,7 @@ nonisolated enum MacMessage: Equatable, Sendable {
 
 nonisolated extension MacMessage: Decodable {
     private enum Keys: String, CodingKey {
-        case type, mac, token, repos, panes, pane, cols, rows, yours, message, agents, machine
+        case type, mac, token, repos, panes, pane, cols, rows, yours, message, agents, machine, accounts
         case defaultAgent = "default_agent"
     }
 
@@ -331,7 +332,9 @@ nonisolated extension MacMessage: Decodable {
                 repos: try container.decode([Repo].self, forKey: .repos),
                 panes: try container.decode([Pane].self, forKey: .panes),
                 agents: (try? container.decodeIfPresent([String].self, forKey: .agents))?.compactMap(Agent.init(rawValue:)),
-                defaultAgent: (try? container.decodeIfPresent(String.self, forKey: .defaultAgent)).flatMap { $0.flatMap(Agent.init(rawValue:)) }
+                defaultAgent: (try? container.decodeIfPresent(String.self, forKey: .defaultAgent)).flatMap { $0.flatMap(Agent.init(rawValue:)) },
+                accounts: ((try? container.decodeIfPresent([String: [PaneAccount]].self, forKey: .accounts)) ?? nil)
+                    .map { Dictionary(uniqueKeysWithValues: $0.compactMap { name, list in Agent(rawValue: name).map { ($0, list) } }) } ?? [:]
             )
         case "attached":
             self = .attached(
@@ -601,13 +604,15 @@ nonisolated struct Pane: Decodable, Equatable, Sendable, Identifiable {
     var context: Double?
     /// The group it's in, by id; nil is Ungrouped.
     var group: String?
+    /// The account its agent runs on, when that agent has several on the Mac.
+    var account: PaneAccount?
 
     struct Server: Decodable, Equatable, Hashable, Sendable {
         let port: Int
         let url: URL
     }
 
-    private enum CodingKeys: String, CodingKey { case id, repo, name, state, agent, waiting, details, servers, model, context, group }
+    private enum CodingKeys: String, CodingKey { case id, repo, name, state, agent, waiting, details, servers, model, context, group, account }
 
     init(id: String, repo: String, name: String, state: AgentState, agent: Agent?, waiting: Waiting?, details: Details, servers: [Server] = []) {
         self.id = id
@@ -633,6 +638,7 @@ nonisolated struct Pane: Decodable, Equatable, Sendable, Identifiable {
         model = try? container.decodeIfPresent(String.self, forKey: .model)
         context = try? container.decodeIfPresent(Double.self, forKey: .context)
         group = try? container.decodeIfPresent(String.self, forKey: .group)
+        account = try? container.decodeIfPresent(PaneAccount.self, forKey: .account)
     }
 
     /// Where a link to this Mac's localhost opens from the phone: the pane's server on that port.
@@ -1417,5 +1423,28 @@ nonisolated struct MachineStats: Decodable, Equatable, Sendable {
         disk = try? container.decodeIfPresent(Amount.self, forKey: .disk)
         thermal = try? container.decodeIfPresent(Thermal.self, forKey: .thermal)
         uptime = try? container.decodeIfPresent(Double.self, forKey: .uptime)
+    }
+}
+
+/// One of an agent's accounts on the Mac ("Work"), by the id a start names it with.
+nonisolated struct PaneAccount: Decodable, Equatable, Hashable, Sendable, Identifiable {
+    let id: String
+    let name: String
+    /// The one an agent starts on unless told otherwise.
+    var isDefault = false
+
+    private enum CodingKeys: String, CodingKey { case id, name, isDefault = "default" }
+
+    init(id: String, name: String, isDefault: Bool = false) {
+        self.id = id
+        self.name = name
+        self.isDefault = isDefault
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        isDefault = try container.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
     }
 }

@@ -316,6 +316,9 @@ struct PaneScreen: View {
         let details = pane.details
         var entries: [Menus.Entry] = []
         var work: [Menus.Entry] = []
+        if let account = pane.account, let agent = pane.agent {
+            work.append(.info(title: account.name, words: String(localized: "The \(agent.displayName) account it runs on")))
+        }
         if let ticket = details.ticket {
             work.append(.item(.init(square: Color(hex: ticket.statusColor) ?? theme.palette.inkMuted.color, title: ticket.status, detail: ticket.key) { openURL(ticket.url) }))
         }

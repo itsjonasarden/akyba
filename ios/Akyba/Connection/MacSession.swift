@@ -48,6 +48,8 @@ final class MacSession {
     private(set) var tickets: [String: TicketList] = [:]
     /// An agent's recent touches on simulators, newest last, for the fading rings.
     private(set) var touches: [TimedTouch] = []
+    /// Each agent's accounts on the Mac, when it has several: what a new agent can start on.
+    private(set) var accounts: [Agent: [PaneAccount]] = [:]
     /// Which machine the Mac is, when it said.
     private(set) var machine: Machine?
     /// The Mac's stats while something on screen shows them; nil when it hasn't sent any.
@@ -220,8 +222,9 @@ final class MacSession {
             tokens.delete(for: mac.id)
             status = .waitingForAllow
             send(.pair(name: UIDevice.current.name, code: pairingCode))
-        case .panes(let repos, let panes, let agents, let defaultAgent):
+        case .panes(let repos, let panes, let agents, let defaultAgent, let accounts):
             self.repos = repos
+            self.accounts = accounts
             // An older Mac doesn't say: both are offered, Claude Code first.
             self.agents = agents ?? Agent.allCases
             self.defaultAgent = defaultAgent ?? self.agents.first ?? .claude
@@ -603,8 +606,8 @@ final class MacSession {
         send(.sendCheckFailure(pane: pane, check: check))
     }
 
-    func newPane(in repo: String, agent: Agent?, group: String? = nil) {
-        send(.newPane(repo: repo, agent: agent, group: group))
+    func newPane(in repo: String, agent: Agent?, group: String? = nil, account: String? = nil) {
+        send(.newPane(repo: repo, agent: agent, group: group, account: account))
     }
 
     /// Makes a group, and moves `pane` into it when one is given; the Mac answers with the panes.
