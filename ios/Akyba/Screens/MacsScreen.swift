@@ -138,7 +138,8 @@ private struct MacCard: View {
     }
 }
 
-/// How busy and how warm a Mac is, on one quiet line: "CPU 23% · 12 of 32 GB", and its heat in
+/// How busy and how warm a Mac is, on one quiet line: "CPU 23% · RAM 12 of 32 GB · 210 GB free",
+/// and its heat in
 /// words only when it runs hot (orange) or slows itself down (red).
 struct StatsLine: View {
     @Environment(\.theme) private var theme
@@ -149,7 +150,12 @@ struct StatsLine: View {
             if let cpu = stats.cpu { Text("CPU \(Int(cpu.rounded()))%") }
             if let used = stats.memory?.used, let total = stats.memory?.total {
                 if stats.cpu != nil { Text(verbatim: "·") }
-                Text("\(Self.gigabytes(used)) of \(Self.gigabytes(total)) GB")
+                Text("RAM \(Self.gigabytes(used)) of \(Self.gigabytes(total)) GB")
+            }
+            // What's left on the disk, which is what runs out when agents build a lot.
+            if let free = stats.disk?.free ?? stats.disk.flatMap({ disk in disk.total.flatMap { total in disk.used.map { total - $0 } } }) {
+                Text(verbatim: "·")
+                Text("\(Self.gigabytes(max(free, 0))) GB free")
             }
             switch stats.thermal {
             case .serious:
