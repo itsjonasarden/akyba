@@ -17,9 +17,14 @@ device=$(xcrun devicectl list devices 2>/dev/null | awk '/available \(paired\)|c
 xcrun devicectl device info details --device "$device" --json-output "$build/device.json" >/dev/null
 udid=$(sed -n 's/.*"udid" *: *"\([^"]*\)".*/\1/p' "$build/device.json" | head -1)
 
-# The project without push, for a personal team, generated in place (its entitlements paths are
-# relative to it); the usual project is generated again after.
-sed -e '/aps-environment:/d' "$root/ios/project.yml" > "$root/ios/project.device.yml"
+# A free personal team can't sign push notifications, so for one the project is generated without
+# them (in place: its entitlements paths are relative to it); a paid team keeps them. The usual
+# project is generated again after.
+if [ "${AKYBA_FREE_TEAM:-}" = 1 ]; then
+  sed -e '/aps-environment:/d' "$root/ios/project.yml" > "$root/ios/project.device.yml"
+else
+  cp "$root/ios/project.yml" "$root/ios/project.device.yml"
+fi
 trap 'rm -f "$root/ios/project.device.yml"; (cd "$root/ios" && xcodegen -q)' EXIT
 (cd "$root/ios" && xcodegen -q --spec project.device.yml)
 
