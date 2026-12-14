@@ -15,12 +15,14 @@ signals.
 
 **What leaves my Mac?** Akyba has no server and collects nothing. It asks GitHub for new
 versions and, through your own `gh`, for pull requests; Claude Code for your plan's usage (Codex's it
-reads from Codex's own files); and ClickUp only if you connect a token, which stays in a file only
-you can read.
+reads from Codex's own files); and your issue tracker (ClickUp, GitHub, Jira or Linear) only if you connect it; a
+token stays in a file only you can read. Your other Macs are reached directly, never through a
+server of ours.
 
-**Why does macOS warn me the first time?** Akyba isn't notarised, because that needs a paid Apple
-Developer ID. It's built from this repo, and updates are signed, so an installed Akyba only accepts
-versions published here.
+**Can I trust the download?** Akyba is signed with a Developer ID and notarised by Apple, and its
+updates are signed too, so an installed Akyba only accepts versions published here.
+
+**Can I see the setup or the tour again?** Help → Getting started and Help → Take the tour.
 
 **Is it free?** Yes, under the MIT licence. The agents need your own Claude or ChatGPT plan.
 

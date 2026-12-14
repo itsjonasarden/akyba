@@ -23,6 +23,10 @@ the menu bar lists them all. ⌘⇧P finds any of them by name.
 - **Hints**, once each: the first time an agent waits for you, and the first time your pull requests
   show. Got it puts one away for good; Settings → General turns them off.
 
+| ![Setup: the agents on this Mac, each ready or one click from it](images/setup.png) | ![The tour: an agent's pane lit, with what its square means](images/tour.png) |
+| :---------------------------------------------------------------------------------: | :---------------------------------------------------------------------------: |
+|                                      **Setup**                                      |                                 **The tour**                                  |
+
 ## Agents
 
 Akyba runs [Claude Code](https://claude.com/claude-code) and
@@ -102,9 +106,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   Each agent can start with your own alias instead (`cdsk`, in Settings → Agents). A pane shows its
   work (issue, pull request, preview, comments) in its header only while an agent runs in it.
 
-| ![Search sessions: every Claude Code and Codex session, found by what was asked in it](images/sessions.png) | ![Automations: agents on a schedule, with the runs and a missed one](images/routines.png) |
-| :---------------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------: |
-|                                             **Search sessions**                                             |                                      **Automations**                                      |
+| ![Automations: Morning check on weekdays at 09:00, in a fresh worktree, with two runs and a missed one](images/automations.png) | ![An account at its limit: the pane offers to continue on another](images/accounts.png) |
+| :-----------------------------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------: |
+|                                                         **Automations**                                                         |                                  **Several accounts**                                   |
 
 ## Terminals
 
@@ -198,8 +202,6 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   definition (⌘-click), quick fixes, Find references and Rename (⌘.), and errors as you type. For
   TypeScript, Akyba installs one with a click when there's none.
 
-![A type error underlined in the editor](images/language-servers.png)
-
 ## Review
 
 - **Changes**: every changed file, for your uncommitted work or the whole branch, with a diff for
@@ -279,6 +281,12 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 
 ![History: every branch as a graph](images/history.png)
 
+| ![A merge stopped on a conflict, and the agent resolving it in one click](images/conflicts.png) | ![The sidebar's pull requests: checks, drafts and who opened them](images/pull-requests.png) |
+| :---------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------: |
+|                                          **Conflicts**                                          |                                      **Pull requests**                                       |
+
+![A pane's iPhone 17 Pro in the side panel, live, its agent tapping and typing in it](images/simulator.png)
+
 ## Data
 
 - **Database**: a Prisma schema or SQL migrations drawn as a diagram, every table with its columns
@@ -320,6 +328,8 @@ Mac's agents. A pane's ⋯ answers its agent's permission, maximises it or close
 closes it after asking. Its sidebar is this Mac's, with the Mac's name faint after the repository's: its groups (new, renamed, deleted there, a click shows a group's panes), its files in the same tree and editor (saved there, with its formatter, and never over a change made there since you opened the file), its changes with the same review (staging, reverting, one change at a time, what was asked, review comments to its agent, and the conflicts card), and its pull requests, started there. Your issues shows that Mac's issues for it, from its own tracker, and starts them there. Automations lists each linked Mac's automations under its name: picked, they're edited, paused, run, duplicated or deleted there, and New automation on that Mac adds one there. While its repository shows, the status bar shows that Mac's plans and their usage, and its chip's card has them under its readings. Best of N on its repository starts the attempts there, and Compare attempts compares them there. Its simulators come after this Mac's in a pane's Simulator menu, with its name; chosen, one shows in the Simulator tab tagged with that Mac, and a click, drag or key reaches it there. Only that Mac's agents can use it. Waiting for you, ⌘⇧A and Send to several agents take in its agents too, after this Mac's: an answer goes to its pane there, and Go to pane shows it. New agent there offers that Mac's accounts ("as Work"), and its automations its accounts. The repository's ⋯ makes a file, folder, terminal or group there; its worktrees, history and diagrams stay that Mac's to open. New agent (⌘⇧N) on that Mac's repository starts the agent there ("New agent on Studio"), in a worktree of its own made by that Mac. The status bar has a chip for each linked Mac: its CPU, and Hot in orange once it slows itself down; pointing at it shows its CPU, memory, disk, network and heat. An agent there that needs you posts a notification naming the Mac, and while this window isn't in front its panes are that Mac's size again. Macs reach each other only through Akyba's own Tailscale,
 signed in to your account on both, never through a Tailscale the Mac already runs, and each Mac
 allows another once, as it allows a phone.
+
+![Studio's akyba-relay beside this Mac's repositories, and Studio's load](images/other-macs.png)
 
 ## Issues (optional)
 

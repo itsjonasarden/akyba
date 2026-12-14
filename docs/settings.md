@@ -1,7 +1,8 @@
 # Settings
 
-Open them with ⌘, or the gear in the title bar: sections on the left, in groups parted by a line,
-with a search across all of them. They're stored in `~/Library/Application Support/Akyba/settings.json`, along with which
+Open them with ⌘, or the gear in the title bar: sections on the left, in groups parted by a line
+(General, Permissions, Appearance; Agents, Repositories, Terminal, Editor; Integrations, Phone,
+Other Macs; Keyboard shortcuts), with a search across all of them. They're stored in `~/Library/Application Support/Akyba/settings.json`, along with which
 panels (sidebar, editor, issues) were showing, so Akyba opens with the same ones.
 
 - **General**: open at login; reopening last session's panes (on); asking before quitting while an
@@ -14,7 +15,8 @@ panels (sidebar, editor, issues) were showing, so Akyba opens with the same ones
 - **Permissions**: each macOS permission Akyba uses or works better with, whether it's given, why it
   helps and Open System Settings on its page: notifications (Allow… while never asked), Full Disk
   Access (agents read and write anywhere without macOS asking for each folder), the local network
-  (asked the first time Akyba looks for your other Macs) and Developer Tools (optional). Read again
+  (asked the first time Akyba looks for your other Macs) and Developer Tools (optional: macOS lists
+  only apps added with +, so its button also shows Akyba.app in Finder to drag in). Read again
   whenever Akyba comes to the front.
 - **Appearance**: System, Light or Dark; the text size of terminals and files; the plans' limits in the status bar. Akyba has one theme, Cyberdeck; the theme row shows up here once there's more than one to choose from.
 - **Agents**: which agents Akyba found (Claude Code, Codex, Antigravity: installed and logged in) and which one

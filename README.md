@@ -6,9 +6,9 @@
 
 **Run many coding agents side by side, and see which one needs you.**
 
-A native macOS workbench for [Claude Code](https://claude.com/claude-code) and
-[Codex](https://developers.openai.com/codex): a grid of terminals, a light editor, a diff review,
-and a clear signal when an agent needs you.
+A native macOS workbench for [Claude Code](https://claude.com/claude-code),
+[Codex](https://developers.openai.com/codex) and Antigravity: a grid of terminals, a light editor, a
+diff review, and a clear signal when an agent needs you.
 
 <b>Download for macOS:</b> <a href="https://github.com/itsjonasarden/akyba/releases/latest/download/Akyba-apple-silicon.dmg"><b>Apple Silicon</b></a> or <a href="https://github.com/itsjonasarden/akyba/releases/latest/download/Akyba-intel.dmg">Intel</a>
 ·
@@ -26,7 +26,7 @@ and a clear signal when an agent needs you.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/akyba-window.png" />
-  <img src="docs/images/agents.gif" alt="Akyba with four agents at work: one rings orange because it needs you, then two ring green because they're done, and the title bar counts them" />
+  <img src="docs/images/agents.gif" alt="Akyba with four agents at work on itself: one rings orange because it needs you, then three ring green because they're done, and the title bar counts them" />
 </picture>
 
 ## Why
@@ -38,26 +38,30 @@ keeps the files and diffs they touch one click away. It isn't an IDE; it's where
 ## What you get
 
 - **Who needs you.** A pane rings orange when its agent waits for you and green when it's done. The
-  title bar counts them, and you can answer a permission without going to the pane.
-- **Claude Code, Codex and Antigravity.** Akyba finds which you have; pick one per agent, or give
-  the same task to several and compare (Best of N). Each resumes after a restart, as it was.
-- **Worktrees that just work.** New agent (⌘⇧N) makes a worktree on its own branch, installs what it
-  needs and starts the agent. Finished worktrees go with one click.
-- **Review without leaving.** Every change with its diff, comments that go straight to the agent,
-  one change staged or reverted at a time, a turn undone.
-- **Pull requests in view.** Each pane shows its pull request, checks and open review threads, and
-  hands failures back to its agent.
-- **A light editor.** Files, search, language servers and the project's own formatter.
-- **Your plans' limits**, Claude's, Codex's and Antigravity's, in the status bar.
-- **Automations and search.** Agents on a schedule, and every past session found by what you asked.
-- **One look, Cyberdeck.** Square panels with cut corners and neon signals on near-black, in light
-  and dark.
+  title bar counts them on every Mac, and ⌘⇧A jumps to the next one.
+- **Claude Code, Codex and Antigravity.** Pick one per agent, or give the same task to several and
+  compare (Best of N). Each resumes after a restart, as it was.
+- **Groups and worktrees.** New agent (⌘⇧N) makes a worktree on its own branch and starts the agent;
+  groups keep a task's panes together.
+- **Your issues.** ClickUp, GitHub, Jira or Linear in the side panel (⌘I): click one to start an
+  agent on it.
+- **Review and pull requests.** Every change with its diff, comments that go straight to the agent,
+  one change staged or reverted at a time. Each pane shows its pull request and its checks; a merge
+  conflict is resolved by the agent in one click.
+- **Several accounts.** More than one Claude or Codex account; when one hits its limit, carry on in
+  another.
+- **Other Macs.** Link your other Macs: their repositories and agents show beside this Mac's, with
+  their load in the status bar.
+- **A simulator for your app.** Give a pane an iPhone simulator: its agent taps and types in it, and
+  you watch it live.
+- **Automations.** Agents on a schedule: every morning, on weekdays, every few hours.
+- **A light editor**, with search, language servers and the project's own formatter.
+- **A first run that sets you up**: your agents installed and logged in, a repository, your
+  tracker, then a short tour of the window.
 
-<img src="docs/images/best-of.png" alt="Compare attempts: Claude Code and Codex take on the same task side by side, with the files each changed" />
-
-| ![Search sessions: every Claude Code and Codex session, found by what was asked in it](docs/images/sessions.png) | ![History: every branch as a graph](docs/images/history.png) |
-| :--------------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------: |
-|                                               **Search sessions**                                                |                         **History**                          |
+| ![Release 0.7, a group of four agents: one working, one waiting for an answer, one done](docs/images/akyba-window.png) |          ![The same window in dark](docs/images/akyba-window-dark.png)          |
+| :--------------------------------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------: |
+|                         ![Another Mac's repository, and its load](docs/images/other-macs.png)                          | ![An iPhone simulator beside the agent that uses it](docs/images/simulator.png) |
 
 [Everything Akyba does →](docs/features.md)
 
@@ -66,16 +70,12 @@ keeps the files and diffs they touch one click away. It isn't an IDE; it's where
 Download Akyba for your Mac:
 [Apple Silicon](https://github.com/itsjonasarden/akyba/releases/latest/download/Akyba-apple-silicon.dmg)
 (M1 and later) or [Intel](https://github.com/itsjonasarden/akyba/releases/latest/download/Akyba-intel.dmg).
-Open the disk image and drag Akyba to Applications. It runs on macOS 12 (Monterey) or newer, with [Claude Code](https://claude.com/claude-code),
-[Codex](https://developers.openai.com/codex) or both.
-
-> [!NOTE]
-> Akyba isn't notarised by Apple (it has no Apple Developer ID), so the first time you open it,
-> click **Done**, then **Open Anyway** in System Settings → Privacy & Security. Only once.
+Open the disk image and drag Akyba to Applications. It runs on macOS 12 (Monterey) or newer, with
+[Claude Code](https://claude.com/claude-code), [Codex](https://developers.openai.com/codex) or
+Antigravity; setup installs the one you pick if it isn't there.
 
 Akyba updates itself: once a day it looks for a new release and downloads it quietly, and the
-status bar offers **Restart to update**. No window pops up. To build it from the
-code, see [Develop](docs/develop.md).
+status bar offers **Restart to update**. To build it from the code, see [Develop](docs/develop.md).
 
 ## The shortcuts that matter
 
@@ -85,6 +85,7 @@ code, see [Develop](docs/develop.md).
 | ⌘⇧A      | Jump to the next agent that needs you |
 | ⌘D / ⌘⇧D | Split right / down                    |
 | ⌘⇧↩      | Maximise the focused pane             |
+| ⌘I       | Show or hide your issues              |
 | ⌘P       | Go to a file                          |
 | ⌘⇧P      | Every command, by name                |
 
