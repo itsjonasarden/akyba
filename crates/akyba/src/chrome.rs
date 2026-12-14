@@ -149,6 +149,11 @@ pub fn state_token(state: AgentState) -> akyba_design::Token {
     }
 }
 
+/// Digits all one width (OpenType `tnum`), so counts line up from row to row.
+pub fn tabular_digits() -> gpui_kit::FontFeatures {
+    gpui_kit::FontFeatures(std::sync::Arc::new(vec![("tnum".to_owned(), 1)]))
+}
+
 pub fn state_color(state: AgentState) -> gpui_kit::Hsla {
     theme::color(match state {
         AgentState::Shell | AgentState::Idle => color::STATUS_IDLE,

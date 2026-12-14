@@ -814,20 +814,30 @@ struct Checkout {
     branch: String,
 }
 
-/// A group's agents' states, small: each state that asks for something (needs you, your turn,
-/// working, an error) once, with how many when more than one, so the group's name keeps the room.
+/// A group's agents' states: a mark and its count for each state that has panes, the most urgent
+/// first (an error, needs you, your turn, working, then idle, which counts shells too). Every count
+/// shows, 1 included, in tabular digits so they line up from row to row; the phone draws the same.
 fn state_summary(states: &[AgentState]) -> gpui_kit::Div {
-    let mut summary = div().flex().items_center().gap(len(space::SPACE_2));
-    for state in [AgentState::NeedsYou, AgentState::YourTurn, AgentState::Working, AgentState::Error] {
-        let count = states.iter().filter(|known| **known == state).count();
+    let mut summary = div().flex().items_center().gap(len(space::SPACE_3));
+    for state in [AgentState::Error, AgentState::NeedsYou, AgentState::YourTurn, AgentState::Working, AgentState::Idle]
+    {
+        let count = states
+            .iter()
+            .filter(|known| match state {
+                AgentState::Idle => matches!(known, AgentState::Idle | AgentState::Shell),
+                _ => **known == state,
+            })
+            .count();
         if count == 0 {
             continue;
         }
         summary = summary.child(
-            div().flex().items_center().gap(len(space::SPACE_0)).child(chrome::state_mark(state)).children(
-                (count > 1).then(|| {
-                    div().text_scale(text::META).text_color(theme::color(color::INK_FAINT)).child(count.to_string())
-                }),
+            div().flex().items_center().gap(len(space::SPACE_2)).child(chrome::state_mark(state)).child(
+                div()
+                    .text_scale(text::META)
+                    .font_features(chrome::tabular_digits())
+                    .text_color(theme::color(color::INK_MUTED))
+                    .child(count.to_string()),
             ),
         );
     }
@@ -7888,22 +7898,15 @@ impl Workspace {
                     ))
                     .relative()
                     .child(div().flex_1().min_w_0().truncate().child(name))
-                    // The agents' states and the pane count, one column at the right of every row;
-                    // a group's Rename and Delete take its place under the pointer.
+                    // The agents' states, each with its count, at the right of every row; a group's
+                    // Rename and Delete take their place under the pointer.
                     .child(
                         div()
                             .flex()
                             .flex_none()
                             .items_center()
-                            .gap(len(space::SPACE_2))
                             .when(!ungrouped, |column| column.group_hover(hover.clone(), gpui_kit::Styled::invisible))
-                            .child(marks)
-                            .child(
-                                div()
-                                    .text_scale(text::META)
-                                    .text_color(theme::color(color::INK_FAINT))
-                                    .child(tabs.len().to_string()),
-                            ),
+                            .child(marks),
                     )
                     .children(actions)
                     .on_click(cx.listener(move |this, _, window, cx| this.go_to_group(picked.clone(), window, cx))),
@@ -8233,7 +8236,6 @@ impl Workspace {
             let ungrouped = group.is_none();
             let states: Vec<AgentState> =
                 panes.iter().filter(|pane| pane.group == group).map(akyba_core::phone::remote::Pane::state).collect();
-            let count = states.len();
             let hover = gpui_kit::SharedString::from(format!("remote-group-{index}"));
             let actions = group.clone().map(|id| Self::remote_group_actions(key, index, id, name.clone(), &hover, cx));
             let picked = group.clone();
@@ -8252,15 +8254,8 @@ impl Workspace {
                             .flex()
                             .flex_none()
                             .items_center()
-                            .gap(len(space::SPACE_2))
                             .when(!ungrouped, |column| column.group_hover(hover.clone(), gpui_kit::Styled::invisible))
-                            .child(state_summary(&states))
-                            .child(
-                                div()
-                                    .text_scale(text::META)
-                                    .text_color(theme::color(color::INK_FAINT))
-                                    .child(count.to_string()),
-                            ),
+                            .child(state_summary(&states)),
                     )
                     .children(actions)
                     .on_click(cx.listener(move |this, _, _, cx| {
