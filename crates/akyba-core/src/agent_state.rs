@@ -166,9 +166,43 @@ pub fn tab_title(title: &str, codex: bool) -> Option<String> {
     Some(trimmed.to_owned())
 }
 
+/// What a pane last called you about, so a notification (and the needs-you sound) goes once per
+/// change: an agent repeats its report while it waits (its message, its progress), and each repeat
+/// mustn't post again. Cleared when the agent works again.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Called(Option<AgentState>);
+
+impl Called {
+    /// Hears the pane's state; true when it newly asks for you, or asks for something else now.
+    pub fn heard(&mut self, now: AgentState) -> bool {
+        if !now.asks_for_you() {
+            self.0 = None;
+            return false;
+        }
+        if self.0 == Some(now) {
+            return false;
+        }
+        self.0 = Some(now);
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pane_calls_once_per_change_not_per_report() {
+        let mut called = Called::default();
+        assert!(called.heard(AgentState::NeedsYou), "it starts waiting: say so");
+        assert!(!called.heard(AgentState::NeedsYou), "the same report again: quiet");
+        assert!(!called.heard(AgentState::NeedsYou));
+        assert!(called.heard(AgentState::YourTurn), "it asks for something else now");
+        assert!(!called.heard(AgentState::Working), "working calls for nothing");
+        assert!(called.heard(AgentState::YourTurn), "after working, done again is news");
+        assert!(!called.heard(AgentState::Idle));
+        assert!(called.heard(AgentState::Error));
+    }
 
     fn state(name: &str) -> AgentState {
         AgentState::from_program_status(&ProgramStatus { state: name.into(), ..Default::default() })

@@ -518,6 +518,8 @@ pub struct Workspace {
     /// The agent and account each pane's shell was opened for.
     pane_accounts: HashMap<TabId, (Agent, String)>,
     limit_offers: LimitOffers,
+    /// What each pane last called you about, so it notifies once per change.
+    called: HashMap<TabId, akyba_core::agent_state::Called>,
     /// Accounts being logged in, each in its own pane, by agent and account id.
     pub logging_in: HashMap<(Agent, String), TabId>,
     /// The account a login just landed for: its row in Settings says so, for a minute.
@@ -1718,6 +1720,7 @@ impl Workspace {
             opening_for: None,
             pane_accounts: HashMap::new(),
             limit_offers: LimitOffers::default(),
+            called: HashMap::new(),
             logging_in: HashMap::new(),
             just_logged_in: None,
             routine_tabs: HashMap::new(),
@@ -6175,12 +6178,17 @@ impl Workspace {
         match event {
             TerminalViewEvent::Exited => self.forget(tab, window, cx),
             TerminalViewEvent::StateChanged => {
-                let asks = self.terminals.get(&tab).is_some_and(|view| view.read(cx).state.asks_for_you());
-                if asks && !window.is_window_active() && self.settings.notifications {
+                let shown = self.terminals.get(&tab).map(|view| view.read(cx).state);
+                let asks = shown.is_some_and(AgentState::asks_for_you);
+                // Once per change: Claude repeats its report while it waits, and a notification
+                // posted again pops back in, so banners would jump with every report.
+                let fresh = shown.is_some_and(|state| self.called.entry(tab).or_default().heard(state));
+                if fresh && !window.is_window_active() && self.settings.notifications {
                     self.notify_about(tab, cx);
                 }
                 // The sound chosen in Settings → General, when an agent starts waiting for you.
-                if self.tab_state(tab, cx) == AgentState::NeedsYou
+                if fresh
+                    && self.tab_state(tab, cx) == AgentState::NeedsYou
                     && !self.is_looking_at(tab, window, cx)
                     && let Some(sound) = &self.settings.needs_you_sound
                 {
@@ -6366,6 +6374,7 @@ impl Workspace {
 
     /// Keeps an agent's steps (from its task list) and context (from its transcript) current.
     fn forget(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        self.called.remove(&tab);
         self.terminals.remove(&tab);
         self.accounts.remove(&tab);
         self.pane_accounts.remove(&tab);
