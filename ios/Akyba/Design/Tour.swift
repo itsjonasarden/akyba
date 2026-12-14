@@ -72,6 +72,8 @@ private struct TourOverlay: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
+        // Each stop shows at once, without sliding there (no animations in Akyba's own surfaces).
+        .transaction { $0.animation = nil; $0.disablesAnimations = true }
     }
 
     private func card(_ step: TourStep, number: Int, pointsAt x: CGFloat, below: Bool) -> some View {
