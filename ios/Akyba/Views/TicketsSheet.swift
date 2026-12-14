@@ -18,7 +18,7 @@ struct TicketsSheet: View {
             search.isEmpty || $0.key.localizedCaseInsensitiveContains(search) || $0.title.localizedCaseInsensitiveContains(search)
         }
         VStack(spacing: 0) {
-            AkybaField(text: $search, prompt: String(localized: "Search tickets"))
+            Field(text: $search, prompt: String(localized: "Search issues"))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .padding(Spacing.edge)

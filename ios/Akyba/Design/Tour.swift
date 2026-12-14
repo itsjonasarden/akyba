@@ -103,7 +103,7 @@ private struct TourOverlay: View {
                 Button(number == stops.count ? String(localized: "Done") : String(localized: "Next →")) {
                     if number == stops.count { done() } else { index += 1 }
                 }
-                .buttonStyle(AkybaButtonStyle(kind: .compact, accent: true))
+                .buttonStyle(ChromeButtonStyle(kind: .compact, accent: true))
             }
             .padding(.top, 2)
         }

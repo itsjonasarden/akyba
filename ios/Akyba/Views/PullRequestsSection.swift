@@ -162,7 +162,7 @@ struct GroupNameSheet: View {
             Text(renaming ? "Rename the group" : "New group")
                 .textStyle(.name)
                 .foregroundStyle(theme.palette.ink.color)
-            AkybaField(text: $text, prompt: String(localized: "Name"))
+            Field(text: $text, prompt: String(localized: "Name"))
                 .focused($focused)
                 .submitLabel(.done)
                 .onSubmit(save)

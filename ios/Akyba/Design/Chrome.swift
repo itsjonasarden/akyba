@@ -145,7 +145,7 @@ struct StateMark: View, @MainActor Equatable {
 
 /// Akyba's button: an outline with its top right cut. The primary one blue, a destructive one red,
 /// a compact one shorter for inside a row.
-struct AkybaButtonStyle: ButtonStyle {
+struct ChromeButtonStyle: ButtonStyle {
     enum Kind {
         case normal
         case primary
@@ -186,11 +186,11 @@ struct AkybaButtonStyle: ButtonStyle {
     }
 }
 
-extension ButtonStyle where Self == AkybaButtonStyle {
-    static var akyba: AkybaButtonStyle { AkybaButtonStyle() }
-    static var akybaPrimary: AkybaButtonStyle { AkybaButtonStyle(kind: .primary) }
-    static var akybaDanger: AkybaButtonStyle { AkybaButtonStyle(kind: .danger) }
-    static var akybaCompact: AkybaButtonStyle { AkybaButtonStyle(kind: .compact) }
+extension ButtonStyle where Self == ChromeButtonStyle {
+    static var akyba: ChromeButtonStyle { ChromeButtonStyle() }
+    static var akybaPrimary: ChromeButtonStyle { ChromeButtonStyle(kind: .primary) }
+    static var akybaDanger: ChromeButtonStyle { ChromeButtonStyle(kind: .danger) }
+    static var akybaCompact: ChromeButtonStyle { ChromeButtonStyle(kind: .compact) }
 }
 
 /// A bare icon button: the header's back and ⋯, a row's +. 44 points to touch, the icon alone to see.
@@ -282,7 +282,7 @@ enum ControlColumn {
 
 /// Akyba's switch, drawn as the Mac draws it: the word, then a cut box whose cut block sits right
 /// and lit when on, left and dim when off.
-struct AkybaSwitch: View {
+struct Switch: View {
     @Environment(\.theme) private var theme
     let label: String
     @Binding var isOn: Bool
@@ -318,7 +318,7 @@ struct AkybaSwitch: View {
 
 /// A choice of one value, as the Mac's dropdowns: the value with a ⌄ in a cut field; tapping it
 /// opens Akyba's menu under it, the chosen value ticked.
-struct AkybaDropdown<Value: Hashable>: View {
+struct Dropdown<Value: Hashable>: View {
     @Environment(\.theme) private var theme
     let label: String
     let values: [Value]
@@ -348,5 +348,21 @@ struct AkybaDropdown<Value: Hashable>: View {
         }
         .sensoryFeedback(.selection, trigger: selection)
         .accessibilityValue(Text(name(selection)))
+    }
+}
+
+/// A one-line field with Akyba's edge and cut.
+struct Field: View {
+    @Environment(\.theme) private var theme
+    @Binding var text: String
+    let prompt: String
+
+    var body: some View {
+        TextField(text: $text, prompt: Text(prompt).foregroundStyle(theme.palette.inkFaint.color)) { Text(prompt) }
+            .textStyle(.body)
+            .foregroundStyle(theme.palette.ink.color)
+            .padding(.horizontal, Spacing.edge)
+            .frame(minHeight: Size.button)
+            .panel(cut: theme.controlCut)
     }
 }

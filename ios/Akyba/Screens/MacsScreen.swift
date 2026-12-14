@@ -219,11 +219,11 @@ struct AddMacScreen: View {
                     nearbyList
                     if typing {
                         SectionLabel(text: String(localized: "Address")).padding(.top, Spacing.group)
-                        AkybaField(text: $address, prompt: "studio.example.ts.net")
+                        Field(text: $address, prompt: "studio.example.ts.net")
                             .keyboardType(.URL)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
-                        AkybaField(text: $name, prompt: String(localized: "Name"))
+                        Field(text: $name, prompt: String(localized: "Name"))
                         Button(String(localized: "Add")) {
                             let host = address.trimmingCharacters(in: .whitespaces)
                             added(macs.add(name: name.isEmpty ? (host.split(separator: ".").first.map(String.init) ?? host) : name, address: host))
@@ -305,21 +305,5 @@ struct AddMacScreen: View {
             }
             .panel()
         }
-    }
-}
-
-/// A one-line field with Akyba's edge and cut.
-struct AkybaField: View {
-    @Environment(\.theme) private var theme
-    @Binding var text: String
-    let prompt: String
-
-    var body: some View {
-        TextField(text: $text, prompt: Text(prompt).foregroundStyle(theme.palette.inkFaint.color)) { Text(prompt) }
-            .textStyle(.body)
-            .foregroundStyle(theme.palette.ink.color)
-            .padding(.horizontal, Spacing.edge)
-            .frame(minHeight: Size.button)
-            .panel(cut: theme.controlCut)
     }
 }

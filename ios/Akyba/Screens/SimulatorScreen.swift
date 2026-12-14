@@ -69,7 +69,7 @@ struct SimulatorScreen: View {
             HStack(spacing: Spacing.between) {
                 Button(String(localized: "Home")) { press("home") }.buttonStyle(.akyba)
                 Button(String(localized: "Lock")) { press("lock") }.buttonStyle(.akyba)
-                AkybaField(text: $typing, prompt: String(localized: "Type"))
+                Field(text: $typing, prompt: String(localized: "Type"))
                     .focused($writing)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()

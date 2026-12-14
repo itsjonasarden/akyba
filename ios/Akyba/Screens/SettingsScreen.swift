@@ -20,18 +20,18 @@ struct SettingsScreen: View {
                     SectionLabel(text: String(localized: "Look"))
                     VStack(spacing: 0) {
                         SettingRow(title: String(localized: "Appearance")) {
-                            AkybaDropdown(label: String(localized: "Appearance"), values: Appearance.allCases.map(\.rawValue), name: { Appearance(rawValue: $0)?.name ?? "" }, selection: $appearance)
+                            Dropdown(label: String(localized: "Appearance"), values: Appearance.allCases.map(\.rawValue), name: { Appearance(rawValue: $0)?.name ?? "" }, selection: $appearance)
                         }
                     }
                     .panel()
 
                     SectionLabel(text: String(localized: "Notifications")).padding(.top, Spacing.edge)
                     VStack(spacing: 0) {
-                        SettingRow(title: String(localized: "When an agent needs you")) { AkybaSwitch(label: String(localized: "When an agent needs you"), isOn: $notifyNeedsYou) }
+                        SettingRow(title: String(localized: "When an agent needs you")) { Switch(label: String(localized: "When an agent needs you"), isOn: $notifyNeedsYou) }
                         Hairline()
-                        SettingRow(title: String(localized: "When it's your turn")) { AkybaSwitch(label: String(localized: "When it's your turn"), isOn: $notifyYourTurn) }
+                        SettingRow(title: String(localized: "When it's your turn")) { Switch(label: String(localized: "When it's your turn"), isOn: $notifyYourTurn) }
                         Hairline()
-                        SettingRow(title: String(localized: "Live Activity"), detail: String(localized: "While agents work")) { AkybaSwitch(label: String(localized: "Live Activity"), isOn: $liveActivity) }
+                        SettingRow(title: String(localized: "Live Activity"), detail: String(localized: "While agents work")) { Switch(label: String(localized: "Live Activity"), isOn: $liveActivity) }
                     }
                     .panel()
 

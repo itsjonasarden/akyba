@@ -15,7 +15,7 @@ struct CommandsSheet: View {
             $0.name.localizedCaseInsensitiveContains(search) || $0.description.localizedCaseInsensitiveContains(search)
         }
         VStack(spacing: 0) {
-            AkybaField(text: $search, prompt: String(localized: "Search commands"))
+            Field(text: $search, prompt: String(localized: "Search commands"))
                 .focused($searching)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
