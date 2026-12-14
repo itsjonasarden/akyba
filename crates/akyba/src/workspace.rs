@@ -5445,7 +5445,16 @@ impl Workspace {
                     .text_scale(text::LABEL)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme::color(color::INK))
-                    .child(chrome::name_with_tag(name, Some(tag.into())))
+                    // The device's name whole; the pane's tag is what's cut when the panel is narrow.
+                    .child(
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .gap(len(space::SPACE_2))
+                            .min_w_0()
+                            .child(div().flex_none().child(name))
+                            .child(chrome::tag(tag).flex_shrink(1.).min_w_0().truncate()),
+                    )
                     .tooltip(move |window, cx| Tooltip::new(runtime.clone()).build(window, cx)),
             )
             .child(
