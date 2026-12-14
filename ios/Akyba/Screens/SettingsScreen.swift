@@ -102,7 +102,7 @@ struct SettingsScreen: View {
     }
 
     /// Akyba's privacy policy, kept with its source.
-    static let privacyPolicy = URL(string: "https://github.com/itsjonasarden/akyba/blob/main/docs/privacy.md")!
+    static let privacyPolicy = URL(string: "https://akyba.dev/privacy")!
 
     /// "1.0.0 (3)": the version people see, and the build.
     static var version: String {

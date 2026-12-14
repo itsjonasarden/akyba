@@ -12,6 +12,8 @@ diff review, and a clear signal when an agent needs you.
 
 <b>Download for macOS:</b> <a href="https://github.com/itsjonasarden/akyba/releases/latest/download/Akyba-apple-silicon.dmg"><b>Apple Silicon</b></a> or <a href="https://github.com/itsjonasarden/akyba/releases/latest/download/Akyba-intel.dmg">Intel</a>
 ·
+<a href="https://akyba.dev">Website and docs</a>
+·
 <a href="docs/features.md">Everything it does</a>
 ·
 <a href="docs/shortcuts.md">Shortcuts</a>
@@ -72,7 +74,7 @@ Download Akyba for your Mac:
 (M1 and later) or [Intel](https://github.com/itsjonasarden/akyba/releases/latest/download/Akyba-intel.dmg).
 Open the disk image and drag Akyba to Applications. It runs on macOS 12 (Monterey) or newer, with
 [Claude Code](https://claude.com/claude-code), [Codex](https://developers.openai.com/codex) or
-Antigravity; setup installs the one you pick if it isn't there.
+Antigravity; setup installs the one you pick if it isn't there. [Getting started](https://akyba.dev/docs/getting-started) walks through it.
 
 Akyba updates itself: once a day it looks for a new release and downloads it quietly, and the
 status bar offers **Restart to update**. To build it from the code, see [Develop](docs/develop.md).
