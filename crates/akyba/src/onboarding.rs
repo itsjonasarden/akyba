@@ -19,20 +19,30 @@ use gpui_kit::{
     Styled, Subscription, WeakEntity, Window, div, px,
 };
 
+use akyba_core::onboarding::Plan;
+
 use crate::chrome;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 use crate::workspace::Workspace;
 
 /// Whether this start is the first, noted once as Akyba starts (after the move from Saturn).
-static FIRST_RUN: OnceLock<bool> = OnceLock::new();
+static FIRST_RUN: OnceLock<Plan> = OnceLock::new();
 
-/// Notes whether this start is the first: nothing saved in Akyba's folder yet, or a setup left
-/// unfinished last time.
+/// Notes what shows as Akyba opens: all of setup on a new Mac, the short one for someone who used
+/// Akyba before this onboarding (once), else nothing.
 pub fn note_first_run() {
-    let first = crate::settings::data_dir().is_some_and(|dir| akyba_core::onboarding::is_first_run(&dir))
-        || crate::settings::load().setup_open;
-    let _ = FIRST_RUN.set(first);
+    let seen = crate::settings::load().onboarding_seen;
+    let plan = crate::settings::data_dir().map_or(Plan::Nothing, |dir| akyba_core::onboarding::plan(&dir, seen));
+    let _ = FIRST_RUN.set(plan);
+}
+
+/// Setup and the tour were seen (Done or Skip all): they don't show on their own again.
+pub fn mark_seen() {
+    let mut settings = crate::settings::load();
+    settings.setup_open = false;
+    settings.onboarding_seen = akyba_core::onboarding::VERSION;
+    crate::settings::save(&settings);
 }
 
 /// Setup started or finished: an unfinished one shows again on the next start.
@@ -44,10 +54,12 @@ pub fn mark_open(open: bool) {
     }
 }
 
-/// Whether setup shows as Akyba opens: a first start, or a spike asking for it
-/// (`AKYBA_ONBOARDING=agents`, the step to show).
-pub fn first_run() -> bool {
-    FIRST_RUN.get().copied().unwrap_or(false) || spike_step().is_some()
+/// What shows as Akyba opens; a spike asks for setup on a step (`AKYBA_ONBOARDING=agents`).
+pub fn first_run() -> Plan {
+    match FIRST_RUN.get().copied().unwrap_or(Plan::Nothing) {
+        Plan::Nothing if spike_step().is_some() => Plan::Full,
+        plan => plan,
+    }
 }
 
 /// The steps, in order.
@@ -122,6 +134,11 @@ struct Running {
 }
 
 pub struct Setup {
+    /// Its steps: all of them, or for someone who used Akyba before only what's still missing,
+    /// known once the agents and permissions have been read.
+    steps: Option<Vec<&'static str>>,
+    /// The short setup is ending on its own: nothing was missing.
+    ending: bool,
     step: usize,
     jobs: HashMap<Agent, Job>,
     running: Option<Running>,
@@ -139,7 +156,7 @@ impl EventEmitter<SetupEvent> for Setup {}
 
 impl Setup {
     /// Setup from its first step, or a spike's; `project` is one Akyba was started in.
-    pub fn new(project: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(plan: Plan, project: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         mark_open(true);
         crate::permissions::refresh(cx);
         // Permissions are changed in System Settings: they're read again on coming back.
@@ -152,7 +169,10 @@ impl Setup {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         Self::watch(cx);
+        crate::agent_choice::rescan(cx);
         Self {
+            steps: (plan != Plan::Short).then(|| STEPS.to_vec()),
+            ending: false,
             step: spike_step().unwrap_or(0),
             jobs: HashMap::new(),
             running: None,
@@ -163,6 +183,35 @@ impl Setup {
             focus,
             _activation: activation,
         }
+    }
+
+    /// The step showing, once the steps are known.
+    fn current(&self) -> Option<&'static str> {
+        self.steps.as_ref().and_then(|steps| steps.get(self.step).copied())
+    }
+
+    /// The short setup's steps, once Akyba knows enough: what agents are ready, and what macOS
+    /// allows. Until then, none.
+    fn short_steps(&self, cx: &gpui_kit::App) -> Option<Vec<&'static str>> {
+        use crate::permissions::Given;
+        let found = cx.try_global::<crate::agent_choice::Agents>()?.found.as_ref()?;
+        let permissions = cx.try_global::<crate::permissions::Permissions>().filter(|given| given.read)?;
+        let workspace = self.workspace.as_ref().and_then(WeakEntity::upgrade);
+        let tracker = workspace.as_ref().is_some_and(|workspace| {
+            let trackers = workspace.read(cx).tracker();
+            crate::tracker::Kind::CHOICES
+                .iter()
+                .any(|kind| trackers.get(*kind).is_some_and(|connection| connection.tracker.is_some()))
+        });
+        let lacks = akyba_core::onboarding::Lacks {
+            agent: !found.iter().any(akyba_core::agents::Found::ready),
+            repository: workspace.is_none() && crate::settings::load().recent().is_empty(),
+            tracker: !tracker,
+            // Notifications can't be read in a build run from source: not counted then.
+            permission: matches!(permissions.notifications, Given::No | Given::NotAsked)
+                || permissions.full_disk != Given::Yes,
+        };
+        Some(akyba_core::onboarding::short_steps(lacks))
     }
 
     /// The window opened the repository picked: its trackers can be connected from here.
@@ -183,7 +232,7 @@ impl Setup {
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
-        if self.step == 1 {
+        if self.current() == Some("agents") {
             crate::agent_choice::rescan(cx);
         }
         let Some(running) = &mut self.running else { return };
@@ -238,21 +287,27 @@ impl Setup {
     }
 
     fn forward(&mut self, cx: &mut Context<Self>) {
-        if self.step + 1 >= STEPS.len() {
+        let Some(steps) = self.steps.clone() else { return };
+        if self.step + 1 >= steps.len() {
             cx.emit(SetupEvent::Done);
             return;
         }
         self.step += 1;
         // Trackers are connected in a repository's window: with none picked, there's nothing yet.
-        if STEPS[self.step] == "issues" && self.workspace.is_none() {
+        if steps[self.step] == "issues" && self.workspace.is_none() {
+            if self.step + 1 >= steps.len() {
+                cx.emit(SetupEvent::Done);
+                return;
+            }
             self.step += 1;
         }
         cx.notify();
     }
 
     fn back(&mut self, cx: &mut Context<Self>) {
+        let Some(steps) = self.steps.clone() else { return };
         self.step = self.step.saturating_sub(1);
-        if STEPS[self.step] == "issues" && self.workspace.is_none() {
+        if steps[self.step] == "issues" && self.workspace.is_none() {
             self.step = self.step.saturating_sub(1);
         }
         cx.notify();
@@ -514,9 +569,28 @@ fn repository_row(index: usize, project: &Path) -> gpui_kit::Stateful<gpui_kit::
 impl Render for Setup {
     #[expect(clippy::too_many_lines, reason = "the steps' one frame, top to bottom: title, count, body, buttons")]
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let step = self.step;
-        let name = STEPS[step];
-        let shown = STEPS.len() - 1;
+        // The short setup waits a moment to know what's missing; with nothing, straight to the tour.
+        if self.steps.is_none() {
+            self.steps = self.short_steps(cx);
+        }
+        let Some(steps) = self.steps.clone() else { return div().id("setup").size_full().into_any_element() };
+        if steps.is_empty() {
+            if !self.ending {
+                self.ending = true;
+                // After this frame: the window can't change what it shows while it draws.
+                cx.spawn(async move |this, cx| {
+                    let _ = this.update(cx, |_, cx| cx.emit(SetupEvent::Done));
+                })
+                .detach();
+            }
+            return div().id("setup").size_full().into_any_element();
+        }
+        let step = self.step.min(steps.len() - 1);
+        let name = steps[step];
+        // Counted without the welcome, which the short setup hasn't.
+        let counted: Vec<_> = steps.iter().filter(|step| **step != "welcome").collect();
+        let shown = counted.len();
+        let number = counted.iter().position(|counted| **counted == name).map_or(0, |at| at + 1);
         let (title, lead, body): (&str, &str, AnyElement) = match name {
             "welcome" => (
                 "Welcome to Akyba",
@@ -540,9 +614,9 @@ impl Render for Setup {
                 permission_rows(cx),
             ),
         };
-        let last = step + 1 == STEPS.len();
+        let last = step + 1 == steps.len();
         let lead = div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(lead);
-        let content = if step == 0 {
+        let content = if name == "welcome" {
             // Welcome: the mark, the title, a line and Start, one centred stack.
             div()
                 .w(px(COLUMN))
@@ -606,7 +680,7 @@ impl Render for Setup {
                                         // Smaller letters sit higher in the same box: this is the difference.
                                         .mt(px(2.5)) // off-scale: measured, the title's baseline less the count's
                                         .text_color(theme::color(color::INK_FAINT))
-                                        .child(format!("{step} of {shown}")),
+                                        .child(format!("{number} of {shown}")),
                                 ),
                         )
                         .child(lead),
@@ -626,10 +700,13 @@ impl Render for Setup {
                             )
                         })
                         .child(div().flex_1())
-                        .child(
-                            chrome::button("back", "← Back", None, false)
-                                .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
-                        )
+                        // Nothing to go back to from the first step (the short setup has no welcome).
+                        .when(step > 0, |row| {
+                            row.child(
+                                chrome::button("back", "← Back", None, false)
+                                    .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
+                            )
+                        })
                         .child(
                             chrome::button("forward", forward, Some("↩"), forward != "Skip")
                                 .on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
@@ -652,6 +729,7 @@ impl Render for Setup {
                 }
             }))
             .child(content)
+            .into_any_element()
     }
 }
 

@@ -29,6 +29,8 @@ pub struct Permissions {
     pub notifications: Given,
     pub full_disk: Given,
     pub developer_tools: Given,
+    /// macOS has answered at least once since Akyba started.
+    pub read: bool,
 }
 
 impl Global for Permissions {}
@@ -52,6 +54,7 @@ pub fn refresh(cx: &mut App) {
             let permissions = cx.global_mut::<Permissions>();
             permissions.full_disk = full_disk;
             permissions.developer_tools = developer_tools;
+            permissions.read = true;
             permissions.notifications = notifications;
             cx.refresh_windows();
         });

@@ -1,11 +1,14 @@
-//! First run: setup and the tour show once, on a Mac where Akyba has never saved its settings.
-//! Someone who already uses Akyba (an update, a move from Saturn) has a settings file and never
-//! sees them again; Help brings both back on asking.
+//! First run: setup and the tour. A Mac where Akyba has never saved its settings gets all of
+//! setup. Someone who used Akyba before this version of onboarding gets it once too, shortened to
+//! the steps that still need them; after that, never again unless Help brings it back.
 
 use std::path::Path;
 
 /// The file whose absence makes a start the first.
 pub const SETTINGS_FILE: &str = "settings.json";
+
+/// The version of onboarding: anyone who has seen an older one (or none) sees this one once.
+pub const VERSION: u32 = 1;
 
 /// Whether this start is the first: nothing saved in `data_dir` yet.
 #[must_use]
@@ -13,20 +16,78 @@ pub fn is_first_run(data_dir: &Path) -> bool {
     !data_dir.join(SETTINGS_FILE).exists()
 }
 
+/// What shows as Akyba opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Plan {
+    /// Nothing: onboarding was seen.
+    Nothing,
+    /// All of setup, then the tour: a new Mac.
+    Full,
+    /// The steps that still need doing, then the tour: someone who used Akyba before.
+    Short,
+}
+
+/// What shows as Akyba opens, from its settings folder and the onboarding version last seen.
+#[must_use]
+pub fn plan(data_dir: &Path, seen: u32) -> Plan {
+    if is_first_run(data_dir) {
+        Plan::Full
+    } else if seen < VERSION {
+        Plan::Short
+    } else {
+        Plan::Nothing
+    }
+}
+
+/// What someone who used Akyba before still lacks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "one yes or no per step of setup")]
+pub struct Lacks {
+    /// No agent is installed and logged in.
+    pub agent: bool,
+    /// No repository was ever added.
+    pub repository: bool,
+    /// No issue tracker is connected.
+    pub tracker: bool,
+    /// A permission Akyba can ask for isn't given.
+    pub permission: bool,
+}
+
+/// The short setup's steps, in order; none means straight to the tour.
+#[must_use]
+pub fn short_steps(lacks: Lacks) -> Vec<&'static str> {
+    [(lacks.agent, "agents"), (lacks.repository, "repo"), (lacks.tracker, "issues"), (lacks.permission, "permissions")]
+        .into_iter()
+        .filter_map(|(lacking, step)| lacking.then_some(step))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_new_mac_gets_setup() {
+    fn a_new_mac_gets_all_of_setup_and_the_tour() {
         let dir = tempfile::tempdir().expect("a temporary folder");
         assert!(is_first_run(dir.path()));
+        assert_eq!(plan(dir.path(), 0), Plan::Full);
     }
 
     #[test]
-    fn existing_settings_mean_no_setup_and_no_tour() {
+    fn someone_from_before_gets_the_short_setup_once() {
         let dir = tempfile::tempdir().expect("a temporary folder");
         std::fs::write(dir.path().join(SETTINGS_FILE), "{}").expect("settings written");
         assert!(!is_first_run(dir.path()));
+        assert_eq!(plan(dir.path(), 0), Plan::Short);
+        assert_eq!(plan(dir.path(), VERSION), Plan::Nothing);
+    }
+
+    #[test]
+    fn the_short_setup_has_only_what_is_missing() {
+        let lacks = Lacks { agent: false, repository: false, tracker: true, permission: true };
+        assert_eq!(short_steps(lacks), ["issues", "permissions"]);
+        assert_eq!(short_steps(Lacks::default()), Vec::<&str>::new());
+        let everything = Lacks { agent: true, repository: true, tracker: true, permission: true };
+        assert_eq!(short_steps(everything), ["agents", "repo", "issues", "permissions"]);
     }
 }

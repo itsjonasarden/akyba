@@ -44,6 +44,9 @@ pub struct Settings {
     /// First run's setup was started and not yet finished (Done, Skip all): it shows again on the
     /// next start. Never set for anyone who used Akyba before setup existed.
     pub setup_open: bool,
+    /// The version of onboarding last seen (`akyba_core::onboarding::VERSION`); below it, setup
+    /// and the tour show once on the next start.
+    pub onboarding_seen: u32,
     /// Akyba looks for a new version once a day by itself.
     pub check_for_updates: bool,
     pub appearance: AppearanceSetting,
@@ -327,6 +330,7 @@ impl Default for Settings {
             show_hints: true,
             hints_seen: Vec::new(),
             setup_open: false,
+            onboarding_seen: 0,
             check_for_updates: true,
             appearance: AppearanceSetting::System,
             theme: default_theme(),

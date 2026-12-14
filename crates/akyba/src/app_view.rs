@@ -34,9 +34,11 @@ impl AppView {
             Some(project) => view.open(&project, window, cx),
             None => window.focus(&view.focus, cx),
         }
-        // A first run shows setup, over the folder Akyba was started in if there was one.
-        if crate::onboarding::first_run() {
-            view.show_setup(window, cx);
+        // A first run shows setup, over the folder Akyba was started in if there was one; someone who
+        // used Akyba before gets the short one, once.
+        let plan = crate::onboarding::first_run();
+        if plan != akyba_core::onboarding::Plan::Nothing {
+            view.show_setup(plan, window, cx);
         }
         // A spike starts the tour (`AKYBA_TOUR=4`, the stop to show).
         crate::tour::spike_start(window);
@@ -44,9 +46,9 @@ impl AppView {
     }
 
     /// Shows setup: first run's, or again from Help → Getting started.
-    fn show_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_setup(&mut self, plan: akyba_core::onboarding::Plan, window: &mut Window, cx: &mut Context<Self>) {
         let project = self.workspace.as_ref().map(|workspace| workspace.read(cx).root().to_owned());
-        let setup = cx.new(|cx| crate::onboarding::Setup::new(project, window, cx));
+        let setup = cx.new(|cx| crate::onboarding::Setup::new(plan, project, window, cx));
         if let Some(workspace) = &self.workspace {
             let workspace = workspace.downgrade();
             setup.update(cx, |setup, _| setup.opened(workspace));
@@ -71,8 +73,8 @@ impl AppView {
                 }
             }
             SetupEvent::Done | SetupEvent::Skipped => {
-                // Finished: the next start isn't taken for the first.
-                crate::onboarding::mark_open(false);
+                // Seen: it doesn't show on its own again.
+                crate::onboarding::mark_seen();
                 self.setup = None;
                 if matches!(event, SetupEvent::Done) && self.workspace.is_some() {
                     crate::tour::start(window);
@@ -252,7 +254,9 @@ impl Render for AppView {
             .relative()
             .size_full()
             .bg(theme::color(color::GROUND))
-            .on_action(cx.listener(|this, _: &crate::help::GettingStarted, window, cx| this.show_setup(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::help::GettingStarted, window, cx| {
+                this.show_setup(akyba_core::onboarding::Plan::Full, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &crate::help::TakeTour, window, cx| {
                 if this.setup.is_none() && this.workspace.is_some() {
                     crate::tour::start(window);

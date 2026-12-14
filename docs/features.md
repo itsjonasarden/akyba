@@ -7,8 +7,7 @@ the menu bar lists them all. ⌘⇧P finds any of them by name.
 
 ## First run
 
-- **Setup**, the first time Akyba opens on a Mac (never for someone who already uses it, nor after
-  an update): one centred column of steps, each skippable, with Skip all. Your agents: Claude Code,
+- **Setup**, the first time Akyba opens on a Mac; someone who used Akyba before gets it once too, with only the steps they still need (an agent if none is ready, a repository if none was added, a tracker, permissions not yet given), and if nothing is missing, just the tour: one centred column of steps, each skippable, with Skip all. Your agents: Claude Code,
   Codex and Antigravity, each Ready, or Install or Log in, which runs the agent's own installer or
   login in a terminal under the rows, the command and its output in view; the row says Installing…
   and turns green when it's done (or Didn't install, with Try again). A repository: a recent one,
