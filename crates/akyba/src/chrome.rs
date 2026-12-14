@@ -404,6 +404,31 @@ pub fn track_item(id: impl Into<ElementId>, pressed: bool) -> gpui_kit::Stateful
         })
 }
 
+/// A row of a list that picks one (Settings' sections): a track item whose hover also fills, as
+/// hovered rows do elsewhere, since brighter words alone read as disabled. One hover style: GPUI
+/// allows one per element.
+pub fn list_item(id: impl Into<ElementId>, selected: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let item = div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(len(space::SPACE_2))
+        .h(len(CONTROL_HEIGHT))
+        .min_w(len(CONTROL_HEIGHT))
+        .rounded(theme::corner(radius::RADIUS_SM))
+        .text_scale(text::LABEL)
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .map(|item| raised(item, selected));
+    if selected {
+        item.relative().child(selection()).text_color(theme::color(color::INK))
+    } else {
+        item.text_color(theme::color(color::INK_MUTED))
+            .hover(|style| style.bg(theme::tone(tone::HOVER)).text_color(theme::color(color::INK)))
+    }
+}
+
 /// One of several things that are each on or off (a schedule's days): a square as tall as a
 /// control, so a row of them reads as one control. On is the selection's ink outline and fill with
 /// ink words; off is the control's outline, bare, with muted words. Square, its corners uncut: at

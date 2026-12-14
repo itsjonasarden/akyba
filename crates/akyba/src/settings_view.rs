@@ -2,7 +2,7 @@
 //! the section's settings on the right, each a title, a sentence and its control.
 
 use crate::workspace::Connection;
-use akyba_design::{color, radius, space, tone};
+use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
@@ -1831,9 +1831,7 @@ impl SettingsView {
                 nav = nav.child(div().h(px(1.)).my(len(space::SPACE_2)).bg(chrome::line::inside()));
             }
             nav = nav.child(
-                chrome::track_item(ElementId::Name(format!("section-{}", section.name()).into()), selected)
-                    // A hovered row fills as rows do elsewhere: brighter words alone read as disabled.
-                    .when(!selected, |row| row.hover(|style| style.bg(theme::tone(tone::HOVER))))
+                chrome::list_item(ElementId::Name(format!("section-{}", section.name()).into()), selected)
                     .justify_start()
                     .gap(len(space::SPACE_2))
                     .px(len(space::SPACE_2))
