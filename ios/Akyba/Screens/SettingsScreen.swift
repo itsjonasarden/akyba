@@ -91,10 +91,15 @@ private struct SettingRow<Control: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             control
         }
-        .padding(.horizontal, Spacing.edge)
+        // The control sits as far from the card's right edge as from its top and bottom: one
+        // inset all round it, the row tall enough to keep it.
+        .padding(.leading, Spacing.edge)
+        .padding(.trailing, controlInset)
         .padding(.vertical, Spacing.between)
-        .frame(minHeight: 48)
+        .frame(minHeight: Size.compactButton + 2 * controlInset)
     }
+
+    private var controlInset: CGFloat { 14 }
 }
 
 /// Light, dark, or as the phone is.
