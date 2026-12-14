@@ -28,6 +28,7 @@ pub enum Given {
 pub struct Permissions {
     pub notifications: Given,
     pub full_disk: Given,
+    pub developer_tools: Given,
 }
 
 impl Global for Permissions {}
@@ -40,7 +41,7 @@ pub fn refresh(cx: &mut App) {
     let (answer, heard) = async_channel::bounded(1);
     crate::notify::allowed(answer);
     cx.spawn(async move |cx| {
-        let full_disk = cx.background_spawn(async { full_disk_access() }).await;
+        let (full_disk, developer_tools) = cx.background_spawn(async { (full_disk_access(), developer_tools()) }).await;
         let notifications = match heard.recv().await {
             Ok(Some(true)) => Given::Yes,
             Ok(Some(false)) => Given::No,
@@ -50,6 +51,7 @@ pub fn refresh(cx: &mut App) {
         cx.update(|cx| {
             let permissions = cx.global_mut::<Permissions>();
             permissions.full_disk = full_disk;
+            permissions.developer_tools = developer_tools;
             permissions.notifications = notifications;
             cx.refresh_windows();
         });
@@ -67,6 +69,29 @@ fn full_disk_access() -> Given {
         Err(_) => Given::Unknown,
     }
 }
+
+/// Developer Tools, read from macOS's own record of what's allowed (the system's TCC database),
+/// which Akyba can read only once it has Full Disk Access: unknown until then.
+fn developer_tools() -> Given {
+    let answer = std::process::Command::new("sqlite3")
+        .args([
+            "-readonly",
+            "/Library/Application Support/com.apple.TCC/TCC.db",
+            "select auth_value from access where service = 'kTCCServiceDeveloperTool' and client = 'dev.akyba.workbench'",
+        ])
+        .output();
+    match answer {
+        Ok(output) if output.status.success() => match String::from_utf8_lossy(&output.stdout).trim() {
+            "2" => Given::Yes,
+            "" => Given::NotAsked,
+            _ => Given::No,
+        },
+        _ => Given::Unknown,
+    }
+}
+
+/// System Settings' pages, by the anchors this macOS knows (`com.apple.settings.PrivacySecurity.extension`'s).
+const PRIVACY: &str = "com.apple.settings.PrivacySecurity.extension";
 
 /// How wide a status is ("Not asked yet", the widest), so the rows' words wrap at one place and
 /// their buttons line up.
@@ -91,7 +116,7 @@ pub fn lines(cx: &App) -> Vec<Line> {
             control: match notifications {
                 Given::Yes => control(
                     status(true, "Allowed"),
-                    open("Notifications", "com.apple.Notifications-Settings.extension"),
+                    open("Notifications", "com.apple.Notifications-Settings.extension?id=dev.akyba.workbench"),
                 ),
                 Given::NotAsked => control(
                     status(false, "Not asked yet"),
@@ -102,12 +127,13 @@ pub fn lines(cx: &App) -> Vec<Line> {
                         })
                         .into_any_element(),
                 ),
-                Given::No => {
-                    control(status(false, "Off"), open("Notifications", "com.apple.Notifications-Settings.extension"))
-                }
+                Given::No => control(
+                    status(false, "Off"),
+                    open("Notifications", "com.apple.Notifications-Settings.extension?id=dev.akyba.workbench"),
+                ),
                 Given::Unknown => control(
                     status(false, "Only in Akyba.app"),
-                    open("Notifications", "com.apple.Notifications-Settings.extension"),
+                    open("Notifications", "com.apple.Notifications-Settings.extension?id=dev.akyba.workbench"),
                 ),
             },
         },
@@ -116,7 +142,7 @@ pub fn lines(cx: &App) -> Vec<Line> {
             detail: "Agents read and write files anywhere, without macOS asking for each folder.",
             control: control(
                 status(full_disk == Given::Yes, if full_disk == Given::Yes { "Allowed" } else { "Not yet" }),
-                open("Full Disk Access", "com.apple.preference.security?Privacy_AllFiles"),
+                open("Full Disk Access", &format!("{PRIVACY}?Privacy_AllFiles")),
             ),
         },
         Line {
@@ -124,15 +150,19 @@ pub fn lines(cx: &App) -> Vec<Line> {
             detail: "Finds your other Macs, and lets your phone find this one. macOS asks the first time.",
             control: control(
                 status(false, "Asked when needed"),
-                open("Local network", "com.apple.preference.security?Privacy_LocalNetwork"),
+                open("Local network", &format!("{PRIVACY}?privacy-localnetwork")),
             ),
         },
         Line {
             title: "Developer Tools",
-            detail: "Commands agents run start faster, as they do in Terminal.",
+            detail: "Commands agents run start faster, as in Terminal. Add Akyba with +, then turn it on.",
             control: control(
-                status(false, "Optional"),
-                open("Developer Tools", "com.apple.preference.security?Privacy_DevTools"),
+                if given.is_some_and(|given| given.developer_tools == Given::Yes) {
+                    status(true, "Allowed")
+                } else {
+                    status(false, "Optional")
+                },
+                open_developer_tools(),
             ),
         },
     ]
@@ -162,8 +192,28 @@ pub fn status(done: bool, words: &'static str) -> AnyElement {
         .into_any_element()
 }
 
+/// Developer Tools lists only the apps added to it with +: its page opens, and Akyba.app shows in
+/// Finder beside it, to drag into the list.
+fn open_developer_tools() -> AnyElement {
+    chrome::button("open-system-settings-developer-tools", "Open System Settings", None, false)
+        .on_click(|_, _, _| {
+            let page = format!("x-apple.systempreferences:{PRIVACY}?Privacy_DevTools");
+            let _ = std::process::Command::new("open").arg(page).spawn();
+            let app = std::env::current_exe().ok().and_then(|exe| {
+                exe.ancestors()
+                    .find(|dir| dir.extension().is_some_and(|extension| extension == "app"))
+                    .map(std::path::Path::to_path_buf)
+            });
+            if let Some(app) = app {
+                let _ = std::process::Command::new("open").arg("-R").arg(app).spawn();
+            }
+        })
+        .into_any_element()
+}
+
 /// System Settings, on the page for one permission.
-fn open(id: &'static str, pane: &'static str) -> AnyElement {
+fn open(id: &'static str, pane: &str) -> AnyElement {
+    let pane = pane.to_owned();
     chrome::button(
         gpui_kit::SharedString::from(format!("open-system-settings-{id}")),
         "Open System Settings",
