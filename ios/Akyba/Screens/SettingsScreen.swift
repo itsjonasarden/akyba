@@ -10,6 +10,7 @@ struct SettingsScreen: View {
     @AppStorage("notifyYourTurn") private var notifyYourTurn = true
     @AppStorage("liveActivity") private var liveActivity = true
     @AppStorage("tourDone") private var tourDone = false
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(spacing: 0) {
@@ -54,7 +55,8 @@ struct SettingsScreen: View {
 
                     SectionLabel(text: String(localized: "Help")).padding(.top, Spacing.edge)
                     VStack(spacing: 0) {
-                        Button { tourDone = false } label: {
+                        // Back to the Macs, where the list opens the first one and the tour starts on it.
+                        Button { tourDone = false; dismiss() } label: {
                             SettingRow(title: String(localized: "Take the tour"), detail: String(localized: "Shows on your Mac's screen")) {
                                 AkybaIcon(name: "chevron-right", size: IconSize.inline).foregroundStyle(theme.palette.inkFaint.color)
                             }

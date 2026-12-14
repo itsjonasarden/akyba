@@ -5,6 +5,7 @@ struct MacsScreen: View {
     @Environment(MacList.self) private var macs
     @Environment(\.theme) private var theme
     @State private var model = Model()
+    @AppStorage("tourDone") private var tourDone = false
 
     var body: some View {
         NavigationStack(path: $model.path) {
@@ -64,6 +65,15 @@ struct MacsScreen: View {
         }
         .tint(theme.palette.blue.color)
         .onAppear { model.openForTesting(macs) }
+        // Settings → Take the tour: open the first Mac, where the tour runs over its panes.
+        .onChange(of: tourDone) { _, done in
+            guard !done, let first = macs.macs.first else { return }
+            Task {
+                try? await Task.sleep(for: .milliseconds(400))
+                model.path = NavigationPath()
+                model.path.append(Route.mac(first))
+            }
+        }
         // A Mac's QR code read by the iPhone's own camera opens here.
         .onOpenURL { url in
             guard let link = AddLink(url) else { return }
