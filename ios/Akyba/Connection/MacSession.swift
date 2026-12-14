@@ -140,6 +140,14 @@ final class MacSession {
         Task { await socket?.close() }
     }
 
+    /// Tries again at once, for a connection that's lost or waiting to retry: after the phone
+    /// changed networks there's no point waiting out the back-off.
+    func retryNow() {
+        guard loop != nil, status != .connected, status != .refused, status != .waitingForAllow else { return }
+        stop()
+        start()
+    }
+
     /// Asks again after the Mac said no.
     func askAgain() {
         stop()

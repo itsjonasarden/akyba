@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import TailscaleKit
 import UIKit
 
@@ -36,7 +37,36 @@ final class Tailnet {
                 if Tailnet.shared.wanted { Tailnet.shared.start() }
             }
         }
+        monitor.pathUpdateHandler = { path in
+            let key = path.status == .satisfied
+                ? path.availableInterfaces.map { "\($0.type)" }.joined(separator: ",")
+                : "none"
+            Task { @MainActor in Tailnet.shared.pathChanged(to: key) }
+        }
+        monitor.start(queue: .main)
     }
+
+    /// A different network than before: start the node again on it, then let connections retry.
+    private func pathChanged(to key: String) {
+        defer { lastPath = key }
+        guard let lastPath, lastPath != key, key != "none", state == .running else { return }
+        stop()
+        start()
+        Task {
+            _ = await urlSession()
+            NotificationCenter.default.post(name: Self.networkChanged, object: nil)
+        }
+    }
+
+    /// Posted when the phone moves between networks (Wi-Fi and mobile data) and the node has
+    /// started again on the new one, so connections try at once instead of after their wait.
+    static let networkChanged = Notification.Name("akyba.tailnet.networkChanged")
+
+    /// Watches which network the phone is on: a switch leaves the node's sockets and its local
+    /// proxy on a path that's gone, and Tailscale takes a long time to notice by itself.
+    @ObservationIgnored private let monitor = NWPathMonitor()
+    /// The last path seen: its interfaces, and whether it worked.
+    @ObservationIgnored private var lastPath: String?
 
     /// Whether something asked for the node, so it comes back with the app.
     @ObservationIgnored private var wanted = false

@@ -24,6 +24,36 @@ actor Socket {
         task.resume()
         continuation.yield(.opened)
         Task { await receive() }
+        Task { await heartbeat() }
+    }
+
+    /// A connection whose network went away doesn't fail; it just goes quiet. So every few
+    /// seconds the socket pings the Mac, and an unanswered ping closes it, to be opened again.
+    private func heartbeat() async {
+        while !Task.isCancelled, task.state == .running {
+            try? await Task.sleep(for: .seconds(10))
+            guard task.state == .running else { return }
+            let answered = await withTaskGroup(of: Bool.self) { group in
+                group.addTask { [task] in
+                    await withCheckedContinuation { done in
+                        task.sendPing { error in done.resume(returning: error == nil) }
+                    }
+                }
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(5))
+                    return false
+                }
+                let first = await group.next() ?? false
+                group.cancelAll()
+                return first
+            }
+            if !answered {
+                task.cancel(with: .goingAway, reason: nil)
+                continuation.yield(.closed(reason: String(localized: "The connection went quiet.")))
+                continuation.finish()
+                return
+            }
+        }
     }
 
     func send(_ message: PhoneMessage) async {

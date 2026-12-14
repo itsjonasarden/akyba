@@ -59,6 +59,13 @@ final class MacList {
            let saved = try? JSONDecoder().decode([SavedMac].self, from: data) {
             macs = saved
         }
+        // After a switch between Wi-Fi and mobile data, every Mac tries again at once; a
+        // connection that was up drops on its own when its heartbeat goes unanswered.
+        NotificationCenter.default.addObserver(forName: Tailnet.networkChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.sessions.values.forEach { $0.retryNow() }
+            }
+        }
     }
 
     func session(for mac: SavedMac) -> MacSession {
