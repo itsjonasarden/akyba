@@ -63,6 +63,17 @@ struct SettingsScreen: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        if !macs.macs.contains(where: \.isDemo) {
+                            Hairline()
+                            // Akyba with made-up agents, for a look without a Mac at hand.
+                            Button { macs.addDemo(); dismiss() } label: {
+                                SettingRow(title: String(localized: "Try the demo Mac"), detail: String(localized: "Made-up agents, inside the app")) {
+                                    AkybaIcon(name: "chevron-right", size: IconSize.inline).foregroundStyle(theme.palette.inkFaint.color)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                     .panel()
                 }
