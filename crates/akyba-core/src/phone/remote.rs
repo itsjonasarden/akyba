@@ -526,6 +526,7 @@ mod tests {
                 model: Some("Opus 5.5".into()),
                 context: Some(10),
                 group: Some("/code/acme-api/.akyba-group-1".into()),
+                account: None,
             }],
             agents: vec!["claude", "codex"],
             default_agent: "claude",

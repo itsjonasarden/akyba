@@ -1328,8 +1328,14 @@ fn list_json(cx: &App) -> Option<String> {
             let waiting = waiting_for(&pane, cx);
             let id = pane_id(window, pane.tab);
             let group = workspace.phone_group_of(pane.tab).map(|group| group.to_string_lossy().into_owned());
+            // Which account its agent runs on, once that agent has more than one to tell apart.
+            let account = workspace.account_in(pane.tab).and_then(|(agent, id)| {
+                let name = crate::accounts::shown_name(agent, &id, workspace.settings())?;
+                Some(protocol::Account { id, name })
+            });
             protocol::Pane {
                 group,
+                account,
                 id: id.clone(),
                 repo: pane.repo.to_string_lossy().into_owned(),
                 name: pane.name,

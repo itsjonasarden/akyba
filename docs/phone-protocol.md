@@ -750,6 +750,8 @@ agent's own login, `name` tells accounts apart when there are several, `percent`
 `panes` carries `accounts` when an agent has more than one on the Mac: by the agent's name, each
 `{id, name, default?}`. `new_pane`, `start_named`, `start_ticket` and `start_pull_request` take
 `account`, one of those ids, to start on it; without one, the agent starts on the Mac's default.
+Each pane in `panes` carries `account` `{id, name}`, the account its agent runs on, when that agent
+has more than one on the Mac; with one, it's left out.
 
 ## Best of N
 

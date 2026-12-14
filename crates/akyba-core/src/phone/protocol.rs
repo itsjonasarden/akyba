@@ -716,6 +716,9 @@ pub struct Pane {
     /// The id of the group it's in, when it's in one; none in its repo's Ungrouped.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// The account its agent runs on, when that agent has more than one on the Mac.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<Account>,
 }
 
 /// A dev server a pane runs: its port on the Mac, and where the phone opens it.
@@ -1222,6 +1225,7 @@ mod tests {
                 model: Some("Opus 5.5".into()),
                 context: Some(10),
                 group: None,
+                account: None,
             }],
             agents: vec!["claude", "codex"],
             default_agent: "claude",
@@ -1627,6 +1631,29 @@ mod tests {
             serde_json::to_string(&limited).expect("serialises"),
             r#"{"limit":{"from":"Work","limit":"5-hour limit","to":[{"id":"main","name":"Personal"}]}}"#
         );
+    }
+
+    #[test]
+    fn a_pane_says_its_account_only_when_its_agent_has_several() {
+        let pane = |account: Option<Account>| Pane {
+            id: "1-2".into(),
+            repo: "/code/acme-web".into(),
+            name: "ABC-123".into(),
+            state: "working",
+            agent: Some("claude"),
+            waiting: None,
+            details: Details::default(),
+            servers: Vec::new(),
+            model: None,
+            context: None,
+            group: None,
+            account,
+        };
+        let on_work =
+            serde_json::to_value(pane(Some(Account { id: "a1b2c3".into(), name: "Work".into() }))).expect("serialises");
+        assert_eq!(on_work["account"], serde_json::json!({"id": "a1b2c3", "name": "Work"}));
+        let one_account = serde_json::to_value(pane(None)).expect("serialises");
+        assert!(one_account.get("account").is_none(), "left out when there's nothing to tell apart");
     }
 
     #[test]
