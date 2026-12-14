@@ -2088,11 +2088,17 @@ fn spike_forget(cx: &mut App) {
     .detach();
 }
 
-/// Where pushes go: Akyba's relay (`relay/`), named by `AKYBA_RELAY_URL` until it has a home of
-/// its own. Without one, nothing is pushed.
+/// Where pushes go: Akyba's relay (`relay/`) on Cloudflare. `AKYBA_RELAY_URL` points a test at
+/// another one, and an empty one turns pushes off.
 fn relay_url() -> Option<String> {
-    std::env::var("AKYBA_RELAY_URL").ok().map(|url| url.trim_end_matches('/').to_owned()).filter(|url| !url.is_empty())
+    match std::env::var("AKYBA_RELAY_URL") {
+        Ok(url) => Some(url.trim_end_matches('/').to_owned()).filter(|url| !url.is_empty()),
+        Err(_) => Some(RELAY_URL.to_owned()),
+    }
 }
+
+/// Akyba's own relay: it holds the push key, so it can't ship inside every copy of Akyba.
+const RELAY_URL: &str = "https://akyba-relay.akyba.workers.dev";
 
 /// Every pane of every window, as pushes see them.
 fn pane_views(cx: &App) -> Vec<push::PaneView> {
