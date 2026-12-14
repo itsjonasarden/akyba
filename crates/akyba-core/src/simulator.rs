@@ -399,9 +399,62 @@ pub fn screen(jpeg: &[u8], width: f64, height: f64, tree: Option<&Value>, why_no
     ], "isError": false })
 }
 
+/// Where a `screen` (width, height, in points) goes in a `room` of the given size: as large as
+/// fits with `margin` clear on every side, its own proportions kept, in the middle. Whole points,
+/// with the spare split evenly on each side, so it sits centred to the pixel. Returns
+/// (x, y, width, height) from the room's corner; none when the room has no space for it.
+pub fn fit(room: (f32, f32), screen: (f64, f64), margin: f32) -> Option<(f32, f32, f32, f32)> {
+    let (room_width, room_height) = (room.0.floor(), room.1.floor());
+    #[expect(clippy::cast_possible_truncation, reason = "a screen's proportions fit an f32")]
+    let ratio = (screen.1 / screen.0.max(1.)) as f32;
+    let (widest, tallest) = (room_width - margin * 2., room_height - margin * 2.);
+    if widest < 1. || tallest < 1. || ratio <= 0. {
+        return None;
+    }
+    let (mut width, mut height) = if widest * ratio <= tallest {
+        (widest, (widest * ratio).floor())
+    } else {
+        let width = (tallest / ratio).floor();
+        (width, (width * ratio).floor())
+    };
+    // An odd spare can't split into two whole halves: a point less takes it up.
+    let odd = |spare: f32| spare.rem_euclid(2.) > 0.5;
+    if odd(room_width - width) {
+        width -= 1.;
+    }
+    if odd(room_height - height) {
+        height -= 1.;
+    }
+    if width < 1. || height < 1. {
+        return None;
+    }
+    Some(((room_width - width) / 2., (room_height - height) / 2., width, height))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_screen_fits_whole_and_centred_with_even_spare() {
+        // A tall panel: the width decides; spare is even on both axes.
+        let (x, y, w, h) = fit((296., 900.), (402., 874.), 5.).expect("room enough");
+        assert_eq!((x, w), (5., 286.));
+        assert_eq!(x * 2. + w, 296.);
+        assert_eq!(y * 2. + h, 900.);
+        assert!(w.fract() == 0. && h.fract() == 0. && x.fract() == 0. && y.fract() == 0.);
+        // A short panel: the height decides, and the width shrinks to match.
+        let (x, y, w, h) = fit((296.5, 300.), (402., 874.), 5.).expect("room enough");
+        assert_eq!(y * 2. + h, 300.);
+        assert_eq!(x * 2. + w, 296.);
+        assert!(h <= 290. && w < 286.);
+    }
+
+    #[test]
+    fn no_room_no_screen() {
+        assert_eq!(fit((0., 0.), (402., 874.), 5.), None);
+        assert_eq!(fit((8., 900.), (402., 874.), 5.), None);
+    }
 
     fn tree() -> Value {
         json!({ "role": "AXApplication", "label": "Settings", "frame": [0, 0, 402, 874], "children": [

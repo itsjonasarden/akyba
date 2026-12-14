@@ -14,8 +14,8 @@ use akyba_core::simulator::Mark;
 use akyba_design::{color, space};
 use gpui_kit::{
     App, AppContext as _, Bounds, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseUpEvent, ObjectFit, ParentElement as _, PathBuilder, Pixels, Point, Render,
-    RenderImage, Styled as _, StyledImage as _, Task, Window, canvas, div, img, point, px,
+    MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, PathBuilder, Pixels, Point, Render, RenderImage,
+    Styled as _, Task, Window, canvas, div, point, px,
 };
 
 use crate::chrome;
@@ -62,8 +62,6 @@ pub struct SimulatorView {
     source: Option<Source>,
     /// Where the screen is drawn in the window, for turning a click into the simulator's points.
     screen: Rc<Cell<Bounds<Pixels>>>,
-    /// The panel's room, for the next frame.
-    room: Rc<Cell<Bounds<Pixels>>>,
     /// Where a press went down, in the simulator's points, and when.
     pressed: Option<((f64, f64), Instant)>,
     focus: FocusHandle,
@@ -84,7 +82,6 @@ impl SimulatorView {
             said: None,
             source: None,
             screen: Rc::default(),
-            room: Rc::default(),
             pressed: None,
             focus: cx.focus_handle(),
             reading: None,
@@ -316,27 +313,6 @@ impl Focusable for SimulatorView {
     }
 }
 
-/// Where a `width` × `height` screen goes in `room`: as large as fits, in the middle.
-fn placed(room: Bounds<Pixels>, width: f64, height: f64) -> Bounds<Pixels> {
-    let (room_width, room_height) = (f32::from(room.size.width), f32::from(room.size.height));
-    #[expect(clippy::cast_possible_truncation, reason = "a screen's points fit an f32")]
-    let ratio = (width / height.max(1.)) as f32;
-    let (w, h) = if room_width / room_height.max(1.) > ratio {
-        (room_height * ratio, room_height)
-    } else {
-        (room_width, room_width / ratio.max(0.01))
-    };
-    // A room already the screen's shape, give or take a point of rounding, is filled: the screen
-    // then sits where its room does, to the pixel.
-    if (room_width - w).abs() < 1.5 && (room_height - h).abs() < 1.5 {
-        return room;
-    }
-    Bounds::new(
-        point(room.origin.x + px((room_width - w) / 2.), room.origin.y + px((room_height - h) / 2.)),
-        gpui_kit::size(px(w), px(h)),
-    )
-}
-
 impl Render for SimulatorView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(simulator) = self.simulator.clone() else {
@@ -351,56 +327,20 @@ impl Render for SimulatorView {
                 .child("Choose a simulator for this pane in its ⋯ menu, under Simulator.")
                 .into_any_element();
         };
-        let room = self.room.get();
-        let screen = placed(room, simulator.width, simulator.height);
-        self.screen.set(screen);
-        let local = Bounds::new(point(screen.origin.x - room.origin.x, screen.origin.y - room.origin.y), screen.size);
-        let scale = f32::from(screen.size.width) / f32::max(1., to_f32(simulator.width));
         let marks: Vec<(Mark, f32)> = self
             .marks
             .iter()
             .map(|(mark, at)| (*mark, 1. - at.elapsed().as_secs_f32() / FADES.as_secs_f32()))
             .filter(|(_, left)| *left > 0.)
             .collect();
-        let room_cell = Rc::clone(&self.room);
-        let mut body = div().id("simulator-screen").relative().flex_1().min_h_0().child(
-            // The panel's room, for the next frame; a new size draws that frame now.
-            canvas(
-                move |bounds, window, _| {
-                    if room_cell.get() != bounds {
-                        room_cell.set(bounds);
-                        window.refresh();
-                    }
-                },
-                |_, (), _, _| {},
-            )
-            .absolute()
-            .size_full(),
-        );
-        if self.frame.is_some() {
-            // A hairline round the screen, so a light app's edge reads against a light panel.
-            body = body.child(
-                div()
-                    .absolute()
-                    .left(local.origin.x - px(1.))
-                    .top(local.origin.y - px(1.))
-                    .w(local.size.width + px(2.))
-                    .h(local.size.height + px(2.))
-                    .border_1()
-                    .border_color(chrome::line::inside()),
-            );
-        }
-        if let Some(frame) = self.frame.clone() {
-            body = body.child(
-                img(frame)
-                    .absolute()
-                    .left(local.origin.x)
-                    .top(local.origin.y)
-                    .w(local.size.width)
-                    .h(local.size.height)
-                    .object_fit(ObjectFit::Fill),
-            );
-        }
+        // The screen is placed as it's painted, from the bounds this frame gives it: never from a
+        // size learned a frame before, which a frame nothing redraws would keep.
+        let mut body = div().id("simulator-screen").relative().flex_1().min_h_0().size_full().child(screen_layer(
+            self.frame.clone(),
+            marks,
+            (simulator.width, simulator.height),
+            Rc::clone(&self.screen),
+        ));
         if self.frame.is_none() {
             body = body.child(
                 div()
@@ -414,7 +354,6 @@ impl Render for SimulatorView {
                     .child("Waiting for the simulator…"),
             );
         }
-        body = body.child(marks_layer(marks, scale, local));
         div()
             .id("simulator-view")
             .track_focus(&self.focus)
@@ -437,16 +376,38 @@ fn to_f32(value: f64) -> f32 {
     value as f32
 }
 
-/// The agent's marks, drawn over the screen at `local` (in the body), `scale` panel pixels to a
-/// simulator point.
-fn marks_layer(marks: Vec<(Mark, f32)>, scale: f32, local: Bounds<Pixels>) -> impl IntoElement {
+/// The screen, its hairline and the agent's marks, painted where they fit in this frame's bounds:
+/// as large as fits clear of the card's padding, centred to the pixel. Where it went is kept in
+/// `placed`, for turning a click into the simulator's points.
+fn screen_layer(
+    frame: Option<Arc<RenderImage>>,
+    marks: Vec<(Mark, f32)>,
+    simulator: (f64, f64),
+    placed: Rc<Cell<Bounds<Pixels>>>,
+) -> impl IntoElement {
     let blue = theme::color(color::BLUE);
+    let edge = chrome::line::inside();
     canvas(
         |_, _, _| (),
         move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
-            let at = |x: f64, y: f64| {
-                point(bounds.origin.x + px(to_f32(x) * scale), bounds.origin.y + px(to_f32(y) * scale))
+            let room = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            // Clear of the card's padding, and of the hairline's own point.
+            let Some((x, y, width, height)) = akyba_core::simulator::fit(room, simulator, space::SPACE_1 + 1.) else {
+                return;
             };
+            let origin = point(bounds.origin.x.floor() + px(x), bounds.origin.y.floor() + px(y));
+            let screen = Bounds::new(origin, gpui_kit::size(px(width), px(height)));
+            placed.set(screen);
+            let Some(frame) = &frame else { return };
+            // A hairline round the screen, so a light app's edge reads against a light panel.
+            let around = Bounds::new(
+                point(origin.x - px(1.), origin.y - px(1.)),
+                gpui_kit::size(px(width + 2.), px(height + 2.)),
+            );
+            window.paint_quad(gpui_kit::outline(around, edge, gpui_kit::BorderStyle::Solid));
+            let _ = window.paint_image(screen, screen, 0.0.into(), Arc::clone(frame), 0, false);
+            let scale = width / f32::max(1., to_f32(simulator.0));
+            let at = |x: f64, y: f64| point(origin.x + px(to_f32(x) * scale), origin.y + px(to_f32(y) * scale));
             for (mark, left) in &marks {
                 let tint = blue.opacity(*left);
                 let (end, line) = match *mark {
@@ -475,8 +436,5 @@ fn marks_layer(marks: Vec<(Mark, f32)>, scale: f32, local: Bounds<Pixels>) -> im
         },
     )
     .absolute()
-    .left(local.origin.x)
-    .top(local.origin.y)
-    .w(local.size.width)
-    .h(local.size.height)
+    .size_full()
 }

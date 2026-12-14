@@ -715,9 +715,6 @@ struct SidebarSimulator {
     hidden: bool,
     /// The simulator being read for the view, so a render doesn't read it twice.
     reading: Option<String>,
-    /// The room under the Simulator tab's row as last drawn, for the screen's size at the phone's
-    /// proportions.
-    room: std::rc::Rc<std::cell::Cell<gpui_kit::Size<Pixels>>>,
 }
 
 /// A menu opened from a button (see `menu`): New agent's arrow, a pane's ⋯, or the repo's ⋯.
@@ -5380,33 +5377,12 @@ impl Workspace {
         let shown = &self.sidebar_simulator;
         let tab = shown.tab?;
         let view = shown.view.clone()?;
-        let (name, runtime, ratio, said) = {
+        let (name, runtime, said) = {
             let read = view.read(cx);
             let simulator = read.simulator()?;
-            #[expect(clippy::cast_possible_truncation, reason = "a screen's proportions fit an f32")]
-            let ratio = (simulator.height / simulator.width.max(1.)) as f32;
-            (simulator.name.clone(), simulator.runtime.clone(), ratio, read.said().map(str::to_owned))
+            (simulator.name.clone(), simulator.runtime.clone(), read.said().map(str::to_owned))
         };
         let pinned = shown.pinned;
-        // The room under the row, as last drawn. The screen keeps a margin as wide as the card's
-        // padding, and its 1pt hairline, clear of every edge; in whole points, and even spare on each
-        // axis, so it sits in the middle to the pixel.
-        let room = shown.room.get();
-        let (room_width, room_height) = (f32::from(room.width).floor(), f32::from(room.height).floor());
-        let (widest, tallest) = (room_width - space::SPACE_1 * 2. - 2., room_height - space::SPACE_1 * 2. - 2.);
-        let (mut screen_width, mut screen_height) = if widest * ratio <= tallest {
-            (widest, (widest * ratio).floor())
-        } else {
-            let width = (tallest / ratio.max(0.01)).floor();
-            (width, (width * ratio).floor())
-        };
-        let odd = |spare: f32| spare.round().rem_euclid(2.) > 0.5;
-        if odd(room_width - screen_width) {
-            screen_width -= 1.;
-        }
-        if odd(room_height - screen_height) {
-            screen_height -= 1.;
-        }
         let home = view.clone();
         let row = div()
             .flex()
@@ -5446,27 +5422,8 @@ impl Workspace {
                     .tooltip(chrome::tip_for("Close the simulator view (it keeps running)", ShowSimulator))
                     .on_click(cx.listener(|this, _, _, cx| this.close_simulator_tab(cx))),
             );
-        // The room under the row, measured as it's drawn, sizes the screen.
-        let measured = std::rc::Rc::clone(&self.sidebar_simulator.room);
-        let measure = gpui_kit::canvas(
-            move |bounds, window, _| {
-                if measured.replace(bounds.size) != bounds.size {
-                    window.refresh();
-                }
-            },
-            |_, (), _, _| {},
-        )
-        .absolute()
-        .size_full();
-        let body = div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(measure)
-            .child(div().flex_none().w(px(screen_width.max(40.))).h(px(screen_height.max(80.))).child(view));
+        // The room under the row is the view's: it places the screen in it as it paints.
+        let body = div().flex_1().min_h_0().child(view);
         let card = chrome::panel()
             .pb(len(space::SPACE_1))
             .gap(len(space::SPACE_1))
