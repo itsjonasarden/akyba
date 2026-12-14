@@ -10,7 +10,7 @@
    Nested corners: inner radius = outer radius - inset, from the outside in: the macOS window (about
    16), 6px gap, cards and tracks (radius-md 10), 4px padding, controls (radius-sm 6). Floating
    dialogs are radius-lg 14 with 8px padding. Every control is 28px tall. */
-@import url('https://fonts.googleapis.com/css2?family=Urbanist:wght@300;400;500;600&family=JetBrains+Mono:wght@400;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap');
 
 :root,
 [data-theme='dark'] {
