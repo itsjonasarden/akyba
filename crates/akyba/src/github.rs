@@ -75,6 +75,32 @@ pub fn known_ready() -> bool {
 
 static READY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
+/// Which repos have a remote on GitHub, once asked: a repo only on this Mac has no pull requests.
+static ON_GITHUB: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, bool>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Whether the repo at `root` has a remote on GitHub, asked of git (not on the main thread), and
+/// kept for `on_github`. A spike's made-up pull requests count as on GitHub.
+pub fn has_github_remote(root: &Path) -> bool {
+    let on = made_up()
+        || Command::new("git").arg("-C").arg(root).args(["remote", "-v"]).output().is_ok_and(|output| {
+            String::from_utf8_lossy(&output.stdout).lines().any(|line| {
+                line.split_whitespace()
+                    .nth(1)
+                    .is_some_and(|url| akyba_core::github_issues::repo_of_remote(url).is_some())
+            })
+        });
+    if let Ok(mut known) = ON_GITHUB.lock() {
+        known.insert(root.to_owned(), on);
+    }
+    on
+}
+
+/// What `has_github_remote` found for `root`, without asking: `None` until it has been.
+pub fn on_github(root: &Path) -> Option<bool> {
+    ON_GITHUB.lock().ok().and_then(|known| known.get(root).copied())
+}
+
 fn made_up() -> bool {
     std::env::var_os("AKYBA_FAKE_PULL_REQUESTS").is_some()
 }

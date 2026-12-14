@@ -2104,7 +2104,10 @@ impl Workspace {
     /// The repo's open pull requests under the files, foldable: a header (a chevron, "Pull requests"
     /// and the count) that folds it, and the list, as tall as its pull requests up to eight.
     fn render_pull_requests_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let view = self.pull_requests_view.clone().filter(|_| crate::github::known_ready())?;
+        // Hidden while `gh` isn't signed in, and for a repo with no remote on GitHub.
+        let view = self.pull_requests_view.clone().filter(|view| {
+            crate::github::known_ready() && crate::github::on_github(&view.read(cx).repo) != Some(false)
+        })?;
         Some(self.pull_requests_section(view, cx))
     }
 

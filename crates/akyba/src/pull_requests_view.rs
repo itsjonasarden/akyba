@@ -68,7 +68,14 @@ impl PullRequestsView {
     pub fn new(workspace: WeakEntity<Workspace>, repo: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let asked = repo.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let found = cx.background_spawn(async move { crate::github::open_pull_requests(&asked) }).await;
+            // A repo with no remote on GitHub has no pull requests to ask for: its section hides.
+            let found = cx
+                .background_spawn(async move {
+                    crate::github::has_github_remote(&asked)
+                        .then(|| crate::github::open_pull_requests(&asked))
+                        .flatten()
+                })
+                .await;
             // A spike's start waits for its made-up agents, so the new pane stays its own.
             if std::env::var_os("AKYBA_START_PR").is_some() {
                 cx.background_executor().timer(std::time::Duration::from_secs(4)).await;
@@ -91,6 +98,8 @@ impl PullRequestsView {
                     let _ =
                         this.workspace.update(cx, |workspace, cx| workspace.start_pull_request(pr, agent, window, cx));
                 }
+                // The sidebar shows the section or not by what was found: it draws again.
+                let _ = this.workspace.update(cx, |_, cx| cx.notify());
                 cx.notify();
             });
         })

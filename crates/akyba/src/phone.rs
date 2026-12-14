@@ -1320,7 +1320,8 @@ fn list_json(cx: &App) -> Option<String> {
                     .into_iter()
                     .map(|(key, name)| protocol::GroupRow { id: key.to_string_lossy().into_owned(), name })
                     .collect();
-                let pull_requests = crate::github::known_ready();
+                // The phone hides a repo's pull requests too when it isn't on GitHub.
+                let pull_requests = crate::github::known_ready() && crate::github::on_github(repo) != Some(false);
                 repos.push(protocol::Repo { id, name, tracker, groups, pull_requests });
             }
         }
