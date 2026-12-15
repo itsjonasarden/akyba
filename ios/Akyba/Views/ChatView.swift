@@ -142,7 +142,8 @@ private struct ToolSteps: View {
     let pictures: Pictures
 
     var body: some View {
-        let hidden = open ? 0 : max(0, turns.count - 5)
+        let scripted = turns.contains { $0.id == Scripted.expandedStep }
+        let hidden = open || scripted ? 0 : max(0, turns.count - 5)
         VStack(alignment: .leading, spacing: 6) {
             if hidden > 0 {
                 Button { open = true } label: {
@@ -176,9 +177,15 @@ private struct ToolRow: View {
     @Environment(\.theme) private var theme
     /// The step's words as Dynamic Type sets them, for where their capitals' middle is.
     @ScaledMetric(relativeTo: .footnote) private var wordSize: CGFloat = 13
-    @State private var expanded = false
+    @State private var expanded: Bool
     let turn: Conversation.Turn
     let openFile: (String) -> Void
+
+    init(turn: Conversation.Turn, openFile: @escaping (String) -> Void) {
+        self.turn = turn
+        self.openFile = openFile
+        _expanded = State(initialValue: Scripted.expandedStep == turn.id)
+    }
 
     var body: some View {
         let tint: Color = switch turn.status {

@@ -31,6 +31,10 @@ actor DemoMac: MacLink {
     }
 
     func open() {
+        #if DEBUG
+        let gone = Scripted.mac == .unreachable || (Scripted.mac == .offline && ScriptedMac.wentAway)
+        if gone { return close() }
+        #endif
         continuation.yield(.opened)
     }
 
@@ -48,6 +52,9 @@ actor DemoMac: MacLink {
     }
 
     func send(_ message: PhoneMessage) async {
+        #if DEBUG
+        if await scripted(message) { return }
+        #endif
         switch message {
         case .hello, .pair:
             emit(["type": "paired", "token": "demo"])
@@ -143,6 +150,33 @@ actor DemoMac: MacLink {
         }
     }
 
+    #if DEBUG
+    /// What a script has the Mac do instead (`Scripted.mac`, `Scripted.simulator`); whether it did.
+    private func scripted(_ message: PhoneMessage) async -> Bool {
+        switch (message, Scripted.mac) {
+        case (.hello, .waiting): emit(["type": "unpaired"])
+        case (.pair, .waiting): break
+        case (.hello, .refused), (.pair, .refused): emit(["type": "refused"])
+        case (.hello, .offline), (.pair, .offline):
+            emit(["type": "welcome", "mac": String(localized: "Demo Mac")])
+            sendPanes()
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                ScriptedMac.goAway()
+                self.close()
+            }
+        case (.changes(let pane, let scope), .many):
+            emit(["type": "changes", "pane": pane, "scope": scope.rawValue, "files": [[String: Any]](), "conflicts": ["operation": "merge", "said": "A merge of main into abc-123-round-vat stopped on them.", "files": ["a.ts", "b.ts"]]])
+        case (.simulators, _) where Scripted.simulator:
+            emit(["type": "simulators", "simulators": [ScriptedMac.simulator], "control": true])
+        case (.sim(let udid, true, _), _) where Scripted.simulator:
+            if let frame = ScriptedMac.simulatorFrame() { continuation.yield(.bytes(pane: "sim:" + udid, frame)) }
+        default: return false
+        }
+        return true
+    }
+    #endif
+
     // MARK: Making things up
 
     private func sendConversation(_ pane: String) {
@@ -160,6 +194,12 @@ actor DemoMac: MacLink {
 
     private func sendPanes() {
         let tracker: Any = Scripted.tickets ? "Linear" : NSNull()
+        #if DEBUG
+        if let mac = Scripted.mac, [.empty, .quiet, .many].contains(mac) {
+            let panes = mac == .many ? ScriptedMac.panes() : []
+            return emit(["type": "panes", "agents": ["claude", "codex"], "default_agent": "claude", "panes": panes, "repos": mac == .empty ? [] : mac == .quiet ? [["id": "/demo/acme-web", "name": "acme-web"]] : ScriptedMac.repos])
+        }
+        #endif
         emit(["type": "panes", "agents": ["claude", "codex"], "default_agent": "claude", "panes": panes, "repos": [
             ["id": "/demo/acme-web", "name": "acme-web", "tracker": tracker, "pull_requests": true, "groups": [["id": "/demo/acme-web/billing", "name": String(localized: "Billing")]]],
             ["id": "/demo/acme-api", "name": "acme-api", "pull_requests": true],

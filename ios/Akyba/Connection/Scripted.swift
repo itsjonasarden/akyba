@@ -1,13 +1,33 @@
 import Foundation
 
-/// What a script asks for at launch, for screenshots of what only a tap or a real limit shows:
-/// `-akybaDemoMac YES` adds the demo Mac, `-akybaFakeTickets YES` gives it issues,
+/// What a script asks for at launch, for screenshots of what only a tap, a real Mac or a real limit
+/// shows: `-akybaDemoMac YES` adds the demo Mac, `-akybaFakeTickets YES` gives it issues,
 /// `-akybaFakeLimit near|hit` has its first pane's account nearly or wholly used up,
-/// `-akybaTourStop 3` starts the tour at its third card. Debug builds only: a release has none.
+/// `-akybaTourStop 3` starts the tour at its third card. `-akybaFakeMac` has the demo Mac wait to be
+/// allowed, refuse, drop, stay out of reach, or hold nothing, only repositories, or more than fits
+/// (`waiting|refused|offline|unreachable|empty|quiet|many`), `-akybaFakeSimulator YES` runs a
+/// simulator on it, `-akybaExpandStep t4` opens that step of its conversation, and
+/// `-akybaFakeTailnet starting|login|approval|alone|running|failed` stands in for Tailscale, which
+/// then never starts. Debug builds only: a release has none.
 nonisolated enum Scripted {
+    /// How the demo Mac behaves instead of as usual.
+    enum Mac: String {
+        case waiting, refused, offline, unreachable, empty, quiet, many
+    }
+
+    /// Where Tailscale is, instead of asking it.
+    enum Tailnet: String {
+        case starting, login, approval, alone, running, failed
+    }
+
     static var demoMac: Bool { word("akybaDemoMac") == "YES" }
     static var tickets: Bool { word("akybaFakeTickets") == "YES" }
+    static var simulator: Bool { word("akybaFakeSimulator") == "YES" }
     static var limit: String? { word("akybaFakeLimit") }
+    static var mac: Mac? { word("akybaFakeMac").flatMap(Mac.init(rawValue:)) }
+    static var tailnet: Tailnet? { word("akybaFakeTailnet").flatMap(Tailnet.init(rawValue:)) }
+    /// The conversation's step that shows its output or its diff from the start.
+    static var expandedStep: String? { word("akybaExpandStep") }
     /// The tour's first card, from 0.
     static var tourStop: Int { max((word("akybaTourStop").flatMap(Int.init) ?? 1) - 1, 0) }
 
@@ -19,3 +39,72 @@ nonisolated enum Scripted {
         #endif
     }
 }
+
+#if DEBUG
+import Synchronization
+import UIKit
+
+/// What the demo Mac holds for `-akybaFakeMac many`: long names, a dozen panes in every state, counts
+/// of two digits, each question an agent can ask; and the simulator it runs when asked for one.
+nonisolated enum ScriptedMac {
+    /// Whether the demo Mac already went away once (`-akybaFakeMac offline`): it stays away.
+    private static let away = Mutex(false)
+    static var wentAway: Bool { away.withLock { $0 } }
+    static func goAway() { away.withLock { $0 = true } }
+
+    static var repos: [[String: Any]] { [
+        ["id": "/demo/acme-web", "name": "acme-web-storefront-and-customer-portal", "tracker": "Linear", "pull_requests": true, "groups": [
+            ["id": "/demo/acme-web/billing", "name": "Billing, invoices and everything about VAT"],
+            ["id": "/demo/acme-web/empty", "name": "Nothing here yet"],
+        ]],
+        ["id": "/demo/acme-api", "name": "acme-api", "pull_requests": true, "groups": [["id": "/demo/acme-api/hooks", "name": "Webhooks"]]],
+        ["id": "/demo/acme-docs", "name": "acme-docs"],
+    ] }
+
+    static func panes() -> [[String: Any]] {
+        let link = "https://example.com"
+        let work: [String: Any] = [
+            "ticket": ["key": "ABC-123", "title": "Round VAT half up", "status": "Waiting for the design review", "status_color": "#4194f6", "url": link],
+            "pull_request": ["number": 12166, "title": "Round VAT half up on invoices", "url": link, "state": "open", "checks": "failed", "failed": ["test", "lint"], "preview": ["name": "acme-web", "url": link]],
+            "review_comments": 12,
+            "checks": [["name": "test", "state": "failed"], ["name": "lint", "state": "failed"]],
+        ]
+        var panes: [[String: Any]] = [
+            pane(1, "Round VAT half up on every invoice, credit note and reminder", "needs_you", waiting: ["kind": "question", "text": "Which rounding should credit notes use when the invoice they belong to was rounded the old way?", "choices": [
+                ["key": "1", "label": "The old way, so the two add up to zero"],
+                ["key": "2", "label": "The new way, with a line that says what the difference is"],
+                ["key": "3", "label": "Something else"],
+            ]], details: work),
+            pane(2, "Remember the last filter", "needs_you", waiting: ["kind": "question", "text": "Should the filter be remembered per person or per browser?", "choices": [[String: Any]]()]),
+            pane(3, "Retry failed webhooks", "error", waiting: ["kind": "failed", "text": "The connection to the model was lost."]),
+            pane(4, "Export invoices as CSV", "your_turn", waiting: ["kind": "done", "text": "The export streams now, so a year of invoices no longer runs out of memory."], details: ["review_comments": 3]),
+        ]
+        for number in 5...15 { panes.append(pane(number, "Task \(number)", "working", group: "/demo/acme-web/billing")) }
+        panes.append(pane(16, "Deliveries", "idle", repo: "/demo/acme-api", group: "/demo/acme-api/hooks"))
+        return panes
+    }
+
+    /// A made-up phone's screen, plain enough to be nobody's app.
+    static var simulator: [String: Any] { ["udid": "demo-sim", "name": "iPhone 17 Pro", "runtime": "iOS 26.3", "width": 402, "height": 874, "pane": "demo-2"] }
+
+    static func simulatorFrame() -> Data? {
+        let size = CGSize(width: 402, height: 874)
+        return UIGraphicsImageRenderer(size: size).image { context in
+            UIColor(white: 0.97, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            "Invoices".draw(at: CGPoint(x: 20, y: 80), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 34)])
+            for row in 0..<9 {
+                UIColor.white.setFill()
+                context.fill(CGRect(x: 20, y: 140 + row * 72, width: 362, height: 60))
+                "Invoice \(1041 + row)".draw(at: CGPoint(x: 36, y: 160 + row * 72), withAttributes: [.font: UIFont.systemFont(ofSize: 17)])
+            }
+        }.jpegData(compressionQuality: 0.8)
+    }
+
+    private static func pane(_ number: Int, _ name: String, _ state: String, repo: String = "/demo/acme-web", waiting: [String: Any]? = nil, group: String? = nil, details: [String: Any] = [:]) -> [String: Any] {
+        var pane: [String: Any] = ["id": "demo-\(number)", "repo": repo, "name": name, "state": state, "agent": number % 3 == 0 ? "codex" : "claude", "waiting": waiting ?? NSNull(), "details": details]
+        if let group { pane["group"] = group }
+        return pane
+    }
+}
+#endif

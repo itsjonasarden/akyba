@@ -84,6 +84,9 @@ final class Tailnet {
 
     /// Starts the node if it isn't already; what it needs next shows in `state`.
     func start() {
+        #if DEBUG
+        if let scripted = Scripted.tailnet { return pretend(scripted) }
+        #endif
         wanted = true
         switch state {
         case .off, .failed: break
@@ -182,6 +185,25 @@ final class Tailnet {
         default: break
         }
     }
+
+    #if DEBUG
+    /// Shows where a script says Tailscale is, without starting it (`Scripted.tailnet`).
+    private func pretend(_ scripted: Scripted.Tailnet) {
+        switch scripted {
+        case .starting: state = .starting
+        case .login: if let url = URL(string: "https://example.com") { state = .needsLogin(url) }
+        case .approval: state = .needsApproval
+        case .failed: state = .failed("the control server didn't answer")
+        case .alone: state = .running
+        case .running:
+            state = .running
+            macs = [
+                TailnetMac(name: "Studio", host: "studio.example.ts.net", online: true),
+                TailnetMac(name: "Sam's MacBook Pro in the office", host: "akyba-sam-s-macbook-pro-in-the-office.example.ts.net", online: false),
+            ]
+        }
+    }
+    #endif
 
     /// How this phone is named on the tailnet: "akyba-iphone", "akyba-ipad".
     private static var hostName: String {

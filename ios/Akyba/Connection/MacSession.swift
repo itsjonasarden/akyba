@@ -721,7 +721,7 @@ extension MacSession {
             turn.output = output
             return turn
         }
-        let turns = [
+        var turns = [
             turn("u1", .you, "The filter on the invoices page drops archived rows. Can you fix it and add a test?"),
             turn("t1", .tool, "Read src/invoices/filter.ts", tool: "Read", path: "src/invoices/filter.ts"),
             turn("t2", .tool, "Grep \"archived\" in src", tool: "Grep"),
@@ -734,6 +734,17 @@ extension MacSession {
             turn("t8", .tool, "pnpm test invoices", tool: "Bash", status: .running),
             turn("a2", .agent, "## Done\n\nArchived rows now stay when **Show archived** is on. The test covers both states, and the suite passes. See [the preview](http://localhost:5173/invoices)."),
         ]
+        if let edit = turns.firstIndex(where: { $0.id == "t4" }) {
+            turns[edit].diff = [
+                .init(kind: .context, text: "export function keep(rows: Invoice[], options: FilterOptions) {"),
+                .init(kind: .removed, text: "  return rows.filter((row) => !row.archived)"),
+                .init(kind: .added, text: "  if (options.showArchived) {"),
+                .init(kind: .added, text: "    return rows"),
+                .init(kind: .added, text: "  }"),
+                .init(kind: .added, text: "  return rows.filter((row) => !row.archived)"),
+                .init(kind: .context, text: "}"),
+            ]
+        }
         var subagent = turn("t9", .tool, "Task: Check other filters for the same bug", tool: "Task", status: .running)
         subagent.subagent = "sa1"
         var chat = Conversation(pane: pane, agent: .claude, turns: turns.dropLast() + [subagent, turns[turns.count - 1]], earlier: nil, truncatedTurns: [])
