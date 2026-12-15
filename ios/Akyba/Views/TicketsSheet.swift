@@ -65,7 +65,6 @@ struct TicketsSheet: View {
                 .padding(.bottom, Spacing.group)
             }
         }
-        .background(theme.palette.ground.color)
         .onAppear {
             session.askTickets(repo.id)
         }

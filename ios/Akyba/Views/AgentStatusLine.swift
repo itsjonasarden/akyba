@@ -94,7 +94,7 @@ struct SubagentsSheet: View {
             .navigationDestination(item: $opened) { agent in
                 SubagentScreen(pane: pane, agent: agent, session: session, openFile: openFile)
             }
-            .background(theme.palette.ground.color)
+            .background(theme.palette.surfaceRaised.color)
         }
     }
 }
@@ -175,7 +175,7 @@ struct SubagentScreen: View {
             .padding(Spacing.edge)
         }
         .defaultScrollAnchor(.bottom)
-        .background(theme.palette.ground.color)
+        .background(theme.palette.surfaceRaised.color)
         .navigationTitle(live.type)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: agent.id) {
