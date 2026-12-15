@@ -74,7 +74,9 @@ struct SubagentsSheet: View {
     let agents: [Subagent]
     let session: MacSession
     let openFile: (String) -> Void
-    @State private var opened: Subagent?
+    /// The one whose conversation shows; kept by the screen, whose sheet is tall for one and only as
+    /// tall as its rows for the list.
+    @Binding var opened: Subagent?
 
     var body: some View {
         // Not a NavigationStack: one inside the app's own takes its place, and the screen under the
@@ -82,18 +84,18 @@ struct SubagentsSheet: View {
         if let opened {
             SubagentScreen(pane: pane, agent: opened, session: session, openFile: openFile) { self.opened = nil }
         } else {
-            ScrollView {
-                VStack(spacing: 0) {
-                    let sorted = agents.filter { $0.status == .running } + agents.filter { $0.status != .running }
-                    ForEach(Array(sorted.enumerated()), id: \.element.id) { index, agent in
-                        if index > 0 { Hairline() }
-                        Button { opened = agent } label: { SubagentSummary(agent: agent).padding(Spacing.edge) }
-                            .buttonStyle(.plain)
-                    }
+            VStack(spacing: 0) {
+                let sorted = agents.filter { $0.status == .running } + agents.filter { $0.status != .running }
+                ForEach(Array(sorted.enumerated()), id: \.element.id) { index, agent in
+                    if index > 0 { Hairline() }
+                    Button { opened = agent } label: { SubagentSummary(agent: agent).padding(Spacing.edge) }
+                        .buttonStyle(.plain)
                 }
-                .panel()
-                .padding(Spacing.edge)
             }
+            .panel()
+            .padding(.horizontal, Spacing.edge)
+            .padding(.top, Spacing.between)
+            .padding(.bottom, Spacing.edge)
         }
     }
 }

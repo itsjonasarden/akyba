@@ -193,12 +193,13 @@ struct PaneScreen: View {
                 Rectangle().strokeBorder(theme.palette.blue.color, lineWidth: 2).ignoresSafeArea().allowsHitTesting(false)
             }
         }
-        .akybaSheet(isPresented: $listsAgents, tall: true) {
-            SubagentsSheet(pane: model.paneID, agents: session.conversations[model.paneID]?.agents ?? [], session: session) { path in
+        .akybaSheet(isPresented: $listsAgents, tall: listedAgent != nil) {
+            SubagentsSheet(pane: model.paneID, agents: session.conversations[model.paneID]?.agents ?? [], session: session, openFile: { path in
                 listsAgents = false
                 session.openFile(path, in: model.paneID)
-            }
+            }, opened: $listedAgent)
         }
+        .onChange(of: listsAgents) { _, shown in if shown { listedAgent = nil } }
         .akybaSheet(item: $agentsShown, tall: true) { agent in
             SubagentScreen(pane: model.paneID, agent: agent, session: session, openFile: { path in
                 agentsShown = nil
@@ -212,6 +213,8 @@ struct PaneScreen: View {
 
     /// The subagents listed, or one opened from the conversation.
     @State private var listsAgents = false
+    /// The one opened from that list.
+    @State private var listedAgent: Subagent?
     @State private var picture: OpenedPicture?
     @State private var dropping = false
     @State private var agentsShown: Subagent?
