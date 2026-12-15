@@ -44,6 +44,10 @@ struct AutomationsScreen: View {
         }
         .akybaScreen(readable: true)
         .onAppear { session.askAutomations() }
+        // Opened while the Mac was away, or kept open through it: read once it's back.
+        .onChange(of: session.status) { _, status in
+            if status == .connected { session.askAutomations() }
+        }
     }
 
     private func repoName(_ id: String) -> String {
