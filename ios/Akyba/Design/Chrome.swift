@@ -300,8 +300,17 @@ struct Message<Actions: View>: View {
     @ViewBuilder var actions: Actions
 
     var body: some View {
+        // In the middle of the screen, and scrolling when large text makes it taller than that.
+        GeometryReader { room in
+            ScrollView {
+                message.frame(maxWidth: .infinity, minHeight: room.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private var message: some View {
         VStack(spacing: Spacing.iconGap) {
-            Spacer()
             Group {
                 if mark {
                     AkybaMark(size: IconSize.picture)
@@ -327,11 +336,9 @@ struct Message<Actions: View>: View {
                 .frame(minWidth: 220)
                 .fixedSize()
                 .padding(.top, Spacing.edge)
-            Spacer()
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, Spacing.message)
-        .frame(maxWidth: .infinity)
     }
 }
 
