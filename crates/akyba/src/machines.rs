@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
+use std::time::Duration;
 
 use akyba_core::agent_state::AgentState;
 use akyba_core::machines::{Greeting, Linked, Saved, Standing, Step};
@@ -396,6 +397,23 @@ fn open(
     opened.map_err(|_| "Can't reach it right now.".to_owned())
 }
 
+/// A pairing code lets this Mac in at once. One that was used or has run out doesn't, and the other
+/// Mac asks someone there instead: not in after a few seconds, that's what this one says it waits for.
+fn doubt_code(key: u64, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_secs(4)).await;
+        cx.update(|cx| {
+            let still = cx.try_global::<Machines>().is_some_and(|machines| {
+                machines.list.iter().any(|machine| machine.key == key && machine.standing == Standing::Connecting)
+            });
+            if still {
+                set_standing_now(key, Standing::Asking, cx);
+            }
+        });
+    })
+    .detach();
+}
+
 /// Does what the greeting decided.
 fn apply(key: u64, steps: Vec<Step>, cx: &mut App) {
     for step in steps {
@@ -409,7 +427,12 @@ fn apply(key: u64, steps: Vec<Step>, cx: &mut App) {
                 with(key, cx, |machine, _| machine.saved.token = None);
                 save(cx);
             }
-            Step::Stand(standing) => set_standing_now(key, standing, cx),
+            Step::Stand(standing) => {
+                if standing == Standing::Connecting {
+                    doubt_code(key, cx);
+                }
+                set_standing_now(key, standing, cx);
+            }
             Step::Welcomed { name, machine: which } => {
                 let id = which.as_ref().map(|which| which.id.clone());
                 with(key, cx, |machine, _| {
