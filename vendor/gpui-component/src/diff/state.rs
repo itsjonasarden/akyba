@@ -584,6 +584,129 @@ impl DiffState {
         cx.notify();
     }
 
+    /// Akyba's patch: takes a newer reading of the same changes, as an agent keeps working, where
+    /// [`Self::set_files`] starts over: the file and the line at the top stay there (or the nearest
+    /// line left), what was unfolded stays so, and files that read the same keep their colours.
+    pub fn update_files(
+        &mut self,
+        files: impl IntoIterator<Item = DiffFile>,
+        cx: &mut Context<Self>,
+    ) {
+        let files = files.into_iter().collect::<Vec<_>>();
+        if files.len() == self.files.len()
+            && self
+                .files
+                .iter()
+                .zip(&files)
+                .all(|(old, new)| old.same_as(new))
+        {
+            return;
+        }
+        let top = self.top();
+        let across = self.horizontal_scroll.offset();
+        let selected = self.selected_lines.clone();
+        let before = std::mem::take(&mut self.files);
+        let before_ixs = std::mem::take(&mut self.file_ixs);
+        let expanded = std::mem::take(&mut self.expanded);
+        let presentations = std::mem::take(&mut self.presentations);
+        let resolutions = std::mem::take(&mut self.resolutions);
+        self.set_files(files, cx);
+
+        for (ix, file) in self.files.iter().enumerate() {
+            let Some(&old_ix) = before_ixs.get(file.path()) else {
+                continue;
+            };
+            let old = &before[old_ix];
+            if old.same_as(file) {
+                self.expanded[ix] = expanded[old_ix].clone();
+                self.presentations[ix] = presentations[old_ix].clone();
+                self.resolutions.extend(
+                    resolutions
+                        .iter()
+                        .filter(|((path, _), _)| path == file.path())
+                        .map(|(key, resolution)| (key.clone(), *resolution)),
+                );
+            } else if !expanded[old_ix].is_empty() {
+                self.expanded[ix] = expanded_in(old, file, &expanded[old_ix]);
+            }
+        }
+        // What was prepared already isn't again.
+        self.presentation_generation += 1;
+        self.rebuild(true);
+        self.horizontal_scroll.set_offset(across);
+        if let Some(range) = selected
+            && let Some(&old_ix) = before_ixs.get(range.path())
+            && let Some(file) = self.file_ix(range.path())
+        {
+            self.set_selected_lines(before[old_ix].range_in(&self.files[file], &range), cx);
+        }
+        if let Some(top) = top {
+            self.restore_top(&top, &before, &before_ixs);
+        }
+        self.ensure_presentation(cx);
+        cx.notify();
+    }
+
+    /// Akyba's patch: the source line at the top of the viewport, looking past headings.
+    pub fn line_at_top(&self) -> Option<DiffLinePosition> {
+        self.row_position(self.list.logical_scroll_top().item_ix)
+    }
+
+    /// Akyba's patch: what's at the top of the viewport, in words that outlive the rows.
+    fn top(&self) -> Option<Top> {
+        let at = self.list.logical_scroll_top();
+        let row = self.rows.get(at.item_ix)?;
+        let header = matches!(row, DisplayRow::File(_) | DisplayRow::Notice(_));
+        Some(Top {
+            path: self.files[row.file()].path().clone(),
+            line: self.row_position(at.item_ix).filter(|_| !header),
+            heading: matches!(row, DisplayRow::Hunk { .. } | DisplayRow::Conflict { .. }),
+            offset: at.offset_in_item,
+        })
+    }
+
+    /// Akyba's patch: puts `top`, taken while `before` were the files, back at the top: its line or
+    /// the nearest left, else its file's header, else the file that came after it.
+    fn restore_top(
+        &self,
+        top: &Top,
+        before: &[DiffFile],
+        before_ixs: &HashMap<SharedString, usize>,
+    ) {
+        let Some(&old_ix) = before_ixs.get(&top.path) else {
+            return;
+        };
+        let Some(file) = self.file_ix(&top.path) else {
+            let next = before[old_ix..]
+                .iter()
+                .find_map(|file| self.file_ix(file.path()));
+            let item_ix = next.map_or(self.rows.len(), |file| self.header_rows[file]);
+            self.list.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item: px(0.),
+            });
+            return;
+        };
+        let line = top.line.as_ref().and_then(|position| {
+            let side = position.side();
+            let line = before[old_ix].line_in(&self.files[file], side, position.line())?;
+            let row =
+                self.source_row(&DiffLinePosition::new(position.path().clone(), side, line))?;
+            let headed = top.heading
+                && row.checked_sub(1).is_some_and(|above| {
+                    matches!(
+                        self.rows[above],
+                        DisplayRow::Hunk { .. } | DisplayRow::Conflict { .. }
+                    )
+                });
+            Some(row - usize::from(headed))
+        });
+        self.list.scroll_to(ListOffset {
+            item_ix: line.unwrap_or(self.header_rows[file]),
+            offset_in_item: top.offset,
+        });
+    }
+
     /// Changes the display mode while preserving source-line selection and a
     /// nearby source row.
     pub fn set_mode(&mut self, mode: DiffMode, cx: &mut Context<Self>) {
@@ -1423,6 +1546,45 @@ fn range_between(anchor: &DiffLinePosition, cursor: &DiffLinePosition) -> DiffLi
         )
         .with_end_side(cursor.side())
     }
+}
+
+/// Akyba's patch: the row at the top of the viewport, kept while the files change under it.
+struct Top {
+    path: SharedString,
+    /// The line at the top; `None` at the file's header.
+    line: Option<DiffLinePosition>,
+    /// The heading over that line is what's at the top, not the line.
+    heading: bool,
+    offset: Pixels,
+}
+
+/// Akyba's patch: the unchanged lines `ranges` of pairs revealed in `old`, as `new`, a later
+/// reading of the file, pairs them.
+fn expanded_in(old: &DiffFile, new: &DiffFile, ranges: &[Range<usize>]) -> Vec<Range<usize>> {
+    let sides = [DiffSide::Original, DiffSide::Modified];
+    let lines = sides.map(|side| old.lines_in(new, side));
+    let mut pair_of = sides.map(|side| vec![0; new.lines_count(side)]);
+    for (ix, pair) in new.pairs().iter().enumerate() {
+        for (pairs, line) in pair_of.iter_mut().zip([pair.original(), pair.modified()]) {
+            if let Some(line) = line {
+                pairs[line] = ix;
+            }
+        }
+    }
+    let moved = |pair: &super::document::LinePair| {
+        [(1, pair.modified()), (0, pair.original())]
+            .into_iter()
+            .find_map(|(side, line)| Some(pair_of[side][lines[side][line?]?]))
+    };
+    ranges
+        .iter()
+        .filter_map(|range| {
+            let pairs = old.pairs().get(range.clone())?;
+            let start = pairs.iter().find_map(moved)?;
+            let end = pairs.iter().rev().find_map(moved)?;
+            (start <= end).then_some(start..end + 1)
+        })
+        .collect()
 }
 
 fn file_ixs(files: &[DiffFile]) -> HashMap<SharedString, usize> {

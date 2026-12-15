@@ -570,6 +570,81 @@ impl DiffFile {
         self.inner.line_number_digits
     }
 
+    /// Akyba's patch: whether `newer` reads exactly as this does, so nothing of it is drawn again.
+    pub(crate) fn same_as(&self, newer: &Self) -> bool {
+        let sides = [DiffSide::Original, DiffSide::Modified];
+        self.status() == newer.status()
+            && self.language == newer.language
+            && self.pairs() == newer.pairs()
+            && self.hunks().len() == newer.hunks().len()
+            && sides.into_iter().all(|side| {
+                self.side_path(side) == newer.side_path(side)
+                    && self.source(side) == newer.source(side)
+                    && self
+                        .lines(side)
+                        .iter()
+                        .map(|line| line.line_number)
+                        .eq(newer.lines(side).iter().map(|line| line.line_number))
+            })
+    }
+
+    /// Akyba's patch: where each line of `side`, by index, is in `newer`, a later reading of the
+    /// same file; `None` for one that's gone.
+    pub(crate) fn lines_in(&self, newer: &Self, side: DiffSide) -> Vec<Option<usize>> {
+        let texts = |file: &Self| {
+            file.lines(side)
+                .iter()
+                .map(|line| line.text.clone())
+                .collect::<Vec<_>>()
+        };
+        let (old, new) = (texts(self), texts(newer));
+        // A file rewritten from end to end is matched roughly instead of holding up the window.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(50);
+        let ops = similar::capture_diff_slices_deadline(
+            similar::Algorithm::Myers,
+            &old,
+            &new,
+            Some(deadline),
+        );
+        let mut lines = vec![None; old.len()];
+        for op in ops {
+            if let similar::DiffOp::Equal {
+                old_index,
+                new_index,
+                len,
+            } = op
+            {
+                for ix in 0..len {
+                    lines[old_index + ix] = Some(new_index + ix);
+                }
+            }
+        }
+        lines
+    }
+
+    /// Akyba's patch: the number `line` of `side` has in `newer`, a later reading of the same
+    /// file, or the nearest line's that's left when it's gone. `None` when the patch never had the
+    /// line, or `newer` has none of this one's.
+    pub fn line_in(&self, newer: &Self, side: DiffSide, line: usize) -> Option<usize> {
+        let ix = self.line_index(side, line)?;
+        let lines = self.lines_in(newer, side);
+        let near = (0..lines.len()).find_map(|away| {
+            let after = lines.get(ix + away).copied().flatten();
+            after.or_else(|| lines.get(ix.checked_sub(away)?).copied().flatten())
+        })?;
+        Some(newer.line_number(side, near))
+    }
+
+    /// Akyba's patch: `range` as `newer` numbers it, each end as [`Self::line_in`] finds it.
+    pub fn range_in(&self, newer: &Self, range: &DiffLineRange) -> Option<DiffLineRange> {
+        let start = self.line_in(newer, range.side(), range.start())?;
+        let end = self.line_in(newer, range.end_side(), range.end())?;
+        Some(
+            DiffLineRange::new(range.path().clone(), range.side(), start, end)
+                .with_end_side(range.end_side()),
+        )
+    }
+
     pub(crate) fn patch_lines(&self) -> &[PatchLine] {
         &self.inner.patch_lines
     }

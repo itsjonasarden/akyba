@@ -59,6 +59,9 @@ widgets are built on, copied here so its diff can take the review Akyba draws. T
   holds it to that. `Diff::pinned_header_background` is its colour, since Akyba's theme has a clear
   background, and the lines under it take no pointer.
 - `src/diff/state.rs`: stepping to a change puts it below that header, not under it.
+- `src/diff/state.rs`, `src/diff/document.rs`: `DiffState::update_files` takes a newer reading of the
+  same changes without moving what's being read or folding what was unfolded, and
+  `DiffFile::line_in` and `range_in` say where a line is in it, so comments follow theirs.
 - `src/diff/mod.rs`: a picked line is outlined in the focus colour, its text keeping its colours,
   instead of filled like a text selection.
 

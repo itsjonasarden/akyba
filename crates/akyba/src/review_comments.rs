@@ -15,7 +15,7 @@ use akyba_core::hunks::{self, Hunk};
 use akyba_core::prompts::{self, Asked};
 use akyba_core::review::{self, Comment};
 use akyba_design::{color, space};
-use gpui_kit::component::diff::{DiffAnnotation, DiffLinePosition, DiffLineRange, DiffSide};
+use gpui_kit::component::diff::{DiffAnnotation, DiffFile, DiffLinePosition, DiffLineRange, DiffSide};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -45,6 +45,12 @@ pub struct Touched {
 pub struct SendToAgent {
     pub repo: PathBuf,
     pub message: String,
+}
+
+/// Where `range` is once `before` has become `after`; `None` when its file isn't in both.
+pub fn moved(range: &DiffLineRange, before: &[DiffFile], after: &[DiffFile]) -> Option<DiffLineRange> {
+    let find = |files: &[DiffFile]| files.iter().find(|file| file.path() == range.path()).cloned();
+    find(before)?.range_in(&find(after)?, range)
 }
 
 struct Written {
@@ -186,6 +192,19 @@ impl ReviewComments {
                 .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
                 .into_any_element(),
         )
+    }
+
+    /// Keeps every comment, the one being written too, on its lines as the changes are read again:
+    /// on the nearest line left when its own is gone. One in a file that has no changes any more
+    /// waits where it was, and shows again with the file.
+    pub fn follow(&mut self, before: &[DiffFile], after: &[DiffFile], cx: &mut Context<Self>) {
+        let ranges = self.written.iter_mut().map(|written| &mut written.range);
+        for range in ranges.chain(self.writing.as_mut().map(|writing| &mut writing.range)) {
+            if let Some(now) = moved(range, before, after) {
+                *range = now;
+            }
+        }
+        cx.notify();
     }
 
     /// Whether this holds the comments for `scope`'s changes in `repo`.
@@ -645,7 +664,48 @@ fn first_line(label: &str) -> Option<(usize, bool)> {
 
 #[cfg(test)]
 mod tests {
-    use super::first_line;
+    use super::*;
+    use gpui_kit::{Empty, TestAppContext, VisualTestContext, size};
+
+    fn read(lines: &str) -> Vec<DiffFile> {
+        let count = lines.lines().count();
+        let patch = format!("--- /dev/null\n+++ b/tour.rs\n@@ -0,0 +1,{count} @@\n{lines}");
+        DiffFile::parse(&patch).expect("a patch of one new file")
+    }
+
+    #[test]
+    fn comments_follow_their_lines_and_keep_their_words() {
+        let mut app = TestAppContext::single();
+        app.update(gpui_kit::init);
+        let window = app.open_window(size(px(400.), px(300.)), |window, cx| {
+            let view = cx.new(|_| Empty);
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let cx = &mut VisualTestContext::from_window(window.into(), &app);
+        let line = |number| DiffLineRange::new("tour.rs", DiffSide::Modified, number, number);
+        let comments = cx.new(|_| ReviewComments::new(PathBuf::from("/acme-web"), Scope::Uncommitted));
+        cx.update(|window, cx| {
+            comments.update(cx, |comments, cx| {
+                comments.comment(line(1), "Name it", cx);
+                comments.start(line(3), window, cx);
+                let input = comments.writing.as_ref().expect("a box is open").input.clone();
+                input.update(cx, |input, cx| input.set_value("Use a ta", window, cx));
+            });
+        });
+        let before = read("+one\n+two\n+three\n");
+        let held = |comments: &ReviewComments, cx: &gpui_kit::App| {
+            let writing = comments.writing.as_ref().expect("the box is still open");
+            (comments.written[0].range.start(), writing.range.start(), writing.input.read(cx).value().to_string())
+        };
+        comments.update(cx, |comments, cx| {
+            // Two lines above, and the one commented on is gone: the nearest left.
+            comments.follow(&before, &read("+zero\n+half\n+two\n+three\n"), cx);
+            assert_eq!(held(comments, cx), (3, 4, "Use a ta".to_owned()));
+            // The file has no changes any more: both wait where they were.
+            comments.follow(&before, &[], cx);
+            assert_eq!(held(comments, cx), (3, 4, "Use a ta".to_owned()));
+        });
+    }
 
     #[test]
     fn a_hunk_header_names_its_first_line() {

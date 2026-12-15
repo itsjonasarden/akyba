@@ -27,7 +27,7 @@ use crate::lsp::{self, Provider, Servers, Status};
 use crate::preview_view::PreviewView;
 use crate::problems_view::{self, ProblemsView};
 use crate::references_view::ReferencesView;
-use crate::review_comments::{ReviewComments, SendToAgent, Touched};
+use crate::review_comments::{self, ReviewComments, SendToAgent, Touched};
 use crate::schema_view::SchemaView;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
@@ -137,6 +137,27 @@ struct Review {
     _redraw: Subscription,
     /// Comments for the agent, on a review of changes still being made (not on an old commit).
     comments: Option<(Entity<ReviewComments>, [Subscription; 2])>,
+}
+
+impl Review {
+    /// Takes a newer reading of the same changes: what's at the top stays there, and the comments and
+    /// the line under the pointer follow their lines.
+    fn take(&mut self, files: Vec<DiffFile>, cx: &mut Context<EditorView>) {
+        let before = self.state.read(cx).files().to_vec();
+        if let Some((comments, _)) = &self.comments {
+            comments.update(cx, |comments, cx| comments.follow(&before, &files, cx));
+        }
+        self.hovered = self.hovered.take().map(|line| {
+            let (path, side, number) = (line.path().clone(), line.side(), line.line());
+            let range = DiffLineRange::new(path.clone(), side, number, number);
+            let now = review_comments::moved(&range, &before, &files).map_or(number, |range| range.start());
+            DiffLinePosition::new(path, side, now)
+        });
+        // The next and the previous file are the ones beside the file last gone to.
+        let at = before.get(self.file).and_then(|old| files.iter().position(|file| file.path() == old.path()));
+        self.file = at.unwrap_or(self.file).min(files.len().saturating_sub(1));
+        self.state.update(cx, |state, cx| state.update_files(files, cx));
+    }
 }
 
 /// What the editor panel tells the status bar.
@@ -1083,9 +1104,15 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         let state = if let Some(review) = &mut self.review {
+            // The same changes, at another file: what was unfolded stays so.
+            let same = scope.is_some() && review.scope == scope;
             review.scope = scope;
             review.label = label;
-            review.state.update(cx, |state, cx| state.set_files(files, cx));
+            if same {
+                review.take(files, cx);
+            } else {
+                review.state.update(cx, |state, cx| state.set_files(files, cx));
+            }
             review.state.clone()
         } else {
             let state = cx.new(|cx| DiffState::new(files, cx));
@@ -1231,7 +1258,6 @@ impl EditorView {
         cx.notify();
     }
 
-    /// Keeps an open review current while agents keep working.
     /// Reads the review's changes again, after Akyba itself changed files under it.
     fn reread_review(&mut self, repo: &Path, cx: &mut Context<Self>) {
         let Some(scope) = self.review.as_ref().and_then(|review| review.scope) else { return };
@@ -1248,9 +1274,10 @@ impl EditorView {
         .detach();
     }
 
+    /// Keeps an open review current while agents keep working, without moving what's being read.
     pub fn refresh_review(&mut self, files: Vec<DiffFile>, scope: Scope, cx: &mut Context<Self>) {
-        if let Some(review) = self.review.as_ref().filter(|review| review.scope == Some(scope)) {
-            review.state.update(cx, |state, cx| state.set_files(files, cx));
+        if let Some(review) = self.review.as_mut().filter(|review| review.scope == Some(scope)) {
+            review.take(files, cx);
             // An agent at work: what it was asked may have grown too.
             if let Some((comments, _)) = &review.comments {
                 comments.update(cx, ReviewComments::read_prompts);

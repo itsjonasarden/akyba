@@ -252,6 +252,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - **One change at a time**: "Revert this change", on a change's `@@` line under the pointer, puts
   just that change back after asking, leaving the file's other changes as they are. Undo, in the
   review's header, brings it back.
+- It keeps up with the agent without moving: the line you're reading stays at the top, files stay
+  folded or open, and comments follow their lines, the one you're writing too.
 - **Undo a turn**: Akyba saves a worktree's files when its agent starts a turn and when it ends it
   (in git, under its own `refs/akyba/`, touching no branch and running no hook). The pane's ↶ puts
   back exactly the files that turn changed, however it changed them, after asking (it says which
