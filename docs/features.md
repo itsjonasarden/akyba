@@ -62,9 +62,13 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   New agents start on the agent's default account; a pane resumes on the account it ran on, and so
   does a session resumed from Search sessions, which lists every account's sessions and says whose. An automation can run on an account of its own
   (its Account row), and a pane's ⋯ says which account its agent runs on.
-  Antigravity signs in once per Mac, so it has one. When an agent stops at its account's limit, its
-  pane offers to continue on another of the agent's accounts (never by itself): a new pane in the same
-  folder carries on, resuming the same session when both accounts share their sessions.
+  Antigravity signs in once per Mac, so it has one.
+- **At a limit**: when Claude Code, Codex or Antigravity stops at its account's limit, its pane says
+  which one and when it resets, and offers to continue (never by itself) in a new pane in the same
+  folder, the pane that stopped staying as it was. Another of the agent's accounts comes first, and
+  resumes the same session when both accounts share their sessions. After those come the other agents
+  you're logged in to that are below 90% of their own limits: they start a new conversation that
+  reads the folder's changes. With nobody left to continue, the pane still says when the limit resets.
 - **Send to several agents** (the arrow beside New agent): one message, typed into every pane you
   pick. Panes with an agent are picked to begin with; a pane with only a shell starts your agent with
   it, and a busy one (a server, a build) is left alone.

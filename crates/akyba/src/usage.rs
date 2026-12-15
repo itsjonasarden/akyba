@@ -98,11 +98,7 @@ fn warn_about(usage: &mut Usage, whose: &str, limits: &[Limit]) {
             continue;
         }
         usage.warned.insert(key, level);
-        let which = match limit.label.as_str() {
-            "Session" => "5-hour limit".to_owned(),
-            "Week" => "weekly limit".to_owned(),
-            model => format!("weekly {model} limit"),
-        };
+        let which = akyba_core::limits::words(&limit.label);
         let resets =
             limit.resets_at.map(|at| format!(" It resets {}.", resets_in(at - unix_now()))).unwrap_or_default();
         let title = format!("{level}% of your {whose}{which} used");
@@ -265,7 +261,7 @@ fn made_up() -> Vec<Limit> {
     ]
 }
 
-fn unix_now() -> i64 {
+pub fn unix_now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(0))
 }
 
@@ -373,12 +369,19 @@ pub fn plans_there(plans: &[akyba_core::usage::Plan]) -> Vec<Plan> {
         .collect()
 }
 
-/// The limit an account has used up, in words ("5-hour limit"), once its usage says so.
-pub fn used_up(agent: Agent, account: &str, settings: &crate::settings::Settings, cx: &App) -> Option<String> {
-    let plans = plans(settings, cx);
-    let plan = plans.iter().find(|plan| plan.agent == agent && plan.account == account)?;
-    let limit = plan.limits.iter().find(|limit| limit.percent >= 100.)?;
-    Some(akyba_core::accounts::limit_words(&limit.label))
+/// The limits of an account's plan as last read, when it has any to show.
+pub fn limits_of(agent: Agent, account: &str, cx: &App) -> Option<Vec<Limit>> {
+    let usage = cx.try_global::<Usage>()?;
+    let limits = if account == akyba_core::accounts::MAIN {
+        match agent {
+            Agent::Claude => usage.limits.as_ref(),
+            Agent::Codex => usage.codex.as_ref(),
+            Agent::Antigravity => usage.antigravity.as_ref(),
+        }
+    } else {
+        usage.accounts.get(&(agent, account.to_owned()))?.as_ref()
+    };
+    limits.filter(|limits| !limits.is_empty()).cloned()
 }
 
 /// The plan's limit nearest its end: what the status bar shows for it.

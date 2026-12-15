@@ -849,24 +849,38 @@ nonisolated struct Conflicts: Decodable, Equatable, Sendable {
     }
 }
 
-/// A pane's account hit its limit: "Work" ran out of its "5-hour limit", and these accounts of the
-/// same agent can carry on.
+/// A pane's account hit its limit: "Work" ran out of its "5-hour limit", and who can carry on: the
+/// same agent's other accounts, then other agents. Nobody can when it's empty.
 nonisolated struct PaneLimit: Decodable, Equatable, Sendable {
     struct Account: Decodable, Equatable, Sendable, Identifiable {
         let id: String
         let name: String
+        /// It starts a new conversation that reads the folder's changes; this one doesn't go on.
+        var startsNew = false
+
+        private enum CodingKeys: String, CodingKey { case id, name, startsNew = "new" }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(String.self, forKey: .id)
+            name = try container.decode(String.self, forKey: .name)
+            startsNew = (try? container.decodeIfPresent(Bool.self, forKey: .startsNew)) ?? false
+        }
     }
 
     let from: String
     let limit: String
+    /// When the limit starts again, as the Mac words it after "It resets".
+    var resets: String?
     var to: [Account] = []
 
-    private enum CodingKeys: String, CodingKey { case from, limit, to }
+    private enum CodingKeys: String, CodingKey { case from, limit, resets, to }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         from = try container.decodeIfPresent(String.self, forKey: .from) ?? ""
         limit = try container.decodeIfPresent(String.self, forKey: .limit) ?? ""
+        resets = try? container.decodeIfPresent(String.self, forKey: .resets)
         to = (try? container.decodeIfPresent([Account].self, forKey: .to)) ?? []
     }
 }

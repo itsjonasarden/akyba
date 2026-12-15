@@ -195,9 +195,11 @@ struct ProtocolTests {
 
     @Test func readsLimitsConflictsAndTouches() throws {
         func read(_ json: String) throws -> MacMessage { try JSONDecoder().decode(MacMessage.self, from: Data(json.utf8)) }
-        let details = try JSONDecoder().decode(Details.self, from: Data(#"{"limit":{"from":"Work","limit":"5-hour limit","to":[{"id":"main","name":"Personal"},{"id":"0f9e","name":"Side"}]}}"#.utf8))
+        let details = try JSONDecoder().decode(Details.self, from: Data(#"{"limit":{"from":"Work","limit":"5-hour limit","resets":"Friday at 02:00","to":[{"id":"main","name":"Main"},{"id":"codex/main","name":"Codex","new":true}]}}"#.utf8))
         #expect(details.limit?.from == "Work")
-        #expect(details.limit?.to.map(\.name) == ["Personal", "Side"])
+        #expect(details.limit?.resets == "Friday at 02:00")
+        #expect(details.limit?.to.map(\.name) == ["Main", "Codex"])
+        #expect(details.limit?.to.map(\.startsNew) == [false, true])
         guard case .changes(let changes) = try read(#"{"type":"changes","pane":"1-2","files":[],"conflicts":{"operation":"merge","said":"A merge of main into abc stopped on them.","files":["a.ts","b.ts"]}}"#) else {
             Issue.record("not changes")
             return

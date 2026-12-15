@@ -48,8 +48,8 @@ struct PaneScreen: View {
                     // The header already leaves room under the name; its chips' own padding is enough.
                     .padding(.top, -Spacing.chip)
                     .padding(.bottom, Spacing.between)
-                if let limit = pane.details.limit, let first = limit.to.first {
-                    LimitStrip(limit: limit, first: first) { session.continueOn(pane.id, account: $0) }
+                if let limit = pane.details.limit {
+                    LimitStrip(limit: limit) { session.continueOn(pane.id, account: $0) }
                         .padding(.horizontal, Spacing.edge)
                         .padding(.bottom, Spacing.between)
                 }
@@ -844,37 +844,60 @@ private struct AttachmentChip: View {
     }
 }
 
-/// The pane's account ran out: which and why, and carrying on with another account of the same
-/// agent (the first one offered, the others under a ⌄). Never on its own.
+/// The pane's account ran out: which limit and when it starts again, and who can carry on (the
+/// first one offered, the others under a ⌄), saying so when that's a new conversation. With nobody
+/// to carry on, only what happened. Never on its own.
 private struct LimitStrip: View {
     @Environment(\.theme) private var theme
     let limit: PaneLimit
-    let first: PaneLimit.Account
     let carryOn: (String) -> Void
 
+    private var said: String {
+        let what = String(localized: "\(limit.from) hit its \(limit.limit).")
+        guard let resets = limit.resets else { return what }
+        return what + " " + String(localized: "It resets \(resets).")
+    }
+
     var body: some View {
-        HStack(spacing: Spacing.between) {
-            Text("\(limit.from) hit its \(limit.limit).")
-                .textStyle(.secondary)
-                .foregroundStyle(theme.palette.inkMuted.color)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button(String(localized: "Continue on \(first.name)")) { carryOn(first.id) }
-                .buttonStyle(.akybaCompact)
-            if limit.to.count > 1 {
-                MenuButton(accessibilityLabel: String(localized: "Continue on another account")) {
-                    [.header(String(localized: "Continue on"))] + limit.to.map { account in
-                        .item(.init(title: account.name) { carryOn(account.id) })
+        VStack(alignment: .leading, spacing: Spacing.between) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(said)
+                    .foregroundStyle(theme.palette.inkMuted.color)
+                if let first = limit.to.first, first.startsNew {
+                    Text("\(first.name) starts a new conversation and reads this folder's changes.")
+                        .foregroundStyle(theme.palette.inkFaint.color)
+                }
+            }
+            .textStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let first = limit.to.first {
+                HStack(spacing: Spacing.between) {
+                    Button(String(localized: "Continue in \(first.name)")) { carryOn(first.id) }
+                        .buttonStyle(.akybaCompact)
+                    if limit.to.count > 1 {
+                        MenuButton(accessibilityLabel: String(localized: "Others that can continue")) { others } label: {
+                            AkybaIcon(name: "chevron-down", size: IconSize.inline)
+                                .foregroundStyle(theme.palette.inkMuted.color)
+                                .frame(width: Size.compactButton, height: Size.compactButton)
+                        }
                     }
-                } label: {
-                    AkybaIcon(name: "chevron-down", size: IconSize.inline)
-                        .foregroundStyle(theme.palette.inkMuted.color)
-                        .frame(width: Size.compactButton, height: Size.compactButton)
                 }
             }
         }
         .padding(.horizontal, Spacing.edge)
         .padding(.vertical, Spacing.between)
         .panel()
+    }
+
+    /// Everyone who can carry on: in the same conversation, then in a new one.
+    private var others: [Menus.Entry] {
+        let same = limit.to.filter { !$0.startsNew }, new = limit.to.filter(\.startsNew)
+        let item = { (account: PaneLimit.Account) in Menus.Entry.item(.init(title: account.name) { carryOn(account.id) }) }
+        var entries: [Menus.Entry] = []
+        if !same.isEmpty { entries += [.header(String(localized: "Continue in"))] + same.map(item) }
+        if !new.isEmpty { entries += [.header(String(localized: "New conversation, from this folder's changes"))] + new.map(item) }
+        return entries
     }
 }
 

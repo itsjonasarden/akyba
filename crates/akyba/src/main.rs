@@ -23,6 +23,7 @@ mod history_view;
 mod jira;
 mod keymap;
 mod languages;
+mod limits;
 mod lineage_view;
 mod linear;
 mod login;

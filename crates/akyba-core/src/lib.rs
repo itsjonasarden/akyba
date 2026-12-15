@@ -30,6 +30,7 @@ pub mod image_zoom;
 pub mod instructions;
 pub mod jira;
 pub mod layout;
+pub mod limits;
 pub mod linear;
 pub mod links;
 pub mod lsp;

@@ -747,23 +747,45 @@ pub struct Details {
     /// them to the agent.
     #[serde(skip_serializing_if = "is_zero")]
     pub review_comments: usize,
-    /// The pane's agent stopped at its account's limit, and other accounts of the same agent can
-    /// carry on; [`FromPhone::ContinueOn`] does.
+    /// The pane's agent stopped at its account's limit, and who can carry on;
+    /// [`FromPhone::ContinueOn`] does.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<LimitOffer>,
 }
 
-/// An account that ran out, and the same agent's others that can carry on.
+/// An account that ran out, and who can carry on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LimitOffer {
     /// The account that ran out, by name ("Work").
     pub from: String,
     /// Which limit, in words ("5-hour limit").
     pub limit: String,
-    pub to: Vec<Account>,
+    /// When it starts again, for "It resets …" ("Friday at 02:00"), when that's known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resets: Option<String>,
+    /// The same agent's other accounts first, then other agents; empty when none can.
+    pub to: Vec<CarryOn>,
 }
 
-/// One of an agent's accounts: its id, for [`FromPhone::ContinueOn`], and its name.
+/// Someone who can carry on: another account of the agent, or another agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CarryOn {
+    /// For [`FromPhone::ContinueOn`]'s `account`.
+    pub id: String,
+    pub name: String,
+    /// It starts a new conversation that reads the folder's changes, rather than going on with
+    /// this one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub new: bool,
+}
+
+impl From<crate::limits::Choice> for CarryOn {
+    fn from(choice: crate::limits::Choice) -> Self {
+        Self { id: choice.id, name: choice.name, new: !choice.resumes }
+    }
+}
+
+/// One of an agent's accounts: its id and its name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Account {
     pub id: String,
@@ -1647,13 +1669,20 @@ mod tests {
             limit: Some(LimitOffer {
                 from: "Work".into(),
                 limit: "5-hour limit".into(),
-                to: vec![Account { id: "main".into(), name: "Personal".into() }],
+                resets: Some("Friday at 02:00".into()),
+                to: vec![
+                    CarryOn { id: "main".into(), name: "Main".into(), new: false },
+                    CarryOn { id: "codex/main".into(), name: "Codex".into(), new: true },
+                ],
             }),
             ..Details::default()
         };
         assert_eq!(
             serde_json::to_string(&limited).expect("serialises"),
-            r#"{"limit":{"from":"Work","limit":"5-hour limit","to":[{"id":"main","name":"Personal"}]}}"#
+            concat!(
+                r#"{"limit":{"from":"Work","limit":"5-hour limit","resets":"Friday at 02:00","#,
+                r#""to":[{"id":"main","name":"Main"},{"id":"codex/main","name":"Codex","new":true}]}}"#
+            )
         );
     }
 

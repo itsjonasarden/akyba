@@ -181,43 +181,6 @@ pub fn login_from(agent: Agent, said: &str, success: bool) -> Option<String> {
     Some(email.unwrap_or_default())
 }
 
-/// What an agent says when an account has run out, read off its screen: Claude Code's "5-hour
-/// limit reached ∙ resets 3pm" or "You've hit your limit", Codex's "You've hit your usage limit".
-/// Says which limit, in the words a person uses ("5-hour limit", "weekly limit"), or "usage limit"
-/// when the agent doesn't say. Only the last lines count: an old message scrolled up isn't news.
-#[must_use]
-pub fn limit_on_screen(screen: &[String]) -> Option<&'static str> {
-    const LAST_LINES: usize = 12;
-    let start = screen.len().saturating_sub(LAST_LINES);
-    screen[start..].iter().rev().find_map(|line| {
-        let line = line.to_lowercase();
-        let hit =
-            line.contains("limit reached") || line.contains("hit your limit") || line.contains("hit your usage limit");
-        if !hit {
-            return None;
-        }
-        Some(if line.contains("5-hour") || line.contains("session limit") {
-            "5-hour limit"
-        } else if line.contains("weekly") {
-            "weekly limit"
-        } else {
-            "usage limit"
-        })
-    })
-}
-
-/// A limit's name as a person says it, from the usage's label: "Session" is the 5-hour limit,
-/// "Week" the weekly one, and a model's own week ("Fable") its weekly limit.
-#[must_use]
-pub fn limit_words(label: &str) -> String {
-    match label {
-        "Session" => "5-hour limit".to_owned(),
-        "Week" => "weekly limit".to_owned(),
-        model if model.ends_with("· Session") => "5-hour limit".to_owned(),
-        model => format!("weekly {} limit", model.trim_end_matches(" · Week")),
-    }
-}
-
 /// What a pane runs to carry on, on another account of the same agent, from a session that
 /// stopped at its limit: the same session resumed when both accounts keep their sessions in one
 /// place (the main one's folder, shared), else a new one told to carry on.
@@ -316,26 +279,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_a_limit_off_the_agents_screen() {
-        let screen = |lines: &[&str]| lines.iter().map(|line| (*line).to_owned()).collect::<Vec<_>>();
-        assert_eq!(limit_on_screen(&screen(&["⎿  5-hour limit reached ∙ resets 3pm"])), Some("5-hour limit"));
-        assert_eq!(limit_on_screen(&screen(&["You've hit your limit · resets Dec 18"])), Some("usage limit"));
-        assert_eq!(
-            limit_on_screen(&screen(&["■ You've hit your usage limit. Upgrade to Pro, or try again in 2 days."])),
-            Some("usage limit")
-        );
-        assert_eq!(limit_on_screen(&screen(&["Weekly limit reached ∙ resets Mon 9am"])), Some("weekly limit"));
-        assert_eq!(limit_on_screen(&screen(&["Fix the login", "Done."])), None);
-        let mut old = screen(&["5-hour limit reached"]);
-        old.extend(std::iter::repeat_n(String::new(), 20));
-        assert_eq!(limit_on_screen(&old), None, "scrolled away is old news");
-    }
-
-    #[test]
-    fn names_limits_and_carries_on() {
-        assert_eq!(limit_words("Session"), "5-hour limit");
-        assert_eq!(limit_words("Week"), "weekly limit");
-        assert_eq!(limit_words("Fable"), "weekly Fable limit");
+    fn carries_on_in_the_same_session_when_both_share_them() {
         let quote = |text: &str| format!("'{text}'");
         assert_eq!(carry_on(Agent::Claude, Some("0b6f"), true, quote), "claude --resume 0b6f");
         assert_eq!(carry_on(Agent::Codex, Some("019d"), true, quote), "codex resume 019d");

@@ -795,11 +795,13 @@ agent's own login, `name` tells accounts apart when there are several, `percent`
 Each pane in `panes` carries `account` `{id, name}`, the account its agent runs on, when that agent
 has more than one on the Mac; with one, it's left out.
 
-When a pane's agent stopped at its account's limit and the same agent has other accounts ready, the
-pane carries `limit` `{from, limit, to: [{id, name}]}`: the account that ran out ("Work"), which
-limit in words ("5-hour limit"), and the accounts that can carry on.
-`{"type":"continue_on","pane":"3","account":"claude-d4e5f6"}` carries on in a new pane on that
-account, as the Mac's Continue on does; the old pane stays as it was.
+When a pane's agent stopped at its account's limit, the pane carries `limit`
+`{from, limit, resets?, to: [{id, name, new?}]}`: the account that ran out ("Work"), which limit in
+words ("5-hour limit"), when it starts again, to follow "It resets" ("Friday at 02:00"), and who can
+carry on: the agent's other accounts, then other agents, whose `id` is `codex/main`. `new` is true
+for one that starts a new conversation and reads the folder's changes. `to` is empty when nobody can.
+`{"type":"continue_on","pane":"3","account":"d4e5f6"}` carries on in a new pane with one of those
+ids, as the Mac's Continue in does; the old pane stays as it was.
 
 ## Best of N
 
