@@ -122,8 +122,11 @@ struct SubagentSummary: View {
                     .textStyle(.body)
                     .foregroundStyle(theme.palette.ink.color)
                     .lineLimit(2)
-                HStack(spacing: Spacing.chip) {
-                    if !agent.type.isEmpty, !agent.description.isEmpty { Text(agent.type + " ·") }
+                HStack(spacing: Spacing.between) {
+                    if !agent.type.isEmpty, !agent.description.isEmpty {
+                        Text(agent.type)
+                        Text(verbatim: "·")
+                    }
                     if agent.status == .error {
                         Text("failed").foregroundStyle(theme.palette.red.color)
                     } else if agent.status == .running, let last = agent.last {
