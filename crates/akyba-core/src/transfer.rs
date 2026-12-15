@@ -1,4 +1,4 @@
-//! Files dropped or pasted on a linked Mac's pane, on their way there: what may go, read
+//! Files and folders dropped or pasted on a linked Mac's pane, on their way there: what may go, read
 //! piece by piece as they're sent, how much may be on its way at once so typing stays quick, and
 //! what's pasted once they're there. They go as a phone's uploads do (`phone::upload`).
 
@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use sha2::{Digest as _, Sha256};
 
+use crate::phone::folder::{self, Unlisted};
 use crate::phone::stats::bytes;
 use crate::phone::upload;
 
@@ -48,6 +49,8 @@ pub struct Item {
     pub mime: &'static str,
     /// The bytes to send.
     pub size: u64,
+    /// The links in it left out, which point outside it.
+    pub left_out: usize,
     parts: VecDeque<Part>,
 }
 
@@ -75,7 +78,7 @@ fn name_of(handed: &Handed) -> String {
 }
 
 /// Looks at everything before any of it is sent: all of it can go to `there`, or the sentence that
-/// says why not. Blocks.
+/// says why not. Blocks: a folder is listed.
 pub fn prepare(handed: &[Handed], there: &There) -> Result<Vec<Item>, String> {
     let items = handed.iter().map(|one| item(one, there)).collect::<Result<Vec<_>, _>>()?;
     let size: u64 = items.iter().map(|item| item.size).sum();
@@ -104,10 +107,10 @@ fn item(handed: &Handed, there: &There) -> Result<Item, String> {
         Handed::Path(path) => {
             let about = std::fs::metadata(path).map_err(|_| unreadable(&name))?;
             if about.is_dir() {
-                return Err(format!("{name} is a folder. Only files can be sent to {}.", there.name));
+                return folder_item(name, path, there);
             }
             if !about.is_file() {
-                return Err(format!("{name} isn't a file, so it can't be sent."));
+                return Err(format!("{name} isn't a file or a folder, so it can't be sent."));
             }
             // Found out now rather than half way.
             File::open(path).map_err(|_| unreadable(&name))?;
@@ -121,7 +124,42 @@ fn item(handed: &Handed, there: &There) -> Result<Item, String> {
         return Err(format!("{name} is {}. Update Akyba on {} to send files this big.", bytes(size), there.name));
     }
     // Never called a picture or a video: those are changed on their way in for a phone.
-    Ok(Item { name, mime: "application/octet-stream", size, parts: VecDeque::from([part]) })
+    Ok(Item { name, mime: "application/octet-stream", size, left_out: 0, parts: VecDeque::from([part]) })
+}
+
+fn folder_item(name: String, path: &Path, there: &There) -> Result<Item, String> {
+    if !there.exact {
+        return Err(format!("Update Akyba on {} to send folders.", there.name));
+    }
+    let inside = |item: &Path| item.strip_prefix(path).unwrap_or(item).display().to_string();
+    let listed = folder::list(path).map_err(|why| match why {
+        Unlisted::TooMany => format!("{name} holds more than 100,000 items. Send a zip of it instead."),
+        Unlisted::Unreadable(item) if item == path => format!("{name} can't be read, so nothing was sent."),
+        Unlisted::Unreadable(item) => format!("{} in {name} can't be read, so nothing was sent.", inside(&item)),
+        Unlisted::Strange(item) => format!("{} in {name} can't be sent, so nothing was.", inside(&item)),
+    })?;
+    let head = folder::head(&listed.entries);
+    let size = listed.size + head.len() as u64;
+    let mut parts = VecDeque::from([Part::Bytes(Arc::new(head))]);
+    parts.extend(listed.entries.into_iter().filter_map(|entry| match entry.what {
+        folder::What::File { size, .. } => Some(Part::File(path.join(entry.path), size)),
+        _ => None,
+    }));
+    Ok(Item { name, mime: folder::MIME, size, left_out: listed.left_out.len(), parts })
+}
+
+/// Says that links were left out, when some were.
+pub fn left_out(items: &[Item]) -> Option<String> {
+    let count: usize = items.iter().map(|item| item.left_out).sum();
+    let from = match items {
+        [one] => one.name.clone(),
+        _ => "their folder".to_owned(),
+    };
+    match count {
+        0 => None,
+        1 => Some(format!("Sent without 1 link, which points outside {from}.")),
+        count => Some(format!("Sent without {count} links, which point outside {from}.")),
+    }
 }
 
 /// An item's bytes, read as they're sent.
@@ -289,6 +327,27 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_is_packed_as_the_other_mac_unpacks_it() {
+        let place = tempfile::tempdir().expect("a folder");
+        let from = place.path().join("Notes.pages");
+        std::fs::create_dir_all(from.join("a/empty")).expect("folders");
+        std::fs::write(from.join("a/one"), vec![7; PIECE + 5]).expect("a file");
+        std::fs::write(from.join("a/two"), "2").expect("a file");
+        std::os::unix::fs::symlink("/etc/hosts", from.join("hosts")).expect("a link");
+        let items = prepare(&[Handed::Path(from.clone())], &studio(true)).expect("it can go");
+        assert_eq!(left_out(&items).as_deref(), Some("Sent without 1 link, which points outside Notes.pages."));
+        let item = items.into_iter().next().expect("one");
+        assert_eq!(item.mime, folder::MIME);
+        let mut unpacker = folder::Unpacker::new(place.path().join("there"), item.size).expect("made");
+        unpacker.take(&read(item).0).expect("taken");
+        unpacker.finish().expect("whole");
+        let listed = folder::list(&place.path().join("there")).expect("listed");
+        let mut sent = folder::list(&from).expect("listed");
+        sent.left_out.clear();
+        assert_eq!(listed, sent);
+    }
+
+    #[test]
     fn says_why_something_cant_go_before_sending() {
         let place = tempfile::tempdir().expect("a folder");
         let (folder, empty, big) =
@@ -297,7 +356,7 @@ mod tests {
         std::fs::write(&empty, "").expect("a file");
         File::create(&big).and_then(|file| file.set_len(1_400_000_000)).expect("a file");
         let why = |path: &Path, there: &There| prepare(&[Handed::Path(path.to_owned())], there).expect_err("it can't");
-        assert_eq!(why(&folder, &studio(false)), "acme is a folder. Only files can be sent to Studio.");
+        assert_eq!(why(&folder, &studio(false)), "Update Akyba on Studio to send folders.");
         assert_eq!(why(&empty, &studio(false)), "Update Akyba on Studio to send an empty file.");
         assert_eq!(why(&big, &studio(false)), "big.zip is 1.4 GB. Update Akyba on Studio to send files this big.");
         assert_eq!(why(&big, &studio(true)), "big.zip is 1.4 GB. Up to 1 GB can be sent at once.");
@@ -307,7 +366,7 @@ mod tests {
         assert_eq!(why(&place.path().join("gone"), &studio(true)), "gone can't be read, so nothing was sent.");
         let full = There { free: Some(1_000_000), ..studio(true) };
         assert_eq!(why(&empty, &full), "There's no room for empty (0 B) on Studio, which has 1 MB free.");
-        assert!(prepare(&[Handed::Path(empty)], &studio(true)).is_ok());
+        assert!(prepare(&[Handed::Path(folder), Handed::Path(empty)], &studio(true)).is_ok());
     }
 
     #[test]

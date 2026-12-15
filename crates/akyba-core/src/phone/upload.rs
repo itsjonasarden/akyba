@@ -31,6 +31,8 @@ pub enum Kind {
     Video,
     /// Anything else, which the agent reads from its path.
     File,
+    /// A folder with everything in it (`folder`), from a linked Mac.
+    Folder,
 }
 
 /// What the Mac does with an upload once it's there.
@@ -96,7 +98,7 @@ pub fn check(mime: &str, size: u64) -> Result<Kind, Refused> {
     let most = match kind {
         Kind::Image => MOST_IMAGE,
         Kind::Video => MOST_VIDEO,
-        Kind::File => MOST_FILE,
+        Kind::File | Kind::Folder => MOST_FILE,
     };
     if size == 0 || size > most {
         return Err(Refused::TooBig(kind));
@@ -105,12 +107,12 @@ pub fn check(mime: &str, size: u64) -> Result<Kind, Refused> {
 }
 
 /// What an upload sent as it is (`Upload::exact`) is, if it may come: a file of any type, an empty
-/// one too.
-pub fn check_exact(_mime: &str, size: u64) -> Result<Kind, Refused> {
+/// one too, or a folder.
+pub fn check_exact(mime: &str, size: u64) -> Result<Kind, Refused> {
     if size > MOST_EXACT {
         return Err(Refused::TooMuch);
     }
-    Ok(Kind::File)
+    Ok(if mime == super::folder::MIME { Kind::Folder } else { Kind::File })
 }
 
 /// Whether `size` bytes fit on a disk with `free` left, and leave it some.
@@ -253,7 +255,7 @@ pub fn pastes(kind: Kind, insert: Insert, path: &str, attach: &[String]) -> Vec<
     let mut pastes = Vec::new();
     match (kind, insert) {
         (_, Insert::None) => {}
-        (Kind::File, _) => pastes.push(format!("{} ", pasted_path(path))),
+        (Kind::File | Kind::Folder, _) => pastes.push(format!("{} ", pasted_path(path))),
         (Kind::Image, Insert::Attach) => pastes.extend(attach.iter().map(|path| pasted_path(path))),
         (Kind::Image, Insert::Path) => pastes.push(pasted_path(path)),
         (Kind::Video, _) => {
@@ -330,6 +332,7 @@ mod tests {
     #[test]
     fn a_linked_macs_things_come_as_they_are() {
         assert_eq!(check_exact("application/octet-stream", 0), Ok(Kind::File));
+        assert_eq!(check_exact(crate::phone::folder::MIME, 10), Ok(Kind::Folder));
         assert_eq!(check_exact("image/heic", MOST_EXACT), Ok(Kind::File), "never changed on the way");
         assert_eq!(check_exact("video/mp4", MOST_EXACT + 1), Err(Refused::TooMuch));
         assert!(fits(1_000, 600_000_000) && !fits(200_000_000, 600_000_000) && !fits(u64::MAX, 1));
@@ -338,6 +341,8 @@ mod tests {
         assert_eq!(exact_name("a\rb\n.csv"), "a-b-.csv");
         assert_eq!(exact_name("../../.ssh/config"), "config");
         assert_eq!(exact_name("/tmp/.."), "upload");
+        let path = "/c/u1/Notes.pages";
+        assert_eq!(pastes(Kind::Folder, Insert::Path, path, &[]), [format!("{path} ")]);
     }
 
     #[test]

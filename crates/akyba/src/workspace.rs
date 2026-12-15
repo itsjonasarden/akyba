@@ -1493,6 +1493,7 @@ fn render_transfer(key: u64, pane: &str, cx: &gpui_kit::App) -> Option<AnyElemen
             (div().child(format!("Sending {what}, {percent}%")).into_any_element(), "Stop sending")
         }
         Shown::Failed(why) => (chrome::problem(why.clone()).into_any_element(), "Dismiss"),
+        Shown::Note(note) => (div().child(note.clone()).into_any_element(), "Dismiss"),
     };
     let pane_id = pane.to_owned();
     Some(

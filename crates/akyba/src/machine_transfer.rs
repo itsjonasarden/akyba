@@ -1,4 +1,4 @@
-//! Files dropped or pasted on a linked Mac's pane: sent to that Mac as a phone's uploads
+//! Files and folders dropped or pasted on a linked Mac's pane: sent to that Mac as a phone's uploads
 //! are, and their paths there pasted once all of them have arrived and been checked. Until then
 //! nothing is pasted, and what arrived is removed when the rest doesn't. One drop at a time for each
 //! pane, in the order they were made. What needs no link is in `akyba_core::transfer`.
@@ -40,6 +40,8 @@ pub enum Shown {
     Sending { what: String, percent: u64 },
     /// Why it wasn't sent.
     Failed(String),
+    /// Sent, with something to know about it.
+    Note(String),
 }
 
 impl Transfer {
@@ -118,14 +120,14 @@ fn start(key: u64, pane: &str, handed: Vec<Handed>, cx: &mut App) {
 }
 
 /// A drop ended by itself: what it leaves to say, and the next one.
-fn end(key: u64, pane: &str, job: &str, ended: Result<(), Ended>, cx: &mut App) {
+fn end(key: u64, pane: &str, job: &str, ended: Result<Option<String>, Ended>, cx: &mut App) {
     if ended.is_err() {
         take_back(key, pane, cx);
     }
     let next = machines::with(key, cx, |machine, _| {
         let transfer = machine.transfers.get_mut(pane).filter(|transfer| transfer.job == job)?;
         transfer.shown = match ended {
-            Ok(()) => None,
+            Ok(note) => note.map(Shown::Note),
             Err(why) => why.map(Shown::Failed),
         };
         // This is that task, at its end: let go rather than stopped.
@@ -201,11 +203,11 @@ struct Sending<'a> {
 }
 
 impl Sending<'_> {
-    /// Sends everything and pastes the paths.
-    async fn carry(&mut self, handed: &[Handed], what: &str, cx: &mut AsyncApp) -> Result<(), Ended> {
+    /// Sends everything and pastes the paths. A note is something to say though all went well.
+    async fn carry(&mut self, handed: &[Handed], what: &str, cx: &mut AsyncApp) -> Result<Option<String>, Ended> {
         let there = cx.update(|cx| self.other_mac(cx)).ok_or(None)?;
         let name = there.name.clone();
-        // Told after a moment, however long looking at them takes.
+        // Told after a moment, however long looking at a folder takes.
         let (key, pane, job) = (self.key, self.pane.to_owned(), self.job.to_owned());
         let words = format!("{what} to {name}");
         cx.spawn(async move |cx| {
@@ -227,6 +229,7 @@ impl Sending<'_> {
         self.dropped = format!("The link to {name} dropped while sending {what}. Nothing was pasted.");
         let (looked, to) = (handed.to_vec(), there.clone());
         let items = cx.background_spawn(async move { transfer::prepare(&looked, &to) }).await.map_err(Some)?;
+        let note = transfer::left_out(&items);
         self.total = items.iter().map(|item| item.size).sum::<u64>().max(1);
         // Every one is checked over there before the first byte goes.
         for (index, item) in items.iter().enumerate() {
@@ -290,7 +293,7 @@ impl Sending<'_> {
             }
             cx.background_executor().timer(settles).await;
         }
-        Ok(())
+        Ok(note)
     }
 
     /// The other Mac, while it's linked.

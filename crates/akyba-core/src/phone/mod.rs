@@ -9,6 +9,7 @@ pub mod changes;
 pub mod commands;
 pub mod conversation;
 pub mod file;
+pub mod folder;
 pub mod pairing;
 pub mod protocol;
 pub mod push;

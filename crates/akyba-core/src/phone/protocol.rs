@@ -202,8 +202,8 @@ pub enum FromPhone {
         size: u64,
         #[serde(default)]
         insert: Option<super::upload::Insert>,
-        /// Kept exactly as it is, name and bytes, up to 1 GB: what a linked Mac
-        /// sends. Only to a Mac whose `welcome` takes it.
+        /// Kept exactly as it is, name and bytes, up to 1 GB, and a folder when `mime` says so
+        /// (`folder`): what a linked Mac sends. Only to a Mac whose `welcome` takes it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         exact: bool,
     },

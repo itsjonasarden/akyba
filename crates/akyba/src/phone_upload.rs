@@ -1,4 +1,4 @@
-//! A file from a phone or a linked Mac, into a pane: written in chunks off the main thread, under its own name, into
+//! A file from a phone, or a file or folder from a linked Mac, into a pane: written in chunks off the main thread, under its own name, into
 //! a folder of its own in Akyba's cache (`~/Library/Caches/Akyba/uploads/<pane>/`), never the
 //! project, checked whole, made a JPEG when Codex couldn't attach it, and its absolute path pasted
 //! into the pane, at once or with the message that names it (`Waiting`). A partial file is removed
@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use akyba_core::phone::folder::Unpacker;
 use akyba_core::phone::protocol::ToPhone;
 use akyba_core::phone::upload::{self, Insert, Kind, Progress, Refused};
 use akyba_phone::{ClientId, Server};
@@ -57,34 +58,47 @@ pub struct Declared {
     pub mime: String,
     pub size: u64,
     pub insert: Option<Insert>,
-    /// From a linked Mac: kept as it is, name and bytes.
+    /// From a linked Mac: kept as it is, name and bytes, and a folder when it says so.
     pub exact: bool,
 }
 
-/// A file being written, removed when dropped unless kept.
+/// A file or folder being written, removed when dropped unless kept.
 struct Partial {
     path: PathBuf,
+    folder: bool,
     keep: bool,
 }
 
 /// An upload's bytes on their way to the disk. It goes to the thread that writes and back, so
 /// stopping half way removes what's there only once the write under way has ended.
 struct Arriving {
-    to: std::fs::File,
+    to: Writing,
     progress: Progress,
     partial: Partial,
+}
+
+enum Writing {
+    File(std::fs::File),
+    Folder(Unpacker),
 }
 
 impl Arriving {
     /// Writes the next bytes. Blocks.
     fn take(&mut self, bytes: &[u8]) -> Result<(), Refused> {
         self.progress.take(bytes)?;
-        self.to.write_all(bytes).map_err(|_| Refused::Damaged)
+        match &mut self.to {
+            Writing::File(file) => file.write_all(bytes),
+            Writing::Folder(folder) => folder.take(bytes),
+        }
+        .map_err(|_| Refused::Damaged)
     }
 
-    /// Checks that everything came. Blocks.
+    /// Checks that everything came, and ends the file or folder. Blocks.
     fn finish(self, sha256: &str) -> Result<Partial, Refused> {
         self.progress.finish(sha256)?;
+        if let Writing::Folder(folder) = self.to {
+            folder.finish().map_err(|_| Refused::Damaged)?;
+        }
         Ok(self.partial)
     }
 }
@@ -92,6 +106,15 @@ impl Arriving {
 impl Drop for Partial {
     fn drop(&mut self) {
         if self.keep {
+            return;
+        }
+        if self.folder {
+            // It can hold a lot: removed off the main thread, wherever it was dropped.
+            let path = self.path.clone();
+            std::thread::spawn(move || {
+                let _ = std::fs::remove_dir_all(&path);
+                path.parent().map(std::fs::remove_dir)
+            });
             return;
         }
         let _ = std::fs::remove_file(&self.path);
@@ -134,7 +157,7 @@ pub fn start(server: Rc<Server>, client: ClientId, declared: Declared, waitings:
         if declared.exact && !room.await {
             return fail(Refused::NoRoom.message());
         }
-        let made = cx.background_spawn(async move { prepare(&pane, &id, &name, size) }).await;
+        let made = cx.background_spawn(async move { prepare(&pane, &id, &name, kind, size) }).await;
         let Ok(arriving) = made else { return fail("The Mac couldn't make a place for it.") };
         send(&server, client, &ToPhone::UploadReady { upload: upload.clone() });
         let mut writing = Some(arriving);
@@ -169,7 +192,7 @@ pub fn start(server: Rc<Server>, client: ClientId, declared: Declared, waitings:
         let attach: Vec<String> = match kind {
             Kind::Image => vec![ready.to_string_lossy().into_owned()],
             Kind::Video => frames.iter().map(|frame| frame.to_string_lossy().into_owned()).collect(),
-            Kind::File => Vec::new(),
+            Kind::File | Kind::Folder => Vec::new(),
         };
         if insert == Insert::None {
             // Kept for the message: what it would paste, as the phone would have it by default.
@@ -203,8 +226,8 @@ fn root() -> Option<PathBuf> {
 }
 
 /// Makes the pane's uploads folder (old uploads cleared), the upload's own folder in it, and its
-/// file under its name. Blocks.
-fn prepare(pane: &str, upload: &str, name: &str, size: u64) -> std::io::Result<Arriving> {
+/// file or folder under its name. Blocks.
+fn prepare(pane: &str, upload: &str, name: &str, kind: Kind, size: u64) -> std::io::Result<Arriving> {
     let root = root().ok_or_else(|| std::io::Error::other("no home folder"))?;
     std::fs::create_dir_all(&root)?;
     clear_old(&root);
@@ -212,8 +235,12 @@ fn prepare(pane: &str, upload: &str, name: &str, size: u64) -> std::io::Result<A
     let folder = root.join(upload::pane_folder(pane)).join(upload::folder_name(now, upload));
     std::fs::create_dir_all(&folder)?;
     let path = folder.join(name);
-    let to = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
-    let partial = Partial { path, keep: false };
+    let to = if kind == Kind::Folder {
+        Writing::Folder(Unpacker::new(path.clone(), size)?)
+    } else {
+        Writing::File(std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?)
+    };
+    let partial = Partial { path, folder: kind == Kind::Folder, keep: false };
     Ok(Arriving { to, progress: Progress::new(size), partial })
 }
 
@@ -273,7 +300,7 @@ fn finished(kind: Kind, path: &Path, login_path: &str) -> (PathBuf, Vec<PathBuf>
     match kind {
         Kind::Video => (path.to_owned(), video_frames(path, login_path)),
         Kind::Image => (jpeg(path), Vec::new()),
-        Kind::File => (path.to_owned(), Vec::new()),
+        Kind::File | Kind::Folder => (path.to_owned(), Vec::new()),
     }
 }
 

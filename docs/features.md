@@ -373,13 +373,14 @@ allows another once, as it allows a phone.
 
 ![Studio's akyba-relay beside this Mac's repositories, and Studio's load](images/other-macs.png)
 
-Drop a file on a linked Mac's terminal, or paste it there: a screenshot, a spreadsheet, several at
+Drop anything on a linked Mac's terminal, or paste it there: a screenshot, a spreadsheet, a whole folder, several at
 once. It's sent to that Mac as it is, under its own name, and its path over there is typed once all of it
-has arrived, so the agent can open it. When it takes more than a moment, the pane shows how far it is,
+has arrived, so the agent can open it. A folder keeps what's in it, hidden and empty folders and scripts that run
+included; only links that point outside it are left out, and the pane says so. When it takes more than a moment, the pane shows how far it is,
 with an ✕ to stop it. Up to 1 GB goes at once; something bigger, or more than that Mac's disk has room for, isn't
 sent, and the pane says why. If the link drops or you stop it, nothing is typed and what arrived is removed.
 It's a copy, in that Mac's `~/Library/Caches/Akyba/uploads`: what the agent changes in it stays there, and it's
-removed when the pane closes, or after a week. Empty files and files over 100 MB need this version of Akyba on both Macs.
+removed when the pane closes, or after a week. Folders, empty files and files over 100 MB need this version of Akyba on both Macs.
 
 ## Issues (optional)
 
