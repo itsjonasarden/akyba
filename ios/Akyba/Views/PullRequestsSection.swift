@@ -159,23 +159,31 @@ struct GroupNameSheet: View {
     @Environment(\.closeSheet) private var dismiss
     @State private var text = ""
     @FocusState private var focused: Bool
+    @Environment(\.verticalSizeClass) private var heightClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     let naming: Naming
     let session: MacSession
 
     var body: some View {
         let renaming = naming.group != nil
+        // Beside the name on a sideways phone, where the keyboard leaves no room for it below.
+        let beside = heightClass == .compact && !typeSize.isAccessibilitySize
+        let line = beside ? AnyLayout(HStackLayout(spacing: Spacing.between)) : AnyLayout(VStackLayout(spacing: Spacing.between))
         VStack(alignment: .leading, spacing: Spacing.between) {
             Text(renaming ? "Rename the group" : "New group")
                 .textStyle(.name)
                 .foregroundStyle(theme.palette.ink.color)
-            Field(text: $text, prompt: String(localized: "Name"))
-                .focused($focused)
-                .submitLabel(.done)
-                .onSubmit(save)
-            Button(renaming ? String(localized: "Rename") : String(localized: "Make group"), action: save)
-                .buttonStyle(.akybaPrimary)
-                .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
-                .padding(.top, Spacing.between)
+            line {
+                Field(text: $text, prompt: String(localized: "Name"))
+                    .focused($focused)
+                    .submitLabel(.done)
+                    .onSubmit(save)
+                Button(renaming ? String(localized: "Rename") : String(localized: "Make group"), action: save)
+                    .buttonStyle(.akybaPrimary)
+                    .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .fixedSize(horizontal: beside, vertical: false)
+                    .padding(.top, beside ? 0 : Spacing.between)
+            }
         }
         .padding(Spacing.edge)
         .onAppear {
