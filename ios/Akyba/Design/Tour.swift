@@ -44,7 +44,7 @@ private struct TourOverlay: View {
     let stops: [(TourStep, CGRect)]
     let size: CGSize
     let done: () -> Void
-    @State private var index = 0
+    @State private var index = Scripted.tourStop
 
     var body: some View {
         let at = min(index, stops.count - 1)

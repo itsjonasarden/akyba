@@ -72,7 +72,7 @@ struct MacScreen: View {
     private var column: some View {
         VStack(spacing: 0) {
             Header(title: session.macName ?? session.mac.name, subtitle: subtitle, titleMenu: nil) {
-                MenuButton(accessibilityLabel: String(localized: "More")) { macMenu } label: {
+                MenuButton(testName: "more", accessibilityLabel: String(localized: "More")) { macMenu } label: {
                     AkybaIcon(name: "ellipsis", size: IconSize.control)
                         .foregroundStyle(theme.palette.ink.color)
                         .frame(width: Size.target, height: Size.target)
@@ -137,15 +137,17 @@ extension MacScreen {
             TicketsSheet(repo: repo, session: session) { model.opened = PaneLink(id: $0) }
         }
         .task {
-            // For screenshots driven by a script: `-akybaShowMenu new|mac|remove`.
+            // For screenshots driven by a script: `-akybaShowMenu new|more|name|stats|tickets|automations|remove`.
             try? await Task.sleep(for: .seconds(3))
             if UserDefaults.standard.bool(forKey: "akybaOpenSimulator") {
                 simulatorWanted = true
                 session.askSimulators()
             }
             switch UserDefaults.standard.string(forKey: "akybaShowMenu") {
-            case "new":
-                menus.openOnAppear = "new"
+            case "new", "more":
+                menus.openOnAppear = UserDefaults.standard.string(forKey: "akybaShowMenu")
+            case "name":
+                naming = session.repos.first.map { Naming(repo: $0.id) }
             case "automations":
                 automationsShown = true
             case "stats":

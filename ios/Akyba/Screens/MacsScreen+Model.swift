@@ -12,6 +12,7 @@ extension MacsScreen {
             if macs.macs.isEmpty, let address = defaults.string(forKey: "akybaAddMac") {
                 macs.add(name: String(localized: "Studio"), address: address)
             }
+            if macs.macs.isEmpty, Scripted.demoMac { macs.addDemo() }
             guard path.isEmpty else { return }
             if defaults.bool(forKey: "akybaOpenMac"), let first = macs.macs.first {
                 path.append(Route.mac(first))

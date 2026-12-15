@@ -140,9 +140,11 @@ struct PaneScreen: View {
         // Dragging the conversation down puts the keyboard away, as Messages does.
         .scrollDismissesKeyboard(.interactively)
         .task {
-            // For screenshots driven by a script: `-akybaShowMenu pane|switch` opens that menu.
+            // For screenshots driven by a script: `-akybaShowMenu pane|switch|limit` opens that menu,
+            // `agents` the subagents.
             try? await Task.sleep(for: .seconds(2))
             menus.openOnAppear = UserDefaults.standard.string(forKey: "akybaShowMenu")
+            if menus.openOnAppear == "agents" { listsAgents = true }
             if UserDefaults.standard.bool(forKey: "akybaShowCommands") { model.draft = "/" }
             // `-akybaShowAttachments`: a row of attachments in each kind and stage.
             if UserDefaults.standard.bool(forKey: "akybaShowAttachments") { session.attachments.showcase(in: model.paneID) }
@@ -881,7 +883,7 @@ private struct LimitStrip: View {
                     Button(String(localized: "Continue in \(first.name)")) { carryOn(first.id) }
                         .buttonStyle(.akybaCompact)
                     if limit.to.count > 1 {
-                        MenuButton(accessibilityLabel: String(localized: "Others that can continue")) { others } label: {
+                        MenuButton(testName: "limit", accessibilityLabel: String(localized: "Others that can continue")) { others } label: {
                             AkybaIcon(name: "chevron-down", size: IconSize.inline)
                                 .foregroundStyle(theme.palette.inkMuted.color)
                                 .frame(width: Size.compactButton, height: Size.compactButton)

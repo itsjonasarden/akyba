@@ -102,6 +102,8 @@ actor DemoMac: MacLink {
                 ["number": 166, "title": "Round VAT half up on invoices", "author": "dev-acme", "branch": "abc-123-round-vat", "draft": false, "checks": "failing", "updated": now - 18_000, "pane": "demo-1"],
                 ["number": 163, "title": "Dark mode for the admin pages", "author": "kim-acme", "branch": "abc-230-dark-admin", "draft": true, "checks": "none", "updated": now - 172_800],
             ]])
+        case .tickets(let repo) where Scripted.tickets:
+            emit(["type": "tickets", "repo": repo, "tracker": "Linear", "tickets": Self.madeUpTickets])
         case .automations, .pauseAutomation:
             let tomorrow = Calendar.current.startOfDay(for: Date().addingTimeInterval(86_400)).addingTimeInterval(9 * 3_600).timeIntervalSince1970
             emit(["type": "automations", "items": [
@@ -153,8 +155,9 @@ actor DemoMac: MacLink {
     }
 
     private func sendPanes() {
+        let tracker: Any = Scripted.tickets ? "Linear" : NSNull()
         emit(["type": "panes", "agents": ["claude", "codex"], "default_agent": "claude", "panes": panes, "repos": [
-            ["id": "/demo/acme-web", "name": "acme-web", "pull_requests": true, "groups": [["id": "/demo/acme-web/billing", "name": String(localized: "Billing")]]],
+            ["id": "/demo/acme-web", "name": "acme-web", "tracker": tracker, "pull_requests": true, "groups": [["id": "/demo/acme-web/billing", "name": String(localized: "Billing")]]],
             ["id": "/demo/acme-api", "name": "acme-api", "pull_requests": true],
         ]])
     }
@@ -195,6 +198,26 @@ actor DemoMac: MacLink {
         if agent != nil { finishLater(id, reply: String(localized: "Started. This is the demo Mac, so it only pretends to work.")) }
     }
 
+    /// For scripted screenshots (`Scripted.limit`): the first pane's account at 90% of a limit, or at it.
+    private static var madeUpLimit: [String: Any] {
+        guard let limit = Scripted.limit else { return [:] }
+        var said: [String: Any] = ["from": "Main", "limit": "weekly limit", "resets": "Thursday at 09:00", "to": [
+            ["id": "work", "name": "Work"],
+            ["id": "codex", "name": "Codex", "new": true],
+        ]]
+        if limit == "near" { said["used"] = 90 }
+        return [limit == "near" ? "near_limit" : "limit": said]
+    }
+
+    /// For scripted screenshots (`Scripted.tickets`): issues in three statuses, one being worked on.
+    private static var madeUpTickets: [[String: Any]] { [
+        ["key": "ABC-123", "title": "Round VAT half up", "status": "In progress", "status_color": "#4194f6", "pane": "demo-1"],
+        ["key": "ABC-131", "title": "Remember the last filter on every list page, also after signing in again", "status": "In progress", "status_color": "#4194f6"],
+        ["key": "ABC-128", "title": "Retry failed webhooks", "status": "In review", "status_color": "#e8590c", "pane": "demo-3"],
+        ["key": "ABC-140", "title": "Dark mode for the admin pages", "status": "To do", "status_color": "#8a8a8a"],
+        ["key": "ABC-142", "title": "Export invoices as CSV", "status": "To do", "status_color": "#8a8a8a"],
+    ] }
+
     private static func madeUpPanes() -> [[String: Any]] {
         let link = "https://example.com"
         return [
@@ -207,7 +230,7 @@ actor DemoMac: MacLink {
              "details": [
                  "ticket": ["key": "ABC-123", "title": "Round VAT half up", "status": "In progress", "status_color": "#4194f6", "url": link],
                  "pull_request": ["number": 166, "title": "Round VAT half up on invoices", "url": link, "state": "open", "checks": "failed", "failed": ["test"]],
-             ]],
+             ].merging(madeUpLimit) { $1 }],
             ["id": "demo-2", "repo": "/demo/acme-web", "name": "Filter on every list page", "state": "working", "agent": "claude", "group": "/demo/acme-web/billing", "details": [String: Any]()],
             ["id": "demo-3", "repo": "/demo/acme-api", "name": "Retry failed webhooks", "state": "your_turn", "agent": "codex",
              "waiting": ["kind": "done", "text": "Webhooks now retry with backoff, up to five times."], "details": [String: Any]()],
