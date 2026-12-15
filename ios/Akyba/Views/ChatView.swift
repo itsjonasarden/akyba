@@ -21,7 +21,9 @@ struct ChatView: View {
     var body: some View {
         let conversation = session.conversations[pane]
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: Spacing.edge) {
+            // Not lazy: asked to stay at its end before it had laid that out, a lazy one showed nothing. The
+            // Mac sends 40 turns at a time, so there's little to lay out.
+            VStack(alignment: .leading, spacing: Spacing.edge) {
                 if conversation?.earlier != nil {
                     Button(String(localized: "Earlier")) { session.askConversation(pane, earlier: true) }
                         .buttonStyle(.akyba)
