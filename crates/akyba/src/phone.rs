@@ -631,8 +631,12 @@ impl Phones {
     }
 
     /// Advertises this Mac on Bonjour while the tailnet runs, and stops when it doesn't. The server
-    /// being off drops all of this, and the advert with it.
+    /// being off drops all of this, and the advert with it. An automated run, with its made-up
+    /// tailnet, never advertises: other Macs and phones on the network would list it.
     fn advertise(&self, cx: &App) {
+        if crate::spike::is_automated() {
+            return;
+        }
         let host = match &cx.global::<PhoneState>().tailscale {
             akyba_tailscale::State::Running { name, .. } => Some(name.clone()),
             _ => None,
