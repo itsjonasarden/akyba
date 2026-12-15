@@ -8,6 +8,8 @@ no ads and no tracking, and its makers collect nothing about you.
 - **Your code, terminals, conversations and files** stay on your Mac. The iPhone app shows them by
   talking to your Mac directly, over your own network or your own Tailscale. They are not sent to
   us or to anyone else.
+- **Files you send from the phone** go straight to your Mac, into Akyba's cache there
+  (`~/Library/Caches/Akyba/uploads`), and are removed when their pane closes, or after a week.
 - **Settings** (on the Mac and the phone) are stored on that device.
 - **The pairing between your phone and your Mac** is a token kept in each device's Keychain.
 

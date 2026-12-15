@@ -340,20 +340,22 @@ the file a Codex prompt attached), or `{"type":"image","pane","id","error"}` wit
   own id.
 - `insert`: `none` (what the phone sends) keeps it until a message names it (below); `attach` pastes
   a photo's absolute path into the pane at once, which Claude Code and Codex attach as an image;
-  `path` pastes its path from the worktree as text.
+  `path` pastes its absolute path as text.
 - The Mac answers `{"type":"upload_ready","upload":"u1"}`. Then the phone sends the file as binary
   frames whose id is `up:u1`, in order, up to 256 KB each (the phone sends 64 KB, so typing gets
   through between them), and `{"type":"upload_done","upload":"u1","sha256":"<hex>"}`.
-- It goes into `<worktree>/.akyba/uploads/<yyyymmdd-hhmmss>-<upload>/<name>`, under its own name
-  (only made safe for a path); `.akyba/` is added to the checkout's `info/exclude`, so it's never
-  committed, and uploads older than a week are removed. HEIC, AVIF and TIFF photos become JPEGs,
-  which both agents attach.
-- `{"type":"uploaded","upload":"u1","path":".akyba/uploads/…","attached":1}` when it's there (and
-  pasted, unless `none`); `{"type":"upload_failed","upload":"u1","message":"…"}` when it's refused,
-  more than `size` arrives, or the checksum differs. Nothing is left behind then.
+- It goes into Akyba's cache on the Mac,
+  `~/Library/Caches/Akyba/uploads/<pane>/<yyyymmdd-hhmmss>-<upload>/<name>`, under its own name
+  (only made safe for a path; one with no extension gets its type's), never into the project.
+  A pane's uploads are removed when it closes, and any upload after a week. HEIC, AVIF and TIFF
+  photos become JPEGs, which both agents attach.
+- `{"type":"uploaded","upload":"u1","path":"/Users/…/Library/Caches/Akyba/uploads/…","attached":1}`
+  when it's there (and pasted, unless `none`); `{"type":"upload_failed","upload":"u1","message":"…"}`
+  when it's refused, more than `size` arrives, or the checksum differs. Nothing is left behind then.
+
 - `{"type":"paste","pane","text","submit":true,"uploads":["u2","u1"]}` sends the message with the
   uploads kept for it, in that order: each photo's absolute path as a paste of its own (attached),
-  every other file's path from the worktree as text, then `text`, then Return.
+  every other file's absolute path as text, then `text`, then Return.
 - A video's path is pasted as text: neither agent looks inside a video. When ffmpeg is on the Mac,
   four stills from through it (JPEGs at most 1280 wide, in `<name>-frames/`) are pasted after it, for
   the agent to attach. Without ffmpeg it's the path alone; Akyba never installs it.

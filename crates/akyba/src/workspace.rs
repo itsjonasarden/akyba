@@ -3878,7 +3878,13 @@ impl Workspace {
                 .background_spawn(async move {
                     // Whether gh is signed in, asked once, so the Pull requests tab knows to show.
                     crate::github::ready();
-                    read_checkouts(tabs)
+                    let read = read_checkouts(tabs);
+                    // Uploads from the phone went into the worktree once; they live in Akyba's
+                    // cache now, so any left there go.
+                    for checkout in read.0.values() {
+                        crate::phone_upload::remove_old_folder(&checkout.root);
+                    }
+                    read
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -6381,6 +6387,9 @@ impl Workspace {
 
     /// Keeps an agent's steps (from its task list) and context (from its transcript) current.
     fn forget(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        // What a phone sent to the pane goes with it.
+        let pane = crate::phone::pane_id(window.window_handle(), tab);
+        cx.background_spawn(async move { crate::phone_upload::remove_pane(&pane) }).detach();
         self.called.remove(&tab);
         self.terminals.remove(&tab);
         self.accounts.remove(&tab);

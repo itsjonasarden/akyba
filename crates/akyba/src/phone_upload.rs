@@ -1,7 +1,8 @@
 //! A file from a phone, into a pane: written in chunks off the main thread, under its own name, into
-//! a folder of its own in the worktree's `.akyba/uploads`, checked whole, made a JPEG when Codex
-//! couldn't attach it, and its path pasted into the pane, at once or with the message that names it
-//! (`Waiting`). A partial file is removed however the upload stops.
+//! a folder of its own in Akyba's cache (`~/Library/Caches/Akyba/uploads/<pane>/`), never the
+//! project, checked whole, made a JPEG when Codex couldn't attach it, and its absolute path pasted
+//! into the pane, at once or with the message that names it (`Waiting`). A partial file is removed
+//! however the upload stops; a pane's uploads go when it closes, and any after a week.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -56,8 +57,6 @@ pub struct Declared {
     pub mime: String,
     pub size: u64,
     pub insert: Option<Insert>,
-    /// The pane's worktree.
-    pub worktree: PathBuf,
 }
 
 /// A file being written, removed when dropped unless kept.
@@ -98,8 +97,8 @@ pub fn start(server: Rc<Server>, client: ClientId, declared: Declared, waitings:
         };
         // The name keeps its extension, or gets its type's: an agent goes by it.
         let name = upload::named(&declared.name, &declared.mime);
-        let (worktree, id) = (declared.worktree.clone(), upload.clone());
-        let made = cx.background_spawn(async move { prepare(&worktree, &id, &name) }).await;
+        let (pane, id) = (declared.pane.clone(), upload.clone());
+        let made = cx.background_spawn(async move { prepare(&pane, &id, &name) }).await;
         let Ok((file, path)) = made else { return fail("The Mac couldn't make a place for it.") };
         let mut partial = Partial { path, keep: false };
         send(&server, client, &ToPhone::UploadReady { upload: upload.clone() });
@@ -137,7 +136,7 @@ pub fn start(server: Rc<Server>, client: ClientId, declared: Declared, waitings:
         if ready != partial.path {
             partial.keep = false;
         }
-        let relative = ready.strip_prefix(&declared.worktree).unwrap_or(&ready).to_string_lossy().into_owned();
+        let path = ready.to_string_lossy().into_owned();
         let insert = declared.insert.unwrap_or_else(|| upload::default_insert(kind));
         let attach: Vec<String> = match kind {
             Kind::Image => vec![ready.to_string_lossy().into_owned()],
@@ -146,14 +145,14 @@ pub fn start(server: Rc<Server>, client: ClientId, declared: Declared, waitings:
         };
         if insert == Insert::None {
             // Kept for the message: what it would paste, as the phone would have it by default.
-            let pastes = upload::pastes(kind, upload::default_insert(kind), &relative, &attach);
+            let pastes = upload::pastes(kind, upload::default_insert(kind), &path, &attach);
             let folder = ready.parent().map(Path::to_path_buf).unwrap_or_default();
             let pictures = !attach.is_empty();
             waitings
                 .borrow_mut()
                 .insert(upload.clone(), Waiting { pane: declared.pane.clone(), pastes, pictures, folder });
         }
-        let pastes = upload::pastes(kind, insert, &relative, &attach);
+        let pastes = upload::pastes(kind, insert, &path, &attach);
         let mut landed = 0;
         for (index, text) in pastes.iter().enumerate() {
             if index > 0 {
@@ -165,63 +164,73 @@ pub fn start(server: Rc<Server>, client: ClientId, declared: Declared, waitings:
         }
         let attached = if insert == Insert::Attach || kind == Kind::Video { attach.len().min(landed) } else { 0 };
         drop(partial);
-        send(&server, client, &ToPhone::Uploaded { upload, path: relative, attached });
+        send(&server, client, &ToPhone::Uploaded { upload, path, attached });
     });
     Upload { pieces, _task: task }
 }
 
-/// Makes the uploads folder (kept out of git, old uploads cleared), the upload's own folder in it,
-/// and its file under its real name. Blocks.
-fn prepare(worktree: &Path, upload: &str, name: &str) -> std::io::Result<(std::fs::File, PathBuf)> {
-    exclude(worktree);
-    let uploads = worktree.join(upload::FOLDER);
-    std::fs::create_dir_all(&uploads)?;
-    clear_old(&uploads);
+/// Where uploads live: Akyba's own cache folder, out of every project. None without a home.
+fn root() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Caches/Akyba/uploads"))
+}
+
+/// Makes the pane's uploads folder (old uploads cleared), the upload's own folder in it, and its
+/// file under its name. Blocks.
+fn prepare(pane: &str, upload: &str, name: &str) -> std::io::Result<(std::fs::File, PathBuf)> {
+    let root = root().ok_or_else(|| std::io::Error::other("no home folder"))?;
+    std::fs::create_dir_all(&root)?;
+    clear_old(&root);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
-    let folder = uploads.join(upload::folder_name(now, upload));
+    let folder = root.join(upload::pane_folder(pane)).join(upload::folder_name(now, upload));
     std::fs::create_dir_all(&folder)?;
     let path = folder.join(name);
     let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
     Ok((file, path))
 }
 
-/// Adds `.akyba/` to the checkout's own `info/exclude`, which is never committed. Blocks.
-fn exclude(worktree: &Path) {
-    let Ok(output) = std::process::Command::new("git")
-        .args(["rev-parse", "--git-path", "info/exclude"])
-        .current_dir(worktree)
-        .output()
-    else {
-        return;
-    };
-    if !output.status.success() {
-        return;
-    }
-    let listed = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    let path = worktree.join(listed);
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
-    if let Some(updated) = upload::excluded(&existing) {
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+/// Removes uploads older than a week, in every pane's folder, and a pane's folder left empty.
+/// Blocks.
+fn clear_old(root: &Path) {
+    let Ok(panes) = std::fs::read_dir(root) else { return };
+    for pane in panes.flatten() {
+        let folder = pane.path();
+        if !folder.is_dir() {
+            continue;
         }
-        let _ = std::fs::write(&path, updated);
+        let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+        for entry in entries.flatten() {
+            let old = entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .ok()
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| age.as_secs() > upload::KEEP_SECONDS);
+            if old {
+                let path = entry.path();
+                let _ = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+            }
+        }
+        // Only removed when nothing's left in it.
+        let _ = std::fs::remove_dir(&folder);
     }
 }
 
-/// Removes uploads older than a week. Blocks.
-fn clear_old(folder: &Path) {
-    let Ok(entries) = std::fs::read_dir(folder) else { return };
-    for entry in entries.flatten() {
-        let old = entry
-            .metadata()
-            .and_then(|metadata| metadata.modified())
-            .ok()
-            .and_then(|modified| modified.elapsed().ok())
-            .is_some_and(|age| age.as_secs() > upload::KEEP_SECONDS);
-        if old {
-            let path = entry.path();
-            let _ = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
-        }
+/// Removes a closed pane's uploads. Blocks.
+pub fn remove_pane(pane: &str) {
+    if let Some(root) = root() {
+        let _ = std::fs::remove_dir_all(root.join(upload::pane_folder(pane)));
+    }
+}
+
+/// Removes the uploads folder an earlier Akyba made in a worktree (`.akyba/uploads`), and
+/// `.akyba` when that leaves it empty; a `.akyba` with a recipe in it stays. Blocks.
+pub fn remove_old_folder(worktree: &Path) {
+    let old = worktree.join(upload::OLD_FOLDER);
+    if old.is_dir()
+        && std::fs::remove_dir_all(&old).is_ok()
+        && let Some(akyba) = old.parent()
+    {
+        let _ = std::fs::remove_dir(akyba);
     }
 }
 
@@ -241,8 +250,8 @@ fn finished(kind: Kind, path: &Path, login_path: &str) -> (PathBuf, Vec<PathBuf>
 
 /// Removes an upload taken off its message. Blocks.
 pub fn remove(folder: &Path) {
-    // Only ever a folder inside an uploads folder: never what a stray path names.
-    if folder.parent().is_some_and(|parent| parent.ends_with(upload::FOLDER)) {
+    // Only ever an upload's own folder in the cache: never what a stray path names.
+    if root().is_some_and(|root| folder.parent().and_then(Path::parent) == Some(root.as_path())) {
         let _ = std::fs::remove_dir_all(folder);
     }
 }

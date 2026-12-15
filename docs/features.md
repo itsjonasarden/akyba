@@ -331,8 +331,9 @@ Camera, or Files (a PDF, a spreadsheet, a zip, several at once); a file dragged 
 another app goes the same way. Each waits above the message box as a chip with its kind's icon,
 name and size, an x to take it off, and a line along it while it travels to the Mac, so the agent's
 terminal keeps up meanwhile. The message takes them along in the order they show: the Mac keeps each
-under its own name in the worktree's `.akyba/uploads` (never committed, cleared after a week),
-attaches photos for the agent and gives it every other file's path to read. Files go up to 100 MB,
+under its own name in its own cache (`~/Library/Caches/Akyba/uploads`, out of the project,
+removed when the pane closes and after a week), attaches photos for the agent and gives it every
+other file's path to read. Files go up to 100 MB,
 videos up to 500 MB; past that the chip turns red and says so. On the Mac nothing changes: dropping
 any file on a terminal already types its path.
 

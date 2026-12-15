@@ -111,7 +111,7 @@ actor DemoMac: MacLink {
         case .upload(_, let upload, _, _, _, _):
             emit(["type": "upload_ready", "upload": upload])
         case .uploadDone(let upload, _):
-            emit(["type": "uploaded", "upload": upload, "path": ".akyba/uploads/" + upload, "attached": 0])
+            emit(["type": "uploaded", "upload": upload, "path": "/Users/demo/Library/Caches/Akyba/uploads/demo/" + upload, "attached": 0])
         case .runAutomation:
             open(name: String(localized: "Morning dependency check"), repo: "/demo/acme-web", agent: "claude")
         case .newPane(let repo, let agent, let group, _):

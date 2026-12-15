@@ -1,7 +1,7 @@
 //! Files a phone sends to a pane: checked, written under their own name into a folder of their own
-//! in the worktree's `.akyba/uploads` (kept out of git by the checkout's own `info/exclude`), and
-//! handed to the agent by pasting their paths: a photo's absolute path, which Claude Code and Codex
-//! both attach as an image, and any other file's path from the worktree, as text the agent reads.
+//! in Akyba's cache (`~/Library/Caches/Akyba/uploads/<pane>/`), out of the project, and handed to
+//! the agent by pasting their absolute paths: a photo's, which Claude Code and Codex both attach as
+//! an image, and any other file's, as text the agent reads.
 
 use std::fmt::Write as _;
 
@@ -16,8 +16,8 @@ pub const MOST_VIDEO: u64 = 500 * 1024 * 1024;
 pub const MOST_FILE: u64 = 100 * 1024 * 1024;
 /// Uploads older than this are removed when a new one starts.
 pub const KEEP_SECONDS: u64 = 7 * 24 * 60 * 60;
-/// Where uploads go, from the worktree.
-pub const FOLDER: &str = ".akyba/uploads";
+/// Where uploads went in a worktree before they moved to Akyba's cache: removed when found.
+pub const OLD_FOLDER: &str = ".akyba/uploads";
 
 /// What an upload is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,7 +35,7 @@ pub enum Kind {
 pub enum Insert {
     /// Pastes the absolute path, which the agent attaches (a photo, or a video's frames).
     Attach,
-    /// Pastes the path from the worktree, as text.
+    /// Pastes its absolute path, as text.
     Path,
     /// Leaves it in the folder until a message names it (`paste`'s `uploads`).
     None,
@@ -148,6 +148,12 @@ pub fn named(name: &str, mime: &str) -> String {
     format!("{safe}.{extension}")
 }
 
+/// The folder a pane's uploads share in the cache, so they go when the pane closes: its id, made
+/// safe for a path.
+pub fn pane_folder(pane: &str) -> String {
+    clean_name(pane)
+}
+
 /// The folder an upload gets of its own, so it keeps its name: when it came (`yyyymmdd-hhmmss`,
 /// the Mac's clock) and the upload's id.
 pub fn folder_name(unix: u64, upload: &str) -> String {
@@ -192,21 +198,6 @@ fn civil(days: u64) -> (u64, u64, u64) {
     (year, month, day)
 }
 
-/// `info/exclude` with `.akyba/` added, or `None` when it's there already.
-pub fn excluded(existing: &str) -> Option<String> {
-    let listed =
-        existing.lines().map(str::trim).any(|line| matches!(line, ".akyba" | ".akyba/" | "/.akyba" | "/.akyba/"));
-    if listed {
-        return None;
-    }
-    let mut updated = existing.to_owned();
-    if !updated.is_empty() && !updated.ends_with('\n') {
-        updated.push('\n');
-    }
-    updated.push_str("# Akyba's uploads from the phone\n.akyba/\n");
-    Some(updated)
-}
-
 /// Whether a photo has to become a JPEG first: Codex attaches PNG, JPEG, GIF and WebP only.
 pub fn needs_jpeg(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
@@ -225,16 +216,16 @@ pub fn pasted_path(path: &str) -> String {
 
 /// What's pasted into the pane for an upload, one paste each: an agent attaches a pasted path
 /// only when it's the whole paste. `attach` are absolute paths to images (the photo, or a video's
-/// frames); `relative` is the upload's path from the worktree.
-pub fn pastes(kind: Kind, insert: Insert, relative: &str, attach: &[String]) -> Vec<String> {
+/// frames); `path` is the upload's own absolute path.
+pub fn pastes(kind: Kind, insert: Insert, path: &str, attach: &[String]) -> Vec<String> {
     let mut pastes = Vec::new();
     match (kind, insert) {
         (_, Insert::None) => {}
-        (Kind::File, _) => pastes.push(format!("{} ", pasted_path(relative))),
+        (Kind::File, _) => pastes.push(format!("{} ", pasted_path(path))),
         (Kind::Image, Insert::Attach) => pastes.extend(attach.iter().map(|path| pasted_path(path))),
-        (Kind::Image, Insert::Path) => pastes.push(pasted_path(relative)),
+        (Kind::Image, Insert::Path) => pastes.push(pasted_path(path)),
         (Kind::Video, _) => {
-            pastes.push(format!("{} ", pasted_path(relative)));
+            pastes.push(format!("{} ", pasted_path(path)));
             pastes.extend(attach.iter().map(|path| pasted_path(path)));
         }
     }
@@ -339,35 +330,29 @@ mod tests {
     }
 
     #[test]
-    fn the_folder_is_excluded_once() {
-        assert_eq!(
-            excluded("# git ls-files\n*.log"),
-            Some("# git ls-files\n*.log\n# Akyba's uploads from the phone\n.akyba/\n".into())
-        );
-        assert_eq!(excluded("*.log\n/.akyba/\n"), None);
-        assert!(excluded("").is_some_and(|text| text.ends_with(".akyba/\n")));
+    fn a_panes_uploads_share_a_folder_named_for_it() {
+        assert_eq!(pane_folder("4294967297-2"), "4294967297-2");
+        assert_eq!(pane_folder("../x"), "x");
     }
 
     #[test]
     fn pastes_are_one_path_each() {
         assert_eq!(pasted_path("/code/acme web/a.jpg"), "'/code/acme web/a.jpg'");
         assert_eq!(pasted_path("/code/it's/a.jpg"), "'/code/it'\\''s/a.jpg'");
-        let photo = ["/code/acme-web/.akyba/uploads/p.jpg".to_owned()];
-        assert_eq!(
-            pastes(Kind::Image, Insert::Attach, ".akyba/uploads/p.jpg", &photo),
-            ["/code/acme-web/.akyba/uploads/p.jpg"]
-        );
-        assert_eq!(pastes(Kind::Image, Insert::Path, ".akyba/uploads/p.jpg", &photo), [".akyba/uploads/p.jpg"]);
-        assert_eq!(pastes(Kind::Image, Insert::None, ".akyba/uploads/p.jpg", &photo), Vec::<String>::new());
+        let cache = "/Users/sam/Library/Caches/Akyba/uploads/1-2/u1";
+        let photo = [format!("{cache}/p.jpg")];
+        assert_eq!(pastes(Kind::Image, Insert::Attach, &photo[0], &photo), [photo[0].clone()]);
+        assert_eq!(pastes(Kind::Image, Insert::Path, &photo[0], &photo), [photo[0].clone()]);
+        assert_eq!(pastes(Kind::Image, Insert::None, &photo[0], &photo), Vec::<String>::new());
         let frames = ["/f/1.jpg".to_owned(), "/f/2.jpg".to_owned()];
         assert_eq!(
-            pastes(Kind::Video, Insert::Path, ".akyba/uploads/v.mp4", &frames),
-            [".akyba/uploads/v.mp4 ", "/f/1.jpg", "/f/2.jpg"]
+            pastes(Kind::Video, Insert::Path, &format!("{cache}/v.mp4"), &frames),
+            [format!("{cache}/v.mp4 "), "/f/1.jpg".to_owned(), "/f/2.jpg".to_owned()]
         );
         assert!(needs_jpeg("IMG_1.HEIC") && !needs_jpeg("IMG_1.jpg"));
         assert_eq!(
-            pastes(Kind::File, Insert::Path, ".akyba/uploads/u/Q3 plan.pdf", &[]),
-            ["'.akyba/uploads/u/Q3 plan.pdf' "]
+            pastes(Kind::File, Insert::Path, &format!("{cache}/Q3 plan.pdf"), &[]),
+            [format!("'{cache}/Q3 plan.pdf' ")]
         );
     }
 

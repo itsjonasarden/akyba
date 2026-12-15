@@ -975,16 +975,15 @@ impl Phones {
         }
     }
 
-    /// A file a phone declared (`FromPhone::Upload`): into the pane's worktree, once it's checked.
+    /// A file a phone declared (`FromPhone::Upload`): into Akyba's cache for the pane, once it's
+    /// checked.
     fn start_upload(&self, client: ClientId, declared: FromPhone, cx: &mut App) {
         let FromPhone::Upload { pane, upload, name, mime, size, insert } = declared else { return };
-        let (worktree, _) = reading(&pane, cx);
-        let Some(worktree) = worktree else {
+        if reading(&pane, cx).0.is_none() {
             self.send(client, &ToPhone::UploadFailed { upload, message: "That pane has closed.".into() });
             return;
-        };
-        let declared =
-            crate::phone_upload::Declared { pane, upload: upload.clone(), name, mime, size, insert, worktree };
+        }
+        let declared = crate::phone_upload::Declared { pane, upload: upload.clone(), name, mime, size, insert };
         let started =
             crate::phone_upload::start(Rc::clone(&self.server), client, declared, Rc::clone(&self.waitings), cx);
         self.uploads.borrow_mut().insert((client, upload), started);
@@ -1383,7 +1382,7 @@ pub fn simulator_panes(cx: &App) -> HashMap<String, String> {
         .collect()
 }
 
-fn pane_id(window: AnyWindowHandle, tab: TabId) -> String {
+pub(crate) fn pane_id(window: AnyWindowHandle, tab: TabId) -> String {
     format!("{}-{}", window.window_id().as_u64(), tab.0)
 }
 
