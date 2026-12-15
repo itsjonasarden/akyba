@@ -62,6 +62,35 @@ pub fn short_steps(lacks: Lacks) -> Vec<&'static str> {
         .collect()
 }
 
+/// Whether the step at `at` has something to show: trackers are connected in a repository's window,
+/// so "issues" has nothing until a `repository` is open.
+fn has_content(steps: &[&'static str], at: usize, repository: bool) -> bool {
+    steps.get(at).is_some_and(|step| *step != "issues" || repository)
+}
+
+/// The step to show at `at`: that one, or the first after it with something to show. None when
+/// setup has nothing more.
+#[must_use]
+pub fn step_from(steps: &[&'static str], at: usize, repository: bool) -> Option<usize> {
+    (at..steps.len()).find(|at| has_content(steps, *at, repository))
+}
+
+/// The step Back goes to from `at`, if there is one.
+#[must_use]
+pub fn step_before(steps: &[&'static str], at: usize, repository: bool) -> Option<usize> {
+    (0..at.min(steps.len())).rev().find(|at| has_content(steps, *at, repository))
+}
+
+/// Where the step at `at` is, and of how many, counted without the welcome. "issues" counts while a
+/// repository is open or can still be picked, so going on without one leaves no gap in the numbers.
+#[must_use]
+pub fn step_number(steps: &[&'static str], at: usize, repository: bool) -> (usize, usize) {
+    let to_pick = steps.iter().position(|step| *step == "repo").is_some_and(|repo| at <= repo);
+    let counts = |at: &usize| steps[*at] != "welcome" && has_content(steps, *at, repository || to_pick);
+    let number = (0..steps.len()).take(at + 1).filter(counts).count();
+    (number, (0..steps.len()).filter(counts).count())
+}
+
 /// The welcome's headline in a window `width` wide: `size` where the window is `at` wide, growing
 /// and shrinking with it, never under `least` or over `most`.
 #[must_use]
@@ -116,6 +145,30 @@ mod tests {
         assert!(!is_first_run(dir.path()));
         assert_eq!(plan(dir.path(), 0), Plan::Short);
         assert_eq!(plan(dir.path(), VERSION), Plan::Nothing);
+    }
+
+    #[test]
+    fn without_a_repository_the_issues_are_passed_over_both_ways() {
+        let steps = ["welcome", "agents", "repo", "issues", "permissions"];
+        assert_eq!(step_from(&steps, 3, false), Some(4));
+        assert_eq!(step_before(&steps, 4, false), Some(2));
+        assert_eq!(step_from(&steps, 3, true), Some(3));
+        assert_eq!(step_before(&steps, 4, true), Some(3));
+        assert_eq!((step_before(&steps, 0, true), step_from(&steps, 5, true)), (None, None));
+        // Someone from before with no repository open: not an empty step, nor one with nothing after.
+        assert_eq!(step_from(&["issues", "permissions"], 0, false), Some(1));
+        assert_eq!(step_before(&["issues", "permissions"], 1, false), None);
+        assert_eq!(step_from(&["issues"], 0, false), None);
+    }
+
+    #[test]
+    fn steps_are_numbered_without_a_gap() {
+        let steps = ["welcome", "agents", "repo", "issues", "permissions"];
+        let numbers = |repository| [1, 2, 4].map(|at| step_number(&steps, at, repository));
+        assert_eq!(numbers(true), [(1, 4), (2, 4), (4, 4)]);
+        assert_eq!(numbers(false), [(1, 4), (2, 4), (3, 3)]);
+        assert_eq!(step_number(&steps, 3, true), (3, 4));
+        assert_eq!(step_number(&["issues", "permissions"], 1, false), (1, 1));
     }
 
     #[test]

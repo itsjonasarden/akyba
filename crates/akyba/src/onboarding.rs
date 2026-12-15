@@ -329,30 +329,21 @@ impl Setup {
     }
 
     fn forward(&mut self, cx: &mut Context<Self>) {
-        let Some(steps) = self.steps.clone() else { return };
-        if self.step + 1 >= steps.len() {
+        let Some(steps) = &self.steps else { return };
+        let Some(next) = akyba_core::onboarding::step_from(steps, self.step + 1, self.workspace.is_some()) else {
             cx.emit(SetupEvent::Done);
             return;
-        }
-        self.step += 1;
+        };
+        self.step = next;
         self.entrance = Entrance::Still;
-        // Trackers are connected in a repository's window: with none picked, there's nothing yet.
-        if steps[self.step] == "issues" && self.workspace.is_none() {
-            if self.step + 1 >= steps.len() {
-                cx.emit(SetupEvent::Done);
-                return;
-            }
-            self.step += 1;
-        }
         self.prepare_clone(cx);
         cx.notify();
     }
 
     fn back(&mut self, cx: &mut Context<Self>) {
-        let Some(steps) = self.steps.clone() else { return };
-        self.step = self.step.saturating_sub(1);
-        if steps[self.step] == "issues" && self.workspace.is_none() {
-            self.step = self.step.saturating_sub(1);
+        let Some(steps) = &self.steps else { return };
+        if let Some(before) = akyba_core::onboarding::step_before(steps, self.step, self.workspace.is_some()) {
+            self.step = before;
         }
         cx.notify();
     }
@@ -614,7 +605,9 @@ impl Render for Setup {
             self.steps = self.short_steps(cx);
         }
         let Some(steps) = self.steps.clone() else { return div().id("setup").size_full().into_any_element() };
-        if steps.is_empty() {
+        let repository = self.workspace.is_some();
+        // The short setup can begin on a step with nothing to show yet, or have none that has.
+        let Some(step) = akyba_core::onboarding::step_from(&steps, self.step, repository) else {
             if !self.ending {
                 self.ending = true;
                 // After this frame: the window can't change what it shows while it draws.
@@ -624,16 +617,13 @@ impl Render for Setup {
                 .detach();
             }
             return div().id("setup").size_full().into_any_element();
-        }
-        let step = self.step.min(steps.len() - 1);
+        };
+        self.step = step;
         let name = steps[step];
         if name == "welcome" {
             return self.render_welcome(window, cx);
         }
-        // Counted without the welcome, which the short setup hasn't.
-        let counted: Vec<_> = steps.iter().filter(|step| **step != "welcome").collect();
-        let shown = counted.len();
-        let number = counted.iter().position(|counted| **counted == name).map_or(0, |at| at + 1);
+        let (number, shown) = akyba_core::onboarding::step_number(&steps, step, repository);
         let (title, lead, body): (&str, &str, AnyElement) = match name {
             "agents" => (
                 "Your agents",
@@ -648,7 +638,7 @@ impl Render for Setup {
             ),
             _ => ("Permissions", "Neither is needed to start. Each makes something work better.", permission_rows(cx)),
         };
-        let last = step + 1 == steps.len();
+        let last = akyba_core::onboarding::step_from(&steps, step + 1, repository).is_none();
         let lead = div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(lead);
         // Going on is blue once the step has what it's for; with no agent ready or no repository
         // picked it still goes on, quieter.
@@ -691,7 +681,7 @@ impl Render for Setup {
             .child(body)
             // Nothing to go back to from the first step (the short setup has no welcome).
             .child(chrome::step_footer(
-                (step > 0).then(|| {
+                akyba_core::onboarding::step_before(&steps, step, repository).map(|_| {
                     chrome::button("back", "Back", false).on_click(cx.listener(|this, _, _, cx| this.back(cx)))
                 }),
                 (!last).then(|| {
