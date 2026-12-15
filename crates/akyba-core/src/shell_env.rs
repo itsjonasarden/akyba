@@ -19,12 +19,34 @@ fn is_claude_session_marker(key: &str) -> bool {
 /// Marks where the login shell's `PATH` starts in its output, past anything its startup files print.
 const PATH_MARKER: &str = "__AKYBA_PATH__";
 
+/// Where the agents' own installers put them, in the person's home. Codex's adds it to their shell's
+/// files; Claude Code's only says to, so on a new Mac no shell would find it.
+const INSTALLS: &str = ".local/bin";
+
+/// `path` with the folder agents install into at its end, when it isn't in it: whatever the person
+/// put on their `PATH` still comes first.
+#[must_use]
+pub fn with_installs(path: &str, home: Option<&str>) -> String {
+    let Some(home) = home.filter(|home| !home.is_empty()) else { return path.to_owned() };
+    let folder = format!("{}/{INSTALLS}", home.trim_end_matches('/'));
+    if path.split(':').any(|entry| entry.trim_end_matches('/') == folder) {
+        path.to_owned()
+    } else if path.is_empty() {
+        folder
+    } else {
+        format!("{path}:{folder}")
+    }
+}
+
 /// The `PATH` the user's login shell sets up. An app started from Finder gets only the system's
 /// short `PATH`, without Homebrew, nvm or `~/.cargo/bin`; tools Akyba runs (formatters) need the
-/// real one. `None` when the shell cannot be asked.
+/// real one. The shell starts with the `PATH` a pane's does, so what's found on the answer is found
+/// in a pane too. `None` when the shell cannot be asked.
 pub fn login_path() -> Option<String> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_owned());
+    let (path, home) = (std::env::var("PATH").unwrap_or_default(), std::env::var("HOME").ok());
     let output = std::process::Command::new(shell)
+        .env("PATH", with_installs(&path, home.as_deref()))
         .args(["-ilc", &format!("printf '\\n{PATH_MARKER}%s\\n' \"$PATH\"")])
         .stdin(std::process::Stdio::null())
         .output()
@@ -36,7 +58,8 @@ fn parse_login_path(output: &str) -> Option<String> {
     output.lines().find_map(|line| line.strip_prefix(PATH_MARKER)).map(str::to_owned).filter(|path| !path.is_empty())
 }
 
-/// The app's own environment minus Claude's session markers, with `extra` added last.
+/// The app's own environment minus Claude's session markers, its `PATH` reaching the agents'
+/// installs, with `extra` added last.
 pub fn shell_env<I, K, V>(base: I, extra: &[(&str, &str)]) -> Vec<(String, String)>
 where
     I: IntoIterator<Item = (K, V)>,
@@ -48,6 +71,10 @@ where
         .map(|(key, value)| (key.into(), value.into()))
         .filter(|(key, _)| !is_claude_session_marker(key) && !extra.iter().any(|(e, _)| e == key))
         .collect();
+    let home = env.iter().find(|(key, _)| key == "HOME").map(|(_, home)| home.clone());
+    if let Some((_, path)) = env.iter_mut().find(|(key, _)| key == "PATH") {
+        *path = with_installs(path, home.as_deref());
+    }
     env.extend(extra.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())));
     env
 }
@@ -82,6 +109,20 @@ mod tests {
     fn keeps_claude_settings_a_user_sets_on_purpose() {
         let base = [("CLAUDE_CONFIG_DIR", "/c"), ("CLAUDE_CODE_DISABLE_MOUSE", "1")];
         assert_eq!(keys(&shell_env(base, &[])), ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_DISABLE_MOUSE"]);
+    }
+
+    #[test]
+    fn a_shell_reaches_where_agents_install() {
+        let path = |base: &[(&str, &str)]| {
+            let env = shell_env(base.iter().copied(), &[]);
+            env.into_iter().find(|(key, _)| key == "PATH").map(|(_, path)| path)
+        };
+        let home = ("HOME", "/Users/sam");
+        assert_eq!(path(&[("PATH", "/usr/bin:/bin"), home]).as_deref(), Some("/usr/bin:/bin:/Users/sam/.local/bin"));
+        let theirs = "/Users/sam/.local/bin/:/usr/bin";
+        assert_eq!(path(&[("PATH", theirs), home]).as_deref(), Some(theirs), "already there, where they put it");
+        assert_eq!(path(&[("PATH", "/usr/bin")]).as_deref(), Some("/usr/bin"), "no home to look in");
+        assert_eq!(with_installs("", Some("/Users/sam")), "/Users/sam/.local/bin");
     }
 
     #[test]
