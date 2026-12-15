@@ -283,8 +283,9 @@ struct MarkdownText: View {
         VStack(alignment: .leading, spacing: Spacing.iconGap) {
             ForEach(Array(Self.runs(Self.blocks(text)).enumerated()), id: \.offset) { _, run in
                 // A list's items sit closer to each other than paragraphs do.
+                let widest = Self.widestMarker(run)
                 VStack(alignment: .leading, spacing: Spacing.chip) {
-                    ForEach(Array(run.enumerated()), id: \.offset) { _, block in view(block) }
+                    ForEach(Array(run.enumerated()), id: \.offset) { _, block in view(block, widest: widest) }
                 }
             }
         }
@@ -301,7 +302,15 @@ struct MarkdownText: View {
         case rule
     }
 
-    @ViewBuilder private func view(_ block: Block) -> some View {
+    /// The room a list's markers get, so its words share an edge whatever its numbers: the longest
+    /// one, in the widest digit.
+    static func widestMarker(_ run: [Block]) -> String {
+        let markers = run.compactMap { if case .bullet(_, let marker, _) = $0 { marker } else { nil } }
+        let longest = markers.max { $0.count < $1.count } ?? ""
+        return String(longest.map { $0.isNumber ? "0" : $0 })
+    }
+
+    @ViewBuilder private func view(_ block: Block, widest: String) -> some View {
         switch block {
         case .heading(let words):
             inline(words).textStyle(.name).foregroundStyle(theme.palette.ink.color).padding(.top, Spacing.chip)
@@ -309,7 +318,8 @@ struct MarkdownText: View {
             inline(words).textStyle(.body).foregroundStyle(theme.palette.inkBody.color)
         case .bullet(let words, let marker, let depth):
             HStack(alignment: .firstTextBaseline, spacing: Spacing.between) {
-                Text(marker).foregroundStyle(theme.palette.inkFaint.color)
+                Text(widest).hidden()
+                    .overlay(alignment: .leading) { Text(marker).foregroundStyle(theme.palette.inkFaint.color).fixedSize() }
                 inline(words).foregroundStyle(theme.palette.inkBody.color)
             }
             .textStyle(.body)
