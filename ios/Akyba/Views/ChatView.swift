@@ -174,6 +174,8 @@ private struct ToolSteps: View {
 
 private struct ToolRow: View {
     @Environment(\.theme) private var theme
+    /// The step's words as Dynamic Type sets them, for where their capitals' middle is.
+    @ScaledMetric(relativeTo: .footnote) private var wordSize: CGFloat = 13
     @State private var expanded = false
     let turn: Conversation.Turn
     let openFile: (String) -> Void
@@ -184,12 +186,14 @@ private struct ToolRow: View {
         case .error: theme.palette.red.color
         default: theme.palette.inkFaint.color
         }
+        let middle = wordSize * 0.73 / 2
         VStack(alignment: .leading, spacing: 6) {
             Button(action: tapped) {
                 HStack(alignment: .firstTextBaseline, spacing: Spacing.between) {
                     AkybaIcon(name: Self.icon(turn.tool), size: IconSize.inline)
                         .foregroundStyle(tint)
-                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
+                        // Its middle on the middle of the capitals beside it (JetBrains Mono's are 0.73 high).
+                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + middle }
                     Text(turn.title ?? turn.text)
                         .font(.custom("JetBrainsMonoRoman-Regular", size: 13, relativeTo: .footnote))
                         .foregroundStyle(turn.status == .error ? theme.palette.red.color : theme.palette.inkMuted.color)
