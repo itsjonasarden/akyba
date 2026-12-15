@@ -102,9 +102,9 @@ private struct TourOverlay: View {
                 // Back and on, one width.
                 ButtonGroup {
                     if number > 1 {
-                        Button(String(localized: "← Back")) { index -= 1 }.buttonStyle(.akybaCompact)
+                        Button(String(localized: "Back")) { index -= 1 }.buttonStyle(.akybaCompact)
                     }
-                    Button(number == stops.count ? String(localized: "Done") : String(localized: "Next →")) {
+                    Button(number == stops.count ? String(localized: "Done") : String(localized: "Next")) {
                         if number == stops.count { done() } else { index += 1 }
                     }
                     .buttonStyle(ChromeButtonStyle(kind: .compact, accent: true))

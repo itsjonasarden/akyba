@@ -7480,7 +7480,7 @@ impl Workspace {
         let wide =
             LIMIT_STRIP_WIDTHS.with_borrow(|widths| widths.get(&key).is_none_or(|width| *width >= LIMIT_STRIP_WIDE));
         let words = if wide { format!("Continue on {}", first.name) } else { "Continue".to_owned() };
-        let carry_on = chrome::quiet_button(("limit-continue", key), "square-arrow-right", words)
+        let carry_on = chrome::quiet_button(("limit-continue", key), words)
             .tooltip({
                 let tip = format!("Continue on {}", first.name);
                 move |window, cx| Tooltip::new(tip.clone()).build(window, cx)

@@ -761,7 +761,7 @@ impl SettingsView {
             .collect();
         let workspace = self.workspace.clone();
         let button =
-            chrome::quiet_button(SharedString::from(format!("add-account-{}", agent.program())), "plus", "Add account")
+            chrome::quiet_button(SharedString::from(format!("add-account-{}", agent.program())), "Add account")
                 .on_click(move |_, window, cx| add_account(&workspace, agent, window, cx));
         let add =
             Row::new(Section::Agents, "Add account", format!("Log in to another {} account", agent.name()), button);
@@ -1461,12 +1461,8 @@ impl SettingsView {
                 Section::Repos,
                 "Forget this repository",
                 "Its settings are removed and it leaves your recent repositories; its files stay.",
-                chrome::danger_button_with(
-                    SharedString::from(format!("forget-repository-{index}")),
-                    Some("trash"),
-                    "Forget…",
-                )
-                .on_click(move |_, window, cx| forget(window, cx)),
+                chrome::danger_button(SharedString::from(format!("forget-repository-{index}")), "Forget…")
+                    .on_click(move |_, window, cx| forget(window, cx)),
             ));
         }
         rows

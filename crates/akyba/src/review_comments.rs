@@ -448,8 +448,7 @@ impl ReviewComments {
                                 .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                         )
                         .child(
-                            action("review-add", "Comment ↩", true)
-                                .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
+                            action("review-add", "Comment", true).on_click(cx.listener(|this, _, _, cx| this.add(cx))),
                         ),
                 )
                 .into_any_element();

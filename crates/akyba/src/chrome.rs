@@ -944,11 +944,10 @@ pub fn corner_button(id: impl Into<ElementId>, name: &str, pressed: bool) -> gpu
         .child(icon(name, icon::MD, theme::color(color::INK_MUTED)))
 }
 
-/// A quiet button with an icon and words, no edge or fill until hovered: an action that sits
-/// under a list (Add account) without competing with it.
+/// A quiet button, its words alone, no edge or fill until hovered: an action that sits under a list
+/// (Add account) without competing with it.
 pub fn quiet_button(
     id: impl Into<ElementId>,
-    icon_name: &str,
     label: impl Into<gpui_kit::SharedString>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     div()
@@ -965,7 +964,6 @@ pub fn quiet_button(
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::color(color::INK_MUTED))
         .hover(|s| s.bg(theme::fill_hover()).text_color(theme::color(color::INK)))
-        .child(icon(icon_name, icon::SM, theme::color(color::INK_MUTED)))
         .child(label.into())
 }
 
@@ -1053,17 +1051,9 @@ pub fn button_group(gap: f32, buttons: impl IntoIterator<Item = gpui_kit::Statef
 }
 
 /// A button for an action that costs something (closing a pane, removing a phone): the same outline,
-/// in red, its words red too, so it reads as the one to think twice about.
+/// in red, its words red too, so it reads as the one to think twice about. Words alone, as every
+/// button's are.
 pub fn danger_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> gpui_kit::Stateful<gpui_kit::Div> {
-    danger_button_with(id, None, label)
-}
-
-/// A danger button with its icon before its words, in red too (the trash, where something goes).
-pub fn danger_button_with(
-    id: impl Into<ElementId>,
-    mark: Option<&str>,
-    label: impl Into<SharedString>,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
     let Buttons::Outline = look().buttons;
     div()
         .id(id)
@@ -1081,7 +1071,6 @@ pub fn danger_button_with(
         .text_color(theme::color(color::RED))
         .child(surface(theme::color(color::RED), theme::color(color::RED).opacity(0.08), 1.))
         .child(hover_outline("danger-button"))
-        .children(mark.map(|mark| icon(mark, icon::SM, theme::color(color::RED))))
         .child(label.into())
 }
 

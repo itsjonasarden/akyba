@@ -667,7 +667,7 @@ impl Render for Setup {
                 .child(lead)
                 .child(
                     div().pt(len(space::SPACE_6)).child(
-                        chrome::button("forward", "Start", Some("↩"), true)
+                        chrome::button("forward", "Start", None, true)
                             .on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
                     ),
                 )
@@ -725,7 +725,7 @@ impl Render for Setup {
                         .when(!last, |row| {
                             // Its words on the column's left edge; the padding is only for its hover.
                             row.child(
-                                chrome::quiet_button("skip-all", "x", "Skip all")
+                                chrome::quiet_button("skip-all", "Skip all")
                                     .ml(len(-space::SPACE_3))
                                     .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::Skipped))),
                             )
@@ -737,11 +737,11 @@ impl Render for Setup {
                             space::SPACE_2,
                             (step > 0)
                                 .then(|| {
-                                    chrome::button("back", "← Back", None, false)
+                                    chrome::button("back", "Back", None, false)
                                         .on_click(cx.listener(|this, _, _, cx| this.back(cx)))
                                 })
                                 .into_iter()
-                                .chain([chrome::button("forward", forward, Some("↩"), forward != "Skip")
+                                .chain([chrome::button("forward", forward, None, forward != "Skip")
                                     .on_click(cx.listener(|this, _, _, cx| this.forward(cx)))]),
                         )),
                 )
