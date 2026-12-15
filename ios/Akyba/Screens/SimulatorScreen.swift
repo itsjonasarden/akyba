@@ -4,7 +4,6 @@ import SwiftUI
 /// Home, Lock and a keyboard below. Frames come only while this screen is open.
 struct SimulatorScreen: View {
     @Environment(\.theme) private var theme
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.displayScale) private var displayScale
     @State private var frame: UIImage?
@@ -15,19 +14,7 @@ struct SimulatorScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: Spacing.chip) {
-                IconButton(icon: "x", label: String(localized: "Close")) { dismiss() }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(simulator.name).textStyle(.name).foregroundStyle(theme.palette.ink.color)
-                    if let runtime = simulator.runtime {
-                        Text(runtime).textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, Spacing.header)
-            .frame(minHeight: Size.header)
-            .padding(.bottom, Spacing.between)
+            Header(closes: true, title: simulator.name, subtitle: simulator.runtime)
             GeometryReader { box in
                 let size = fitted(in: box.size)
                 ZStack {
