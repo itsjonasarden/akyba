@@ -187,7 +187,8 @@ struct StatsMeter: View {
         Canvas { context, size in
             // A lean of about 30 degrees, as the Mac's.
             let lean = Self.height * 0.58
-            let step = (size.width - lean) / CGFloat(Self.segments)
+            // The last segment ends on the row's edge, under its value, with no gap after it.
+            let step = (size.width - lean + Self.gap) / CGFloat(Self.segments)
             for index in 0..<Self.segments {
                 let left = CGFloat(index) * step
                 var path = Path()
