@@ -17,7 +17,7 @@ no ads and no tracking, and its makers collect nothing about you.
 
 ## Notifications
 
-When an agent needs you and the iPhone app isn't open, your Mac sends a notification through
+When an agent needs you and the app isn't open on your iPhone or iPad, your Mac sends a notification through
 Akyba's push relay and Apple's push service. The relay only sees which phone to reach and the kind
 of event ("needs you", "your turn"); the words of the notification are sealed on your Mac with a key
 only your phone has (AES-256-GCM), so neither the relay nor Apple can read them. The relay keeps no
