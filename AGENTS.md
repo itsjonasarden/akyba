@@ -126,8 +126,9 @@ checkout: made-up copies of Akyba's own repos (`akyba`, `akyba-phone`, `akyba-si
 folder, with made-up AKY- issues, pull requests and panes; examples in code and tests stay
 generic (`acme-web`, `ABC-123`). The README's animation, `docs/images/agents.gif`, is four
 such screenshots with `AKYBA_FAKE_AGENTS=1` and `AKYBA_FAKE_STATES` set to the panes' states, joined
-with ffmpeg after the window buttons are drawn on (an offscreen render has none); `docs/images/social-preview.png` is the card GitHub shows when the repo is linked (set in
-the repo's settings).
+with ffmpeg after the window buttons are drawn on (an offscreen render has none); `docs/images/social-preview.png` is the card GitHub shows when the repo is linked (uploaded in
+the repo's settings). It isn't a screenshot: it's drawn from `design/social-preview.html` with headless
+Chrome at 1280x640, scale 2 (`--headless --disable-gpu --window-size=1280,640 --force-device-scale-factor=2 --screenshot`).
 
 ## Building the app
 
