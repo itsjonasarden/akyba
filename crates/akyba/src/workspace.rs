@@ -1732,6 +1732,24 @@ fn process_name(pid: i32) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+/// The strip under a pane's header that speaks of its account's limit: its own, under a hairline as the
+/// editor's is, and as tall with a button as without.
+fn limit_strip() -> gpui_kit::Div {
+    div()
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(len(space::SPACE_2))
+        .border_t_1()
+        .border_color(chrome::line::inside())
+        .pl(len(space::SPACE_2))
+        // Below it, the panel's own gap before the terminal is as much.
+        .pt(len(space::SPACE_1))
+        .text_scale(text::LABEL)
+        .text_color(theme::color(color::INK_MUTED))
+}
+
 impl Workspace {
     /// What changes outside Akyba without telling it, read again on timers: the tracker's tickets,
     /// branches and pull requests, and the servers panes run.
@@ -8087,21 +8105,10 @@ impl Workspace {
         .left_0()
         .size_full();
         Some(
-            div()
-                .relative()
+            limit_strip()
+                // Words end with the header's ✕; an icon stands under it, with no inset.
+                .when(wide, |strip| strip.pr(len(space::SPACE_1)))
                 .child(measure)
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(len(space::SPACE_2))
-                // A strip of its own, under a hairline as the editor's is.
-                .border_t_1()
-                .border_color(chrome::line::inside())
-                .pl(len(space::SPACE_2))
-                .pr(len(space::SPACE_1))
-                .py(len(space::SPACE_1))
-                .text_scale(text::LABEL)
-                .text_color(theme::color(color::INK_MUTED))
                 .child(div().flex_1().min_w_0().flex().flex_col().child(said).children(anew))
                 .children(carry_on)
                 .children(more)
