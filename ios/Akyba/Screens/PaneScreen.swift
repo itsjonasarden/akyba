@@ -75,7 +75,9 @@ struct PaneScreen: View {
                         // links and buttons in it still get their own taps.
                         .simultaneousGesture(TapGesture().onEnded { if writing { writing = false } })
                 } else {
-                    TerminalSurface(pane: model.paneID, session: session, palette: theme.palette)
+                    TerminalSurface(pane: model.paneID, session: session, palette: theme.palette) { typed in
+                        explained { session.type(typed, into: model.paneID) }
+                    }
                         .padding(Spacing.iconGap)
                         .panel(ring: ring(pane?.state))
                 }
@@ -96,7 +98,9 @@ struct PaneScreen: View {
             // Under the terminal, where a thumb reaches, the answers just above the message box.
             // They come first for VoiceOver: they're what the pane wants.
             if let pane, let card = AnswerCard.kind(for: pane) {
-                AnswerCard(pane: pane, kind: card, session: session, labelled: pane.agent != nil && !chatUnavailable, most: height * 0.5) { writing = true }
+                AnswerCard(pane: pane, kind: card, session: session, labelled: pane.agent != nil && !chatUnavailable, most: height * 0.5, tryAgain: {
+                    explained { session.message(String(localized: "Try again."), to: pane.id) }
+                }) { writing = true }
                     .padding(.horizontal, Spacing.edge)
                     .padding(.bottom, Spacing.between)
                     .accessibilitySortPriority(2)
@@ -221,6 +225,7 @@ struct PaneScreen: View {
     @State private var listedAgent: Subagent?
     @State private var picture: OpenedPicture?
     @State private var dropping = false
+    @State private var notice = SendingNotice()
     @State private var agentsShown: Subagent?
     /// The Mac didn't answer for the conversation (an older Akyba): the terminal instead.
     @State private var chatUnavailable = false
@@ -230,6 +235,21 @@ struct PaneScreen: View {
 
     /// The agent's slash commands, from the bottom; one goes into the message box. Known ones show
     /// at once while the Mac reads them again.
+    /// Sends something to the Mac, after saying once where it goes (`SendingNotice`). What was typed
+    /// stays in the box when the answer is Cancel.
+    private func explained(_ send: @escaping () -> Void) {
+        let notice = notice
+        notice.before(sendingTo: session.mac, ask: {
+            writing = false
+            menus.confirm(
+                String(localized: "Where your messages go"),
+                words: String(localized: "Messages and files go to your own Mac. Your agent there may send them to its provider (Anthropic, OpenAI or Google), under your own account with them."),
+                action: String(localized: "Continue"), destructive: false,
+                cancelled: notice.cancel, run: notice.accept
+            )
+        }, send: send)
+    }
+
     /// Anything dragged in (a screenshot's thumbnail, a photo or a file from another app) goes with
     /// the next message, as one picked does.
     private func dropped(_ providers: [NSItemProvider], agent: Bool) -> Bool {
@@ -245,7 +265,7 @@ struct PaneScreen: View {
                     guard let url, let ready = MediaPick.copy(url, scoped: false, as: type) else { return }
                     Task { @MainActor in
                         let thumbnail = ready.mime.hasPrefix("image/") ? Attachments.thumbnail(of: ready.url) : nil
-                        attachments.add(ready.url, name: ready.name, mime: ready.mime, thumbnail: thumbnail, to: pane)
+                        explained { attachments.add(ready.url, name: ready.name, mime: ready.mime, thumbnail: thumbnail, to: pane) }
                     }
                 }
             } else if provider.canLoadObject(ofClass: UIImage.self) {
@@ -253,7 +273,7 @@ struct PaneScreen: View {
                     guard let png = (image as? UIImage)?.pngData() else { return }
                     Task { @MainActor in
                         guard let ready = MediaPick.photo(png, type: .png) else { return }
-                        attachments.add(ready.url, name: ready.name, mime: ready.mime, thumbnail: ready.thumbnail, to: pane)
+                        explained { attachments.add(ready.url, name: ready.name, mime: ready.mime, thumbnail: ready.thumbnail, to: pane) }
                     }
                 }
             }
@@ -290,11 +310,11 @@ struct PaneScreen: View {
 
     /// What the paperclip offers: the photo library, the camera when there is one, and Files.
     private func attachMenu() -> [Menus.Entry] {
-        var entries: [Menus.Entry] = [.item(.init(icon: "image", title: String(localized: "Photos")) { picking = true })]
+        var entries: [Menus.Entry] = [.item(.init(icon: "image", title: String(localized: "Photos")) { explained { picking = true } })]
         if CameraPick.available {
-            entries.append(.item(.init(icon: "camera", title: String(localized: "Camera")) { shooting = true }))
+            entries.append(.item(.init(icon: "camera", title: String(localized: "Camera")) { explained { shooting = true } }))
         }
-        entries.append(.item(.init(icon: "files", title: String(localized: "Files")) { importing = true }))
+        entries.append(.item(.init(icon: "files", title: String(localized: "Files")) { explained { importing = true } }))
         return entries
     }
 
@@ -333,7 +353,7 @@ struct PaneScreen: View {
         let size = (try? ready.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         if size > 50_000_000, await MediaPick.onCellular() {
             let words = ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
-            menus.confirm(String(localized: "Send \(words) over mobile data?"), words: String(localized: "It's a big file. On Wi-Fi it goes faster and costs nothing."), action: String(localized: "Send")) {
+            menus.confirm(String(localized: "Send \(words) over mobile data?"), words: String(localized: "It's a big file. On Wi-Fi it goes faster and costs nothing."), action: String(localized: "Send"), destructive: false) {
                 session.attachments.add(ready.url, name: ready.name, mime: ready.mime, thumbnail: ready.thumbnail, to: pane)
             }
         } else {
@@ -356,10 +376,13 @@ struct PaneScreen: View {
     private func send() {
         let text = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachments = session.attachments
-        guard !attachments.sending(in: model.paneID), !text.isEmpty || attachments.ready(in: model.paneID) else { return }
-        session.message(text, to: model.paneID)
-        model.draft = ""
-        model.sent()
+        let pane = model.paneID
+        guard !attachments.sending(in: pane), !text.isEmpty || attachments.ready(in: pane) else { return }
+        explained {
+            session.message(text, to: pane)
+            model.draft = ""
+            model.sent()
+        }
     }
 
     /// A swipe left goes to the next pane, right to the previous one, in the Mac's order: the same
@@ -536,6 +559,7 @@ private struct AnswerCard: View {
     var labelled = false
     /// The tallest it may be, with large text or long answers: past it, it scrolls.
     var most: CGFloat = .infinity
+    let tryAgain: () -> Void
     let write: () -> Void
 
     /// Whether a line of text is on top, rather than the numbered answers.
@@ -573,7 +597,7 @@ private struct AnswerCard: View {
                 Text(pane.waiting?.text.isEmpty == false ? pane.waiting?.text ?? "" : String(localized: "The turn failed."))
                     .textStyle(.body, strong: true)
                     .foregroundStyle(theme.palette.ink.color)
-                Button(String(localized: "Try again")) { session.message(String(localized: "Try again."), to: pane.id) }
+                Button(String(localized: "Try again"), action: tryAgain)
                     .buttonStyle(.akybaPrimary)
                     .padding(.top, Spacing.overButtons - Spacing.iconGap)            }
         }

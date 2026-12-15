@@ -8,6 +8,8 @@ struct TerminalSurface: UIViewRepresentable {
     let pane: String
     let session: MacSession
     let palette: Palette
+    /// What's typed on the keyboard, to send to the Mac.
+    let typed: (ArraySlice<UInt8>) -> Void
 
     private enum Constants {
         /// The terminal's text size: about 55 columns across an iPhone held upright.
@@ -15,7 +17,7 @@ struct TerminalSurface: UIViewRepresentable {
     }
 
     func makeCoordinator() -> TerminalCoordinator {
-        TerminalCoordinator(pane: pane, session: session)
+        TerminalCoordinator(pane: pane, session: session, typed: typed)
     }
 
     func makeUIView(context: Context) -> TerminalView {
@@ -65,13 +67,15 @@ struct TerminalSurface: UIViewRepresentable {
 final class TerminalCoordinator: NSObject, @preconcurrency TerminalViewDelegate {
     let pane: String
     let session: MacSession
+    let typed: (ArraySlice<UInt8>) -> Void
     weak var view: TerminalView?
     private var attached = false
     private var size = (cols: 80, rows: 24)
 
-    init(pane: String, session: MacSession) {
+    init(pane: String, session: MacSession, typed: @escaping (ArraySlice<UInt8>) -> Void) {
         self.pane = pane
         self.session = session
+        self.typed = typed
     }
 
     // MARK: Scrolling a full-screen program
@@ -184,7 +188,8 @@ final class TerminalCoordinator: NSObject, @preconcurrency TerminalViewDelegate 
     }
 
     func send(source: TerminalView, data: ArraySlice<UInt8>) {
-        session.type(data, into: pane)
+        // With no keyboard up, it's the terminal itself answering what a program asked it.
+        if source.isFirstResponder { typed(data) } else { session.type(data, into: pane) }
     }
 
     func setTerminalTitle(source: TerminalView, title: String) {}

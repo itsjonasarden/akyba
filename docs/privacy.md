@@ -1,15 +1,17 @@
 # Privacy
 
-Akyba is a Mac app and an iPhone app for running coding agents. It has no accounts, no analytics,
+Akyba is a Mac app, and an app for iPhone and iPad, for running coding agents. It has no accounts, no analytics,
 no ads and no tracking, and its makers collect nothing about you.
 
 ## What stays on your devices
 
-- **Your code, terminals, conversations and files** stay on your Mac. The iPhone app shows them by
-  talking to your Mac directly, over your own network or your own Tailscale. They are not sent to
-  us or to anyone else.
-- **Files you send from the phone** go straight to your Mac, into Akyba's cache there
-  (`~/Library/Caches/Akyba/uploads`), and are removed when their pane closes, or after a week.
+- **Your code, terminals, conversations and files** are on your Mac. The iPhone and iPad app shows
+  them by talking to your Mac directly, over your own network or your own Tailscale. Akyba sends
+  them to nobody else, and never to us. The agents you run are a different matter: see
+  [The agents you run](#the-agents-you-run).
+- **Messages and files you send from the phone** go straight to your Mac. Files are kept in Akyba's
+  cache there (`~/Library/Caches/Akyba/uploads`), and removed when their pane closes, or after a
+  week.
 - **Settings** (on the Mac and the phone) are stored on that device.
 - **The pairing between your phone and your Mac** is a token kept in each device's Keychain.
 
@@ -24,17 +26,23 @@ history.
 ## The agents you run
 
 Claude Code, Codex, Antigravity and any other agent you start run on your Mac under your own
-accounts with their makers, and follow those makers' privacy terms. Akyba doesn't send them
-anything on its own.
+accounts with their makers, and follow those makers' privacy terms. To do its work, an agent may send
+its provider (Anthropic for Claude Code, OpenAI for Codex, Google for Antigravity) what you write to
+it, the files you attach, and what it reads on your Mac. That goes from your Mac, under your account
+with that provider; Akyba doesn't send them anything on its own.
+
+The iPhone and iPad app says this once, before the first message or file you send to a Mac, and sends
+nothing until you choose Continue. The demo Mac is inside the app and sends nothing anywhere.
 
 ## Camera and local network
 
-The iPhone app uses the camera only to scan the code your Mac shows when you add it, and the local
-network only to find your Macs. Neither is recorded or sent anywhere.
+The iPhone and iPad app uses the camera to scan the code your Mac shows when you add it, and to take
+photos you attach to a message, which go to your Mac like any other file. It uses the local network
+only to find your Macs.
 
 ## Contact and deletion
 
 There is nothing to delete on our side, because nothing is stored there. To remove everything
 from a device, remove the app; to unpair a phone, use Remove in either app.
 
-Questions: open an issue at https://github.com/itsjonasarden/akyba/issues.
+Questions: https://akyba.dev/support, or open an issue at https://github.com/itsjonasarden/akyba/issues.

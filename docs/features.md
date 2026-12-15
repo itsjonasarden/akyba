@@ -344,6 +344,10 @@ phone mark here; when the phone goes to the background or closes it, the pane is
 Removing a phone (Settings → Phone) asks first, as the phone does when it removes a Mac. The app's
 own Settings → About opens Support (akyba.dev/support) and the privacy policy.
 
+Before the first message or file you send a Mac, the app says once where they go: to your own Mac,
+where your agent may send them to its provider under your account. Cancel sends nothing and keeps what
+you typed; the demo Mac never asks.
+
 The phone's paperclip, beside a pane's message box, attaches anything: Photos (several at once),
 Camera, or Files (a PDF, a spreadsheet, a zip, several at once); a file dragged onto the pane from
 another app goes the same way. Each waits above the message box as a chip with its kind's icon,

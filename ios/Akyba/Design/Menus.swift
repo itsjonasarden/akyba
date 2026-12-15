@@ -76,11 +76,14 @@ final class Menus {
         var above = false
     }
 
-    /// A question before something that can't be undone: what it costs, Cancel, and the action.
+    /// A question before something goes ahead: what it means, Cancel, and the action.
     struct Confirmation {
         var title: String
         var words: String
         var action: String
+        /// Whether it can't be undone: the action is red, not the primary blue.
+        var destructive = true
+        var cancelled: () -> Void = {}
         var run: () -> Void
     }
 
@@ -106,9 +109,9 @@ final class Menus {
         sheet = entries
     }
 
-    func confirm(_ title: String, words: String, action: String, run: @escaping () -> Void) {
+    func confirm(_ title: String, words: String, action: String, destructive: Bool = true, cancelled: @escaping () -> Void = {}, run: @escaping () -> Void) {
         open = nil
-        confirmation = Confirmation(title: title, words: words, action: action, run: run)
+        confirmation = Confirmation(title: title, words: words, action: action, destructive: destructive, cancelled: cancelled, run: run)
     }
 }
 
@@ -343,8 +346,8 @@ private struct MenuRow: View {
     }
 }
 
-/// The question before something that can't be undone, at the bottom as iOS asks them, in Akyba's
-/// look: what it costs, then Cancel and the action in red.
+/// The question before something goes ahead, at the bottom as iOS asks them, in Akyba's look: what it
+/// means, then Cancel and the action, in red when it can't be undone.
 private struct ConfirmSheet: View {
     @Environment(\.theme) private var theme
     let confirmation: Menus.Confirmation
@@ -352,26 +355,31 @@ private struct ConfirmSheet: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Color.black.opacity(0.55).ignoresSafeArea().onTapGesture(perform: dismiss)
+            Color.black.opacity(0.55).ignoresSafeArea().onTapGesture(perform: cancel)
             VStack(alignment: .leading, spacing: Spacing.chip) {
                 Text(confirmation.title).textStyle(.name).foregroundStyle(theme.palette.ink.color)
                 Text(confirmation.words).textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
                 HStack(spacing: Spacing.between) {
-                    Button(String(localized: "Cancel"), action: dismiss).buttonStyle(.akyba)
+                    Button(String(localized: "Cancel"), action: cancel).buttonStyle(.akyba)
                     Button(confirmation.action) {
                         dismiss()
                         confirmation.run()
                     }
-                    .buttonStyle(.akybaDanger)
+                    .buttonStyle(confirmation.destructive ? .akybaDanger : .akybaPrimary)
                 }
                 .padding(.top, Spacing.overButtons - Spacing.chip)
             }
             .padding(Spacing.edge)
             .modifier(SheetSurface())
             .accessibilityAddTraits(.isModal)
-            .accessibilityAction(.escape, dismiss)
+            .accessibilityAction(.escape, cancel)
         }
         .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    private func cancel() {
+        dismiss()
+        confirmation.cancelled()
     }
 }
 
