@@ -19,6 +19,7 @@ mod editor_view;
 mod files_view;
 mod gallery_view;
 mod github;
+mod github_sign_in;
 mod help;
 mod history_view;
 mod jira;

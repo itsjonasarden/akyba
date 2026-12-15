@@ -89,13 +89,34 @@ pub fn known_ready() -> bool {
 
 static READY: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
 
-/// What signs `gh` in: a one-time code and the browser, in the terminal it's run in.
-pub const SIGN_IN: &str = "gh auth login --hostname github.com --git-protocol https --web";
+/// What signs `gh` in, in the terminal it's run in: it prints a one-time code to enter on GitHub and
+/// waits for that. Told not to ask anything, it waits for no key and opens no browser (Akyba does),
+/// and leaves out its question whether git may use the sign-in, so that's said after it: without it,
+/// a repository cloned here can't be pushed.
+pub const SIGN_IN: &str = "GH_PROMPT_DISABLED=1 gh auth login --hostname github.com --git-protocol https --web && gh auth setup-git --hostname github.com";
+
+/// Where the one-time code is entered.
+pub const DEVICE_PAGE: &str = "https://github.com/login/device";
+
+/// What installs `gh`, with Homebrew.
+pub const INSTALL: &str = "brew install gh";
+
+/// Where `gh` is to be had without Homebrew.
+pub const INSTALL_PAGE: &str = "https://cli.github.com";
+
+/// Whether this Mac has Homebrew. Asks the disk.
+pub fn has_homebrew() -> bool {
+    crate::lsp::login_path().split(':').any(|folder| Path::new(folder).join("brew").is_file())
+}
 
 /// What a spike stands in for `gh` when choosing a repository (`AKYBA_GH`: `missing`, `signed-out`,
-/// `loading`, `offline`, `empty`, or `ready`, what any automated run gets): never the real one.
+/// `loading`, `offline`, `empty`, or `ready`, what any automated run gets): never the real one, unless
+/// it brings its own on the shell's `PATH` (`stand-in`).
 fn made_up_gh() -> Option<String> {
     let wanted = std::env::var("AKYBA_GH").ok();
+    if wanted.as_deref() == Some("stand-in") {
+        return None;
+    }
     wanted.or_else(|| crate::spike::is_automated().then(|| "ready".to_owned()))
 }
 
@@ -232,6 +253,8 @@ pub enum SignIn {
     #[default]
     Unknown,
     SignedOut,
+    /// Signed in on this Mac, but GitHub couldn't be asked who it is.
+    Unreachable,
     As(String),
 }
 
@@ -242,10 +265,27 @@ pub fn sign_in() -> SignIn {
 
 /// Asks `gh` who it's signed in as and keeps the answer (off the main thread: it runs `gh`).
 pub fn check_sign_in() {
-    use crate::tracker::Tracker as _;
-    let found = GitHubIssues.account().ok().filter(|login| !login.is_empty()).map_or(SignIn::SignedOut, SignIn::As);
+    let found = match GitHubIssues::stand_in().as_deref() {
+        Some("signed-out") => SignIn::SignedOut,
+        Some(account) => SignIn::As(account.to_owned()),
+        None => who(),
+    };
     if let Ok(mut known) = SIGNED_IN_AS.lock() {
         *known = found;
+    }
+}
+
+/// Asks GitHub who `gh` is signed in as.
+fn who() -> SignIn {
+    let asked = gh_command(&GitHubIssues::home()).args(["api", "user", "--jq", ".login"]).output();
+    let Ok(output) = asked else { return SignIn::SignedOut };
+    let login = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if output.status.success() && !login.is_empty() {
+        SignIn::As(login)
+    } else if github_repos::trouble(&String::from_utf8_lossy(&output.stderr)) == Trouble::SignedOut {
+        SignIn::SignedOut
+    } else {
+        SignIn::Unreachable
     }
 }
 
@@ -447,7 +487,7 @@ impl crate::tracker::Tracker for GitHubIssues {
             return if account == "signed-out" { Err("gh isn't signed in.".to_owned()) } else { Ok(account) };
         }
         let output = gh(&Self::home(), &["api", "user", "--jq", ".login"])
-            .ok_or("gh isn't signed in: run gh auth login in a terminal.")?;
+            .ok_or("Akyba isn't signed in to GitHub. Sign in in Settings → Integrations.")?;
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
     }
 

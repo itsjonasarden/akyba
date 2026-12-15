@@ -13,6 +13,7 @@ use gpui_kit::{
 use std::sync::Arc;
 
 use crate::chrome;
+use crate::github_sign_in::{GitHubSignIn, SignedIn};
 use crate::keymap::{self, SHORTCUTS, Shortcut};
 use crate::settings::{AgentCommands, AppearanceSetting, Settings, TEXT_SIZES};
 use crate::theme::TypeScale as _;
@@ -130,6 +131,8 @@ struct Row {
     badge: Option<SharedString>,
     /// The control alone, without the slab or words: a button under a list (Add account).
     bare: bool,
+    /// What goes under its line while something runs there (a sign-in's code and terminal).
+    below: Option<AnyElement>,
 }
 
 impl Row {
@@ -150,6 +153,7 @@ impl Row {
             plain: None,
             badge: None,
             bare: false,
+            below: None,
         }
     }
 
@@ -168,6 +172,11 @@ impl Row {
     /// The control alone, on the rows' left edge.
     fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+
+    fn below(mut self, below: Option<AnyElement>) -> Self {
+        self.below = below;
         self
     }
 
@@ -242,6 +251,8 @@ pub struct SettingsView {
     status_line_problem: Option<String>,
     /// The account whose ⋯ menu is open, by agent and id.
     account_menu: Option<(Agent, String)>,
+    /// Signing in to GitHub, for GitHub Issues.
+    github: Entity<GitHubSignIn>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -257,7 +268,13 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let content_scroll = gpui_kit::ScrollHandle::new();
-        Self::check_sign_in(cx);
+        let github = cx.new(|cx| GitHubSignIn::new(window, cx));
+        // Signed in here: GitHub Issues is connected, with nothing more to press.
+        cx.subscribe(&github, |this, _, _: &SignedIn, cx| {
+            let _ = this.workspace.update(cx, |workspace, cx| workspace.check_tracker(tracker::Kind::GitHub, cx));
+        })
+        .detach();
+        cx.observe(&github, |_, _, cx| cx.notify()).detach();
         // A spike scrolls the section to its end, to see its last rows (`AKYBA_SETTINGS_SCROLL=1`).
         if std::env::var_os("AKYBA_SETTINGS_SCROLL").is_some() {
             let scroll = content_scroll.clone();
@@ -344,6 +361,7 @@ impl SettingsView {
             status_line: crate::status_line::is_installed(),
             status_line_problem: None,
             account_menu: None,
+            github,
             _subscriptions: subscriptions
                 .into_iter()
                 .chain(ticket_saves)
@@ -1273,9 +1291,7 @@ impl SettingsView {
         let name = kind.name();
         let who = connection.account.clone();
         let account = match (who, kind.connect()) {
-            (Some(who), tracker::Connect::Cli { command }) => {
-                format!("Signed in with {} as {who}.", command.split(' ').next().unwrap_or(command))
-            }
+            (Some(who), tracker::Connect::Cli { tool }) => format!("Signed in with {tool} as {who}."),
             (Some(who), _) => format!("Connected to {who}."),
             (None, _) => "Connected.".to_owned(),
         };
@@ -1291,7 +1307,7 @@ impl SettingsView {
     }
 
     /// One tracker's card: connected, who to and Disconnect; or what connects it.
-    fn integration(&self, kind: tracker::Kind, connection: Option<&Connection>, view: &WeakEntity<Self>) -> Row {
+    fn integration(&self, kind: tracker::Kind, connection: Option<&Connection>, cx: &App) -> Row {
         let name = kind.name();
         let status = connection
             .and_then(|connection| {
@@ -1365,57 +1381,29 @@ impl SettingsView {
                 )
                 .wide()
             }
-            tracker::Connect::Cli { command } => {
-                // It says what it will do: use the account gh is already signed in to, or how to
-                // sign gh in first. Only GitHub connects through a command line.
-                let tool = command.split(' ').next().unwrap_or(command);
+            tracker::Connect::Cli { .. } => {
                 let workspace = self.workspace.clone();
-                let view = view.clone();
-                let (detail, control) = match crate::github::sign_in() {
-                    crate::github::SignIn::As(login) => (
-                        format!("Signed in with {tool} as {login}. {status}"),
-                        chrome::row_button(SharedString::from(format!("use-{name}")), "Use", true)
-                            .on_click(move |_, _, cx| {
-                                let _ = workspace.update(cx, |workspace, cx| workspace.check_tracker(kind, cx));
-                            })
-                            .into_any_element(),
-                    ),
-                    crate::github::SignIn::SignedOut => (
-                        format!("Run `{command}` in Terminal. {status}"),
-                        chrome::row_button(SharedString::from(format!("check-{name}")), "Check again", false)
-                            .on_click(move |_, _, cx| {
-                                let _ = view.update(cx, |_, cx| Self::check_sign_in(cx));
-                            })
-                            .into_any_element(),
-                    ),
-                    crate::github::SignIn::Unknown => (format!("Checking {tool}'s sign-in…"), div().into_any_element()),
+                let connect = move |cx: &mut App| {
+                    let _ = workspace.update(cx, |workspace, cx| workspace.check_tracker(kind, cx));
                 };
-                Row::new(Section::Integrations, name, detail.trim_end().to_owned(), control)
+                let (detail, control, below) = GitHubSignIn::issues_row(&self.github, connect, cx);
+                Row::new(Section::Integrations, name, format!("{detail} {status}").trim_end().to_owned(), control)
+                    .below(below)
             }
             tracker::Connect::Nothing => Row::new(Section::Integrations, name, status, div()),
         }
-    }
-
-    /// Asks who gh is signed in as, in the background, and shows the answer.
-    fn check_sign_in(cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            cx.background_spawn(async { crate::github::check_sign_in() }).await;
-            let _ = this.update(cx, |_, cx| cx.notify());
-        })
-        .detach();
     }
 
     /// Integrations: a card for each tracker, any number connected at once. What each repo does
     /// with them is in Repos.
     fn integrations(&self, cx: &mut Context<Self>) -> Vec<Row> {
         let Some(workspace) = self.workspace.upgrade() else { return Vec::new() };
-        let view = cx.weak_entity();
         let workspace_view = workspace.read(cx);
         let state = workspace_view.tracker();
         tracker::Kind::CHOICES
             .iter()
             .filter(|&&kind| kind != tracker::Kind::None)
-            .map(|&kind| self.integration(kind, state.get(kind), &view))
+            .map(|&kind| self.integration(kind, state.get(kind), cx))
             .collect()
     }
 
@@ -1852,6 +1840,21 @@ impl SettingsView {
             chrome::slab(row.compact).id(("setting", index)).when(index > 0, |line| line.mt(len(space::SPACE_1)));
         if row.wide {
             line.flex().flex_col().gap(len(space::SPACE_2)).child(words).child(row.control).into_any_element()
+        } else if let Some(below) = row.below {
+            line.flex()
+                .flex_col()
+                .gap(len(space::SPACE_4))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(len(space::SPACE_6))
+                        .child(words)
+                        .child(div().flex_none().child(row.control)),
+                )
+                .child(below)
+                .into_any_element()
         } else {
             line.flex()
                 .items_center()

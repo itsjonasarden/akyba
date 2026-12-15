@@ -24,6 +24,7 @@ use akyba_core::onboarding::Plan;
 
 use crate::chrome;
 use crate::clone_view::{CloneView, Cloned};
+use crate::github_sign_in::{GitHubSignIn, SignedIn};
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 use crate::workspace::Workspace;
@@ -154,9 +155,9 @@ pub struct Setup {
     workspace: Option<WeakEntity<Workspace>>,
     /// Cloning one from GitHub, and whether it's unfolded under its button.
     clone: Entity<CloneView>,
+    /// Signing in to GitHub, which cloning and the issues step share.
+    github: Entity<GitHubSignIn>,
     cloning: bool,
-    /// The command that installs `gh` was copied.
-    copied: bool,
     /// How the welcome's words come in: they rise once, and never when macOS asks for less motion.
     entrance: Entrance,
     focus: FocusHandle,
@@ -176,10 +177,13 @@ impl Setup {
                 crate::permissions::refresh(cx);
                 // As may an agent or gh have been, in a terminal.
                 crate::agent_choice::rescan_anew(cx);
-                this.clone.update(cx, CloneView::look_again);
+                this.github.update(cx, GitHubSignIn::look_again);
             }
         });
-        let clone = cx.new(|cx| CloneView::new(window, cx));
+        let github = cx.new(|cx| GitHubSignIn::new(window, cx));
+        cx.observe(&github, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&github, |this, _, _: &SignedIn, cx| this.signed_in(cx)).detach();
+        let clone = cx.new(|cx| CloneView::new(github.clone(), window, cx));
         cx.subscribe(&clone, |this, _, Cloned(folder), cx| this.pick(folder.clone(), cx)).detach();
         // What its button does waits on where gh stands.
         cx.observe(&clone, |_, _, cx| cx.notify()).detach();
@@ -205,7 +209,6 @@ impl Setup {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         Self::watch(cx);
-        Self::check_sign_in(cx);
         crate::agent_choice::rescan(cx);
         Self {
             steps: (plan != Plan::Short).then(|| STEPS.to_vec()),
@@ -216,8 +219,8 @@ impl Setup {
             project,
             workspace: None,
             clone,
+            github,
             cloning: false,
-            copied: false,
             entrance: if objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion() {
                 Entrance::Still
             } else {
@@ -228,13 +231,13 @@ impl Setup {
         }
     }
 
-    /// Asks who gh is signed in as, in the background, for the issues step's GitHub row.
-    fn check_sign_in(cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            cx.background_spawn(async { crate::github::check_sign_in() }).await;
-            let _ = this.update(cx, |_, cx| cx.notify());
-        })
-        .detach();
+    /// Signed in on the issues step: GitHub Issues is connected, with nothing more to press.
+    fn signed_in(&self, cx: &mut Context<Self>) {
+        if self.current() == Some("issues")
+            && let Some(workspace) = self.workspace.as_ref().and_then(WeakEntity::upgrade)
+        {
+            workspace.update(cx, |workspace, cx| workspace.check_tracker(crate::tracker::Kind::GitHub, cx));
+        }
     }
 
     /// The step showing, once the steps are known.
@@ -474,9 +477,9 @@ impl Setup {
     }
 
     /// The repository picked, then the two ways to one: a folder on this Mac, or a clone from GitHub,
-    /// unfolded under its button. Without `gh` there's no cloning, and a line says what would.
+    /// unfolded under its button. Without `gh` there's no cloning, and a row installs it.
     fn render_repository(&self, cx: &mut Context<Self>) -> AnyElement {
-        let gh = self.clone.read(cx).gh();
+        let gh = self.github.read(cx).standing();
         let can_clone = matches!(gh, Gh::SignedOut | Gh::Ready);
         let open = chrome::button("open-folder", "Open folder…", false)
             .tooltip(chrome::tip_for("Open a folder", crate::workspace::OpenProject))
@@ -498,30 +501,16 @@ impl Setup {
                     .child(repository_row(project))
             }))
             .child(div().flex().child(chrome::button_group(space::SPACE_2, std::iter::once(open).chain(clone))))
-            .children((gh == Gh::Missing).then(|| self.render_no_gh(cx)))
+            .children((gh == Gh::Missing).then(|| {
+                let (detail, control) = (self.github.read(cx).detail(), GitHubSignIn::control(&self.github, cx));
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(len(space::SPACE_2))
+                    .child(row("Clone from GitHub", detail, None, control))
+                    .children(GitHubSignIn::below(&self.github, cx))
+            }))
             .children((can_clone && self.cloning).then(|| self.clone.clone()))
-            .into_any_element()
-    }
-
-    /// What cloning from here takes, for someone without `gh`: its command to copy, never run for them.
-    fn render_no_gh(&self, cx: &mut Context<Self>) -> AnyElement {
-        const INSTALL: &str = "brew install gh";
-        div()
-            .flex()
-            .items_center()
-            .gap(len(space::SPACE_2))
-            .text_scale(text::META)
-            .text_color(theme::color(color::INK_FAINT))
-            .child(chrome::words_with_code(format!("To clone from GitHub here, install GitHub's gh: `{INSTALL}`")))
-            .child(
-                chrome::quiet_button("copy-install", if self.copied { "Copied" } else { "Copy" })
-                    .text_scale(text::META)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(INSTALL.to_owned()));
-                        this.copied = true;
-                        cx.notify();
-                    })),
-            )
             .into_any_element()
     }
 
@@ -533,25 +522,18 @@ impl Setup {
         let mut rows = div().flex().flex_col().gap(len(space::SPACE_1));
         for kind in crate::tracker::Kind::CHOICES.iter().copied().filter(|kind| *kind != crate::tracker::Kind::None) {
             let connection = trackers.get(kind).filter(|connection| connection.tracker.is_some());
-            // GitHub says what it will do, as in Settings: use gh's account, or sign gh in first.
-            let gh = matches!(kind.connect(), crate::tracker::Connect::Cli { .. }).then(crate::github::sign_in);
             let control = if let Some(connection) = connection {
                 let who = connection.account.as_ref();
                 status(true, who.map_or_else(|| "Connected".to_owned(), |who| format!("Connected · {who}")))
-            } else if let Some(signed) = gh.clone().filter(|signed| *signed != crate::github::SignIn::Unknown) {
-                let (workspace, view) = (workspace.downgrade(), cx.weak_entity());
-                match signed {
-                    crate::github::SignIn::As(_) => chrome::row_button(("use-tracker", kind as u64), "Use", false)
-                        .on_click(move |_, _, cx| {
-                            let _ = workspace.update(cx, |workspace, cx| workspace.check_tracker(kind, cx));
-                        })
-                        .into_any_element(),
-                    _ => chrome::row_button(("check-tracker", kind as u64), "Check again", false)
-                        .on_click(move |_, _, cx| {
-                            let _ = view.update(cx, |_, cx| Self::check_sign_in(cx));
-                        })
-                        .into_any_element(),
-                }
+            } else if matches!(kind.connect(), crate::tracker::Connect::Cli { .. }) {
+                // GitHub signs in right here, as in Settings.
+                let workspace = workspace.downgrade();
+                let connect = move |cx: &mut gpui_kit::App| {
+                    let _ = workspace.update(cx, |workspace, cx| workspace.check_tracker(kind, cx));
+                };
+                let (detail, control, below) = GitHubSignIn::issues_row(&self.github, connect, cx);
+                rows = rows.child(row(kind.name(), detail, None, control)).children(below);
+                continue;
             } else {
                 // Connecting is Settings → Integrations' own, over setup.
                 let workspace = workspace.downgrade();
@@ -566,14 +548,7 @@ impl Setup {
             let detail = match kind.connect() {
                 crate::tracker::Connect::Token { .. } => "With a personal token, kept only on this Mac.".to_owned(),
                 crate::tracker::Connect::Site { .. } => "With your site, email and an API token.".to_owned(),
-                crate::tracker::Connect::Cli { command } => {
-                    let tool = command.split(' ').next().unwrap_or(command);
-                    match &gh {
-                        Some(crate::github::SignIn::As(login)) => format!("Signed in with {tool} as {login}."),
-                        Some(crate::github::SignIn::SignedOut) => format!("Run `{command}` in Terminal."),
-                        _ => format!("Checking {tool}'s sign-in…"),
-                    }
-                }
+                crate::tracker::Connect::Cli { tool } => format!("Signed in with {tool}."),
                 crate::tracker::Connect::Nothing => "Made-up issues, to try Akyba with.".to_owned(),
             };
             rows = rows.child(row(kind.name(), detail, None, control));
@@ -855,7 +830,7 @@ fn permission_rows(cx: &gpui_kit::App) -> AnyElement {
 }
 
 /// A row as Settings draws one: its title and a line under it on the left, a control on the right.
-fn row(
+pub fn row(
     title: impl Into<gpui_kit::SharedString>,
     detail: impl Into<gpui_kit::SharedString>,
     lead: Option<AnyElement>,

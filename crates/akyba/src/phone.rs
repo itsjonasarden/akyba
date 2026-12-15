@@ -1702,7 +1702,8 @@ fn holding_group(group: &Path, cx: &App) -> Option<(AnyWindowHandle, Entity<Work
 /// already on it.
 fn pull_requests(server: Rc<Server>, client: ClientId, repo: String, cx: &mut App) {
     if !crate::github::known_ready() {
-        let error = Some("Sign in to GitHub's `gh` on the Mac to see pull requests.".to_owned());
+        let error =
+            Some("To see pull requests, sign in to GitHub on the Mac, in Akyba's Settings → Integrations.".to_owned());
         send_json(&server, client, &ToPhone::PullRequests { repo, items: Vec::new(), error });
         return;
     }

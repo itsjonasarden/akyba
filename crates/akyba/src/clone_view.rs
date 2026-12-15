@@ -1,15 +1,12 @@
 //! Cloning a repository from GitHub: a search over the person's own repositories, read with `gh`,
-//! that also takes any owner/repository or link; signing `gh` in first, in a terminal here, when it
-//! isn't. What it shows is worked out in `akyba_core::github_repos`. It's a view of its own, which
-//! tells whoever holds it where the clone is, so more places than setup can have it.
+//! that also takes any owner/repository or link; signing in first (`github_sign_in`) when nobody is.
+//! What it shows is worked out in `akyba_core::github_repos`. It's a view of its own, which tells
+//! whoever holds it where the clone is, so more places than setup can have it.
 
 use std::path::PathBuf;
-use std::time::Duration;
 
-use akyba_core::github_repos::{self, Gh, Listing, Repo, Shows};
-use akyba_core::setup_job::{self, Doing, Look};
+use akyba_core::github_repos::{self, Gh, Listing, Repo, Shows, Trouble};
 use akyba_design::{color, icon, size, space, text};
-use akyba_terminal::view::{TerminalView, TerminalViewEvent};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -19,6 +16,7 @@ use gpui_kit::{
 };
 
 use crate::chrome;
+use crate::github_sign_in::{GitHubSignIn, SignedIn};
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 
@@ -35,7 +33,8 @@ enum Job {
 const LIST: &str = "clone-repositories";
 
 pub struct CloneView {
-    gh: Gh,
+    /// Where `gh` stands, and signing it in.
+    gh: Entity<GitHubSignIn>,
     listing: Listing,
     search: Entity<InputState>,
     /// The list is open under the field.
@@ -46,31 +45,20 @@ pub struct CloneView {
     scroll: ScrollHandle,
     /// The repositories are wanted as soon as `gh` is known to be signed in.
     wanted: bool,
+    /// It has been unfolded (`open`), so a sign-in goes on to the list.
+    shown: bool,
     job: Option<Job>,
-    signing: Option<Signing>,
-    _search: Subscription,
-}
-
-/// `gh`'s sign-in, in a terminal here, which ends as its command does.
-struct Signing {
-    view: Entity<TerminalView>,
-    ended: bool,
-    job: setup_job::Job,
-    /// How many times it was asked where `gh` stands since.
-    asked: u64,
-    _end: Subscription,
+    _heard: [Subscription; 3],
 }
 
 impl EventEmitter<Cloned> for CloneView {}
 
 /// How many of the repositories are drawn: more than anyone reads down, typing finds the rest.
 const DRAWN: usize = 100;
-/// How tall the sign-in's terminal is.
-const TERMINAL_HEIGHT: f32 = 180.; // off-scale: as setup's other terminal, a dozen lines
 
 impl CloneView {
-    /// Asks where `gh` stands at once; the repositories only when they're first shown (`open`).
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// The repositories are read only when they're first shown (`open`).
+    pub fn new(gh: Entity<GitHubSignIn>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // A spike's typed words, or the name of what it's part way through cloning.
         let cloning = std::env::var("AKYBA_GH_CLONING").ok();
         let cloning = cloning.as_deref().and_then(|job| job.split_once('='));
@@ -86,10 +74,22 @@ impl CloneView {
             // Return is the list's (`key`).
             InputEvent::PressEnter { .. } => {}
         });
-        Self::look(cx);
+        let signed = cx.subscribe_in(&gh, window, |this, _, _: &SignedIn, window, cx| {
+            // What GitHub said to an older sign-in, or nobody asked yet.
+            this.listing = Listing::Unasked;
+            if this.shown {
+                this.open(window, cx);
+            }
+        });
+        let stands = cx.observe(&gh, |this, _, cx| {
+            if this.wanted {
+                this.prepare(cx);
+            }
+            cx.notify();
+        });
         let job = cloning.map(|(full, percent)| Job::Running { full: full.to_owned(), percent: percent.parse().ok() });
         Self {
-            gh: Gh::Unknown,
+            gh,
             listing: Listing::Unasked,
             search,
             listed: false,
@@ -97,32 +97,32 @@ impl CloneView {
             scroll: ScrollHandle::new(),
             wanted: false,
             job,
-            signing: None,
-            _search: heard,
+            shown: false,
+            _heard: [heard, signed, stands],
         }
     }
 
-    pub fn gh(&self) -> Gh {
-        self.gh
+    fn gh(&self, cx: &gpui_kit::App) -> Gh {
+        self.gh.read(cx).standing()
     }
 
     /// Whether the keyboard is in here: Return is this view's then.
     pub fn has_keys(&self, window: &Window, cx: &gpui_kit::App) -> bool {
-        self.search.focus_handle(cx).is_focused(window)
-            || self.signing.as_ref().is_some_and(|signing| signing.view.focus_handle(cx).is_focused(window))
+        self.search.focus_handle(cx).is_focused(window) || self.gh.read(cx).has_keys(window, cx)
     }
 
     /// Its step shows: the repositories are read now, if `gh` is signed in, so they're usually there
     /// by the time they're asked for.
     pub fn prepare(&mut self, cx: &mut Context<Self>) {
         self.wanted = true;
-        if self.gh == Gh::Ready && self.listing == Listing::Unasked {
+        if self.gh(cx) == Gh::Ready && self.listing == Listing::Unasked {
             self.read(cx);
         }
     }
 
     /// It's unfolded: the field takes the keyboard, its list open.
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shown = true;
         self.prepare(cx);
         let search = self.search.focus_handle(cx);
         window.focus(&search, cx);
@@ -154,7 +154,7 @@ impl CloneView {
 
     /// The repositories to pick from, as they're listed: one named in full that isn't theirs first.
     fn choices(&self, cx: &gpui_kit::App) -> Vec<String> {
-        match github_repos::shows(self.gh, &self.listing, &self.query(cx)) {
+        match github_repos::shows(self.gh(cx), &self.listing, &self.query(cx)) {
             Shows::Choose { repos, exact, .. } => {
                 exact.into_iter().chain(repos.iter().take(DRAWN).map(|repo| repo.full())).collect()
             }
@@ -204,28 +204,6 @@ impl CloneView {
         self.list(false, cx);
     }
 
-    /// Back in front: `gh` may have been installed or signed in elsewhere.
-    pub fn look_again(&mut self, cx: &mut Context<Self>) {
-        if self.gh != Gh::Ready && self.signing.is_none() {
-            Self::look(cx);
-        }
-    }
-
-    /// Asks where `gh` stands, off the main thread.
-    fn look(cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            let gh = cx.background_spawn(async { crate::github::standing() }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.gh = gh;
-                if this.wanted {
-                    this.prepare(cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     /// Reads the repositories a page at a time, each shown as it comes.
     fn read(&mut self, cx: &mut Context<Self>) {
         self.listing = Listing::Read { repos: Vec::new(), more: true };
@@ -245,6 +223,9 @@ impl CloneView {
                     Err(trouble) => (Listing::Failed(trouble), false),
                 };
                 let shown = this.update(cx, |this, cx| {
+                    if matches!(listing, Listing::Failed(Trouble::SignedOut)) {
+                        this.gh.update(cx, GitHubSignIn::refuse);
+                    }
                     this.listing = listing;
                     cx.notify();
                 });
@@ -254,67 +235,6 @@ impl CloneView {
             }
         })
         .detach();
-    }
-
-    /// Runs `gh`'s sign-in in a terminal here, its command typed in where it shows, and goes on to
-    /// the repositories by itself once it's signed in.
-    fn sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return };
-        let script = crate::onboarding::setup_script(crate::github::SIGN_IN);
-        let Ok((terminal, output)) = TerminalView::run(&home, &script) else { return };
-        let view = cx.new(|cx| TerminalView::new(terminal, output, &home, cx));
-        let end = cx.subscribe(&view, |this, _, event, _| {
-            if *event == TerminalViewEvent::Exited
-                && let Some(signing) = &mut this.signing
-            {
-                // What was asked before now doesn't say how it went.
-                signing.ended = true;
-                signing.job.look(Look { ended: true, started: signing.asked, answered: 0, there: false });
-            }
-        });
-        window.focus(&view.focus_handle(cx), cx);
-        let job = setup_job::Job::new(Doing::LogIn);
-        self.signing = Some(Signing { view, ended: false, job, asked: 0, _end: end });
-        cx.notify();
-        cx.spawn_in(window, async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(2)).await;
-                let _ = this.update(cx, |this, _| {
-                    if let Some(signing) = &mut this.signing {
-                        signing.asked += 1;
-                    }
-                });
-                let gh = cx.background_spawn(async { crate::github::standing() }).await;
-                let going = this.update_in(cx, |this, window, cx| this.signed(gh, window, cx));
-                if !matches!(going, Ok(true)) {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-
-    /// Looks at the sign-in: true while it goes on.
-    fn signed(&mut self, gh: Gh, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        // A sign-in GitHub turned down is there still until a new one replaces it.
-        let refused = matches!(self.listing, Listing::Failed(_));
-        let Some(Signing { ended, job, asked, .. }) = &mut self.signing else { return false };
-        let there = gh == Gh::Ready && (!refused || *ended);
-        if job.look(Look { ended: *ended, started: *asked, answered: *asked, there }) {
-            self.signing = None;
-            self.gh = gh;
-            self.listing = Listing::Unasked;
-            self.open(window, cx);
-            // The issues step names who it is.
-            cx.background_spawn(async { crate::github::check_sign_in() }).detach();
-            return false;
-        }
-        if job.failed() {
-            self.signing = None;
-            cx.notify();
-            return false;
-        }
-        true
     }
 
     fn clone(&mut self, full: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -397,7 +317,8 @@ impl CloneView {
 
     /// The list's rows: the repositories, or the one line that says why there are none.
     fn rows(&self, cx: &Context<Self>) -> Vec<AnyElement> {
-        let Shows::Choose { repos, exact, words, again } = github_repos::shows(self.gh, &self.listing, &self.query(cx))
+        let Shows::Choose { repos, exact, words, again } =
+            github_repos::shows(self.gh(cx), &self.listing, &self.query(cx))
         else {
             return Vec::new();
         };
@@ -466,37 +387,20 @@ impl CloneView {
             .flex()
             .flex_col()
             .gap(len(space::SPACE_2))
-            .child(
-                chrome::slab(false)
-                    .flex()
-                    .items_center()
-                    .gap(len(space::SPACE_4))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_scale(text::LABEL)
-                            .text_color(theme::color(color::INK))
-                            .child("GitHub's gh is on this Mac, but not signed in."),
-                    )
-                    .child(if self.signing.is_some() {
-                        crate::onboarding::status(false, "Signing in…")
-                    } else {
-                        chrome::row_button("github-sign-in", "Sign in", false)
-                            .on_click(cx.listener(|this, _, window, cx| this.sign_in(window, cx)))
-                            .into_any_element()
-                    }),
-            )
-            .children(self.signing.as_ref().map(|signing| {
-                chrome::card().h(px(TERMINAL_HEIGHT)).p(len(space::SPACE_2)).child(signing.view.clone())
-            }))
+            .child(crate::onboarding::row(
+                "GitHub",
+                self.gh.read(cx).detail(),
+                None,
+                GitHubSignIn::control(&self.gh, cx),
+            ))
+            .children(GitHubSignIn::below(&self.gh, cx))
             .into_any_element()
     }
 }
 
 impl Render for CloneView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        match github_repos::shows(self.gh, &self.listing, "") {
+        match github_repos::shows(self.gh(cx), &self.listing, "") {
             Shows::Waiting => return div().into_any_element(),
             Shows::SignIn => return self.render_sign_in(cx),
             Shows::Choose { .. } => {}

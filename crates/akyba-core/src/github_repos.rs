@@ -244,6 +244,25 @@ pub fn shows<'a>(gh: Gh, listing: &'a Listing, typed: &str) -> Shows<'a> {
     }
 }
 
+/// The one-time code `gh auth login` has printed, from what its terminal shows: two groups of four
+/// capitals or digits ("First copy your one-time code: ABCD-1234", "One-time code (ABCD-1234) copied
+/// to clipboard"). The newest, when it was run again.
+#[must_use]
+pub fn one_time_code(screen: &str) -> Option<String> {
+    let is_code = |word: &str| {
+        word.len() == 9
+            && word.bytes().enumerate().all(|(at, byte)| match at {
+                4 => byte == b'-',
+                _ => byte.is_ascii_uppercase() || byte.is_ascii_digit(),
+            })
+    };
+    screen.lines().rev().find_map(|line| {
+        let at = line.to_lowercase().find("one-time code")?;
+        let words = line.get(at..)?.split(|letter: char| letter.is_whitespace() || "():.,".contains(letter));
+        words.into_iter().find(|word| is_code(word)).map(str::to_owned)
+    })
+}
+
 const READING: &str = "Reading your repositories…";
 
 /// Where repositories are cloned to: `~/Developer`, the folder macOS gives an icon of its own.
@@ -337,6 +356,18 @@ mod tests {
         assert_eq!(names(&matching(&repos, "acme api")), ["acme/acme-api"]);
         assert_eq!(names(&matching(&repos, "https://github.com/sam/notes")), ["sam/notes"]);
         assert!(names(&matching(&repos, "billing")).is_empty() && names(&matching(&repos, "acme/notes")).is_empty());
+    }
+
+    #[test]
+    fn reads_the_code_gh_prints() {
+        let code = |screen: &str| one_time_code(screen);
+        let said = "$ gh auth login\n\n! First copy your one-time code: 1A2B-3C4D\nOpen this URL to continue in your web browser: https://github.com/login/device";
+        assert_eq!(code(said).as_deref(), Some("1A2B-3C4D"));
+        assert_eq!(code("! One-time code (WXYZ-0001) copied to clipboard").as_deref(), Some("WXYZ-0001"));
+        let again = "! First copy your one-time code: AAAA-1111\n! First copy your one-time code: BBBB-2222";
+        assert_eq!(code(again).as_deref(), Some("BBBB-2222"));
+        assert_eq!(code("! First copy your one-time code:"), None, "not all there yet");
+        assert_eq!(code("Cloning ABCD-1234"), None);
     }
 
     #[test]
