@@ -45,6 +45,8 @@ fn type_scale() -> impl IntoElement {
     let styles = [
         ("headline", text::HEADLINE),
         ("title", text::TITLE),
+        ("lead", text::LEAD),
+        ("action", text::ACTION),
         ("subtitle", text::SUBTITLE),
         ("body", text::BODY),
         ("label", text::LABEL),

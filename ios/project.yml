@@ -37,6 +37,9 @@ targets:
         includes:
           - 'Rajdhani-*.ttf'
           - 'JetBrainsMono-*.ttf'
+        # Light is the Mac's, for its largest headline.
+        excludes:
+          - 'Rajdhani-Light.ttf'
     dependencies:
       - package: SwiftTerm
       # Tailscale inside the app (scripts/tailscalekit.sh builds it; not in git).
@@ -115,6 +118,8 @@ targets:
         includes:
           - 'Rajdhani-*.ttf'
           - 'JetBrainsMono-Regular.ttf'
+        excludes:
+          - 'Rajdhani-Light.ttf'
     info:
       path: Widgets/Info.plist
       properties:

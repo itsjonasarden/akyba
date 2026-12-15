@@ -119,6 +119,6 @@ Development tools need room for content, so controls and list rows are 28px tall
 
 ## Fonts
 
-Weights: 400 for running text, 500 for every control and name, 300 for big headlines with their point in 600 ("No terminals **yet**"). Nothing else is semibold.
+Weights: 400 for running text, 500 for every control and name, 300 for big headlines with their point in 600 ("No terminals **yet**"). Nothing else is semibold. Light (300) is for display sizes only, 44px and up (`display`, and `hero` on setup's first screen, which grows with the window from 64 to 128px): smaller, its strokes are too thin to read.
 
-Rajdhani for the interface and JetBrains Mono for terminals and code, bundled so Akyba never loads fonts from the network. GPUI draws a variable font only at its default weight, so `crates/akyba/assets/fonts` holds one static file per weight in use (Rajdhani 500, 600 and 700, the nearest standing in for lighter weights; JetBrains Mono 400 and 700). Both are OFL 1.1 with no Reserved Font Name.
+Rajdhani for the interface and JetBrains Mono for terminals and code, bundled so Akyba never loads fonts from the network. GPUI draws a variable font only at its default weight, so `crates/akyba/assets/fonts` holds one static file per weight in use (Rajdhani 300, 500, 600 and 700, with 500 standing in for 400; JetBrains Mono 400 and 700). The phone bundles no light weight. Both are OFL 1.1 with no Reserved Font Name.
