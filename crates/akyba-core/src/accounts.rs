@@ -140,11 +140,15 @@ pub fn furnish(main: &Path, folder: &Path, agent: Agent, share: bool) -> std::io
 /// its variable set to `folder` for that run alone (`CLAUDE_CONFIG_DIR='…' claude …`).
 #[must_use]
 pub fn with_account(command: &str, variable: &str, folder: &Path) -> String {
-    let quoted = format!("'{}'", folder.to_string_lossy().replace('\'', "'\\''"));
+    let quoted = quoted(folder);
     match command.rsplit_once("&& ") {
         Some((setup, last)) => format!("{setup}&& {variable}={quoted} {last}"),
         None => format!("{variable}={quoted} {command}"),
     }
+}
+
+fn quoted(folder: &Path) -> String {
+    format!("'{}'", folder.to_string_lossy().replace('\'', "'\\''"))
 }
 
 /// Who an account is logged in as, asked of the agent pointed at its folder (`None` for the main
@@ -192,12 +196,42 @@ pub fn carry_on(agent: Agent, session: Option<&str>, both_shared: bool, quote: i
     }
 }
 
+/// `command` in a shell whose agent moves to another account for good: the account's `folder` in the
+/// shell's own environment, so an agent started there by hand later is on it too, or nothing there for
+/// the main account. Two commands rather than `env`, which wouldn't find an alias of the person's.
+#[must_use]
+pub fn moved(command: &str, variable: &str, folder: Option<&Path>, shell: &str) -> String {
+    match folder {
+        Some(folder) => format!("export {variable}={}; {command}", quoted(folder)),
+        None if shell.rsplit('/').next() == Some("fish") => format!("set -e {variable}; {command}"),
+        None => format!("unset {variable}; {command}"),
+    }
+}
+
 /// The first message of a new session carrying on where one stopped at its limit.
 pub const CARRY_ON: &str = "Carry on with the work in this folder. The last session stopped at its usage limit; read what changed so far (git status and the recent commits) and continue.";
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shell_moves_to_an_account_and_back_to_the_main_one() {
+        let folder = Path::new("/Users/sam/Application Support/Akyba/accounts/claude-3f9a1c");
+        let resume = "claude --resume 0b6f7c2e";
+        assert_eq!(
+            moved(resume, "CLAUDE_CONFIG_DIR", Some(folder), "/bin/zsh"),
+            "export CLAUDE_CONFIG_DIR='/Users/sam/Application Support/Akyba/accounts/claude-3f9a1c'; claude --resume 0b6f7c2e"
+        );
+        assert_eq!(
+            moved(resume, "CLAUDE_CONFIG_DIR", None, "/bin/zsh"),
+            "unset CLAUDE_CONFIG_DIR; claude --resume 0b6f7c2e"
+        );
+        assert_eq!(
+            moved(resume, "CLAUDE_CONFIG_DIR", None, "/opt/homebrew/bin/fish"),
+            "set -e CLAUDE_CONFIG_DIR; claude --resume 0b6f7c2e"
+        );
+    }
 
     fn account(id: &str, agent: Agent) -> Account {
         Account { id: id.to_owned(), agent, name: "Work".to_owned(), share_settings: true }

@@ -35,6 +35,7 @@ pub mod instructions;
 pub mod jira;
 pub mod job_screen;
 pub mod layout;
+pub mod limit_switch;
 pub mod limits;
 pub mod linear;
 pub mod linked_actions;

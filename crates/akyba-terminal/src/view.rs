@@ -123,6 +123,11 @@ pub struct TerminalView {
     has_program_status: bool,
     /// What the hooks last said, kept while Claude's own report rules, for when it clears it.
     hook_reported: AgentState,
+    /// Akyba is moving the agent to another account (or finding out whether to): the pane is still
+    /// at work, whatever the agent it quits says.
+    held: bool,
+    /// Words were typed in the agent's prompt and not sent.
+    draft: akyba_core::limit_switch::Draft,
     scroll_remainder: f32,
     geometry: Rc<Cell<Option<Geometry>>>,
     drag: Drag,
@@ -198,6 +203,8 @@ impl TerminalView {
             pull_request_link: None,
             has_program_status: false,
             hook_reported: AgentState::Shell,
+            held: false,
+            draft: akyba_core::limit_switch::Draft::default(),
             scroll_remainder: 0.0,
             geometry: Rc::default(),
             drag: Drag::None,
@@ -338,7 +345,7 @@ impl TerminalView {
     /// The state shown, from what was reported and the screen; listeners hear of a change, or of
     /// every report when `always` (a status report also carries a new message and progress).
     fn settle(&mut self, always: bool, cx: &mut Context<Self>) {
-        let state = self.looked.shown(self.reported_state.on_screen(self.working_on_screen));
+        let state = if self.held { AgentState::Working } else { self.looked.shown(self.underlying()) };
         if state != self.state {
             state_log(|| format!("shown {:?} -> {state:?}", self.state));
         }
@@ -346,6 +353,44 @@ impl TerminalView {
             self.state = state;
             cx.emit(TerminalViewEvent::StateChanged);
         }
+    }
+
+    /// What the agent itself is, whatever the pane shows while it's held.
+    pub fn underlying(&self) -> AgentState {
+        self.reported_state.on_screen(self.working_on_screen)
+    }
+
+    /// What the agent last said it is, without what its screen adds.
+    pub fn reported(&self) -> AgentState {
+        self.reported_state
+    }
+
+    /// Whether its screen shows something at work, its turn's spinner or what runs in the background.
+    pub fn works_on_screen(&self) -> bool {
+        self.working_on_screen
+    }
+
+    /// Shows the pane at work until it's let go of, then as what its agent is by then.
+    pub fn hold(&mut self, held: bool, cx: &mut Context<Self>) {
+        if self.held != held {
+            self.held = held;
+            self.settle(false, cx);
+            cx.notify();
+        }
+    }
+
+    /// Whether the prompt holds words that weren't sent.
+    pub fn has_draft(&self) -> bool {
+        self.draft.is_there()
+    }
+
+    /// Puts the terminal back as a shell expects it, after a program that was made to quit: its main
+    /// screen, a cursor, and no mouse or key reports.
+    pub fn back_to_shell(&mut self, cx: &mut Context<Self>) {
+        const MODES: &[u8] = b"\x1b[?1049l\x1b[?2004l\x1b[>4m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?2026l\x1b[<9u\x1b[?25h\x1b[0m\r\n";
+        let _ = self.terminal.advance(MODES);
+        self.tell(Tap::Output(MODES));
+        cx.notify();
     }
 
     /// Sets the state as made-up agents in a spike report it.
@@ -442,6 +487,11 @@ impl TerminalView {
     }
 
     pub fn write(&mut self, bytes: impl Into<Vec<u8>>) {
+        let bytes = bytes.into();
+        // A key that answers a question is no draft.
+        if self.state != AgentState::NeedsYou {
+            self.draft.written(&bytes);
+        }
         self.terminal.write(bytes);
     }
 

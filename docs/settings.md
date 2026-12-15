@@ -28,7 +28,9 @@ panels (sidebar, editor, issues) were showing, so Akyba opens with the same ones
   named after issues, so `/start abc-224` renames the session to `ABC-224`, as `/rename ABC-224`
   would. Issues mentioned in normal prompts never rename anything. Each agent's accounts: who
   each is logged in as (its email, when the agent gives one), which hold the same login, which one new agents start on (Default), Rename and Remove, and Add account,
-  which logs in to another one in a pane, sharing the main account's settings or not. Akyba's
+  which logs in to another one in a pane, sharing the main account's settings or not. Switch accounts
+  at a limit (on): an agent stopped by its account's limit goes on by itself in another of its accounts
+  that has room; off, its pane only offers to. Akyba's
   simulator tools in Antigravity (on): Akyba adds them to your own Antigravity setup once
   (`agy mcp add akyba-simulator`), says so in the pane in front, and turning it off removes them.
 - **Repositories**: every repository Akyba has opened, the one open now first and unfolded. Click

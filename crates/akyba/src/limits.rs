@@ -27,6 +27,7 @@ pub fn standings(settings: &Settings, cx: &App) -> Vec<Standing> {
                         && (ready.contains(&agent) || (choice.id != MAIN && matches!(login, Some(Login::As(_)))))),
                 shares_sessions: accounts::shares_sessions(agent, &choice.id, settings),
                 login: accounts::identity(agent, &choice.id, cx),
+                read_at: crate::usage::read_at(agent, &choice.id, cx),
                 account: choice.id,
                 name: choice.name,
                 limits,

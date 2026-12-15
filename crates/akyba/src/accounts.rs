@@ -73,18 +73,20 @@ fn sessions_file() -> Option<PathBuf> {
 /// How many sessions' accounts are kept: the most recent.
 const SESSIONS_KEPT: usize = 500;
 
-/// Remembers that `session` runs on the added account `id`, the newest last; the main account's
-/// aren't written, as that's what a session not found ran on. Off the main thread.
+/// Remembers that `session` runs on the account `id`, the newest last; the main account's aren't
+/// written, only taken out, as that's what a session not found ran on. Off the main thread.
 pub fn remember_session(session: String, id: String, cx: &mut App) {
-    if id == MAIN {
-        return;
-    }
     cx.background_spawn(async move {
         let Some(file) = sessions_file() else { return };
         let mut known: Vec<(String, String)> =
             std::fs::read_to_string(&file).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        let before = known.len();
         known.retain(|(seen, _)| *seen != session);
-        known.push((session, id));
+        if id != MAIN {
+            known.push((session, id));
+        } else if known.len() == before {
+            return;
+        }
         let drop = known.len().saturating_sub(SESSIONS_KEPT);
         known.drain(..drop);
         if let Ok(text) = serde_json::to_string(&known) {

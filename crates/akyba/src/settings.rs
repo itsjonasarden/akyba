@@ -85,6 +85,8 @@ pub struct Settings {
     /// Codex shows its status line (model, folder, branch, context, limits) in the sessions Akyba
     /// starts.
     pub codex_status_line: bool,
+    /// An agent stopped by its account's limit carries on by itself in another account.
+    pub switch_at_limit: bool,
     /// Akyba's simulator tools are in the person's own Antigravity setup (`agy mcp add`), so its
     /// agents can drive the pane's simulator; off removes them. On for everyone until they turn it
     /// off (onboarding may ask instead, through `agent_choice::set_antigravity_tools`).
@@ -348,6 +350,7 @@ impl Default for Settings {
             panels: Panels::default(),
             agent: None,
             codex_status_line: false,
+            switch_at_limit: true,
             antigravity_simulator_tools: true,
             antigravity_tools_told: false,
             simulator_tab: false,

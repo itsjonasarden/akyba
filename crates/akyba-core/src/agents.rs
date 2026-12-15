@@ -75,6 +75,15 @@ impl Agent {
         }
     }
 
+    /// The same, with `prompt` as the session's next message.
+    #[must_use]
+    pub fn resume_with(self, session: &str, prompt: &str, quote: impl Fn(&str) -> String) -> String {
+        match self {
+            Self::Antigravity => format!("{} -i {}", self.resume(session), quote(prompt)),
+            Self::Claude | Self::Codex => format!("{} {}", self.resume(session), quote(prompt)),
+        }
+    }
+
     /// The keys that answer its permission prompt, allowing or refusing: Claude Code's highlighted
     /// "Yes" and Escape; Codex's `y` and `d` (deny).
     #[must_use]

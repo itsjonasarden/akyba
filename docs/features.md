@@ -75,15 +75,24 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   typed in a pane can do that), they share its limits: the card shows them once, as "Main and Work ·
   same login", and Settings → Agents says so, with Log in to give the account its own again. Akyba
   notices a login that changed in a pane within seconds and reads that account's limits afresh.
-- **At a limit**: when Claude Code, Codex or Antigravity stops at its account's limit, its pane says
-  which one and when it resets, and offers to continue (never by itself) in a new pane in the same
-  folder, the pane that stopped staying as it was. Another of the agent's accounts comes first, and
-  resumes the same session when both accounts share their sessions. After those come the other agents
-  you're logged in to that are below 90% of their own limits: they start a new conversation that
-  reads the folder's changes. With nobody left to continue, the pane still says when the limit resets.
-  The same is offered before that, at 90% of a limit and again at 95%: between turns, never in the
-  middle of one, and only with somebody to go to who is below 90%. Not now puts it away in every pane
-  on that account, until 95% and then until the limit resets.
+- **At a limit**: an agent that its account's limit stops at work goes on by itself in another of its
+  accounts, Claude Code and Codex alike: in the same pane, with its name, group and worktree, in the
+  same session, told to go on from where it stopped and to check first what's done. It goes to the
+  account with the most room among those that share their sessions, are logged in as somebody else and
+  are below 90% of their own limits, and never back to one that stopped before that one's limit
+  resets. The pane says so until you've used it ("Main hit its weekly limit. Continued in Work."), one
+  notification tells of all the panes that moved together, and your phone gets it too. An idle agent
+  moves when it's next used. Settings → Agents → Switch accounts at a limit turns it off.
+  It waits while the agent asks you something or you have words in its prompt that aren't sent, and up
+  to two minutes for what it runs in the background, which stops when it moves. Akyba reads the plan
+  first, so a rate limit that passes, an outage, an API key or a spending cap moves nothing.
+- **Carry on elsewhere yourself**: at 90% of a limit and again at 95%, between turns and never in the
+  middle of one, a pane offers to continue in a new pane in the same folder, the old one staying as it
+  was. The same is offered at the limit when there's no account to move to by itself, with when it
+  resets. Another of the agent's accounts comes first, and resumes the same session when both share
+  their sessions. After those come the other agents you're logged in to that are below 90% of their own
+  limits: they start a new conversation that reads the folder's changes, so that's always yours to
+  pick. Not now puts it away in every pane on that account, until 95% and then until the limit resets.
 - **Send to several agents** (the arrow beside New agent): one message, typed into every pane you
   pick. Panes with an agent are picked to begin with; a pane with only a shell starts your agent with
   it, and a busy one (a server, a build) is left alone.

@@ -29,6 +29,8 @@ const EVERY: Duration = Duration::from_mins(5);
 const AT_MOST_EVERY: Duration = Duration::from_secs(60);
 /// The least time between two questions to Claude Code, unless asked by hand.
 const ASK_CLAUDE_EVERY: Duration = Duration::from_mins(10);
+/// The least time between two readings for agents that stopped at a limit.
+const ASK_AT_LIMIT_EVERY: Duration = Duration::from_secs(25);
 
 #[derive(Default)]
 pub struct Usage {
@@ -47,6 +49,10 @@ pub struct Usage {
     /// Counts the logins that changed: a reading begun before one is of the old login.
     logins: u64,
     read_at: Option<Instant>,
+    /// When each account's limits were read, in Unix seconds, as that reading began.
+    read: std::collections::HashMap<(Agent, String), i64>,
+    /// When the plans were last read for an agent that stopped at a limit.
+    asked_at_limit: Option<Instant>,
     /// When Claude Code was last asked, rather than its status line read.
     asked_claude_at: Option<Instant>,
     reading: bool,
@@ -81,6 +87,28 @@ pub fn put_away_at(whose: &str, limit: &Limit, mark: u8, cx: &mut App) {
     })
     .detach();
     cx.refresh_windows();
+}
+
+/// When `agent`'s account `id` was last read, in Unix seconds.
+pub fn read_at(agent: Agent, id: &str, cx: &App) -> Option<i64> {
+    cx.try_global::<Usage>()?.read.get(&(agent, id.to_owned())).copied()
+}
+
+/// Reads every plan anew for an agent that stopped at a limit at `since` (Unix seconds), of the
+/// agents themselves: what a status line was handed is from before. Asked for as long as one waits
+/// for the answer, so once for each stop, and again only after a while without one.
+pub fn read_at_limit(since: i64, cx: &mut App) {
+    let asked = cx.try_global::<Usage>().and_then(|usage| usage.asked_at_limit);
+    let waits = |at: Instant| at.elapsed() < ASK_AT_LIMIT_EVERY.min(Duration::from_secs(since_seconds(since)));
+    if asked.is_some_and(waits) || cx.try_global::<Usage>().is_none_or(|usage| usage.reading) {
+        return;
+    }
+    cx.global_mut::<Usage>().asked_at_limit = Some(Instant::now());
+    read(true, true, cx);
+}
+
+fn since_seconds(at: i64) -> u64 {
+    u64::try_from(unix_now() - at).unwrap_or(0)
 }
 
 /// The 5-hour window's start, from the session limit's reset: what agents' own use is measured
@@ -147,6 +175,9 @@ pub fn start(cx: &mut App) {
         .and_then(|kept| serde_json::from_str(&kept).ok())
         .unwrap_or_default();
     cx.set_global(Usage { put_away, ..Usage::default() });
+    if std::env::var_os("AKYBA_PLANS").is_some() {
+        return refresh(true, cx);
+    }
     let live = std::env::var_os("AKYBA_USAGE_LIVE").is_some();
     if (crate::spike::is_automated() && !live) || std::env::var_os("AKYBA_FAKE_USAGE").is_some() {
         if std::env::var_os("AKYBA_FAKE_USAGE").is_some() {
@@ -191,9 +222,9 @@ pub fn start(cx: &mut App) {
 /// An added account, by its agent and id.
 type Account = (Agent, String);
 
-/// What an added account's plan said, when it was asked this time: its limits, or `None` when it
-/// has none to show.
-type Asked = Option<Option<Vec<Limit>>>;
+/// What an account's plan said, when it was asked this time: its limits, or `None` when it has none
+/// to show, and when that was.
+type Asked = Option<(Option<Vec<Limit>>, i64)>;
 
 /// The accounts added for agents with plans to read, with their folders.
 fn added_accounts() -> Vec<(Agent, String, std::path::PathBuf)> {
@@ -210,13 +241,21 @@ fn added_accounts() -> Vec<(Agent, String, std::path::PathBuf)> {
 
 /// Reads the usage again: `now` when asked by hand, else not within a minute of the last read.
 pub fn refresh(now: bool, cx: &mut App) {
+    read(now, false, cx);
+}
+
+/// As `refresh`; `directly` asks each agent, whatever a status line was handed a moment ago.
+fn read(now: bool, directly: bool, cx: &mut App) {
+    if let Some(plans) = std::env::var_os("AKYBA_PLANS").filter(|_| crate::spike::is_automated()) {
+        return read_stand_in(&std::path::PathBuf::from(plans), cx);
+    }
     let Some(usage) = cx.try_global::<Usage>() else { return };
     let recent = usage.read_at.is_some_and(|at| at.elapsed() < AT_MOST_EVERY);
     if usage.reading || (recent && !now) || std::env::var_os("AKYBA_FAKE_USAGE").is_some() {
         return;
     }
     let may_ask_claude = now || usage.asked_claude_at.is_none_or(|at| at.elapsed() >= ASK_CLAUDE_EVERY);
-    let (old, logins) = (usage.old.clone(), usage.logins);
+    let (old, logins, began) = (usage.old.clone(), usage.logins, unix_now());
     cx.global_mut::<Usage>().reading = true;
     let path = crate::lsp::login_path();
     let added = added_accounts();
@@ -226,33 +265,41 @@ pub fn refresh(now: bool, cx: &mut App) {
                 // Only what Codex and Antigravity say now: a figure from an old session would be out
                 // of date.
                 let codex = (akyba_core::codex_usage::read(&path, None), akyba_core::antigravity_usage::read(&path));
-                let now = u64::try_from(unix_now()).unwrap_or(0);
+                let now = u64::try_from(began).unwrap_or(0);
                 // What a status line was handed, unless by a session on a login the account left.
                 let handed = |id: &str, folder: Option<&std::path::Path>| {
                     let old = old.get(&(Agent::Claude, id.to_owned()));
                     crate::status_line::recent_plan_limits(folder, now)
-                        .filter(|handed| old.is_none_or(|old| !limits::same_windows(old, handed)))
+                        .filter(|(handed, _)| old.is_none_or(|old| !limits::same_windows(old, handed)))
+                        .map(|(limits, at)| (Some(limits), at))
                 };
-                let main = match handed(akyba_core::accounts::MAIN, None) {
-                    Some(limits) => (Some(Some(limits)), false, codex),
-                    None if may_ask_claude => (Some(usage::read(&path, None)), true, codex),
-                    // Asked a few minutes ago: what it said stands until the next question.
-                    None => (None, false, codex),
+                // Each account is asked with its own folder, and Claude only as often as that: its
+                // usage endpoint refuses questions asked too often. Not asked: what it said a few
+                // minutes ago stands until the next question.
+                let claude = |id: &str, folder: Option<&std::path::Path>| -> (Asked, bool) {
+                    if directly {
+                        let answer = usage::read(&path, folder).map(|limits| (Some(limits), began));
+                        return (answer.or_else(|| handed(id, folder)), true);
+                    }
+                    match handed(id, folder) {
+                        Some(handed) => (Some(handed), false),
+                        None if may_ask_claude => (Some((usage::read(&path, folder), began)), true),
+                        None => (None, false),
+                    }
                 };
-                // Each added account is asked with its own folder; Claude's only as often as the
-                // main one, as its usage endpoint refuses questions asked too often.
+                let (main, asked) = claude(akyba_core::accounts::MAIN, None);
                 let others: Vec<(Account, Asked)> = added
                     .into_iter()
                     .map(|(agent, id, folder)| {
                         let limits = match agent {
-                            Agent::Claude if let Some(limits) = handed(&id, Some(&folder)) => Some(Some(limits)),
-                            Agent::Claude if may_ask_claude => Some(usage::read(&path, Some(&folder))),
-                            Agent::Codex => Some(akyba_core::codex_usage::read(&path, Some(&folder))),
-                            _ => None,
+                            Agent::Claude => claude(&id, Some(&folder)).0,
+                            Agent::Codex => Some((akyba_core::codex_usage::read(&path, Some(&folder)), began)),
+                            Agent::Antigravity => None,
                         };
                         ((agent, id), limits)
                     })
                     .collect();
+                let main = (main, asked, codex);
                 (main, others)
             })
             .await;
@@ -267,16 +314,20 @@ pub fn refresh(now: bool, cx: &mut App) {
             if asked {
                 usage.asked_claude_at = Some(Instant::now());
             }
-            if let Some(limits) = claude {
+            let main = |agent| (agent, akyba_core::accounts::MAIN.to_owned());
+            if let Some((limits, at)) = claude {
                 usage.limits = limits;
+                usage.read.insert(main(Agent::Claude), at);
             }
+            usage.read.insert(main(Agent::Codex), began);
             usage.codex = codex;
             usage.antigravity = antigravity;
             let settings = crate::settings::load();
             // Accounts removed since go; those not asked this time keep what they said.
             usage.accounts.retain(|(agent, id), _| crate::accounts::find(*agent, id, &settings).is_some());
             for (account, limits) in others {
-                if let Some(limits) = limits {
+                if let Some((limits, at)) = limits {
+                    usage.read.insert(account.clone(), at);
                     usage.accounts.insert(account, limits);
                 }
             }
@@ -285,6 +336,28 @@ pub fn refresh(now: bool, cx: &mut App) {
         });
     })
     .detach();
+}
+
+/// A spike's plans, from a file its stand-in agents change (`AKYBA_PLANS=plans.json`): each
+/// account's limits by its agent and id (`{"claude/main": [{"label": "Week", "percent": 100}]}`).
+fn read_stand_in(plans: &std::path::Path, cx: &mut App) {
+    let read = std::fs::read_to_string(plans).ok();
+    let plans: std::collections::HashMap<String, Vec<Limit>> =
+        read.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    let usage = cx.global_mut::<Usage>();
+    for (key, limits) in plans {
+        let Some((program, id)) = key.split_once('/') else { continue };
+        let Some(agent) = Agent::of_program(program) else { continue };
+        usage.read.insert((agent, id.to_owned()), unix_now());
+        match (agent, id) {
+            (Agent::Claude, akyba_core::accounts::MAIN) => usage.limits = Some(limits),
+            (Agent::Codex, akyba_core::accounts::MAIN) => usage.codex = Some(limits),
+            _ => {
+                usage.accounts.insert((agent, id.to_owned()), Some(limits));
+            }
+        }
+    }
+    cx.refresh_windows();
 }
 
 /// The demo's numbers.
@@ -423,6 +496,7 @@ pub fn forget(agent: Agent, account: &str, cx: &mut App) {
     }
     let usage = cx.global_mut::<Usage>();
     let key = (agent, account.to_owned());
+    usage.read.remove(&key);
     if let Some(limits) = limits {
         usage.old.insert(key.clone(), limits);
     }

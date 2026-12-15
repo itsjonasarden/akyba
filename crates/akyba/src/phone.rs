@@ -1502,6 +1502,18 @@ impl Phones {
         }
     }
 
+    /// Pushes one notification to the phones that aren't here.
+    fn push_alert(self: &Rc<Self>, alert: &push::Alert, cx: &mut App) {
+        let Some(relay) = relay_url() else { return };
+        for phone in self.absent_phones() {
+            if let Some(handle) = &phone.push.device
+                && let Some(payload) = push::alert_payload(&phone.push.key, alert, &self.mac)
+            {
+                self.send_push(&relay, &phone.id, handle.clone(), &payload, cx);
+            }
+        }
+    }
+
     /// Sends one push through the relay, off the main thread; forgets the handle when the relay
     /// says the phone is gone.
     fn send_push(
@@ -2374,6 +2386,14 @@ fn ask(
             window.window_handle()
         })
         .ok()
+}
+
+/// Pushes that panes went on in another account, `pane` the first of them. Its kind, all that the relay
+/// and Apple see, is one phones know: a turn that failed, which is what began it.
+pub fn tell_of_move(pane: String, title: String, body: String, cx: &mut App) {
+    let running = cx.try_global::<PhoneState>().and_then(|state| state.running.as_ref());
+    let Some(phones) = running.map(|running| Rc::clone(&running.phones)) else { return };
+    phones.push_alert(&push::Alert { pane, kind: "failed", title, body, answerable: false }, cx);
 }
 
 /// Tells Settings → Devices that something on it changed.

@@ -81,6 +81,9 @@
 //!   would. `AKYBA_SETTINGS_SECTION=keyboard` opens Settings on that section,
 //!   and `AKYBA_SETTINGS_SEARCH=text` searches it; `AKYBA_ADD_ACCOUNT=claude`
 //!   opens its Add account over it (`AKYBA_FAKE_ACCOUNTS=1` makes up who accounts are logged in as, `=same` one login for all);
+//!   `AKYBA_PLANS=plans.json` reads every account's limits from that file, again whenever Akyba would read
+//!   them (`{"claude/main": [{"label": "Week", "percent": 100}]}`), so a stand-in agent can run out;
+//!   `AKYBA_FAKE_MOVE=looking|background|moving|moved` shows the first pane going on in another account;
 //!   `AKYBA_ACCOUNT_MENU=Work` opens that account's ⋯, `AKYBA_ACCOUNT_CHIP=1` New agent's account chip.
 //!   `AKYBA_CHOICE_OPEN=<id>` opens the dropdown with that id (`appearance`, `automation-agent`);
 //!   `AKYBA_AUTOMATION_MENU=1` opens the selected automation's ⋯.

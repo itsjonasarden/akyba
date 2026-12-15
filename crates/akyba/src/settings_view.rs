@@ -823,6 +823,15 @@ impl SettingsView {
 
     /// `agent`'s accounts, when it's on this Mac: each with who it's logged in as, which one new
     /// panes start on, Rename and Remove; then Add account. Antigravity has its one, with why.
+    fn switch_at_limit(&self, settings: &Settings) -> Row {
+        Row::new(
+            Section::Agents,
+            "Switch accounts at a limit",
+            "An agent stopped by its account's limit goes on by itself in another of its accounts that has room. You're told each time.",
+            self.switch("switch-at-limit", settings.switch_at_limit, |settings, on| settings.switch_at_limit = on),
+        )
+    }
+
     fn accounts(&self, agent: Agent, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
         if !crate::agent_choice::ready(cx).contains(&agent) {
             return Vec::new();
@@ -1618,6 +1627,7 @@ impl SettingsView {
         rows.extend(self.appearance(&settings));
         // Agents: which one new panes start, then each agent under its own name.
         rows.extend(Self::new_agents_start(cx));
+        rows.push(self.switch_at_limit(&settings));
         rows.push(self.found(Agent::Claude, cx));
         rows.extend(self.accounts(Agent::Claude, &settings, cx));
         rows.extend(self.claude(&settings, cx).into_iter().map(|row| row.under(Agent::Claude.name())));

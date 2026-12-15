@@ -876,6 +876,13 @@ ids, as the Mac's Continue in does; the old pane stays as it was. Past 90% of a 
 the pane carries `near_limit` instead, the same with `used`, the whole percent used.
 `{"type":"limit_not_now","pane":"3"}` puts either away, as the Mac's Not now does.
 
+At the limit itself, the Mac may go on in another account by itself, in the same pane: its `account`
+changes. Until somebody at the Mac has seen that, the pane carries a `limit` with nobody in `to` whose
+words say it: `from` "Main" and `limit` "weekly limit. Continued in Work", which reads "Main hit its
+weekly limit. Continued in Work." as a phone puts them together; `limit_not_now` takes it away. Phones
+that aren't here get one push for all the panes that moved together, of the kind `failed`, its sealed
+title and words saying the same; its pane is the first of them.
+
 ## Best of N
 
 `{"type":"start_attempts","repo":"/code/acme-api","task":"Add retries","agents":["claude","codex"]}`
