@@ -110,7 +110,6 @@ impl SessionsView {
                 .placeholder("Search what you asked, titles, folders and branches")
                 .default_value(typed)
         });
-        query.update(cx, |query, cx| query.focus(window, cx));
         let query_events = cx.subscribe(&query, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -321,7 +320,8 @@ fn when(modified: std::time::SystemTime) -> String {
 /// Opens Search sessions; `open` are the sessions panes run now, by id.
 pub fn open(workspace: WeakEntity<Workspace>, open: Vec<(String, TabId)>, window: &mut Window, cx: &mut gpui_kit::App) {
     let view = cx.new(|cx| SessionsView::new(workspace, open, window, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
+    let field = view.read(cx).query.clone();
+    chrome::open_dialog_at(&field, window, cx, move |dialog, _, _| {
         chrome::dialog(dialog, "Search sessions", akyba_design::size::DIALOG_LARGE, view.clone())
     });
 }

@@ -736,10 +736,10 @@ pub fn ask_name(
     done: impl Fn(String, &mut Window, &mut App) -> Result<(), String> + 'static,
 ) {
     let input = cx.new(|cx| InputState::new(window, cx).default_value(initial));
-    input.update(cx, |input, cx| input.focus(window, cx));
     let problem: std::rc::Rc<std::cell::RefCell<Option<String>>> = std::rc::Rc::default();
     let done = std::rc::Rc::new(done);
-    window.open_dialog(cx, move |dialog, _, _| {
+    let field = input.clone();
+    chrome::open_dialog_at(&field, window, cx, move |dialog, _, _| {
         let submit = {
             let (input, problem, done) = (input.clone(), problem.clone(), done.clone());
             move |window: &mut Window, cx: &mut App| {

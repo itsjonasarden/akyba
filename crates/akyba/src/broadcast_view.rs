@@ -57,7 +57,6 @@ impl BroadcastView {
         let message = cx.new(|cx| {
             TextareaState::new(window, cx).placeholder("What every picked agent should do").default_value(typed)
         });
-        message.update(cx, |message, cx| message.focus(window, cx));
         if std::env::var_os("AKYBA_BROADCAST_SEND").is_some() {
             cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
@@ -194,7 +193,8 @@ impl BroadcastView {
 /// Opens Send to several agents over the workspace's `panes`.
 pub fn open(workspace: WeakEntity<Workspace>, panes: Vec<Pane>, window: &mut Window, cx: &mut gpui_kit::App) {
     let view = cx.new(|cx| BroadcastView::new(workspace, panes, window, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
+    let field = view.read(cx).message.clone();
+    chrome::open_dialog_at(&field, window, cx, move |dialog, _, _| {
         chrome::dialog(dialog, "Send to several agents", akyba_design::size::DIALOG_MEDIUM, view.clone())
     });
 }

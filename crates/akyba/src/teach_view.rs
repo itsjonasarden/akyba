@@ -213,7 +213,8 @@ pub fn open(
     cx: &mut gpui_kit::App,
 ) {
     let view = cx.new(|cx| TeachView::new(workspace, checkout, asked, window, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
+    let field = view.read(cx).lesson.clone();
+    chrome::open_dialog_at(&field, window, cx, move |dialog, _, _| {
         chrome::dialog(dialog, "Teach the repository", akyba_design::size::DIALOG_LARGE, view.clone())
     });
 }

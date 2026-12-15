@@ -281,11 +281,9 @@ thread_local! {
 }
 
 fn open(title: &'static str, palette: Entity<Palette>, window: &mut Window, cx: &mut App) {
-    // Once the dialog is up: it takes the focus as it opens, and typing belongs in the search.
     let search = palette.read(cx).search.clone();
     LAST.with_borrow_mut(|last| *last = Some(palette.downgrade()));
-    window.defer(cx, move |window, cx| search.update(cx, |search, cx| search.focus(window, cx)));
-    window.open_dialog(cx, move |dialog, _, _| {
+    chrome::open_dialog_at(&search, window, cx, move |dialog, _, _| {
         chrome::dialog(dialog, title, akyba_design::size::DIALOG_MEDIUM, palette.clone())
     });
 }

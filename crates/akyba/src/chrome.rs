@@ -1316,6 +1316,22 @@ pub fn confirm(
     });
 }
 
+/// Opens a dialog with the keyboard in `field`, so what's typed next lands there. A dialog takes the
+/// focus as it opens, after whoever asked for it is done: a field focused before that has lost it
+/// by the time the dialog shows. Every dialog that starts with a field opens through this.
+pub fn open_dialog_at<T: gpui_kit::Focusable>(
+    field: &gpui_kit::Entity<T>,
+    window: &mut Window,
+    cx: &mut App,
+    build: impl Fn(gpui_kit::component::dialog::Dialog, &mut Window, &mut App) -> gpui_kit::component::dialog::Dialog
+    + 'static,
+) {
+    use gpui_kit::component::WindowExt as _;
+    window.open_dialog(cx, build);
+    let field = field.read(cx).focus_handle(cx);
+    window.defer(cx, move |window, cx| window.focus(&field, cx));
+}
+
 /// Akyba's mark, the app icon's two slabs, `height` tall in the ink colour. The second slab is
 /// drawn at half strength in the file itself, so the mark keeps the icon's white and grey.
 pub fn mark(height: f32) -> impl IntoElement {
@@ -1804,4 +1820,32 @@ pub fn picker_failed(window: &mut Window, cx: &mut App) {
     let detail = "macOS didn't show its folder picker. Try again in a moment.";
     // Only an OK: what it answers changes nothing.
     drop(window.prompt(gpui_kit::PromptLevel::Warning, "Couldn't open a folder", Some(detail), &["OK"], cx));
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::component::input::{Input, InputState};
+    use gpui_kit::{AppContext as _, Empty, ParentElement as _, TestAppContext, VisualTestContext, px, size};
+
+    /// What's typed right after a dialog opens is in its field, opened as a button or a key opens it:
+    /// from inside an update of the window.
+    #[test]
+    fn what_is_typed_after_a_dialog_opens_lands_in_its_field() {
+        let mut app = TestAppContext::single();
+        app.update(gpui_kit::init);
+        let window = app.open_window(size(px(800.), px(600.)), |window, cx| {
+            let view = cx.new(|_| Empty);
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let cx = &mut VisualTestContext::from_window(window.into(), &app);
+        let field = cx.update(|window, cx| {
+            let field = cx.new(|cx| InputState::new(window, cx));
+            let shown = field.clone();
+            super::open_dialog_at(&field, window, cx, move |dialog, _, _| dialog.child(Input::new(&shown)));
+            field
+        });
+        cx.run_until_parked();
+        cx.simulate_input("fix-login");
+        assert_eq!(field.read_with(cx, |field, _| field.value().to_string()), "fix-login");
+    }
 }

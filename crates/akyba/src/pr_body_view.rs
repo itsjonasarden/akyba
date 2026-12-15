@@ -147,7 +147,8 @@ pub fn open(
 ) {
     let view = cx.new(|cx| PrBodyView::new(workspace, checkout, number, window, cx));
     let title = format!("Description of #{number}");
-    window.open_dialog(cx, move |dialog, _, _| {
+    let field = view.read(cx).text.clone();
+    chrome::open_dialog_at(&field, window, cx, move |dialog, _, _| {
         chrome::dialog(dialog, title.clone(), akyba_design::size::DIALOG_LARGE, view.clone())
     });
 }

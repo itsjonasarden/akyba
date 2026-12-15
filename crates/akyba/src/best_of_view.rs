@@ -43,7 +43,6 @@ impl StartView {
         let task = cx.new(|cx| {
             TextareaState::new(window, cx).placeholder("The task, as you'd give it to one agent").default_value(typed)
         });
-        task.update(cx, |task, cx| task.focus(window, cx));
         if std::env::var_os("AKYBA_BEST_OF_START").is_some() {
             cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
@@ -207,7 +206,8 @@ impl Render for StartView {
 /// Opens Best of N for the main checkout `repo`.
 pub fn start(workspace: WeakEntity<Workspace>, repo: &Path, window: &mut Window, cx: &mut gpui_kit::App) {
     let view = cx.new(|cx| StartView::new(workspace, repo, window, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
+    let field = view.read(cx).task.clone();
+    chrome::open_dialog_at(&field, window, cx, move |dialog, _, _| {
         chrome::dialog(dialog, "Best of N", akyba_design::size::DIALOG_MEDIUM, view.clone())
     });
 }

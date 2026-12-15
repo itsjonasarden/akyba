@@ -81,7 +81,6 @@ fn open_dialog(
     // Screenshots type their name up front.
     let typed = std::env::var("AKYBA_NEW_AGENT_QUERY").unwrap_or_default();
     let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(typed));
-    search.update(cx, |search, cx| search.focus(window, cx));
     // Later: the button and the shortcut that open this run inside the workspace's own update, and
     // updating it again from there aborts.
     let refresh = workspace.clone();
@@ -96,7 +95,8 @@ fn open_dialog(
         });
     });
     let handle = window.window_handle();
-    window.open_dialog(cx, move |dialog, window, cx| {
+    let field = search.clone();
+    crate::chrome::open_dialog_at(&field, window, cx, move |dialog, window, cx| {
         // Holding ⌥ swaps the top row's mark to the other agent, which ⌥Return starts.
         let alt = window.modifiers().alt;
         let Some(workspace) = workspace.upgrade() else { return dialog };
