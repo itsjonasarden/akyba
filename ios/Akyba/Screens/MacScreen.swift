@@ -15,7 +15,6 @@ struct MacScreen: View {
     @State private var simulator: Simulator?
     @State private var ticketsOf: Repo?
     @State private var naming: Naming?
-    @State private var automationsShown = false
     /// Every reading of this Mac, from its ⋯.
     @State private var statsShown = false
     /// Once, the first time a Mac's panes show: what each part of this screen is. Settings can show it again.
@@ -41,36 +40,31 @@ struct MacScreen: View {
         .onChange(of: session.panes.isEmpty) { _, empty in if !empty { startTour() } }
         .onAppear { if !session.panes.isEmpty { startTour() } }
         .navigationDestination(item: shown) { destination in
-            switch destination {
-            case .automations:
-                AutomationsScreen(session: session) { open($0) }
-            case .pane(let link):
-                PaneScreen(session: session, paneID: link.id)
-            }
+            Opened(model: model, session: session, first: destination) { open($0) }
         }
         .modifier(MacScreenEvents(screen: self))
     }
 
     /// What shows over this screen: one at a time, so a pane an automation opens takes its place. On an
     /// iPad the opened pane shows beside the list instead.
-    private enum Destination: Hashable {
+    fileprivate enum Destination: Hashable {
         case automations
         case pane(PaneLink)
     }
 
     private var shown: Binding<Destination?> {
         Binding {
-            if automationsShown { return .automations }
+            if model.automationsShown { return .automations }
             return sizeClass == .regular ? nil : model.opened.map(Destination.pane)
         } set: { destination in
             guard destination == nil else { return }
-            if automationsShown { automationsShown = false } else { model.opened = nil }
+            if model.automationsShown { model.automationsShown = false } else { model.opened = nil }
         }
     }
 
     /// Goes to a pane, from the automations too.
     fileprivate func open(_ pane: String) {
-        automationsShown = false
+        model.automationsShown = false
         model.opened = PaneLink(id: pane)
     }
 
@@ -127,6 +121,43 @@ struct MacScreen: View {
     }
 }
 
+/// What's open over the Mac screen now. SwiftUI keeps showing what a destination opened with, so this
+/// looks by itself: a pane an automation starts takes the automations' place. On the way out nothing is
+/// open anymore, and what's leaving stays as it was.
+private struct Opened: View {
+    let model: MacScreen.Model
+    let session: MacSession
+    let first: MacScreen.Destination
+    let open: (String) -> Void
+
+    var body: some View {
+        switch model.automationsShown ? .automations : model.opened.map(MacScreen.Destination.pane) ?? first {
+        case .automations:
+            AutomationsScreen(session: session, open: open)
+                .modifier(OpensNewPane(session: session, open: open))
+        case .pane(let link):
+            PaneScreen(session: session, paneID: link.id).id(link.id)
+                .modifier(OpensNewPane(session: session, open: open))
+        }
+    }
+}
+
+/// Goes to a pane this phone asked for (a new agent, an automation run now, another account carrying
+/// on) when the Mac says it's there. On whatever shows: a screen that's covered hears of it too late.
+private struct OpensNewPane: ViewModifier {
+    let session: MacSession
+    let open: (String) -> Void
+
+    func body(content: Content) -> some View {
+        content.onChange(of: session.openedPane) { _, pane in
+            if let pane {
+                session.openedPane = nil
+                open(pane)
+            }
+        }
+    }
+}
+
 /// The rest of the Mac screen's events, kept apart from its two layouts.
 private struct MacScreenEvents: ViewModifier {
     let screen: MacScreen
@@ -146,12 +177,7 @@ extension MacScreen {
                 open(pane)
             }
         }
-        .onChange(of: session.openedPane) { _, pane in
-            if let pane {
-                open(pane)
-                session.openedPane = nil
-            }
-        }
+        .modifier(OpensNewPane(session: session) { open($0) })
         .onAppear { session.start() }
         .onChange(of: session.notice) { _, notice in
             if notice != nil { Task { try? await Task.sleep(for: .seconds(4)); session.notice = nil } }
@@ -189,7 +215,7 @@ extension MacScreen {
             case "name":
                 naming = session.repos.first.map { Naming(repo: $0.id) }
             case "automations":
-                automationsShown = true
+                model.automationsShown = true
             case "stats":
                 statsShown = true
             case "tickets":
@@ -353,7 +379,7 @@ extension MacScreen {
     private var macMenu: [Menus.Entry] {
         [
             .item(.init(icon: "monitor", title: String(localized: "Stats")) { statsShown = true }),
-            .item(.init(icon: "calendar-clock", title: String(localized: "Automations")) { automationsShown = true }),
+            .item(.init(icon: "calendar-clock", title: String(localized: "Automations")) { model.automationsShown = true }),
             .item(.init(icon: "smartphone", title: String(localized: "Simulator")) {
                 simulatorWanted = true
                 session.askSimulators()
