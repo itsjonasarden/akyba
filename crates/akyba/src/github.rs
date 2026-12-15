@@ -499,8 +499,7 @@ fn gh_command(root: &Path) -> Command {
     let mut command = Command::new("gh");
     command.current_dir(root);
     // Started from Finder, Akyba's own PATH lacks Homebrew's bin, where `gh` usually lives.
-    let path =
-        crate::LOGIN_PATH.get().cloned().unwrap_or_else(|| "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin".to_owned());
+    let path = crate::known_login_path().unwrap_or_else(|| "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin".to_owned());
     command.env("PATH", path).env("GH_PROMPT_DISABLED", "1");
     command
 }

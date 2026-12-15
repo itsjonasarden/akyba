@@ -155,7 +155,12 @@ impl TerminalView {
         Terminal::spawn(cwd, GridSize { cols: 80, rows: 24 }, extra_env)
     }
 
-    /// Shows a terminal started with [`TerminalView::spawn`].
+    /// Runs `script` in the person's shell in `cwd` for a new view, which says `Exited` as it ends.
+    pub fn run(cwd: &Path, script: &str) -> anyhow::Result<(Terminal, async_channel::Receiver<PtyEvent>)> {
+        Terminal::run(cwd, GridSize { cols: 80, rows: 24 }, script)
+    }
+
+    /// Shows a terminal started with [`TerminalView::spawn`] or [`TerminalView::run`].
     pub fn new(
         terminal: Terminal,
         output: async_channel::Receiver<PtyEvent>,

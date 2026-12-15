@@ -7,8 +7,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use akyba_core::github_repos::{self, Gh, Listing, Repo, Shows};
+use akyba_core::setup_job::{self, Doing, Look};
 use akyba_design::{color, icon, size, space, text};
-use akyba_terminal::view::TerminalView;
+use akyba_terminal::view::{TerminalView, TerminalViewEvent};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -46,9 +47,18 @@ pub struct CloneView {
     /// The repositories are wanted as soon as `gh` is known to be signed in.
     wanted: bool,
     job: Option<Job>,
-    /// The terminal `gh` signs in in, and whether its command has run in it yet.
-    signing: Option<(Entity<TerminalView>, bool)>,
+    signing: Option<Signing>,
     _search: Subscription,
+}
+
+/// `gh`'s sign-in, in a terminal here, which ends as its command does.
+struct Signing {
+    view: Entity<TerminalView>,
+    ended: bool,
+    job: setup_job::Job,
+    /// How many times it was asked where `gh` stands since.
+    asked: u64,
+    _end: Subscription,
 }
 
 impl EventEmitter<Cloned> for CloneView {}
@@ -99,7 +109,7 @@ impl CloneView {
     /// Whether the keyboard is in here: Return is this view's then.
     pub fn has_keys(&self, window: &Window, cx: &gpui_kit::App) -> bool {
         self.search.focus_handle(cx).is_focused(window)
-            || self.signing.as_ref().is_some_and(|(view, _)| view.focus_handle(cx).is_focused(window))
+            || self.signing.as_ref().is_some_and(|signing| signing.view.focus_handle(cx).is_focused(window))
     }
 
     /// Its step shows: the repositories are read now, if `gh` is signed in, so they're usually there
@@ -194,6 +204,13 @@ impl CloneView {
         self.list(false, cx);
     }
 
+    /// Back in front: `gh` may have been installed or signed in elsewhere.
+    pub fn look_again(&mut self, cx: &mut Context<Self>) {
+        if self.gh != Gh::Ready && self.signing.is_none() {
+            Self::look(cx);
+        }
+    }
+
     /// Asks where `gh` stands, off the main thread.
     fn look(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
@@ -243,17 +260,30 @@ impl CloneView {
     /// the repositories by itself once it's signed in.
     fn sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return };
-        let Ok((terminal, output)) = TerminalView::spawn(&home, &[]) else { return };
+        let script = crate::onboarding::setup_script(crate::github::SIGN_IN);
+        let Ok((terminal, output)) = TerminalView::run(&home, &script) else { return };
         let view = cx.new(|cx| TerminalView::new(terminal, output, &home, cx));
-        // A spike shows the command without running it.
-        let enter = if crate::spike::is_automated() { "" } else { "\n" };
-        view.update(cx, |view, _| view.write(format!("{}{enter}", crate::github::SIGN_IN)));
+        let end = cx.subscribe(&view, |this, _, event, _| {
+            if *event == TerminalViewEvent::Exited
+                && let Some(signing) = &mut this.signing
+            {
+                // What was asked before now doesn't say how it went.
+                signing.ended = true;
+                signing.job.look(Look { ended: true, started: signing.asked, answered: 0, there: false });
+            }
+        });
         window.focus(&view.focus_handle(cx), cx);
-        self.signing = Some((view, false));
+        let job = setup_job::Job::new(Doing::LogIn);
+        self.signing = Some(Signing { view, ended: false, job, asked: 0, _end: end });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
+                let _ = this.update(cx, |this, _| {
+                    if let Some(signing) = &mut this.signing {
+                        signing.asked += 1;
+                    }
+                });
                 let gh = cx.background_spawn(async { crate::github::standing() }).await;
                 let going = this.update_in(cx, |this, window, cx| this.signed(gh, window, cx));
                 if !matches!(going, Ok(true)) {
@@ -268,12 +298,9 @@ impl CloneView {
     fn signed(&mut self, gh: Gh, window: &mut Window, cx: &mut Context<Self>) -> bool {
         // A sign-in GitHub turned down is there still until a new one replaces it.
         let refused = matches!(self.listing, Listing::Failed(_));
-        let Some((view, ran)) = &mut self.signing else { return false };
-        let (shell, front) = (view.read(cx).shell_pid(), view.read(cx).foreground_pid());
-        let busy = shell.is_some_and(|shell| front.is_some_and(|front| front != i32::try_from(shell).unwrap_or(-1)));
-        *ran |= busy;
-        let ended = *ran && !busy;
-        if gh == Gh::Ready && (!refused || ended) {
+        let Some(Signing { ended, job, asked, .. }) = &mut self.signing else { return false };
+        let there = gh == Gh::Ready && (!refused || *ended);
+        if job.look(Look { ended: *ended, started: *asked, answered: *asked, there }) {
             self.signing = None;
             self.gh = gh;
             self.listing = Listing::Unasked;
@@ -282,7 +309,7 @@ impl CloneView {
             cx.background_spawn(async { crate::github::check_sign_in() }).detach();
             return false;
         }
-        if ended && !crate::spike::is_automated() {
+        if job.failed() {
             self.signing = None;
             cx.notify();
             return false;
@@ -460,11 +487,9 @@ impl CloneView {
                             .into_any_element()
                     }),
             )
-            .children(
-                self.signing
-                    .as_ref()
-                    .map(|(view, _)| chrome::card().h(px(TERMINAL_HEIGHT)).p(len(space::SPACE_2)).child(view.clone())),
-            )
+            .children(self.signing.as_ref().map(|signing| {
+                chrome::card().h(px(TERMINAL_HEIGHT)).p(len(space::SPACE_2)).child(signing.view.clone())
+            }))
             .into_any_element()
     }
 }

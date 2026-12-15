@@ -15,6 +15,9 @@ pub struct Agents {
     pub found: Option<Vec<Found>>,
     /// Akyba's Codex profile is in place, so Codex sessions Akyba starts use it.
     pub codex_profile: bool,
+    /// Looks are numbered from 1 as they start: the newest begun, and the one `found` is from.
+    pub started: u64,
+    pub answered: u64,
 }
 
 impl Global for Agents {}
@@ -42,21 +45,33 @@ pub fn start(cx: &mut App) {
 /// Finds them again, off the main thread: after an install or a login, or as setup waits for
 /// one. A spike's named agents stay as named.
 pub fn rescan(cx: &mut App) {
+    look(false, cx);
+}
+
+/// Finds them again with the login shell's `PATH` as it is now: an installer may have added to it.
+pub fn rescan_anew(cx: &mut App) {
+    look(true, cx);
+}
+
+fn look(read_path: bool, cx: &mut App) {
     if std::env::var_os("AKYBA_AGENTS").is_some() {
         return;
     }
+    let agents = cx.global_mut::<Agents>();
+    agents.started += 1;
+    let number = agents.started;
     cx.spawn(async move |cx| {
+        if read_path {
+            cx.background_spawn(async { crate::read_login_path() }).await;
+        }
         // The login shell's PATH is read as Akyba starts; it can take a moment.
         for _ in 0..50 {
-            if crate::LOGIN_PATH.get().is_some() {
+            if crate::known_login_path().is_some() {
                 break;
             }
             cx.background_executor().timer(Duration::from_millis(100)).await;
         }
-        let path = crate::LOGIN_PATH
-            .get()
-            .cloned()
-            .unwrap_or_else(|| "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin".to_owned());
+        let path = crate::lsp::login_path();
         let (found, codex_profile) = cx
             .background_spawn(async move {
                 let found = agents::detect(&path);
@@ -66,6 +81,11 @@ pub fn rescan(cx: &mut App) {
             .await;
         cx.update(|cx| {
             let agents = cx.global_mut::<Agents>();
+            // One that took long says less than a later one that has answered.
+            if number < agents.answered {
+                return;
+            }
+            agents.answered = number;
             agents.found = Some(found);
             agents.codex_profile = codex_profile;
             cx.refresh_windows();

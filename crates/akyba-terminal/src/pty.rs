@@ -28,17 +28,23 @@ pub struct Pty {
 }
 
 impl Pty {
-    /// Starts the user's login shell in `cwd`. `extra_env` is added to the app's own environment.
+    /// Starts the user's login shell in `cwd`, to type in or, with a `script`, to run that and end.
+    /// `extra_env` is added to the app's own environment.
     pub fn spawn(
         cwd: &Path,
         cols: u16,
         rows: u16,
         extra_env: &[(&str, &str)],
+        script: Option<&str>,
     ) -> anyhow::Result<(Self, async_channel::Receiver<PtyEvent>)> {
         let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_owned());
         let mut command = CommandBuilder::new(&shell);
         command.arg("-l");
+        if let Some(script) = script {
+            // Interactive too, so it reads the startup files a typed command would have had.
+            command.args(["-i", "-c", script]);
+        }
         command.cwd(cwd);
         command.env_clear();
         for (key, value) in shell_env(std::env::vars(), extra_env) {

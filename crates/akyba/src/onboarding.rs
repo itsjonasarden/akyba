@@ -6,11 +6,12 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use akyba_core::agents::Agent;
+use akyba_core::setup_job::{Doing, Job, Look};
 use akyba_design::{color, icon, space, text};
-use akyba_terminal::view::TerminalView;
+use akyba_terminal::view::{TerminalView, TerminalViewEvent};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnimationExt as _, AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
@@ -87,20 +88,6 @@ pub enum SetupEvent {
     Skipped,
 }
 
-/// Installing or logging in to an agent, in the terminal under the rows.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Doing {
-    Install,
-    LogIn,
-}
-
-/// Where one agent's install or login is.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Job {
-    Running(Doing),
-    Failed(Doing),
-}
-
 /// The command that runs, typed in where you see it, and what it does in a line.
 fn command(agent: Agent, doing: Doing) -> (&'static str, &'static str) {
     match (agent, doing) {
@@ -126,14 +113,23 @@ fn command(agent: Agent, doing: Doing) -> (&'static str, &'static str) {
     }
 }
 
-/// The terminal a job runs in, and how far it's gone.
+/// The terminal a job runs in, which ends as its command does.
 struct Running {
     agent: Agent,
     doing: Doing,
     view: Entity<TerminalView>,
-    started: Instant,
-    /// The command took over from the shell at least once.
-    seen_working: bool,
+    ended: bool,
+    _end: Subscription,
+}
+
+/// What a terminal here runs: `command`, shown first. A spike only shows it, unless it's asked to run
+/// it (`AKYBA_SETUP_RUN`, with stand-ins for the agents on its `PATH`).
+pub fn setup_script(command: &str) -> String {
+    if crate::spike::is_automated() && std::env::var_os("AKYBA_SETUP_RUN").is_none() {
+        akyba_core::setup_job::only_shown(command)
+    } else {
+        akyba_core::setup_job::shown_and_run(command)
+    }
 }
 
 /// Whether the welcome's words rise into place or are just there.
@@ -150,6 +146,7 @@ pub struct Setup {
     /// The short setup is ending on its own: nothing was missing.
     ending: bool,
     step: usize,
+    /// The installs and logins that run, or didn't work (`akyba_core::setup_job`).
     jobs: HashMap<Agent, Job>,
     running: Option<Running>,
     /// The repository picked, opened behind setup.
@@ -174,9 +171,12 @@ impl Setup {
         mark_open(true);
         crate::permissions::refresh(cx);
         // Permissions are changed in System Settings: they're read again on coming back.
-        let activation = cx.observe_window_activation(window, |_, window, cx| {
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 crate::permissions::refresh(cx);
+                // As may an agent or gh have been, in a terminal.
+                crate::agent_choice::rescan_anew(cx);
+                this.clone.update(cx, CloneView::look_again);
             }
         });
         let clone = cx.new(|cx| CloneView::new(window, cx));
@@ -188,6 +188,17 @@ impl Setup {
             cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let _ = this.update_in(cx, Self::toggle_clone);
+            })
+            .detach();
+        }
+        // A spike presses an agent's Install or Log in (`AKYBA_SETUP_RUN=claude`).
+        if let Some(agent) = std::env::var("AKYBA_SETUP_RUN").ok().and_then(|name| Agent::of_program(&name)) {
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    let installed = Self::found(agent, cx).is_some_and(|found| found.installed);
+                    this.run(agent, if installed { Doing::LogIn } else { Doing::Install }, window, cx);
+                });
             })
             .detach();
         }
@@ -273,30 +284,34 @@ impl Setup {
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
-        if self.current() == Some("agents") {
+        self.judge(cx);
+        if self.jobs.values().any(|job| job.settling() && job.doing() == Doing::Install) {
+            crate::agent_choice::rescan_anew(cx);
+        } else if self.current() == Some("agents") || !self.jobs.is_empty() {
             crate::agent_choice::rescan(cx);
         }
         self.prepare_clone(cx);
-        let Some(running) = &mut self.running else { return };
-        let (shell, front) = {
-            let view = running.view.read(cx);
-            (view.shell_pid(), view.foreground_pid())
+    }
+
+    /// Has each job take in what the last look at this Mac found: one that worked is over, so its row
+    /// shows how the agent is.
+    fn judge(&mut self, cx: &mut Context<Self>) {
+        let Some((started, answered)) =
+            cx.try_global::<crate::agent_choice::Agents>().map(|agents| (agents.started, agents.answered))
+        else {
+            return;
         };
-        let busy = shell.is_some_and(|shell| front.is_some_and(|front| front != i32::try_from(shell).unwrap_or(-1)));
-        running.seen_working |= busy;
-        // Back at the prompt: done, or failed if the agent still isn't there.
-        let finished = !busy && (running.seen_working || running.started.elapsed() > Duration::from_secs(4));
-        let (agent, doing) = (running.agent, running.doing);
-        let found = Self::found(agent, cx);
-        let worked = match doing {
-            Doing::Install => found.is_some_and(|found| found.installed),
-            Doing::LogIn => found.is_some_and(|found| found.ready()),
-        };
-        if worked {
-            self.jobs.remove(&agent);
-            self.running = None;
-        } else if finished {
-            self.jobs.insert(agent, Job::Failed(doing));
+        let running = self.running.as_ref().map(|running| (running.agent, running.ended));
+        self.jobs.retain(|agent, job| {
+            let there = Self::found(*agent, cx).is_some_and(|found| match job.doing() {
+                Doing::Install => found.installed,
+                Doing::LogIn => found.ready(),
+            });
+            let ended = running.is_none_or(|(running, ended)| running != *agent || ended);
+            !job.look(Look { ended, started, answered, there })
+        });
+        // Its terminal stays until it's known how it went.
+        if running.is_some_and(|(agent, _)| self.jobs.get(&agent).is_none_or(Job::failed)) {
             self.running = None;
         }
         cx.notify();
@@ -307,24 +322,29 @@ impl Setup {
         agents.found.as_ref()?.iter().find(|found| found.agent == agent).copied()
     }
 
-    /// Runs an install or a login in the terminal under the rows, the command typed in where it
-    /// shows. One at a time.
+    /// Runs an install or a login in the terminal under the rows, its command shown there. One at a
+    /// time.
     fn run(&mut self, agent: Agent, doing: Doing, window: &mut Window, cx: &mut Context<Self>) {
         if self.running.is_some() {
             return;
         }
         let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return };
-        let Ok((terminal, output)) = TerminalView::spawn(&home, &[]) else {
-            self.jobs.insert(agent, Job::Failed(doing));
+        let Ok((terminal, output)) = TerminalView::run(&home, &setup_script(command(agent, doing).0)) else {
+            self.jobs.insert(agent, Job::failed_to_start(doing));
             return;
         };
         let view = cx.new(|cx| TerminalView::new(terminal, output, &home, cx));
-        // A spike shows the command without running it.
-        let enter = if crate::spike::is_automated() { "" } else { "\n" };
-        view.update(cx, |view, _| view.write(format!("{}{enter}", command(agent, doing).0)));
+        let end = cx.subscribe(&view, |this, _, event, cx| {
+            if *event == TerminalViewEvent::Exited
+                && let Some(running) = &mut this.running
+            {
+                running.ended = true;
+                this.judge(cx);
+            }
+        });
         window.focus(&view.focus_handle(cx), cx);
-        self.jobs.insert(agent, Job::Running(doing));
-        self.running = Some(Running { agent, doing, view, started: Instant::now(), seen_working: false });
+        self.jobs.insert(agent, Job::new(doing));
+        self.running = Some(Running { agent, doing, view, ended: false, _end: end });
         cx.notify();
     }
 
@@ -399,10 +419,11 @@ impl Setup {
                 Some(_) => "Not on this Mac yet.",
             };
             let control = match (self.jobs.get(&agent), found) {
-                (Some(Job::Running(Doing::Install)), _) => status(false, "Installing…"),
-                (Some(Job::Running(Doing::LogIn)), _) => status(false, "Logging in…"),
-                (Some(Job::Failed(doing)), _) => {
-                    let doing = *doing;
+                (Some(job), _) if !job.failed() => {
+                    status(false, if job.doing() == Doing::Install { "Installing…" } else { "Logging in…" })
+                }
+                (Some(job), _) => {
+                    let doing = job.doing();
                     div()
                         .flex()
                         .items_center()

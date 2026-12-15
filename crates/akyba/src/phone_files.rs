@@ -91,7 +91,7 @@ pub fn write(
         {
             let mut command = std::process::Command::new(&formatter.program);
             command.args(&formatter.args).current_dir(&formatter.dir);
-            if let Some(login) = crate::LOGIN_PATH.get() {
+            if let Some(login) = crate::known_login_path() {
                 command.env("PATH", login);
             }
             if command.output().is_ok_and(|output| output.status.success())

@@ -1319,7 +1319,7 @@ impl EditorView {
                     command.args(&formatter.args).current_dir(&formatter.dir);
                     // Started from Finder, Akyba's own PATH lacks node and rustfmt; the login
                     // shell's has them.
-                    if let Some(path) = crate::LOGIN_PATH.get() {
+                    if let Some(path) = crate::known_login_path() {
                         command.env("PATH", path);
                     }
                     command.output()

@@ -129,7 +129,13 @@ impl Terminal {
         size: GridSize,
         extra_env: &[(&str, &str)],
     ) -> anyhow::Result<(Self, async_channel::Receiver<PtyEvent>)> {
-        let (pty, output) = Pty::spawn(cwd, size.cols, size.rows, extra_env)?;
+        let (pty, output) = Pty::spawn(cwd, size.cols, size.rows, extra_env, None)?;
+        Ok((Self::with(Backend::Local(pty), size), output))
+    }
+
+    /// Runs `script` in the person's shell in `cwd`; the terminal ends (`PtyEvent::Exited`) with it.
+    pub fn run(cwd: &Path, size: GridSize, script: &str) -> anyhow::Result<(Self, async_channel::Receiver<PtyEvent>)> {
+        let (pty, output) = Pty::spawn(cwd, size.cols, size.rows, &[], Some(script))?;
         Ok((Self::with(Backend::Local(pty), size), output))
     }
 

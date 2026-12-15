@@ -57,6 +57,8 @@
 //!   from GitHub, `AKYBA_GH_QUERY` is typed in it, `AKYBA_GH_CLONING=acme/acme-web=45` is part way
 //!   through one.
 //! - `AKYBA_ONBOARDING=agents` shows setup on that step; a fresh `AKYBA_USER_DATA` shows it from the start.
+//!   `AKYBA_SETUP_RUN=claude` presses that agent's Install or Log in after 3 seconds and really runs
+//!   it: only with `HOME`, and stand-ins for the agents and `curl` on the shell's `PATH`, made for it.
 //! - `AKYBA_SETTINGS_SCROLL=1` scrolls the Settings section shown to its end.
 //! - `AKYBA_FAKE_BATTERY=9,battery,45` gives the made-up Mac (`AKYBA_FAKE_STATS`) that battery: its
 //!   percent, `charging`, `power` or `battery`, and minutes left or to full.

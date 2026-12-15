@@ -97,8 +97,24 @@ use crate::workspace::{
 
 actions!(akyba, [Quit, CheckForUpdates]);
 
-/// The login shell's `PATH`, read once at start, for the tools Akyba runs itself.
-pub static LOGIN_PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+/// The login shell's `PATH`, for the tools Akyba runs itself: read at start, and again after an
+/// install, which may have added to it.
+static LOGIN_PATH: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+/// The login shell's `PATH`, once it has been read.
+pub fn known_login_path() -> Option<String> {
+    LOGIN_PATH.read().ok().and_then(|path| path.clone())
+}
+
+/// Asks the login shell for its `PATH`. Off the main thread: an interactive shell's startup files
+/// can take a moment.
+pub fn read_login_path() {
+    if let Some(path) = akyba_core::shell_env::login_path()
+        && let Ok(mut known) = LOGIN_PATH.write()
+    {
+        *known = Some(path);
+    }
+}
 
 /// One static file per weight the design system uses: GPUI draws a variable font only at its default
 /// weight. JetBrains Mono is instanced from its variable font with fontTools; Rajdhani, the
@@ -238,12 +254,7 @@ fn main() {
         status_line::print();
         return;
     }
-    // Off the main thread: an interactive shell's startup files can take a moment.
-    std::thread::spawn(|| {
-        if let Some(path) = akyba_core::shell_env::login_path() {
-            let _ = LOGIN_PATH.set(path);
-        }
-    });
+    std::thread::spawn(read_login_path);
     // A folder Akyba is started in or for; else the windows open when it last quit (an update's
     // relaunch, the Dock); else, with none, the welcome screen.
     let projects: Vec<Option<std::path::PathBuf>> = settings::startup_project().map_or_else(
