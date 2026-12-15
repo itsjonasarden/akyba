@@ -2044,19 +2044,15 @@ fn ask(name: &str, answered: impl Fn(bool, &mut App) + 'static, cx: &mut App) ->
         .update(cx, |_, window, cx| {
             window.open_dialog(cx, move |dialog, _, _| {
                 let (allow, refuse) = (Rc::clone(&answered), Rc::clone(&answered));
-                let body = div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme::len(akyba_design::space::SPACE_4))
-                    .child(
+                let body = chrome::over_buttons(
                         div()
                             .text_scale(akyba_design::text::BODY)
                             .text_color(theme::color(akyba_design::color::INK_MUTED))
                             .child(format!(
                                 "{name} wants to connect. It will see every terminal open in Akyba and can type in them. Allow only a phone that's yours."
                             )),
-                    )
-                    .child(div().flex().justify_end().child(chrome::button_group(
+                    chrome::Above::Words,
+                    div().flex().justify_end().child(chrome::button_group(
                         akyba_design::space::SPACE_2,
                         [
                             chrome::button("phone-refuse", "Don't allow", false).on_click(

@@ -726,7 +726,7 @@ pub fn ask_name(
         };
         let on_ok = submit.clone();
         let wrong = problem.borrow().clone();
-        let content = div()
+        let field = div()
             .flex()
             .flex_col()
             .child(
@@ -737,10 +737,14 @@ pub fn ask_name(
                     .child(note.clone()),
             )
             .child(crate::chrome::input(&input))
-            .children(wrong.map(|why| chrome::problem(why).pt(len(space::SPACE_2)).text_scale(text::LABEL)))
-            .child(div().flex().justify_end().pt(len(space::SPACE_4)).child(
+            .children(wrong.map(|why| chrome::problem(why).pt(len(space::SPACE_2)).text_scale(text::LABEL)));
+        let content = chrome::over_buttons(
+            field,
+            chrome::Above::Edge,
+            div().flex().justify_end().child(
                 chrome::button(("ask-name", 0usize), button, true).on_click(move |_, window, cx| submit(window, cx)),
-            ));
+            ),
+        );
         chrome::dialog(dialog, title, akyba_design::size::DIALOG_SMALL, content).on_ok(move |_, window, cx| {
             on_ok(window, cx);
             false

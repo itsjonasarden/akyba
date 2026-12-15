@@ -115,7 +115,7 @@ kept by whoever changes the phone.
 
 ## Density
 
-Development tools need room for content, so controls and list rows are 28px tall (`size::CONTROL`, `size::ROW`), cards sit 4px apart and pad 4px. Dialogs come in three widths, `size::DIALOG_SMALL` (a field and a few words), `DIALOG_MEDIUM` (a list) and `DIALOG_LARGE` (two panes or a table); marks are `size::DOT`, and `DOT_LARGE` for an agent's state. Tones run from `wash` (3%) to `outline-strong` (40%), each named for its job; icons are 11, 13, 14 or 16px.
+Development tools need room for content, so controls and list rows are 28px tall (`size::CONTROL`, `size::ROW`), cards sit 4px apart and pad 4px. Dialogs come in three widths, `size::DIALOG_SMALL` (a field and a few words), `DIALOG_MEDIUM` (a list) and `DIALOG_LARGE` (two panes or a table); the buttons at the foot of a card or dialog stand 24px clear of the last line's letters (`chrome::over_buttons`; on the phone `Spacing.overButtons`), so they read as a group of their own; marks are `size::DOT`, and `DOT_LARGE` for an agent's state. Tones run from `wash` (3%) to `outline-strong` (40%), each named for its job; icons are 11, 13, 14 or 16px.
 
 ## Fonts
 

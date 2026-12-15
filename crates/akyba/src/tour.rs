@@ -408,9 +408,10 @@ const PLAIN_PANE: Stop = Stop {
     body: "A terminal. With an agent in it, its square says what the agent is doing: blue working, orange needs you, green your turn.",
 };
 
-/// How wide a card is, and about how tall, for placing it; its arrow's length and half its width.
+/// How wide a card is, and how tall the longest is, for placing it; its arrow's length and half its
+/// width.
 const CARD_WIDTH: f32 = 352.;
-const CARD_HEIGHT: f32 = 150.;
+const CARD_HEIGHT: f32 = 180.;
 const ARROW: f32 = 8.;
 
 /// Which side of the part the card is on.
@@ -469,7 +470,10 @@ fn placed(card: AnyElement, lit: Option<Bounds<Pixels>>, view: gpui_kit::Size<Pi
         f32::from(part.right()),
         f32::from(part.bottom())
     );
-    div().absolute().left(left).top(top).child(div().relative().child(card).child(arrow(side, centre)))
+    let place = div().absolute().left(left);
+    // Over a part it stands on its own foot, however tall its words make it.
+    let place = if side == Side::Above { place.bottom(view.height - part.top() + gap) } else { place.top(top) };
+    place.child(div().relative().child(card).child(arrow(side, centre)))
 }
 
 /// The card's arrow, on its edge facing the part, pointing at the part's middle (or as near as the
@@ -631,8 +635,9 @@ fn callout(title: &'static str, body: &'static str, at: Option<(usize, usize, Sh
                 )
                 .children(at.map(|(number, of, _)| chrome::step_count(number, of))),
         )
-        .child(div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(unbroken_words(body)))
-        .child(
+        .child(chrome::over_buttons(
+            div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(unbroken_words(body)),
+            chrome::Above::Words,
             match at {
                 // A hint: one way on, and it's gone for good.
                 None => chrome::step_footer(
@@ -659,9 +664,8 @@ fn callout(title: &'static str, body: &'static str, at: Option<(usize, usize, Sh
                             .on_click(move |_, window, _| step(showing, true, window)),
                     )
                 }
-            }
-            .pt(len(space::SPACE_1)),
-        )
+            },
+        ))
         .into_any_element()
 }
 

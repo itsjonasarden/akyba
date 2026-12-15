@@ -12,6 +12,9 @@ enum Spacing {
     static let edge: CGFloat = 16
     /// Between groups.
     static let group: CGFloat = 24
+    /// From a card's or sheet's last words to the buttons at its foot: 24 of clear space under the
+    /// letters, as on the Mac. A line holds 3 more under its descenders.
+    static let overButtons: CGFloat = group - 3
     /// Around a screen's one message.
     static let message: CGFloat = 32
 }

@@ -347,7 +347,7 @@ private struct ConfirmSheet: View {
                     }
                     .buttonStyle(.akybaDanger)
                 }
-                .padding(.top, Spacing.iconGap)
+                .padding(.top, Spacing.overButtons - Spacing.chip)
             }
             .padding(Spacing.edge)
             .modifier(SheetSurface())

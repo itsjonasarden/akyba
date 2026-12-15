@@ -902,8 +902,10 @@ impl RoutinesView {
             detail = detail.child(self.render_runs(routine, cx));
         }
         if draft {
-            detail = detail.child(
-                div().flex().justify_end().pt(len(space::SPACE_4)).child(chrome::button_group(
+            detail = detail.child(chrome::over_buttons(
+                div(),
+                chrome::Above::Edge,
+                div().flex().justify_end().child(chrome::button_group(
                     space::SPACE_3,
                     [
                         chrome::button("automation-cancel", "Cancel", false).on_click(cx.listener(
@@ -918,7 +920,7 @@ impl RoutinesView {
                             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
                     ],
                 )),
-            );
+            ));
         }
         detail.into_any_element()
     }

@@ -1136,6 +1136,22 @@ pub fn step_footer(
         .child(row_action(forward))
 }
 
+/// What a card or dialog holds last above its buttons: words, whose line box has room of its own
+/// under the letters, or something with an edge (a field, a row).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Above {
+    Words,
+    Edge,
+}
+
+/// `content` with its buttons under it, 24px of clear space between the two, so the buttons read as
+/// a group of their own. Every card and dialog with buttons at its foot is laid out by this.
+pub fn over_buttons(content: impl IntoElement, above: Above, buttons: impl IntoElement) -> gpui_kit::Div {
+    // off-scale: what a line of BODY holds under its descenders, taken off so 24px is what you see.
+    let under_letters = if above == Above::Words { 5. } else { 0. };
+    div().flex().flex_col().child(content).child(div().pt(len(space::SPACE_6 - under_letters)).child(buttons))
+}
+
 /// Where a run of steps is, for the end of its title's line: "2 of 4", small and faint.
 pub fn step_count(number: usize, of: usize) -> gpui_kit::Div {
     div()
@@ -1187,12 +1203,10 @@ pub fn confirm(
     window.open_dialog(cx, move |dialog, _, _| {
         let confirmed = confirmed.clone();
         let on_return = confirmed.clone();
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap(len(space::SPACE_5))
-            .child(div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(cost.clone()))
-            .child(div().flex().justify_end().child(button_group(
+        let content = over_buttons(
+            div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(cost.clone()),
+            Above::Words,
+            div().flex().justify_end().child(button_group(
                 space::SPACE_3,
                 [
                     button("confirm-cancel", "Cancel", false).on_click(|_, window, cx| window.close_dialog(cx)),
@@ -1201,7 +1215,8 @@ pub fn confirm(
                         confirmed(window, cx);
                     }),
                 ],
-            )));
+            )),
+        );
         self::dialog(dialog, title.clone(), akyba_design::size::DIALOG_SMALL, content).on_ok(move |_, window, cx| {
             on_return(window, cx);
             true

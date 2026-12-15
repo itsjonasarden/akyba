@@ -2098,7 +2098,7 @@ fn add_account(workspace: &WeakEntity<Workspace>, agent: Agent, window: &mut Win
         let on_ok = submit.clone();
         let shared = share.get();
         let toggle = share.clone();
-        let content = div()
+        let form = div()
             .flex()
             .flex_col()
             .gap(len(space::SPACE_4))
@@ -2145,14 +2145,18 @@ fn add_account(workspace: &WeakEntity<Workspace>, agent: Agent, window: &mut Win
                         toggle.set(*on);
                         window.refresh();
                     })),
-            )
-            .child(div().flex().justify_end().child(chrome::button_group(
+            );
+        let content = chrome::over_buttons(
+            form,
+            chrome::Above::Edge,
+            div().flex().justify_end().child(chrome::button_group(
                 space::SPACE_3,
                 [
                     chrome::button("account-cancel", "Cancel", false).on_click(|_, window, cx| window.close_dialog(cx)),
                     chrome::button("account-log-in", "Log in", true).on_click(move |_, window, cx| submit(window, cx)),
                 ],
-            )));
+            )),
+        );
         chrome::dialog(dialog, format!("Add {} account", agent.name()), akyba_design::size::DIALOG_SMALL, content)
             .on_ok(move |_, window, cx| {
                 on_ok(window, cx);

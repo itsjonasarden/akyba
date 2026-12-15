@@ -113,7 +113,7 @@ private struct TourOverlay: View {
                 }
                 .buttonStyle(ChromeButtonStyle(kind: .compact, accent: true))
             }
-            .padding(.top, 2)
+            .padding(.top, Spacing.overButtons - Spacing.between)
         }
         .padding(Spacing.edge)
         .background(Rectangle().fill(theme.palette.surfaceRaised.color))
