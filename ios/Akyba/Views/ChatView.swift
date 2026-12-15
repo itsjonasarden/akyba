@@ -40,6 +40,8 @@ struct ChatView: View {
                         .foregroundStyle(theme.palette.inkFaint.color)
                 }
             }
+            // As wide as the pane however little it says, so the card around it is too.
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(Spacing.edge)
         }
         .defaultScrollAnchor(.bottom)
