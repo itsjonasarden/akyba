@@ -91,6 +91,9 @@ final class Menus {
     var confirmation: Confirmation?
     /// A list that rises from the bottom, within a thumb's reach: the panes to switch to.
     var sheet: [Entry]?
+    /// Count the lists and the questions, so one that gives way to another is two, not one changed.
+    private(set) var lists = 0
+    private(set) var questions = 0
     /// For scripted screenshots: the menu button with this name opens itself once it's on screen,
     /// from where it really is.
     var openOnAppear: String?
@@ -106,11 +109,13 @@ final class Menus {
 
     func showSheet(_ entries: [Entry]) {
         open = nil
+        lists += 1
         sheet = entries
     }
 
     func confirm(_ title: String, words: String, action: String, destructive: Bool = true, cancelled: @escaping () -> Void = {}, run: @escaping () -> Void) {
         open = nil
+        questions += 1
         confirmation = Confirmation(title: title, words: words, action: action, destructive: destructive, cancelled: cancelled, run: run)
     }
 }
@@ -161,7 +166,7 @@ struct MenuButton<Label: View>: View {
 }
 
 private struct MenuHost: ViewModifier {
-    @Environment(\.theme) private var theme
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(Menus.self) private var menus
     /// How tall the open menu's lines are; 0 until they've been laid out once.
     @State private var natural: CGFloat = 0
@@ -210,23 +215,26 @@ private struct MenuHost: ViewModifier {
                     }
                 }
             }
-            // These rise and leave as `akybaSheet` does, without moving what's behind them.
-            .overlay {
-                ZStack {
-                    if let sheet = menus.sheet {
-                        BottomSheet(entries: sheet) { menus.sheet = nil }
+            // These are Akyba's sheets like any other, over the whole app.
+            .modifier(SheetHost(opening: menus.sheet == nil ? nil : menus.lists, close: { menus.sheet = nil }) {
+                // As tall as its rows; a phone's run to its edges.
+                MenuRows(entries: menus.sheet ?? [], edge: sizeClass == .regular ? 1 : 0) { menus.sheet = nil }
+                    .padding(.bottom, Spacing.between)
+            })
+            .modifier(SheetHost(opening: menus.confirmation == nil ? nil : menus.questions, grabber: false, close: cancel) {
+                if let confirmation = menus.confirmation {
+                    Question(confirmation: confirmation, cancel: cancel) {
+                        menus.confirmation = nil
+                        confirmation.run()
                     }
                 }
-                .animation(.snappy(duration: 0.25), value: menus.sheet == nil)
-            }
-            .overlay(alignment: .bottom) {
-                ZStack {
-                    if let confirmation = menus.confirmation {
-                        ConfirmSheet(confirmation: confirmation) { menus.confirmation = nil }
-                    }
-                }
-                .animation(.snappy(duration: 0.25), value: menus.confirmation == nil)
-            }
+            })
+    }
+
+    private func cancel() {
+        guard let confirmation = menus.confirmation else { return }
+        menus.confirmation = nil
+        confirmation.cancelled()
     }
 }
 
@@ -364,65 +372,28 @@ private struct MenuRow: View {
 
 /// The question before something goes ahead, at the bottom as iOS asks them, in Akyba's look: what it
 /// means, then Cancel and the action, in red when it can't be undone.
-private struct ConfirmSheet: View {
+private struct Question: View {
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
     let confirmation: Menus.Confirmation
-    let dismiss: () -> Void
+    let cancel: () -> Void
+    let run: () -> Void
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            Color.black.opacity(0.55).ignoresSafeArea().onTapGesture(perform: cancel)
-            // Scrolling only when large text makes it taller than the screen.
-            ViewThatFits(in: .vertical) {
-                question
-                ScrollView { question }
-            }
-            .modifier(SheetSurface())
-            .accessibilityAddTraits(.isModal)
-            .accessibilityAction(.escape, cancel)
-        }
-        .transition(.move(edge: .bottom).combined(with: .opacity))
-    }
-
-    private var question: some View {
         // Side by side, or one under the other at the sizes where their words wouldn't fit.
         let buttons = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: Spacing.between)) : AnyLayout(HStackLayout(spacing: Spacing.between))
-        return VStack(alignment: .leading, spacing: Spacing.chip) {
+        VStack(alignment: .leading, spacing: Spacing.chip) {
             Text(confirmation.title).textStyle(.name).foregroundStyle(theme.palette.ink.color)
             Text(confirmation.words).textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
             buttons {
                 Button(String(localized: "Cancel"), action: cancel).buttonStyle(.akyba)
-                Button(confirmation.action) {
-                    dismiss()
-                    confirmation.run()
-                }
-                .buttonStyle(confirmation.destructive ? .akybaDanger : .akybaPrimary)
+                Button(confirmation.action, action: run)
+                    .buttonStyle(confirmation.destructive ? .akybaDanger : .akybaPrimary)
             }
             .padding(.top, Spacing.overButtons - Spacing.chip)
         }
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Spacing.edge)
-    }
-
-    private func cancel() {
-        dismiss()
-        confirmation.cancelled()
-    }
-}
-
-/// A list risen from the bottom, in the same sheet as any other: as tall as its rows, scrolling past
-/// 85% of the screen, centred on an iPad.
-private struct BottomSheet: View {
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    let entries: [Menus.Entry]
-    let dismiss: () -> Void
-
-    var body: some View {
-        SheetFrame(tall: false, close: dismiss) {
-            MenuRows(entries: entries, edge: sizeClass == .regular ? 1 : 0, close: dismiss)
-                .padding(.bottom, Spacing.between)
-        }
     }
 }
 

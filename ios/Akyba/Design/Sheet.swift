@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 extension EnvironmentValues {
     /// Closes the Akyba sheet a view is in (`akybaSheet`); nothing outside one.
@@ -11,89 +12,319 @@ extension View {
     /// down by. It's as tall as what it holds, which scrolls past 85% of the screen; a `tall` one,
     /// which scrolls by itself (a list with its own search), takes that height at once.
     func akybaSheet(isPresented: Binding<Bool>, tall: Bool = false, @ViewBuilder content: @escaping () -> some View) -> some View {
-        modifier(SheetHost(shown: isPresented.wrappedValue, tall: tall, close: { isPresented.wrappedValue = false }, sheet: content))
+        modifier(SheetHost(opening: isPresented.wrappedValue ? 0 : nil, tall: tall, close: { isPresented.wrappedValue = false }, sheet: content))
     }
 
     /// The same, for as long as `item` has a value, made from it.
     func akybaSheet<Item, Sheet: View>(item: Binding<Item?>, tall: Bool = false, @ViewBuilder content: @escaping (Item) -> Sheet) -> some View {
-        modifier(SheetHost(shown: item.wrappedValue != nil, tall: tall, close: { item.wrappedValue = nil }) {
+        modifier(SheetHost(opening: item.wrappedValue == nil ? nil : 0, tall: tall, close: { item.wrappedValue = nil }) {
             if let value = item.wrappedValue { content(value) }
         })
     }
 }
 
-private struct SheetHost<Sheet: View>: ViewModifier {
-    let shown: Bool
-    let tall: Bool
+/// How what rises from the bottom moves, as iOS's own sheets do, a little quicker and without a bounce.
+private enum SheetMotion {
+    static let rise = Animation.spring(duration: 0.32, bounce: 0)
+    /// Back to its place after a pull that wasn't enough, or to another height.
+    static let settle = Animation.spring(duration: 0.3, bounce: 0)
+    /// With Reduce Motion it fades where it stands instead.
+    static let fade = Animation.easeOut(duration: 0.18)
+
+    /// Down, from the speed the finger let it go at, as a share of the way left a second.
+    static func fall(speed: CGFloat) -> Animation {
+        .interpolatingSpring(duration: 0.26, bounce: 0, initialVelocity: speed)
+    }
+}
+
+/// Whether a sheet let go there, at that speed, goes on down or back to its place.
+enum SheetRelease {
+    static func closes(pulled: CGFloat, velocity: CGFloat, panel: CGFloat) -> Bool {
+        guard pulled > 0 else { return false }
+        // Fast enough, or far enough and not on its way back up.
+        return velocity > 600 || pulled > max(80, panel / 3) && velocity > -150
+    }
+}
+
+/// Draws a sheet over a view: the one that's open, and any still on its way out, so that closing one
+/// never waits for it and opening the next doesn't either.
+struct SheetHost<Sheet: View>: ViewModifier {
+    /// Which opening this is, nil while closed: another one sends the panel there is away and
+    /// raises a new one.
+    let opening: Int?
+    var tall = false
+    var grabber = true
     let close: () -> Void
     @ViewBuilder let sheet: () -> Sheet
+    @State private var panels: [SheetPanel<Sheet>] = []
 
     func body(content: Content) -> some View {
         content
             .overlay {
-                if shown {
-                    SheetFrame(tall: tall, close: close, content: sheet)
+                ZStack {
+                    ForEach(panels) { panel in
+                        let open = !panel.leaving && panel.opening == opening
+                        let held = panel.held(open ? (sheet(), tall) : nil)
+                        SheetFrame(open: open, tall: held.tall, grabber: grabber, close: close, gone: { panels.removeAll { $0.id == panel.id } }) {
+                            held.sheet
+                        }
+                    }
                 }
             }
-            .animation(.snappy(duration: 0.25), value: shown)
+            .onChange(of: opening, initial: true) { _, opening in
+                for panel in panels { panel.leaving = true }
+                if let opening { panels.append(SheetPanel(opening: opening, sheet: sheet(), tall: tall)) }
+            }
+    }
+}
+
+/// One sheet from its opening until it's off the screen. It keeps what it last showed: by the time it
+/// leaves, what it was made from is often gone.
+@MainActor
+private final class SheetPanel<Sheet: View>: Identifiable {
+    let opening: Int
+    var leaving = false
+    private var last: (sheet: Sheet, tall: Bool)
+
+    init(opening: Int, sheet: Sheet, tall: Bool) {
+        self.opening = opening
+        last = (sheet, tall)
+    }
+
+    func held(_ now: (sheet: Sheet, tall: Bool)?) -> (sheet: Sheet, tall: Bool) {
+        if let now { last = now }
+        return last
     }
 }
 
 /// The sheet itself: the screen dimmed above it, then the grabber and what it holds on the raised
 /// surface, its fill running on under the home indicator.
-struct SheetFrame<Content: View>: View {
-    @Environment(\.theme) private var theme
+private struct SheetFrame<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let open: Bool
     let tall: Bool
+    let grabber: Bool
     let close: () -> Void
-    @ViewBuilder let content: () -> Content
-    @State private var drag: CGFloat = 0
-    @State private var height: CGFloat = 0
+    let gone: () -> Void
+    @ViewBuilder let content: Content
+    /// How far it's away, from 0 in its place to 1 wholly below the screen.
+    @State private var away: CGFloat = 1
+    /// How far a finger holds it from its place, down or (a little) up.
+    @State private var pulled: CGFloat = 0
+    /// How fast the finger that sent it away was going.
+    @State private var speed: CGFloat = 0
+    /// How tall what it holds is, once laid out.
+    @State private var height: CGFloat?
+    @State private var panel: CGFloat = 0
+    /// The room it had when it was closed, above the keyboard if that was up, and what was below it.
+    @State private var left: (full: CGFloat, below: CGFloat)?
+    /// Whether it has risen: from then on another height is moved to, not jumped to.
+    @State private var placed = false
+    /// Whether the keyboard was up before it, for what's behind it: then it stays.
+    @State private var overKeyboard = false
 
     /// The share of the screen a sheet goes up to.
     private static var most: CGFloat { 0.85 }
 
     var body: some View {
         GeometryReader { root in
-            let room = root.size.height * Self.most - Grabber.height
+            // On its way out it stays where it stood: its keyboard leaves at the same time, and would
+            // carry it off before the dimming is gone.
+            let full = left?.full ?? root.size.height
+            let below = left?.below ?? root.safeAreaInsets.bottom
+            let room = full * Self.most - (grabber ? Grabber.height : 0)
             // A pane beside an iPad's list starts where the list ends: its sheet dims the list too,
             // and stands in the middle of the screen, as one the list opens does.
             // A sideways phone starts in from its edge too, for the Dynamic Island: that isn't a list.
             let aside = root.frame(in: .global).minX - root.safeAreaInsets.leading
-            ZStack(alignment: .bottom) {
+            ZStack(alignment: .top) {
                 Color.black.opacity(0.55)
+                    .opacity((1 - away) * (1 - max(pulled, 0) / max(panel + below, 1)))
                     .padding(.leading, -aside)
                     .ignoresSafeArea()
                     .onTapGesture(perform: close)
                     .accessibilityLabel(Text("Close"))
                     .accessibilityAddTraits(.isButton)
-                    .transition(.opacity)
                 VStack(spacing: 0) {
-                    Grabber()
-                        .gesture(
-                            DragGesture()
-                                .onChanged { drag = $0.translation.height }
-                                .onEnded { value in
-                                    if value.translation.height > 80 { close() }
-                                    drag = 0
-                                }
-                        )
-                    if tall {
-                        content().frame(height: room)
-                    } else {
-                        ScrollView {
-                            content().onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-                        }
-                        .scrollBounceBehavior(.basedOnSize)
-                        .frame(height: min(height, room))
-                    }
+                    if grabber { Grabber() }
+                    holding(room: room)
                 }
                 .modifier(SheetSurface())
-                .offset(x: -aside / 2, y: max(drag, 0))
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panel = $0 }
+                .contentShape(Rectangle())
+                .gesture(SheetPull(moved: moved) { letGo(at: $0, travel: panel + below) })
+                .offset(x: -aside / 2)
+                // Drawn lower, not laid out lower: the fill under the home indicator and the keyboard's
+                // room stay as they are in its place.
+                .modifier(Lowered(away: reduceMotion ? 0 : away, pulled: pulled, below: below).ignoredByLayout())
+                .opacity(reduceMotion ? 1 - away : 1)
+                .frame(maxWidth: .infinity)
+                .frame(height: full, alignment: .bottom)
                 .environment(\.closeSheet, close)
                 .accessibilityAddTraits(.isModal)
                 .accessibilityAction(.escape, close)
-                .transition(.move(edge: .bottom))
             }
+            .allowsHitTesting(open)
+            .accessibilityHidden(!open)
+            .onAppear {
+                overKeyboard = below > 100
+                if open { rise() } else { gone() }
+            }
+            .onChange(of: open) { _, open in
+                guard !open else { return }
+                left = (full, below)
+                fall()
+            }
+        }
+    }
+
+    /// What it holds: at its own height from the first frame, up to the room there is; another height
+    /// later is moved to.
+    private func holding(room: CGFloat) -> some View {
+        let shown = tall ? room : height.map { min($0, room) }
+        return UpTo(most: room, fixed: shown != nil) {
+            if tall {
+                content
+            } else {
+                ScrollView {
+                    content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
+        }
+        .animation(placed && !reduceMotion ? SheetMotion.settle : nil) { $0.modifier(Tallness(height: shown)) }
+        .clipped()
+    }
+
+    private func rise() {
+        withAnimation(reduceMotion ? SheetMotion.fade : SheetMotion.rise) { away = 0 } completion: { placed = true }
+    }
+
+    private func fall() {
+        // A keyboard that came for this sheet goes with it.
+        if !overKeyboard { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+        withAnimation(reduceMotion ? SheetMotion.fade : SheetMotion.fall(speed: speed), completionCriteria: .removed) {
+            away = 1
+            // Both at once go straight from where the finger left it to the bottom.
+            if !reduceMotion { pulled = 0 }
+        } completion: {
+            gone()
+        }
+    }
+
+    /// Follows the finger down; up, it gives way only a little.
+    private func moved(_ distance: CGFloat) {
+        let give: CGFloat = 48
+        pulled = distance >= 0 ? distance : -give * (1 - 1 / (-distance * 0.5 / give + 1))
+    }
+
+    private func letGo(at velocity: CGFloat, travel: CGFloat) {
+        if SheetRelease.closes(pulled: pulled, velocity: velocity, panel: panel) {
+            speed = max(velocity, 0) / max(travel - pulled, 1)
+            close()
+        } else {
+            withAnimation(SheetMotion.settle) { pulled = 0 }
+        }
+    }
+}
+
+/// As tall as what it holds wants to be, up to `most`; or as tall as it's told, once that's known.
+private struct UpTo: Layout {
+    let most: CGFloat
+    let fixed: Bool
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let held = subviews.first else { return .zero }
+        let wanted = held.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        let height = fixed ? proposal.height ?? wanted.height : wanted.height
+        return CGSize(width: proposal.width ?? wanted.width, height: fixed ? height : min(height, most))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+/// A height that's laid out at every step on its way to another, so the surface, its edge and what's on
+/// it move as one.
+private struct Tallness: ViewModifier, Animatable {
+    var height: CGFloat?
+
+    var animatableData: CGFloat {
+        get { height ?? 0 }
+        set { if height != nil { height = newValue } }
+    }
+
+    func body(content: Content) -> some View {
+        content.frame(height: height, alignment: .top)
+    }
+}
+
+/// Moves a sheet down by a share of its whole way off the screen, and by what a finger pulls it.
+private struct Lowered: GeometryEffect {
+    var away: CGFloat
+    var pulled: CGFloat
+    /// What's under it: the home indicator's room, or the keyboard's.
+    let below: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(away, pulled) }
+        set { (away, pulled) = (newValue.first, newValue.second) }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: 0, y: away * (size.height + below) + pulled))
+    }
+}
+
+/// The finger on a sheet, anywhere on it: UIKit's pan, which can wait its turn. A list that scrolls
+/// keeps it until it's at its top and pulled down; once the sheet follows the finger, what's under the
+/// finger isn't pressed.
+private struct SheetPull: UIGestureRecognizerRepresentable {
+    let moved: (CGFloat) -> Void
+    let ended: (CGFloat) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        switch pan.state {
+        case .began, .changed: moved(pan.translation(in: nil).y)
+        case .ended: ended(pan.velocity(in: nil).y)
+        case .cancelled, .failed: ended(-.infinity)
+        default: break
+        }
+    }
+
+    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer, let window = pan.view?.window else { return false }
+            let velocity = pan.velocity(in: nil)
+            guard abs(velocity.y) > abs(velocity.x) else { return false }
+            var view = window.hitTest(pan.location(in: window), with: nil)
+            while let under = view {
+                // Its text is selected and its cursor moved by dragging.
+                if under is UITextInput { return false }
+                if let scroll = under as? UIScrollView {
+                    let inset = scroll.adjustedContentInset
+                    let scrolls = scroll.contentSize.height + inset.top + inset.bottom > scroll.bounds.height + 1
+                    let atTop = scroll.contentOffset.y <= 1 - inset.top
+                    if scrolls, velocity.y < 0 || !atTop { return false }
+                }
+                view = under.superview
+            }
+            return true
+        }
+
+        /// A list's own scrolling waits for this to say it isn't a pull on the sheet.
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other is UIPanGestureRecognizer && other.view is UIScrollView
         }
     }
 }
@@ -102,7 +333,7 @@ struct SheetFrame<Content: View>: View {
 /// on under the home indicator while what it holds stays above it, square, with a control's edge
 /// where it meets what it dims. As wide as a phone; on an iPad's width no wider than its contents
 /// read well at, centred, with that edge down its sides too.
-struct SheetSurface: ViewModifier {
+private struct SheetSurface: ViewModifier {
     @Environment(\.theme) private var theme
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -113,7 +344,8 @@ struct SheetSurface: ViewModifier {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(alignment: .top) { edge.frame(height: 1).ignoresSafeArea(edges: narrow ? [] : .horizontal) }
-            .background { Rectangle().fill(theme.palette.surfaceRaised.color).ignoresSafeArea(edges: flush) }
+            // On below the screen too, for when it's pulled up from its edge.
+            .background { Rectangle().fill(theme.palette.surfaceRaised.color).padding(.bottom, -60).ignoresSafeArea(edges: flush) }
             .overlay {
                 if narrow {
                     HStack {
@@ -121,6 +353,7 @@ struct SheetSurface: ViewModifier {
                         Spacer()
                         edge.frame(width: 1)
                     }
+                    .padding(.bottom, -60)
                     .ignoresSafeArea(edges: .bottom)
                     .allowsHitTesting(false)
                 }
