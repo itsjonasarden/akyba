@@ -246,6 +246,7 @@ struct AddMacScreen: View {
     @State private var tailnet = Tailnet.shared
     @State private var name = ""
     @State private var address = ""
+    @FocusState private var writing: Bool
     let added: (SavedMac) -> Void
 
     var body: some View {
@@ -267,15 +268,14 @@ struct AddMacScreen: View {
                             .keyboardType(.URL)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
+                            .focused($writing)
+                            .onAppear { writing = true }
                         Field(text: $name, prompt: String(localized: "Name"))
-                        Button(String(localized: "Add")) {
-                            let host = address.trimmingCharacters(in: .whitespaces)
-                            added(macs.add(name: name.isEmpty ? (host.split(separator: ".").first.map(String.init) ?? host) : name, address: host))
-                        }
-                        .buttonStyle(.akybaPrimary)
-                        .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
-                        // As under a new group's name.
-                        .padding(.top, Spacing.between)
+                        Button(String(localized: "Add"), action: addTyped)
+                            .buttonStyle(.akybaPrimary)
+                            .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
+                            // As under a new group's name.
+                            .padding(.top, Spacing.between)
                     } else {
                         HStack(spacing: Spacing.between) {
                             if tailnet.state == .running, !scanning, CodeScanner.hasCamera {
@@ -290,6 +290,9 @@ struct AddMacScreen: View {
                 }
                 .padding(.horizontal, Spacing.edge)
                 .padding(.bottom, Spacing.group)
+                // The keyboard covers Add: its own key adds too, from either field.
+                .submitLabel(.go)
+                .onSubmit(addTyped)
             }
         }
         .akybaScreen(readable: true)
@@ -302,6 +305,12 @@ struct AddMacScreen: View {
                 try? await Task.sleep(for: .seconds(4))
             }
         }
+    }
+
+    private func addTyped() {
+        let host = address.trimmingCharacters(in: .whitespaces)
+        guard !host.isEmpty else { return }
+        added(macs.add(name: name.isEmpty ? (host.split(separator: ".").first.map(String.init) ?? host) : name, address: host))
     }
 
     /// The camera, square, with what to point it at.
