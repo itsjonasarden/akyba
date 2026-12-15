@@ -357,7 +357,7 @@ final class MacSession {
     func follow(_ pane: String) {
         #if DEBUG
         if Scripted.chat {
-            conversations[pane] = MacSession.madeUpChat(pane)
+            conversations[pane] = DemoWork.of(pane).conversation(in: pane, asking: false)
             return
         }
         #endif
@@ -468,7 +468,7 @@ final class MacSession {
     func askSubagent(_ id: String, in pane: String, earlier: Bool = false) {
         #if DEBUG
         if Scripted.chat {
-            subagentPages[id] = MacSession.madeUpSubagent(id, pane: pane)
+            subagentPages[id] = DemoWork.of(pane).subagent(id, in: pane)
             return
         }
         #endif
@@ -707,14 +707,14 @@ extension MacSession {
             var waiting = pane.waiting
             switch index {
             case 0:
-                waiting = Waiting(kind: .permission, text: "Bash: pnpm db:migrate", choices: [
+                waiting = Waiting(kind: .permission, text: "Bash: pnpm test uploads", choices: [
                     .init(key: "1", label: "Yes"),
-                    .init(key: "2", label: "Yes, and don't ask again for pnpm db:* commands"),
+                    .init(key: "2", label: "Yes, and don't ask again for pnpm test:* commands"),
                     .init(key: "esc", label: "No, and tell Claude what to do differently"),
                 ])
-                details.ticket = Ticket(key: "ABC-123", title: "Round VAT half up", status: "In progress", statusColor: "#3b82f6", url: link)
+                details.ticket = Ticket(key: "ABC-123", title: "Retry failed uploads", status: "In progress", statusColor: "#3b82f6", url: link)
             case 1:
-                details.ticket = Ticket(key: "ABC-124", title: "Invoice totals", status: "In review", statusColor: "#a855f7", url: link)
+                details.ticket = Ticket(key: "ABC-124", title: "Flaky login test", status: "In review", statusColor: "#a855f7", url: link)
             default:
                 break
             }
@@ -726,73 +726,6 @@ extension MacSession {
     }
 }
 #endif
-
-extension MacSession {
-    /// The demo Mac's conversation, as an agent writes one.
-    nonisolated static func madeUpChat(_ pane: String) -> Conversation {
-        func turn(_ id: String, _ who: Conversation.Turn.Who, _ text: String, tool: String? = nil, path: String? = nil, added: Int? = nil, removed: Int? = nil, status: Conversation.Turn.Status? = .ok, output: String? = nil) -> Conversation.Turn {
-            var turn = Conversation.Turn(id: id, who: who, text: text)
-            turn.tool = tool
-            turn.title = who == .tool ? text : nil
-            turn.path = path
-            turn.added = added
-            turn.removed = removed
-            turn.status = who == .tool ? status : nil
-            turn.output = output
-            return turn
-        }
-        var turns = [
-            turn("u1", .you, "The filter on the invoices page drops archived rows. Can you fix it and add a test?"),
-            turn("t1", .tool, "Read src/invoices/filter.ts", tool: "Read", path: "src/invoices/filter.ts"),
-            turn("t2", .tool, "Grep \"archived\" in src", tool: "Grep"),
-            turn("t3", .tool, "Read src/invoices/filter.test.ts", tool: "Read", path: "src/invoices/filter.test.ts"),
-            turn("a1", .agent, "Found it. `keep()` treats **archived** as hidden even when the toggle is on:\n\n```ts\nreturn rows.filter((row) => !row.archived)\n```\n\nThe plan:\n\n1. Respect `showArchived` in `keep()`.\n2. Add a test for both states.\n3. Run the suite."),
-            turn("t4", .tool, "Edit src/invoices/filter.ts", tool: "Edit", path: "src/invoices/filter.ts", added: 4, removed: 1),
-            turn("t5", .tool, "Edit src/invoices/filter.test.ts", tool: "Edit", path: "src/invoices/filter.test.ts", added: 18, removed: 0),
-            turn("t6", .tool, "pnpm test invoices", tool: "Bash", status: .error, output: "FAIL src/invoices/filter.test.ts\n  ✕ keeps archived rows when shown (4 ms)\n    Expected: 3\n    Received: 2"),
-            turn("t7", .tool, "Edit src/invoices/filter.ts", tool: "Edit", path: "src/invoices/filter.ts", added: 1, removed: 1),
-            turn("t8", .tool, "pnpm test invoices", tool: "Bash", status: .running),
-            turn("a2", .agent, "## Done\n\nArchived rows now stay when **Show archived** is on. The test covers both states, and the suite passes. See [the preview](http://localhost:5173/invoices)."),
-        ]
-        if let edit = turns.firstIndex(where: { $0.id == "t4" }) {
-            turns[edit].diff = [
-                .init(kind: .context, text: "export function keep(rows: Invoice[], options: FilterOptions) {"),
-                .init(kind: .removed, text: "  return rows.filter((row) => !row.archived)"),
-                .init(kind: .added, text: "  if (options.showArchived) {"),
-                .init(kind: .added, text: "    return rows"),
-                .init(kind: .added, text: "  }"),
-                .init(kind: .added, text: "  return rows.filter((row) => !row.archived)"),
-                .init(kind: .context, text: "}"),
-            ]
-        }
-        var subagent = turn("t9", .tool, "Task: Check other filters for the same bug", tool: "Task", status: .running)
-        subagent.subagent = "sa1"
-        var chat = Conversation(pane: pane, agent: .claude, turns: turns.dropLast() + [subagent, turns[turns.count - 1]], earlier: nil, truncatedTurns: [])
-        chat.agents = [
-            Subagent(id: "sa1", type: "Explore", description: "Check other filters for the same bug", status: .running, steps: 7, last: "Grep \"archived\" in src/reports"),
-        ]
-        return chat
-    }
-
-    /// What the demo Mac's subagent did.
-    nonisolated static func madeUpSubagent(_ id: String, pane: String) -> Conversation {
-        func tool(_ id: String, _ text: String, _ name: String, status: Conversation.Turn.Status = .ok) -> Conversation.Turn {
-            var turn = Conversation.Turn(id: id, who: .tool, text: text)
-            turn.tool = name
-            turn.title = text
-            turn.status = status
-            return turn
-        }
-        var page = Conversation(pane: pane, agent: .claude, turns: [
-            Conversation.Turn(id: "s0", who: .you, text: "Look through src for other filters that hide archived rows the same way. Report file and line; don't edit."),
-            tool("s1", "Glob src/**/filter*.ts", "Glob"),
-            tool("s2", "Read src/reports/filter.ts", "Read"),
-            tool("s3", "Grep \"archived\" in src/reports", "Grep", status: .running),
-        ], earlier: nil, truncatedTurns: [])
-        page.agentID = id
-        return page
-    }
-}
 
 /// An agent's touch on a simulator, and when it arrived.
 struct TimedTouch: Equatable, Identifiable {

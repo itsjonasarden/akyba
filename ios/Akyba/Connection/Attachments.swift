@@ -259,8 +259,8 @@ final class Attachments {
     /// For scripted screenshots (`Scripted.showsAttachments`): a row with each kind and stage.
     func showcase(in pane: String) {
         let made: [(String, Int, String, Item.Stage)] = [
-            ("Q3 plan.pdf", 2_400_000, "application/pdf", .ready),
-            ("costs.xlsx", 380_000, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", .sending(0.42)),
+            ("design notes.pdf", 2_400_000, "application/pdf", .ready),
+            ("devices.xlsx", 380_000, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", .sending(0.42)),
             ("demo.mov", 640_000_000, "video/quicktime", .failed(String(localized: "That's too big to send: videos up to 500 MB."))),
             ("logs.zip", 18_200_000, "application/zip", .waiting),
         ]

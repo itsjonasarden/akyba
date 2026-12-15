@@ -99,33 +99,33 @@ nonisolated enum ScriptedMac {
 
     static var repos: [[String: Any]] { [
         ["id": "/demo/acme-web", "name": "acme-web-storefront-and-customer-portal", "tracker": "Linear", "pull_requests": true, "groups": [
-            ["id": "/demo/acme-web/billing", "name": "Billing, invoices and everything about VAT"],
+            ["id": "/demo/acme-web/sign-in", "name": "Sign-in, sessions and everything about accounts"],
             ["id": "/demo/acme-web/empty", "name": "Nothing here yet"],
         ]],
-        ["id": "/demo/acme-api", "name": "acme-api", "pull_requests": true, "groups": [["id": "/demo/acme-api/hooks", "name": "Webhooks"]]],
+        ["id": "/demo/acme-api", "name": "acme-api", "pull_requests": true, "groups": [["id": "/demo/acme-api/jobs", "name": "Background jobs"]]],
         ["id": "/demo/acme-docs", "name": "acme-docs"],
     ] }
 
     static func panes() -> [[String: Any]] {
         let link = "https://example.com"
         let work: [String: Any] = [
-            "ticket": ["key": "ABC-123", "title": "Round VAT half up", "status": "Waiting for the design review", "status_color": "#4194f6", "url": link],
-            "pull_request": ["number": 12166, "title": "Round VAT half up on invoices", "url": link, "state": "open", "checks": "failed", "failed": ["test", "lint"], "preview": ["name": "acme-web", "url": link]],
+            "ticket": ["key": "ABC-123", "title": "Retry failed uploads", "status": "Waiting for the design review", "status_color": "#4194f6", "url": link],
+            "pull_request": ["number": 12166, "title": "Retry failed uploads", "url": link, "state": "open", "checks": "failed", "failed": ["test", "lint"], "preview": ["name": "acme-web", "url": link]],
             "review_comments": 12,
             "checks": [["name": "test", "state": "failed"], ["name": "lint", "state": "failed"]],
         ]
         var panes: [[String: Any]] = [
-            pane(1, "Round VAT half up on every invoice, credit note and reminder", "needs_you", waiting: ["kind": "question", "text": "Which rounding should credit notes use when the invoice they belong to was rounded the old way?", "choices": [
-                ["key": "1", "label": "The old way, so the two add up to zero"],
-                ["key": "2", "label": "The new way, with a line that says what the difference is"],
+            pane(1, "Retry failed uploads of photos, videos and large documents", "needs_you", waiting: ["kind": "question", "text": "How should an upload go on when the connection comes back after the app was closed?", "choices": [
+                ["key": "1", "label": "From where it stopped, without asking"],
+                ["key": "2", "label": "From the start, with a line that says why it starts again"],
                 ["key": "3", "label": "Something else"],
             ]], details: work),
-            pane(2, "Remember the last filter", "needs_you", waiting: ["kind": "question", "text": "Should the filter be remembered per person or per browser?", "choices": [[String: Any]]()]),
-            pane(3, "Retry failed webhooks", "error", waiting: ["kind": "failed", "text": "The connection to the model was lost."]),
-            pane(4, "Export invoices as CSV", "your_turn", waiting: ["kind": "done", "text": "The export streams now, so a year of invoices no longer runs out of memory."], details: ["review_comments": 3]),
+            pane(2, "Remember the chosen theme", "needs_you", waiting: ["kind": "question", "text": "Should the theme be remembered per person or per browser?", "choices": [[String: Any]]()]),
+            pane(3, "Upgrade to React 19", "error", waiting: ["kind": "failed", "text": "The connection to the model was lost."]),
+            pane(4, "Faster search on the start page", "your_turn", waiting: ["kind": "done", "text": "Results show while you type now, also when there are thousands of them."], details: ["review_comments": 3]),
         ]
-        for number in 5...15 { panes.append(pane(number, "Task \(number)", "working", group: "/demo/acme-web/billing")) }
-        panes.append(pane(16, "Deliveries", "idle", repo: "/demo/acme-api", group: "/demo/acme-api/hooks"))
+        for number in 5...15 { panes.append(pane(number, "Task \(number)", "working", group: "/demo/acme-web/sign-in")) }
+        panes.append(pane(16, "Nightly clean-up", "idle", repo: "/demo/acme-api", group: "/demo/acme-api/jobs"))
         return panes
     }
 
@@ -143,11 +143,11 @@ nonisolated enum ScriptedMac {
         return UIGraphicsImageRenderer(size: size).image { context in
             UIColor(white: 0.97, alpha: 1).setFill()
             context.fill(CGRect(origin: .zero, size: size))
-            "Invoices".draw(at: CGPoint(x: 20, y: 80), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 34)])
+            "Uploads".draw(at: CGPoint(x: 20, y: 80), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 34)])
             for row in 0..<9 {
                 UIColor.white.setFill()
                 context.fill(CGRect(x: 20, y: 140 + row * 72, width: 362, height: 60))
-                "Invoice \(1041 + row)".draw(at: CGPoint(x: 36, y: 160 + row * 72), withAttributes: [.font: UIFont.systemFont(ofSize: 17)])
+                "Photo \(41 + row)".draw(at: CGPoint(x: 36, y: 160 + row * 72), withAttributes: [.font: UIFont.systemFont(ofSize: 17)])
             }
         }.jpegData(compressionQuality: 0.8)
     }

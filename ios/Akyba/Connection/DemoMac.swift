@@ -25,7 +25,7 @@ actor DemoMac: MacLink {
     /// The panes whose conversation the phone follows, to send again as it grows.
     private var following: Set<String> = []
     /// acme-web's groups, as made, renamed and deleted here.
-    private var groups: [(id: String, name: String)] = [("/demo/acme-web/billing", String(localized: "Billing"))]
+    private var groups: [(id: String, name: String)] = [("/demo/acme-web/sign-in", String(localized: "Sign-in"))]
     /// The automations paused here.
     private var paused: Set<String> = []
 
@@ -79,12 +79,12 @@ actor DemoMac: MacLink {
             finishLater(pane, reply: String(localized: "Done. This is the demo Mac, so nothing changed, but a real agent would answer here."))
         case .answer(let pane, let allow):
             set(pane, state: "working", waiting: nil)
-            finishLater(pane, reply: allow ? String(localized: "Migrated the database and ran the tests: all 41 pass.") : String(localized: "Understood, I won't run the migration. What should I do instead?"))
+            finishLater(pane, reply: allow ? String(localized: "Ran the upload tests: all 13 pass. An upload is now tried three times before it shows an error.") : String(localized: "Understood, I won't run the tests. What should I do instead?"))
         case .choose(let pane, let key):
             await send(.answer(pane: pane, allow: key != "esc"))
         case .conversation(let pane, _, let agent):
             if let agent {
-                continuation.yield(.message(.conversation(MacSession.madeUpSubagent(agent, pane: pane))))
+                continuation.yield(.message(.conversation(DemoWork.of(pane).subagent(agent, in: pane))))
             } else {
                 sendConversation(pane)
             }
@@ -96,19 +96,21 @@ actor DemoMac: MacLink {
                 following.remove(pane)
             }
         case .changes(let pane, let scope):
-            emit(["type": "changes", "pane": pane, "scope": scope.rawValue, "branch": "abc-123-round-vat", "files": [
-                ["path": "src/invoices/total.ts", "state": "modified", "added": 6, "removed": 2],
-                ["path": "src/invoices/total.test.ts", "state": "added", "added": 24, "removed": 0],
+            emit(["type": "changes", "pane": pane, "scope": scope.rawValue, "branch": "abc-123-retry-uploads", "files": [
+                ["path": "src/upload.ts", "state": "modified", "added": 4, "removed": 1],
+                ["path": "tests/upload.test.ts", "state": "added", "added": 18, "removed": 0],
             ], "truncated": false])
         case .diff(let pane, let path, let scope):
             emit(["type": "diff", "pane": pane, "path": path, "scope": scope.rawValue, "binary": false, "truncated": false, "hunks": [[
-                "header": "@@ -1,6 +1,10 @@ export function total(",
+                "header": "@@ -3,3 +3,6 @@ export async function upload(",
                 "lines": [
-                    ["kind": "context", "old": 1, "new": 1, "text": "export function total(cents: number[]): number {"],
-                    ["kind": "removed", "old": 2, "new": NSNull(), "text": "  return cents.reduce((sum, cent) => sum + cent, 0);"],
-                    ["kind": "added", "old": NSNull(), "new": 2, "text": "  // Invoices are rounded half up, to the cent."],
-                    ["kind": "added", "old": NSNull(), "new": 3, "text": "  return cents.reduce((sum, cent) => sum + Math.round(cent), 0);"],
-                    ["kind": "context", "old": 3, "new": 4, "text": "}"],
+                    ["kind": "context", "old": 3, "new": 3, "text": "export async function upload(file: File) {"],
+                    ["kind": "removed", "old": 4, "new": NSNull(), "text": "  return send(file)"],
+                    ["kind": "added", "old": NSNull(), "new": 4, "text": "  for (let tries = 0; tries < 3; tries++) {"],
+                    ["kind": "added", "old": NSNull(), "new": 5, "text": "    try { return await send(file) } catch {}"],
+                    ["kind": "added", "old": NSNull(), "new": 6, "text": "  }"],
+                    ["kind": "added", "old": NSNull(), "new": 7, "text": "  throw new Error('The upload failed')"],
+                    ["kind": "context", "old": 5, "new": 8, "text": "}"],
                 ],
             ]]])
         case .pullRequests(let repo) where Scripted.pullRequestsRead != nil:
@@ -117,10 +119,10 @@ actor DemoMac: MacLink {
         case .pullRequests(let repo):
             let now = Date().timeIntervalSince1970
             emit(["type": "pull_requests", "repo": repo, "items": [
-                ["number": 171, "title": "Retry failed webhooks with backoff", "author": "sam-acme", "branch": "abc-251-webhooks", "draft": false, "checks": "passing", "updated": now - 1_500, "pane": "demo-3"],
-                ["number": 168, "title": "Filter on every list page", "author": "riley-acme", "branch": "abc-244-list-filters", "draft": false, "checks": "pending", "updated": now - 7_200],
-                ["number": 166, "title": "Round VAT half up on invoices", "author": "dev-acme", "branch": "abc-123-round-vat", "draft": false, "checks": "failing", "updated": now - 18_000, "pane": "demo-1"],
-                ["number": 163, "title": "Dark mode for the admin pages", "author": "kim-acme", "branch": "abc-230-dark-admin", "draft": true, "checks": "none", "updated": now - 172_800],
+                ["number": 171, "title": "Upgrade to React 19", "author": "sam-acme", "branch": "abc-128-react-19", "draft": false, "checks": "passing", "updated": now - 1_500, "pane": "demo-3"],
+                ["number": 168, "title": "Flaky login test", "author": "riley-acme", "branch": "abc-124-flaky-login", "draft": false, "checks": "pending", "updated": now - 7_200],
+                ["number": 166, "title": "Retry failed uploads", "author": "dev-acme", "branch": "abc-123-retry-uploads", "draft": false, "checks": "failing", "updated": now - 18_000, "pane": "demo-1"],
+                ["number": 163, "title": "Dark mode for the settings page", "author": "kim-acme", "branch": "abc-140-dark-mode", "draft": true, "checks": "none", "updated": now - 172_800],
             ]])
         case .tickets(let repo) where Scripted.ticketsRead != nil:
             guard Scripted.ticketsRead != .loading else { break }
@@ -146,7 +148,7 @@ actor DemoMac: MacLink {
             move(pane, to: group)
             sendPanes()
         case .file(let pane, let path, _, _):
-            emit(["type": "file", "pane": pane, "path": path, "mime": "text/plain", "data": Data(Self.file.utf8).base64EncodedString()])
+            emit(["type": "file", "pane": pane, "path": path, "mime": "text/plain", "data": Data(DemoWork.of(pane).source.utf8).base64EncodedString()])
         case .commands(let pane):
             emit(["type": "commands", "pane": pane, "commands": Self.commands])
         case .simulators:
@@ -207,7 +209,7 @@ actor DemoMac: MacLink {
                 self.close()
             }
         case (.changes(let pane, let scope), .many):
-            emit(["type": "changes", "pane": pane, "scope": scope.rawValue, "files": [[String: Any]](), "conflicts": ["operation": "merge", "said": "A merge of main into abc-123-round-vat stopped on them.", "files": ["a.ts", "b.ts"]]])
+            emit(["type": "changes", "pane": pane, "scope": scope.rawValue, "files": [[String: Any]](), "conflicts": ["operation": "merge", "said": "A merge of main into abc-123-retry-uploads stopped on them.", "files": ["src/upload.ts", "tests/upload.test.ts"]]])
         case (.simulators, _) where Scripted.simulator:
             emit(["type": "simulators", "simulators": [ScriptedMac.simulator], "control": true])
         case (.sim(let udid, true, _), _) where Scripted.simulator:
@@ -221,7 +223,8 @@ actor DemoMac: MacLink {
     // MARK: Making things up
 
     private func sendConversation(_ pane: String) {
-        let made = MacSession.madeUpChat(pane)
+        // The first pane asks whether it may run its tests.
+        let made = DemoWork.of(pane).conversation(in: pane, asking: pane == "demo-1")
         var chat = Conversation(pane: pane, agent: agent(of: pane) ?? .claude, turns: made.turns + (said[pane] ?? []), earlier: nil, truncatedTurns: [])
         chat.agents = made.agents
         continuation.yield(.message(.conversation(chat)))
@@ -301,25 +304,12 @@ actor DemoMac: MacLink {
 
     /// For scripted screenshots (`Scripted.tickets`): issues in three statuses, one being worked on.
     private static var madeUpTickets: [[String: Any]] { [
-        ["key": "ABC-123", "title": "Round VAT half up", "status": "In progress", "status_color": "#4194f6", "pane": "demo-1"],
-        ["key": "ABC-131", "title": "Remember the last filter on every list page, also after signing in again", "status": "In progress", "status_color": "#4194f6"],
-        ["key": "ABC-128", "title": "Retry failed webhooks", "status": "In review", "status_color": "#e8590c", "pane": "demo-3"],
-        ["key": "ABC-140", "title": "Dark mode for the admin pages", "status": "To do", "status_color": "#8a8a8a"],
-        ["key": "ABC-142", "title": "Export invoices as CSV", "status": "To do", "status_color": "#8a8a8a"],
+        ["key": "ABC-123", "title": "Retry failed uploads", "status": "In progress", "status_color": "#4194f6", "pane": "demo-1"],
+        ["key": "ABC-131", "title": "Remember the chosen theme on every page, also after signing in again", "status": "In progress", "status_color": "#4194f6"],
+        ["key": "ABC-128", "title": "Upgrade to React 19", "status": "In review", "status_color": "#e8590c", "pane": "demo-3"],
+        ["key": "ABC-140", "title": "Dark mode for the settings page", "status": "To do", "status_color": "#8a8a8a"],
+        ["key": "ABC-142", "title": "Faster search on the start page", "status": "To do", "status_color": "#8a8a8a"],
     ] }
-
-    /// What any file named in a conversation holds.
-    private static let file = """
-    import type { FilterOptions, Invoice } from './types'
-
-    export function keep(rows: Invoice[], options: FilterOptions) {
-      if (options.showArchived) {
-        return rows
-      }
-      return rows.filter((row) => !row.archived)
-    }
-
-    """
 
     private static var commands: [[String: String]] { [
         ["name": "/compact", "description": String(localized: "Clear the conversation but keep a summary in context"), "source": "builtin"],
@@ -331,19 +321,19 @@ actor DemoMac: MacLink {
     private static func madeUpPanes() -> [[String: Any]] {
         let link = "https://example.com"
         return [
-            ["id": "demo-1", "repo": "/demo/acme-web", "name": "Round VAT half up", "state": "needs_you", "agent": "claude",
-             "waiting": ["kind": "permission", "text": "Bash: pnpm db:migrate", "choices": [
+            ["id": "demo-1", "repo": "/demo/acme-web", "name": "Retry failed uploads", "state": "needs_you", "agent": "claude",
+             "waiting": ["kind": "permission", "text": "Bash: pnpm test uploads", "choices": [
                  ["key": "1", "label": "Yes"],
-                 ["key": "2", "label": "Yes, and don't ask again for pnpm db:* commands"],
+                 ["key": "2", "label": "Yes, and don't ask again for pnpm test:* commands"],
                  ["key": "esc", "label": "No, and tell Claude what to do differently"],
              ]],
              "details": [
-                 "ticket": ["key": "ABC-123", "title": "Round VAT half up", "status": "In progress", "status_color": "#4194f6", "url": link],
-                 "pull_request": ["number": 166, "title": "Round VAT half up on invoices", "url": link, "state": "open", "checks": "failed", "failed": ["test"]],
+                 "ticket": ["key": "ABC-123", "title": "Retry failed uploads", "status": "In progress", "status_color": "#4194f6", "url": link],
+                 "pull_request": ["number": 166, "title": "Retry failed uploads", "url": link, "state": "open", "checks": "failed", "failed": ["test"]],
              ].merging(madeUpLimit) { $1 }],
-            ["id": "demo-2", "repo": "/demo/acme-web", "name": "Filter on every list page", "state": "working", "agent": "claude", "group": "/demo/acme-web/billing", "details": [String: Any]()],
-            ["id": "demo-3", "repo": "/demo/acme-api", "name": "Retry failed webhooks", "state": "your_turn", "agent": "codex",
-             "waiting": ["kind": "done", "text": "Webhooks now retry with backoff, up to five times."], "details": [String: Any]()],
+            ["id": "demo-2", "repo": "/demo/acme-web", "name": "Flaky login test", "state": "working", "agent": "claude", "group": "/demo/acme-web/sign-in", "details": [String: Any]()],
+            ["id": "demo-3", "repo": "/demo/acme-api", "name": "Upgrade to React 19", "state": "your_turn", "agent": "codex",
+             "waiting": ["kind": "done", "text": "React 19 is in, and all 41 tests pass."], "details": [String: Any]()],
             ["id": "demo-4", "repo": "/demo/acme-web", "name": "Dev server", "state": "shell", "agent": NSNull(), "details": [String: Any]()],
         ]
     }
@@ -362,10 +352,10 @@ actor DemoMac: MacLink {
             "  ➜  Network: \(faint)use --host to expose\(reset)",
         ]
         default: [
-            prompt + "pnpm test invoices",
+            prompt + "pnpm test uploads",
             "",
-            " \(green)✓\(reset) src/invoices/total.test.ts (8 tests) 41ms",
-            " \(green)✓\(reset) src/invoices/list.test.ts (5 tests) 18ms",
+            " \(green)✓\(reset) tests/upload.test.ts (8 tests) 41ms",
+            " \(green)✓\(reset) tests/progress.test.ts (5 tests) 18ms",
             "",
             " Tests  \(green)13 passed\(reset) (13)",
             prompt,

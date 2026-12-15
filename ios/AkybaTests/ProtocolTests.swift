@@ -67,8 +67,8 @@ struct ProtocolTests {
     }
 
     @Test func filesAreMarkedByKind() {
-        #expect(Attachments.icon(for: Attachments.type(mime: "application/pdf", name: "Q3 plan.pdf")) == "file-text")
-        #expect(Attachments.icon(for: Attachments.type(mime: "", name: "costs.xlsx")) == "table-2")
+        #expect(Attachments.icon(for: Attachments.type(mime: "application/pdf", name: "design notes.pdf")) == "file-text")
+        #expect(Attachments.icon(for: Attachments.type(mime: "", name: "devices.xlsx")) == "table-2")
         #expect(Attachments.icon(for: Attachments.type(mime: "text/csv", name: "counts.csv")) == "table-2")
         #expect(Attachments.icon(for: Attachments.type(mime: "application/zip", name: "logs.zip")) == "file-archive")
         #expect(Attachments.icon(for: Attachments.type(mime: "image/png", name: "shot.png")) == "image")
@@ -81,7 +81,7 @@ struct ProtocolTests {
         func read(_ json: String) throws -> MacMessage { try JSONDecoder().decode(MacMessage.self, from: Data(json.utf8)) }
         let list = """
         {"type":"panes","repos":[{"id":"/code/acme-web","name":"acme-web","pull_requests":true,
-           "groups":[{"id":"g1","name":"Billing"},{"id":"g2","name":"Webhooks and payments"}]}],
+           "groups":[{"id":"g1","name":"Sign-in"},{"id":"g2","name":"Background jobs"}]}],
          "panes":[{"id":"1-2","repo":"/code/acme-web","name":"ABC-236","state":"working","agent":"claude","waiting":null,"details":{},"group":"g1"},
           {"id":"1-3","repo":"/code/acme-web","name":"zsh","state":"shell","agent":null,"waiting":null,"details":{}}]}
         """
@@ -89,7 +89,7 @@ struct ProtocolTests {
             Issue.record("not a pane list")
             return
         }
-        #expect(repos[0].groups == [PaneGroup(id: "g1", name: "Billing"), PaneGroup(id: "g2", name: "Webhooks and payments")])
+        #expect(repos[0].groups == [PaneGroup(id: "g1", name: "Sign-in"), PaneGroup(id: "g2", name: "Background jobs")])
         #expect(repos[0].pullRequests)
         #expect(panes[0].group == "g1")
         #expect(panes[1].group == nil)
@@ -98,8 +98,8 @@ struct ProtocolTests {
 
         let pulls = """
         {"type":"pull_requests","repo":"/code/acme-web","items":[
-          {"number":171,"title":"Retry failed webhooks with backoff","author":"sam-acme","branch":"retry-webhooks","draft":false,"checks":"passing","updated":1765630000,"pane":"1-2"},
-          {"number":163,"title":"Dark mode for the admin pages","author":"kim-acme","branch":"admin-dark","draft":true,"checks":"something_new","updated":"2026-12-11T10:00:00Z"}]}
+          {"number":171,"title":"Upgrade to React 19","author":"sam-acme","branch":"react-19","draft":false,"checks":"passing","updated":1765630000,"pane":"1-2"},
+          {"number":163,"title":"Dark mode for the settings page","author":"kim-acme","branch":"settings-dark","draft":true,"checks":"something_new","updated":"2026-12-11T10:00:00Z"}]}
         """
         guard case .pullRequests(let found) = try read(pulls) else {
             Issue.record("not pull requests")
@@ -121,8 +121,8 @@ struct ProtocolTests {
             ), as: UTF8.self)
         }
         #expect(try write(.newPane(repo: "/r", agent: nil, group: "g1")) == #"{"agent":null,"group":"g1","repo":"\/r","type":"new_pane"}"#)
-        #expect(try write(.newGroup(repo: "/r", name: "Billing", pane: "1-2")) == #"{"name":"Billing","pane":"1-2","repo":"\/r","type":"new_group"}"#)
-        #expect(try write(.renameGroup(group: "g1", name: "Invoices")) == #"{"group":"g1","name":"Invoices","type":"rename_group"}"#)
+        #expect(try write(.newGroup(repo: "/r", name: "Sign-in", pane: "1-2")) == #"{"name":"Sign-in","pane":"1-2","repo":"\/r","type":"new_group"}"#)
+        #expect(try write(.renameGroup(group: "g1", name: "Accounts")) == #"{"group":"g1","name":"Accounts","type":"rename_group"}"#)
         #expect(try write(.deleteGroup(group: "g1")) == #"{"group":"g1","type":"delete_group"}"#)
         #expect(try write(.movePane(pane: "1-2", group: nil)) == #"{"group":null,"pane":"1-2","type":"move_pane"}"#)
         #expect(try write(.pullRequests(repo: "/r")) == #"{"repo":"\/r","type":"pull_requests"}"#)
@@ -327,7 +327,7 @@ struct ProtocolTests {
     }
 
     @Test func knowsAFileInTheAgentsWords() {
-        #expect(MarkdownText.looksLikePath("src/invoices/filter.ts"))
+        #expect(MarkdownText.looksLikePath("src/upload.ts"))
         #expect(MarkdownText.looksLikePath("README.md"))
         #expect(!MarkdownText.looksLikePath("keep()"))
         #expect(!MarkdownText.looksLikePath("pnpm test"))
@@ -361,7 +361,7 @@ struct ProtocolTests {
     }
 
     @Test func readsTicketsAndAsksToStartOne() throws {
-        let message = try JSONDecoder().decode(MacMessage.self, from: Data(##"{"type":"tickets","repo":"/r","tracker":"ClickUp","tickets":[{"key":"ABC-123","title":"Round VAT","status":"In progress","status_color":"#3b82f6","url":"https://example.com/ABC-123","pane":"1-2"},{"key":"ABC-131","title":"Archived rows","status":"To do"}]}"##.utf8))
+        let message = try JSONDecoder().decode(MacMessage.self, from: Data(##"{"type":"tickets","repo":"/r","tracker":"ClickUp","tickets":[{"key":"ABC-123","title":"Retry failed uploads","status":"In progress","status_color":"#3b82f6","url":"https://example.com/ABC-123","pane":"1-2"},{"key":"ABC-131","title":"Archived rows","status":"To do"}]}"##.utf8))
         guard case .tickets(let list) = message else { Issue.record("not tickets"); return }
         #expect(list.tracker == "ClickUp")
         #expect(list.tickets.map(\.key) == ["ABC-123", "ABC-131"])
@@ -395,13 +395,13 @@ struct ProtocolTests {
 
     @Test func onlyAPermissionIsAnsweredFromTheLockScreen() {
         func state(needing: Int, permission: Bool?) -> AgentsActivity.ContentState {
-            AgentsActivity.ContentState(needsYou: needing, working: 0, yourTurn: 0, focus: .init(paneID: "1", name: "Round VAT half up", text: "", needsYou: true, permission: permission))
+            AgentsActivity.ContentState(needsYou: needing, working: 0, yourTurn: 0, focus: .init(paneID: "1", name: "Retry failed uploads", text: "", needsYou: true, permission: permission))
         }
         #expect(state(needing: 1, permission: true).asking != nil)
         #expect(state(needing: 1, permission: nil).asking != nil)
         #expect(state(needing: 1, permission: false).asking == nil)
-        #expect(state(needing: 1, permission: true).short == "Round VAT half up")
-        #expect(state(needing: 3, permission: true).short == "Round VAT half up + 2")
+        #expect(state(needing: 1, permission: true).short == "Retry failed uploads")
+        #expect(state(needing: 3, permission: true).short == "Retry failed uploads + 2")
     }
 
     @Test func namesAPictureSoQuickLookShowsIt() {
@@ -423,7 +423,7 @@ struct ProtocolTests {
     @Test func opensALocalServerThroughTheTailnet() throws {
         let json = #"{"id":"1-2","repo":"r","name":"acme-web","state":"working","details":{},"servers":[{"port":5173,"url":"http://sams-macbook.acme.ts.net:5173"}]}"#
         let pane = try JSONDecoder().decode(Pane.self, from: Data(json.utf8))
-        #expect(pane.reachable(URL(string: "http://localhost:5173/invoices?tab=2")!)?.absoluteString == "http://sams-macbook.acme.ts.net:5173/invoices?tab=2")
+        #expect(pane.reachable(URL(string: "http://localhost:5173/uploads?tab=2")!)?.absoluteString == "http://sams-macbook.acme.ts.net:5173/uploads?tab=2")
         #expect(pane.reachable(URL(string: "http://127.0.0.1:3000/")!) == nil)
         #expect(pane.reachable(URL(string: "https://example.com:5173/")!) == nil)
     }

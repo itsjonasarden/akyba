@@ -151,8 +151,8 @@ struct PaneScreen: View {
             if let draft = Scripted.draft { model.draft = draft }
             if Scripted.notice { askAboutSending() }
             if let url = Scripted.page { page = PageLink(url: url) }
-            if Scripted.picture, let data = ScriptedMac.simulatorFrame(), let file = OpenedFiles.write(data, name: "Invoices.jpg") {
-                picture = OpenedPicture(data: data, name: "Invoices.jpg", file: file)
+            if Scripted.picture, let data = ScriptedMac.simulatorFrame(), let file = OpenedFiles.write(data, name: "Uploads.jpg") {
+                picture = OpenedPicture(data: data, name: "Uploads.jpg", file: file)
             }
             if Scripted.showsCommands { model.draft = "/" }
             if Scripted.showsAttachments { session.attachments.showcase(in: model.paneID) }
