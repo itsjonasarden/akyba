@@ -57,7 +57,8 @@ struct SheetFrame<Content: View>: View {
             let room = root.size.height * Self.most - Grabber.height
             // A pane beside an iPad's list starts where the list ends: its sheet dims the list too,
             // and stands in the middle of the screen, as one the list opens does.
-            let aside = root.frame(in: .global).minX
+            // A sideways phone starts in from its edge too, for the Dynamic Island: that isn't a list.
+            let aside = root.frame(in: .global).minX - root.safeAreaInsets.leading
             ZStack(alignment: .bottom) {
                 Color.black.opacity(0.55)
                     .padding(.leading, -aside)
@@ -107,10 +108,12 @@ struct SheetSurface: ViewModifier {
 
     func body(content: Content) -> some View {
         let narrow = sizeClass == .regular
+        // On a sideways phone the fill runs on past the Dynamic Island, to both edges.
+        let flush: Edge.Set = narrow ? .bottom : [.bottom, .horizontal]
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background { Rectangle().fill(theme.palette.surfaceRaised.color).ignoresSafeArea(edges: .bottom) }
-            .overlay(alignment: .top) { edge.frame(height: 1) }
+            .background(alignment: .top) { edge.frame(height: 1).ignoresSafeArea(edges: narrow ? [] : .horizontal) }
+            .background { Rectangle().fill(theme.palette.surfaceRaised.color).ignoresSafeArea(edges: flush) }
             .overlay {
                 if narrow {
                     HStack {
