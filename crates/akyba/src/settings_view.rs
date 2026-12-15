@@ -1998,8 +1998,7 @@ impl Render for SettingsView {
                 .overflow_y_scroll()
                 .track_scroll(&self.content_scroll)
                 .ml(len(-space::SPACE_1))
-                .pl(len(space::SPACE_1))
-                .pr(len(space::SPACE_2));
+                .pl(len(space::SPACE_1));
         let content =
             if searching { Self::render_found(content, rows, &query) } else { self.render_section(content, rows) };
         let search = chrome::search_field(&self.search);

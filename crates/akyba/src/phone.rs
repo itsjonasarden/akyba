@@ -2071,7 +2071,7 @@ fn ask(name: &str, answered: impl Fn(bool, &mut App) + 'static, cx: &mut App) ->
                             }),
                         ],
                     )));
-                chrome::dialog(dialog, "Allow this phone?", akyba_design::size::DIALOG_MEDIUM, body)
+                chrome::question(dialog, "Allow this phone?", akyba_design::size::DIALOG_MEDIUM, body)
                     .on_close({
                         let answered = Rc::clone(&answered);
                         move |_, _, cx| {

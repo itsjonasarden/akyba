@@ -890,7 +890,6 @@ impl RoutinesView {
             .flex()
             .flex_col()
             .overflow_y_scroll()
-            .pr(len(space::SPACE_2))
             .child(header)
             .child(rows)
             .children(

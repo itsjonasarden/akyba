@@ -1237,7 +1237,7 @@ pub fn confirm(
                 ],
             )),
         );
-        self::dialog(dialog, title.clone(), akyba_design::size::DIALOG_SMALL, content).on_ok(move |_, window, cx| {
+        question(dialog, title.clone(), akyba_design::size::DIALOG_SMALL, content).on_ok(move |_, window, cx| {
             on_return(window, cx);
             true
         })
@@ -1318,6 +1318,36 @@ pub fn dialog(
     content: impl IntoElement,
 ) -> gpui_kit::component::dialog::Dialog {
     use gpui_kit::component::WindowExt as _;
+    // Its right edge on the content's: past the button's own room and the icon's. Up a little, since
+    // a line of the title holds more room above its capitals than under them.
+    let past = (CONTROL_HEIGHT - icon::MD) / 2. + icon::MD * 5. / 24.;
+    let close = corner_button("dialog-close", "x", false)
+        .relative()
+        .top(px(-1.)) // off-scale: onto the middle of the title's capitals
+        .mr(px(-past))
+        .tooltip(tip("Close"))
+        .on_click(|_, window, cx| window.close_dialog(cx));
+    dialog_frame(dialog, title, width, Some(close), content)
+}
+
+/// A dialog that asks something, its answers at its foot: no close button, since one of them (and
+/// Escape) already says no.
+pub fn question(
+    dialog: gpui_kit::component::dialog::Dialog,
+    title: impl Into<SharedString>,
+    width: f32,
+    content: impl IntoElement,
+) -> gpui_kit::component::dialog::Dialog {
+    dialog_frame(dialog, title, width, None, content)
+}
+
+fn dialog_frame(
+    dialog: gpui_kit::component::dialog::Dialog,
+    title: impl Into<SharedString>,
+    width: f32,
+    close: Option<gpui_kit::Stateful<gpui_kit::Div>>,
+    content: impl IntoElement,
+) -> gpui_kit::component::dialog::Dialog {
     let dialog = dialog.entrance(gpui_kit::component::dialog::DialogEntrance::None).w(px(width));
     let frame = div()
         .relative()
@@ -1332,11 +1362,7 @@ pub fn dialog(
                 .items_center()
                 .justify_between()
                 .child(div().text_scale(text::SUBTITLE).font_weight(FontWeight::SEMIBOLD).child(title.into()))
-                .child(
-                    corner_button("dialog-close", "x", false)
-                        .tooltip(tip("Close"))
-                        .on_click(|_, window, cx| window.close_dialog(cx)),
-                ),
+                .children(close),
         )
         .child(content);
     // gpui-kit's frame stays, bare: its padding, fill and edge give way to Akyba's.
