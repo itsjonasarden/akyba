@@ -54,6 +54,7 @@ private struct WebPage: UIViewRepresentable {
         view.navigationDelegate = context.coordinator
         view.allowsBackForwardNavigationGestures = true
         page.view = view
+        context.coordinator.follow(view)
         view.load(URLRequest(url: url))
         return view
     }
@@ -64,7 +65,15 @@ private struct WebPage: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         let page: PageModel
+        /// The title can come after the page has, and change while it's open.
+        private var title: NSKeyValueObservation?
         init(page: PageModel) { self.page = page }
+
+        func follow(_ view: WKWebView) {
+            title = view.observe(\.title) { [page] view, _ in
+                MainActor.assumeIsolated { page.title = view.title ?? "" }
+            }
+        }
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { page.failed = false }
 
