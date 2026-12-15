@@ -10,8 +10,8 @@ the menu bar lists them all. ⌘⇧P finds any of them by name.
 - **Setup**, the first time Akyba opens on a Mac; someone who used Akyba before gets it once too, with only the steps they still need (an agent if none is ready, a repository if none was added, a tracker, permissions not yet given), and if nothing is missing, just the tour. On a new Mac it opens on what Akyba is for, in large type over Akyba's mark, with Get started (or Return) to go on; then one centred column of steps, Back and Continue at its foot, with Skip setup to leave it there. Your agents: Claude Code,
   Codex and Antigravity, each Ready, or Install or Log in, which runs the agent's own installer or
   login out of sight; the row says Installing… or Finish in your browser, and turns green when it's
-  done. If it didn't work the row says why, with Try again, and Show details opens the terminal it
-  ran in. That opens by itself when the command asks for something only you can type. A repository: Open
+  done. If it didn't work the row says why, with Try again, and Show log has what it printed, to
+  read and copy. A terminal shows there only while the command asks for something you have to type. A repository: Open
   folder…, or Clone from GitHub, which searches your own repositories, your organisations' and the
   ones you collaborate on as you type, the latest pushed first, and takes any owner/repository or
   GitHub link too; it clones into `~/Developer`, showing how far it is, and the repository picked
