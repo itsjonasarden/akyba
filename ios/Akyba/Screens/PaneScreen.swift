@@ -42,25 +42,14 @@ struct PaneScreen: View {
                     }
                 }
             }
-            if let pane {
+            if let pane, !tight {
                 DetailsRow(pane: pane, session: session)
                     .framesScreen()
                     .padding(.horizontal, Spacing.edge - 6)
                     // The header already leaves room under the name; its chips' own padding is enough.
                     .padding(.top, -Spacing.chip)
                     .padding(.bottom, Spacing.between)
-                if let limit = pane.details.limit ?? pane.details.nearLimit {
-                    LimitStrip(limit: limit, notNow: { session.limitNotNow(pane.id) }) { session.continueOn(pane.id, account: $0) }
-                        .framesScreen()
-                        .padding(.horizontal, Spacing.edge)
-                        .padding(.bottom, Spacing.between)
-                }
-                if let conflicts = session.changes[pane.id]?.conflicts, !conflicts.files.isEmpty {
-                    ConflictsStrip(conflicts: conflicts, agent: pane.agent) { session.resolveConflicts(pane.id) }
-                        .framesScreen()
-                        .padding(.horizontal, Spacing.edge)
-                        .padding(.bottom, Spacing.between)
-                }
+                if !short { strips(pane) }
             }
             Group {
                 if pane?.agent != nil && !chatUnavailable {
@@ -100,13 +89,17 @@ struct PaneScreen: View {
             .layoutPriority(-1)
             // Under the terminal, where a thumb reaches, the answers just above the message box.
             // They come first for VoiceOver: they're what the pane wants.
-            if let pane, let card = AnswerCard.kind(for: pane) {
-                AnswerCard(pane: pane, kind: card, session: session, labelled: pane.agent != nil && !chatUnavailable, most: height * (typeSize.isAccessibilitySize ? 0.36 : 0.5), tryAgain: {
-                    explained { session.message(String(localized: "Try again."), to: pane.id) }
-                }) { writing = true }
-                    .padding(.horizontal, Spacing.edge)
-                    .padding(.bottom, Spacing.between)
-                    .accessibilitySortPriority(2)
+            if let pane, !short {
+                answers(pane, most: height * (typeSize.isAccessibilitySize ? 0.36 : 0.5))
+            } else if let pane, !tight {
+                // A sideways phone has no room for all of these at once: they share what the message
+                // box leaves, the answers first, and scroll.
+                VStack(spacing: 0) {
+                    answers(pane, most: .infinity)
+                    strips(pane)
+                }
+                .modifier(ScrollsPast(height: .infinity, gives: true))
+                .accessibilitySortPriority(2)
             }
             if let receiving = session.receiving {
                 ProgressView(value: receiving.progress)
@@ -121,7 +114,7 @@ struct PaneScreen: View {
                     .padding(.horizontal, Spacing.edge)
                     .padding(.bottom, Spacing.between)
             }
-            if let pane, pane.agent != nil, !chatUnavailable {
+            if let pane, pane.agent != nil, !chatUnavailable, !tight {
                 AgentStatusLine(pane: pane, conversation: session.conversations[pane.id]) { agentsShown = nil; listsAgents = true }
                     .framesScreen()
                     .padding(.horizontal, Spacing.edge)
@@ -229,7 +222,41 @@ struct PaneScreen: View {
         }
     }
 
+    /// What the agent asks, with its answers.
+    @ViewBuilder private func answers(_ pane: Pane, most: CGFloat) -> some View {
+        if let card = AnswerCard.kind(for: pane) {
+            AnswerCard(pane: pane, kind: card, session: session, labelled: pane.agent != nil && !chatUnavailable, most: most, tryAgain: {
+                explained { session.message(String(localized: "Try again."), to: pane.id) }
+            }) { writing = true }
+                .padding(.horizontal, Spacing.edge)
+                .padding(.bottom, Spacing.between)
+                .accessibilitySortPriority(2)
+        }
+    }
+
+    /// The account's limit and the checkout's conflicts, when there are any.
+    @ViewBuilder private func strips(_ pane: Pane) -> some View {
+        if let limit = pane.details.limit ?? pane.details.nearLimit {
+            LimitStrip(limit: limit, notNow: { session.limitNotNow(pane.id) }) { session.continueOn(pane.id, account: $0) }
+                .framesScreen()
+                .padding(.horizontal, Spacing.edge)
+                .padding(.bottom, Spacing.between)
+        }
+        if let conflicts = session.changes[pane.id]?.conflicts, !conflicts.files.isEmpty {
+            ConflictsStrip(conflicts: conflicts, agent: pane.agent) { session.resolveConflicts(pane.id) }
+                .framesScreen()
+                .padding(.horizontal, Spacing.edge)
+                .padding(.bottom, Spacing.between)
+        }
+    }
+
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var heightClass
+
+    /// A phone on its side.
+    private var short: Bool { heightClass == .compact }
+    /// On its side with the keyboard up: the name, the conversation and the message box, no more.
+    private var tight: Bool { short && height < 260 }
 
     /// The screen's height, less the keyboard's when it's up.
     @State private var height: CGFloat = 800
@@ -701,6 +728,8 @@ private struct AnswerCard: View {
 /// As tall as what it holds up to `height`, and scrolling past it.
 private struct ScrollsPast: ViewModifier {
     let height: CGFloat
+    /// Whether it gets shorter still when there's less room than that.
+    var gives = false
     @State private var natural: CGFloat?
 
     func body(content: Content) -> some View {
@@ -708,7 +737,7 @@ private struct ScrollsPast: ViewModifier {
             content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { natural = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(height: natural.map { min($0, height) })
+        .frame(minHeight: gives ? 0 : natural.map { min($0, height) }, maxHeight: natural.map { min($0, height) })
     }
 }
 
