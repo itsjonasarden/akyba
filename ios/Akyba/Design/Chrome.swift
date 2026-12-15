@@ -318,6 +318,7 @@ struct Message<Actions: View>: View {
             Text(words)
                 .textStyle(.body)
                 .foregroundStyle(theme.palette.inkMuted.color)
+                .frame(maxWidth: Size.messageWidth)
 
             // One stack, so its buttons sit a control's gap apart rather than each taking the
             // space above meant for the whole group.
