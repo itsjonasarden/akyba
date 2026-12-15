@@ -333,8 +333,8 @@ impl StatusBar {
         )
     }
 
-    /// Each linked Mac: its name and how busy it is, its card as the pointer comes. A Mac that's
-    /// away shows its name faint, and says why on hover.
+    /// Each linked Mac: its name and how busy it is, as muted as the rest of the bar, its card as the
+    /// pointer comes. A Mac that's away is fainter still, and says why on hover.
     fn render_machines(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(machines) = cx.try_global::<crate::machines::Machines>() else { return Vec::new() };
         let shown: Vec<MachineChip> = machines
@@ -365,11 +365,7 @@ impl StatusBar {
                     .text_color(faint)
                     .when(open, |item| item.bg(theme::tone(tone::SEPARATOR)))
                     .child(chrome::icon("monitor", icon::SM, faint))
-                    .child(
-                        div()
-                            .text_color(theme::color(if linked { color::INK } else { color::INK_FAINT }))
-                            .child(name.clone()),
-                    )
+                    .child(name.clone())
                     .children(words.filter(|_| linked).map(|words| Self::heat_words(words, heat, faint)))
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         if *hovered {
