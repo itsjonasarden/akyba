@@ -35,11 +35,38 @@ struct MacScreen: View {
         .onChange(of: touring) { _, now in if !now { tourDone = true } }
         .onChange(of: session.panes.isEmpty) { _, empty in if !empty { startTour() } }
         .onAppear { if !session.panes.isEmpty { startTour() } }
-        // On an iPad the opened pane shows beside the list instead of over it.
-        .navigationDestination(item: sizeClass == .regular ? .constant(nil) : $model.opened) { link in
-            PaneScreen(session: session, paneID: link.id)
+        .navigationDestination(item: shown) { destination in
+            switch destination {
+            case .automations:
+                AutomationsScreen(session: session) { open($0) }
+            case .pane(let link):
+                PaneScreen(session: session, paneID: link.id)
+            }
         }
         .modifier(MacScreenEvents(screen: self))
+    }
+
+    /// What shows over this screen: one at a time, so a pane an automation opens takes its place. On an
+    /// iPad the opened pane shows beside the list instead.
+    private enum Destination: Hashable {
+        case automations
+        case pane(PaneLink)
+    }
+
+    private var shown: Binding<Destination?> {
+        Binding {
+            if automationsShown { return .automations }
+            return sizeClass == .regular ? nil : model.opened.map(Destination.pane)
+        } set: { destination in
+            guard destination == nil else { return }
+            if automationsShown { automationsShown = false } else { model.opened = nil }
+        }
+    }
+
+    /// Goes to a pane, from the automations too.
+    fileprivate func open(_ pane: String) {
+        automationsShown = false
+        model.opened = PaneLink(id: pane)
     }
 
     /// An iPad's width: the panes stay listed on the left, the opened one fills the rest; until one
@@ -105,22 +132,16 @@ extension MacScreen {
     @ViewBuilder fileprivate func events(_ content: some View) -> some View {
         content
         .akybaSheet(isPresented: $statsShown) { MacStatsSheet(session: session) }
-        .navigationDestination(isPresented: $automationsShown) {
-            AutomationsScreen(session: session) { pane in
-                automationsShown = false
-                model.opened = PaneLink(id: pane)
-            }
-        }
         .onChange(of: session.panes) { _, panes in model.openForTesting(panes) }
         // A tap on the Live Activity or a notification opens the pane it's about.
         .onOpenURL { url in
             if url.scheme == "akyba", url.host == "pane", let pane = url.pathComponents.last, session.pane(pane) != nil {
-                model.opened = PaneLink(id: pane)
+                open(pane)
             }
         }
         .onChange(of: session.openedPane) { _, pane in
             if let pane {
-                model.opened = PaneLink(id: pane)
+                open(pane)
                 session.openedPane = nil
             }
         }
