@@ -1,12 +1,13 @@
 # Vendored GPUI
 
 `gpui-pre`, `gpui-pre-apple` and `gpui-pre-macos` 0.3.9 from crates.io (Apache-2.0, see each
-crate's `LICENSE-APACHE`), with six patches: drop shadows that stay outside their element;
+crate's `LICENSE-APACHE`), with seven patches: drop shadows that stay outside their element;
 translucent layers that stack instead of adding up; lists that keep their items' heights as hints
 when their width changes, so a diff review scrolls; and glyphs sorted by small keys instead of
 moving each 112-byte glyph, which is cheaper on most frames; and open and save panels that
 macOS fails to make reported as errors instead of crashing; and an automated run that keeps
-its clipboard to itself and never comes forward.
+its clipboard to itself and never comes forward; and files dragged in right after typing, which
+land.
 The root `Cargo.toml` points Akyba at these copies with `[patch.crates-io]`; the workspace
 excludes them, so Akyba's lints and formatter leave them alone. `gpui-pre`'s examples were left
 out.
@@ -31,6 +32,8 @@ Every change is marked "Akyba's patch":
   itself, which GPUI does for every dropped file.
 - `gpui-pre-macos/src/gpui_macos.rs`: `#![allow(deprecated, dead_code)]`, so upstream's use of the
   deprecated `cocoa` crate doesn't print a thousand warnings on every build.
+- `gpui-pre/src/window.rs`: files dragged in from another app count as the mouse, so they land also
+  when the last thing done in Akyba was typing. Upstream ignored the drop until the mouse moved.
 - `gpui-pre/src/elements/list.rs`: when a list's width changes (its first frame included), items
   keep their last height as a hint instead of none. Unmeasured items without a hint count as zero
   high, which wiped the uniform row height gpui-component's diff gives before its first frame, so
