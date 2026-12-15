@@ -263,8 +263,8 @@ enum ControlColumn {
     static let width: CGFloat = 140
 }
 
-/// Akyba's switch, drawn as the Mac draws it: the word, then a square box whose block sits right
-/// and lit when on, left and dim when off.
+/// Akyba's switch, drawn as the Mac draws it: the word, then a box two knobs wide whose square knob
+/// sits right and lit when on, left and dim when off.
 struct Switch: View {
     @Environment(\.theme) private var theme
     let label: String
@@ -276,16 +276,17 @@ struct Switch: View {
                 Text(isOn ? String(localized: "On") : String(localized: "Off"))
                     .textStyle(.secondary)
                     .foregroundStyle(isOn ? theme.palette.ink.color : theme.palette.inkMuted.color)
-                // The Mac's proportions: a 52 by 22 box sunk to the ground, a 22 wide block in it.
+                // The Mac's: a 12 point square knob, 2 in from the edge of a box 32 by 16 sunk to the
+                // ground.
                 ZStack(alignment: isOn ? .trailing : .leading) {
                     Rectangle().fill(theme.palette.ground.color)
                     Rectangle().strokeBorder(Color.tone(Line.control), lineWidth: 1)
                     Rectangle()
                         .fill(isOn ? theme.palette.ink.color : Color.tone(Tone.strong))
-                        .frame(width: 22)
-                        .padding(3)
+                        .frame(width: 12, height: 12)
+                        .padding(2)
                 }
-                .frame(width: 52, height: 22)
+                .frame(width: 32, height: 16)
             }
             .frame(width: ControlColumn.width, alignment: .trailing)
             .frame(minHeight: Size.target)
