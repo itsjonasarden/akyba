@@ -87,8 +87,9 @@ struct MacScreen: View {
                     .environment(\.listToggle, ListToggle(hidden: listHidden) { listHidden.toggle() })
                     .id(shown)
                     .frame(maxWidth: .infinity)
-            } else {
-                Spacer(minLength: 0)
+            } else if !session.repos.isEmpty {
+                Message(icon: "square-terminal", tint: theme.palette.inkFaint.color, title: String(localized: "No panes open"), words: String(localized: "Start an agent or a terminal with + beside a repository.")) {}
+                    .frame(maxWidth: .infinity)
             }
         }
     }
