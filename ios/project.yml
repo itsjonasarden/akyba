@@ -17,7 +17,7 @@ settings:
     LOCALIZATION_PREFERS_STRING_CATALOGS: 'YES'
     STRING_CATALOG_GENERATE_SYMBOLS: 'YES'
     ENABLE_USER_SCRIPT_SANDBOXING: 'YES'
-    MARKETING_VERSION: '1.0.0'
+    MARKETING_VERSION: '1.0.1'
     CURRENT_PROJECT_VERSION: '1'
     DEVELOPMENT_TEAM: ''
 packages:
@@ -48,6 +48,8 @@ targets:
       path: Akyba/Info.plist
       properties:
         CFBundleDisplayName: Akyba
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         # Only HTTPS/TLS and CryptoKit (sealing our own pushes): exempt, so no export questions per build.
         ITSAppUsesNonExemptEncryption: false
@@ -117,6 +119,8 @@ targets:
       path: Widgets/Info.plist
       properties:
         CFBundleDisplayName: Akyba
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UIAppFonts:
           - Rajdhani-Medium.ttf
           - Rajdhani-SemiBold.ttf
@@ -138,6 +142,8 @@ targets:
       path: Notifications/Info.plist
       properties:
         CFBundleDisplayName: Akyba
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
