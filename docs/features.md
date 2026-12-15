@@ -370,7 +370,7 @@ tracker, New agent starts work you name, and the rest doesn't show up.
 
 ## Looks
 
-One theme, Cyberdeck: square panels with cut corners on a near-black ground, true greys, neon
+One theme, Cyberdeck: square panels on a near-black ground, true greys, neon
 signals and sharp icons. It follows macOS's appearance, or you pick light or dark (Settings →
 Appearance). Terminals tell programs
 which it is when they ask, so an agent's "Auto" theme matches, and switches with it.

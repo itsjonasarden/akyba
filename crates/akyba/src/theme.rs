@@ -274,7 +274,7 @@ pub trait TypeScale: gpui_kit::Styled + Sized {
 
 impl<T: gpui_kit::Styled> TypeScale for T {}
 
-/// A corner's radius in the current theme: square in Cyberdeck, which cuts its corners instead.
+/// A corner's radius in the current theme: none in Cyberdeck, whose corners are square.
 pub fn corner(radius: f32) -> Pixels {
     px(akyba_design::corner(radius))
 }

@@ -11,9 +11,9 @@ use akyba_core::agent_state::AgentState;
 use akyba_design::{Buttons, Choices, Corners, EmptyAreas, Icons, Look, Selection, Switch, Tabs, color, radius, space};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    Action, AnyElement, AnyView, App, Bounds, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathBuilder, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    canvas, div, point, prelude::FluentBuilder as _, px, size, svg,
+    Action, AnyElement, AnyView, App, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    svg,
 };
 
 use crate::theme::TypeScale as _;
@@ -130,9 +130,9 @@ pub mod line {
     }
 }
 
-/// A dot, a badge or a handle: square, as the theme cuts corners rather than rounding them.
+/// A dot, a badge or a handle: square, as the theme draws every corner.
 pub fn pill<E: gpui_kit::Styled>(element: E) -> E {
-    let Corners::Cut = look().corners;
+    let Corners::Square = look().corners;
     element
 }
 
@@ -272,121 +272,30 @@ pub fn state_mark(state: AgentState) -> gpui_kit::Div {
     }
 }
 
-/// How far along each edge the theme cuts a panel's corner, and a selection's or a button's.
-pub(crate) fn panel_cut() -> f32 {
-    look().panel_cut
-}
-
-pub(crate) fn control_cut() -> f32 {
-    look().control_cut
-}
-
-/// The corner Cyberdeck cuts: always the top right, as on the iPhone (panels, buttons, selections,
-/// menus); the status bar, along the window's foot, the bottom right.
-/// A row (a setting) has its bottom left cut and a raised notch along its top edge.
-#[derive(Clone, Copy)]
-pub enum Cut {
-    TopRight,
-    BottomRight,
-    Row,
-}
-
-/// `bounds` as a path with one corner cut `cut` pixels along each edge.
-/// `stroke` draws its outline that many pixels wide instead of filling it.
-fn cut_path(bounds: Bounds<Pixels>, cut: f32, corner: Cut, stroke: Option<f32>) -> Option<gpui_kit::Path<Pixels>> {
-    let (left, top) = (bounds.origin.x, bounds.origin.y);
-    let (right, bottom) = (left + bounds.size.width, top + bounds.size.height);
-    let cut = px(cut);
-    let points = match corner {
-        Cut::TopRight => vec![
-            point(left, top),
-            point(right - cut, top),
-            point(right, top + cut),
-            point(right, bottom),
-            point(left, bottom),
-        ],
-        Cut::BottomRight => vec![
-            point(left, top),
-            point(right, top),
-            point(right, bottom - cut),
-            point(right - cut, bottom),
-            point(left, bottom),
-        ],
-        Cut::Row => {
-            // The top edge sits 3px down, but for a raised stretch from 13px in to two thirds across.
-            let step = px(3.);
-            let notch_end = left + bounds.size.width * 0.68;
-            vec![
-                point(left, top + step),
-                point(left + px(10.), top + step),
-                point(left + px(13.), top),
-                point(notch_end, top),
-                point(notch_end + step, top + step),
-                point(right, top + step),
-                point(right, bottom),
-                point(left + cut, bottom),
-                point(left, bottom - cut),
-            ]
-        }
-    };
-    let mut path = stroke.map_or_else(PathBuilder::fill, |width| PathBuilder::stroke(px(width)));
-    path.move_to(points[0]);
-    for to in &points[1..] {
-        path.line_to(*to);
+/// A surface, laid under an element's children: `fill` inside a `width` edge of `edge` (no edge
+/// at 0), square as the theme draws every corner. A layer of its own rather than the element's
+/// border, so the edge sits inside the element's padding and takes no room from what it holds.
+pub fn surface(edge: gpui_kit::Hsla, fill: gpui_kit::Hsla, width: f32) -> gpui_kit::Div {
+    let Corners::Square = look().corners;
+    let layer = div().absolute().top_0().left_0().size_full().bg(fill);
+    if width >= 2. {
+        layer.border_2().border_color(edge)
+    } else if width > 0. {
+        layer.border_1().border_color(edge)
+    } else {
+        layer
     }
-    path.close();
-    path.build().ok()
 }
 
-/// A Cyberdeck surface, painted under an element's children: `fill` with one corner cut, inside a
-/// `width` edge of `edge`. Drawn, not styled, since GPUI's boxes only round their corners.
-pub fn cut_surface(edge: gpui_kit::Hsla, fill: gpui_kit::Hsla, width: f32, cut: f32, corner: Cut) -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
-            if let Some(path) = cut_path(bounds, cut, corner, None) {
-                window.paint_path(path, fill);
-            }
-            // The edge is stroked along a path inset by half its width, so it stays inside the
-            // bounds, and the fill under it can be translucent.
-            let half = width / 2.;
-            let inner = Bounds {
-                origin: point(bounds.origin.x + px(half), bounds.origin.y + px(half)),
-                size: size(bounds.size.width - px(width), bounds.size.height - px(width)),
-            };
-            if width > 0.
-                && let Some(path) = cut_path(inner, (cut - half * 0.41).max(0.), corner, Some(width))
-            {
-                window.paint_path(path, edge);
-            }
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
-}
-
-/// A card: an opaque content surface (a terminal pane, the editor) on the ground, square with its
-/// top right corner cut and a relative edge.
+/// A card: an opaque content surface (a terminal pane, the editor, the status bar) on the ground,
+/// square, with a relative edge.
 pub fn panel() -> gpui_kit::Div {
     lit_panel(None)
 }
 
 /// A panel with a status ring (`glow`): focused, your turn, or needs you. The panel's own edge
-/// takes the ring's colour, cut corner and all.
+/// takes the ring's colour.
 pub fn lit_panel(glow: Option<akyba_design::Shadows>) -> gpui_kit::Div {
-    lit_panel_cut(glow, Cut::TopRight)
-}
-
-/// A card with its cut on `corner`: the bottom right for the status bar, along the window's
-/// foot, as the cards above are cut at their top.
-pub fn card_cut(corner: Cut) -> gpui_kit::Div {
-    lit_panel_cut(None, corner).p_0()
-}
-
-fn lit_panel_cut(glow: Option<akyba_design::Shadows>, corner: Cut) -> gpui_kit::Div {
-    let Corners::Cut = look().corners;
     let ring = glow.and_then(|glow| glow.get().first()).map(|layer| theme::layers(&[*layer])[0].color);
     let edge = ring.unwrap_or_else(line::card);
     div()
@@ -398,22 +307,21 @@ fn lit_panel_cut(glow: Option<akyba_design::Shadows>, corner: Cut) -> gpui_kit::
         .min_h_0()
         .px(len(space::SPACE_1))
         .pt(len(space::SPACE_1))
-        .child(cut_surface(edge, theme::color(color::SURFACE), 1., panel_cut(), corner))
+        .child(surface(edge, theme::color(color::SURFACE), 1.))
         .overflow_hidden()
 }
 
-/// A setting's slab, in Settings and in an automation's detail: notched along its top, what it
-/// holds `SPACE_4` from all four edges, as you see it (compact ones `SPACE_2` above and below). Its words
+/// A setting's slab, in Settings and in an automation's detail: a faint square, what it holds
+/// `SPACE_4` from all four edges, as you see it (compact ones `SPACE_2` above and below). Its words
 /// go in `slab_words`, so the distance is to their letters rather than their line boxes.
 pub fn slab(compact: bool) -> gpui_kit::Div {
     let akyba_design::SettingRows::Slabs = look().setting_rows;
     let padding = len(if compact { space::SPACE_2 } else { space::SPACE_4 });
-    div()
-        .relative()
-        .pt(padding + px(3.)) // off-scale: the slab's top edge sits 3px under its notch
-        .pb(padding)
-        .px(len(space::SPACE_4))
-        .child(cut_surface(gpui_kit::transparent_black(), theme::tone(tone::FAINT), 0., 9., Cut::Row))
+    div().relative().py(padding).px(len(space::SPACE_4)).child(surface(
+        gpui_kit::transparent_black(),
+        theme::tone(tone::FAINT),
+        0.,
+    ))
 }
 
 /// A slab's words (its title, and the line under it), trimmed to their letters: the title's
@@ -473,9 +381,8 @@ pub fn raised<E: gpui_kit::Styled>(item: E, pressed: bool) -> E {
 /// usage card and dialogs stand on, a step up from the cards under it in both appearances, with a
 /// control's edge, so it reads over whatever is beneath.
 pub fn floating(element: gpui_kit::Div) -> gpui_kit::Div {
-    let Corners::Cut = look().corners;
-    // Square, its top right corner cut, with a stronger edge than a panel's since it floats.
-    element.relative().child(cut_surface(line::control(), floating_surface(), 1., 10., Cut::TopRight))
+    // A stronger edge than a panel's, since it floats.
+    element.relative().child(surface(line::control(), floating_surface(), 1.))
 }
 
 /// The one surface everything that floats is drawn on.
@@ -558,8 +465,7 @@ pub fn words_with_code(words: impl Into<SharedString>) -> gpui_kit::StyledText {
 
 /// One of several things that are each on or off (a schedule's days): a square as tall as a
 /// control, so a row of them reads as one control. On is the selection's ink outline and fill with
-/// ink words; off is the control's outline, bare, with muted words. Square, its corners uncut: at
-/// this size a cut on each would read as noise.
+/// ink words; off is the control's outline, bare, with muted words.
 pub fn toggle_chip(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -591,16 +497,15 @@ pub fn toggle_chip(
         .child(label.into())
 }
 
-/// The selection, under a selected item's children: an outline in ink round a faint fill,
-/// its top right corner cut, as a list marks the line you're on.
+/// The selection, under a selected item's children: an outline in ink round a faint fill, as a
+/// list marks the line you're on.
 pub fn selection() -> impl IntoElement {
-    cut_surface(theme::color(color::INK), theme::tone(tone::CONTROL), 1., control_cut(), Cut::TopRight)
+    surface(theme::color(color::INK), theme::tone(tone::CONTROL), 1.)
 }
 
-/// A notice's outline, under its children: a 1px edge in `edge` round no fill, its top right corner
-/// cut as a button's is, drawn as one stroke.
+/// A notice's outline, under its children: a 1px edge in `edge` round no fill, as a button's is.
 pub fn notice_outline(edge: gpui_kit::Hsla) -> impl IntoElement {
-    cut_surface(edge, gpui_kit::transparent_black(), 1., control_cut(), Cut::TopRight)
+    surface(edge, gpui_kit::transparent_black(), 1.)
 }
 
 /// The hover, under a clickable line's children: a quieter `selection`, shown only while
@@ -613,21 +518,7 @@ pub fn hover_outline(group: &'static str) -> impl IntoElement {
         .size_full()
         .invisible()
         .group_hover(group, gpui_kit::Styled::visible)
-        .child(cut_surface(line::control(), theme::tone(tone::FAINT), 1., control_cut(), Cut::TopRight))
-}
-
-/// A list line's hover fill where it sits `SPACE_1` inside a card's cut corner: the same fill,
-/// its own top right corner cut as a corner button's is, so the gap along the diagonal matches the
-/// gap along the top and the side. Shown only while the pointer is over the hover group `group`.
-pub fn hover_fill_under_cut(group: &'static str) -> impl IntoElement {
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .invisible()
-        .group_hover(group, gpui_kit::Styled::visible)
-        .child(cut_surface(gpui_kit::transparent_black(), theme::fill_hover(), 0., corner_button_cut(), Cut::TopRight))
+        .child(surface(line::control(), theme::tone(tone::FAINT), 1.))
 }
 
 /// A tab: one of a few views of the same place (Files and Changes, open files, repos): words over
@@ -726,15 +617,9 @@ pub fn dropdown_with(
         .cursor_pointer()
         .text_scale(text::LABEL)
         .text_color(theme::color(color::INK))
-        // Cut as every control is, its edge in ink while its list is open; lit under the pointer.
+        // Its edge in ink while its list is open; lit under the pointer.
         .group("dropdown-field")
-        .child(cut_surface(
-            if open { theme::color(color::INK) } else { line::control() },
-            theme::fill_control(),
-            1.,
-            control_cut(),
-            Cut::TopRight,
-        ))
+        .child(surface(if open { theme::color(color::INK) } else { line::control() }, theme::fill_control(), 1.))
         .child(hover_outline("dropdown-field"))
         .child(value)
         .child(icon("chevron-down", icon::SM, theme::color(color::INK_MUTED)))
@@ -930,7 +815,7 @@ pub fn input(state: &gpui_kit::Entity<gpui_kit::component::input::InputState>) -
     gpui_kit::Styled::h(gpui_kit::component::input::Input::new(state), len(CONTROL_HEIGHT))
 }
 
-/// An on/off switch: the word, then a cut box with a block that sits right and lit when on, left
+/// An on/off switch: the word, then a box with a block that sits right and lit when on, left
 /// and dim when off.
 pub fn switch(id: &'static str, on: bool, toggle: impl Fn(&bool, &mut Window, &mut App) + 'static) -> AnyElement {
     let Switch::Box = look().switch;
@@ -940,12 +825,10 @@ pub fn switch(id: &'static str, on: bool, toggle: impl Fn(&bool, &mut Window, &m
         .bottom(px(3.))
         .w(px(22.))
         .map(|block| if on { block.right(px(3.)) } else { block.left(px(3.)) })
-        .child(cut_surface(
+        .child(surface(
             gpui_kit::transparent_black(),
             if on { theme::color(color::INK) } else { theme::tone(tone::STRONG) },
             0.,
-            5.,
-            Cut::TopRight,
         ));
     div()
         .id(id)
@@ -966,7 +849,7 @@ pub fn switch(id: &'static str, on: bool, toggle: impl Fn(&bool, &mut Window, &m
                 .relative()
                 .w(px(52.))
                 .h(px(22.))
-                .child(cut_surface(line::control(), theme::color(color::SURFACE), 1., 6., Cut::TopRight))
+                .child(surface(line::control(), theme::color(color::SURFACE), 1.))
                 .child(block),
         )
         .on_click(move |_, window, cx| toggle(&!on, window, cx))
@@ -1015,37 +898,22 @@ pub fn icon_button(id: impl Into<ElementId>, name: &str, quiet: bool) -> gpui_ki
         .child(icon(name, icon::MD, theme::color(if quiet { color::INK_MUTED } else { color::INK })))
 }
 
-/// The cut of a button inset `SPACE_1` into a panel's cut corner, so the gap along the diagonal is
-/// as wide as along the top and the side: the panel's cut, less the inset on both edges, plus the
-/// inset measured across the diagonal.
-fn corner_button_cut() -> f32 {
-    panel_cut() - (2. - std::f32::consts::SQRT_2) * space::SPACE_1
-}
-
-/// A quiet icon button in a panel's top right corner, the last of its strip. The panel's corner is
-/// cut, so the button's fill (under the pointer, or `pressed` while its menu is
-/// open) has its top right corner cut along the same diagonal instead of poking past it.
+/// A quiet icon button in a panel's top right corner, the last of its strip: filled under the
+/// pointer, or while `pressed` (its menu open).
 pub fn corner_button(id: impl Into<ElementId>, name: &str, pressed: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let Corners::Cut = look().corners;
-    let fill = if pressed { theme::fill_pressed() } else { theme::fill_hover() };
     div()
         .id(id)
-        .relative()
-        .group("corner-button")
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
         .size(len(CONTROL_HEIGHT))
+        .rounded(theme::corner(radius::RADIUS_SM))
         .cursor_pointer()
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .when(!pressed, |under| under.invisible().group_hover("corner-button", gpui_kit::Styled::visible))
-                .child(cut_surface(gpui_kit::transparent_black(), fill, 0., corner_button_cut(), Cut::TopRight)),
+        .map(
+            |button| {
+                if pressed { button.bg(theme::fill_pressed()) } else { button.hover(|s| s.bg(theme::fill_hover())) }
+            },
         )
         .child(icon(name, icon::MD, theme::color(color::INK_MUTED)))
 }
@@ -1075,8 +943,8 @@ pub fn quiet_button(
         .child(label.into())
 }
 
-/// A text button with an optional shortcut: an outline with its corner cut, lit under the
-/// pointer. `primary` is the one action a view is for, in blue.
+/// A text button with an optional shortcut: an outline, lit under the pointer. `primary` is the
+/// one action a view is for, in blue.
 pub fn button(
     id: impl Into<ElementId>,
     label: impl Into<gpui_kit::SharedString>,
@@ -1106,7 +974,7 @@ pub fn button(
                     .relative()
                     .group("outline-button")
                     .text_color(theme::color(color::INK))
-                    .child(cut_surface(line::control(), theme::tone(tone::WASH), 1., control_cut(), Cut::TopRight))
+                    .child(surface(line::control(), theme::tone(tone::WASH), 1.))
                     .child(hover_outline("outline-button"))
             }
         })
@@ -1115,22 +983,14 @@ pub fn button(
         .children(shortcut.map(|keys| div().flex_none().font_weight(FontWeight::NORMAL).text_color(hint).child(keys)))
 }
 
-/// The surface of the one primary action: a blue outline round a faint blue fill, its corner cut.
-/// A split button lays its parts on one surface, so the outline runs round both.
+/// The surface of the one primary action: a blue outline round a faint blue fill. A split
+/// button lays its parts on one surface, so the outline runs round both.
 pub fn primary_surface<E: gpui_kit::Styled + gpui_kit::ParentElement>(element: E) -> E {
-    primary_surface_cut(element, Cut::TopRight)
-}
-
-/// `primary_surface` with its cut on `corner`: the top right for New agent, which sits in
-/// the window's top right corner, above panels cut there too.
-pub fn primary_surface_cut<E: gpui_kit::Styled + gpui_kit::ParentElement>(element: E, corner: Cut) -> E {
     let Buttons::Outline = look().buttons;
-    element.relative().text_color(primary_ink()).child(cut_surface(
+    element.relative().text_color(primary_ink()).child(surface(
         theme::color(color::BLUE),
         theme::color(color::BLUE_VIVID).opacity(0.16),
         1.,
-        control_cut(),
-        corner,
     ))
 }
 
@@ -1166,13 +1026,7 @@ pub fn danger_button_with(
         .text_scale(text::LABEL)
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::color(color::RED))
-        .child(cut_surface(
-            theme::color(color::RED),
-            theme::color(color::RED).opacity(0.08),
-            1.,
-            control_cut(),
-            Cut::TopRight,
-        ))
+        .child(surface(theme::color(color::RED), theme::color(color::RED).opacity(0.08), 1.))
         .child(hover_outline("danger-button"))
         .children(mark.map(|mark| icon(mark, icon::SM, theme::color(color::RED))))
         .child(label.into())
@@ -1252,8 +1106,7 @@ pub fn dialog_surface() -> gpui_kit::Hsla {
 }
 
 /// A dialog, `width` wide, titled `title`, holding `content`. Akyba draws the frame itself, since
-/// gpui-kit's can only round: an edge with its top right corner cut, the title, and a close button
-/// in that corner.
+/// gpui-kit's is its own: a square edge, the title, and a close button in the top right corner.
 pub fn dialog(
     dialog: gpui_kit::component::dialog::Dialog,
     title: impl Into<SharedString>,
@@ -1262,14 +1115,13 @@ pub fn dialog(
 ) -> gpui_kit::component::dialog::Dialog {
     use gpui_kit::component::WindowExt as _;
     let dialog = dialog.entrance(gpui_kit::component::dialog::DialogEntrance::None).w(px(width));
-    let Corners::Cut = look().corners;
     let frame = div()
         .relative()
         .flex()
         .flex_col()
         .gap(len(space::SPACE_3))
         .p(len(space::SPACE_5))
-        .child(cut_surface(line::control(), dialog_surface(), 1., panel_cut(), Cut::TopRight))
+        .child(surface(line::control(), dialog_surface(), 1.))
         .child(
             div()
                 .flex()

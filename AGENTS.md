@@ -58,10 +58,10 @@ Akyba has a design system, and the code follows it. Full rules in
   mode, white in dark, at a low alpha.
 - **Colour has a job or it isn't there.** Blue: working, focus, the primary action. Orange: needs
   you. Green: your turn. Red: errors, always with words. Everything else is neutral.
-- **One theme, Cyberdeck, and the setup for more.** Square panels with their corners cut, opaque,
-  true greys. The sidebar, panes and editor are cards (`chrome::panel`, `chrome::card`); controls
-  that belong together sit in a `chrome::track`. A component draws the version its theme asks for,
-  so a new theme is one more entry in `design/tokens.json`; see the design system.
+- **One theme, Cyberdeck, and the setup for more.** Square panels, opaque, true greys. The sidebar,
+  panes and editor are cards (`chrome::panel`, `chrome::card`); controls that belong together sit
+  in a `chrome::track`. A component draws the version its theme asks for, so a new theme is one
+  more entry in `design/tokens.json`; see the design system.
 - **Density:** controls are 28px tall (`chrome::CONTROL_HEIGHT`), cards 4px apart, padded 4px.
   Weights 400 for text, 500 for controls and names; semibold only in headlines.
 - **Icon buttons have a tooltip** saying what they do: `chrome::tip(..)`, or `chrome::tip_for(..,

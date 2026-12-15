@@ -607,9 +607,9 @@ impl Render for StatusBar {
                 .child(name)
                 .tooltip(chrome::tip(tip))
         });
-        chrome::card_cut(chrome::Cut::BottomRight)
+        chrome::card()
             // Where the tour finds the bar.
-            .child(crate::tour::on_panel_at("status-bar", chrome::Cut::BottomRight))
+            .child(crate::tour::on_panel("status-bar"))
             .flex_row()
             .flex_none()
             .items_center()

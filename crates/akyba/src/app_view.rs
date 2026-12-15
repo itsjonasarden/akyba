@@ -159,14 +159,7 @@ impl AppView {
                 .pb(len(space::SPACE_3) + px(2.))
                 .rounded(theme::corner(radius::RADIUS_SM))
                 .cursor_pointer()
-                .map(|row| {
-                    // The first line sits under the card's cut corner: a square fill would cross it.
-                    if index == 0 {
-                        row.relative().group("recent-line").child(chrome::hover_fill_under_cut("recent-line"))
-                    } else {
-                        row.hover(|s| s.bg(theme::fill_hover()))
-                    }
-                })
+                .hover(|s| s.bg(theme::fill_hover()))
                 .child(chrome::icon("folder", icon::LG, theme::color(color::INK_MUTED)))
                 .child(
                     div()

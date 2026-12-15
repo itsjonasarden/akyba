@@ -15,7 +15,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled, Window, WindowId, canvas, div, px,
 };
 
-use crate::chrome::{self, Cut};
+use crate::chrome;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 
@@ -88,11 +88,11 @@ const STOPS: [Stop; 11] = [
 /// The simulator stop is about Xcode's simulators: it shows only on a Mac that has Xcode.
 const SIMULATOR_STOP: &str = "pane-menu";
 
-/// How the outline meets a part: on the part's own edge (a card's, a button's), with its cut, or
-/// 4px round a part with no edge of its own (the tabs, the counts).
+/// How the outline meets a part: on the part's own edge (a card's, a button's), or 4px round a
+/// part with no edge of its own (the tabs, the counts).
 #[derive(Clone, Copy)]
 enum Fit {
-    Edge(f32, Cut),
+    Edge,
     Around,
 }
 
@@ -270,19 +270,14 @@ pub fn target(key: &'static str) -> impl IntoElement {
     noted(key, Fit::Around)
 }
 
-/// The same, inside a card cut at its top right: the outline is the card's own edge.
+/// The same, inside a card: the outline is the card's own edge.
 pub fn on_panel(key: &'static str) -> impl IntoElement {
-    noted(key, Fit::Edge(chrome::panel_cut(), Cut::TopRight))
-}
-
-/// The same, inside the status bar's card, cut at its bottom right.
-pub fn on_panel_at(key: &'static str, corner: Cut) -> impl IntoElement {
-    noted(key, Fit::Edge(chrome::panel_cut(), corner))
+    noted(key, Fit::Edge)
 }
 
 /// The same, over a button: the outline is the button's own edge.
 pub fn on_control(key: &'static str) -> impl IntoElement {
-    noted(key, Fit::Edge(chrome::control_cut(), Cut::TopRight))
+    noted(key, Fit::Edge)
 }
 
 fn noted(key: &'static str, fit: Fit) -> impl IntoElement {
@@ -374,16 +369,15 @@ fn lit_layer(card: AnyElement, lit: Option<(Bounds<Pixels>, Fit)>, view: gpui_ki
     let scrim = theme::color(color::SCRIM);
     let mut layer = div().id("tour").absolute().top_0().left_0().size_full().occlude();
     let lit = lit.map(|(part, fit)| {
-        // On the part's own edge, its cut and all; or a fixed 4px round it, the cut grown to match.
-        let (bounds, cut, corner) = match fit {
-            Fit::Edge(cut, corner) => (part, cut, corner),
+        // On the part's own edge, or a fixed 4px round it.
+        let bounds = match fit {
+            Fit::Edge => part,
             Fit::Around => {
                 let room = px(space::SPACE_1);
-                let grown = Bounds::from_corners(
+                Bounds::from_corners(
                     gpui_kit::point(part.left() - room, part.top() - room),
                     gpui_kit::point(part.right() + room, part.bottom() + room),
-                );
-                (grown, chrome::control_cut() + (2. - std::f32::consts::SQRT_2) * space::SPACE_1, Cut::TopRight)
+                )
             }
         };
         layer = std::mem::replace(&mut layer, div().id("tour"))
@@ -398,14 +392,7 @@ fn lit_layer(card: AnyElement, lit: Option<(Bounds<Pixels>, Fit)>, view: gpui_ki
                     .top(bounds.top())
                     .w(bounds.size.width)
                     .h(bounds.size.height)
-                    .child(corner_dim(cut, corner, scrim))
-                    .child(chrome::cut_surface(
-                        theme::color(color::BLUE),
-                        gpui_kit::transparent_black(),
-                        2.,
-                        cut,
-                        corner,
-                    )),
+                    .child(chrome::surface(theme::color(color::BLUE), gpui_kit::transparent_black(), 2.)),
             );
         bounds
     });
@@ -413,40 +400,6 @@ fn lit_layer(card: AnyElement, lit: Option<(Bounds<Pixels>, Fit)>, view: gpui_ki
         layer = layer.child(div().absolute().top_0().left_0().size_full().bg(scrim));
     }
     layer.child(placed(card, lit, view)).into_any_element()
-}
-
-/// The dim in the corner the outline cuts off, so everything outside the blue line is dimmed. It
-/// reaches a pixel under the line, which covers the seam.
-fn corner_dim(cut: f32, corner: Cut, scrim: gpui_kit::Hsla) -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
-            let cut = px(cut + 1.);
-            let (right, top, bottom) = (bounds.right(), bounds.top(), bounds.bottom());
-            let points = match corner {
-                Cut::BottomRight => [
-                    gpui_kit::point(right, bottom - cut),
-                    gpui_kit::point(right, bottom),
-                    gpui_kit::point(right - cut, bottom),
-                ],
-                _ => {
-                    [gpui_kit::point(right - cut, top), gpui_kit::point(right, top), gpui_kit::point(right, top + cut)]
-                }
-            };
-            let mut path = gpui_kit::PathBuilder::fill();
-            path.move_to(points[0]);
-            path.line_to(points[1]);
-            path.line_to(points[2]);
-            path.close();
-            if let Ok(path) = path.build() {
-                window.paint_path(path, scrim);
-            }
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
 }
 
 /// Stop 4 when no pane has an agent yet.
@@ -661,7 +614,7 @@ fn callout(title: &'static str, body: &'static str, at: Option<(usize, usize, Sh
         .flex_col()
         .gap(len(space::SPACE_3))
         .p(len(space::SPACE_5))
-        .child(chrome::cut_surface(theme::color(color::BLUE), chrome::floating_surface(), 1., 9., Cut::TopRight))
+        .child(chrome::surface(theme::color(color::BLUE), chrome::floating_surface(), 1.))
         .child(
             // The usual tour card: its close at the top right, where it is at the bottom left, the
             // way on at the bottom right.

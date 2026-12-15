@@ -68,8 +68,8 @@ pub enum Appearance {
 /// How a theme draws its corners.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Corners {
-    /// Square, with a corner cut off panels, selections and buttons.
-    Cut,
+    /// Square: nothing cut, nothing rounded.
+    Square,
 }
 
 /// What shows between the cards.
@@ -95,7 +95,7 @@ pub enum Tabs {
 /// How a chosen track item shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Selection {
-    /// An ink outline round a faint fill, its corner cut.
+    /// An ink outline round a faint fill.
     Outline,
 }
 
@@ -114,7 +114,7 @@ pub enum Switch {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Buttons {
-    /// An outline with its corner cut; the primary one blue, its words blue too.
+    /// An outline; the primary one blue, its words blue too.
     Outline,
 }
 
@@ -127,7 +127,7 @@ pub enum Menus {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingRows {
-    /// Each setting its own slab, notched along its top.
+    /// Each setting its own slab.
     Slabs,
 }
 
@@ -174,9 +174,6 @@ pub struct Look {
     /// The interface's font family; code stays in [`font::MONO`].
     pub sans: &'static str,
     pub corners: Corners,
-    /// How far along each edge a panel's corner is cut, and a selection's or a button's.
-    pub panel_cut: f32,
-    pub control_cut: f32,
     /// The gap between cards, and round the window's edge.
     pub card_gap: f32,
     /// The width a setting's control is given, right-aligned, so the words beside every control
@@ -216,10 +213,10 @@ pub fn set_theme(id: &str) {
     THEME.store(index(id).or_else(|| index(DEFAULT_THEME)).unwrap_or(0), Ordering::Relaxed);
 }
 
-/// A corner's radius in the current theme: square, as corners are cut (the app draws the cuts
-/// itself). The radius tokens stay for a theme that rounds them.
+/// A corner's radius in the current theme: none, as its corners are square. The radius tokens
+/// stay for a theme that rounds them.
 pub fn corner(radius: f32) -> f32 {
-    let Corners::Cut = look().corners;
+    let Corners::Square = look().corners;
     let _ = radius;
     0.0
 }

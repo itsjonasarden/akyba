@@ -7927,7 +7927,7 @@ impl Workspace {
             .when(open, |part| part.bg(theme::tone(tone::SEPARATOR)))
             .child(chrome::icon("chevron-down", icon::MD, chrome::primary_ink()))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(OpenMenu::NewAgent, cx)));
-        chrome::primary_surface_cut(div(), chrome::Cut::TopRight)
+        chrome::primary_surface(div())
             .flex()
             .items_center()
             .h(height)

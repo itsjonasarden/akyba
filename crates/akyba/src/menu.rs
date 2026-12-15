@@ -336,7 +336,7 @@ pub fn lines_with(
                 .rounded(theme::corner(radius::RADIUS_SM))
                 .cursor_pointer()
                 .map(|line| {
-                    // As a choice list: the line under the pointer outlined, its corner cut.
+                    // As a choice list: the line under the pointer outlined.
                     let akyba_design::Menus::Outline = chrome::look().menus;
                     line.relative().group("menu-line").child(chrome::hover_outline("menu-line"))
                 })

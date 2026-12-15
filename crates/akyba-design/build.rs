@@ -262,13 +262,11 @@ fn looks(tokens: &Value, themes: &[Value]) -> String {
         })
         .collect();
         looks.push(format!(
-            "Look {{ id: {:?}, name: {:?}, description: {:?}, sans: font::{}, panel_cut: {:?}, control_cut: {:?}, card_gap: {:?}, control_column: {:?}, icon_swaps: &[{}], focus: color::{}, {} }}",
+            "Look {{ id: {:?}, name: {:?}, description: {:?}, sans: font::{}, card_gap: {:?}, control_column: {:?}, icon_swaps: &[{}], focus: color::{}, {} }}",
             text("id"),
             text("name"),
             text("description"),
             const_name(text("font")),
-            number("panelCut"),
-            number("controlCut"),
             spacing[text("cardGap")],
             number("controlColumn"),
             theme["iconSwaps"]
