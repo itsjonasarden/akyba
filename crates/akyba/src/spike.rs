@@ -51,6 +51,10 @@
 //!   first automation there, and pauses it), with "Run in a fresh worktree" on when
 //!   `AKYBA_AUTOMATIONS_FRESH=1`.
 //! - `AKYBA_HELP=1` opens the Help menu; `AKYBA_TAKE_TOUR=1` sends Help → Take the tour.
+//! - `AKYBA_GH=ready|signed-out|missing|loading|offline|empty` is what `gh` says in setup's
+//!   repository step (an automated run never asks the real one), `AKYBA_CLONE_OPEN=1` unfolds Clone
+//!   from GitHub, `AKYBA_GH_QUERY` is typed in it, `AKYBA_GH_CLONING=acme/acme-web=45` is part way
+//!   through one.
 //! - `AKYBA_ONBOARDING=agents` shows setup on that step; a fresh `AKYBA_USER_DATA` shows it from the start.
 //! - `AKYBA_SETTINGS_SCROLL=1` scrolls the Settings section shown to its end.
 //! - `AKYBA_FAKE_BATTERY=9,battery,45` gives the made-up Mac (`AKYBA_FAKE_STATS`) that battery: its

@@ -12,6 +12,7 @@ mod changes_view;
 mod chrome;
 mod cleanup_view;
 mod clickup;
+mod clone_view;
 mod context_view;
 mod dock;
 mod editor_view;

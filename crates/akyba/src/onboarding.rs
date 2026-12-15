@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 use akyba_core::agents::Agent;
 use akyba_design::{color, icon, space, text};
 use akyba_terminal::view::TerminalView;
-use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _, FontWeight,
@@ -19,9 +18,11 @@ use gpui_kit::{
     Styled, Subscription, WeakEntity, Window, div, px,
 };
 
+use akyba_core::github_repos::Gh;
 use akyba_core::onboarding::Plan;
 
 use crate::chrome;
+use crate::clone_view::{CloneView, Cloned};
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 use crate::workspace::Workspace;
@@ -147,9 +148,11 @@ pub struct Setup {
     /// The repository picked, opened behind setup.
     project: Option<PathBuf>,
     workspace: Option<WeakEntity<Workspace>>,
-    /// The repository to clone (`owner/repo`), and what cloning said.
-    clone: Entity<InputState>,
-    cloning: Option<String>,
+    /// Cloning one from GitHub, and whether it's unfolded under its button.
+    clone: Entity<CloneView>,
+    cloning: bool,
+    /// The command that installs `gh` was copied.
+    copied: bool,
     focus: FocusHandle,
     _activation: Subscription,
 }
@@ -167,7 +170,18 @@ impl Setup {
                 crate::permissions::refresh(cx);
             }
         });
-        let clone = cx.new(|cx| InputState::new(window, cx).placeholder("owner/repository"));
+        let clone = cx.new(|cx| CloneView::new(window, cx));
+        cx.subscribe(&clone, |this, _, Cloned(folder), cx| this.pick(folder.clone(), cx)).detach();
+        // What its button does waits on where gh stands.
+        cx.observe(&clone, |_, _, cx| cx.notify()).detach();
+        // A spike unfolds it (`AKYBA_CLONE_OPEN=1`), once a made-up gh has answered.
+        if std::env::var_os("AKYBA_CLONE_OPEN").is_some() {
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let _ = this.update_in(cx, Self::toggle_clone);
+            })
+            .detach();
+        }
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         Self::watch(cx);
@@ -182,7 +196,8 @@ impl Setup {
             project,
             workspace: None,
             clone,
-            cloning: None,
+            cloning: false,
+            copied: false,
             focus,
             _activation: activation,
         }
@@ -325,10 +340,22 @@ impl Setup {
         cx.notify();
     }
 
+    /// A repository picked, opened or cloned: it's opened behind setup and shows on top of the step.
     fn pick(&mut self, project: PathBuf, cx: &mut Context<Self>) {
         self.project = Some(project.clone());
+        self.cloning = false;
         cx.emit(SetupEvent::Open(project));
-        self.forward(cx);
+        cx.notify();
+    }
+
+    fn toggle_clone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cloning = !self.cloning;
+        if self.cloning {
+            self.clone.update(cx, |clone, cx| clone.open(window, cx));
+        } else {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
     }
 
     fn pick_folder(window: &mut Window, cx: &mut Context<Self>) {
@@ -342,49 +369,6 @@ impl Setup {
             let Ok(Ok(Some(paths))) = paths.await else { return };
             let Some(project) = paths.into_iter().next() else { return };
             let _ = this.update(cx, |this, cx| this.pick(project, cx));
-        })
-        .detach();
-    }
-
-    /// Clones `owner/repo` with `gh` into ~/Developer, then picks it.
-    fn clone_repository(&mut self, cx: &mut Context<Self>) {
-        let wanted = self.clone.read(cx).value().trim().to_owned();
-        let Some(name) = wanted.rsplit('/').next().filter(|name| !name.is_empty()).map(str::to_owned) else { return };
-        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return };
-        let into = home.join("Developer").join(&name);
-        self.cloning = Some(format!("Cloning {wanted}…"));
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let target = into.clone();
-            let cloned = cx
-                .background_spawn(async move {
-                    if let Some(parent) = target.parent() {
-                        let _ = std::fs::create_dir_all(parent);
-                    }
-                    std::process::Command::new("gh")
-                        .args(["repo", "clone", &wanted])
-                        .arg(&target)
-                        .output()
-                        .map_err(|error| error.to_string())
-                        .and_then(|output| {
-                            if output.status.success() {
-                                Ok(())
-                            } else {
-                                Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
-                            }
-                        })
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| match cloned {
-                Ok(()) => {
-                    this.cloning = None;
-                    this.pick(into, cx);
-                }
-                Err(why) => {
-                    this.cloning = Some(format!("It didn't clone: {why}"));
-                    cx.notify();
-                }
-            });
         })
         .detach();
     }
@@ -453,71 +437,54 @@ impl Setup {
         rows.into_any_element()
     }
 
+    /// The repository picked, then the two ways to one: a folder on this Mac, or a clone from GitHub,
+    /// unfolded under its button. Without `gh` there's no cloning, and a line says what would.
     fn render_repository(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut recent = crate::settings::load().recent();
-        if let Some(project) = &self.project
-            && !recent.contains(project)
-        {
-            recent.insert(0, project.clone());
-        }
-        recent.truncate(4);
-        let list = (!recent.is_empty()).then(|| {
-            chrome::card()
-                .p(len(space::SPACE_4))
-                // The first name's ascenders sit lower in their line than a capital would: measured, so
-                // the ink is as far from the top as from the sides and the foot.
-                .pt(px(space::SPACE_4 - 2.5)) // off-scale: measured at 2x
-                .gap(len(space::SPACE_4))
-                .children(recent.into_iter().enumerate().map(|(index, project)| {
-                    let picked = project.clone();
-                    repository_row(index, &project)
-                        .on_click(cx.listener(move |this, _, _, cx| this.pick(picked.clone(), cx)))
-                }))
+        let gh = self.clone.read(cx).gh();
+        let can_clone = matches!(gh, Gh::SignedOut | Gh::Ready);
+        let open = chrome::button("open-folder", "Open folder…", false)
+            .tooltip(chrome::tip_for("Open a folder", crate::workspace::OpenProject))
+            .on_click(cx.listener(|_, _, window, cx| Self::pick_folder(window, cx)));
+        let clone = can_clone.then(|| {
+            chrome::button("clone", "Clone from GitHub", false)
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_clone(window, cx)))
         });
-        let gh = crate::github::known_ready();
         div()
             .flex()
             .flex_col()
             .gap(len(space::SPACE_4))
-            .children(list)
-            // Two ways in, each its own row: a folder on this Mac, or a clone from GitHub, its field
-            // and its button one height, from the column's left edge to its right.
+            .children(self.project.as_deref().map(|project| {
+                chrome::card()
+                    .p(len(space::SPACE_4))
+                    // The name's ascenders sit lower in their line than a capital would: measured, so
+                    // the ink is as far from the top as from the sides and the foot.
+                    .pt(px(space::SPACE_4 - 2.5)) // off-scale: measured at 2x
+                    .child(repository_row(project))
+            }))
+            .child(div().flex().child(chrome::button_group(space::SPACE_2, std::iter::once(open).chain(clone))))
+            .children((gh == Gh::Missing).then(|| self.render_no_gh(cx)))
+            .children((can_clone && self.cloning).then(|| self.clone.clone()))
+            .into_any_element()
+    }
+
+    /// What cloning from here takes, for someone without `gh`: its command to copy, never run for them.
+    fn render_no_gh(&self, cx: &mut Context<Self>) -> AnyElement {
+        const INSTALL: &str = "brew install gh";
+        div()
+            .flex()
+            .items_center()
+            .gap(len(space::SPACE_2))
+            .text_scale(text::META)
+            .text_color(theme::color(color::INK_FAINT))
+            .child(chrome::words_with_code(format!("To clone from GitHub here, install GitHub's gh: `{INSTALL}`")))
             .child(
-                div().flex().child(
-                    chrome::button("open-folder", "Open folder…", false)
-                        .tooltip(chrome::tip_for("Open a folder", crate::workspace::OpenProject))
-                        .on_click(cx.listener(|_, _, window, cx| Self::pick_folder(window, cx))),
-                ),
-            )
-            .when(gh, |ways| {
-                ways.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(len(space::SPACE_2))
-                        .child(
-                            div()
-                                .text_scale(text::META)
-                                .text_color(theme::color(color::INK_MUTED))
-                                .child("Or clone from GitHub"),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(len(space::SPACE_2))
-                                .child(div().flex_1().min_w_0().child(chrome::input(&self.clone)))
-                                .child(
-                                    chrome::button("clone", "Clone", false)
-                                        .on_click(cx.listener(|this, _, _, cx| this.clone_repository(cx))),
-                                ),
-                        ),
-                )
-            })
-            .children(
-                self.cloning
-                    .clone()
-                    .map(|said| div().text_scale(text::META).text_color(theme::color(color::INK_MUTED)).child(said)),
+                chrome::quiet_button("copy-install", if self.copied { "Copied" } else { "Copy" })
+                    .text_scale(text::META)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(INSTALL.to_owned()));
+                        this.copied = true;
+                        cx.notify();
+                    })),
             )
             .into_any_element()
     }
@@ -589,18 +556,17 @@ impl Setup {
 /// How tall the terminal under the agents is.
 const TERMINAL_HEIGHT: f32 = 180.; // off-scale: a dozen lines of an installer's output
 
-fn repository_row(index: usize, project: &Path) -> gpui_kit::Stateful<gpui_kit::Div> {
+/// The repository picked: its name, and where it is.
+fn repository_row(project: &Path) -> gpui_kit::Div {
     let name =
         project.file_name().map_or_else(|| project.display().to_string(), |name| name.to_string_lossy().into_owned());
     // On one line: home as ~, and a path too long for the column cut in its middle.
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let folder = akyba_core::shown_path::shown(project, home.as_deref(), FOLDER_CHARACTERS);
     div()
-        .id(("setup-repository", index))
         .flex()
         .items_center()
         .gap(len(space::SPACE_3))
-        .cursor_pointer()
         .child(chrome::icon("folder", icon::MD, theme::color(color::INK_MUTED)))
         .child(
             chrome::slab_words()
@@ -745,9 +711,10 @@ impl Render for Setup {
             .font_family(akyba_design::look().sans)
             .track_focus(&self.focus)
             .key_context("Setup")
-            .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
                 // Return goes on, unless a terminal or a field has the keys.
-                if event.keystroke.key == "enter" && this.running.is_none() {
+                let taken = this.running.is_some() || this.clone.read(cx).has_keys(window, cx);
+                if event.keystroke.key == "enter" && !taken {
                     this.forward(cx);
                 }
             }))

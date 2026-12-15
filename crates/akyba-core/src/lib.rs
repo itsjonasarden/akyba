@@ -23,6 +23,7 @@ pub mod fuzzy;
 pub mod git;
 pub mod git_graph;
 pub mod github_issues;
+pub mod github_repos;
 pub mod grid_scroll;
 pub mod groups;
 pub mod hunks;

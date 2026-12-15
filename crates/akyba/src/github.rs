@@ -2,9 +2,10 @@
 //! GitHub. Without `gh`, or outside a GitHub repository, there is simply no pull request.
 
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use akyba_core::github_issues;
+use akyba_core::github_repos::{self, Gh, Repo, Trouble};
 use akyba_core::open_pull_requests::{self, OpenPullRequest};
 use akyba_core::pull_request::{self, GH_FIELDS, GH_LIST_FIELDS, PullRequest};
 use akyba_core::tracker::Ticket;
@@ -65,15 +66,163 @@ pub fn review_notes(root: &Path, pr: &PullRequest) -> Option<pull_request::Revie
 /// Whether `gh` is there and signed in, asked once (off the main thread: it runs `gh`). A spike's
 /// made-up pull requests (`AKYBA_FAKE_PULL_REQUESTS=1`) count as signed in.
 pub fn ready() -> bool {
-    made_up() || *READY.get_or_init(|| gh(&GitHubIssues::home(), &["auth", "status"]).is_some())
+    let known = READY.lock().ok().and_then(|known| *known);
+    made_up()
+        || known.unwrap_or_else(|| {
+            let found = gh(&GitHubIssues::home(), &["auth", "status"]).is_some();
+            note_ready(found);
+            found
+        })
+}
+
+/// Notes whether `gh` is signed in: setup signs it in while Akyba runs.
+fn note_ready(ready: bool) {
+    if let Ok(mut known) = READY.lock() {
+        *known = Some(ready);
+    }
 }
 
 /// What `ready` found, without asking (for the main thread): false until it has been asked.
 pub fn known_ready() -> bool {
-    made_up() || READY.get().copied().unwrap_or(false)
+    made_up() || READY.lock().ok().and_then(|known| *known).unwrap_or(false)
 }
 
-static READY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+static READY: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
+
+/// What signs `gh` in: a one-time code and the browser, in the terminal it's run in.
+pub const SIGN_IN: &str = "gh auth login --hostname github.com --git-protocol https --web";
+
+/// What a spike stands in for `gh` when choosing a repository (`AKYBA_GH`: `missing`, `signed-out`,
+/// `loading`, `offline`, `empty`, or `ready`, what any automated run gets): never the real one.
+fn made_up_gh() -> Option<String> {
+    let wanted = std::env::var("AKYBA_GH").ok();
+    wanted.or_else(|| crate::spike::is_automated().then(|| "ready".to_owned()))
+}
+
+/// Where `gh` stands, asked of this Mac alone, so it says the same offline (off the main thread: it
+/// runs `gh`). The token it would print goes nowhere.
+pub fn standing() -> Gh {
+    match made_up_gh().as_deref() {
+        Some("missing") => return Gh::Missing,
+        Some("signed-out") => return Gh::SignedOut,
+        Some(_) => return Gh::Ready,
+        None => {}
+    }
+    let signed_in = gh_command(&GitHubIssues::home())
+        .args(["auth", "token", "--hostname", "github.com"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    match signed_in {
+        Ok(status) if status.success() => {
+            note_ready(true);
+            Gh::Ready
+        }
+        Ok(_) => Gh::SignedOut,
+        Err(_) => Gh::Missing,
+    }
+}
+
+/// A page of the person's repositories, from 1 (off the main thread: it runs `gh`).
+pub fn repositories(page: usize) -> Result<Vec<Repo>, Trouble> {
+    match made_up_gh().as_deref() {
+        Some("loading") => {
+            std::thread::sleep(std::time::Duration::from_mins(1));
+            return Ok(Vec::new());
+        }
+        Some("offline") => return Err(Trouble::Offline),
+        Some("empty") => return Ok(Vec::new()),
+        Some(_) => return Ok(if page == 1 { made_up_repositories() } else { Vec::new() }),
+        None => {}
+    }
+    let output = gh_command(&GitHubIssues::home())
+        .args(["api", &format!("{}&page={page}", github_repos::ENDPOINT), "--jq", "[.[] | {full_name, private}]"])
+        .output()
+        .map_err(|error| Trouble::Said(error.to_string()))?;
+    if !output.status.success() {
+        return Err(github_repos::trouble(&String::from_utf8_lossy(&output.stderr)));
+    }
+    github_repos::parse_page(&String::from_utf8_lossy(&output.stdout)).ok_or(Trouble::Said(String::new()))
+}
+
+fn made_up_repositories() -> Vec<Repo> {
+    [
+        ("acme", "acme-web", true),
+        ("acme", "acme-api", true),
+        ("acme", "acme-data", true),
+        ("sam-codes", "notes", false),
+        ("acme-labs", "web-kit", false),
+        ("acme", "design-tokens", false),
+        ("sam-codes", "dotfiles", true),
+        ("acme-labs", "charts", false),
+        ("acme", "infrastructure", true),
+        ("sam-codes", "photo-grid", false),
+    ]
+    .map(|(owner, name, private)| Repo { owner: owner.to_owned(), name: name.to_owned(), private })
+    .to_vec()
+}
+
+/// Clones `full` into `target`, saying how far it is, 0–100, as it goes (off the main thread). A
+/// folder that's that repository's already is left as it is, and that's fine.
+pub fn clone(full: &str, target: &Path, far: impl Fn(u8)) -> Result<(), String> {
+    if target.read_dir().is_ok_and(|mut entries| entries.next().is_some()) {
+        let origin = Command::new("git").arg("-C").arg(target).args(["remote", "get-url", "origin"]).output();
+        let same = origin.is_ok_and(|output| {
+            github_issues::repo_of_remote(&String::from_utf8_lossy(&output.stdout))
+                .is_some_and(|repo| repo.eq_ignore_ascii_case(full))
+        });
+        let home = GitHubIssues::home();
+        return if same {
+            Ok(())
+        } else {
+            let folder = akyba_core::shown_path::shown(target, Some(&home), 60);
+            Err(format!("{folder} is there already, with something else in it. Open it with Open folder…, or move it."))
+        };
+    }
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| format!("It didn't clone: {error}."))?;
+    }
+    let mut command = gh_command(&GitHubIssues::home());
+    // Nobody is there to answer a question git or ssh would ask: it fails and says why instead.
+    command.env("GIT_TERMINAL_PROMPT", "0");
+    if std::env::var_os("GIT_SSH_COMMAND").is_none() {
+        command.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+    }
+    let mut child = command
+        .args(["repo", "clone", full])
+        .arg(target)
+        .args(["--", "--progress"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("It didn't clone: {error}."))?;
+    // git redraws its line with a carriage return: each is a line here.
+    let mut said = String::new();
+    if let Some(stderr) = child.stderr.take() {
+        let mut line = Vec::new();
+        for byte in std::io::Read::bytes(std::io::BufReader::new(stderr)).map_while(Result::ok) {
+            if byte != b'\r' && byte != b'\n' {
+                line.push(byte);
+                continue;
+            }
+            let words = String::from_utf8_lossy(&line).into_owned();
+            line.clear();
+            if let Some(percent) = github_repos::progress(&words) {
+                far(percent);
+            } else {
+                said.push_str(&words);
+                said.push('\n');
+            }
+        }
+        said.push_str(&String::from_utf8_lossy(&line));
+    }
+    match child.wait() {
+        Ok(status) if status.success() => Ok(()),
+        _ => Err(github_repos::trouble(&said).clone_words()),
+    }
+}
 
 /// Who `gh` is signed in as. Settings and setup ask as they open, so GitHub's card can say what
 /// turning it on will do.
@@ -345,13 +494,18 @@ fn made_up_issues() -> Vec<Ticket> {
     ]
 }
 
-fn gh(root: &Path, args: &[&str]) -> Option<Output> {
+/// `gh`, run in `root`, never asking anything.
+fn gh_command(root: &Path) -> Command {
     let mut command = Command::new("gh");
-    command.args(args).current_dir(root);
+    command.current_dir(root);
     // Started from Finder, Akyba's own PATH lacks Homebrew's bin, where `gh` usually lives.
     let path =
         crate::LOGIN_PATH.get().cloned().unwrap_or_else(|| "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin".to_owned());
     command.env("PATH", path).env("GH_PROMPT_DISABLED", "1");
-    let output = command.output().ok()?;
+    command
+}
+
+fn gh(root: &Path, args: &[&str]) -> Option<Output> {
+    let output = gh_command(root).args(args).output().ok()?;
     output.status.success().then_some(output)
 }

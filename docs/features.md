@@ -10,8 +10,12 @@ the menu bar lists them all. ⌘⇧P finds any of them by name.
 - **Setup**, the first time Akyba opens on a Mac; someone who used Akyba before gets it once too, with only the steps they still need (an agent if none is ready, a repository if none was added, a tracker, permissions not yet given), and if nothing is missing, just the tour: one centred column of steps, Back and Continue at its foot, with Skip setup to leave it there. Your agents: Claude Code,
   Codex and Antigravity, each Ready, or Install or Log in, which runs the agent's own installer or
   login in a terminal under the rows, the command and its output in view; the row says Installing…
-  and turns green when it's done (or Didn't install, with Try again). A repository: a recent one,
-  Open folder…, or Clone from GitHub when `gh` is signed in. Your issues: connect a tracker, as
+  and turns green when it's done (or Didn't install, with Try again). A repository: Open
+  folder…, or Clone from GitHub, which searches your own repositories, your organisations' and the
+  ones you collaborate on as you type, the latest pushed first, and takes any owner/repository or
+  GitHub link too; it clones into `~/Developer`, showing how far it is, and the repository picked
+  stands on top. It goes through GitHub's `gh`: not signed in, Sign in runs `gh auth login` in a
+  terminal there and goes on by itself; without `gh`, a line says how to install it. Your issues: connect a tracker, as
   Settings → Integrations does, or later. Permissions: Notifications and Full Disk Access, as
   Settings → Permissions shows them; it has the rest. Done
   opens the repository and starts the tour. Setup left unfinished comes back on the next start.
