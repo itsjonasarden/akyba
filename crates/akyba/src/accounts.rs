@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use akyba_core::accounts::{self, Account, MAIN};
 use akyba_core::agents::Agent;
+use akyba_core::identity::{self, Identity, Unread};
 use gpui_kit::{App, AppContext as _, Global};
 
 use crate::settings::{self, Settings};
@@ -244,6 +245,154 @@ pub struct Logins(pub HashMap<(Agent, String), Login>);
 
 impl Global for Logins {}
 
+/// Who each account's login is, by agent and id, kept up with as it changes (`watch_identities`).
+#[derive(Default)]
+pub struct Identities(HashMap<(Agent, String), Seen>);
+
+/// An account's login as last read, and the time of the file it changes with then.
+#[derive(Clone, PartialEq, Eq)]
+struct Seen {
+    changed: Option<std::time::SystemTime>,
+    login: Option<Identity>,
+}
+
+impl Global for Identities {}
+
+/// Who `agent`'s account `id` is logged in as, once read.
+pub fn identity(agent: Agent, id: &str, cx: &App) -> Option<Identity> {
+    cx.try_global::<Identities>()?.0.get(&(agent, id.to_owned()))?.login.clone()
+}
+
+/// The account's email, when its agent gives one.
+pub fn email(agent: Agent, id: &str, cx: &App) -> Option<String> {
+    identity(agent, id, cx).and_then(|login| login.email).or_else(|| match login(agent, id, cx) {
+        Some(Login::As(email)) => email,
+        _ => None,
+    })
+}
+
+/// The names of `agent`'s other accounts that hold the same login as `id`, and so share its limits.
+pub fn same_login(agent: Agent, id: &str, settings: &Settings, cx: &App) -> Vec<String> {
+    let Some(login) = identity(agent, id, cx) else { return Vec::new() };
+    of(agent, settings)
+        .into_iter()
+        .filter(|other| other.id != id)
+        .filter(|other| identity(agent, &other.id, cx).is_some_and(|other| other.same_login(&login)))
+        .map(|other| other.name)
+        .collect()
+}
+
+/// Reads who an account is logged in as, of the agent or its account file. Off the main thread.
+///
+/// # Errors
+/// When it can't be read now.
+pub fn read_identity(agent: Agent, folder: Option<&std::path::Path>, path: &str) -> Result<Option<Identity>, Unread> {
+    match agent {
+        Agent::Claude => match identity::file(agent, folder).map(std::fs::read_to_string) {
+            Some(Ok(text)) => identity::claude(&text),
+            Some(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            _ => Err(Unread),
+        },
+        Agent::Codex => akyba_core::codex_usage::who(path, folder),
+        Agent::Antigravity => Ok(None),
+    }
+}
+
+/// How often the accounts' login files are looked at: a `/login` in a pane shows this soon.
+const LOGINS_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Keeps up with who each account is logged in as. An account whose login changed under Akyba (a
+/// `/login` in a pane) loses the limits read for the old one, and they're read again. Spikes make
+/// the logins up: one each, or the same for all (`AKYBA_FAKE_ACCOUNTS=same`).
+pub fn watch_identities(cx: &mut App) {
+    cx.set_global(Identities::default());
+    // A spike reads made-up files as the app would, when asked (`AKYBA_LOGINS_LIVE=1`).
+    if crate::spike::is_automated() && std::env::var_os("AKYBA_LOGINS_LIVE").is_none() {
+        let same = std::env::var("AKYBA_FAKE_ACCOUNTS").is_ok_and(|how| how == "same");
+        let settings = settings::load();
+        let fake = Agent::ALL.into_iter().filter(|agent| accounts::can_add(*agent)).flat_map(|agent| {
+            of(agent, &settings).into_iter().map(move |choice| {
+                let name = if same { "main".to_owned() } else { choice.name.to_lowercase() };
+                let login = Identity::new(None, Some(format!("{name}@example.com")));
+                ((agent, choice.id), Seen { changed: None, login })
+            })
+        });
+        cx.set_global(Identities(fake.collect()));
+        return;
+    }
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(LOGINS_EVERY).await;
+            let ready = cx.update(|cx| crate::agent_choice::ready(cx));
+            let known = cx.update(|cx| cx.global::<Identities>().0.clone());
+            let path = crate::lsp::login_path();
+            let found = cx.background_spawn(async move { read_changed(&ready, &known, &path) }).await;
+            if !found.is_empty() {
+                cx.update(|cx| logins_read(found, cx));
+            }
+        }
+    })
+    .detach();
+}
+
+/// The accounts whose login file changed since it was `known`, read again.
+fn read_changed(ready: &[Agent], known: &HashMap<(Agent, String), Seen>, path: &str) -> Vec<((Agent, String), Seen)> {
+    let settings = settings::load();
+    let mut found = Vec::new();
+    for agent in Agent::ALL.into_iter().filter(|agent| accounts::can_add(*agent)) {
+        for choice in of(agent, &settings) {
+            let folder = folder(agent, &choice.id, &settings);
+            let changed = identity::file(agent, folder.as_deref())
+                .and_then(|file| std::fs::metadata(file).ok())
+                .and_then(|file| file.modified().ok());
+            let key = (agent, choice.id);
+            let seen = known.get(&key);
+            // An agent that isn't here has nobody to ask, unless it was and has just logged out.
+            if seen.map_or(!ready.contains(&agent) && changed.is_none(), |seen| seen.changed == changed) {
+                continue;
+            }
+            // What can't be read now stays as it was, until the file changes again.
+            let login = read_identity(agent, folder.as_deref(), path)
+                .unwrap_or_else(|Unread| seen.and_then(|seen| seen.login.clone()));
+            found.push((key, Seen { changed, login }));
+        }
+    }
+    found
+}
+
+fn logins_read(found: Vec<((Agent, String), Seen)>, cx: &mut App) {
+    let mut changed = false;
+    for ((agent, id), seen) in found {
+        let key = (agent, id);
+        let was = cx.global_mut::<Identities>().0.insert(key.clone(), seen.clone());
+        let first = was.is_none();
+        let was = was.and_then(|was| was.login);
+        let same = match (&was, &seen.login) {
+            (Some(was), Some(now)) => was.same_login(now),
+            (was, now) => was.is_none() && now.is_none(),
+        };
+        if same {
+            continue;
+        }
+        let login = match &seen.login {
+            Some(login) => Login::As(login.email.clone()),
+            None => Login::LoggedOut,
+        };
+        cx.default_global::<Logins>().0.insert(key.clone(), login);
+        if !first {
+            changed = true;
+            crate::usage::forget(key.0, &key.1, cx);
+            for (_, workspace) in crate::workspace::all() {
+                workspace.update(cx, |workspace, cx| workspace.login_changed(key.0, &key.1, cx));
+            }
+        }
+    }
+    if changed {
+        crate::usage::refresh(true, cx);
+    }
+    cx.refresh_windows();
+}
+
 /// Asks each agent's accounts who they're logged in as, off the main thread; Settings shows it.
 /// Spikes make it up instead (`AKYBA_FAKE_ACCOUNTS`).
 pub fn refresh_logins(cx: &mut App) {
@@ -261,13 +410,8 @@ pub fn refresh_logins(cx: &mut App) {
     if std::env::var_os("AKYBA_FAKE_ACCOUNTS").is_some() || crate::spike::is_automated() {
         let fake = asked
             .into_iter()
-            .enumerate()
-            .map(|(index, (agent, id, _))| {
-                let email = match (agent, index) {
-                    (Agent::Codex, _) => None,
-                    (_, 0) => Some("sam@acme.com".to_owned()),
-                    _ => Some("sam@example.com".to_owned()),
-                };
+            .map(|(agent, id, _)| {
+                let email = email(agent, &id, cx);
                 ((agent, id), Login::As(email))
             })
             .collect();

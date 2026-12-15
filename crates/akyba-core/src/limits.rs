@@ -7,6 +7,7 @@ use chrono::{DateTime, TimeZone};
 use serde::{Deserialize, Serialize};
 
 use crate::agents::Agent;
+use crate::identity::Identity;
 use crate::usage::Limit;
 
 /// Where an account nearing a limit is worth a word: once nearly used, once almost gone.
@@ -376,6 +377,19 @@ impl Marks {
     }
 }
 
+/// Whether two readings are of one plan's windows: what they both have starts again at the same
+/// time, the 5-hour window apart, as two logins' may. A session still open on an old login hands on
+/// that login's limits; its windows tell.
+#[must_use]
+pub fn same_windows(one: &[Limit], other: &[Limit]) -> bool {
+    let mut common = one
+        .iter()
+        .filter(|limit| limit.label != "Session")
+        .filter_map(|a| Some((a.resets_at?, other.iter().find(|b| b.label == a.label)?.resets_at?)))
+        .peekable();
+    common.peek().is_some() && common.all(|(a, b)| a.abs_diff(b) < Marks::SAME_WINDOW)
+}
+
 /// One account on this Mac, as a pane looking for somewhere to carry on sees it.
 #[derive(Debug, Clone)]
 pub struct Standing {
@@ -390,6 +404,8 @@ pub struct Standing {
     pub shares_sessions: bool,
     /// Its plan's limits, when they're known.
     pub limits: Option<Vec<Limit>>,
+    /// Who it's logged in as, when that's known.
+    pub login: Option<Identity>,
 }
 
 /// Why a pane looks for somewhere else to carry on.
@@ -418,7 +434,7 @@ pub struct Choice {
 
 /// Who can carry on for `agent` on `account`: its other accounts that are ready and not used up
 /// (below 90% themselves when the move is only for being near), in the order Settings lists them,
-/// then each other agent that's ready and below 90%, on its default account or else its first that
+/// never one with the same login, then each other agent that's ready and below 90%, on its default account or else its first that
 /// has room. `session`: the pane's session is known, so it can be resumed.
 #[must_use]
 pub fn who_can(agent: Agent, account: &str, session: bool, all: &[Standing], why: Why, now: i64) -> Vec<Choice> {
@@ -426,10 +442,18 @@ pub fn who_can(agent: Agent, account: &str, session: bool, all: &[Standing], why
     let has_room = |standing: &&Standing| {
         standing.ready && standing.limits.as_ref().map_or(why == Why::Reached, |limits| most_used(limits, now) < nearly)
     };
-    let shares = all.iter().any(|one| one.agent == agent && one.account == account && one.shares_sessions);
+    let stopped = all.iter().find(|one| one.agent == agent && one.account == account);
+    let shares = stopped.is_some_and(|one| one.shares_sessions);
+    // An account with the same login has the same plan, so it ran out too.
+    let same_login = |one: &Standing| {
+        stopped
+            .and_then(|stopped| stopped.login.as_ref())
+            .zip(one.login.as_ref())
+            .is_some_and(|(stopped, other)| stopped.same_login(other))
+    };
     let mut choices: Vec<Choice> = all
         .iter()
-        .filter(|one| one.agent == agent && one.account != account)
+        .filter(|one| one.agent == agent && one.account != account && !same_login(one))
         .filter(|one| match why {
             Why::Reached => one.ready && one.limits.as_ref().is_none_or(|limits| used_up(limits, now).is_none()),
             Why::Near => has_room(one),
@@ -694,6 +718,7 @@ mod tests {
             ready: true,
             shares_sessions: true,
             limits: Some(vec![limit("Session", 10.), limit("Week", week)]),
+            login: None,
         }
     }
 
@@ -715,6 +740,32 @@ mod tests {
         let near = who_can(Agent::Claude, MAIN, true, &all, Why::Near, NOW);
         assert_eq!(names(&near), ["Codex"], "Work is near its own limit: no use moving there early");
         assert!(!who_can(Agent::Claude, MAIN, false, &all, Why::Reached, NOW)[0].resumes, "no session to resume");
+    }
+
+    #[test]
+    fn an_account_with_the_same_login_is_no_way_on() {
+        let login = |email: &str| Identity::new(None, Some(email.to_owned()));
+        let mut all = [
+            standing(Agent::Claude, MAIN, "Main", 100.),
+            // Not read since: the same plan, whatever it says.
+            standing(Agent::Claude, "a1", "Work", 10.),
+            standing(Agent::Claude, "b2", "Side", 10.),
+        ];
+        all[0].login = login("main@example.com");
+        all[1].login = login("main@example.com");
+        all[2].login = login("side@example.com");
+        for why in [Why::Reached, Why::Near] {
+            assert_eq!(names(&who_can(Agent::Claude, MAIN, true, &all, why, NOW)), ["Side"]);
+        }
+    }
+
+    #[test]
+    fn tells_an_old_logins_limits_by_their_windows() {
+        let old = vec![limit("Session", 10.), limit("Week", 100.)];
+        let week = |resets_at| vec![Limit { resets_at: Some(resets_at), ..limit("Week", 100.) }];
+        assert!(same_windows(&old, &week(NOW + 86_410)));
+        assert!(!same_windows(&old, &week(NOW + 3 * 86_400)), "the new login's own");
+        assert!(!same_windows(&old, &[limit("Session", 10.)]), "the 5-hour window alone doesn't tell");
     }
 
     #[test]

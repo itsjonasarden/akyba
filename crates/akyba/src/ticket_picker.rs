@@ -280,6 +280,8 @@ fn account_chip(workspace: &Entity<Workspace>, remote: bool, cx: &App) -> Option
             .map(|(index, account)| {
                 let weak = workspace.downgrade();
                 let is_default = account.id == default;
+                // Another Mac's are its own to know.
+                let email = (!remote).then(|| crate::accounts::email(agent, &account.id, cx)).flatten();
                 crate::chrome::dropdown_row_with(
                     ("account-chip-row", index),
                     None,
@@ -287,6 +289,7 @@ fn account_chip(workspace: &Entity<Workspace>, remote: bool, cx: &App) -> Option
                     account.id == picked,
                 )
                 .children(is_default.then(|| crate::chrome::tag("Default")))
+                .children(email.map(|email| crate::chrome::tag(email).text_scale(text::META)))
                 .on_click(move |_, window, cx| {
                     ACCOUNT_CHOOSING.set(false);
                     let id = account.id.clone();

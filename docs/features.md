@@ -62,7 +62,11 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   New agents start on the agent's default account; a pane resumes on the account it ran on, and so
   does a session resumed from Search sessions, which lists every account's sessions and says whose. An automation can run on an account of its own
   (its Account row), and a pane's ⋯ says which account its agent runs on.
-  Antigravity signs in once per Mac, so it has one.
+  Antigravity signs in once per Mac, so it has one. The limits card and New agent show each account's
+  email beside its name, when the agent gives one. When two accounts hold the same login (a `/login`
+  typed in a pane can do that), they share its limits: the card shows them once, as "Main and Work ·
+  same login", and Settings → Agents says so, with Log in to give the account its own again. Akyba
+  notices a login that changed in a pane within seconds and reads that account's limits afresh.
 - **At a limit**: when Claude Code, Codex or Antigravity stops at its account's limit, its pane says
   which one and when it resets, and offers to continue (never by itself) in a new pane in the same
   folder, the pane that stopped staying as it was. Another of the agent's accounts comes first, and

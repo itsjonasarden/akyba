@@ -799,20 +799,32 @@ impl SettingsView {
             Some(Login::As(Some(email))) if just => format!("{email}. {} is logged in.", account.name),
             Some(Login::As(Some(email))) => email.clone(),
         };
+        // Two accounts with one login are one plan: worth knowing before counting on the other.
+        let same = crate::accounts::same_login(agent, &account.id, settings, cx);
+        let detail = match same.as_slice() {
+            [] => detail,
+            _ if waiting => detail,
+            others => {
+                let others: Vec<&str> = others.iter().map(String::as_str).collect();
+                format!(
+                    "{detail} · same login as {}, so they share its limits",
+                    akyba_core::identity::shared_name(&others)
+                )
+            }
+        };
         let id = SharedString::from(format!("account-{}-{index}", agent.program()));
         let workspace = self.workspace.clone();
         let mut controls = div().flex().items_center().gap(len(space::SPACE_1));
-        if !main && !waiting && matches!(login, Some(Login::LoggedOut)) {
+        if !waiting && ((!main && matches!(login, Some(Login::LoggedOut))) || !same.is_empty()) {
             let folder = crate::accounts::folder(agent, &account.id, settings);
             let workspace = workspace.clone();
             let id_for_login = account.id.clone();
             controls = controls.child(
                 chrome::row_button(SharedString::from(format!("{id}-log-in")), "Log in", false).on_click(
                     move |_, window, cx| {
-                        let Some(folder) = folder.clone() else { return };
                         window.close_all_dialogs(cx);
                         let _ = workspace.update(cx, |workspace, cx| {
-                            workspace.log_in_account(agent, &id_for_login, &folder, window, cx);
+                            workspace.log_in_account(agent, &id_for_login, folder.as_deref(), window, cx);
                         });
                     },
                 ),
@@ -2079,7 +2091,7 @@ fn add_account(workspace: &WeakEntity<Workspace>, agent: Agent, window: &mut Win
                 window.close_all_dialogs(cx);
                 entity.update(cx, |workspace, cx| {
                     workspace.change_settings(|now| *now = settings, cx);
-                    workspace.log_in_account(agent, &id.id, &folder, window, cx);
+                    workspace.log_in_account(agent, &id.id, Some(&folder), window, cx);
                 });
             }
         };

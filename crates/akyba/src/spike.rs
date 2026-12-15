@@ -70,7 +70,7 @@
 //!   the tab count after each (`AKYBA_KEYS_AFTER` seconds in, else 2); `AKYBA_REBIND=new-tab=cmd-t` moves a shortcut first, as Settings
 //!   would. `AKYBA_SETTINGS_SECTION=keyboard` opens Settings on that section,
 //!   and `AKYBA_SETTINGS_SEARCH=text` searches it; `AKYBA_ADD_ACCOUNT=claude`
-//!   opens its Add account over it (`AKYBA_FAKE_ACCOUNTS=1` makes up who accounts are logged in as);
+//!   opens its Add account over it (`AKYBA_FAKE_ACCOUNTS=1` makes up who accounts are logged in as, `=same` one login for all);
 //!   `AKYBA_ACCOUNT_MENU=Work` opens that account's ⋯, `AKYBA_ACCOUNT_CHIP=1` New agent's account chip.
 //!   `AKYBA_CHOICE_OPEN=<id>` opens the dropdown with that id (`appearance`, `automation-agent`);
 //!   `AKYBA_AUTOMATION_MENU=1` opens the selected automation's ⋯.

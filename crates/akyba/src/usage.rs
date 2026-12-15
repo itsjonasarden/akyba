@@ -41,6 +41,11 @@ pub struct Usage {
     /// The plans of the accounts added in Akyba (Settings → Agents), by agent and account id: the
     /// main ones are above.
     pub accounts: std::collections::HashMap<(Agent, String), Option<Vec<Limit>>>,
+    /// The limits of logins an account no longer has: a session still open on one may hand them
+    /// on through its status line, and they're not the new login's.
+    old: std::collections::HashMap<(Agent, String), Vec<Limit>>,
+    /// Counts the logins that changed: a reading begun before one is of the old login.
+    logins: u64,
     read_at: Option<Instant>,
     /// When Claude Code was last asked, rather than its status line read.
     asked_claude_at: Option<Instant>,
@@ -106,7 +111,7 @@ fn warn(settings: &crate::settings::Settings, cx: &mut App) {
         let account = crate::accounts::shown_name(agent, &standing.account, settings)
             .map(|name| format!("{name} "))
             .unwrap_or_default();
-        let whose = crate::limits::whose(agent, &standing.account);
+        let whose = crate::limits::whose(agent, &standing.account, cx);
         let next = limits::who_can(agent, &standing.account, false, &standings, limits::Why::Near, now);
         let next = next.first().map(|next| format!(" You can continue in {}.", next.name)).unwrap_or_default();
         for limit in standing.limits.iter().flatten() {
@@ -211,6 +216,7 @@ pub fn refresh(now: bool, cx: &mut App) {
         return;
     }
     let may_ask_claude = now || usage.asked_claude_at.is_none_or(|at| at.elapsed() >= ASK_CLAUDE_EVERY);
+    let (old, logins) = (usage.old.clone(), usage.logins);
     cx.global_mut::<Usage>().reading = true;
     let path = crate::lsp::login_path();
     let added = added_accounts();
@@ -221,7 +227,13 @@ pub fn refresh(now: bool, cx: &mut App) {
                 // of date.
                 let codex = (akyba_core::codex_usage::read(&path, None), akyba_core::antigravity_usage::read(&path));
                 let now = u64::try_from(unix_now()).unwrap_or(0);
-                let main = match crate::status_line::recent_plan_limits(None, now) {
+                // What a status line was handed, unless by a session on a login the account left.
+                let handed = |id: &str, folder: Option<&std::path::Path>| {
+                    let old = old.get(&(Agent::Claude, id.to_owned()));
+                    crate::status_line::recent_plan_limits(folder, now)
+                        .filter(|handed| old.is_none_or(|old| !limits::same_windows(old, handed)))
+                };
+                let main = match handed(akyba_core::accounts::MAIN, None) {
                     Some(limits) => (Some(Some(limits)), false, codex),
                     None if may_ask_claude => (Some(usage::read(&path, None)), true, codex),
                     // Asked a few minutes ago: what it said stands until the next question.
@@ -232,9 +244,8 @@ pub fn refresh(now: bool, cx: &mut App) {
                 let others: Vec<(Account, Asked)> = added
                     .into_iter()
                     .map(|(agent, id, folder)| {
-                        let handed = || crate::status_line::recent_plan_limits(Some(&folder), now);
                         let limits = match agent {
-                            Agent::Claude if let Some(limits) = handed() => Some(Some(limits)),
+                            Agent::Claude if let Some(limits) = handed(&id, Some(&folder)) => Some(Some(limits)),
                             Agent::Claude if may_ask_claude => Some(usage::read(&path, Some(&folder))),
                             Agent::Codex => Some(akyba_core::codex_usage::read(&path, Some(&folder))),
                             _ => None,
@@ -248,6 +259,10 @@ pub fn refresh(now: bool, cx: &mut App) {
         cx.update(|cx| {
             let usage = cx.global_mut::<Usage>();
             usage.reading = false;
+            if usage.logins != logins {
+                // Some of it is of a login that has gone since: all of it is read again.
+                return refresh(true, cx);
+            }
             usage.read_at = Some(Instant::now());
             if asked {
                 usage.asked_claude_at = Some(Instant::now());
@@ -340,38 +355,46 @@ pub struct Plan {
     pub agent: Agent,
     /// The account's id, `akyba_core::accounts::MAIN` for the agent's own login.
     pub account: String,
-    /// Its name, when the agent has more than one account to tell apart.
+    /// Its name, when the agent has more than one account to tell apart: "Main and Work" when they
+    /// hold one login, and so one plan.
     pub name: Option<String>,
+    /// The other accounts with the same login, by id.
+    pub also: Vec<String>,
+    /// Who it's logged in as, when there are several to tell apart.
+    pub email: Option<String>,
     pub limits: Vec<Limit>,
 }
 
-/// Each account with a plan and limits to show, with them: by agent, each agent's main account
-/// first, then the others as Settings lists them.
+impl Plan {
+    /// Whether this is `account`'s plan.
+    pub fn covers(&self, account: &str) -> bool {
+        self.account == account || self.also.iter().any(|also| also == account)
+    }
+}
+
+/// Each plan with limits to show: by agent, each agent's main account first, then the others as
+/// Settings lists them. Accounts with the same login have one plan, shown once under their names.
 pub fn plans(settings: &crate::settings::Settings, cx: &App) -> Vec<Plan> {
-    let Some(usage) = cx.try_global::<Usage>() else { return Vec::new() };
-    let main = |agent| match agent {
-        Agent::Claude => &usage.limits,
-        Agent::Codex => &usage.codex,
-        Agent::Antigravity => &usage.antigravity,
-    };
-    Agent::ALL
-        .into_iter()
-        .flat_map(|agent| {
-            crate::accounts::of(agent, settings).into_iter().filter_map(move |choice| {
-                let limits = if choice.id == akyba_core::accounts::MAIN {
-                    main(agent).clone()
-                } else {
-                    usage.accounts.get(&(agent, choice.id.clone())).cloned().flatten()
-                };
-                Some(Plan {
-                    agent,
-                    name: crate::accounts::shown_name(agent, &choice.id, settings),
-                    account: choice.id,
-                    limits: limits.filter(|limits| !limits.is_empty())?,
-                })
-            })
-        })
-        .collect()
+    let mut plans = Vec::new();
+    for agent in Agent::ALL {
+        let accounts = crate::accounts::of(agent, settings);
+        let logins: Vec<_> = accounts.iter().map(|one| crate::accounts::identity(agent, &one.id, cx)).collect();
+        for group in akyba_core::identity::together(&logins) {
+            let group: Vec<_> = group.into_iter().map(|at| &accounts[at]).collect();
+            let Some(limits) = group.iter().find_map(|one| limits_of(agent, &one.id, cx)) else { continue };
+            let several = accounts.len() > 1;
+            let names: Vec<&str> = group.iter().map(|one| one.name.as_str()).collect();
+            plans.push(Plan {
+                agent,
+                account: group[0].id.clone(),
+                name: several.then(|| akyba_core::identity::shared_name(&names)),
+                also: group[1..].iter().map(|one| one.id.clone()).collect(),
+                email: several.then(|| crate::accounts::email(agent, &group[0].id, cx)).flatten(),
+                limits,
+            });
+        }
+    }
+    plans
 }
 
 /// A linked Mac's plans as this Mac's are kept, the agents it names that this Mac knows.
@@ -383,11 +406,37 @@ pub fn plans_there(plans: &[akyba_core::usage::Plan]) -> Vec<Plan> {
                 agent: akyba_core::phone::protocol::agent_named(&plan.agent)?,
                 account: plan.account.clone(),
                 name: plan.name.clone(),
+                also: Vec::new(),
+                email: None,
                 limits: plan.limits.clone(),
             })
         })
         .filter(|plan| !plan.limits.is_empty())
         .collect()
+}
+
+/// Drops what was read for an account whose login changed.
+pub fn forget(agent: Agent, account: &str, cx: &mut App) {
+    let limits = limits_of(agent, account, cx);
+    if !cx.has_global::<Usage>() {
+        return;
+    }
+    let usage = cx.global_mut::<Usage>();
+    let key = (agent, account.to_owned());
+    if let Some(limits) = limits {
+        usage.old.insert(key.clone(), limits);
+    }
+    usage.logins += 1;
+    usage.asked_claude_at = None;
+    if account == akyba_core::accounts::MAIN {
+        match agent {
+            Agent::Claude => usage.limits = None,
+            Agent::Codex => usage.codex = None,
+            Agent::Antigravity => usage.antigravity = None,
+        }
+    } else {
+        usage.accounts.remove(&key);
+    }
 }
 
 /// The limits of an account's plan as last read, when it has any to show.
@@ -439,7 +488,28 @@ pub fn card(agent: Agent, plans: &[Plan], on: Option<&str>) -> impl IntoElement 
                 .flex_col()
                 .gap(len(space::SPACE_2))
                 .children(plan.name.clone().map(|name| {
-                    div().text_scale(text::LABEL).font_weight(FontWeight::MEDIUM).text_color(white(1.)).child(name)
+                    // The name, what it shares, and whose it is, small and faint, at the right.
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap(len(space::SPACE_2))
+                        .text_scale(text::LABEL)
+                        .text_color(white(1.))
+                        .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(name))
+                        .children(
+                            (!plan.also.is_empty())
+                                .then(|| div().flex_none().text_color(white(0.62)).child("· same login")),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_right()
+                                .text_scale(text::MICRO)
+                                .text_color(white(0.5))
+                                .children(plan.email.clone()),
+                        )
                 }))
                 .child(limit_rows(&plan.limits))
         })))

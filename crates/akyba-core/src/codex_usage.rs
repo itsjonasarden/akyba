@@ -5,6 +5,7 @@
 //! sign-in and knows where to ask. It starts no session and spends nothing.
 
 use std::io::{BufRead as _, BufReader, Write as _};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
@@ -12,6 +13,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::identity::{Identity, Unread};
 use crate::usage::Limit;
 
 const REQUEST_ID: i64 = 2;
@@ -21,14 +23,40 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 /// Asks Codex for the plan's limits, of the account in `home` (its `CODEX_HOME`) or, with `None`,
 /// the main one. `None` when `codex` isn't there, isn't signed in to a plan with limits, or doesn't
 /// answer.
-pub fn read(path_env: &str, home: Option<&std::path::Path>) -> Option<Vec<Limit>> {
+pub fn read(path_env: &str, home: Option<&Path>) -> Option<Vec<Limit>> {
+    // A background poll: the details of reset credits are a second lookup Akyba doesn't show.
+    ask(path_env, home, "account/rateLimits/read", &json!({ "excludeResetCreditDetails": true }), answer).flatten()
+}
+
+/// Asks Codex who the account in `home` (or the main one) is logged in as: it answers with who,
+/// so its sign-in file is never read. None when it's logged out.
+///
+/// # Errors
+/// When Codex isn't there or doesn't answer.
+pub fn who(path_env: &str, home: Option<&Path>) -> Result<Option<Identity>, Unread> {
+    ask(path_env, home, "account/read", &json!({ "refreshToken": false }), |line| {
+        let message: Value = serde_json::from_str(line).ok()?;
+        if message.get("id")?.as_i64()? != REQUEST_ID {
+            return None;
+        }
+        Some(message.get("result").map(crate::identity::codex).ok_or(Unread))
+    })
+    .unwrap_or(Err(Unread))
+}
+
+/// Asks a short-lived app server one thing: the first line `answer` makes something of.
+fn ask<T: Send + 'static>(
+    path_env: &str,
+    home: Option<&Path>,
+    method: &str,
+    params: &Value,
+    answer: impl Fn(&str) -> Option<T> + Send + 'static,
+) -> Option<T> {
     let requests = [
         json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
                 "params": { "clientInfo": { "name": "akyba", "version": env!("CARGO_PKG_VERSION") } } }),
         json!({ "jsonrpc": "2.0", "method": "initialized" }),
-        // A background poll: the details of reset credits are a second lookup Akyba doesn't show.
-        json!({ "jsonrpc": "2.0", "id": REQUEST_ID, "method": "account/rateLimits/read",
-                "params": { "excludeResetCreditDetails": true } }),
+        json!({ "jsonrpc": "2.0", "id": REQUEST_ID, "method": method, "params": params }),
     ];
     let mut command = Command::new("codex");
     if let Some(home) = home {
@@ -53,11 +81,11 @@ pub fn read(path_env: &str, home: Option<&std::path::Path>) -> Option<Vec<Limit>
         let answer = BufReader::new(stdout).lines().map_while(Result::ok).find_map(|line| answer(&line));
         let _ = sender.send(answer);
     });
-    let limits = receiver.recv_timeout(TIMEOUT).ok().flatten();
+    let answered = receiver.recv_timeout(TIMEOUT).ok().flatten();
     drop(stdin);
     let _ = child.kill();
     let _ = child.wait();
-    limits.flatten()
+    answered
 }
 
 /// The limits in one line of the app server's output, if it's the answer to Akyba's request:

@@ -274,6 +274,7 @@ fn main() {
         // Simulators an Akyba that crashed made for its panes, deleted by their UDIDs.
         cx.background_spawn(async { simulator::clean_leftovers() }).detach();
         usage::start(cx);
+        accounts::watch_identities(cx);
         routines_view::start(cx);
         this_mac::start(cx);
         phone::start(settings::load().phone, cx);

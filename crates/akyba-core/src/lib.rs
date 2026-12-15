@@ -26,6 +26,7 @@ pub mod github_issues;
 pub mod grid_scroll;
 pub mod groups;
 pub mod hunks;
+pub mod identity;
 pub mod image_zoom;
 pub mod instructions;
 pub mod jira;

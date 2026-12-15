@@ -27,7 +27,7 @@ panels (sidebar, editor, issues) were showing, so Akyba opens with the same ones
   the Codex sessions Akyba starts. Panes named after Claude's session (a name you type yourself always wins); sessions
   named after issues, so `/start abc-224` renames the session to `ABC-224`, as `/rename ABC-224`
   would. Issues mentioned in normal prompts never rename anything. Each agent's accounts: who
-  each is logged in as, which one new agents start on (Default), Rename and Remove, and Add account,
+  each is logged in as, which hold the same login, which one new agents start on (Default), Rename and Remove, and Add account,
   which logs in to another one in a pane, sharing the main account's settings or not. Akyba's
   simulator tools in Antigravity (on): Akyba adds them to your own Antigravity setup once
   (`agy mcp add akyba-simulator`), says so in the pane in front, and turning it off removes them.

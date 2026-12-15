@@ -198,11 +198,12 @@ impl StatusBar {
                 (_, Some(_)) => akyba_core::accounts::MAIN.to_owned(),
                 _ => crate::accounts::default_for(agent, &settings),
             };
-            let shown = if mine.iter().any(|plan| plan.account == shown) {
-                shown
-            } else {
-                mine.first().map(|plan| plan.account.clone()).unwrap_or_default()
-            };
+            let shown = mine
+                .iter()
+                .find(|plan| plan.covers(&shown))
+                .or(mine.first())
+                .map(|plan| plan.account.clone())
+                .unwrap_or_default();
             for plan in &mine {
                 let Some(limit) = crate::usage::most_used(&plan.limits) else { continue };
                 if plan.account != shown && limit.percent < 80. {

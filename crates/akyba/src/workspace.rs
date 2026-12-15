@@ -12,6 +12,7 @@ use akyba_core::best_of;
 use akyba_core::checks;
 use akyba_core::git;
 use akyba_core::grid_scroll::{self, Side, Span};
+use akyba_core::identity::Identity;
 use akyba_core::layout::{Cell, CellId, Direction, Layout, RowId, TabId};
 use akyba_core::limits::{self, Choice as CarryOn};
 use akyba_core::multi_repo;
@@ -244,6 +245,9 @@ impl LimitOffer {
 #[derive(Default)]
 struct LimitOffers {
     dismissed: HashMap<TabId, Option<i64>>,
+    /// The limit a pane's screen said was reached when its account's login changed: that login's,
+    /// not the new one's.
+    left_behind: HashMap<TabId, limits::Hit>,
     choosing: Option<TabId>,
 }
 
@@ -3204,13 +3208,13 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Opens a pane that logs `agent` in to a new account, its folder in `folder`: the agent's own
-    /// login, there to follow, pointed at the folder.
+    /// Opens a pane that logs `agent` in to an account, its folder in `folder` (none for the main
+    /// one): the agent's own login, there to follow, pointed at the folder.
     pub fn log_in_account(
         &mut self,
         agent: Agent,
         id: &str,
-        folder: &Path,
+        folder: Option<&Path>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -3222,18 +3226,31 @@ impl Workspace {
         let project = self.project.clone();
         let Some(tab) = self.spawn_terminal(&project, window, cx) else { return };
         self.place_new(tab);
-        self.type_into(tab, &akyba_core::accounts::with_account(login, variable, folder), cx);
+        let typed = match folder {
+            Some(folder) => akyba_core::accounts::with_account(login, variable, folder),
+            // `command`, so it isn't taken for an agent started in the pane, on its default account.
+            None => format!("command {login}"),
+        };
+        self.type_into(tab, &typed, cx);
         self.after_layout_change(window, cx);
         let key = (agent, id.to_owned());
         self.logging_in.insert(key.clone(), tab);
-        Self::watch_login(key, tab, folder.to_path_buf(), window, cx);
+        let before = crate::accounts::identity(agent, id, cx);
+        Self::watch_login(key, tab, (folder.map(Path::to_path_buf), before), window, cx);
     }
 
-    /// Watches a login in its pane until it lands or the pane closes. Landed: Akyba knows the
+    /// Watches a login in its pane until it lands or the pane closes; on an account that's logged in
+    /// already (`before`), until it's somebody else. Landed: Akyba knows the
     /// account's email, closes the pane (it was only there for the login), reads its usage at once
     /// and shows its row in Settings saying so. Closed first: the account is logged out, with Log in
     /// again on its row.
-    fn watch_login(key: (Agent, String), tab: TabId, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    fn watch_login(
+        key: (Agent, String),
+        tab: TabId,
+        (folder, before): (Option<PathBuf>, Option<Identity>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         use crate::accounts::{Login, Logins};
         let path = crate::lsp::login_path();
         cx.spawn_in(window, async move |this, cx| {
@@ -3244,13 +3261,20 @@ impl Workspace {
                 else {
                     return;
                 };
-                let (agent, folder_now, path_now) = (key.0, folder.clone(), path.clone());
-                let found = cx
-                    .background_spawn(
-                        async move { akyba_core::accounts::logged_in_as(agent, Some(&folder_now), &path_now) },
-                    )
+                let (agent, folder_now, path_now, before) = (key.0, folder.clone(), path.clone(), before.clone());
+                let (found, landed) = cx
+                    .background_spawn(async move {
+                        let folder = folder_now.as_deref();
+                        let found = akyba_core::accounts::logged_in_as(agent, folder, &path_now);
+                        let another = before.is_none_or(|before| {
+                            crate::accounts::read_identity(agent, folder, &path_now)
+                                .is_ok_and(|now| now.is_some_and(|now| !now.same_login(&before)))
+                        });
+                        let landed = found.is_some() && another;
+                        (found, landed)
+                    })
                     .await;
-                if found.is_none() && open {
+                if !landed && open {
                     continue;
                 }
                 let _ = this.update_in(cx, |this, window, cx| {
@@ -3261,7 +3285,7 @@ impl Workspace {
                         .clone()
                         .map_or(Login::LoggedOut, |email| Login::As(Some(email).filter(|email| !email.is_empty())));
                     cx.default_global::<Logins>().0.insert(key.clone(), login);
-                    if found.is_some() {
+                    if landed {
                         if this.terminals.contains_key(&tab) {
                             this.close_tab(tab, window, cx);
                         }
@@ -3271,7 +3295,7 @@ impl Workspace {
                     }
                     cx.notify();
                 });
-                if found.is_some() {
+                if landed {
                     // The row says it for a minute, then shows the email alone.
                     cx.background_executor().timer(std::time::Duration::from_mins(1)).await;
                     let _ = this.update(cx, |this, cx| {
@@ -3318,7 +3342,7 @@ impl Workspace {
         let standings = crate::limits::standings(&self.settings, cx);
         let from = crate::limits::called(agent, &account, &self.settings);
         let who = |why| limits::who_can(agent, &account, session, &standings, why, now);
-        let said = limits::on_screen(&screen);
+        let said = limits::on_screen(&screen).filter(|hit| self.limit_offers.left_behind.get(&tab) != Some(hit));
         let (limit, resets_at, resets) = match (limits::used_up(&limits, now), said) {
             (Some(limit), _) => (limits::words(&limit.label), limit.resets_at, None),
             (None, Some(hit)) => {
@@ -3331,7 +3355,7 @@ impl Workspace {
                 if state == AgentState::NeedsYou {
                     return None;
                 }
-                let whose = crate::limits::whose(agent, &account);
+                let whose = crate::limits::whose(agent, &account, cx);
                 let (limit, mark) = limits::near(&limits, &whose, crate::usage::put_away(cx)?, now)?;
                 let to = Some(who(limits::Why::Near)).filter(|to| !to.is_empty())?;
                 return Some(LimitOffer {
@@ -3389,6 +3413,23 @@ impl Workspace {
         }
         self.limit_offers.choosing = None;
         true
+    }
+
+    /// An account's login changed: what its panes' screens still say of a limit was the old login's,
+    /// and so was anything put away for it.
+    pub fn login_changed(&mut self, agent: Agent, account: &str, cx: &mut Context<Self>) {
+        for (tab, view) in &self.terminals {
+            let on = self.accounts.get(tab).map_or(akyba_core::accounts::MAIN, String::as_str);
+            if self.agent_in(*tab) != Some(agent) || on != account {
+                continue;
+            }
+            self.limit_offers.dismissed.remove(tab);
+            match limits::on_screen(&view.read(cx).terminal().screen_text()) {
+                Some(hit) => self.limit_offers.left_behind.insert(*tab, hit),
+                None => self.limit_offers.left_behind.remove(tab),
+            };
+        }
+        cx.notify();
     }
 
     fn dismiss_limit_offer(&mut self, tab: TabId, until: Option<i64>, cx: &mut Context<Self>) {
