@@ -178,7 +178,12 @@ extension MacScreen {
             }
         }
         .modifier(OpensNewPane(session: session) { open($0) })
-        .onAppear { session.start() }
+        .onAppear {
+            session.start()
+            // The list it was opened from stops asking once it's covered.
+            session.watchStats(true)
+        }
+        .onDisappear { session.watchStats(false) }
         .onChange(of: session.notice) { _, notice in
             if notice != nil { Task { try? await Task.sleep(for: .seconds(4)); session.notice = nil } }
         }
