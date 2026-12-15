@@ -400,7 +400,7 @@ async fn run(key: u64, cx: &mut AsyncApp) {
             return;
         };
         set_standing(key, Standing::Connecting, cx);
-        let node = cx.update(|cx| crate::phone::node(cx));
+        let (node, this_host) = cx.update(|cx| (crate::phone::node(cx), crate::phone::host(cx)));
         let (host, port) = (linked.host.clone(), linked.port);
         // Its name and id are a process and a file to read: off the main thread, like the dialling.
         let (this_mac, this_id, opened) = cx
@@ -422,7 +422,7 @@ async fn run(key: u64, cx: &mut AsyncApp) {
         attempt = 0;
         let link = Rc::new(link);
         cx.update(|cx| with(key, cx, |machine, _| machine.link = Some(Rc::clone(&link))));
-        let mut greeting = Greeting { this_mac, this_id, token: linked.token, code };
+        let mut greeting = Greeting { this_mac, this_id, this_host, token: linked.token, code };
         cx.update(|cx| apply(key, greeting.opening(), cx));
         while let Ok(incoming) = incoming.recv().await {
             match incoming {

@@ -132,6 +132,8 @@ pub struct Greeting {
     pub this_mac: String,
     /// Which Mac this is, said only once the other Mac has let it in.
     pub this_id: Option<String>,
+    /// Where this Mac is on the tailnet, said with it.
+    pub this_host: Option<String>,
     pub token: Option<String>,
     pub code: Option<String>,
 }
@@ -162,9 +164,12 @@ impl Greeting {
                 vec![Step::Keep(token.clone())]
             }
             FromMac::Welcome { mac, machine, exact } => {
-                let mut steps =
-                    vec![Step::Welcomed { name: mac.clone(), machine: machine.clone(), exact: *exact }, Step::Stand(Standing::Linked)];
-                steps.extend(self.this_id.clone().map(|id| Step::Send(FromPhone::Machine { id })));
+                let mut steps = vec![
+                    Step::Welcomed { name: mac.clone(), machine: machine.clone(), exact: *exact },
+                    Step::Stand(Standing::Linked),
+                ];
+                let host = self.this_host.clone();
+                steps.extend(self.this_id.clone().map(|id| Step::Send(FromPhone::Machine { id, host })));
                 steps.push(Step::Send(FromPhone::Stats { watch: true }));
                 steps.push(Step::Send(FromPhone::Usage { watch: true }));
                 steps
@@ -241,7 +246,8 @@ mod tests {
 
     #[test]
     fn says_hello_with_a_token_and_asks_without() {
-        let mut greeting = Greeting { this_mac: "Laptop".into(), this_id: None, token: None, code: None };
+        let mut greeting =
+            Greeting { this_mac: "Laptop".into(), this_id: None, this_host: None, token: None, code: None };
         assert_eq!(
             greeting.opening(),
             [
@@ -256,15 +262,24 @@ mod tests {
         assert!(welcomed.contains(&Step::Send(FromPhone::Stats { watch: true })));
         assert!(welcomed.contains(&Step::Send(FromPhone::Usage { watch: true })));
         // Which Mac this is goes only to one that let it in, so not with the asking.
-        let says = Step::Send(FromPhone::Machine { id: "a1b2c3d4e5f60718".into() });
-        greeting.this_id = Some("a1b2c3d4e5f60718".into());
+        let (id, host) = ("a1b2c3d4e5f60718".to_owned(), Some("akyba-laptop.acme.ts.net".to_owned()));
+        (greeting.this_id, greeting.this_host) = (Some(id.clone()), host.clone());
+        let says = Step::Send(FromPhone::Machine { id, host });
         assert!(!greeting.opening().contains(&says));
-        assert!(greeting.heard(&FromMac::Welcome { mac: "Studio".into(), machine: None, exact: false }).contains(&says));
+        assert!(
+            greeting.heard(&FromMac::Welcome { mac: "Studio".into(), machine: None, exact: false }).contains(&says)
+        );
     }
 
     #[test]
     fn stops_once_removed_there_or_refused() {
-        let mut greeting = Greeting { this_mac: "Laptop".into(), this_id: None, token: Some("old".into()), code: None };
+        let mut greeting = Greeting {
+            this_mac: "Laptop".into(),
+            this_id: None,
+            this_host: None,
+            token: Some("old".into()),
+            code: None,
+        };
         assert_eq!(greeting.heard(&FromMac::Unpaired), [Step::Forget, Step::Stand(Standing::Refused)]);
         assert_eq!(greeting.token, None);
         assert_eq!(greeting.heard(&FromMac::Refused), [Step::Stand(Standing::Refused)]);
@@ -272,8 +287,13 @@ mod tests {
 
     #[test]
     fn a_code_lets_in_once() {
-        let mut greeting =
-            Greeting { this_mac: "Laptop".into(), this_id: None, token: None, code: Some("CODE".into()) };
+        let mut greeting = Greeting {
+            this_mac: "Laptop".into(),
+            this_id: None,
+            this_host: None,
+            token: None,
+            code: Some("CODE".into()),
+        };
         assert!(greeting.opening().contains(&Step::Stand(Standing::Connecting)));
         greeting.heard(&FromMac::Paired { token: "t".into() });
         assert_eq!(greeting.code, None);

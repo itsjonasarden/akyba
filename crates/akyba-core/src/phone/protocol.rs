@@ -33,8 +33,13 @@ pub enum FromPhone {
         kind: super::pairing::DeviceKind,
     },
     /// Which Mac this is, from another Mac's Akyba once it's let in: the id its own `welcome` gives,
-    /// so a Mac that's linked to and allowed in is known as one.
-    Machine { id: String },
+    /// so a Mac that's linked to and allowed in is known as one; and where it is on the tailnet, so
+    /// one that's allowed in and not linked to isn't offered as another.
+    Machine {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
+    },
     /// The panes open on the Mac.
     List,
     /// Where to push to while the app isn't open: the relay's handles, and the key that seals what

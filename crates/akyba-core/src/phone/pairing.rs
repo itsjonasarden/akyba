@@ -34,6 +34,9 @@ pub struct Device {
     /// Which Mac it is, as it said once it was allowed: the id the same Mac gives in `welcome`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
+    /// Where that Mac is on the tailnet, as it said with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
 }
 
 /// What kind of device is paired: a phone, or a Mac whose Akyba links to this one (Machines).
@@ -65,6 +68,7 @@ impl Devices {
             kind,
             last_here: None,
             machine: None,
+            host: None,
         });
         Some(token)
     }
@@ -225,6 +229,7 @@ mod tests {
         assert_eq!(serde_json::to_value(&devices).expect("writes")["devices"][0].get("last_here"), None);
         let ipad = devices.device_mut("1").expect("the iPad");
         (ipad.last_here, ipad.machine) = (Some(9), Some("a1b2c3d4e5f60718".into()));
+        ipad.host = Some("akyba-studio.acme.ts.net".into());
         let written = serde_json::to_value(&devices).expect("writes");
         assert_eq!(written["devices"][0]["kind"], "phone");
         assert_eq!(written["devices"][0]["token_hash"], "ab");

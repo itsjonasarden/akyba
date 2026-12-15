@@ -181,6 +181,10 @@ pub struct Device {
     pub allowed: Vec<String>,
     /// Which Mac it is, once it said.
     pub machine: Option<String>,
+    /// Where it is on the tailnet, once it said.
+    pub host: Option<String>,
+    /// The same Mac among those found, when it's allowed in and its agents don't show here yet.
+    pub found: Option<Found>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,6 +238,15 @@ impl State {
 }
 
 impl Device {
+    /// Its line: where it stands, or for one found too what adding it gives, then how that goes.
+    pub fn words(&self) -> String {
+        match &self.found {
+            Some(Found { ask: Ask::Not, .. }) => "Allowed here. Add it to see its agents too.".into(),
+            Some(found) => found.words(),
+            None => self.state.words(),
+        }
+    }
+
     /// What Remove's question says goes: what shows here, what the device can do here, or both.
     pub fn cost(&self) -> String {
         let name = &self.name;
@@ -309,7 +322,7 @@ pub fn to_add(
     this_mac: &str,
     linked: &[String],
 ) -> Vec<(String, String)> {
-    let same = |one: &str, other: &str| one.trim_end_matches('.').eq_ignore_ascii_case(other.trim_end_matches('.'));
+    let same = same_host;
     let mut found: Vec<(String, String)> = Vec::new();
     for host in own {
         if same(host, this_mac) || linked.iter().any(|linked| same(linked, host)) {
@@ -343,18 +356,46 @@ pub fn left_behind(name: &str) -> String {
 /// state the link's, which knows more. Only a Mac's own id says two are the same; a shared name
 /// doesn't (two can both be called Studio), and Remove would then take the wrong one with it. A Mac
 /// that hasn't said its id, its Akyba being older than 0.7, keeps two rows.
-pub fn merge(linked: Vec<Device>, allowed: Vec<Device>) -> Vec<Device> {
+///
+/// One allowed in that's also among those `found` takes that row into its own, known by where it said
+/// it is. What isn't allowed in said nothing, and stays as it was found.
+pub fn merge(linked: Vec<Device>, allowed: Vec<Device>, found: &mut Vec<Found>) -> Vec<Device> {
     let mut rows = linked;
     for device in allowed {
         let same = rows.iter_mut().find(|row| {
-            row.linked.is_some() && device.kind == Kind::Mac && row.machine.is_some() && row.machine == device.machine
+            [row.kind, device.kind] == [Kind::Mac; 2] && row.machine.is_some() && row.machine == device.machine
         });
         match same {
-            Some(row) => row.allowed.extend(device.allowed),
+            Some(row) => {
+                // Allowed twice, its first token lost: what it was let in with last is how it comes now.
+                if row.linked.is_none() {
+                    (row.state, row.host) = (device.state, device.host.or_else(|| row.host.take()));
+                }
+                row.allowed.extend(device.allowed);
+            }
             None => rows.push(device),
         }
     }
+    for row in rows.iter_mut().filter(|row| row.kind == Kind::Mac && row.linked.is_none()) {
+        let at = row.host.as_ref().and_then(|host| found.iter().position(|found| same_host(&found.host, host)));
+        row.found = at.map(|at| found.remove(at));
+    }
     rows
+}
+
+/// Whether two names are one place on the tailnet.
+fn same_host(one: &str, other: &str) -> bool {
+    one.trim_end_matches('.').eq_ignore_ascii_case(other.trim_end_matches('.'))
+}
+
+/// Whether `host` can be a place on a tailnet: a device says its own, so it's looked at before it's
+/// kept.
+pub fn is_host(host: &str) -> bool {
+    host.len() <= 253
+        && host.split('.').count() > 1
+        && host.trim_end_matches('.').split('.').all(|label| {
+            (1..=63).contains(&label.len()) && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
 }
 
 /// How long ago, in words: "just now", "2 minutes ago", "3 days ago".
@@ -384,6 +425,8 @@ mod tests {
             linked,
             allowed: allowed.iter().map(|id| (*id).to_owned()).collect(),
             machine: None,
+            host: None,
+            found: None,
         }
     }
 
@@ -402,8 +445,11 @@ mod tests {
     fn a_mac_linked_and_allowed_is_one_row() {
         let phone = device("Sam's iPhone", Kind::Phone, None, &["c"]);
         // Allowed twice, the token of the first time forgotten: still the one Mac.
-        let rows =
-            merge(vec![mac("one", Some(1), &[])], vec![mac("one", None, &["a"]), mac("one", None, &["b"]), phone]);
+        let rows = merge(
+            vec![mac("one", Some(1), &[])],
+            vec![mac("one", None, &["a"]), mac("one", None, &["b"]), phone],
+            &mut vec![],
+        );
         assert_eq!(rows.len(), 2);
         assert_eq!((rows[0].linked, rows[0].allowed.join(" ")), (Some(1), "a b".into()));
         assert!(rows[0].cost().contains("stops seeing this Mac's"));
@@ -411,13 +457,56 @@ mod tests {
 
     #[test]
     fn macs_are_never_taken_for_one_by_their_name() {
-        let rows = merge(vec![mac("one", Some(1), &[])], vec![mac("two", None, &["a"])]);
+        let twice = Device { state: State::LastHere(90), ..mac("one", None, &["a"]) };
+        let rows = merge(Vec::new(), vec![twice, mac("one", None, &["b"])], &mut vec![]);
+        assert_eq!((rows.len(), rows[0].words()), (1, "Connected.".into()), "not linked, allowed twice");
+        let rows = merge(vec![mac("one", Some(1), &[])], vec![mac("two", None, &["a"])], &mut vec![]);
         assert_eq!(rows.len(), 2, "two Macs of one name");
         let unsaid = || device("MacBook Pro", Kind::Mac, None, &["a"]);
-        assert_eq!(merge(vec![mac("one", Some(1), &[])], vec![unsaid()]).len(), 2, "one didn't say which it is");
-        assert_eq!(merge(vec![device("MacBook Pro", Kind::Mac, Some(1), &[])], vec![unsaid()]).len(), 2);
+        assert_eq!(
+            merge(vec![mac("one", Some(1), &[])], vec![unsaid()], &mut vec![]).len(),
+            2,
+            "one didn't say which it is"
+        );
+        assert_eq!(merge(vec![device("MacBook Pro", Kind::Mac, Some(1), &[])], vec![unsaid()], &mut vec![]).len(), 2);
         let phone = Device { kind: Kind::Phone, ..mac("one", None, &["a"]) };
-        assert_eq!(merge(vec![mac("one", Some(1), &[])], vec![phone]).len(), 2, "a phone is no Mac");
+        assert_eq!(merge(vec![mac("one", Some(1), &[])], vec![phone], &mut vec![]).len(), 2, "a phone is no Mac");
+    }
+
+    #[test]
+    fn a_mac_allowed_in_and_found_is_one_row() {
+        let found = |name: &str, ask: Ask| Found {
+            name: name.into(),
+            host: format!("akyba-{name}.acme.ts.net"),
+            port: 7377,
+            ask,
+            key: None,
+        };
+        let at = |host: &str| Device { host: Some(format!("akyba-{host}.acme.ts.net.")), ..mac("one", None, &["a"]) };
+        let mut others = vec![found("studio", Ask::Not), found("attic", Ask::Not)];
+        let rows = merge(Vec::new(), vec![at("studio")], &mut others);
+        assert_eq!((rows.len(), others.len()), (1, 1), "found once, in its own row");
+        assert_eq!(rows[0].words(), "Allowed here. Add it to see its agents too.");
+        assert_eq!(others[0].name, "attic");
+        // While it's being added, the row says how that goes.
+        let rows = merge(Vec::new(), vec![at("studio")], &mut vec![found("studio", Ask::Waiting)]);
+        assert_eq!(rows[0].words(), "Waiting for you to press Allow in Akyba on studio.");
+        // One that never said where it is, an older Akyba, isn't guessed at; nor is a phone that says so.
+        let phone = Device { kind: Kind::Phone, ..at("studio") };
+        for said in [mac("one", None, &["a"]), phone, at("desk")] {
+            let mut others = vec![found("studio", Ask::Not)];
+            let rows = merge(Vec::new(), vec![said], &mut others);
+            assert_eq!((rows[0].found.is_none(), others.len()), (true, 1));
+            assert_eq!(rows[0].words(), "Connected.");
+        }
+    }
+
+    #[test]
+    fn a_place_on_a_tailnet_looks_like_one() {
+        assert!(is_host("akyba-studio.acme.ts.net") && is_host("akyba-studio.acme.ts.net."));
+        for said in ["", "studio", "a b.ts.net", "akyba..net", "akyba/x.ts.net", &format!("{}.net", "a".repeat(64))] {
+            assert!(!is_host(said), "{said}");
+        }
     }
 
     #[test]

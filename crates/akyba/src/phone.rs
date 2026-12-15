@@ -132,6 +132,7 @@ pub struct Allowed {
     pub here: bool,
     pub last_here: Option<i64>,
     pub machine: Option<String>,
+    pub host: Option<String>,
 }
 
 impl PhoneState {
@@ -168,6 +169,7 @@ impl PhoneState {
                 here: here.contains(&device.id),
                 last_here: device.last_here,
                 machine: device.machine.clone(),
+                host: device.host.clone(),
             })
             .collect()
     }
@@ -700,16 +702,19 @@ impl Phones {
     }
 
     /// An allowed Mac says which Mac it is, which Settings needs to show it once.
-    fn is_machine(&self, client: ClientId, id: String, cx: &mut App) {
+    fn is_machine(&self, client: ClientId, id: String, host: Option<String>, cx: &mut App) {
+        // One that says none is an older Akyba, or not on the tailnet now: what it said before stands.
+        let host = host.filter(|host| akyba_core::devices::is_host(host));
         let Some(device) = self.trusted.borrow().get(&client).cloned() else { return };
         {
             let mut devices = self.devices.borrow_mut();
             let Some(device) = devices.device_mut(&device) else { return };
-            let news = device.kind == pairing::DeviceKind::Mac && device.machine.as_ref() != Some(&id);
-            if !news || !stats::is_machine_id(&id) {
+            let news = device.machine.as_ref() != Some(&id) || (host.is_some() && device.host != host);
+            if device.kind != pairing::DeviceKind::Mac || !news || !stats::is_machine_id(&id) {
                 return;
             }
             device.machine = Some(id);
+            device.host = host.or_else(|| device.host.take());
         }
         save_devices(&self.devices.borrow(), cx);
         tell_settings(cx);
@@ -963,7 +968,7 @@ impl Phones {
         match message {
             // Handled before a phone is trusted.
             FromPhone::Hello { .. } | FromPhone::Pair { .. } => {}
-            FromPhone::Machine { id } => self.is_machine(client, id, cx),
+            FromPhone::Machine { id, host } => self.is_machine(client, id, host, cx),
             FromPhone::RegisterPush { device, activity, activity_start, key } => {
                 self.register_push(client, device, activity, activity_start, key, cx);
             }

@@ -711,9 +711,10 @@ linked Mac apart from phones; nothing else changes. A linked Mac never sends `re
 }
 ```
 
-- A linked Mac answers `welcome` with `{"type":"machine","id"}`, its own id, so a Mac that's both
-  linked to and allowed in is shown once. It says it only there, never while asking to be let in;
-  an Akyba before 0.7 doesn't say it, and passes over it when it hears it.
+- A linked Mac answers `welcome` with `{"type":"machine","id","host"}`: its own id, so a Mac that's
+  both linked to and allowed in is shown once, and its name on the tailnet, left out when it isn't on
+  one, so a Mac that's only allowed in isn't offered a second time. It says them only there, never
+  while asking to be let in; an Akyba before 0.7 doesn't say them, and passes over them.
 - `id` is random, made once and kept in Akyba's data folder: two Macs called the same are still two.
   `model` and `os` are left out when unknown.
 

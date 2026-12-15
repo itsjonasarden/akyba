@@ -157,16 +157,16 @@ fn beside(buttons: impl IntoIterator<Item = gpui_kit::Stateful<gpui_kit::Div>>) 
     div().flex().gap(len(space::SPACE_2)).children(buttons)
 }
 
-/// A Mac that runs Akyba and isn't linked yet: Add, then the wait for Allow there.
-fn found(found: &Found) -> Row {
+/// What a Mac that isn't linked yet offers: Add, then while it waits for Allow there, Cancel.
+fn adding(found: &Found) -> Vec<gpui_kit::Stateful<gpui_kit::Div>> {
     let id = |what: &str| SharedString::from(format!("devices-{what}-{}", found.host));
-    let control = match (&found.ask, found.key) {
+    match (&found.ask, found.key) {
         (Ask::Not, _) | (_, None) => {
             let linked =
                 Linked { name: found.name.clone(), host: found.host.clone(), port: found.port, token: None, id: None };
-            chrome::row_button(id("add"), "Add", true)
-                .on_click(move |_, _, cx| crate::machines::add(linked.clone(), None, cx))
-                .into_any_element()
+            let add = chrome::row_button(id("add"), "Add", true)
+                .on_click(move |_, _, cx| crate::machines::add(linked.clone(), None, cx));
+            vec![add]
         }
         (ask, Some(key)) => {
             let cancel = chrome::row_button(id("cancel"), "Cancel", false)
@@ -175,10 +175,14 @@ fn found(found: &Found) -> Row {
                 chrome::row_button(id("again"), "Ask again", true)
                     .on_click(move |_, _, cx| crate::machines::ask_again(key, cx))
             });
-            beside([cancel].into_iter().chain(again)).into_any_element()
+            [cancel].into_iter().chain(again).collect()
         }
-    };
-    Row::new(Section::Devices, found.name.clone(), found.words(), control)
+    }
+}
+
+/// A Mac that runs Akyba and isn't linked yet.
+fn found(found: &Found) -> Row {
+    Row::new(Section::Devices, found.name.clone(), found.words(), beside(adding(found)))
         .icon(Kind::Mac.icon())
         .under("Found on your account")
 }
@@ -199,7 +203,8 @@ fn wants_to_connect(asking: &Asking) -> Row {
         .under("Wants to connect")
 }
 
-/// A device linked from here, allowed in here, or both; Remove asks first, saying what goes.
+/// A device linked from here, allowed in here, or both; Remove asks first, saying what goes. A Mac
+/// allowed in whose agents don't show here has Add before it, and while that waits, its buttons alone.
 fn your_device(index: usize, device: &Device) -> Row {
     let removed = device.clone();
     let remove = chrome::row_button(SharedString::from(format!("devices-remove-{index}")), "Remove", false).on_click(
@@ -222,7 +227,10 @@ fn your_device(index: usize, device: &Device) -> Row {
             );
         },
     );
-    Row::new(Section::Devices, device.name.clone(), device.state.words(), remove)
+    let waits = device.found.as_ref().is_some_and(|found| found.ask != Ask::Not);
+    let add = device.found.as_ref().map(adding).unwrap_or_default();
+    let control = beside((!waits).then_some(remove).into_iter().chain(add));
+    Row::new(Section::Devices, device.name.clone(), device.words(), control)
         .icon(device.kind.icon())
         .under("Your devices")
 }
@@ -246,6 +254,8 @@ fn page(on: bool, cx: &App) -> Page {
             linked: None,
             allowed: vec![device.id],
             machine: device.machine,
+            host: device.host,
+            found: None,
         })
         .collect();
     let machines = cx.try_global::<Machines>().map(|machines| machines.list.as_slice()).unwrap_or_default();
@@ -265,6 +275,8 @@ fn page(on: bool, cx: &App) -> Page {
             linked: Some(machine.key),
             allowed: Vec::new(),
             machine: machine.saved.id.clone(),
+            host: None,
+            found: None,
         })
         .collect();
     let connection = connection(on, state, !allowed.is_empty() || !machines.is_empty());
@@ -298,13 +310,8 @@ fn page(on: bool, cx: &App) -> Page {
         name: asking.name,
         ago: now - asking.at,
     });
-    Page {
-        connection,
-        found,
-        asking: asking.into_iter().collect(),
-        devices: devices::merge(linked, allowed),
-        left_behind,
-    }
+    let devices = devices::merge(linked, allowed, &mut found);
+    Page { connection, found, asking: asking.into_iter().collect(), devices, left_behind }
 }
 
 /// Where this Mac stands; `known` when it has devices, so it was connected before.
@@ -448,6 +455,13 @@ fn stand_in() -> Option<Page> {
         linked: (kind == Kind::Mac).then_some(0),
         allowed: vec![name.into()],
         machine: None,
+        host: None,
+        found: None,
+    };
+    let allowed_in = |ask: Ask| Device {
+        linked: None,
+        found: Some(studio(ask)),
+        ..device("Studio", Kind::Mac, State::Connected { working: 0, need_you: 0 })
     };
     Some(match moment.as_str() {
         "new" => Page { connection: Connection::New, ..empty },
@@ -466,6 +480,8 @@ fn stand_in() -> Option<Page> {
         "connecting" => Page { connection: Connection::Connecting(Wait::SignIn), ..empty },
         "left-behind" => Page { connection: Connection::New, left_behind: Some("akyba-sam-s-macbook".into()), ..empty },
         "found" => Page { found: vec![studio(Ask::Not)], ..empty },
+        "allowed" => Page { devices: vec![allowed_in(Ask::Not)], ..empty },
+        "allowed-adding" => Page { devices: vec![allowed_in(Ask::Waiting)], ..empty },
         "wants-logs" => Page { connection: Connection::WantsLogs, ..empty },
         "adding" => Page { found: vec![studio(Ask::Waiting)], ..empty },
         _ => Page {

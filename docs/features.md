@@ -351,7 +351,8 @@ account there, so use the same account on every device.
   The question says what kind of device asks and the name it calls itself.
 - **Your devices**: every Mac linked here and every iPhone, iPad and Mac allowed in, each once: here now,
   with what its agents do, or when it was last here. Remove asks first, and for a Mac that's both it
-  does both: its agents leave this Mac and it stops seeing this Mac's.
+  does both: its agents leave this Mac and it stops seeing this Mac's. A Mac that's only allowed in
+  has Add as well, to see its agents here too.
 - **Add another**: a QR code for an iPhone or iPad, or a link to paste on another Mac. Both let one
   device in without pressing Allow, work for ten minutes, and are kept only in memory.
 
