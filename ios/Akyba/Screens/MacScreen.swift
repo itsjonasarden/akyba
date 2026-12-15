@@ -21,6 +21,10 @@ struct MacScreen: View {
     /// Once, the first time a Mac's panes show: what each part of this screen is. Settings can show it again.
     @AppStorage("tourDone") private var tourDone = false
     @State private var touring = false
+    /// Where the list is and how far it goes, for the tour to bring a part of it into view.
+    @State private var listAt = ScrollPosition()
+    @State private var listOffset: CGFloat = 0
+    @State private var listEnd: CGFloat = 0
     /// On an iPad, the list folded away so the open pane has the whole width.
     @State private var listHidden = false
     /// Which groups are folded, and which pull request lists open, by repo: kept on this phone.
@@ -32,7 +36,7 @@ struct MacScreen: View {
             if sizeClass == .regular { split } else { column }
         }
         .akybaScreen()
-        .tour(Self.tourSteps, showing: $touring)
+        .tour(Self.tourSteps, showing: $touring) { listAt.scrollTo(y: min(max(listOffset + $0, 0), listEnd)) }
         .onChange(of: touring) { _, now in if !now { tourDone = true } }
         .onChange(of: session.panes.isEmpty) { _, empty in if !empty { startTour() } }
         .onAppear { if !session.panes.isEmpty { startTour() } }
@@ -324,6 +328,11 @@ extension MacScreen {
                     .padding(.top, Spacing.between)
                     .padding(.bottom, Spacing.group)
                 }
+                .scrollPosition($listAt)
+                .onScrollGeometryChange(for: [CGFloat].self) { list in
+                    [list.contentOffset.y + list.contentInsets.top,
+                     max(0, list.contentSize.height + list.contentInsets.top + list.contentInsets.bottom - list.containerSize.height)]
+                } action: { _, now in (listOffset, listEnd) = (now[0], now[1]) }
             }
         }
     }
