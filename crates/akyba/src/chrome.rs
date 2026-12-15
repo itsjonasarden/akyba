@@ -1075,6 +1075,26 @@ pub fn button(
         .child(div().min_w_0().truncate().child(label))
 }
 
+/// The one large button of setup's first screen: the primary action, 44px tall, beside a headline.
+pub fn large_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> gpui_kit::Stateful<gpui_kit::Div> {
+    primary_surface(
+        div()
+            .id(id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .h(px(akyba_design::size::CONTROL_LARGE))
+            .min_w(px(akyba_design::size::CONTROL_LARGE_WIDTH))
+            .px(len(space::SPACE_6))
+            .rounded(theme::corner(radius::RADIUS_SM))
+            .cursor_pointer()
+            .text_scale(text::ACTION)
+            .font_weight(FontWeight::SEMIBOLD),
+    )
+    .child(label.into())
+}
+
 /// The surface of the one primary action: a blue outline round a faint blue fill. A split
 /// button lays its parts on one surface, so the outline runs round both.
 pub fn primary_surface<E: gpui_kit::Styled + gpui_kit::ParentElement>(element: E) -> E {
@@ -1224,7 +1244,6 @@ pub fn confirm(
     });
 }
 
-/// A headline in two weights, the point in semibold: "No terminals **yet**".
 /// Akyba's mark, the app icon's two slabs, `height` tall in the ink colour. The second slab is
 /// drawn at half strength in the file itself, so the mark keeps the icon's white and grey.
 pub fn mark(height: f32) -> impl IntoElement {
@@ -1237,6 +1256,43 @@ pub fn mark(height: f32) -> impl IntoElement {
         .text_color(theme::color(color::INK))
 }
 
+/// Akyba's mark behind a whole window, very faint, as `akyba_core::onboarding::mark_behind` places
+/// it: both slabs one tone, drawn as shapes, so a window being resized doesn't keep a picture of
+/// each size.
+pub fn mark_behind() -> impl IntoElement {
+    // The slabs' corners in the drawing, 500 by 496.
+    const SLABS: [[(f32, f32); 4]; 2] =
+        [[(0., 496.), (190., 0.), (310., 0.), (120., 496.)], [(265., 196.), (385., 196.), (500., 496.), (380., 496.)]];
+    gpui_kit::canvas(
+        |_, _, _| (),
+        |window_bounds, (), window, _| {
+            let (left, top, tall) = akyba_core::onboarding::mark_behind(
+                f32::from(window_bounds.size.width),
+                f32::from(window_bounds.size.height),
+                500. / 496.,
+            );
+            let place = |(x, y): (f32, f32)| {
+                window_bounds.origin + gpui_kit::point(px(left + x * tall / 496.), px(top + y * tall / 496.))
+            };
+            for [first, rest @ ..] in SLABS {
+                let mut fill = gpui_kit::PathBuilder::fill();
+                fill.move_to(place(first));
+                for corner in rest {
+                    fill.line_to(place(corner));
+                }
+                fill.close();
+                if let Ok(path) = fill.build() {
+                    window.paint_path(path, theme::tone(tone::BEHIND));
+                }
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+}
+
+/// A headline in two weights, the point in semibold: "No terminals **yet**".
 pub fn headline(light: &str, bold: &str, size: f32) -> impl IntoElement {
     div()
         .flex()

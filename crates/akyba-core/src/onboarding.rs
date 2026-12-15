@@ -62,9 +62,45 @@ pub fn short_steps(lacks: Lacks) -> Vec<&'static str> {
         .collect()
 }
 
+/// The welcome's headline in a window `width` wide: `size` where the window is `at` wide, growing
+/// and shrinking with it, never under `least` or over `most`.
+#[must_use]
+pub fn headline_size(width: f32, size: f32, at: f32, least: f32, most: f32) -> f32 {
+    (width * size / at).clamp(least, most)
+}
+
+/// Where the welcome's mark stands behind its words, from the window's top left corner: how far in,
+/// how far down, and how tall. `aspect` is its width over its height.
+///
+/// It's drawn in a square 118% of the window's height, centred on it and 30px past the right edge,
+/// with the margin an icon has round its drawing.
+#[must_use]
+pub fn mark_behind(width: f32, height: f32, aspect: f32) -> (f32, f32, f32) {
+    let square = height * 1.18;
+    let tall = square * 52. / 64.;
+    let right = width + 30. - square * 4. / 64.;
+    (right - tall * aspect, (height - tall) / 2., tall)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_headline_grows_with_the_window_between_its_ends() {
+        let size = |width| headline_size(width, 112., 1200., 64., 128.);
+        assert!((size(1200.) - 112.).abs() < 0.01);
+        assert!((size(900.) - 84.).abs() < 0.01);
+        assert!((size(400.) - 64.).abs() < 0.01);
+        assert!((size(1920.) - 128.).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_mark_behind_is_centred_and_leaves_by_the_right() {
+        let (left, top, tall) = mark_behind(1200., 800., 500. / 496.);
+        assert!((top * 2. + tall - 800.).abs() < 0.01);
+        assert!(left > 0. && left + tall * 500. / 496. > 1100.);
+    }
 
     #[test]
     fn a_new_mac_gets_all_of_setup_and_the_tour() {

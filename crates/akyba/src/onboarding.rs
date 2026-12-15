@@ -13,9 +13,9 @@ use akyba_design::{color, icon, space, text};
 use akyba_terminal::view::TerminalView;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement, PathPromptOptions, Render, StatefulInteractiveElement as _,
-    Styled, Subscription, WeakEntity, Window, div, px,
+    AnimationExt as _, AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
+    FontWeight, InteractiveElement as _, IntoElement, ParentElement, PathPromptOptions, Render,
+    StatefulInteractiveElement as _, Styled, Subscription, WeakEntity, Window, div, px,
 };
 
 use akyba_core::github_repos::Gh;
@@ -136,6 +136,13 @@ struct Running {
     seen_working: bool,
 }
 
+/// Whether the welcome's words rise into place or are just there.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Entrance {
+    Rising,
+    Still,
+}
+
 pub struct Setup {
     /// Its steps: all of them, or for someone who used Akyba before only what's still missing,
     /// known once the agents and permissions have been read.
@@ -153,6 +160,8 @@ pub struct Setup {
     cloning: bool,
     /// The command that installs `gh` was copied.
     copied: bool,
+    /// How the welcome's words come in: they rise once, and never when macOS asks for less motion.
+    entrance: Entrance,
     focus: FocusHandle,
     _activation: Subscription,
 }
@@ -198,6 +207,11 @@ impl Setup {
             clone,
             cloning: false,
             copied: false,
+            entrance: if objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion() {
+                Entrance::Still
+            } else {
+                Entrance::Rising
+            },
             focus,
             _activation: activation,
         }
@@ -321,6 +335,7 @@ impl Setup {
             return;
         }
         self.step += 1;
+        self.entrance = Entrance::Still;
         // Trackers are connected in a repository's window: with none picked, there's nothing yet.
         if steps[self.step] == "issues" && self.workspace.is_none() {
             if self.step + 1 >= steps.len() {
@@ -593,8 +608,7 @@ fn repository_row(project: &Path) -> gpui_kit::Div {
 }
 
 impl Render for Setup {
-    #[expect(clippy::too_many_lines, reason = "the steps' one frame, top to bottom: title, count, body, buttons")]
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The short setup waits a moment to know what's missing; with nothing, straight to the tour.
         if self.steps.is_none() {
             self.steps = self.short_steps(cx);
@@ -613,16 +627,14 @@ impl Render for Setup {
         }
         let step = self.step.min(steps.len() - 1);
         let name = steps[step];
+        if name == "welcome" {
+            return self.render_welcome(window, cx);
+        }
         // Counted without the welcome, which the short setup hasn't.
         let counted: Vec<_> = steps.iter().filter(|step| **step != "welcome").collect();
         let shown = counted.len();
         let number = counted.iter().position(|counted| **counted == name).map_or(0, |at| at + 1);
         let (title, lead, body): (&str, &str, AnyElement) = match name {
-            "welcome" => (
-                "Welcome to Akyba",
-                "Akyba runs your coding agents side by side, and tells you when one needs you.",
-                div().into_any_element(),
-            ),
             "agents" => (
                 "Your agents",
                 "Akyba starts the agents on this Mac. One that's ready is enough to begin.",
@@ -638,85 +650,68 @@ impl Render for Setup {
         };
         let last = step + 1 == steps.len();
         let lead = div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(lead);
-        let content = if name == "welcome" {
-            // Welcome: the mark, the title, a line and Start, one centred stack.
-            div()
-                .w(px(COLUMN))
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(len(space::SPACE_2))
-                .child(div().pb(len(space::SPACE_4)).child(chrome::mark(text::DISPLAY.size)))
-                .child(
-                    div()
-                        .text_scale(text::TITLE)
-                        .line_height(px(text::TITLE.line_height))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::color(color::INK))
-                        .child(title),
-                )
-                .child(lead)
-                .child(div().pt(len(space::SPACE_6)).child(
-                    chrome::button("forward", "Start", true).on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
-                ))
-        } else {
-            // Going on is blue once the step has what it's for; with no agent ready or no repository
-            // picked it still goes on, quieter.
-            let done = match name {
-                "agents" => !crate::agent_choice::ready(cx).is_empty(),
-                "repo" => self.project.is_some(),
-                _ => true,
-            };
-            let forward = if last { "Done" } else { "Continue" };
-            div()
-                .w(px(COLUMN))
-                .flex()
-                .flex_col()
-                .gap(len(space::SPACE_6))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(len(space::SPACE_2))
-                        .child(
-                            // The title, and on its line at the column's right edge where the
-                            // steps are.
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .h(px(text::TITLE.line_height))
-                                .child(
-                                    div()
-                                        .text_scale(text::TITLE)
-                                        .line_height(px(text::TITLE.line_height))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme::color(color::INK))
-                                        .child(title),
-                                )
-                                .child(chrome::step_count(number, shown)),
-                        )
-                        .child(lead),
-                )
-                .child(body)
-                // Nothing to go back to from the first step (the short setup has no welcome).
-                .child(chrome::step_footer(
-                    (step > 0).then(|| {
-                        chrome::button("back", "Back", false).on_click(cx.listener(|this, _, _, cx| this.back(cx)))
-                    }),
-                    (!last).then(|| {
-                        chrome::quiet_button("skip-all", "Skip setup")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::Skipped)))
-                    }),
-                    chrome::button("forward", forward, done).on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
-                ))
+        // Going on is blue once the step has what it's for; with no agent ready or no repository
+        // picked it still goes on, quieter.
+        let done = match name {
+            "agents" => !crate::agent_choice::ready(cx).is_empty(),
+            "repo" => self.project.is_some(),
+            _ => true,
         };
+        let forward = if last { "Done" } else { "Continue" };
+        let content = div()
+            .w(px(COLUMN))
+            .flex()
+            .flex_col()
+            .gap(len(space::SPACE_6))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(len(space::SPACE_2))
+                    .child(
+                        // The title, and on its line at the column's right edge where the
+                        // steps are.
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .h(px(text::TITLE.line_height))
+                            .child(
+                                div()
+                                    .text_scale(text::TITLE)
+                                    .line_height(px(text::TITLE.line_height))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme::color(color::INK))
+                                    .child(title),
+                            )
+                            .child(chrome::step_count(number, shown)),
+                    )
+                    .child(lead),
+            )
+            .child(body)
+            // Nothing to go back to from the first step (the short setup has no welcome).
+            .child(chrome::step_footer(
+                (step > 0).then(|| {
+                    chrome::button("back", "Back", false).on_click(cx.listener(|this, _, _, cx| this.back(cx)))
+                }),
+                (!last).then(|| {
+                    chrome::quiet_button("skip-all", "Skip setup")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::Skipped)))
+                }),
+                chrome::button("forward", forward, done).on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
+            ));
+        self.frame(cx).flex().items_center().justify_center().child(content).into_any_element()
+    }
+}
+
+impl Setup {
+    /// What every step stands in: the whole window, with setup's keys.
+    fn frame(&self, cx: &mut Context<Self>) -> gpui_kit::Stateful<gpui_kit::Div> {
         div()
             .id("setup")
+            .relative()
             .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
+            .overflow_hidden()
             .font_family(akyba_design::look().sans)
             .track_focus(&self.focus)
             .key_context("Setup")
@@ -727,9 +722,78 @@ impl Render for Setup {
                     this.forward(cx);
                 }
             }))
-            .child(content)
+    }
+
+    /// The first screen: what Akyba is for, as large as the window takes, at its foot, and the way
+    /// on beside the words under it. Akyba's mark stands behind, faint.
+    fn render_welcome(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let size = akyba_core::onboarding::headline_size(
+            f32::from(window.viewport_size().width),
+            text::HERO.size,
+            WELCOME_WINDOW,
+            text::HERO_SMALL.size,
+            text::HERO_LARGE.size,
+        );
+        let light = gpui_kit::HighlightStyle { font_weight: Some(FontWeight::LIGHT), ..Default::default() };
+        let headline = div()
+            .text_size(px(size))
+            .line_height(px(size * text::HERO.line_height / text::HERO.size))
+            .font_weight(FontWeight::SEMIBOLD)
+            .whitespace_nowrap()
+            .text_color(theme::color(color::INK))
+            .child(gpui_kit::StyledText::new("Run many\ncoding agents.").with_highlights([(0.."Run ".len(), light)]));
+        let foot = div()
+            .flex()
+            .items_end()
+            .justify_between()
+            .gap(len(space::SPACE_7))
+            .child(
+                div()
+                    .min_w_0()
+                    .max_w(px(akyba_design::size::DIALOG_SMALL))
+                    .text_scale(text::LEAD)
+                    .line_height(px(text::LEAD.line_height))
+                    .text_color(theme::color(color::INK_BODY))
+                    .child("Akyba shows them side by side, and tells you when one needs you."),
+            )
+            .child(
+                chrome::large_button("forward", "Get started").on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
+            );
+        self.frame(cx)
+            .flex()
+            .flex_col()
+            .justify_end()
+            .gap(len(space::SPACE_6))
+            .p(px(WELCOME_MARGIN))
+            .child(chrome::mark_behind())
+            .child(rising("welcome-headline", headline, 0., self.entrance))
+            .child(rising("welcome-foot", foot, 50., self.entrance))
             .into_any_element()
     }
+}
+
+/// The window the welcome's headline is `text::HERO` in, and how far its words stand from the
+/// window's edges.
+const WELCOME_WINDOW: f32 = 1200.;
+const WELCOME_MARGIN: f32 = 56.; // off-scale: the headline's own margin, half its size
+
+/// `element` fading in as it rises 10px, over 450ms, `after` that many milliseconds; just there when
+/// it's `Still`.
+fn rising(id: &'static str, element: gpui_kit::Div, after: f32, entrance: Entrance) -> AnyElement {
+    const TAKES: f32 = 450.;
+    if entrance == Entrance::Still {
+        return element.into_any_element();
+    }
+    let total = after + TAKES;
+    element
+        .relative()
+        .with_animation(id, gpui_kit::Animation::new(Duration::from_secs_f32(total / 1000.)), move |element, at| {
+            let at: f32 = ((at * total - after) / TAKES).clamp(0., 1.);
+            // Quick, then settling.
+            let at = 1. - (1. - at).powi(4);
+            element.opacity(at).top(px(10. * (1. - at)))
+        })
+        .into_any_element()
 }
 
 /// The permissions worth asking on the first day, as Settings → Permissions shows them; it has the
