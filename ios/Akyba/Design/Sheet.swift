@@ -6,10 +6,10 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// Akyba's own sheet over this view while `isPresented`: risen from the bottom, flush with the
-    /// screen's edges and bottom, square, with a grabber to swipe it down by. It's as tall as what
-    /// it holds, which scrolls past 85% of the screen; a `tall` one, which scrolls by itself (a
-    /// list with its own search), takes that height at once.
+    /// Akyba's own sheet over this view while `isPresented`: risen from the bottom, flush with it
+    /// and with a phone's edges (an iPad's is narrower, centred), square, with a grabber to swipe it
+    /// down by. It's as tall as what it holds, which scrolls past 85% of the screen; a `tall` one,
+    /// which scrolls by itself (a list with its own search), takes that height at once.
     func akybaSheet(isPresented: Binding<Bool>, tall: Bool = false, @ViewBuilder content: @escaping () -> some View) -> some View {
         modifier(SheetHost(shown: isPresented.wrappedValue, tall: tall, close: { isPresented.wrappedValue = false }, sheet: content))
     }
@@ -82,13 +82,7 @@ private struct SheetFrame<Content: View>: View {
                         .frame(height: min(height, room))
                     }
                 }
-                .frame(maxWidth: .infinity)
-                .background {
-                    Rectangle().fill(theme.palette.surfaceRaised.color).ignoresSafeArea(edges: .bottom)
-                }
-                .overlay(alignment: .top) {
-                    Rectangle().fill(Color.tone(Line.control)).frame(height: 1)
-                }
+                .modifier(SheetSurface())
                 .offset(y: max(drag, 0))
                 .environment(\.closeSheet, close)
                 .accessibilityAddTraits(.isModal)
@@ -96,6 +90,39 @@ private struct SheetFrame<Content: View>: View {
                 .transition(.move(edge: .bottom))
             }
         }
+    }
+}
+
+/// A sheet's surface at the bottom of the screen: flush with its bottom edge, the raised fill running
+/// on under the home indicator while what it holds stays above it, square, with a control's edge
+/// where it meets what it dims. As wide as a phone; on an iPad's width no wider than its contents
+/// read well at, centred, with that edge down its sides too.
+struct SheetSurface: ViewModifier {
+    @Environment(\.theme) private var theme
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    func body(content: Content) -> some View {
+        let narrow = sizeClass == .regular
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background { Rectangle().fill(theme.palette.surfaceRaised.color).ignoresSafeArea(edges: .bottom) }
+            .overlay(alignment: .top) { edge.frame(height: 1) }
+            .overlay {
+                if narrow {
+                    HStack {
+                        edge.frame(width: 1)
+                        Spacer()
+                        edge.frame(width: 1)
+                    }
+                    .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(false)
+                }
+            }
+            .frame(maxWidth: narrow ? Size.sheetWidth : .infinity)
+    }
+
+    private var edge: some View {
+        Rectangle().fill(Color.tone(Line.control))
     }
 }
 

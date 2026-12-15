@@ -26,6 +26,10 @@ enum Size {
     static let target: CGFloat = 44
     /// The widest a list of rows grows on an iPad, centred in the screen.
     static let readableWidth: CGFloat = 720
+    /// The widest a sheet grows on an iPad, centred and flush with the bottom of the screen.
+    static let sheetWidth: CGFloat = 560
+    /// The widest the tour's card grows, beside what it's about.
+    static let tourCard: CGFloat = 400
     /// A chip's look; its touch area is `target`.
     static let chip: CGFloat = 30
     /// The agent state's square.

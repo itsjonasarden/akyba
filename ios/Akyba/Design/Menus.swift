@@ -326,24 +326,6 @@ private struct FloatingIf: ViewModifier {
     }
 }
 
-/// A sheet's surface at the bottom of the screen: full width and flush with its bottom edge, the
-/// raised fill running on under the home indicator while what it holds stays above it, square,
-/// with a control's edge along its top where it meets what it dims.
-private struct SheetSurface: ViewModifier {
-    @Environment(\.theme) private var theme
-
-    func body(content: Content) -> some View {
-        content
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                Rectangle().fill(theme.palette.surfaceRaised.color).ignoresSafeArea(edges: .bottom)
-            }
-            .overlay(alignment: .top) {
-                Rectangle().fill(Color.tone(Line.control)).frame(height: 1)
-            }
-    }
-}
-
 /// The question before something that can't be undone, at the bottom as iOS asks them, in Akyba's
 /// look: what it costs, then Cancel and the action in red.
 private struct ConfirmSheet: View {
