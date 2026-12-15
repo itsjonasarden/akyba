@@ -8161,15 +8161,7 @@ impl Workspace {
             let actions = (!ungrouped).then(|| {
                 let (renamed, deleted, old) = (group.clone(), group.clone(), name.clone());
                 // Over the marks, under the pointer: no room kept for them otherwise.
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right(len(space::SPACE_1))
-                    .flex()
-                    .items_center()
-                    .invisible()
-                    .group_hover(hover.clone(), gpui_kit::Styled::visible)
+                chrome::group_row_end(hover.clone(), selected)
                     .child(
                         chrome::icon_button(("rename-group", index), "pencil", true)
                             .tooltip(chrome::tip("Rename group"))
@@ -8464,19 +8456,11 @@ impl Workspace {
         index: usize,
         id: String,
         name: String,
-        hover: &gpui_kit::SharedString,
+        (hover, selected): (&gpui_kit::SharedString, bool),
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let (renamed, deleted, old) = (id.clone(), id, name);
-        div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .right(len(space::SPACE_1))
-            .flex()
-            .items_center()
-            .invisible()
-            .group_hover(hover.clone(), gpui_kit::Styled::visible)
+        chrome::group_row_end(hover.clone(), selected)
             .child(
                 chrome::icon_button(("rename-remote-group", index), "pencil", true)
                     .tooltip(chrome::tip("Rename group"))
@@ -8547,11 +8531,14 @@ impl Workspace {
         let digits = akyba_core::agent_state::count_digits(groups.iter().map(|(_, _, states)| states.as_slice()));
         for (index, (group, name, states)) in groups.into_iter().enumerate() {
             let ungrouped = group.is_none();
+            let selected = self.remote_group == group;
             let hover = gpui_kit::SharedString::from(format!("remote-group-{index}"));
-            let actions = group.clone().map(|id| Self::remote_group_actions(key, index, id, name.clone(), &hover, cx));
+            let actions = group
+                .clone()
+                .map(|id| Self::remote_group_actions(key, index, id, name.clone(), (&hover, selected), cx));
             let picked = group.clone();
             rows.push(
-                chrome::group_row(("remote-group", index), self.remote_group == group)
+                chrome::group_row(("remote-group", index), selected)
                     .group(hover.clone())
                     .child(chrome::icon(
                         if ungrouped { "inbox" } else { "layers" },
@@ -8965,30 +8952,11 @@ impl Workspace {
                     .text_color(theme::color(if selected { color::INK } else { color::INK_MUTED }))
                     .when_some(waiting, |item, state| item.child(status_dot(state)))
                     .child(name)
-                    // On hover only, floating over the tab's end, so a hidden ✕ takes no room.
+                    // On hover only, over the tab's end, so a hidden ✕ takes no room.
                     .when(removable, |item| {
-                        item.child(
-                            div()
-                                .id(("remove-repo", index))
-                                .absolute()
-                                .top(px(3.))
-                                .right(px(3.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .size(px(18.))
-                                .rounded(theme::corner(radius::RADIUS_XS))
-                                .bg(theme::color(color::SURFACE))
-                                .shadow(vec![gpui_kit::BoxShadow {
-                                    color: theme::tone(tone::PRESSED),
-                                    offset: gpui_kit::point(px(0.), px(0.)),
-                                    blur_radius: px(0.),
-                                    spread_radius: px(1.),
-                                    inset: false,
-                                }])
-                                .invisible()
-                                .group_hover(group, gpui_kit::Styled::visible)
-                                .child(chrome::icon("x", icon::XS, theme::color(color::INK_MUTED)))
+                        item.child(chrome::tab_close(
+                            group,
+                            chrome::close_square(("remove-repo", index))
                                 .tooltip(chrome::tip(
                                     "Close this repository here (its terminals move to the one showing)",
                                 ))
@@ -8996,7 +8964,7 @@ impl Workspace {
                                     cx.stop_propagation();
                                     this.remove_project(&removed, window, cx);
                                 })),
-                        )
+                        ))
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.leave_remote(cx);

@@ -575,6 +575,60 @@ pub fn tab(id: impl Into<ElementId>, selected: bool) -> gpui_kit::Stateful<gpui_
         }))
 }
 
+/// The ✕ a tab closes by, a small filled square.
+pub fn close_square(id: impl Into<ElementId>) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(len(akyba_design::size::CONTROL_SMALL))
+        .rounded(theme::corner(radius::RADIUS_XS))
+        .bg(theme::fill_control())
+        .hover(|s| s.bg(theme::fill_pressed()))
+        .child(icon("x", icon::XS, theme::color(color::INK_MUTED)))
+}
+
+/// `close` over the end of a title-bar tab while the pointer is on the hover group `group`: on the
+/// line of the tab's name, its right edge where the tab's bar ends, the bar under it whole.
+pub fn tab_close(group: SharedString, close: impl IntoElement) -> gpui_kit::Div {
+    // The tab's bar is 2px.
+    over_end(group, akyba_design::size::CONTROL_SMALL, theme::color(color::GROUND), 2.).child(close)
+}
+
+/// The end of a group's row while the pointer is on it, for its Rename and Delete, over its marks.
+pub fn group_row_end(group: SharedString, selected: bool) -> gpui_kit::Div {
+    let fill = if selected { theme::fill_pressed() } else { theme::fill_hover() };
+    let ground = theme::color(color::SURFACE).blend(fill);
+    over_end(group, 2. * CONTROL_HEIGHT + space::SPACE_1, ground, 0.).pr(len(space::SPACE_1))
+}
+
+/// A place for buttons over the end of a tab or row, `width` wide, there only while the pointer is
+/// on the hover group `group`, so they take no room otherwise. The name under them fades into
+/// `ground` before they start, rather than being cut mid-letter. `foot` pixels at the bottom stay
+/// uncovered.
+fn over_end(group: SharedString, width: f32, ground: gpui_kit::Hsla, foot: f32) -> gpui_kit::Div {
+    let covers = || div().absolute().top_0().bottom(px(foot));
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right_0()
+        .w(len(width + space::SPACE_5))
+        .flex()
+        .items_center()
+        .justify_end()
+        .invisible()
+        .group_hover(group, gpui_kit::Styled::visible)
+        .child(covers().left_0().w(len(space::SPACE_5)).bg(gpui_kit::linear_gradient(
+            90.,
+            gpui_kit::linear_color_stop(ground.opacity(0.), 0.),
+            gpui_kit::linear_color_stop(ground, 1.),
+        )))
+        .child(covers().right_0().w(len(width)).bg(ground))
+}
+
 /// A row of tabs: bare, as each tab carries its own bar.
 pub fn tab_row() -> gpui_kit::Div {
     let Tabs::Underline = look().tabs;

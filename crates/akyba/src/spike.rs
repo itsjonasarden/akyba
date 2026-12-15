@@ -32,7 +32,7 @@
 //!   `AKYBA_DRAG=270,600:390,600` drags the mouse from one point to the other, a few pixels a frame
 //!   (after `AKYBA_DRAG_AFTER` seconds, else 2);
 //!   `AKYBA_DOUBLE_CLICK=390,600` double-clicks there four seconds in (a divider goes back), and
-//!   `AKYBA_CLICK=390,600` clicks once.
+//!   `AKYBA_CLICK=390,600` clicks once; `AKYBA_HOVER=390,600` only rests the pointer there.
 //! - `AKYBA_RUN_COMMAND="Start the app"` runs that command from the palette's list, by its name
 //!   (after `AKYBA_RUN_COMMAND_AFTER` seconds, else 1.5); `AKYBA_THEN_COMMAND` runs a second one
 //!   later (`AKYBA_THEN_AFTER`, else 8).
@@ -696,9 +696,12 @@ fn input_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
     if let Ok(at) = std::env::var("AKYBA_CLICK") {
         click(&at, 1, window, cx);
     }
+    if let Ok(at) = std::env::var("AKYBA_HOVER") {
+        click(&at, 0, window, cx);
+    }
 }
 
-/// Clicks at a point, four seconds in, once (`AKYBA_CLICK=390,600`) or twice, after a drag
+/// Rests the pointer at a point, four seconds in, and clicks there `times` times: once (`AKYBA_CLICK=390,600`) or twice, after a drag
 /// (`AKYBA_DOUBLE_CLICK=390,600`): how a divider's way back to its first place is tried, and what
 /// takes a click where one thing lies over another.
 fn click(at: &str, times: usize, window: &mut Window, cx: &mut Context<Workspace>) {
