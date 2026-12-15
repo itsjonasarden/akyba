@@ -174,7 +174,7 @@ final class MacSession {
                     guard let session = await Tailnet.shared.urlSession() else {
                         unanswered = false
                         if case .needsLogin = Tailnet.shared.state {
-                            status = .offline(reason: String(localized: "Sign in to Tailscale in Add a Mac to reach this Mac."))
+                            status = .offline(reason: String(localized: "Sign in to Tailscale to reach this Mac."))
                         } else {
                             status = .offline(reason: String(localized: "Tailscale isn't running yet."))
                         }

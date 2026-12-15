@@ -6,6 +6,7 @@ struct MacScreen: View {
     @Environment(\.theme) private var theme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(MacList.self) private var macs
     @Environment(Menus.self) private var menus
@@ -272,7 +273,11 @@ extension MacScreen {
             // A repo with nothing running still shows, with its +, so an agent can start there.
             if nothingKnown, case .offline(let reason) = session.status {
                 Message(icon: "monitor", tint: theme.palette.inkFaint.color, title: String(localized: "Can't reach \(session.mac.name)"), words: session.unanswered ? String(localized: "Check that it's awake, with Akyba open and phones on. This keeps trying.") : reason) {
-                    Button(String(localized: "Try now"), action: session.retryNow).buttonStyle(.akyba)
+                    if !session.unanswered, case .needsLogin(let url) = Tailnet.shared.state {
+                        Button(String(localized: "Sign in to Tailscale")) { openURL(url) }.buttonStyle(.akybaPrimary)
+                    } else {
+                        Button(String(localized: "Try now"), action: session.retryNow).buttonStyle(.akyba)
+                    }
                 }
             } else if nothingKnown, session.status == .connecting {
                 Spacer()
