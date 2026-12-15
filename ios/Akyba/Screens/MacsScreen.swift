@@ -11,18 +11,23 @@ struct MacsScreen: View {
         NavigationStack(path: $model.path) {
             VStack(spacing: 0) {
                 HStack(spacing: Spacing.chip) {
-                    HStack(spacing: Spacing.iconGap) {
-                        AkybaMark(size: 22)
-                        Text(verbatim: "Akyba")
-                            .textStyle(.title)
-                            .textCase(.uppercase)
-                            .tracking(2.4)
+                    // The first screen has its own, large behind the headline.
+                    if macs.macs.isEmpty {
+                        Spacer()
+                    } else {
+                        HStack(spacing: Spacing.iconGap) {
+                            AkybaMark(size: 22)
+                            Text(verbatim: "Akyba")
+                                .textStyle(.title)
+                                .textCase(.uppercase)
+                                .tracking(2.4)
+                        }
+                        .foregroundStyle(theme.palette.ink.color)
+                        .padding(.leading, Spacing.edge - Spacing.header)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isHeader)
                     }
-                    .foregroundStyle(theme.palette.ink.color)
-                    .padding(.leading, Spacing.edge - Spacing.header)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.isHeader)
 
                     IconButton(icon: "settings-2", label: String(localized: "Settings")) { model.path.append(Route.settings) }
                     if !macs.macs.isEmpty {
@@ -34,7 +39,7 @@ struct MacsScreen: View {
                 .padding(.bottom, Spacing.between)
 
                 if macs.macs.isEmpty {
-                    Message(mark: true, title: String(localized: "Your agents, on \(ThisDevice.yours)"), words: String(localized: "Turn on Settings → Phone in Akyba on your Mac, then add it here. Your Mac asks you to allow \(ThisDevice.name) once.")) {
+                    Welcome(words: String(localized: "Turn on Settings → Phone in Akyba on your Mac, then add it here. Your Mac asks you to allow \(ThisDevice.name) once.")) {
                         Button(String(localized: "Add a Mac")) { model.path.append(Route.addMac) }
                             .buttonStyle(.akybaPrimary)
                         // For trying it without a Mac at hand: a made-up one inside the app.
@@ -61,7 +66,8 @@ struct MacsScreen: View {
                     }
                 }
             }
-            .akybaScreen(readable: true)
+            .coordinateSpace(.named("first"))
+            .akybaScreen(readable: !macs.macs.isEmpty)
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .mac(let mac): MacScreen(session: macs.session(for: mac))
@@ -374,6 +380,152 @@ struct AddMacScreen: View {
                 }
             }
             .panel()
+        }
+    }
+}
+
+/// The first screen, before there's a Mac, in the manner of the Mac's own welcome: the headline in
+/// two weights, centred over the mark, which is large, in two shades, and cut by the right edge.
+private struct Welcome<Actions: View>: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    let words: String
+    @ViewBuilder let actions: Actions
+
+    private static var light: String { "Rajdhani-Light" }
+
+    var body: some View {
+        let wide = sizeClass == .regular
+        GeometryReader { room in
+            // As wide as a narrow screen lets it be. It's a picture of words: it doesn't grow with
+            // the text size, the words under it do.
+            let size = min(wide ? 120 : 64, room.size.width * 0.16)
+            ScrollView {
+                BelowMiddle(height: room.size.height, header: room.frame(in: .named("first")).minY, head: air(size), foot: Spacing.edge) {
+                    VStack(spacing: 0) {
+                        VStack(spacing: -size * 0.16) {
+                            line(String(localized: "Your agents,"), Self.light, size)
+                            line(String(localized: "anywhere."), theme.strongFontName, size)
+                        }
+                        .foregroundStyle(theme.palette.ink.color)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isHeader)
+                        Balanced(most: wide ? 520 : 440) {
+                            Text(words)
+                                .font(.custom(theme.fontName, size: wide ? 20 : 17, relativeTo: .body))
+                                .foregroundStyle(theme.palette.rowName())
+                                .multilineTextAlignment(.center)
+                        }
+                        .padding(.top, Spacing.iconGap)
+                        // As wide as the longer one's words, or as the screen when those don't fit.
+                        ViewThatFits(in: .horizontal) {
+                            VStack(spacing: Spacing.between) { actions }
+                                .frame(minWidth: 220)
+                                .fixedSize(horizontal: true, vertical: false)
+                            VStack(spacing: Spacing.between) { actions }
+                        }
+                        .padding(.top, Spacing.group)
+                    }
+                    .padding(.horizontal, Spacing.edge)
+                    .padding(.bottom, Spacing.edge)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .background(alignment: .topLeading) { mark(in: room.size) }
+        }
+    }
+
+    /// One line of the headline, centred by its ink: its comma and full stop have more air on one side.
+    private func line(_ words: String, _ name: String, _ size: CGFloat) -> some View {
+        Text(words)
+            .font(.custom(name, fixedSize: size))
+            .fixedSize()
+            .offset(x: toCentre(words, name, size))
+    }
+
+    /// What the first line keeps empty above its capitals.
+    private func air(_ size: CGFloat) -> CGFloat {
+        UIFont(name: Self.light, size: size).map { $0.ascender - $0.capHeight } ?? 0
+    }
+
+    private func toCentre(_ words: String, _ name: String, _ size: CGFloat) -> CGFloat {
+        guard let font = UIFont(name: name, size: size) else { return 0 }
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: words, attributes: [.font: font]))
+        return CTLineGetTypographicBounds(line, nil, nil, nil) / 2 - CTLineGetBoundsWithOptions(line, .useGlyphPathBounds).midX
+    }
+
+    /// As tall as the room allows, with its right quarter past the screen's right edge.
+    private func mark(in room: CGSize) -> some View {
+        let side = min(room.height * 0.95, room.width * 1.29)
+        return ZStack {
+            Slab(points: [(0, 496), (190, 0), (310, 0), (120, 496)]).fill(Color.tone(0.1))
+            Slab(points: [(265, 196), (385, 196), (500, 496), (380, 496)]).fill(Color.tone(0.05))
+        }
+        .frame(width: side, height: side * 496 / 500)
+        .offset(x: room.width - side * 0.745, y: (room.height - side * 496 / 500) / 2)
+        .frame(width: room.width, height: room.height, alignment: .topLeading)
+        .clipped()
+        .accessibilityHidden(true)
+    }
+}
+
+/// Puts a block a little under the middle of the screen, where it looks centred: 57% of what's free
+/// above it, the header counted in, and 43% below. A block taller than the room starts at its top.
+private struct BelowMiddle: Layout {
+    let height: CGFloat
+    let header: CGFloat
+    /// The empty part of the block above its first letters, and under its last button, where there's
+    /// room kept for when it scrolls: neither counts as the block.
+    let head: CGFloat
+    let foot: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let block = subviews.first?.sizeThatFits(.init(width: proposal.width, height: nil)) ?? .zero
+        return CGSize(width: proposal.width ?? block.width, height: max(height, block.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let block = subviews.first else { return }
+        let size = block.sizeThatFits(.init(width: bounds.width, height: nil))
+        let free = height + header - (size.height - head - foot)
+        let top = min(max(0, free * 0.57 - header - head), max(0, bounds.height - size.height))
+        block.place(at: CGPoint(x: bounds.midX, y: bounds.minY + top), anchor: .top, proposal: .init(width: bounds.width, height: nil))
+    }
+}
+
+/// Words over as few lines as they need, the lines about as long as each other: no word alone on the last.
+private struct Balanced: Layout {
+    let most: CGFloat
+
+    private func narrowest(_ words: LayoutSubview, within width: CGFloat) -> CGSize {
+        let full = words.sizeThatFits(.init(width: width, height: nil))
+        var low = full.width / 2
+        var high = full.width
+        while high - low > 1 {
+            let middle = (low + high) / 2
+            if words.sizeThatFits(.init(width: middle, height: nil)).height > full.height { low = middle } else { high = middle }
+        }
+        return CGSize(width: high.rounded(.up), height: full.height)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first.map { narrowest($0, within: min(proposal.width ?? most, most)) } ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: .init(bounds.size))
+    }
+}
+
+/// One of the mark's two bars, on its 500 by 496 grid.
+private struct Slab: Shape {
+    let points: [(CGFloat, CGFloat)]
+
+    nonisolated func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.addLines(points.map { CGPoint(x: $0.0 * rect.width / 500, y: $0.1 * rect.height / 496) })
+            path.closeSubpath()
         }
     }
 }
