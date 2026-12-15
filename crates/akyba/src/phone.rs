@@ -2046,19 +2046,7 @@ fn load_devices() -> Devices {
 fn save_devices(devices: &Devices, cx: &App) {
     let Some(path) = devices_file() else { return };
     let Ok(json) = serde_json::to_string_pretty(devices) else { return };
-    cx.background_spawn(async move {
-        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path);
-        if let Ok(mut file) = file {
-            use std::io::Write as _;
-            let _ = file.write_all(json.as_bytes());
-            let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
-        }
-    })
-    .detach();
+    settings::save_private(path, json, cx);
 }
 
 /// The window to ask in: the one in front, else the first open.

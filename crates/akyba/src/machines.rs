@@ -718,18 +718,7 @@ fn save(cx: &App) {
     let Some(machines) = cx.try_global::<Machines>() else { return };
     let saved = Saved { machines: machines.list.iter().map(|machine| machine.saved.clone()).collect() };
     let Ok(json) = serde_json::to_string_pretty(&saved) else { return };
-    cx.background_spawn(async move {
-        use std::io::Write as _;
-        use std::os::unix::fs::OpenOptionsExt as _;
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let opened = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path);
-        if let Ok(mut file) = opened {
-            let _ = file.write_all(json.as_bytes());
-        }
-    })
-    .detach();
+    settings::save_private(path, json, cx);
 }
 
 /// Where a link stands, in a line for an empty grid.
