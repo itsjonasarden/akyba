@@ -9,8 +9,10 @@ import Foundation
 /// simulator on it, `-akybaExpandStep t4` opens that step of its conversation, and
 /// `-akybaFakeTailnet starting|login|approval|alone|running|failed` stands in for Tailscale, which
 /// then never starts. `-akybaAskNothing YES` leaves out iOS's question about notifications, which no
-/// script can answer, `-akybaDraft "words"` writes them in a
-/// pane's message box, and `-akybaShowNotice YES` says where messages go, as before the first one to a
+/// script can answer, `-akybaDraft "words"` writes them in a pane's message box,
+/// `-akybaFakeTickets` and `-akybaFakePullRequests loading|empty|failed` have those lists be so (and
+/// `-akybaFakePullRequests YES` unfolds them), `-akybaShowPicture YES` opens a picture,
+/// `-akybaShowPage <url>` a page, and `-akybaShowNotice YES` says where messages go, as before the first one to a
 /// real Mac. Debug builds only: a release has none.
 nonisolated enum Scripted {
     /// How the demo Mac behaves instead of as usual.
@@ -23,11 +25,22 @@ nonisolated enum Scripted {
         case starting, login, approval, alone, running, failed
     }
 
+    /// A list still being read, empty, or that couldn't be read.
+    enum Reading: String {
+        case loading, empty, failed
+    }
+
     static var demoMac: Bool { word("akybaDemoMac") == "YES" }
     static var asksNothing: Bool { word("akybaAskNothing") == "YES" }
     static var notice: Bool { word("akybaShowNotice") == "YES" }
     static var draft: String? { word("akybaDraft") }
-    static var tickets: Bool { word("akybaFakeTickets") == "YES" }
+    static var tickets: Bool { word("akybaFakeTickets") != nil }
+    /// How reading the issues and the pull requests goes, instead of well.
+    static var ticketsRead: Reading? { word("akybaFakeTickets").flatMap(Reading.init(rawValue:)) }
+    static var pullRequestsRead: Reading? { word("akybaFakePullRequests").flatMap(Reading.init(rawValue:)) }
+    static var unfoldsPullRequests: Bool { word("akybaFakePullRequests") != nil }
+    static var picture: Bool { word("akybaShowPicture") == "YES" }
+    static var page: URL? { word("akybaShowPage").flatMap(URL.init(string:)) }
     static var simulator: Bool { word("akybaFakeSimulator") == "YES" }
     static var limit: String? { word("akybaFakeLimit") }
     static var mac: Mac? { word("akybaFakeMac").flatMap(Mac.init(rawValue:)) }

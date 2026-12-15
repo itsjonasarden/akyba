@@ -430,7 +430,7 @@ private struct RepoCard: View {
     private func foldBinding(_ key: String) -> Binding<Bool> {
         let isPullRequests = key == Self.pullRequestsKey(repo)
         return Binding {
-            isPullRequests ? !folded.contains(key) : folded.contains(key)
+            isPullRequests ? !(folded.contains(key) || Scripted.unfoldsPullRequests) : folded.contains(key)
         } set: { fold in
             if fold != isPullRequests { folded.insert(key) } else { folded.remove(key) }
         }

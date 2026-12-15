@@ -157,6 +157,12 @@ struct PaneScreen: View {
             if menus.openOnAppear == "agents" { listsAgents = true }
             if let draft = Scripted.draft { model.draft = draft }
             if Scripted.notice { askAboutSending() }
+            if let url = Scripted.page { page = PageLink(url: url) }
+            #if DEBUG
+            if Scripted.picture, let data = ScriptedMac.simulatorFrame(), let file = OpenedFiles.write(data, name: "Invoices.jpg") {
+                picture = OpenedPicture(data: data, name: "Invoices.jpg", file: file)
+            }
+            #endif
             if UserDefaults.standard.bool(forKey: "akybaShowCommands") { model.draft = "/" }
             // `-akybaShowAttachments`: a row of attachments in each kind and stage.
             if UserDefaults.standard.bool(forKey: "akybaShowAttachments") { session.attachments.showcase(in: model.paneID) }

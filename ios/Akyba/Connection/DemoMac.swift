@@ -111,6 +111,9 @@ actor DemoMac: MacLink {
                     ["kind": "context", "old": 3, "new": 4, "text": "}"],
                 ],
             ]]])
+        case .pullRequests(let repo) where Scripted.pullRequestsRead != nil:
+            guard Scripted.pullRequestsRead != .loading else { break }
+            emit(["type": "pull_requests", "repo": repo, "items": [[String: Any]](), "error": Scripted.pullRequestsRead == .failed ? "gh couldn't reach github.com. Check the Mac's connection." : NSNull()] as [String: Any])
         case .pullRequests(let repo):
             let now = Date().timeIntervalSince1970
             emit(["type": "pull_requests", "repo": repo, "items": [
@@ -119,6 +122,9 @@ actor DemoMac: MacLink {
                 ["number": 166, "title": "Round VAT half up on invoices", "author": "dev-acme", "branch": "abc-123-round-vat", "draft": false, "checks": "failing", "updated": now - 18_000, "pane": "demo-1"],
                 ["number": 163, "title": "Dark mode for the admin pages", "author": "kim-acme", "branch": "abc-230-dark-admin", "draft": true, "checks": "none", "updated": now - 172_800],
             ]])
+        case .tickets(let repo) where Scripted.ticketsRead != nil:
+            guard Scripted.ticketsRead != .loading else { break }
+            emit(["type": "tickets", "repo": repo, "tracker": "Linear", "tickets": [[String: Any]](), "error": Scripted.ticketsRead == .failed ? "Linear didn't answer. Sign in again in Settings → Issues on your Mac." : NSNull()] as [String: Any])
         case .tickets(let repo) where Scripted.tickets:
             emit(["type": "tickets", "repo": repo, "tracker": "Linear", "tickets": Self.madeUpTickets])
         case .pauseAutomation(let id, let on):
