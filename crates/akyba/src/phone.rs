@@ -2053,26 +2053,25 @@ fn ask(name: &str, answered: impl Fn(bool, &mut App) + 'static, cx: &mut App) ->
                                 "{name} wants to connect. It will see every terminal open in Akyba and can type in them. Allow only a phone that's yours."
                             )),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap(theme::len(akyba_design::space::SPACE_2))
-                            .child(chrome::button("phone-refuse", "Don't allow", None, false).on_click(
+                    .child(div().flex().justify_end().child(chrome::button_group(
+                        akyba_design::space::SPACE_2,
+                        [
+                            chrome::button("phone-refuse", "Don't allow", None, false).on_click(
                                 move |_, window, cx| {
                                     if let Some(answered) = refuse.borrow_mut().take() {
                                         answered(false, cx);
                                     }
                                     window.close_dialog(cx);
                                 },
-                            ))
-                            .child(chrome::button("phone-allow", "Allow", None, true).on_click(move |_, window, cx| {
+                            ),
+                            chrome::button("phone-allow", "Allow", None, true).on_click(move |_, window, cx| {
                                 if let Some(answered) = allow.borrow_mut().take() {
                                     answered(true, cx);
                                 }
                                 window.close_dialog(cx);
-                            })),
-                    );
+                            }),
+                        ],
+                    )));
                 chrome::dialog(dialog, "Allow this phone?", akyba_design::size::DIALOG_MEDIUM, body)
                     .on_close({
                         let answered = Rc::clone(&answered);
