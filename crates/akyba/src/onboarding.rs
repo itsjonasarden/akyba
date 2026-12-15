@@ -689,14 +689,14 @@ impl Render for Setup {
                     chrome::button("forward", "Start", true).on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
                 ))
         } else {
-            // With no agent ready, the way on is to skip it.
-            let ready = !crate::agent_choice::ready(cx).is_empty();
-            let forward = match name {
-                _ if last => "Done",
-                "agents" if !ready => "Skip",
-                "repo" if self.project.is_none() => "Skip",
-                _ => "Continue",
+            // Going on is blue once the step has what it's for; with no agent ready or no repository
+            // picked it still goes on, quieter.
+            let done = match name {
+                "agents" => !crate::agent_choice::ready(cx).is_empty(),
+                "repo" => self.project.is_some(),
+                _ => true,
             };
+            let forward = if last { "Done" } else { "Continue" };
             div()
                 .w(px(COLUMN))
                 .flex()
@@ -709,7 +709,7 @@ impl Render for Setup {
                         .gap(len(space::SPACE_2))
                         .child(
                             // The title, and on its line at the column's right edge where the
-                            // steps are, then Skip setup, its words on the edge with no box.
+                            // steps are.
                             div()
                                 .flex()
                                 .items_center()
@@ -723,46 +723,22 @@ impl Render for Setup {
                                         .text_color(theme::color(color::INK))
                                         .child(title),
                                 )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(len(space::SPACE_5))
-                                        .child(
-                                            div()
-                                                .text_scale(text::META)
-                                                .text_color(theme::color(color::INK_FAINT))
-                                                .child(format!("{number} of {shown}")),
-                                        )
-                                        .when(!last, |right| {
-                                            right.child(
-                                                chrome::text_button("skip-all", "Skip setup")
-                                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::Skipped))),
-                                            )
-                                        }),
-                                ),
+                                .child(chrome::step_count(number, shown)),
                         )
                         .child(lead),
                 )
                 .child(body)
-                // Back on the column's left edge, on at its right, one width. Nothing to go back
-                // to from the first step (the short setup has no welcome).
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .when(step > 0, |row| {
-                            row.child(
-                                chrome::row_action(chrome::button("back", "Back", false))
-                                    .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
-                            )
-                        })
-                        .child(div().flex_1())
-                        .child(
-                            chrome::row_action(chrome::button("forward", forward, forward != "Skip"))
-                                .on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
-                        ),
-                )
+                // Nothing to go back to from the first step (the short setup has no welcome).
+                .child(chrome::step_footer(
+                    (step > 0).then(|| {
+                        chrome::button("back", "Back", false).on_click(cx.listener(|this, _, _, cx| this.back(cx)))
+                    }),
+                    (!last).then(|| {
+                        chrome::quiet_button("skip-all", "Skip setup")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::Skipped)))
+                    }),
+                    chrome::button("forward", forward, done).on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
+                ))
         };
         div()
             .id("setup")

@@ -985,26 +985,6 @@ pub fn quiet_button(
         .child(label.into())
 }
 
-/// A button of words alone, with no box at all: muted, ink under the pointer. For an action on a
-/// heading's line (Skip setup), whose words sit exactly on the column's edge, nothing poking out.
-pub fn text_button(
-    id: impl Into<ElementId>,
-    label: impl Into<gpui_kit::SharedString>,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
-    div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .h(len(CONTROL_HEIGHT))
-        .cursor_pointer()
-        .text_scale(text::LABEL)
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme::color(color::INK_MUTED))
-        .hover(|s| s.text_color(theme::color(color::INK)))
-        .child(label.into())
-}
-
 /// A text button, its words alone: an outline, lit under the pointer. `primary` is the one action
 /// a view is for, in blue. A shortcut that does the same goes in its tooltip (`tip_for`).
 pub fn button(
@@ -1083,6 +1063,33 @@ pub fn button_group(gap: f32, buttons: impl IntoIterator<Item = gpui_kit::Statef
     let buttons: Vec<_> = buttons.into_iter().map(gpui_kit::Styled::justify_center).collect();
     let columns = u16::try_from(buttons.len()).unwrap_or(u16::MAX);
     div().grid().grid_cols_min_content(columns).gap(len(gap)).children(buttons)
+}
+
+/// The foot of a step in a run of them (setup, the tour): `back` at the left edge, the way past it
+/// all (`skip`, quiet words) and then the way on at the right, back and on one width. The first step
+/// has no back, the last no skip.
+pub fn step_footer(
+    back: Option<gpui_kit::Stateful<gpui_kit::Div>>,
+    skip: Option<gpui_kit::Stateful<gpui_kit::Div>>,
+    forward: gpui_kit::Stateful<gpui_kit::Div>,
+) -> gpui_kit::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(len(space::SPACE_2))
+        .children(back.map(row_action))
+        .child(div().flex_1())
+        .children(skip)
+        .child(row_action(forward))
+}
+
+/// Where a run of steps is, for the end of its title's line: "2 of 4", small and faint.
+pub fn step_count(number: usize, of: usize) -> gpui_kit::Div {
+    div()
+        .flex_none()
+        .text_scale(text::META)
+        .text_color(theme::color(color::INK_FAINT))
+        .child(format!("{number} of {of}"))
 }
 
 /// A button for an action that costs something (closing a pane, removing a phone): the same outline,
