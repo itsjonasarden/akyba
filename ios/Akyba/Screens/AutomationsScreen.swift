@@ -96,8 +96,10 @@ private struct AutomationRow: View {
                     Text(verbatim: "·")
                     Text(repo)
                     if !automation.on {
+                        Text(verbatim: "·")
                         Text("paused").foregroundStyle(theme.palette.inkFaint.color)
                     } else if automation.last?.state == .missed {
+                        Text(verbatim: "·")
                         Text("missed").foregroundStyle(theme.palette.orange.color)
                     }
                 }

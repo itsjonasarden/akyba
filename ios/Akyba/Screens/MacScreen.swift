@@ -115,6 +115,7 @@ struct MacScreen: View {
             if shownPane == nil, let notice = session.notice {
                 BannerLine(banner: .init(icon: "circle-x", words: notice, tint: .red))
                     .padding(.horizontal, Spacing.edge)
+                    .padding(.top, Spacing.between)
                     .padding(.bottom, Spacing.between)
             }
         }

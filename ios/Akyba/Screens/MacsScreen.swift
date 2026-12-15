@@ -256,6 +256,8 @@ struct AddMacScreen: View {
                         }
                         .buttonStyle(.akybaPrimary)
                         .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
+                        // As under a new group's name.
+                        .padding(.top, Spacing.between)
                     } else {
                         HStack(spacing: Spacing.between) {
                             if tailnet.state == .running, !scanning, CodeScanner.hasCamera {
