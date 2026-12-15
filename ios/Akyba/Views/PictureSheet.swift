@@ -43,9 +43,10 @@ struct PictureSheet: View {
                 .accessibilityLabel(Text("Close"))
             }
             // On their own surface: a picture behind them can be any colour.
-            .background(theme.palette.surface.color)
+            .background(theme.palette.surface.color, ignoresSafeAreaEdges: [])
             .overlay(Rectangle().strokeBorder(Color.tone(Line.control), lineWidth: 1).allowsHitTesting(false))
             .padding(.horizontal, Spacing.edge)
+            .padding(.top, Spacing.between)
             .opacity(drag == 0 ? 1 : 0)
         }
         .presentationBackground(.clear)
