@@ -42,6 +42,8 @@ struct SimulatorScreen: View {
                     }
                 }
                 .frame(width: size.width, height: size.height)
+                // Its own edge, or a light app in light mode has none.
+                .overlay { Rectangle().strokeBorder(Color.tone(Line.card), lineWidth: 1).allowsHitTesting(false) }
                 .contentShape(Rectangle())
                 .gesture(touch(in: size), isEnabled: session.simulatorsControl)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
