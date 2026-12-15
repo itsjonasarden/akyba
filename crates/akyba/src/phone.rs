@@ -54,7 +54,43 @@ pub struct PhoneState {
     pub status: Status,
     /// Akyba's own Tailscale node, for Settings: signing in, then the name phones reach.
     pub tailscale: akyba_tailscale::State,
+    pub sign_in: SignIn,
     running: Option<Running>,
+}
+
+/// Signing this Mac in to the person's Tailscale account, and out of it.
+#[derive(Default)]
+pub struct SignIn {
+    pub pressed: Pressed,
+    /// Since when the node starts.
+    since: Option<std::time::Instant>,
+    /// Why the node can't be reached through, in words.
+    pub problem: Option<String>,
+    /// Signed in before: switched off isn't the same as never connected.
+    pub before: bool,
+    pub signing_out: bool,
+    /// Signed out here, but Tailscale couldn't be told: the name it still lists this Mac by.
+    pub left_behind: Option<String>,
+    /// Closes once the node started last is gone, so the next never shares its folder with it.
+    gone: Option<async_channel::Receiver<()>>,
+}
+
+/// Whether someone pressed Connect since Akyba started: only then does a browser open.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Pressed {
+    #[default]
+    No,
+    /// Waiting for the sign-in page's address.
+    Yes,
+    /// The sign-in page was opened.
+    Opened,
+}
+
+impl SignIn {
+    /// Starting takes longer than it does on a Mac that's online.
+    pub fn is_slow(&self) -> bool {
+        self.since.is_some_and(|since| since.elapsed() > Duration::from_secs(20))
+    }
 }
 
 impl Global for PhoneState {}
@@ -73,10 +109,16 @@ pub enum Status {
 struct Running {
     phones: Rc<Phones>,
     /// Akyba's own Tailscale node, while it runs: phones on the person's tailnet come in through it.
-    node: Option<Arc<akyba_tailscale::Node>>,
+    node: Option<OpenNode>,
     _tasks: Vec<Task<()>>,
     /// Says goodbye on Bonjour when Akyba quits.
     _quit: gpui_kit::Subscription,
+}
+
+/// The node, and what closes when it's gone; in this order, as they drop.
+struct OpenNode {
+    node: Arc<akyba_tailscale::Node>,
+    _gone: async_channel::Sender<()>,
 }
 
 /// A phone allowed to connect, for Settings.
@@ -139,10 +181,11 @@ pub fn start(on: bool, cx: &mut App) {
         if let Some(Err(error)) = settings::data_dir().map(|dir| akyba_tailscale::tidy_log(&dir.join("tailscale"))) {
             eprintln!("Phone: couldn't tidy Tailscale's log: {error}");
         }
-        (mac_name(), load_devices())
+        let before = signed_in_mark().is_some_and(|mark| mark.exists());
+        (mac_name(), load_devices(), before)
     });
     cx.spawn(async move |cx| {
-        let (mac, devices) = read.await;
+        let (mac, devices, before) = read.await;
         cx.update(|cx| {
             cx.set_global(PhoneState {
                 devices: Rc::new(RefCell::new(devices)),
@@ -152,6 +195,7 @@ pub fn start(on: bool, cx: &mut App) {
                 mac,
                 status: Status::Off,
                 tailscale: akyba_tailscale::State::Stopped,
+                sign_in: SignIn { before, ..SignIn::default() },
                 running: None,
             });
             set_enabled(on || std::env::var_os("AKYBA_PHONE").is_some(), cx);
@@ -167,11 +211,104 @@ pub fn set_enabled(on: bool, cx: &mut App) {
         return;
     }
     let running = cx.global_mut::<PhoneState>().running.take();
-    if let Some(running) = running {
+    if let Some(mut running) = running {
         running.phones.let_go(cx);
+        // Closing the node says goodbye to Tailscale, which can take a moment.
+        if let Some(open) = running.node.take() {
+            cx.background_spawn(async move {
+                open.node.close();
+                drop(open);
+            })
+            .detach();
+        }
+    }
+    let state = cx.global_mut::<PhoneState>();
+    state.tailscale = akyba_tailscale::State::Stopped;
+    state.sign_in.problem = None;
+    if !on {
+        state.sign_in.pressed = Pressed::No;
     }
     let status = if on { serve(cx) } else { Status::Off };
     cx.update_global::<PhoneState, _>(|state, _| state.status = status);
+}
+
+/// Connect was pressed: the sign-in page opens in the browser as soon as Tailscale gives its
+/// address. The switch itself is the caller's, as a setting.
+pub fn connect(cx: &mut App) {
+    if !cx.has_global::<PhoneState>() {
+        return;
+    }
+    cx.update_global::<PhoneState, _>(|state, _| {
+        state.sign_in.pressed = Pressed::Yes;
+        state.sign_in.left_behind = None;
+    });
+    open_sign_in(cx);
+}
+
+/// Opens the sign-in page if Connect was pressed and its address is known.
+fn open_sign_in(cx: &mut App) {
+    let state = cx.global::<PhoneState>();
+    let akyba_tailscale::State::NeedsLogin { url: Some(url) } = &state.tailscale else { return };
+    if state.sign_in.pressed != Pressed::Yes {
+        return;
+    }
+    let url = url.clone();
+    cx.update_global::<PhoneState, _>(|state, _| state.sign_in.pressed = Pressed::Opened);
+    open_sign_in_page(&url, cx);
+}
+
+/// Opens Tailscale's sign-in page. The address comes over the network, so only a web page is
+/// opened, and an automated run opens nothing.
+pub fn open_sign_in_page(url: &str, cx: &App) {
+    if url.starts_with("https://") && !crate::spike::is_automated() {
+        cx.open_url(url);
+    }
+}
+
+/// Signs this Mac out of the person's Tailscale account, after which the caller switches the
+/// feature off. The devices allowed and the Macs linked stay listed.
+pub fn sign_out(cx: &mut App) {
+    if !cx.has_global::<PhoneState>() {
+        return;
+    }
+    let state = cx.global_mut::<PhoneState>();
+    let name = match &state.tailscale {
+        akyba_tailscale::State::Running { name, .. } => name.split('.').next().unwrap_or_default().to_owned(),
+        _ => return,
+    };
+    let Some(open) = state.running.as_mut().and_then(|running| running.node.take()) else { return };
+    let Some(folder) = node_folder() else { return };
+    state.sign_in.signing_out = true;
+    let signing_out = cx.background_spawn(async move {
+        let told = akyba_tailscale::sign_out(&open.node, &folder);
+        drop(open);
+        told
+    });
+    cx.spawn(async move |cx| {
+        let told = signing_out.await;
+        cx.update(|cx| {
+            cx.update_global::<PhoneState, _>(|state, _| {
+                state.sign_in.signing_out = false;
+                state.sign_in.before = false;
+                state.sign_in.left_behind = told.is_err().then_some(name);
+            });
+            cx.refresh_windows();
+        });
+        if let Err(error) = told {
+            eprintln!("Phone: signing out: {error}");
+        }
+    })
+    .detach();
+}
+
+/// Where Akyba's own Tailscale node keeps its keys and its log.
+fn node_folder() -> Option<PathBuf> {
+    settings::data_dir().map(|dir| dir.join("tailscale"))
+}
+
+/// The empty file that says the node was signed in once; it goes with the folder.
+fn signed_in_mark() -> Option<PathBuf> {
+    node_folder().map(|dir| dir.join("signed-in"))
 }
 
 /// Forgets an allowed phone; a phone connected with its token is let go at once.
@@ -279,70 +416,107 @@ fn serve(cx: &mut App) -> Status {
     });
     let mut tasks = vec![listen, list];
     // A spike stands in a running tailnet (`AKYBA_TAILNET=acme`) and starts no node.
-    let node = if let Ok(tailnet) = std::env::var("AKYBA_TAILNET") {
+    if let Ok(tailnet) = std::env::var("AKYBA_TAILNET") {
         let name = format!("{}.{tailnet}.ts.net", akyba_tailscale::host_name(&mac_for_node));
         cx.global_mut::<PhoneState>().tailscale = akyba_tailscale::State::Running {
+            account: Some("sam@example.com".into()),
             tailnet: format!("{tailnet}.ts.net"),
             name,
             ips: vec!["100.64.0.7".into()],
         };
-        None
     } else {
-        tailnet(&mac_for_node, phones.server.address(), &mut tasks, cx)
-    };
-    tasks.push(watch_servers(node.clone(), cx));
+        tasks.push(tailnet(&mac_for_node, phones.server.address(), cx));
+    }
+    tasks.push(watch_servers(cx));
     tasks.push(watch_statuses(cx));
-    cx.global_mut::<PhoneState>().running = Some(Running { phones, node, _tasks: tasks, _quit: quit });
+    cx.global_mut::<PhoneState>().running = Some(Running { phones, node: None, _tasks: tasks, _quit: quit });
     Status::Listening(address)
 }
 
 /// Starts Akyba's own Tailscale node, in its own folder and under its own login, apart from any
 /// Tailscale the Mac runs (which may be an employer's), and keeps Settings told how it stands.
 /// Once it runs, it listens on the phone port on the tailnet and hands each connection to the
-/// server on loopback. None in an Akyba built without Tailscale.
-fn tailnet(
-    mac: &str,
-    server: std::net::SocketAddr,
-    tasks: &mut Vec<Task<()>>,
-    cx: &mut App,
-) -> Option<Arc<akyba_tailscale::Node>> {
-    let folder = settings::data_dir()?.join("tailscale");
-    let node = match akyba_tailscale::Node::start(&folder, &akyba_tailscale::host_name(mac)) {
-        Ok(node) => Arc::new(node),
-        Err(error) => {
-            eprintln!("Phone: no Tailscale node: {error}");
-            return None;
+/// server on loopback. An Akyba built without Tailscale says so in Settings.
+fn tailnet(mac: &str, server: std::net::SocketAddr, cx: &mut App) -> Task<()> {
+    let name = akyba_tailscale::host_name(mac);
+    let (gone, when_gone) = async_channel::bounded(1);
+    let sign_in = &mut cx.global_mut::<PhoneState>().sign_in;
+    let last = sign_in.gone.replace(when_gone);
+    sign_in.since = Some(std::time::Instant::now());
+    cx.spawn(async move |cx| {
+        if let Some(last) = last {
+            let _ = last.recv().await;
         }
-    };
-    let watched = Arc::clone(&node);
-    tasks.push(cx.spawn(async move |cx| {
+        let started = cx
+            .background_spawn(async move {
+                let folder = node_folder().ok_or_else(|| std::io::Error::other("no folder to keep it in"))?;
+                let node = Arc::new(akyba_tailscale::Node::start(&folder, &name)?);
+                std::io::Result::Ok(OpenNode { node, _gone: gone })
+            })
+            .await;
+        let watched = match started {
+            Ok(open) => {
+                let watched = Arc::clone(&open.node);
+                cx.update(|cx| {
+                    if let Some(running) = cx.global_mut::<PhoneState>().running.as_mut() {
+                        running.node = Some(open);
+                    }
+                });
+                watched
+            }
+            Err(error) => {
+                eprintln!("Phone: no Tailscale node: {error}");
+                cx.update(|cx| set_problem(Some(format!("Tailscale didn't start ({error})")), cx));
+                return;
+            }
+        };
         let mut forwarding = false;
         loop {
             let node = Arc::clone(&watched);
             let state = cx.background_spawn(async move { node.state() }).await;
-            if !forwarding && matches!(state, akyba_tailscale::State::Running { .. }) {
+            let runs = matches!(state, akyba_tailscale::State::Running { .. });
+            if !forwarding && runs {
                 let node = Arc::clone(&watched);
                 let listened = cx
                     .background_spawn(async move {
+                        // Told apart from never connected, also while it's switched off.
+                        if let Some(mark) = signed_in_mark() {
+                            let _ = std::fs::write(mark, "");
+                        }
                         node.listen(akyba_phone::DEFAULT_PORT)
                             .and_then(|listener| akyba_tailscale::forward(listener, server))
                     })
                     .await;
-                match listened {
-                    Ok(()) => forwarding = true,
-                    Err(error) => eprintln!("Phone: the Tailscale node couldn't listen: {error}"),
-                }
+                forwarding = listened.is_ok();
+                cx.update(|cx| {
+                    set_problem(
+                        listened.err().map(|error| format!("Tailscale couldn't listen for them ({error})")),
+                        cx,
+                    );
+                });
             }
             cx.update(|cx| {
                 if cx.global::<PhoneState>().tailscale != state {
-                    cx.update_global::<PhoneState, _>(|phone, _| phone.tailscale = state);
+                    cx.update_global::<PhoneState, _>(|phone, _| {
+                        phone.sign_in.before |= runs;
+                        phone.tailscale = state;
+                    });
                     cx.refresh_windows();
                 }
+                open_sign_in(cx);
             });
-            cx.background_executor().timer(Duration::from_secs(2)).await;
+            // Someone may be waiting for it to go on after signing in.
+            let pause = if runs { Duration::from_secs(2) } else { Duration::from_millis(500) };
+            cx.background_executor().timer(pause).await;
         }
-    }));
-    Some(node)
+    })
+}
+
+fn set_problem(problem: Option<String>, cx: &mut App) {
+    if cx.global::<PhoneState>().sign_in.problem != problem {
+        cx.update_global::<PhoneState, _>(|state, _| state.sign_in.problem = problem);
+        cx.refresh_windows();
+    }
 }
 
 /// A device asking to be allowed.
@@ -1591,7 +1765,7 @@ const SERVERS_EVERY: Duration = Duration::from_secs(3);
 /// reachable on the tailnet at the same port: a listener per port, for as long as the node runs,
 /// that passes connections on only while a pane still serves on it. Nothing while the tailnet
 /// doesn't run.
-fn watch_servers(node: Option<Arc<akyba_tailscale::Node>>, cx: &mut App) -> Task<()> {
+fn watch_servers(cx: &mut App) -> Task<()> {
     let live: Arc<std::sync::Mutex<HashSet<u16>>> = Arc::default();
     let mut forwarded: HashSet<u16> = HashSet::new();
     cx.spawn(async move |cx| {
@@ -1621,9 +1795,10 @@ fn watch_servers(node: Option<Arc<akyba_tailscale::Node>>, cx: &mut App) -> Task
             };
             let ports: HashSet<u16> = found.values().flatten().copied().collect();
             live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone_from(&ports);
+            let node = cx.update(|cx| node(cx));
             for &port in ports.difference(&forwarded.clone()) {
-                forwarded.insert(port);
                 let (Some(node), live) = (node.clone(), Arc::clone(&live)) else { continue };
+                forwarded.insert(port);
                 cx.background_spawn(async move {
                     let open = move || live.lock().is_ok_and(|live| live.contains(&port));
                     let local = std::net::SocketAddr::from(([127, 0, 0, 1], port));
@@ -2079,7 +2254,7 @@ fn machine() -> Rc<RefCell<Option<Machine>>> {
 
 /// Akyba's own Tailscale node while it runs, which links to other Macs go through (Machines).
 pub fn node(cx: &App) -> Option<Arc<akyba_tailscale::Node>> {
-    cx.try_global::<PhoneState>()?.running.as_ref()?.node.clone()
+    cx.try_global::<PhoneState>()?.running.as_ref()?.node.as_ref().map(|open| Arc::clone(&open.node))
 }
 
 /// The Mac's name as people know it (Settings → General → About), else its host name.

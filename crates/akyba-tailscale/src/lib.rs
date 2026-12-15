@@ -15,7 +15,11 @@ pub enum State {
     NeedsLogin {
         url: Option<String>,
     },
+    /// Signed in, on a tailnet whose admin has to approve each device first.
+    NeedsApproval,
     Running {
+        /// The account it's signed in as, as people know it (`sam@example.com`).
+        account: Option<String>,
         tailnet: String,
         name: String,
         ips: Vec<String>,
@@ -39,12 +43,14 @@ impl State {
             me: Option<Peer>,
             #[serde(default)]
             current_tailnet: Option<Tailnet>,
+            #[serde(default)]
+            user: Option<std::collections::HashMap<String, User>>,
         }
         #[derive(Deserialize)]
         #[serde(rename_all = "PascalCase")]
-        struct Peer {
-            #[serde(rename = "DNSName", default)]
-            dns_name: Option<String>,
+        struct User {
+            #[serde(default)]
+            login_name: Option<String>,
         }
         #[derive(Deserialize)]
         #[serde(rename_all = "PascalCase")]
@@ -55,6 +61,11 @@ impl State {
         let Ok(status) = serde_json::from_str::<Status>(json) else { return Self::Starting };
         match status.backend_state.as_str() {
             "Running" => Self::Running {
+                account: status
+                    .me
+                    .as_ref()
+                    .and_then(|me| status.user.as_ref()?.get(&me.user_id.to_string())?.login_name.clone())
+                    .filter(|name| !name.is_empty()),
                 tailnet: status.current_tailnet.and_then(|tailnet| tailnet.name).unwrap_or_default(),
                 name: status
                     .me
@@ -63,12 +74,67 @@ impl State {
                     .unwrap_or_default(),
                 ips: status.tailscale_ips.unwrap_or_default(),
             },
-            "NeedsLogin" | "NeedsMachineAuth" => {
-                Self::NeedsLogin { url: status.auth_url.filter(|url| !url.is_empty()) }
-            }
+            "NeedsLogin" => Self::NeedsLogin { url: status.auth_url.filter(|url| !url.is_empty()) },
+            "NeedsMachineAuth" => Self::NeedsApproval,
             "Stopped" => Self::Stopped,
             _ => Self::Starting,
         }
+    }
+}
+
+/// A device on the tailnet, or this one, as Tailscale's status has it.
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Peer {
+    #[serde(default)]
+    host_name: String,
+    #[serde(rename = "DNSName", default)]
+    dns_name: Option<String>,
+    #[serde(rename = "OS", default)]
+    os: String,
+    #[serde(rename = "UserID", default)]
+    user_id: i64,
+    #[serde(default)]
+    online: bool,
+}
+
+/// Where the other Macs that may run Akyba are, from the node's status: named as Akyba names its
+/// nodes, on now, and signed in as the very same person. A tailnet can be shared, at work say, and
+/// somebody else's Mac is none of this one's business.
+pub fn own_macs(status: &str) -> Vec<String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Status {
+        #[serde(rename = "Self", default)]
+        me: Option<Peer>,
+        #[serde(default)]
+        peer: Option<std::collections::HashMap<String, Peer>>,
+    }
+    let Ok(Status { me: Some(me), peer: Some(peers) }) = serde_json::from_str(status) else { return Vec::new() };
+    if me.user_id == 0 {
+        return Vec::new();
+    }
+    let mut hosts: Vec<String> = peers
+        .into_values()
+        .filter(|peer| peer.user_id == me.user_id && peer.online)
+        .filter(|peer| peer.host_name.starts_with("akyba") && peer.os.to_lowercase().starts_with("mac"))
+        .filter_map(|peer| peer.dns_name)
+        .map(|name| name.trim_end_matches('.').to_owned())
+        .filter(|name| !name.is_empty())
+        .collect();
+    hosts.sort();
+    hosts
+}
+
+/// Signs the node out for good: Tailscale is told, the node closes, and its folder, keys and all,
+/// goes. The node goes here whatever Tailscale says; why it couldn't be told is the error, and the
+/// device then stays listed in the person's account until they remove it there. Blocks.
+pub fn sign_out(node: &Node, folder: &std::path::Path) -> std::io::Result<()> {
+    let told = node.log_out();
+    node.close();
+    match std::fs::remove_dir_all(folder) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => told,
     }
 }
 
@@ -191,6 +257,9 @@ fn copy_log(from: impl std::io::Read, mut to: impl std::io::Write) {
     }
 }
 
+#[cfg(any(feature = "embedded", test))]
+mod local_api;
+
 #[cfg(feature = "embedded")]
 mod embedded;
 
@@ -220,6 +289,16 @@ mod absent {
         pub fn state(&self) -> State {
             State::Stopped
         }
+
+        pub fn own_macs(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        pub fn log_out(&self) -> io::Result<()> {
+            Err(absent())
+        }
+
+        pub fn close(&self) {}
 
         pub fn listen(&self, _port: u16) -> io::Result<Listener> {
             Err(absent())
@@ -259,14 +338,17 @@ mod tests {
         assert_eq!(
             State::from_status(
                 r#"{"BackendState":"Running","TailscaleIPs":["100.64.0.7","fd7a:115c:a1e0::7"],
-                   "Self":{"DNSName":"akyba-studio.tail1234.ts.net."},"CurrentTailnet":{"Name":"someone@example.com"}}"#
+                   "Self":{"DNSName":"akyba-studio.tail1234.ts.net.","UserID":7},
+                   "User":{"7":{"LoginName":"sam@example.com"},"8":{"LoginName":"kim@example.com"}},"CurrentTailnet":{"Name":"someone@example.com"}}"#
             ),
             State::Running {
+                account: Some("sam@example.com".into()),
                 tailnet: "someone@example.com".into(),
                 name: "akyba-studio.tail1234.ts.net".into(),
                 ips: vec!["100.64.0.7".into(), "fd7a:115c:a1e0::7".into()],
             }
         );
+        assert_eq!(State::from_status(r#"{"BackendState":"NeedsMachineAuth"}"#), State::NeedsApproval);
         assert_eq!(State::from_status("{}"), State::Starting);
         assert_eq!(State::from_status("not json"), State::Starting);
     }
@@ -275,6 +357,30 @@ mod tests {
     fn reads_a_node_that_has_no_address_yet() {
         let json = r#"{"BackendState":"NeedsLogin","AuthURL":"https://login.example/a/1","TailscaleIPs":null,"Self":{"DNSName":"","TailscaleIPs":null},"CurrentTailnet":null}"#;
         assert_eq!(State::from_status(json), State::NeedsLogin { url: Some("https://login.example/a/1".into()) });
+    }
+
+    #[test]
+    fn finds_only_the_same_persons_macs_that_are_on() {
+        let peer = |name: &str, os: &str, user: i64, online: bool| {
+            format!(
+                r#""{name}":{{"HostName":"{name}","DNSName":"{name}.tail1.ts.net.","OS":"{os}","UserID":{user},"Online":{online}}}"#
+            )
+        };
+        let peers = [
+            peer("akyba-studio", "macOS", 7, true),
+            peer("akyba-mini", "macOS", 7, true),
+            peer("akyba-attic", "macOS", 7, false),
+            peer("akyba-iphone", "iOS", 7, true),
+            peer("akyba-kims-macbook", "macOS", 8, true),
+            peer("nas", "linux", 7, true),
+            peer("studio", "macOS", 7, true),
+        ]
+        .join(",");
+        let status = format!(r#"{{"Self":{{"HostName":"akyba-laptop","UserID":7}},"Peer":{{{peers}}}}}"#);
+        assert_eq!(own_macs(&status), ["akyba-mini.tail1.ts.net", "akyba-studio.tail1.ts.net"]);
+        assert!(own_macs(&status.replace(r#","UserID":7},"Peer""#, r#"},"Peer""#)).is_empty(), "who is unknown");
+        assert_eq!(own_macs(r#"{"Self":{"UserID":7},"Peer":null}"#), Vec::<String>::new());
+        assert_eq!(own_macs("not json"), Vec::<String>::new());
     }
 
     #[test]

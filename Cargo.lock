@@ -271,6 +271,7 @@ dependencies = [
 name = "akyba-tailscale"
 version = "0.6.7"
 dependencies = [
+ "base64 0.22.1",
  "serde",
  "serde_json",
 ]

@@ -41,6 +41,8 @@ pub enum Connection {
     Connecting(Wait),
     /// Connected, signed in as this account when it's known.
     On { account: Option<String> },
+    /// Connected before, switched on, and the sign-in has run out or was ended elsewhere.
+    SignedOut,
     /// Connected before and switched off.
     Off,
     /// Switched on, but nothing can reach this Mac: why.
@@ -51,8 +53,14 @@ pub enum Connection {
 pub enum Wait {
     /// For Tailscale to start.
     Start,
+    /// Still that, longer than it ever takes on a Mac that's online.
+    Slow,
     /// For the person to sign in, in their browser.
     SignIn,
+    /// For their tailnet's admin to let this Mac on it.
+    Approval,
+    /// For Tailscale to hear that this Mac signs out.
+    SignOut,
 }
 
 impl Connection {
@@ -62,11 +70,19 @@ impl Connection {
                           Connect opens your browser to sign in to Tailscale."
                 .into(),
             Self::Connecting(Wait::Start) => "Starting Tailscale…".into(),
+            Self::Connecting(Wait::Slow) => "Tailscale is taking long to start. Check that this Mac is online.".into(),
+            Self::Connecting(Wait::Approval) => {
+                "Signed in. An admin of your Tailscale network has to approve this Mac first.".into()
+            }
+            Self::Connecting(Wait::SignOut) => "Signing out of Tailscale…".into(),
             Self::Connecting(Wait::SignIn) => "Waiting for you to sign in to Tailscale in your browser.".into(),
             Self::On { account: Some(account) } => {
                 format!("Signed in as {account}. Use the same account on every device.")
             }
             Self::On { account: None } => "Use the same account on every device.".into(),
+            Self::SignedOut => "Signed out of Tailscale, so your devices can't connect. \
+                                Connect opens your browser to sign in again."
+                .into(),
             Self::Off => "Off. Your devices can't reach this Mac, and it can't reach your other Macs.".into(),
             Self::Failed(why) => format!("Your devices can't connect right now: {why}."),
         }
@@ -235,6 +251,8 @@ impl Device {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Page {
     pub connection: Connection,
+    /// The name Tailscale still lists this Mac by, after a sign-out it couldn't be told of.
+    pub left_behind: Option<String>,
     pub found: Vec<Found>,
     pub asking: Vec<Asking>,
     pub devices: Vec<Device>,
@@ -255,6 +273,18 @@ impl Page {
              Or paste this Mac's link there."
         }
     }
+}
+
+/// What signing out costs, for its question.
+pub const SIGN_OUT_COST: &str = "Your devices can't reach this Mac, and it can't reach your other Macs, until you \
+                                 connect again. They stay on this page, and reach it again on the same account.";
+
+/// How to finish a sign-out Tailscale couldn't be told of, by hand.
+pub fn left_behind(name: &str) -> String {
+    format!(
+        "Tailscale couldn't be reached to tell it. To finish, remove {name} there: \
+         Machines, the ⋯ beside it, Remove."
+    )
 }
 
 /// The linked Macs and the devices allowed in, one row each: a Mac that's both is one row, its
@@ -374,6 +404,7 @@ mod tests {
     fn says_how_to_add_a_mac_in_full_only_the_first_time() {
         let mut page = Page {
             connection: Connection::On { account: None },
+            left_behind: None,
             found: Vec::new(),
             asking: Vec::new(),
             devices: vec![device("Sam's iPhone", Kind::Phone, None, &["a"])],

@@ -482,6 +482,10 @@ impl SettingsView {
         repo
     }
 
+    pub fn workspace(&self) -> WeakEntity<Workspace> {
+        self.workspace.clone()
+    }
+
     /// Whether a section's rows may be on screen: it's the one picked, or a search looks through all.
     pub fn is_shown(&self, section: Section, cx: &App) -> bool {
         self.section == section || !self.search.read(cx).value().trim().is_empty()

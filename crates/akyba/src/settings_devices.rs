@@ -12,7 +12,7 @@ use gpui_kit::{
 
 use crate::chrome;
 use crate::machines::Machines;
-use crate::phone::{PhoneState, Status};
+use crate::phone::{PhoneState, Pressed, Status};
 use crate::settings::Settings;
 use crate::settings_view::{Row, Section, SettingsView};
 use crate::theme::{self, TypeScale as _, len};
@@ -23,6 +23,7 @@ impl SettingsView {
         let made_up = stand_in.is_some();
         let page = stand_in.unwrap_or_else(|| page(settings.phone, cx));
         let mut rows = vec![self.connection(&page.connection, cx)];
+        rows.extend(page.left_behind.as_deref().map(left_behind));
         rows.extend(page.found.iter().map(found));
         rows.extend(page.asking.iter().map(wants_to_connect));
         rows.extend(page.devices.iter().enumerate().map(|(index, device)| your_device(index, device)));
@@ -31,26 +32,29 @@ impl SettingsView {
             rows.push(self.add_a_mac(page.another_mac(), cx));
             rows.push(link_from_a_mac());
         }
+        if let Connection::On { account: Some(account) } = &page.connection {
+            rows.push(self.account(account));
+        }
         rows
     }
 
     /// The one button that connects this Mac, then the switch and the account.
     fn connection(&self, connection: &Connection, cx: &mut Context<Self>) -> Row {
-        let turn = |on: bool| {
-            cx.listener(move |this: &mut Self, _: &gpui_kit::ClickEvent, _, cx| {
-                this.change(cx, |settings| settings.phone = on);
-            })
-        };
         let control = match connection {
-            Connection::New => {
-                chrome::row_button("devices-connect", "Connect", true).on_click(turn(true)).into_any_element()
-            }
+            Connection::New | Connection::SignedOut => chrome::row_button("devices-connect", "Connect", true)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    crate::phone::connect(cx);
+                    this.change(cx, |settings| settings.phone = true);
+                }))
+                .into_any_element(),
+            Connection::Connecting(Wait::SignOut) => div().into_any_element(),
             Connection::Connecting(wait) => {
-                let cancel = chrome::row_button("devices-cancel", "Cancel", false).on_click(turn(false));
+                let cancel = chrome::row_button("devices-cancel", "Cancel", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.change(cx, |settings| settings.phone = false)));
                 let again = (*wait == Wait::SignIn).then(|| {
                     chrome::row_button("devices-sign-in", "Open again", false).on_click(|_, _, cx| {
                         if let Some(url) = sign_in_page(cx) {
-                            cx.open_url(&url);
+                            crate::phone::open_sign_in_page(&url, cx);
                         }
                     })
                 });
@@ -103,6 +107,36 @@ impl SettingsView {
             }));
         Row::new(Section::Devices, "Mac", how, copy).icon(Kind::Mac.icon()).under("Add another")
     }
+
+    /// The account, to sign out of, at the foot: seldom needed, and away from the switch.
+    fn account(&self, account: &str) -> Row {
+        let workspace = self.workspace();
+        let sign_out = chrome::row_button("devices-sign-out", "Sign out", false).on_click(move |_, window, cx| {
+            let workspace = workspace.clone();
+            chrome::confirm(
+                "Sign out of Tailscale?",
+                devices::SIGN_OUT_COST,
+                "Sign out",
+                move |_, cx| {
+                    crate::phone::sign_out(cx);
+                    let _ = workspace
+                        .update(cx, |workspace, cx| workspace.change_settings(|settings| settings.phone = false, cx));
+                },
+                window,
+                cx,
+            );
+        });
+        Row::new(Section::Devices, account.to_owned(), "Sign out to use another account on this Mac.", sign_out)
+            .icon("user")
+            .under("Tailscale account")
+    }
+}
+
+/// Signed out here, but Tailscale couldn't be told, so the person finishes it there.
+fn left_behind(name: &str) -> Row {
+    let open = chrome::row_button("devices-admin", "Open Tailscale", false)
+        .on_click(|_, _, cx| cx.open_url("https://login.tailscale.com/admin/machines"));
+    Row::new(Section::Devices, "Signed out on this Mac only", devices::left_behind(name), open).icon("triangle-alert")
 }
 
 /// The other way round: a link another Mac copied.
@@ -252,30 +286,53 @@ fn page(on: bool, cx: &App) -> Page {
             key: None,
         }));
     }
+    let left_behind = state.and_then(|state| state.sign_in.left_behind.clone());
     let asking = crate::phone::asking(cx).map(|asking| Asking {
         client: asking.client,
         kind: Kind::of(asking.kind, &asking.name),
         name: asking.name,
         ago: now - asking.at,
     });
-    Page { connection, found, asking: asking.into_iter().collect(), devices: devices::merge(linked, allowed) }
+    Page {
+        connection,
+        found,
+        asking: asking.into_iter().collect(),
+        devices: devices::merge(linked, allowed),
+        left_behind,
+    }
 }
 
 /// Where this Mac stands; `known` when it has devices, so it was connected before.
 fn connection(on: bool, state: Option<&PhoneState>, known: bool) -> Connection {
     use akyba_tailscale::State as Node;
-    let Some(state) = state.filter(|_| on) else {
+    let Some(state) = state else { return if known { Connection::Off } else { Connection::New } };
+    let sign_in = &state.sign_in;
+    let known = known || sign_in.before;
+    if sign_in.signing_out {
+        return Connection::Connecting(Wait::SignOut);
+    }
+    if !on {
         return if known { Connection::Off } else { Connection::New };
-    };
+    }
+    if let Some(why) = &sign_in.problem {
+        return Connection::Failed(why.clone());
+    }
     match (&state.status, &state.tailscale) {
         (Status::Unreachable(why), _) => Connection::Failed(why.clone()),
-        (_, Node::Starting | Node::NeedsLogin { url: None }) => Connection::Connecting(Wait::Start),
-        (_, Node::NeedsLogin { url: Some(_) }) => Connection::Connecting(Wait::SignIn),
-        (_, Node::Running { tailnet, .. }) => {
-            Connection::On { account: Some(tailnet.clone()).filter(|account| !account.is_empty()) }
+        (_, Node::Stopped | Node::Starting | Node::NeedsLogin { url: None }) => {
+            Connection::Connecting(if sign_in.is_slow() { Wait::Slow } else { Wait::Start })
         }
-        // An Akyba built without Tailscale, which only this Mac reaches.
-        (_, Node::Stopped) => Connection::On { account: None },
+        // Switched on with nobody signed in, as Akyba started: nobody asked for a browser yet.
+        (_, Node::NeedsLogin { url: Some(_) }) if sign_in.pressed == Pressed::No => {
+            if known {
+                Connection::SignedOut
+            } else {
+                Connection::New
+            }
+        }
+        (_, Node::NeedsLogin { url: Some(_) }) => Connection::Connecting(Wait::SignIn),
+        (_, Node::NeedsApproval) => Connection::Connecting(Wait::Approval),
+        (_, Node::Running { account, .. }) => Connection::On { account: account.clone() },
     }
 }
 
@@ -373,11 +430,12 @@ fn paste_link(window: &mut Window, cx: &mut App) {
 }
 
 /// A spike draws the page at one of its moments, made up (`AKYBA_FAKE_DEVICES=new`, `connecting`,
-/// `found`, `adding`, `connected`), reaching nothing.
+/// `left-behind`, `found`, `adding`, `connected`), reaching nothing.
 fn stand_in() -> Option<Page> {
     let moment = std::env::var("AKYBA_FAKE_DEVICES").ok()?;
     let signed_in = Connection::On { account: Some("sam@example.com".into()) };
-    let empty = Page { connection: signed_in, found: Vec::new(), asking: Vec::new(), devices: Vec::new() };
+    let empty =
+        Page { connection: signed_in, left_behind: None, found: Vec::new(), asking: Vec::new(), devices: Vec::new() };
     let studio = |ask: Ask| Found {
         name: "Studio".into(),
         host: "akyba-studio.example.ts.net".into(),
@@ -396,6 +454,7 @@ fn stand_in() -> Option<Page> {
     Some(match moment.as_str() {
         "new" => Page { connection: Connection::New, ..empty },
         "connecting" => Page { connection: Connection::Connecting(Wait::SignIn), ..empty },
+        "left-behind" => Page { connection: Connection::New, left_behind: Some("akyba-sam-s-macbook".into()), ..empty },
         "found" => Page { found: vec![studio(Ask::Not)], ..empty },
         "adding" => Page { found: vec![studio(Ask::Waiting)], ..empty },
         _ => Page {
