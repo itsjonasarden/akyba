@@ -1,0 +1,382 @@
+//! Settings → Devices: the person's iPhone, iPad and other Macs on one page. One button connects
+//! this Mac; then come the Macs found to add, who asks to be let in, every device linked or
+//! allowed, and how to add another. What it says is in `akyba_core::devices`.
+
+use akyba_core::devices::{self, Ask, Asking, Connection, Device, Found, Kind, Page, State, Wait};
+use akyba_core::machines::{Linked, Standing};
+use akyba_design::{color, space, text};
+use gpui_kit::{
+    App, ClipboardItem, Context, IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
+};
+
+use crate::chrome;
+use crate::machines::Machines;
+use crate::phone::{PhoneState, Status};
+use crate::settings::Settings;
+use crate::settings_view::{Row, Section, SettingsView};
+use crate::theme::{self, TypeScale as _, len};
+
+impl SettingsView {
+    pub fn devices(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
+        let stand_in = stand_in();
+        let made_up = stand_in.is_some();
+        let page = stand_in.unwrap_or_else(|| page(settings.phone, cx));
+        let mut rows = vec![self.connection(&page.connection, cx)];
+        rows.extend(page.found.iter().map(found));
+        rows.extend(page.asking.iter().enumerate().map(|(index, asking)| wants_to_connect(index, asking)));
+        rows.extend(page.devices.iter().enumerate().map(|(index, device)| your_device(index, device)));
+        if page.can_add() {
+            rows.push(self.add_a_phone(made_up, cx));
+            rows.push(self.add_a_mac(page.another_mac(), cx));
+            rows.push(link_from_a_mac());
+        }
+        rows
+    }
+
+    /// The one button that connects this Mac, then the switch and the account.
+    fn connection(&self, connection: &Connection, cx: &mut Context<Self>) -> Row {
+        let turn = |on: bool| {
+            cx.listener(move |this: &mut Self, _: &gpui_kit::ClickEvent, _, cx| {
+                this.change(cx, |settings| settings.phone = on);
+            })
+        };
+        let control = match connection {
+            Connection::New => {
+                chrome::row_button("devices-connect", "Connect", true).on_click(turn(true)).into_any_element()
+            }
+            Connection::Connecting(wait) => {
+                let cancel = chrome::row_button("devices-cancel", "Cancel", false).on_click(turn(false));
+                let again = (*wait == Wait::SignIn).then(|| {
+                    chrome::row_button("devices-sign-in", "Open again", false).on_click(|_, _, cx| {
+                        if let Some(url) = sign_in_page(cx) {
+                            cx.open_url(&url);
+                        }
+                    })
+                });
+                beside(again.into_iter().chain([cancel])).into_any_element()
+            }
+            Connection::On { .. } | Connection::Off | Connection::Failed(_) => self
+                .switch("devices-on", *connection != Connection::Off, |settings, on| settings.phone = on)
+                .into_any_element(),
+        };
+        Row::new(Section::Devices, "Connect your devices", connection.words(), control)
+    }
+
+    /// iPhone or iPad: its QR code opens in the row, with the name to type for one that can't scan.
+    fn add_a_phone(&self, made_up: bool, cx: &mut Context<Self>) -> Row {
+        let open = self.code_open || (made_up && std::env::var_os("AKYBA_DEVICES_CODE").is_some());
+        let button = chrome::row_button("devices-code", if open { "Hide code" } else { "Show code" }, false).on_click(
+            cx.listener(|this, _, _, cx| {
+                this.code_open = !this.code_open;
+                cx.notify();
+            }),
+        );
+        let row = Row::new(Section::Devices, "iPhone or iPad", "Scan a code with its camera.", button)
+            .icon(Kind::Phone.icon())
+            .under("Add another");
+        // A code is made only while one shows.
+        let shown = if !open {
+            None
+        } else if made_up {
+            let host = "akyba-sam-s-macbook.example.ts.net";
+            Some((akyba_core::phone::add::link(host, 7377, "Sam's MacBook", "ABCDEFGHIJKLMNOP"), host.to_owned()))
+        } else {
+            cx.try_global::<PhoneState>().and_then(|state| Some((state.add_link()?, host(state)?)))
+        };
+        match shown.and_then(|(link, host)| Some((akyba_core::phone::add::Squares::of(&link)?, host))) {
+            Some((squares, host)) => row.below(Some(code(squares, host).into_any_element())),
+            None => row,
+        }
+    }
+
+    /// Another Mac: this Mac's link, to paste there.
+    fn add_a_mac(&self, how: &'static str, cx: &mut Context<Self>) -> Row {
+        let copy = chrome::row_button("devices-copy", if self.link_copied { "Copied" } else { "Copy link" }, false)
+            .on_click(cx.listener(|this, _, _, cx| {
+                let Some(link) = cx.try_global::<PhoneState>().and_then(PhoneState::add_link) else { return };
+                cx.write_to_clipboard(ClipboardItem::new_string(link));
+                this.link_copied = true;
+                cx.notify();
+            }));
+        Row::new(Section::Devices, "Mac", how, copy).icon(Kind::Mac.icon()).under("Add another")
+    }
+}
+
+/// The other way round: a link another Mac copied.
+fn link_from_a_mac() -> Row {
+    let paste =
+        chrome::row_button("devices-paste", "Paste link", false).on_click(|_, window, cx| paste_link(window, cx));
+    let words = "It lets this Mac in without pressing Allow there.";
+    Row::new(Section::Devices, "A link from another Mac", words, paste).icon("link-2").under("Add another")
+}
+
+/// A row's two buttons, side by side.
+fn beside(buttons: impl IntoIterator<Item = gpui_kit::Stateful<gpui_kit::Div>>) -> gpui_kit::Div {
+    div().flex().gap(len(space::SPACE_2)).children(buttons)
+}
+
+/// A Mac that runs Akyba and isn't linked yet: Add, then the wait for Allow there.
+fn found(found: &Found) -> Row {
+    let id = |what: &str| SharedString::from(format!("devices-{what}-{}", found.host));
+    let control = match (&found.ask, found.key) {
+        (Ask::Not, _) | (_, None) => {
+            let linked =
+                Linked { name: found.name.clone(), host: found.host.clone(), port: found.port, token: None, id: None };
+            chrome::row_button(id("add"), "Add", true)
+                .on_click(move |_, _, cx| crate::machines::add(linked.clone(), None, cx))
+        }
+        (_, Some(key)) => {
+            chrome::row_button(id("cancel"), "Cancel", false).on_click(move |_, _, cx| crate::machines::remove(key, cx))
+        }
+    };
+    Row::new(Section::Devices, found.name.clone(), found.words(), control)
+        .icon(Kind::Mac.icon())
+        .under("Found on your account")
+}
+
+/// A device asking to be let in here.
+fn wants_to_connect(index: usize, asking: &Asking) -> Row {
+    let id = |what: &str| SharedString::from(format!("devices-{what}-{index}"));
+    let buttons =
+        [chrome::row_button(id("refuse"), "Don't allow", false), chrome::row_button(id("allow"), "Allow", true)];
+    Row::new(Section::Devices, asking.name.clone(), asking.words(), beside(buttons))
+        .icon(asking.kind.icon())
+        .under("Wants to connect")
+}
+
+/// A device linked from here, allowed in here, or both; Remove asks first, saying what goes.
+fn your_device(index: usize, device: &Device) -> Row {
+    let removed = device.clone();
+    let remove = chrome::row_button(SharedString::from(format!("devices-remove-{index}")), "Remove", false).on_click(
+        move |_, window, cx| {
+            let device = removed.clone();
+            chrome::confirm(
+                format!("Remove {}?", device.name),
+                device.cost(),
+                "Remove",
+                move |_, cx| {
+                    if let Some(key) = device.linked {
+                        crate::machines::remove(key, cx);
+                    }
+                    for id in &device.allowed {
+                        crate::phone::remove(id, cx);
+                    }
+                },
+                window,
+                cx,
+            );
+        },
+    );
+    Row::new(Section::Devices, device.name.clone(), device.state.words(), remove)
+        .icon(device.kind.icon())
+        .under("Your devices")
+}
+
+/// What the page shows now.
+fn page(on: bool, cx: &App) -> Page {
+    let state = cx.try_global::<PhoneState>();
+    let now = crate::worktrees_view::now();
+    let allowed: Vec<Device> = state
+        .map(PhoneState::allowed)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|device| Device {
+            kind: Kind::of(device.kind, &device.name),
+            state: if device.here { State::connected([]) } else { State::Allowed(now - device.paired_at) },
+            name: device.name,
+            linked: None,
+            allowed: vec![device.id],
+        })
+        .collect();
+    let machines = cx.try_global::<Machines>().map(|machines| machines.list.as_slice()).unwrap_or_default();
+    // One that never let this Mac in is still being added, whatever its link is doing.
+    let (linked, adding): (Vec<_>, Vec<_>) = machines.iter().partition(|machine| machine.saved.token.is_some());
+    let linked: Vec<Device> = linked
+        .into_iter()
+        .map(|machine| Device {
+            name: machine.saved.name.clone(),
+            kind: Kind::Mac,
+            state: match &machine.standing {
+                Standing::Linked => State::connected(machine.panes.iter().map(akyba_core::phone::remote::Pane::state)),
+                Standing::Away(why) => State::Away(why.clone()),
+                Standing::Refused => State::Away("It no longer allows this Mac.".into()),
+                Standing::Connecting | Standing::Asking => State::Connecting,
+            },
+            linked: Some(machine.key),
+            allowed: Vec::new(),
+        })
+        .collect();
+    let connection = connection(on, state, !allowed.is_empty() || !machines.is_empty());
+    let mut found: Vec<Found> = adding
+        .into_iter()
+        .map(|machine| Found {
+            name: machine.saved.name.clone(),
+            host: machine.saved.host.clone(),
+            port: machine.saved.port,
+            ask: match &machine.standing {
+                Standing::Refused => Ask::Refused,
+                Standing::Away(why) => Ask::Away(why.clone()),
+                Standing::Connecting | Standing::Asking | Standing::Linked => Ask::Waiting,
+            },
+            key: Some(machine.key),
+        })
+        .collect();
+    if matches!(connection, Connection::On { .. }) {
+        found.extend(crate::machines::unlinked_nearby(cx).into_iter().map(|near| Found {
+            name: near.name,
+            host: near.host,
+            port: near.port,
+            ask: Ask::Not,
+            key: None,
+        }));
+    }
+    Page { connection, found, asking: Vec::new(), devices: devices::merge(linked, allowed) }
+}
+
+/// Where this Mac stands; `known` when it has devices, so it was connected before.
+fn connection(on: bool, state: Option<&PhoneState>, known: bool) -> Connection {
+    use akyba_tailscale::State as Node;
+    let Some(state) = state.filter(|_| on) else {
+        return if known { Connection::Off } else { Connection::New };
+    };
+    match (&state.status, &state.tailscale) {
+        (Status::Unreachable(why), _) => Connection::Failed(why.clone()),
+        (_, Node::Starting | Node::NeedsLogin { url: None }) => Connection::Connecting(Wait::Start),
+        (_, Node::NeedsLogin { url: Some(_) }) => Connection::Connecting(Wait::SignIn),
+        (_, Node::Running { tailnet, .. }) => {
+            Connection::On { account: Some(tailnet.clone()).filter(|account| !account.is_empty()) }
+        }
+        // An Akyba built without Tailscale, which only this Mac reaches.
+        (_, Node::Stopped) => Connection::On { account: None },
+    }
+}
+
+fn sign_in_page(cx: &App) -> Option<String> {
+    match &cx.try_global::<PhoneState>()?.tailscale {
+        akyba_tailscale::State::NeedsLogin { url } => url.clone(),
+        _ => None,
+    }
+}
+
+/// The name devices reach this Mac by.
+fn host(state: &PhoneState) -> Option<String> {
+    match &state.tailscale {
+        akyba_tailscale::State::Running { name, .. } => Some(name.clone()),
+        _ => None,
+    }
+}
+
+/// The QR code a phone scans to add this Mac, and beside it, centred on it, the name to type.
+fn code(squares: akyba_core::phone::add::Squares, host: String) -> impl IntoElement {
+    let muted =
+        |words: &'static str| div().text_scale(text::META).text_color(theme::color(color::INK_MUTED)).child(words);
+    div().flex().items_center().gap(len(space::SPACE_5)).child(qr_code(squares)).child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(len(space::SPACE_3))
+            .child(muted("It works once, for ten minutes."))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(len(space::SPACE_0))
+                    .child(muted("Or type this name in Akyba there:"))
+                    .child(
+                        // It has no spaces, so it breaks anywhere; it can be selected and copied.
+                        gpui_kit::component::text::TextView::markdown("devices-host", host)
+                            .selectable(true)
+                            .w_full()
+                            .text_scale(text::BODY),
+                    ),
+            ),
+    )
+}
+
+/// How wide the QR code is drawn, its quiet zone included.
+const QR_SIZE: f32 = 160.;
+/// The light margin a QR code needs around it, in squares.
+const QR_QUIET: usize = 4;
+
+/// A QR code drawn square by square: near-black on a white tile, its quiet zone included, in both
+/// appearances, since some scanners miss a code drawn light on dark.
+fn qr_code(squares: akyba_core::phone::add::Squares) -> impl IntoElement {
+    #[expect(clippy::cast_precision_loss, reason = "a QR code is at most 177 squares across")]
+    let square = QR_SIZE / (squares.width + 2 * QR_QUIET) as f32;
+    gpui_kit::canvas(
+        |_, _, _| (),
+        move |bounds: gpui_kit::Bounds<gpui_kit::Pixels>, (), window: &mut Window, _: &mut App| {
+            window.paint_quad(gpui_kit::fill(bounds, theme::color(color::INK_ON_ACCENT)));
+            let ink = theme::color(color::INK_ON_SIGNAL);
+            for y in 0..squares.width {
+                for x in 0..squares.width {
+                    if squares.is_dark(x, y) {
+                        #[expect(clippy::cast_precision_loss, reason = "a QR code is at most 177 squares across")]
+                        let at = gpui_kit::point(
+                            bounds.origin.x + px((x + QR_QUIET) as f32 * square),
+                            bounds.origin.y + px((y + QR_QUIET) as f32 * square),
+                        );
+                        // A hair wider, so neighbouring squares meet without seams.
+                        let side = px(square + 0.5);
+                        window.paint_quad(gpui_kit::fill(gpui_kit::Bounds::new(at, gpui_kit::size(side, side)), ink));
+                    }
+                }
+            }
+        },
+    )
+    .flex_none()
+    .size(px(QR_SIZE))
+}
+
+/// Asks for the link another Mac's Settings → Devices copies, and links to that Mac.
+fn paste_link(window: &mut Window, cx: &mut App) {
+    crate::files_view::ask_name(
+        "Add a Mac",
+        "Press Copy link in Settings → Devices on the other Mac, and paste it here. It lets this Mac in without anyone pressing Allow there."
+            .to_owned(),
+        String::new(),
+        "Add",
+        window,
+        cx,
+        |link, _, cx| crate::machines::add_from_link(&link, cx),
+    );
+}
+
+/// A spike draws the page at one of its moments, made up (`AKYBA_FAKE_DEVICES=new`, `connecting`,
+/// `found`, `adding`, `connected`), reaching nothing.
+fn stand_in() -> Option<Page> {
+    let moment = std::env::var("AKYBA_FAKE_DEVICES").ok()?;
+    let signed_in = Connection::On { account: Some("sam@example.com".into()) };
+    let empty = Page { connection: signed_in, found: Vec::new(), asking: Vec::new(), devices: Vec::new() };
+    let studio = |ask: Ask| Found {
+        name: "Studio".into(),
+        host: "akyba-studio.example.ts.net".into(),
+        port: 7377,
+        key: (ask != Ask::Not).then_some(0),
+        ask,
+    };
+    let device = |name: &str, kind: Kind, state: State| Device {
+        name: name.into(),
+        kind,
+        state,
+        linked: (kind == Kind::Mac).then_some(0),
+        allowed: vec![name.into()],
+    };
+    Some(match moment.as_str() {
+        "new" => Page { connection: Connection::New, ..empty },
+        "connecting" => Page { connection: Connection::Connecting(Wait::SignIn), ..empty },
+        "found" => Page { found: vec![studio(Ask::Not)], ..empty },
+        "adding" => Page { found: vec![studio(Ask::Waiting)], ..empty },
+        _ => Page {
+            asking: vec![Asking { name: "Sam's iPad".into(), kind: Kind::Tablet, ago: 5 }],
+            devices: vec![
+                device("Studio", Kind::Mac, State::Connected { working: 3, need_you: 0 }),
+                device("Sam's iPhone", Kind::Phone, State::LastHere(120)),
+            ],
+            ..empty
+        },
+    })
+}

@@ -52,9 +52,7 @@
 //!   first automation there, and pauses it), with "Run in a fresh worktree" on when
 //!   `AKYBA_AUTOMATIONS_FRESH=1`.
 //! - `AKYBA_HELP=1` opens the Help menu; `AKYBA_TAKE_TOUR=1` sends Help → Take the tour.
-//! - `AKYBA_COPY_LINK=1` presses Copy link in Settings → Phone (`AKYBA_TAILNET=acme` stands in a
-//!   tailnet) and prints the link, leaving the clipboard alone; `AKYBA_LINK=akyba://add?…` with
-//!   `AKYBA_LINK_TO=[::1]:7392` pastes it in another spike.
+//! - `AKYBA_LINK=akyba://add?…` with `AKYBA_LINK_TO=[::1]:7392` pastes another spike's link.
 //! - `AKYBA_GH=stand-in` uses the `gh` on the shell's `PATH`, which the run brings itself, and
 //!   `AKYBA_SETUP_RUN=gh` presses its Sign in or Install.
 //! - `AKYBA_GH=ready|signed-out|missing|loading|offline|empty` is what `gh` says in setup's
@@ -100,6 +98,8 @@
 //!   (`AKYBA_REMOTE_PANE=focus|menu|close|open:src/a.ts|changes|repo-menu|issues|waiting|new-agent|start:fix-login` then
 //!   focuses its first pane, opens its ⋯, asks to close it, opens that file in the editor, reviews its first change, opens the repo's ⋯, opens Your issues, opens Waiting for you, opens New agent, or starts named work there); `AKYBA_MACHINE_CARD=1` opens the first linked Mac's card;
 //!   `AKYBA_FAKE_NEARBY=Office:akyba-office.acme.ts.net` lists made-up Macs on the network.
+//! - `AKYBA_FAKE_DEVICES=new|connecting|found|adding|connected` draws Settings → Devices at that
+//!   moment with made-up devices (`AKYBA_DEVICES_CODE=1` opens the QR code in its row).
 //! - `AKYBA_MAXIMIZE_PANE=1` maximises the focused pane, over the grid and the panels.
 //! - `AKYBA_CONFIRM=close|undo` asks, after 2 seconds, what closing the focused pane or undoing its
 //!   agent's last turn would (`undo` only once the agent changed files).

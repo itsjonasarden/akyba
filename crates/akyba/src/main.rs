@@ -61,6 +61,7 @@ mod schema_view;
 mod session;
 mod sessions_view;
 mod settings;
+mod settings_devices;
 mod settings_view;
 mod simulator;
 mod simulator_view;

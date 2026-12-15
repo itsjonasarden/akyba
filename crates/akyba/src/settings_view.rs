@@ -36,8 +36,7 @@ pub enum Section {
     Terminal,
     Agents,
     Keymap,
-    Phone,
-    Machines,
+    Devices,
     Repos,
     Integrations,
 }
@@ -45,7 +44,7 @@ pub enum Section {
 impl Section {
     /// In the order the sidebar lists them: how Akyba looks, then the work (agents,
     /// repositories, terminals, the editor), then what connects to it, then the keys.
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 10] = [
         Self::General,
         Self::Permissions,
         Self::Appearance,
@@ -54,8 +53,7 @@ impl Section {
         Self::Terminal,
         Self::Editor,
         Self::Integrations,
-        Self::Phone,
-        Self::Machines,
+        Self::Devices,
         Self::Keymap,
     ];
 
@@ -73,10 +71,18 @@ impl Section {
             Self::Terminal => "Terminal",
             Self::Agents => "Agents",
             Self::Keymap => "Keyboard shortcuts",
-            Self::Phone => "Phone",
-            Self::Machines => "Other Macs",
+            Self::Devices => "Devices",
             Self::Repos => "Repositories",
             Self::Integrations => "Integrations",
+        }
+    }
+
+    /// Other words search finds it by: what it was called before (the iPhone app says "Phone"), and
+    /// what people call what's in it.
+    fn also(self) -> &'static str {
+        match self {
+            Self::Devices => "phone iphone ipad other macs tailscale remote link",
+            _ => "",
         }
     }
 
@@ -89,8 +95,7 @@ impl Section {
             Self::Terminal => "square-terminal",
             Self::Agents => "bot",
             Self::Keymap => "keyboard",
-            Self::Phone => "smartphone",
-            Self::Machines => "monitor",
+            Self::Devices => "monitor-smartphone",
             Self::Repos => "folder-git",
             Self::Integrations => "link-2",
         }
@@ -117,7 +122,7 @@ pub fn play_sound(name: &str) {
 }
 
 /// One setting, as Settings lists it and search finds it.
-struct Row {
+pub struct Row {
     section: Section,
     title: SharedString,
     detail: SharedString,
@@ -140,10 +145,15 @@ struct Row {
     /// What the slab holds instead of the words and the control, which search still finds it by: a
     /// line of its own, with what runs in it (a sign-in).
     line: Option<AnyElement>,
+    /// What kind of thing the row is about (a device), as an icon before its words.
+    icon: Option<&'static str>,
+    /// What goes under its line while something is open there (a sign-in's code and terminal, a QR
+    /// code).
+    below: Option<AnyElement>,
 }
 
 impl Row {
-    fn new(
+    pub fn new(
         section: Section,
         title: impl Into<SharedString>,
         detail: impl Into<SharedString>,
@@ -162,11 +172,19 @@ impl Row {
             bare: false,
             problem: None,
             line: None,
+            icon: None,
+            below: None,
         }
     }
 
     fn problem(mut self, problem: Option<impl Into<SharedString>>) -> Self {
         self.problem = problem.map(Into::into);
+        self
+    }
+
+    /// An icon before the words, centred on them.
+    pub fn icon(mut self, icon: &'static str) -> Self {
+        self.icon = Some(icon);
         self
     }
 
@@ -193,7 +211,12 @@ impl Row {
         self
     }
 
-    fn under(mut self, group: impl Into<SharedString>) -> Self {
+    pub fn below(mut self, below: Option<AnyElement>) -> Self {
+        self.below = below;
+        self
+    }
+
+    pub fn under(mut self, group: impl Into<SharedString>) -> Self {
         self.group = Some(group.into());
         self
     }
@@ -213,6 +236,7 @@ impl Row {
         self.title.to_lowercase().contains(&query)
             || self.detail.to_lowercase().contains(&query)
             || self.section.name().to_lowercase().contains(&query)
+            || self.section.also().contains(&query)
             || self.group.as_ref().is_some_and(|group| group.to_lowercase().contains(&query))
     }
 }
@@ -280,8 +304,9 @@ pub struct SettingsView {
     github: Entity<GitHubSignIn>,
     /// Installing agents and logging them in.
     agents: Entity<AgentJobs>,
-    /// The link to add this Mac that was copied last: its button says so while that's still the link.
-    copied_link: Option<String>,
+    /// Devices: the QR code is open in its row, and this Mac's link was just copied.
+    pub code_open: bool,
+    pub link_copied: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -316,7 +341,6 @@ impl SettingsView {
             })
             .detach();
         }
-        Self::press_copy_link(cx);
         // Spikes type a search up front (`AKYBA_SETTINGS_SEARCH=issues`).
         let typed = std::env::var("AKYBA_SETTINGS_SEARCH").unwrap_or_default();
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings").default_value(typed));
@@ -356,7 +380,7 @@ impl SettingsView {
             Self::saves_agent_command(&start_antigravity, Agent::Antigravity, cx),
         ];
         let observed = workspace.upgrade().map(|workspace| cx.observe(&workspace, |_, _, cx| cx.notify()));
-        // Phones allowed or removed, the server started or stopped: Settings → Phone shows it.
+        // Phones allowed or removed, the server started or stopped: Settings → Devices shows it.
         let phone = cx.observe_global::<crate::phone::PhoneState>(|_, cx| cx.notify());
         // Who each account is logged in as arrives after Settings opens.
         let logins = cx.observe_global::<crate::accounts::Logins>(|_, cx| cx.notify());
@@ -395,7 +419,8 @@ impl SettingsView {
             account_menu: None,
             github,
             agents,
-            copied_link: None,
+            code_open: false,
+            link_copied: false,
             _subscriptions: subscriptions
                 .into_iter()
                 .chain(ticket_saves)
@@ -457,12 +482,12 @@ impl SettingsView {
         repo
     }
 
-    fn change(&self, cx: &mut App, change: impl FnOnce(&mut Settings)) {
+    pub fn change(&self, cx: &mut App, change: impl FnOnce(&mut Settings)) {
         let _ = self.workspace.update(cx, |workspace, cx| workspace.change_settings(change, cx));
     }
 
     /// An on/off switch for a setting.
-    fn switch(&self, id: &'static str, on: bool, apply: fn(&mut Settings, bool)) -> impl IntoElement {
+    pub fn switch(&self, id: &'static str, on: bool, apply: fn(&mut Settings, bool)) -> impl IntoElement + use<> {
         let workspace = self.workspace.clone();
         chrome::switch(id, on, move |on: &bool, _, cx| {
             let on = *on;
@@ -1585,289 +1610,9 @@ impl SettingsView {
         rows.extend(self.terminal(&settings));
         rows.extend(self.editor(&settings));
         rows.extend(self.integrations(cx));
-        rows.extend(self.phone(&settings, cx));
-        rows.extend(Self::machines(cx));
+        rows.extend(self.devices(&settings, cx));
         rows.extend(SHORTCUTS.iter().map(|shortcut| self.shortcut_row(shortcut, &settings, cx)));
         rows
-    }
-
-    /// Phone: on or off, whether phones can reach the Mac, and the phones allowed.
-    fn phone(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
-        let view = cx.weak_entity();
-        let state = cx.try_global::<crate::phone::PhoneState>();
-        // Working needs no words; only a failure says something.
-        let status = match state.map(|state| &state.status) {
-            Some(crate::phone::Status::Unreachable(why)) => Some(format!("Phones can't connect: {why}.")),
-            _ => None,
-        };
-        let link_shown = state.is_some_and(|state| {
-            matches!(state.status, crate::phone::Status::Listening(_)) && state.add_link().is_some()
-        });
-        let mut rows = vec![
-            Row::new(
-                Section::Phone,
-                "Use Akyba from your phone",
-                "See your agents and answer them from your iPhone. Each phone asks once, and you allow it here.",
-                self.switch("phone", settings.phone, |settings, on| settings.phone = on),
-            )
-            .problem(status),
-        ];
-        if let Some(state) = state.filter(|state| matches!(state.status, crate::phone::Status::Listening(_))) {
-            rows.extend(state.add_link().map_or_else(
-                || Self::tailnet(&state.tailscale),
-                |link| Self::add_this_mac(&link, self.copied_link.as_ref() == Some(&link), &view, &state.tailscale),
-            ));
-        }
-        let allowed = state.map(crate::phone::PhoneState::allowed).unwrap_or_default();
-        if allowed.is_empty() {
-            rows.push(Row::new(
-                Section::Phone,
-                "No phones allowed yet",
-                if link_shown {
-                    "Scan the code above with your iPhone. A phone that picks this Mac from its list asks here first."
-                } else {
-                    "Once phones can reach this Mac, its code to scan is here. A phone that picks this Mac from its list asks here first."
-                },
-                div(),
-            ));
-        }
-        let now = crate::worktrees_view::now();
-        for phone in allowed {
-            let id = phone.id.clone();
-            rows.push(
-                Row::new(
-                    Section::Phone,
-                    phone.name.clone(),
-                    format!(
-                        "Allowed {}. Removing it lets it go at once; it can ask again.",
-                        crate::worktrees_view::ago(now - phone.paired_at)
-                    ),
-                    chrome::row_button(SharedString::from(format!("phone-remove-{}", phone.id)), "Remove", false)
-                        .on_click({
-                            let name = phone.name.clone();
-                            move |_, window, cx| {
-                                // The iPhone asks the same when it removes a Mac.
-                                let id = id.clone();
-                                chrome::confirm(
-                                    format!("Remove {name}?"),
-                                    format!(
-                                        "This Mac forgets it. To come back, {name} has to ask again and be allowed."
-                                    ),
-                                    "Remove",
-                                    move |_, cx| crate::phone::remove(&id, cx),
-                                    window,
-                                    cx,
-                                );
-                            }
-                        }),
-                )
-                .under("Allowed phones"),
-            );
-        }
-        rows
-    }
-
-    /// Other Macs: link one by its link or from the network, see how each link stands, remove one.
-    fn machines(cx: &App) -> Vec<Row> {
-        let mut rows = vec![Row::new(
-            Section::Machines,
-            "Your other Macs, here",
-            "Their repositories and agents show beside this Mac's, marked with the Mac's name. Each one runs Akyba with Phone on, on your own Tailscale.",
-            chrome::button("machines-add", "Add a Mac", true).on_click(|_, window, cx| add_a_mac(window, cx)),
-        )];
-        for found in crate::machines::unlinked_nearby(cx) {
-            let linked = akyba_core::machines::Linked {
-                name: found.name.clone(),
-                host: found.host.clone(),
-                port: found.port,
-                token: None,
-                id: None,
-            };
-            rows.push(
-                Row::new(
-                    Section::Machines,
-                    found.name.clone(),
-                    format!("Someone at {} allows this Mac once.", found.name),
-                    chrome::row_button(SharedString::from(format!("machines-nearby-{}", found.host)), "Add", false)
-                        .on_click(move |_, _, cx| crate::machines::add(linked.clone(), None, cx)),
-                )
-                .under("On this network"),
-            );
-        }
-        let Some(machines) = cx.try_global::<crate::machines::Machines>() else { return rows };
-        for machine in &machines.list {
-            let (key, name) = (machine.key, machine.saved.name.clone());
-            let detail = match &machine.standing {
-                akyba_core::machines::Standing::Linked => {
-                    let panes = machine.panes.len();
-                    let s = if panes == 1 { "" } else { "s" };
-                    match &machine.model {
-                        Some(model) => format!("Linked. {model}, {panes} terminal{s} open."),
-                        None => format!("Linked. {panes} terminal{s} open."),
-                    }
-                }
-                standing => crate::machines::standing_words(&name, standing),
-            };
-            rows.push(
-                Row::new(
-                    Section::Machines,
-                    name.clone(),
-                    detail,
-                    chrome::row_button(SharedString::from(format!("machines-remove-{key}")), "Remove", false).on_click(
-                        move |_, window, cx| {
-                            chrome::confirm(
-                                format!("Remove {name}?"),
-                                format!("Its repositories and agents leave this Mac. To link again, add {name} again."),
-                                "Remove",
-                                move |_, cx| crate::machines::remove(key, cx),
-                                window,
-                                cx,
-                            );
-                        },
-                    ),
-                )
-                .under("Linked Macs"),
-            );
-        }
-        rows
-    }
-
-    /// A spike presses Copy link once phones can reach this Mac (`AKYBA_COPY_LINK=1`).
-    fn press_copy_link(cx: &mut Context<Self>) {
-        if std::env::var_os("AKYBA_COPY_LINK").is_some() {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
-                let _ = this.update(cx, |this, cx| {
-                    let link = cx.try_global::<crate::phone::PhoneState>().and_then(crate::phone::PhoneState::add_link);
-                    if let Some(link) = link {
-                        this.copy_link(link, cx);
-                    }
-                });
-            })
-            .detach();
-        }
-    }
-
-    /// Copies the link another Mac adds this one by. A spike prints it and leaves the clipboard alone.
-    fn copy_link(&mut self, link: String, cx: &mut Context<Self>) {
-        if crate::spike::is_automated() {
-            println!("link: {link}");
-        } else {
-            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(link.clone()));
-        }
-        self.copied_link = Some(link);
-        cx.notify();
-    }
-
-    /// The QR code a phone scans to add this Mac, with the name to type for one that can't, and the
-    /// same as a link for another Mac.
-    fn add_this_mac(
-        link: &str,
-        copied: bool,
-        view: &WeakEntity<Self>,
-        tailscale: &akyba_tailscale::State,
-    ) -> Option<Row> {
-        let akyba_tailscale::State::Running { name, .. } = tailscale else { return None };
-        let squares = akyba_core::phone::add::Squares::of(link)?;
-        let copy = {
-            let (view, link) = (view.clone(), link.to_owned());
-            chrome::button("copy-add-link", "Copy link", false).on_click(move |_, _, cx| {
-                let _ = view.update(cx, |this, cx| this.copy_link(link.clone(), cx));
-            })
-        };
-        let other_mac = div()
-            .flex()
-            .flex_col()
-            .gap(len(space::SPACE_2))
-            .child(
-                div()
-                    .text_scale(text::META)
-                    .text_color(theme::color(color::INK_MUTED))
-                    .child("To add this Mac on another Mac. It works once, for ten minutes."),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(len(space::SPACE_3))
-                    .child(copy)
-                    .children(copied.then(|| crate::onboarding::status(true, "Copied"))),
-            );
-        Some(
-            Row::new(
-                Section::Phone,
-                "Add this Mac on your phone",
-                "",
-                div().flex().items_center().gap(len(space::SPACE_4)).child(qr_code(squares)).child(
-                    // Beside the QR code, centred on it; it wraps rather than running out of the card.
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(len(space::SPACE_3))
-                        .child(
-                            div()
-                                .text_scale(text::BODY)
-                                .child("Scan with your iPhone's camera, or in Akyba: Add a Mac."),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(len(space::SPACE_0))
-                                .child(
-                                    div()
-                                        .text_scale(text::META)
-                                        .text_color(theme::color(color::INK_MUTED))
-                                        .child("Or enter"),
-                                )
-                                // The tailnet name has no spaces, so it breaks anywhere; it can be
-                                // selected and copied, for typing on the phone.
-                                .child(
-                                    gpui_kit::component::text::TextView::markdown("phone-tailnet-name", name.clone())
-                                        .selectable(true)
-                                        .w_full()
-                                        .text_scale(text::BODY),
-                                ),
-                        )
-                        .child(other_mac),
-                ),
-            )
-            .wide(),
-        )
-    }
-
-    /// Akyba's own Tailscale: sign in, then the name phones reach this Mac by. Nothing in an Akyba
-    /// built without it.
-    fn tailnet(state: &akyba_tailscale::State) -> Option<Row> {
-        use akyba_tailscale::State;
-        let row = match state {
-            State::Stopped => return None,
-            State::Starting | State::NeedsLogin { url: None } => {
-                Row::new(Section::Phone, "Starting Tailscale…", "", div())
-            }
-            State::NeedsLogin { url: Some(url) } => {
-                let url = url.clone();
-                Row::new(
-                    Section::Phone,
-                    "Sign in to Tailscale",
-                    "With the account your phone uses. This Mac's own Tailscale stays as it is.",
-                    chrome::button("phone-tailscale-sign-in", "Sign in", true)
-                        .on_click(move |_, _, cx| cx.open_url(&url)),
-                )
-            }
-            State::Running { tailnet, name, ips } => Row::new(
-                Section::Phone,
-                "On your tailnet",
-                format!(
-                    "Add this Mac on your phone as {name}{}, on {tailnet}.",
-                    ips.first().map(|ip| format!(" ({ip})")).unwrap_or_default()
-                ),
-                div(),
-            ),
-        };
-        Some(row)
     }
 
     /// A plain line of words: a repo's name after its chevron, or a quiet action.
@@ -1934,15 +1679,36 @@ impl SettingsView {
         } else if row.wide {
             line.flex().flex_col().gap(len(space::SPACE_2)).child(words).child(row.control).into_any_element()
         } else {
+            // What's under the words starts where they do.
+            let indent = if row.icon.is_some() { icon::LG + space::SPACE_4 } else { 0. };
+            // Every control in a column as wide as the theme gives it, so the words wrap at one place;
+            // one with something open under it is only as wide as it needs.
+            let column = row.below.is_none() || row.icon.is_some();
+            let words = match row.icon {
+                // The icon is centred on the words' letters, as `slab_words` trims them.
+                Some(name) => div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(len(space::SPACE_4))
+                    .child(chrome::icon(name, icon::LG, theme::color(color::INK_MUTED)))
+                    .child(words),
+                None => words,
+            };
+            let first = div().flex().items_center().justify_between().gap(len(space::SPACE_6)).child(words).child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .when(column, |control| control.min_w(px(chrome::look().control_column)))
+                    .child(row.control),
+            );
             line.flex()
-                .items_center()
-                .justify_between()
-                .gap(len(space::SPACE_6))
-                .child(words)
-                // Every control in a column as wide as the theme gives it, so the words wrap at one place.
-                .child(
-                    div().flex_none().flex().justify_end().min_w(px(chrome::look().control_column)).child(row.control),
-                )
+                .flex_col()
+                .gap(len(space::SPACE_4))
+                .child(first)
+                .children(row.below.map(|below| div().pl(len(indent)).child(below)))
                 .into_any_element()
         }
     }
@@ -2319,53 +2085,4 @@ fn sprint_switch(kind: tracker::Kind) -> &'static str {
 fn create_token(kind: tracker::Kind, url: &'static str) -> gpui_kit::Stateful<gpui_kit::Div> {
     chrome::button(SharedString::from(format!("create-token-{}", kind.name())), "Create a token", false)
         .on_click(move |_, _, cx| cx.open_url(url))
-}
-
-/// How wide the QR code is drawn, its quiet zone included.
-const QR_SIZE: f32 = 160.;
-/// The light margin a QR code needs around it, in squares.
-const QR_QUIET: usize = 4;
-
-/// A QR code drawn square by square: near-black on a white tile, its quiet zone included, in both
-/// appearances, since some scanners miss a code drawn light on dark.
-fn qr_code(squares: akyba_core::phone::add::Squares) -> impl IntoElement {
-    #[expect(clippy::cast_precision_loss, reason = "a QR code is at most 177 squares across")]
-    let square = QR_SIZE / (squares.width + 2 * QR_QUIET) as f32;
-    gpui_kit::canvas(
-        |_, _, _| (),
-        move |bounds: gpui_kit::Bounds<gpui_kit::Pixels>, (), window: &mut Window, _: &mut App| {
-            window.paint_quad(gpui_kit::fill(bounds, theme::color(color::INK_ON_ACCENT)));
-            let ink = theme::color(color::INK_ON_SIGNAL);
-            for y in 0..squares.width {
-                for x in 0..squares.width {
-                    if squares.is_dark(x, y) {
-                        #[expect(clippy::cast_precision_loss, reason = "a QR code is at most 177 squares across")]
-                        let at = gpui_kit::point(
-                            bounds.origin.x + px((x + QR_QUIET) as f32 * square),
-                            bounds.origin.y + px((y + QR_QUIET) as f32 * square),
-                        );
-                        // A hair wider, so neighbouring squares meet without seams.
-                        let side = px(square + 0.5);
-                        window.paint_quad(gpui_kit::fill(gpui_kit::Bounds::new(at, gpui_kit::size(side, side)), ink));
-                    }
-                }
-            }
-        },
-    )
-    .flex_none()
-    .size(px(QR_SIZE))
-}
-
-/// Asks for the link another Mac's Settings → Phone shows, and links to that Mac.
-fn add_a_mac(window: &mut Window, cx: &mut App) {
-    crate::files_view::ask_name(
-        "Add a Mac",
-        "Paste the link from Settings → Phone on the other Mac. It lets this Mac in without anyone clicking Allow there."
-            .to_owned(),
-        String::new(),
-        "Add",
-        window,
-        cx,
-        |link, _, cx| crate::machines::add_from_link(&link, cx),
-    );
 }

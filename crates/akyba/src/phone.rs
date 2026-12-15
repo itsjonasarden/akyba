@@ -84,6 +84,9 @@ pub struct Allowed {
     pub id: String,
     pub name: String,
     pub paired_at: i64,
+    pub kind: pairing::DeviceKind,
+    /// Connected now.
+    pub here: bool,
 }
 
 impl PhoneState {
@@ -103,11 +106,22 @@ impl PhoneState {
     }
 
     pub fn allowed(&self) -> Vec<Allowed> {
+        let here: HashSet<String> = self
+            .running
+            .as_ref()
+            .map(|running| running.phones.trusted.borrow().values().cloned().collect())
+            .unwrap_or_default();
         self.devices
             .borrow()
             .devices
             .iter()
-            .map(|device| Allowed { id: device.id.clone(), name: device.name.clone(), paired_at: device.paired_at })
+            .map(|device| Allowed {
+                id: device.id.clone(),
+                name: device.name.clone(),
+                paired_at: device.paired_at,
+                kind: device.kind,
+                here: here.contains(&device.id),
+            })
             .collect()
     }
 }

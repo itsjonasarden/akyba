@@ -2126,7 +2126,7 @@ impl Workspace {
     }
 
     fn connect_phone(&mut self, _: &ConnectPhone, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_settings_on(Some(settings_view::Section::Phone), window, cx);
+        self.open_settings_on(Some(settings_view::Section::Devices), window, cx);
     }
 
     /// Help's shortcuts and what's new, from the keyboard, the Help menu and the menu bar.
@@ -9197,7 +9197,7 @@ impl Workspace {
         root.offer(
             linked,
             cx.listener(|this, _: &LinkMac, window, cx| {
-                this.open_settings_on(Some(settings_view::Section::Machines), window, cx);
+                this.open_settings_on(Some(settings_view::Section::Devices), window, cx);
             }),
         )
         .offer(linked, cx.listener(|this, _: &RemoteAllow, _, cx| this.answer_remote(true, cx)))
