@@ -34,7 +34,7 @@ struct CommandSuggestions: View {
                                     .lineLimit(1)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            .padding(.horizontal, Spacing.iconGap)
+                            .padding(.horizontal, Spacing.edge)
                             .frame(minHeight: Size.target)
                             .contentShape(Rectangle())
                         }
