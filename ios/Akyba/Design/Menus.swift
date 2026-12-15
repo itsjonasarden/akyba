@@ -125,7 +125,7 @@ struct MenuButton<Label: View>: View {
     /// Where the menu starts, across the screen, when that's the edge of the card its button is in
     /// rather than the button's own.
     var start: CGFloat?
-    /// The name scripted screenshots open it by (`-akybaShowMenu`).
+    /// The name scripted screenshots open it by (`Scripted.menu`).
     var testName: String?
     var accessibilityLabel: String
     let entries: () -> [Menus.Entry]

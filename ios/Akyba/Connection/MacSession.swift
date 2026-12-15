@@ -259,9 +259,11 @@ final class MacSession {
             // An older Mac doesn't say: both are offered, Claude Code first.
             self.agents = agents ?? Agent.allCases
             self.defaultAgent = defaultAgent ?? self.agents.first ?? .claude
-            // For the agents test: `-akybaDefaultAgent codex` starts that one from New agent.
-            if let forced = UserDefaults.standard.string(forKey: "akybaDefaultAgent").flatMap(Agent.init(rawValue:)) { self.defaultAgent = forced }
+            self.panes = panes
+            #if DEBUG
+            if let forced = Scripted.defaultAgent { self.defaultAgent = forced }
             self.panes = MacSession.dressedForTesting(panes)
+            #endif
             activity.update(mac: macName ?? mac.name, panes: panes)
         case .attached(let pane, let cols, let rows, let yours), .resized(let pane, let cols, let rows, let yours):
             sizes[pane] = PaneSize(cols: cols, rows: rows, yours: yours)
@@ -353,10 +355,12 @@ final class MacSession {
 
     /// Follows a pane's conversation: its newest turns now, then each new one as it comes.
     func follow(_ pane: String) {
-        if UserDefaults.standard.bool(forKey: "akybaFakeChat") {
+        #if DEBUG
+        if Scripted.chat {
             conversations[pane] = MacSession.madeUpChat(pane)
             return
         }
+        #endif
         following.insert(pane)
         send(.chat(pane: pane, follow: true))
     }
@@ -407,11 +411,12 @@ final class MacSession {
     }
 
     func askCommands(_ pane: String) {
-        if UserDefaults.standard.bool(forKey: "akybaFakeChat") {
-            let json = #"{"pane":"\#(pane)","commands":[{"name":"/compact","description":"Clear the conversation but keep a summary in context","source":"builtin"},{"name":"/plan","description":"Plan before making changes","source":"builtin"},{"name":"/review","description":"Review a pull request","source":"builtin"},{"name":"/model","description":"Set the model","source":"builtin"},{"name":"/start","description":"Start work on a ticket","source":"project"},{"name":"/ship","description":"Commit, push and open a pull request","source":"user"},{"name":"/standup","description":"(team-notes) Write a standup update","source":"plugin"}]}"#
-            commands[pane] = try? JSONDecoder().decode(SlashCommands.self, from: Data(json.utf8))
+        #if DEBUG
+        if Scripted.chat {
+            commands[pane] = ScriptedMac.commands(in: pane)
             return
         }
+        #endif
         send(.commands(pane: pane))
     }
 
@@ -461,10 +466,12 @@ final class MacSession {
 
     /// A subagent's newest turns, or with `earlier` the page before what's here.
     func askSubagent(_ id: String, in pane: String, earlier: Bool = false) {
-        if UserDefaults.standard.bool(forKey: "akybaFakeChat") {
+        #if DEBUG
+        if Scripted.chat {
             subagentPages[id] = MacSession.madeUpSubagent(id, pane: pane)
             return
         }
+        #endif
         let before = earlier ? subagentPages[id]?.earlier : nil
         if before != nil { askedEarlier.insert(pane + "\u{0}" + id) }
         send(.conversation(pane: pane, before: before, agent: id))
@@ -683,22 +690,18 @@ extension MacSession {
         session.macName = "Studio"
         return session
     }
-}
-#endif
 
-extension MacSession {
-    /// For scripted screenshots (`-akybaFakeWaiting YES`): the first pane asks a permission with
+    /// For scripted screenshots (`Scripted.waiting`): the first pane asks a permission with
     /// Claude Code's own answers, and the first two carry tickets, so every part of a pane shows.
     static func dressedForTesting(_ panes: [Pane]) -> [Pane] {
         var panes = panes
-        // `-akybaFakeChat YES` alone: the first pane is Claude, with its model and context.
-        if UserDefaults.standard.bool(forKey: "akybaFakeChat"), !panes.isEmpty {
+        // `Scripted.chat` alone: the first pane is Claude, with its model and context.
+        if Scripted.chat, !panes.isEmpty {
             panes[0] = Pane(id: panes[0].id, repo: panes[0].repo, name: panes[0].name, state: panes[0].state, agent: .claude, waiting: panes[0].waiting, details: panes[0].details, servers: panes[0].servers)
             panes[0].model = "Opus 5.5"
             panes[0].context = 34
         }
-        guard UserDefaults.standard.bool(forKey: "akybaFakeWaiting"),
-              let link = URL(string: "https://example.com/ABC-123") else { return panes }
+        guard Scripted.waiting, let link = URL(string: "https://example.com/ABC-123") else { return panes }
         return panes.enumerated().map { index, pane in
             var details = pane.details
             var waiting = pane.waiting
@@ -722,9 +725,10 @@ extension MacSession {
         }
     }
 }
+#endif
 
 extension MacSession {
-    /// For scripted screenshots (`-akybaFakeChat YES`): a conversation as an agent writes one.
+    /// The demo Mac's conversation, as an agent writes one.
     nonisolated static func madeUpChat(_ pane: String) -> Conversation {
         func turn(_ id: String, _ who: Conversation.Turn.Who, _ text: String, tool: String? = nil, path: String? = nil, added: Int? = nil, removed: Int? = nil, status: Conversation.Turn.Status? = .ok, output: String? = nil) -> Conversation.Turn {
             var turn = Conversation.Turn(id: id, who: who, text: text)
@@ -770,7 +774,7 @@ extension MacSession {
         return chat
     }
 
-    /// For scripted screenshots: what a subagent did.
+    /// What the demo Mac's subagent did.
     nonisolated static func madeUpSubagent(_ id: String, pane: String) -> Conversation {
         func tool(_ id: String, _ text: String, _ name: String, status: Conversation.Turn.Status = .ok) -> Conversation.Turn {
             var turn = Conversation.Turn(id: id, who: .tool, text: text)

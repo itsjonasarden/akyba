@@ -208,15 +208,16 @@ extension MacScreen {
             TicketsSheet(repo: repo, session: session) { model.opened = PaneLink(id: $0) }
         }
         .task {
-            // For screenshots driven by a script: `-akybaShowMenu new|more|name|stats|tickets|automations|remove`.
+            #if DEBUG
+            // For screenshots driven by a script.
             try? await Task.sleep(for: .seconds(3))
-            if UserDefaults.standard.bool(forKey: "akybaOpenSimulator") {
+            if Scripted.opensSimulator {
                 simulatorWanted = true
                 session.askSimulators()
             }
-            switch UserDefaults.standard.string(forKey: "akybaShowMenu") {
+            switch Scripted.menu {
             case "new", "more":
-                menus.openOnAppear = UserDefaults.standard.string(forKey: "akybaShowMenu")
+                menus.openOnAppear = Scripted.menu
             case "name":
                 naming = session.repos.first.map { Naming(repo: $0.id) }
             case "automations":
@@ -229,6 +230,7 @@ extension MacScreen {
                 for case .item(let item) in macMenu where item.role == .destructive { item.action() }
             default: break
             }
+            #endif
         }
         .onChange(of: scenePhase) { _, phase in
             // In the background the panes are the Mac's again; back in front, this phone's.

@@ -255,7 +255,8 @@ final class Attachments {
         UIImage(contentsOfFile: url.path(percentEncoded: false))?.preparingThumbnail(of: CGSize(width: 96, height: 96))
     }
 
-    /// For scripted screenshots (`-akybaShowAttachments`): a row with each kind and stage.
+    #if DEBUG
+    /// For scripted screenshots (`Scripted.showsAttachments`): a row with each kind and stage.
     func showcase(in pane: String) {
         let made: [(String, Int, String, Item.Stage)] = [
             ("Q3 plan.pdf", 2_400_000, "application/pdf", .ready),
@@ -267,4 +268,5 @@ final class Attachments {
             Item(id: UUID().uuidString, name: name, size: size, type: Self.type(mime: mime, name: name), thumbnail: nil, stage: stage)
         }
     }
+    #endif
 }

@@ -143,26 +143,23 @@ struct PaneScreen: View {
         // Dragging the conversation down puts the keyboard away, as Messages does.
         .scrollDismissesKeyboard(.interactively)
         .task {
-            // For screenshots driven by a script: `-akybaShowMenu pane|switch|limit` opens that menu,
-            // `agents` the subagents.
+            #if DEBUG
+            // For screenshots driven by a script.
             try? await Task.sleep(for: .seconds(2))
-            menus.openOnAppear = UserDefaults.standard.string(forKey: "akybaShowMenu")
+            menus.openOnAppear = Scripted.menu
             if menus.openOnAppear == "agents" { listsAgents = true }
             if let draft = Scripted.draft { model.draft = draft }
             if Scripted.notice { askAboutSending() }
             if let url = Scripted.page { page = PageLink(url: url) }
-            #if DEBUG
             if Scripted.picture, let data = ScriptedMac.simulatorFrame(), let file = OpenedFiles.write(data, name: "Invoices.jpg") {
                 picture = OpenedPicture(data: data, name: "Invoices.jpg", file: file)
             }
-            #endif
-            if UserDefaults.standard.bool(forKey: "akybaShowCommands") { model.draft = "/" }
-            // `-akybaShowAttachments`: a row of attachments in each kind and stage.
-            if UserDefaults.standard.bool(forKey: "akybaShowAttachments") { session.attachments.showcase(in: model.paneID) }
-            // `-akybaShowAgent <id>` opens that subagent's conversation.
-            if let id = UserDefaults.standard.string(forKey: "akybaShowAgent") {
+            if Scripted.showsCommands { model.draft = "/" }
+            if Scripted.showsAttachments { session.attachments.showcase(in: model.paneID) }
+            if let id = Scripted.subagent {
                 agentsShown = session.conversations[model.paneID]?.agents.first { $0.id == id }
             }
+            #endif
         }
         .quickLookPreview($preview)
         .modifier(attachPickers)

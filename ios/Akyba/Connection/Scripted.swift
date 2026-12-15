@@ -13,7 +13,19 @@ import Foundation
 /// `-akybaFakeTickets` and `-akybaFakePullRequests loading|empty|failed` have those lists be so (and
 /// `-akybaFakePullRequests YES` unfolds them), `-akybaShowPicture YES` opens a picture,
 /// `-akybaShowPage <url>` a page, and `-akybaShowNotice YES` says where messages go, as before the first one to a
-/// real Mac. Debug builds only: a release has none.
+/// real Mac.
+///
+/// What opens by itself: `-akybaAddMac host:port` adds that Mac when there is none, `-akybaOpenMac YES`
+/// opens the first one and `-akybaOpenPane 1` its second pane, `-akybaOpen settings|addMac` opens a
+/// screen, `-akybaShowMenu` a menu or a sheet (`new|more|name|stats|tickets|automations|remove` on a
+/// Mac, `pane|switch|limit|agents` in a pane), `-akybaOpenSimulator YES` the Mac's simulator,
+/// `-akybaShowCommands YES` a pane's commands, `-akybaShowAttachments YES` attachments of each kind and
+/// stage, and `-akybaShowAgent <id>` that subagent's conversation. `-akybaFakeWaiting YES` has a real
+/// Mac's first pane ask for a permission, `-akybaFakeChat YES` gives its panes a made-up
+/// conversation, and `-akybaDefaultAgent codex` starts that agent from New agent, for the agents test.
+///
+/// Debug builds only: a release has none. Every switch is read here, through `word`;
+/// `scripts/ios-switches.test.mjs` fails when one is read anywhere else.
 nonisolated enum Scripted {
     /// How the demo Mac behaves instead of as usual.
     enum Mac: String {
@@ -49,6 +61,20 @@ nonisolated enum Scripted {
     static var expandedStep: String? { word("akybaExpandStep") }
     /// The tour's first card, from 0.
     static var tourStop: Int { max((word("akybaTourStop").flatMap(Int.init) ?? 1) - 1, 0) }
+
+    static var addedMac: String? { word("akybaAddMac") }
+    static var opensMac: Bool { word("akybaOpenMac") == "YES" }
+    static var screen: String? { word("akybaOpen") }
+    /// The pane to open, by its place in the list, from 0.
+    static var openPane: Int? { word("akybaOpenPane").flatMap(Int.init) }
+    static var menu: String? { word("akybaShowMenu") }
+    static var opensSimulator: Bool { word("akybaOpenSimulator") == "YES" }
+    static var showsCommands: Bool { word("akybaShowCommands") == "YES" }
+    static var showsAttachments: Bool { word("akybaShowAttachments") == "YES" }
+    static var subagent: String? { word("akybaShowAgent") }
+    static var waiting: Bool { word("akybaFakeWaiting") == "YES" }
+    static var chat: Bool { word("akybaFakeChat") == "YES" }
+    static var defaultAgent: Agent? { word("akybaDefaultAgent").flatMap(Agent.init(rawValue:)) }
 
     private static func word(_ name: String) -> String? {
         #if DEBUG
@@ -101,6 +127,12 @@ nonisolated enum ScriptedMac {
         for number in 5...15 { panes.append(pane(number, "Task \(number)", "working", group: "/demo/acme-web/billing")) }
         panes.append(pane(16, "Deliveries", "idle", repo: "/demo/acme-api", group: "/demo/acme-api/hooks"))
         return panes
+    }
+
+    /// An agent's commands, from each place they come from.
+    static func commands(in pane: String) -> SlashCommands? {
+        let json = #"{"pane":"\#(pane)","commands":[{"name":"/compact","description":"Clear the conversation but keep a summary in context","source":"builtin"},{"name":"/plan","description":"Plan before making changes","source":"builtin"},{"name":"/review","description":"Review a pull request","source":"builtin"},{"name":"/model","description":"Set the model","source":"builtin"},{"name":"/start","description":"Start work on a ticket","source":"project"},{"name":"/ship","description":"Commit, push and open a pull request","source":"user"},{"name":"/standup","description":"(team-notes) Write a standup update","source":"plugin"}]}"#
+        return try? JSONDecoder().decode(SlashCommands.self, from: Data(json.utf8))
     }
 
     /// A made-up phone's screen, plain enough to be nobody's app.
