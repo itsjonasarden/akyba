@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use akyba_core::agent_state::AgentState;
+use akyba_core::transfer::Handed;
 use alacritty_terminal::index::Side;
 use alacritty_terminal::term::TermMode;
 use gpui_kit::{
@@ -57,6 +58,9 @@ pub enum TerminalViewEvent {
     PromptShown,
     /// The program sent a notification (OSC 9), with its text.
     Notified(String),
+    /// Files dropped or pasted while the program runs on another Mac, where their paths here mean
+    /// nothing: the app sends them there and pastes what they're called then.
+    Files(Vec<Handed>),
 }
 
 /// What a watcher of a terminal hears (see [`TerminalView::watch`]).
@@ -461,10 +465,19 @@ impl TerminalView {
         }
     }
 
-    /// Pastes the clipboard: text as text, copied files and images as paths an agent attaches.
+    /// Pastes the clipboard: text as text, copied files and images as paths an agent attaches, once
+    /// they're on the Mac the program runs on.
     pub fn paste_from_clipboard(&mut self, cx: &mut Context<Self>) {
+        let Some(item) = cx.read_from_clipboard() else { return };
+        if self.terminal.is_remote()
+            && let Some(files) = keys::pasted_files(&item)
+        {
+            cx.emit(TerminalViewEvent::Files(files));
+            cx.emit(TerminalViewEvent::Used);
+            return;
+        }
         let folder = std::env::temp_dir().join("akyba-pasted");
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| keys::paste_text(&item, &folder)) {
+        if let Some(text) = keys::paste_text(&item, &folder) {
             self.paste(&text);
             cx.emit(TerminalViewEvent::Used);
         }
@@ -699,10 +712,16 @@ impl Render for TerminalView {
                     this.move_pointer(None, cx);
                 }
             }))
-            // Files dropped from Finder or a screenshot tool: their paths, typed in.
+            // Files dropped from Finder or a screenshot tool: their paths, typed in, on the Mac the
+            // program runs on.
             .on_drop(cx.listener(|this, dropped: &gpui_kit::ExternalPaths, window, cx| {
                 window.focus(&this.focus, cx);
-                this.paste(&keys::dropped_paths(dropped.paths()));
+                if this.terminal.is_remote() {
+                    let files = dropped.paths().iter().cloned().map(Handed::Path).collect();
+                    cx.emit(TerminalViewEvent::Files(files));
+                } else {
+                    this.paste(&keys::dropped_paths(dropped.paths()));
+                }
                 cx.emit(TerminalViewEvent::Used);
                 cx.notify();
             }))

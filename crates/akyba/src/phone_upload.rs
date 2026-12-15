@@ -1,4 +1,4 @@
-//! A file from a phone, into a pane: written in chunks off the main thread, under its own name, into
+//! A file from a phone or a linked Mac, into a pane: written in chunks off the main thread, under its own name, into
 //! a folder of its own in Akyba's cache (`~/Library/Caches/Akyba/uploads/<pane>/`), never the
 //! project, checked whole, made a JPEG when Codex couldn't attach it, and its absolute path pasted
 //! into the pane, at once or with the message that names it (`Waiting`). A partial file is removed
@@ -57,6 +57,8 @@ pub struct Declared {
     pub mime: String,
     pub size: u64,
     pub insert: Option<Insert>,
+    /// From a linked Mac: kept as it is, name and bytes.
+    pub exact: bool,
 }
 
 /// A file being written, removed when dropped unless kept.
@@ -65,14 +67,37 @@ struct Partial {
     keep: bool,
 }
 
+/// An upload's bytes on their way to the disk. It goes to the thread that writes and back, so
+/// stopping half way removes what's there only once the write under way has ended.
+struct Arriving {
+    to: std::fs::File,
+    progress: Progress,
+    partial: Partial,
+}
+
+impl Arriving {
+    /// Writes the next bytes. Blocks.
+    fn take(&mut self, bytes: &[u8]) -> Result<(), Refused> {
+        self.progress.take(bytes)?;
+        self.to.write_all(bytes).map_err(|_| Refused::Damaged)
+    }
+
+    /// Checks that everything came. Blocks.
+    fn finish(self, sha256: &str) -> Result<Partial, Refused> {
+        self.progress.finish(sha256)?;
+        Ok(self.partial)
+    }
+}
+
 impl Drop for Partial {
     fn drop(&mut self) {
-        if !self.keep {
-            let _ = std::fs::remove_file(&self.path);
-            // The upload's own folder goes too when nothing else is in it.
-            if let Some(folder) = self.path.parent() {
-                let _ = std::fs::remove_dir(folder);
-            }
+        if self.keep {
+            return;
+        }
+        let _ = std::fs::remove_file(&self.path);
+        // The upload's own folder goes too when nothing else is in it.
+        if let Some(folder) = self.path.parent() {
+            let _ = std::fs::remove_dir(folder);
         }
     }
 }
@@ -91,44 +116,47 @@ pub fn start(server: Rc<Server>, client: ClientId, declared: Declared, waitings:
         let fail = |message: &str| {
             send(&server, client, &ToPhone::UploadFailed { upload: upload.clone(), message: message.to_owned() });
         };
-        let kind = match upload::check(&declared.mime, declared.size) {
+        let checked = if declared.exact { upload::check_exact } else { upload::check };
+        let kind = match checked(&declared.mime, declared.size) {
             Ok(kind) => kind,
             Err(refused) => return fail(refused.message()),
         };
         // The name keeps its extension, or gets its type's: an agent goes by it.
-        let name = upload::named(&declared.name, &declared.mime);
-        let (pane, id) = (declared.pane.clone(), upload.clone());
-        let made = cx.background_spawn(async move { prepare(&pane, &id, &name) }).await;
-        let Ok((file, path)) = made else { return fail("The Mac couldn't make a place for it.") };
-        let mut partial = Partial { path, keep: false };
+        let name = if declared.exact {
+            upload::exact_name(&declared.name)
+        } else {
+            upload::named(&declared.name, &declared.mime)
+        };
+        let (pane, id, size) = (declared.pane.clone(), upload.clone(), declared.size);
+        let room = cx.background_spawn(async move {
+            akyba_core::phone::stats::free_space().is_none_or(|free| upload::fits(size, free))
+        });
+        if declared.exact && !room.await {
+            return fail(Refused::NoRoom.message());
+        }
+        let made = cx.background_spawn(async move { prepare(&pane, &id, &name, size) }).await;
+        let Ok(arriving) = made else { return fail("The Mac couldn't make a place for it.") };
         send(&server, client, &ToPhone::UploadReady { upload: upload.clone() });
-        let mut writing = Some((file, Progress::new(declared.size)));
+        let mut writing = Some(arriving);
         let sha256 = loop {
             match received.recv().await {
                 Ok(Piece::Chunk(bytes)) => {
-                    let (mut file, mut progress) = writing.take().expect("the file is back after each chunk");
-                    let written = cx
-                        .background_spawn(async move {
-                            let taken = progress
-                                .take(&bytes)
-                                .and_then(|()| file.write_all(&bytes).map_err(|_| Refused::Damaged));
-                            (file, progress, taken)
-                        })
-                        .await;
-                    if let Err(refused) = written.2 {
-                        return fail(refused.message());
+                    let mut arriving = writing.take().expect("the file is back after each chunk");
+                    let written = cx.background_spawn(async move { arriving.take(&bytes).map(|()| arriving) }).await;
+                    match written {
+                        Ok(arriving) => writing = Some(arriving),
+                        Err(refused) => return fail(refused.message()),
                     }
-                    writing = Some((written.0, written.1));
                 }
                 Ok(Piece::Done(sha256)) => break sha256,
                 Err(_) => return,
             }
         };
-        let (file, progress) = writing.take().expect("the file is back after each chunk");
-        drop(file);
-        if let Err(refused) = progress.finish(&sha256) {
-            return fail(refused.message());
-        }
+        let arriving = writing.take().expect("the file is back after each chunk");
+        let mut partial = match cx.background_spawn(async move { arriving.finish(&sha256) }).await {
+            Ok(partial) => partial,
+            Err(refused) => return fail(refused.message()),
+        };
         let original = partial.path.clone();
         let path = crate::lsp::login_path();
         let (ready, frames) = cx.background_spawn(async move { finished(kind, &original, &path) }).await;
@@ -176,7 +204,7 @@ fn root() -> Option<PathBuf> {
 
 /// Makes the pane's uploads folder (old uploads cleared), the upload's own folder in it, and its
 /// file under its name. Blocks.
-fn prepare(pane: &str, upload: &str, name: &str) -> std::io::Result<(std::fs::File, PathBuf)> {
+fn prepare(pane: &str, upload: &str, name: &str, size: u64) -> std::io::Result<Arriving> {
     let root = root().ok_or_else(|| std::io::Error::other("no home folder"))?;
     std::fs::create_dir_all(&root)?;
     clear_old(&root);
@@ -184,8 +212,9 @@ fn prepare(pane: &str, upload: &str, name: &str) -> std::io::Result<(std::fs::Fi
     let folder = root.join(upload::pane_folder(pane)).join(upload::folder_name(now, upload));
     std::fs::create_dir_all(&folder)?;
     let path = folder.join(name);
-    let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
-    Ok((file, path))
+    let to = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
+    let partial = Partial { path, keep: false };
+    Ok(Arriving { to, progress: Progress::new(size), partial })
 }
 
 /// Removes uploads older than a week, in every pane's folder, and a pane's folder left empty.

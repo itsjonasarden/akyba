@@ -17,9 +17,10 @@ use akyba_phone::client::{Incoming, Link};
 use akyba_terminal::pty::PtyEvent;
 use akyba_terminal::remote::ToRemote;
 use akyba_terminal::terminal::{GridSize, Terminal};
-use akyba_terminal::view::TerminalView;
+use akyba_terminal::view::{TerminalView, TerminalViewEvent};
 use gpui_kit::{App, AppContext as _, AsyncApp, BorrowAppContext as _, Entity, Global, Task};
 
+use crate::machine_transfer::{self, Transfer};
 use crate::settings;
 
 /// Every linked Mac, and what each one shows.
@@ -51,6 +52,12 @@ pub struct Machine {
     pub simulators: Option<(Vec<akyba_core::phone::simulators::Simulator>, bool)>,
     /// The simulators watched here, by udid: where each one's screens go (JPEG bytes).
     sim_watchers: HashMap<String, async_channel::Sender<Vec<u8>>>,
+    /// Whether its Akyba takes files and folders exactly as they are, as it said on linking.
+    pub exact: bool,
+    /// Files on their way to its panes, by pane, and what's said about them.
+    pub transfers: HashMap<String, Transfer>,
+    /// Uploads to take back there once it's linked again: the link dropped half way.
+    leftovers: Vec<String>,
     /// Its accounts' plans and how much of each is used, as it last said.
     pub usage: Option<Vec<akyba_core::usage::Plan>>,
     /// Its automations with their runs, once asked for (Automations shows them).
@@ -264,6 +271,9 @@ pub fn add(linked: Linked, code: Option<String>, cx: &mut App) {
             model: None,
             listeners: Vec::new(),
             automations: None,
+            exact: false,
+            transfers: HashMap::new(),
+            leftovers: Vec::new(),
             usage: None,
             attempts: HashMap::new(),
             simulators: None,
@@ -368,6 +378,7 @@ async fn run(key: u64, cx: &mut AsyncApp) {
         cx.update(|cx| {
             with(key, cx, |machine, _| {
                 machine.link = None;
+                machine.transfers.values_mut().for_each(Transfer::link_dropped);
                 machine.terminals.clear();
                 machine.panes.clear();
                 machine.repos.clear();
@@ -433,15 +444,18 @@ fn apply(key: u64, steps: Vec<Step>, cx: &mut App) {
                 }
                 set_standing_now(key, standing, cx);
             }
-            Step::Welcomed { name, machine: which } => {
+            Step::Welcomed { name, machine: which, exact } => {
                 let id = which.as_ref().map(|which| which.id.clone());
-                with(key, cx, |machine, _| {
+                let leftovers = with(key, cx, |machine, _| {
                     machine.saved.name = name;
+                    machine.exact = exact;
                     machine.model = which.as_ref().and_then(|which| which.model.clone());
                     if let Some(which) = which {
                         machine.saved.id = Some(which.id);
                     }
+                    std::mem::take(&mut machine.leftovers)
                 });
+                take_back(key, leftovers.unwrap_or_default(), cx);
                 // The same Mac saved before at another address (added again by its name on the
                 // network, say) is this one now: one chip, one set of tabs.
                 if let Some(id) = id {
@@ -470,6 +484,7 @@ fn heard(key: u64, message: FromMac, cx: &mut App) {
                 calls
             })
             .unwrap_or_default();
+            machine_transfer::panes_changed(key, cx);
             tell_person(key, &calls, cx);
             open_panes(key, cx);
         }
@@ -479,6 +494,15 @@ fn heard(key: u64, message: FromMac, cx: &mut App) {
                     let _ = closed.output.try_send(PtyEvent::Exited(None));
                 }
             });
+        }
+        FromMac::UploadReady { ref upload }
+        | FromMac::Uploaded { ref upload, .. }
+        | FromMac::UploadFailed { ref upload, .. } => {
+            // What's said about a file changes its own strip, which redraws as it needs to.
+            if let Some(machine) = self::machine(key, cx) {
+                machine.transfers.values().for_each(|transfer| transfer.hear(upload, &message));
+            }
+            return;
         }
         FromMac::Stats(stats) => {
             with(key, cx, |machine, _| machine.stats = Some(stats));
@@ -567,14 +591,20 @@ fn screen(key: u64, bytes: &[u8], cx: &mut App) {
     }
 }
 
-/// Opens here the panes of the repos a window shows, and closes the rest.
-fn open_panes(key: u64, cx: &mut App) {
+/// Opens here the panes of the repos a window shows, and closes the rest. One with files on their way
+/// stays open until they're there: a pane takes a paste only from who has it open.
+pub fn open_panes(key: u64, cx: &mut App) {
     let Some(machine) = machine(key, cx) else { return };
     if machine.link.is_none() {
         return;
     }
-    let wanted: Vec<String> =
-        machine.panes.iter().filter(|pane| machine.shown.contains(&pane.repo)).map(|pane| pane.id.clone()).collect();
+    let sending = |pane: &str| machine.transfers.get(pane).is_some_and(Transfer::is_under_way);
+    let wanted: Vec<String> = machine
+        .panes
+        .iter()
+        .filter(|pane| machine.shown.contains(&pane.repo) || sending(&pane.id))
+        .map(|pane| pane.id.clone())
+        .collect();
     let gone: Vec<String> = machine.terminals.keys().filter(|pane| !wanted.contains(pane)).cloned().collect();
     let new: Vec<String> = wanted.into_iter().filter(|pane| !machine.terminals.contains_key(pane)).collect();
     for pane in gone {
@@ -593,6 +623,13 @@ fn open_pane(key: u64, pane: String, cx: &mut App) -> RemotePane {
     let size = GridSize { cols: 80, rows: 24 };
     let (terminal, output, ends) = Terminal::remote(size);
     let view = cx.new(|cx| TerminalView::new(terminal, output, Path::new("/"), cx));
+    let id = pane.clone();
+    cx.subscribe(&view, move |_, event, cx| {
+        if let TerminalViewEvent::Files(files) = event {
+            machine_transfer::send(key, &id, files.clone(), cx);
+        }
+    })
+    .detach();
     send(key, &FromPhone::Attach { pane: pane.clone(), cols: size.cols, rows: size.rows }, cx);
     let task = cx.spawn(async move |cx| {
         while let Ok(request) = ends.requests.recv().await {
@@ -619,9 +656,27 @@ fn open_pane(key: u64, pane: String, cx: &mut App) -> RemotePane {
 }
 
 fn send(key: u64, message: &FromPhone, cx: &App) {
-    let Some(link) = machine(key, cx).and_then(|machine| machine.link.clone()) else { return };
-    if let Ok(json) = serde_json::to_string(message) {
-        link.send_text(json);
+    say(key, message, cx);
+}
+
+/// Sends a message to a linked Mac; `false` when the link is gone.
+pub fn say(key: u64, message: &FromPhone, cx: &App) -> bool {
+    let Some(link) = machine(key, cx).and_then(|machine| machine.link.clone()) else { return false };
+    serde_json::to_string(message).is_ok_and(|json| link.send_text(json))
+}
+
+/// Sends bytes to a linked Mac, framed (`protocol::frame`); `false` when the link is gone.
+pub fn say_bytes(key: u64, frame: Vec<u8>, cx: &App) -> bool {
+    machine(key, cx).and_then(|machine| machine.link.clone()).is_some_and(|link| link.send_binary(frame))
+}
+
+/// Has a linked Mac remove uploads, what arrived of them too; kept for when it's linked again while
+/// it isn't.
+pub fn take_back(key: u64, uploads: Vec<String>, cx: &mut App) {
+    for upload in uploads {
+        if !say(key, &FromPhone::UploadRemove { upload: upload.clone() }, cx) {
+            with(key, cx, |machine, _| machine.leftovers.push(upload));
+        }
     }
 }
 
@@ -639,7 +694,7 @@ fn machine(key: u64, cx: &App) -> Option<&Machine> {
 }
 
 /// Changes a machine, if it's still linked.
-fn with<R>(key: u64, cx: &mut App, change: impl FnOnce(&mut Machine, &mut App) -> R) -> Option<R> {
+pub fn with<R>(key: u64, cx: &mut App, change: impl FnOnce(&mut Machine, &mut App) -> R) -> Option<R> {
     cx.has_global::<Machines>().then_some(())?;
     cx.update_global::<Machines, _>(|machines, cx| {
         machines.list.iter_mut().find(|machine| machine.key == key).map(|machine| change(machine, cx))

@@ -328,6 +328,12 @@ pub fn bytes(count: u64) -> String {
     }
 }
 
+/// What this Mac's startup disk has free, as `Stats::disk` says it. Blocks.
+pub fn free_space() -> Option<u64> {
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    disks.iter().find(|disk| disk.mount_point() == Path::new("/")).map(sysinfo::Disk::available_space)
+}
+
 /// A rate, as `182 KB/s`.
 pub fn rate(per_second: u64) -> String {
     format!("{}/s", bytes(per_second))

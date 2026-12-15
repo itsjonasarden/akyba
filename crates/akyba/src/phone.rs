@@ -480,7 +480,7 @@ impl Phones {
             Some(mac) => Machine { model: mac.model.clone(), os: mac.os.clone(), ..machine },
             None => machine,
         });
-        self.send(client, &ToPhone::Welcome { mac: self.mac.clone(), machine });
+        self.send(client, &ToPhone::Welcome { mac: self.mac.clone(), machine, exact: true });
         if let Some(json) = list_json(cx) {
             self.server.send_text(client, json);
         }
@@ -981,12 +981,12 @@ impl Phones {
     /// A file a phone declared (`FromPhone::Upload`): into Akyba's cache for the pane, once it's
     /// checked.
     fn start_upload(&self, client: ClientId, declared: FromPhone, cx: &mut App) {
-        let FromPhone::Upload { pane, upload, name, mime, size, insert } = declared else { return };
+        let FromPhone::Upload { pane, upload, name, mime, size, insert, exact } = declared else { return };
         if reading(&pane, cx).0.is_none() {
             self.send(client, &ToPhone::UploadFailed { upload, message: "That pane has closed.".into() });
             return;
         }
-        let declared = crate::phone_upload::Declared { pane, upload: upload.clone(), name, mime, size, insert };
+        let declared = crate::phone_upload::Declared { pane, upload: upload.clone(), name, mime, size, insert, exact };
         let started =
             crate::phone_upload::start(Rc::clone(&self.server), client, declared, Rc::clone(&self.waitings), cx);
         self.uploads.borrow_mut().insert((client, upload), started);

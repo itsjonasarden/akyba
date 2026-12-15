@@ -119,6 +119,8 @@ pub enum Step {
     Welcomed {
         name: String,
         machine: Option<Machine>,
+        /// Whether it takes files and folders exactly as they are.
+        exact: bool,
     },
 }
 
@@ -157,8 +159,8 @@ impl Greeting {
                 self.code = None;
                 vec![Step::Keep(token.clone())]
             }
-            FromMac::Welcome { mac, machine } => vec![
-                Step::Welcomed { name: mac.clone(), machine: machine.clone() },
+            FromMac::Welcome { mac, machine, exact } => vec![
+                Step::Welcomed { name: mac.clone(), machine: machine.clone(), exact: *exact },
                 Step::Stand(Standing::Linked),
                 Step::Send(FromPhone::Stats { watch: true }),
                 Step::Send(FromPhone::Usage { watch: true }),
@@ -246,7 +248,7 @@ mod tests {
         );
         assert_eq!(greeting.heard(&FromMac::Paired { token: "t1".into() }), [Step::Keep("t1".into())]);
         assert_eq!(greeting.opening(), [Step::Send(FromPhone::Hello { token: "t1".into() })]);
-        let welcomed = greeting.heard(&FromMac::Welcome { mac: "Studio".into(), machine: None });
+        let welcomed = greeting.heard(&FromMac::Welcome { mac: "Studio".into(), machine: None, exact: false });
         assert!(welcomed.contains(&Step::Stand(Standing::Linked)));
         assert!(welcomed.contains(&Step::Send(FromPhone::Stats { watch: true })));
         assert!(welcomed.contains(&Step::Send(FromPhone::Usage { watch: true })));

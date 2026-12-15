@@ -1483,6 +1483,41 @@ fn overlap_chip(cell: CellId, others: &[(PathBuf, Vec<String>)]) -> impl IntoEle
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 }
 
+/// The strip under a linked Mac's pane while files are on their way to it, as the limit's is: what
+/// and how far, with a ✕ to stop it, or why they weren't sent.
+fn render_transfer(key: u64, pane: &str, cx: &gpui_kit::App) -> Option<AnyElement> {
+    use crate::machine_transfer::Shown;
+    let shown = crate::machines::get(key, cx)?.transfers.get(pane)?.shown.as_ref()?;
+    let (words, tip) = match shown {
+        Shown::Sending { what, percent } => {
+            (div().child(format!("Sending {what}, {percent}%")).into_any_element(), "Stop sending")
+        }
+        Shown::Failed(why) => (chrome::problem(why.clone()).into_any_element(), "Dismiss"),
+    };
+    let pane_id = pane.to_owned();
+    Some(
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(len(space::SPACE_2))
+            .border_t_1()
+            .border_color(chrome::line::inside())
+            .pl(len(space::SPACE_2))
+            .pr(len(space::SPACE_1))
+            .py(len(space::SPACE_1))
+            .text_scale(text::LABEL)
+            .text_color(theme::color(color::INK_MUTED))
+            .child(div().flex_1().min_w_0().child(words))
+            .child(
+                chrome::icon_button(("transfer-stop", remote_menu_id(pane)), "x", true)
+                    .tooltip(chrome::tip(tip))
+                    .on_click(move |_, _, cx| crate::machine_transfer::stop(key, &pane_id, cx)),
+            )
+            .into_any_element(),
+    )
+}
+
 /// What a pane says when its repo has no recipe yet.
 fn no_recipe() -> String {
     format!(
@@ -6384,6 +6419,8 @@ impl Workspace {
                 }
             }
             TerminalViewEvent::PullRequestLinked => self.refresh_checkouts(cx),
+            // Only a linked Mac's terminal hands them over; `machines` sends them.
+            TerminalViewEvent::Files(_) => {}
             TerminalViewEvent::CwdChanged => {
                 if self.layout.focused_tab() == Some(tab) {
                     self.sync_root(window, cx);
@@ -8325,7 +8362,7 @@ impl Workspace {
         while panes.peek().is_some() {
             let mut cells = div().flex().flex_1().min_h_0().gap(gap);
             for (pane, terminal) in panes.by_ref().take(REMOTE_ACROSS) {
-                cells = cells.child(self.render_remote_pane(&name, &pane, terminal, cx));
+                cells = cells.child(self.render_remote_pane(key, &name, &pane, terminal, cx));
             }
             grid = grid.child(cells);
         }
@@ -8336,6 +8373,7 @@ impl Workspace {
     /// its terminal.
     fn render_remote_pane(
         &self,
+        key: u64,
         machine: &str,
         pane: &akyba_core::phone::remote::Pane,
         terminal: Option<Entity<TerminalView>>,
@@ -8424,6 +8462,7 @@ impl Workspace {
                     .pb(len(space::SPACE_1))
                     .children(terminal),
             )
+            .children(render_transfer(key, &pane.id, cx))
             .into_any_element()
     }
 

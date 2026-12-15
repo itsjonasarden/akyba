@@ -31,6 +31,7 @@ mod linear;
 mod login;
 mod lsp;
 mod machine_card;
+mod machine_transfer;
 mod machines;
 mod menu;
 mod menu_bar;

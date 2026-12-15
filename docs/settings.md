@@ -44,7 +44,7 @@ panels (sidebar, editor, issues) were showing, so Akyba opens with the same ones
   into the window) and how narrow a pane may get before the grid scrolls (80 characters). Inside Claude Code, dragging selects
   in Claude itself and copies what you select; hold Shift or Option to select with Akyba instead.
   Dropping files (a screenshot, say) on a terminal types their paths, so the agent attaches them;
-  the terminal they'll land in lights up while you drag.
+  the terminal they'll land in lights up while you drag. On a linked Mac's terminal they're sent there first.
 - **Editor**: format on save (with the formatter your project already uses), wrapping long lines,
   line numbers, indent guides, visible whitespace, tab width.
 - **Integrations** (optional): where issues come from: ClickUp, GitHub Issues, Jira and Linear,

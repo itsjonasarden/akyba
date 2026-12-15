@@ -5,6 +5,10 @@
 //! instead (`KeyPress::meta`), for shells and editors that bind Alt. The Mac terminal habits
 //! still work: Option+←/→ jumps a word, Option+Backspace deletes one, ⌘←/→ go to line start/end.
 
+use std::sync::Arc;
+
+use akyba_core::transfer::Handed;
+
 /// A key press, independent of the UI framework.
 #[expect(clippy::struct_excessive_bools, reason = "one flag per modifier key, as the keyboard has them")]
 #[derive(Debug, Clone, Copy, Default)]
@@ -121,9 +125,6 @@ pub fn encode(key: &KeyPress, app_cursor: bool) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// Files dropped on a terminal, as Terminal.app types them: each path with the shell's special
-/// characters escaped, a space between, and one after, ready to keep typing. Claude Code reads a
-/// dropped image's path as an attachment.
 /// What pasting the clipboard types: copied files as their paths (a copied file's clipboard also
 /// carries its bare name as text, which an agent can't find), an image (a screenshot copied to the
 /// clipboard) saved into `folder` and typed as its path, else the text. Paths are what Claude Code
@@ -136,9 +137,7 @@ pub fn paste_text(item: &gpui_kit::ClipboardItem, folder: &std::path::Path) -> O
     }
     for entry in &item.entries {
         if let gpui_kit::ClipboardEntry::Image(image) = entry {
-            let kind = image.format.mime_type().rsplit('/').next().unwrap_or("png");
-            let extension = kind.split('+').next().unwrap_or("png").replace("jpeg", "jpg");
-            let path = folder.join(format!("pasted-{}.{extension}", image.id));
+            let path = folder.join(picture_name(image));
             let saved = std::fs::create_dir_all(folder).and_then(|()| std::fs::write(&path, &image.bytes));
             return saved.ok().map(|()| dropped_paths(&[path]));
         }
@@ -146,18 +145,35 @@ pub fn paste_text(item: &gpui_kit::ClipboardItem, folder: &std::path::Path) -> O
     item.text()
 }
 
-pub fn dropped_paths(paths: &[std::path::PathBuf]) -> String {
-    let mut text = String::new();
-    for path in paths {
-        for c in path.to_string_lossy().chars() {
-            if !(c.is_alphanumeric() || "/._-+,:@%=~".contains(c)) {
-                text.push('\\');
-            }
-            text.push(c);
-        }
-        text.push(' ');
+/// A copied picture's name as a file.
+fn picture_name(image: &gpui_kit::Image) -> String {
+    let kind = image.format.mime_type().rsplit('/').next().unwrap_or("png");
+    let extension = kind.split('+').next().unwrap_or("png").replace("jpeg", "jpg");
+    format!("pasted-{}.{extension}", image.id)
+}
+
+/// The files or the picture on the clipboard, for a program on another Mac, which needs them rather
+/// than their paths here; none when it holds text.
+pub fn pasted_files(item: &gpui_kit::ClipboardItem) -> Option<Vec<Handed>> {
+    let paths = item.entries.iter().find_map(|entry| match entry {
+        gpui_kit::ClipboardEntry::ExternalPaths(paths) => Some(paths.paths()),
+        _ => None,
+    });
+    if let Some(paths) = paths {
+        return Some(paths.iter().cloned().map(Handed::Path).collect());
     }
-    text
+    item.entries.iter().find_map(|entry| match entry {
+        gpui_kit::ClipboardEntry::Image(image) => {
+            Some(vec![Handed::Picture { name: picture_name(image), bytes: Arc::new(image.bytes.clone()) }])
+        }
+        _ => None,
+    })
+}
+
+/// Files dropped on a terminal, as Terminal.app types them. Claude Code reads a dropped image's path
+/// as an attachment.
+pub fn dropped_paths(paths: &[std::path::PathBuf]) -> String {
+    akyba_core::transfer::typed(paths)
 }
 
 #[cfg(test)]
@@ -184,7 +200,13 @@ mod tests {
             ],
         };
         assert_eq!(paste_text(&files, dir.path()).as_deref(), Some("/Users/mia/data.json "));
+        assert_eq!(pasted_files(&files), Some(vec![Handed::Path("/Users/mia/data.json".into())]));
+        assert_eq!(pasted_files(&gpui_kit::ClipboardItem::new_string("hi".to_owned())), None);
         let image = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, b"\x89PNG".to_vec());
+        let handed = pasted_files(&gpui_kit::ClipboardItem::new_image(&image)).expect("a picture");
+        assert!(
+            matches!(&handed[..], [Handed::Picture { name, bytes }] if name.starts_with("pasted-") && bytes[..] == *b"\x89PNG")
+        );
         let typed = paste_text(&gpui_kit::ClipboardItem::new_image(&image), dir.path()).expect("a path");
         let saved = std::path::PathBuf::from(typed.trim_end());
         assert!(

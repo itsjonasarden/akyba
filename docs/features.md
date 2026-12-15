@@ -155,7 +155,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - A real terminal underneath (alacritty's engine), so TUIs, colours and the mouse work as they should.
 - Drop a file, a screenshot say, on a terminal to type its path, so the agent attaches it; the
   terminal it will land in lights up while you drag. Pasting works the same: copied files (from
-  Finder) and copied images paste as paths.
+  Finder) and copied images paste as paths. On a linked Mac's terminal they're sent there first
+  (see [Other Macs](#other-macs-optional)).
 - ⌘-click a link to open it, a pull request linked as `#123` too.
 - Each pane lists the servers its agent runs in its ⋯, named after their app and port (`web :5173`);
   click one to open it. The repository's Docker Compose services (`postgres :5432`) sit in the bar at the bottom.
@@ -371,6 +372,14 @@ signed in to your account on both, never through a Tailscale the Mac already run
 allows another once, as it allows a phone.
 
 ![Studio's akyba-relay beside this Mac's repositories, and Studio's load](images/other-macs.png)
+
+Drop a file on a linked Mac's terminal, or paste it there: a screenshot, a spreadsheet, several at
+once. It's sent to that Mac as it is, under its own name, and its path over there is typed once all of it
+has arrived, so the agent can open it. When it takes more than a moment, the pane shows how far it is,
+with an ✕ to stop it. Up to 1 GB goes at once; something bigger, or more than that Mac's disk has room for, isn't
+sent, and the pane says why. If the link drops or you stop it, nothing is typed and what arrived is removed.
+It's a copy, in that Mac's `~/Library/Caches/Akyba/uploads`: what the agent changes in it stays there, and it's
+removed when the pane closes, or after a week. Empty files and files over 100 MB need this version of Akyba on both Macs.
 
 ## Issues (optional)
 

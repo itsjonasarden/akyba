@@ -17,6 +17,23 @@ pub enum FromMac {
         mac: String,
         #[serde(default)]
         machine: Option<Machine>,
+        /// Whether it takes files and folders exactly as they are.
+        #[serde(default)]
+        exact: bool,
+    },
+    /// The other Mac is ready for a file this one declared.
+    UploadReady {
+        upload: String,
+    },
+    /// It's there, whole, at this path.
+    Uploaded {
+        upload: String,
+        path: String,
+    },
+    /// It can't be taken, in words.
+    UploadFailed {
+        upload: String,
+        message: String,
     },
     /// The person at the other Mac allowed this one: the token to keep and show every time.
     Paired {
@@ -553,8 +570,9 @@ mod tests {
             Some("Work")
         );
 
-        let welcome = serde_json::to_string(&ToPhone::Welcome { mac: "Studio".into(), machine: None }).expect("json");
-        assert_eq!(read(&welcome), Some(FromMac::Welcome { mac: "Studio".into(), machine: None }));
+        let welcome = serde_json::to_string(&ToPhone::Welcome { mac: "Studio".into(), machine: None, exact: false })
+            .expect("json");
+        assert_eq!(read(&welcome), Some(FromMac::Welcome { mac: "Studio".into(), machine: None, exact: false }));
         let report = Report::new(super::super::stats::Stats { cpu: Some(23), ..Default::default() });
         let stats = serde_json::to_string(&ToPhone::Stats(report.clone())).expect("serialises");
         assert_eq!(read(&stats), Some(FromMac::Stats(report)));

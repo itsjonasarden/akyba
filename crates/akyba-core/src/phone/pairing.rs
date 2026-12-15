@@ -162,7 +162,7 @@ fn random_base32(bytes: usize) -> Option<String> {
     Some(out)
 }
 
-pub(crate) fn random_hex(bytes: usize) -> Option<String> {
+pub fn random_hex(bytes: usize) -> Option<String> {
     let mut buffer = vec![0; bytes];
     getrandom::fill(&mut buffer).ok()?;
     Some(to_hex(&buffer))

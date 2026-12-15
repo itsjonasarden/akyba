@@ -202,6 +202,10 @@ pub enum FromPhone {
         size: u64,
         #[serde(default)]
         insert: Option<super::upload::Insert>,
+        /// Kept exactly as it is, name and bytes, up to 1 GB: what a linked Mac
+        /// sends. Only to a Mac whose `welcome` takes it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        exact: bool,
     },
     /// Every chunk is sent; `sha256` is the whole file's, in hex.
     UploadDone { upload: String, sha256: String },
@@ -319,6 +323,9 @@ pub enum ToPhone {
         /// Which Mac this is, to tell two of the same name apart; left out by older Akybas.
         #[serde(skip_serializing_if = "Option::is_none")]
         machine: Option<super::stats::Machine>,
+        /// Whether it takes `exact` uploads, for a linked Mac; left out by older Akybas.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        exact: bool,
     },
     /// The person at the Mac allowed the phone: its token, to keep and show every time.
     Paired { token: String },
@@ -1167,7 +1174,8 @@ mod tests {
                 name: "IMG_1.HEIC".into(),
                 mime: "image/heic".into(),
                 size: 10,
-                insert: Some(super::super::upload::Insert::Attach)
+                insert: Some(super::super::upload::Insert::Attach),
+                exact: false
             })
         );
         assert_eq!(
@@ -1305,7 +1313,8 @@ mod tests {
             r#"{"type":"stats","cpu":23,"thermal":"serious"}"#
         );
         assert_eq!(
-            serde_json::to_string(&ToPhone::Welcome { mac: "Studio".into(), machine: None }).expect("serialises"),
+            serde_json::to_string(&ToPhone::Welcome { mac: "Studio".into(), machine: None, exact: false })
+                .expect("serialises"),
             r#"{"type":"welcome","mac":"Studio"}"#
         );
         let machine = super::super::stats::Machine {
@@ -1314,7 +1323,7 @@ mod tests {
             os: Some("macOS 26.1".into()),
         };
         assert_eq!(
-            serde_json::to_string(&ToPhone::Welcome { mac: "Studio".into(), machine: Some(machine) })
+            serde_json::to_string(&ToPhone::Welcome { mac: "Studio".into(), machine: Some(machine), exact: false })
                 .expect("serialises"),
             r#"{"type":"welcome","mac":"Studio","machine":{"id":"a1b2c3d4e5f60718","model":"Mac mini","os":"macOS 26.1"}}"#
         );

@@ -14,6 +14,10 @@ pub const MOST_IMAGE: u64 = 30 * 1024 * 1024;
 pub const MOST_VIDEO: u64 = 500 * 1024 * 1024;
 /// The largest of any other file (a PDF, a spreadsheet, an archive).
 pub const MOST_FILE: u64 = 100 * 1024 * 1024;
+/// The most a linked Mac sends at once, files and folders together.
+pub const MOST_EXACT: u64 = 1_000_000_000;
+/// What an upload leaves free on the disk it goes to.
+const LEAVE_FREE: u64 = 500_000_000;
 /// Uploads older than this are removed when a new one starts.
 pub const KEEP_SECONDS: u64 = 7 * 24 * 60 * 60;
 /// Where uploads went in a worktree before they moved to Akyba's cache: removed when found.
@@ -45,6 +49,10 @@ pub enum Insert {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refused {
     TooBig(Kind),
+    /// More than a linked Mac may send at once.
+    TooMuch,
+    /// The disk here hasn't the room.
+    NoRoom,
     Damaged,
 }
 
@@ -53,6 +61,8 @@ impl Refused {
         match self {
             Refused::TooBig(Kind::Video) => "That's too big to send: videos up to 500 MB.",
             Refused::TooBig(_) => "That's too big to send: files up to 100 MB.",
+            Refused::TooMuch => "That's too big to send: up to 1 GB at once.",
+            Refused::NoRoom => "There's no room for it on that Mac's disk.",
             Refused::Damaged => "That didn't arrive whole. Try again.",
         }
     }
@@ -94,6 +104,20 @@ pub fn check(mime: &str, size: u64) -> Result<Kind, Refused> {
     Ok(kind)
 }
 
+/// What an upload sent as it is (`Upload::exact`) is, if it may come: a file of any type, an empty
+/// one too.
+pub fn check_exact(_mime: &str, size: u64) -> Result<Kind, Refused> {
+    if size > MOST_EXACT {
+        return Err(Refused::TooMuch);
+    }
+    Ok(Kind::File)
+}
+
+/// Whether `size` bytes fit on a disk with `free` left, and leave it some.
+pub fn fits(size: u64, free: u64) -> bool {
+    size.saturating_add(LEAVE_FREE) <= free
+}
+
 /// What's done by default: photos attached, other files' paths pasted.
 pub fn default_insert(kind: Kind) -> Insert {
     if kind == Kind::Image { Insert::Attach } else { Insert::Path }
@@ -120,6 +144,14 @@ pub fn real_name(name: &str) -> String {
         trimmed.to_owned()
     };
     if short.is_empty() { "upload".to_owned() } else { short }
+}
+
+/// The name of a file or folder sent as it is, kept whole: only what can't be in one path's name, or
+/// would press a key when the path is pasted, is replaced.
+pub fn exact_name(name: &str) -> String {
+    let last = name.rsplit('/').next().unwrap_or_default();
+    let kept: String = last.chars().map(|character| if character.is_control() { '-' } else { character }).collect();
+    if matches!(kept.as_str(), "" | "." | "..") { "upload".to_owned() } else { kept }
 }
 
 /// A phone's file name made safe (`real_name`), with the extension its type has when it came
@@ -293,6 +325,19 @@ mod tests {
         assert_eq!(check("application/pdf", 101 * 1024 * 1024), Err(Refused::TooBig(Kind::File)));
         assert_eq!(Refused::TooBig(Kind::File).message(), "That's too big to send: files up to 100 MB.");
         assert_eq!((default_insert(Kind::Image), default_insert(Kind::Video)), (Insert::Attach, Insert::Path));
+    }
+
+    #[test]
+    fn a_linked_macs_things_come_as_they_are() {
+        assert_eq!(check_exact("application/octet-stream", 0), Ok(Kind::File));
+        assert_eq!(check_exact("image/heic", MOST_EXACT), Ok(Kind::File), "never changed on the way");
+        assert_eq!(check_exact("video/mp4", MOST_EXACT + 1), Err(Refused::TooMuch));
+        assert!(fits(1_000, 600_000_000) && !fits(200_000_000, 600_000_000) && !fits(u64::MAX, 1));
+        assert_eq!(exact_name(".env"), ".env");
+        assert_eq!(exact_name("Účty: říjen .numbers"), "Účty: říjen .numbers");
+        assert_eq!(exact_name("a\rb\n.csv"), "a-b-.csv");
+        assert_eq!(exact_name("../../.ssh/config"), "config");
+        assert_eq!(exact_name("/tmp/.."), "upload");
     }
 
     #[test]
