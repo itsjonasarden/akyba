@@ -401,7 +401,7 @@ impl ChangesView {
         cx.notify();
     }
 
-    /// Stages, unstages, reverts or copies `paths`.
+    /// Stages, unstages, reverts, shows in Finder or copies `paths`.
     fn act(&mut self, action: &dyn Action, paths: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
         let any = action.as_any();
         if any.is::<StagePicked>() {
@@ -410,6 +410,8 @@ impl ChangesView {
             self.toggle_staged(paths, true, cx);
         } else if any.is::<RevertPicked>() {
             self.ask_revert(paths, window, cx);
+        } else if any.is::<crate::files_view::ShowInFinder>() {
+            crate::files_view::show_in_finder(paths.iter().map(|path| self.repo.join(path)).collect(), cx);
         } else if any.is::<CopyPickedPaths>() {
             let text = paths.iter().map(|path| self.repo.join(path).display().to_string()).collect::<Vec<_>>();
             cx.write_to_clipboard(ClipboardItem::new_string(text.join("\n")));
@@ -493,11 +495,13 @@ impl ChangesView {
         if any_staged {
             items.push(Some(("square-minus", "Unstage", Box::new(UnstagePicked))));
         }
-        items.extend([
-            Some(("rotate-ccw", "Revert", Box::new(RevertPicked) as Box<dyn Action>)),
-            None,
-            Some(("files", if targets.len() > 1 { "Copy paths" } else { "Copy path" }, Box::new(CopyPickedPaths))),
-        ]);
+        items.extend([Some(("rotate-ccw", "Revert", Box::new(RevertPicked) as Box<dyn Action>)), None]);
+        // Another Mac's files aren't in this one's Finder.
+        if self.linked.is_none() {
+            items.push(Some(crate::files_view::show_in_finder_item()));
+        }
+        let copy = if targets.len() > 1 { "Copy paths" } else { "Copy path" };
+        items.push(Some(("files", copy, Box::new(CopyPickedPaths))));
         let view = cx.weak_entity();
         let pick = move |action: Box<dyn Action>, window: &mut Window, cx: &mut App| {
             let _ = view.update(cx, |this, cx| this.pick(action.as_ref(), window, cx));

@@ -210,9 +210,10 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - ⌘P finds any file by a few letters of its name or path; ⌘⇧P finds any command.
 - A file tree with an icon for each kind of file and git badges; what git ignores is shown faint.
   Right-click to make a file or folder there, rename one, or move it to the Trash (New file and
-  New folder are in the repository's right-click menu too); drag a file or folder onto another folder to move it.
+  New folder are in the repository's right-click menu too), or Show in Finder, which opens Finder with
+  it selected; drag a file or folder onto another folder to move it.
   ⌘-click and ⇧-click pick several, as in Finder (⌘ adds or takes one away, ⇧ picks a run, Esc picks
-  none): a right click on one of them and a drag then act on them all (Copy paths, Move to Trash), with one question before trashing.
+  none): a right click on one of them and a drag then act on them all (Show in Finder, Copy paths, Move to Trash), with one question before trashing.
 - Syntax highlighting for about 60 languages, saved with your project's own formatter (Prettier,
   Biome, oxfmt or rustfmt).
 - Files an agent changes reload by themselves; if you have unsaved edits, Akyba asks first.
@@ -236,7 +237,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   phone shows the same and can ask too.
 - **Several changes at once**: ⌘-click and ⇧-click pick several files in Changes; a right click on one of
   them stages, unstages or reverts them all (reverting asks first, naming how
-  many), and Copy paths puts their paths on the clipboard.
+  many), Show in Finder selects them there (a deleted one, the folder it was in), and Copy paths puts
+  their paths on the clipboard.
 - **The review**: one line says what it is, the branch and what it's measured against, how many
   files and lines changed. Each file's header stays at the top while its lines scroll, with Stage
   (for uncommitted work) and Open. Its ⋯ has unified or side by side (⌥⌘U), fold all files (⌥⌘[),

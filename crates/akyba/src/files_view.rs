@@ -39,7 +39,29 @@ const INDENT: f32 = 14.0;
 /// thousand files refreshes once.
 const SETTLE: Duration = Duration::from_millis(150);
 
-actions!(files, [NewFile, NewFolder, RenameEntry, TrashEntry, CopyPaths, ClearSelection]);
+actions!(files, [NewFile, NewFolder, ShowInFinder, RenameEntry, TrashEntry, CopyPaths, ClearSelection]);
+
+/// "Show in Finder" on files and folders, as a menu's line: the repository's menu says the same.
+pub fn show_in_finder_item() -> (&'static str, &'static str, Box<dyn Action>) {
+    ("folder-open", "Show in Finder", Box::new(ShowInFinder))
+}
+
+/// Opens Finder with `paths` selected, all at once, off the main thread: it asks the disk and waits
+/// for Finder.
+pub fn show_in_finder(paths: Vec<PathBuf>, cx: &App) {
+    use objc2_foundation::{NSArray, NSString, NSURL};
+    cx.background_spawn(async move {
+        let urls: Vec<_> = files::to_show(&paths)
+            .iter()
+            .map(|path| NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy())))
+            .collect();
+        if !urls.is_empty() {
+            let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
+            workspace.activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&urls));
+        }
+    })
+    .detach();
+}
 
 /// Git's word on a file of another Mac's, as this Mac's git status would say it.
 fn linked_state(state: &str) -> FileState {
@@ -489,6 +511,8 @@ impl FilesView {
             let folders =
                 targets.iter().filter(|path| self.rows.iter().any(|row| row.path == **path && row.is_dir)).count();
             Self::ask_trash(targets, folders, self.linked.clone(), window, cx);
+        } else if any.is::<ShowInFinder>() {
+            show_in_finder(targets, cx);
         } else if any.is::<CopyPaths>() {
             Self::copy_paths(&targets, cx);
         } else if let Some(row) = entry
@@ -505,16 +529,21 @@ impl FilesView {
             Some(("file-plus", "New file", Box::new(NewFile))),
             Some(("folder-plus", "New folder", Box::new(NewFolder))),
         ];
+        if entry.is_some() {
+            items.push(None);
+            // Another Mac's files aren't in this one's Finder.
+            if self.linked.is_none() {
+                items.push(Some(show_in_finder_item()));
+            }
+        }
         if entry.is_some() && targets.len() > 1 {
             // Several picked: what's done to them all (the question before trashing says how many).
             items.extend([
-                None,
                 Some(("files", "Copy paths", Box::new(CopyPaths) as Box<dyn Action>)),
                 Some(("trash", "Move to Trash", Box::new(TrashEntry) as Box<dyn Action>)),
             ]);
         } else if entry.is_some() {
             items.extend([
-                None,
                 Some(("pencil", "Rename", Box::new(RenameEntry) as Box<dyn Action>)),
                 Some(("files", "Copy path", Box::new(CopyPaths) as Box<dyn Action>)),
                 Some(("trash", "Move to Trash", Box::new(TrashEntry) as Box<dyn Action>)),

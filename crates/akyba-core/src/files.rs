@@ -231,6 +231,21 @@ pub fn renamed(from: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// What Finder can select for `paths`: each that's there, and for one that's gone (a deleted file in
+/// Changes) the nearest folder that still is, each once. Asks the disk.
+#[must_use]
+pub fn to_show(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut shown: Vec<PathBuf> = Vec::new();
+    for path in paths {
+        // A link that leads nowhere is there too: it's the link that's selected.
+        let Some(there) = path.ancestors().find(|path| path.symlink_metadata().is_ok()) else { continue };
+        if !shown.iter().any(|known| known == there) {
+            shown.push(there.to_owned());
+        }
+    }
+    shown
+}
+
 /// Where `from` lands when it's moved into `folder`; an error when it can't go there: into itself,
 /// where it already is, or onto something of the same name.
 pub fn moved_into(from: &Path, folder: &Path) -> Result<PathBuf, String> {
@@ -378,5 +393,17 @@ mod tests {
         assert!(moved_into(&file, dir.path()).is_err());
         assert!(moved_into(&folder, &inner).is_err());
         assert!(moved_into(&folder, &folder).is_err());
+    }
+
+    #[test]
+    fn shows_what_is_there_and_the_folder_of_what_is_gone() {
+        let dir = project();
+        let root = dir.path();
+        let (env, gone) = (root.join(".env"), root.join("apps/api/gone.rs"));
+        let nested = root.join("apps/api/old/deep/gone.rs");
+        assert_eq!(to_show(&[env.clone(), gone, nested]), [env, root.join("apps/api")]);
+        let link = root.join("loose");
+        std::os::unix::fs::symlink(root.join("nowhere"), &link).expect("linked");
+        assert_eq!(to_show(std::slice::from_ref(&link)), [link]);
     }
 }
