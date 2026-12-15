@@ -242,6 +242,8 @@ private struct MenuRows: View {
     @Environment(\.theme) private var theme
     let entries: [Menus.Entry]
     var column: CGFloat?
+    /// How wide the edge of what it's in is, for its hairlines to stop at.
+    var edge: CGFloat = 1
     let close: () -> Void
 
     var body: some View {
@@ -265,9 +267,9 @@ private struct MenuRows: View {
                         }
                     }
                 case .separator:
-                    Hairline().padding(.vertical, Spacing.chip)
+                    Hairline(inset: edge).padding(.vertical, Spacing.chip)
                 case .rule:
-                    Hairline()
+                    Hairline(inset: edge)
                 case .header(let words):
                     SectionLabel(text: words)
                         .padding(.horizontal, Spacing.edge)
@@ -386,12 +388,13 @@ private struct ConfirmSheet: View {
 /// A list risen from the bottom, in the same sheet as any other: as tall as its rows, scrolling past
 /// 85% of the screen, centred on an iPad.
 private struct BottomSheet: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let entries: [Menus.Entry]
     let dismiss: () -> Void
 
     var body: some View {
         SheetFrame(tall: false, close: dismiss) {
-            MenuRows(entries: entries, close: dismiss)
+            MenuRows(entries: entries, edge: sizeClass == .regular ? 1 : 0, close: dismiss)
                 .padding(.bottom, Spacing.between)
         }
     }
