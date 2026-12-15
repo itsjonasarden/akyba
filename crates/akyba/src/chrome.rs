@@ -831,16 +831,18 @@ pub fn input(state: &gpui_kit::Entity<gpui_kit::component::input::InputState>) -
     gpui_kit::Styled::h(gpui_kit::component::input::Input::new(state), len(CONTROL_HEIGHT))
 }
 
-/// An on/off switch: the word, then a box with a block that sits right and lit when on, left
-/// and dim when off.
+/// An on/off switch: the word, then a box two knobs wide whose square knob sits right and lit
+/// when on, left and dim when off. Compact: the box is a knob and its inset tall, well inside a
+/// control's height.
 pub fn switch(id: &'static str, on: bool, toggle: impl Fn(&bool, &mut Window, &mut App) + 'static) -> AnyElement {
     let Switch::Box = look().switch;
+    // The knob, and how far it sits in from the box's edge all round.
+    let (knob, inset) = (space::SPACE_4, space::SPACE_0);
     let block = div()
         .absolute()
-        .top(px(3.))
-        .bottom(px(3.))
-        .w(px(22.))
-        .map(|block| if on { block.right(px(3.)) } else { block.left(px(3.)) })
+        .top(len(inset))
+        .size(len(knob))
+        .map(|block| if on { block.right(len(inset)) } else { block.left(len(inset)) })
         .child(surface(
             gpui_kit::transparent_black(),
             if on { theme::color(color::INK) } else { theme::tone(tone::STRONG) },
@@ -863,8 +865,9 @@ pub fn switch(id: &'static str, on: bool, toggle: impl Fn(&bool, &mut Window, &m
         .child(
             div()
                 .relative()
-                .w(px(52.))
-                .h(px(22.))
+                .flex_none()
+                .w(len(2. * (knob + 2. * inset)))
+                .h(len(knob + 2. * inset))
                 .child(surface(line::control(), theme::color(color::SURFACE), 1.))
                 .child(block),
         )
