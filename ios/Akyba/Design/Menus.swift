@@ -175,7 +175,8 @@ private struct MenuHost: ViewModifier {
                         // An icon button's tap area is wider than its icon: line the menu up with
                         // the icon's own edge, as the Mac lines it up with its button.
                         let iconOnly = anchor.width <= Size.target + 1
-                        let right = iconOnly ? anchor.midX + IconSize.control / 2 : anchor.maxX
+                        // An icon is drawn 2.5pt inside its frame: the menu ends where the icon does, on the cards' line.
+                        let right = iconOnly ? anchor.midX + IconSize.control / 2 - 2.5 : anchor.maxX
                         let left = iconOnly ? anchor.midX - IconSize.control / 2 : anchor.minX
                         let width = root.size.width
                         ZStack(alignment: .topLeading) {
