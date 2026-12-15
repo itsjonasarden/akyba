@@ -5,8 +5,8 @@ crate's `LICENSE-APACHE`), with six patches: drop shadows that stay outside thei
 translucent layers that stack instead of adding up; lists that keep their items' heights as hints
 when their width changes, so a diff review scrolls; and glyphs sorted by small keys instead of
 moving each 112-byte glyph, which is cheaper on most frames; and open and save panels that
-macOS fails to make reported as errors instead of crashing; and a clipboard of its own for an
-automated run.
+macOS fails to make reported as errors instead of crashing; and an automated run that keeps
+its clipboard to itself and never comes forward.
 The root `Cargo.toml` points Akyba at these copies with `[patch.crates-io]`; the workspace
 excludes them, so Akyba's lints and formatter leave them alone. `gpui-pre`'s examples were left
 out.
@@ -27,7 +27,8 @@ Every change is marked "Akyba's patch":
   wakes, its file dialog service can fail to start; upstream's call panicked under a dispatch
   callback, which aborted Akyba.
 - `gpui-pre-macos/src/platform.rs`: a run driven by a script (`AKYBA_SCREENSHOT` or
-  `AKYBA_QUIT_AFTER`) keeps its clipboard in memory, so it never touches the person's.
+  `AKYBA_QUIT_AFTER`) keeps its clipboard in memory, so it never touches the person's, and never activates
+  itself, which GPUI does for every dropped file.
 - `gpui-pre-macos/src/gpui_macos.rs`: `#![allow(deprecated, dead_code)]`, so upstream's use of the
   deprecated `cocoa` crate doesn't print a thousand warnings on every build.
 - `gpui-pre/src/elements/list.rs`: when a list's width changes (its first frame included), items

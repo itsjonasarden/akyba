@@ -227,13 +227,17 @@ fn native_activation_policy(policy: ActivationPolicy) -> NSApplicationActivation
     }
 }
 
-/// Akyba's patch: a run that's driven by a script (a picture, a timed quit) keeps its clipboard to
-/// itself, so it never reads or replaces what the person at the Mac copied.
-fn own_clipboard() -> Option<Option<ClipboardItem>> {
+/// Akyba's patch: whether a script drives this run (a picture, a timed quit) rather than a person.
+fn automated() -> bool {
     ["AKYBA_SCREENSHOT", "AKYBA_QUIT_AFTER"]
         .iter()
         .any(|name| std::env::var_os(name).is_some())
-        .then_some(None)
+}
+
+/// Akyba's patch: an automated run keeps its clipboard to itself, so it never reads or replaces
+/// what the person at the Mac copied.
+fn own_clipboard() -> Option<Option<ClipboardItem>> {
+    automated().then_some(None)
 }
 
 impl MacPlatform {
@@ -671,6 +675,10 @@ impl Platform for MacPlatform {
     }
 
     fn activate(&self, ignoring_other_apps: bool) {
+        // Akyba's patch: an automated run never takes the keyboard, not even by a dropped file.
+        if automated() {
+            return;
+        }
         unsafe {
             let app = NSApplication::sharedApplication(nil);
             app.activateIgnoringOtherApps_(ignoring_other_apps.to_objc());
