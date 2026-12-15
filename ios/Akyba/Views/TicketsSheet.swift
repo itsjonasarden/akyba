@@ -52,11 +52,11 @@ struct TicketsSheet: View {
                         .panel()
                     }
                     if found.isEmpty, list == nil || list?.loading == true {
-                        Text("Reading tickets…")
+                        Text("Reading issues…")
                             .textStyle(.secondary)
                             .foregroundStyle(theme.palette.inkFaint.color)
                     } else if found.isEmpty, list?.error == nil {
-                        Text(search.isEmpty ? "No open tickets assigned to you." : "No ticket matches.")
+                        Text(search.isEmpty ? "No open issues assigned to you." : "No issue matches.")
                             .textStyle(.secondary)
                             .foregroundStyle(theme.palette.inkFaint.color)
                     }

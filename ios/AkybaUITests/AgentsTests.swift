@@ -61,7 +61,7 @@ final class AgentsTests: XCTestCase {
             let plus = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New in'")).firstMatch
             try wait(for: plus, seconds: 30, "a repo's +")
             plus.tap()
-            app.buttons["From a ticket"].tap()
+            app.buttons["From an issue"].tap()
             let ticket = app.buttons.containing(NSPredicate(format: "label CONTAINS 'ABC-224'")).firstMatch
             try wait(for: ticket, seconds: 30, "ticket ABC-224")
             ticket.tap()
