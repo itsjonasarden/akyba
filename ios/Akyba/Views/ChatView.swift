@@ -15,6 +15,7 @@ struct ChatView: View {
     let openImage: (Data, String) -> Void
     /// A subagent's own conversation.
     let openAgent: (Subagent) -> Void
+    @State private var position = ScrollPosition(edge: .bottom)
 
     var body: some View {
         let conversation = session.conversations[pane]
@@ -39,6 +40,14 @@ struct ChatView: View {
             .padding(Spacing.edge)
         }
         .defaultScrollAnchor(.bottom)
+        .scrollPosition($position)
+        // What opens around it (the keyboard, a question, attachments, conflicts) takes room from its
+        // foot: read to the end before, it's still at the end after.
+        .onScrollGeometryChange(for: Reading.self) { scroll in
+            Reading(room: scroll.containerSize.height, left: scroll.contentSize.height + scroll.contentInsets.bottom - scroll.visibleRect.maxY)
+        } action: { before, after in
+            if before.room != after.room, before.left < 24 { position.scrollTo(edge: .bottom) }
+        }
         // A file named in the agent's words opens like a step's file; web links open as links.
         .environment(\.openURL, OpenURLAction { url in
             if let path = MarkdownText.filePath(url) {
@@ -53,6 +62,12 @@ struct ChatView: View {
         })
         .onAppear { session.follow(pane) }
         .onDisappear { session.unfollow(pane) }
+    }
+
+    /// How much of the conversation shows, and how much is below it.
+    private struct Reading: Equatable {
+        let room: CGFloat
+        let left: CGFloat
     }
 
     struct Group: Identifiable {
