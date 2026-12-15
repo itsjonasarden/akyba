@@ -1,8 +1,8 @@
 //! A command that runs for someone without its terminal showing: an agent's install or login in setup,
-//! `gh`'s install and sign-in wherever Akyba offers them. Its row says what it's at in one sentence,
-//! with one button; a second line is there only for a code to enter, a page to open, or "Show
-//! details", which opens the terminal. The terminal opens by itself only when the command waits for
-//! something to be typed (`akyba_core::job_screen`).
+//! `gh`'s install and sign-in wherever Akyba offers them. Its row is as high as every other: one
+//! sentence, and at the end one button, with a quiet one before it (Cancel, Show log). Only three things
+//! go under that line: a code to enter, the log someone asked for, and the terminal, while the command
+//! waits for something to be typed (`akyba_core::job_screen`).
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -13,22 +13,22 @@ use akyba_design::{color, icon, space, text};
 use akyba_terminal::view::{TerminalView, TerminalViewEvent};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    div, px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, ElementId, Entity, Focusable as _, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, Window, div, px,
 };
 
 use crate::chrome::{self, CONTROL_HEIGHT};
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 
-/// Its terminal, wherever the row offers it.
+/// What it printed, as its row shows it.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Details {
+enum Log {
     Closed,
     Open,
-    /// Opened by itself for a question, and not given the keyboard yet.
-    Asking,
+    /// Open, and its text was copied.
+    Copied,
 }
 
 pub struct QuietJob {
@@ -45,7 +45,14 @@ pub struct QuietJob {
     started: Instant,
     /// Its browser may not have opened: the page is offered.
     offers_page: bool,
-    details: Details,
+    /// It has said nothing for long.
+    slow: bool,
+    /// What it printed, read while that can be shown.
+    printed: Vec<String>,
+    log: Log,
+    log_scroll: ScrollHandle,
+    /// The question that was given the keyboard last.
+    answering: Option<&'static str>,
     asked: Option<&'static str>,
     _end: Subscription,
 }
@@ -53,7 +60,7 @@ pub struct QuietJob {
 /// How long a login waits before its page is offered to open by hand: by then the browser shows it.
 const PAGE_AFTER: Duration = Duration::from_secs(15);
 
-/// How tall the terminal is, when it's open.
+/// How tall the terminal is, while it asks for something.
 const TERMINAL_HEIGHT: f32 = 180.; // off-scale: a dozen lines of an installer's output
 
 impl QuietJob {
@@ -84,8 +91,12 @@ impl QuietJob {
             hidden: false,
             started: Instant::now(),
             offers_page: false,
-            // A spike opens the details (`AKYBA_SETUP_DETAILS=1`).
-            details: if std::env::var_os("AKYBA_SETUP_DETAILS").is_some() { Details::Open } else { Details::Closed },
+            slow: false,
+            printed: Vec::new(),
+            // A spike opens the log (`AKYBA_SETUP_LOG=1`).
+            log: if std::env::var_os("AKYBA_SETUP_LOG").is_some() { Log::Open } else { Log::Closed },
+            log_scroll: ScrollHandle::new(),
+            answering: None,
             asked: None,
             _end: end,
         })
@@ -97,35 +108,34 @@ impl QuietJob {
             let terminal = self.view.read(cx).terminal();
             (terminal.whole_lines(), terminal.hides_typing())
         };
-        if screen != self.screen {
+        let printed = screen != self.screen;
+        if printed {
             self.screen = screen;
             self.since = Instant::now();
+            self.printed = job_screen::log(&self.view.read(cx).terminal().printed_lines());
         }
         if self.ended() {
             return false;
         }
+        let was_slow = self.slow;
+        self.slow = job_screen::slow(self.doing, self.since.elapsed());
         let hidden = hides && self.hidden;
         self.hidden = hides;
         let reading = job_screen::read(&self.screen, hidden, self.since.elapsed());
         let asked = job_screen::opens(self.doing, &reading, self.since.elapsed());
         let offers_page = reading.page.is_some() && self.started.elapsed() >= PAGE_AFTER;
         let changed = reading != self.reading || asked != self.asked || offers_page != self.offers_page;
+        let shows = self.slow != was_slow || (printed && self.log != Log::Closed);
         self.offers_page = offers_page;
-        // Once for each thing it asks: closed by hand, it stays closed.
-        if asked.is_some() && asked != self.asked {
-            self.details = Details::Asking;
-        } else if asked.is_none() && self.asked.is_some() {
-            // It has its answer and goes on by itself.
-            self.details = Details::Closed;
-        }
         (self.reading, self.asked) = (reading, asked);
-        changed
+        changed || shows
     }
 
     /// Its command ended: what its screen shows now is the last of it.
     pub fn end(&mut self, cx: &App) {
         self.glance(cx);
         self.ended = Some(Instant::now());
+        self.log_scroll.scroll_to_bottom();
     }
 
     pub fn ended(&self) -> bool {
@@ -143,8 +153,18 @@ impl QuietJob {
     }
 
     /// Why it didn't work, when that's clear.
-    pub fn why(&self) -> Option<&'static str> {
+    fn why(&self) -> Option<&'static str> {
         job_screen::why(&self.screen)
+    }
+
+    /// `result` ("Didn't install.") and why, as far as what it printed says.
+    pub fn outcome(&self, result: &str) -> String {
+        job_screen::outcome(result, &self.printed)
+    }
+
+    /// Whether it has been silent so long that its row says so.
+    pub fn slow(&self) -> bool {
+        self.slow && !self.ended()
     }
 
     /// What it asks for, in words, when only typing gives it.
@@ -158,49 +178,99 @@ impl QuietJob {
     }
 
     pub fn has_keys(&self, window: &Window, cx: &App) -> bool {
-        self.is_open() && self.view.focus_handle(cx).is_focused(window)
+        self.asks().is_some() && self.view.focus_handle(cx).is_focused(window)
     }
 
-    /// Gives the terminal the keyboard, once, when it opened by itself for a question: what's typed
-    /// then is its answer.
+    /// Gives the terminal the keyboard, once for each question: what's typed then is its answer.
     pub fn answer(&mut self, window: &mut Window, cx: &mut App) {
-        if self.details == Details::Asking {
-            self.details = Details::Open;
+        let asks = self.asks();
+        if asks.is_some() && asks != self.answering {
             let focus = self.view.focus_handle(cx);
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
+        self.answering = asks;
     }
 
-    fn is_open(&self) -> bool {
-        self.details != Details::Closed
+    /// Opens or closes what it printed, at its end: that's where it says what went wrong.
+    pub fn toggle_log(&mut self) {
+        self.log = if self.log == Log::Closed { Log::Open } else { Log::Closed };
+        self.log_scroll.scroll_to_bottom();
     }
 
-    /// Opens or closes its terminal, which has the keyboard while it's open.
-    pub fn toggle(&mut self, window: &mut Window, cx: &mut App) {
-        self.details = if self.is_open() { Details::Closed } else { Details::Open };
-        if self.is_open() {
-            window.focus(&self.view.focus_handle(cx), cx);
-        }
+    fn copy_log(&mut self, cx: &mut App) {
+        cx.write_to_clipboard(ClipboardItem::new_string(self.printed.join("\n")));
+        self.log = Log::Copied;
     }
 }
 
-/// What a press does.
-type Press = Box<dyn Fn(&mut Window, &mut App)>;
+/// What it printed, to read, select and copy: as high as its lines, up to `LOG_LINES`, then it scrolls.
+pub fn log_box(
+    id: u64,
+    printed: &[String],
+    copied: bool,
+    scroll: &ScrollHandle,
+    copy: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let line = text::META.line_height;
+    // A fence longer than any in the text, so the text stays as it was printed.
+    let fence = "`".repeat(printed.iter().map(|line| line.matches('`').count()).max().unwrap_or(0) + 3);
+    let plain = StyleRefinement::default()
+        .p_0()
+        .m_0()
+        .bg(gpui_kit::transparent_black())
+        .border_0()
+        .text_size(px(text::META.size))
+        .line_height(px(line));
+    let words = gpui_kit::component::text::TextView::markdown(
+        ("job-log", id),
+        format!("{fence}\n{}\n{fence}", printed.join("\n")),
+    )
+    .style(gpui_kit::component::text::TextViewStyle::default().code_block(plain))
+    .selectable(true)
+    .font_family(akyba_design::font::MONO)
+    .text_scale(text::META)
+    .line_height(px(line))
+    .text_color(theme::color(color::INK_BODY));
+    // As wide as "Copied", so it stays where it is.
+    let width = chrome::text_width("Copied", text::LABEL, FontWeight::MEDIUM, cx) + px(2. * space::SPACE_3);
+    let lines = div()
+        .id(("job-log-lines", id))
+        .flex_1()
+        .min_w_0()
+        .max_h(px(line * LOG_LINES))
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .child(words);
+    // On the first line, which a button is higher than; its words end where the lines' room does.
+    let copy = div().flex_none().flex().items_center().h(px(line)).mr(px(-space::SPACE_3)).child(
+        chrome::quiet_button(("copy-log", id), if copied { "Copied" } else { "Copy" })
+            .min_w(width)
+            .justify_end()
+            .on_click(move |_, window, cx| copy(window, cx)),
+    );
+    chrome::card()
+        .p(len(space::SPACE_4))
+        .child(div().flex().items_start().gap(len(space::SPACE_4)).child(lines).child(copy))
+        .into_any_element()
+}
 
-/// A row: on its line the name with one sentence under it, and one button. Nothing wraps: words that
-/// don't fit end in …. What a job needs besides has a line of its own.
+/// The most lines of a log that show at once.
+const LOG_LINES: f32 = 8.;
+
+/// A row: on its line the name with one sentence under it, and at the end its button, with a quiet one
+/// before it. Nothing wraps: words that don't fit end in ….
 pub struct Line {
     title: SharedString,
     lead: Option<AnyElement>,
     sentence: SharedString,
     /// The sentence says what went wrong.
     problem: bool,
+    quiet: Option<gpui_kit::Stateful<gpui_kit::Div>>,
     control: Option<AnyElement>,
-    code: Option<SharedString>,
-    action: Option<AnyElement>,
-    /// Whether the details are open, and what opens and closes them.
-    details: Option<(bool, Press)>,
-    terminal: Option<AnyElement>,
+    /// A code to enter, and the button that copies it.
+    code: Option<(SharedString, AnyElement)>,
+    under: Option<AnyElement>,
 }
 
 impl Line {
@@ -210,11 +280,10 @@ impl Line {
             lead: None,
             sentence: sentence.into(),
             problem: false,
+            quiet: None,
             control: None,
             code: None,
-            action: None,
-            details: None,
-            terminal: None,
+            under: None,
         }
     }
 
@@ -229,44 +298,64 @@ impl Line {
         self
     }
 
-    /// Its one button, or what stands in its place.
+    /// Its button, or what stands in its place.
     pub fn control(mut self, control: impl IntoElement) -> Self {
         self.control = Some(control.into_any_element());
         self
     }
 
-    /// The code to enter, at the start of the second line.
-    pub fn code(mut self, code: impl Into<SharedString>) -> Self {
-        self.code = Some(code.into());
-        self
-    }
-
-    /// What's to press besides, at the end of the second line.
-    pub fn action(mut self, action: impl IntoElement) -> Self {
-        self.action = Some(action.into_any_element());
-        self
-    }
-
-    /// "Show details" on the second line, and `terminal` under it while `open`.
-    pub fn details(
+    /// What can be pressed besides, in quiet words before the button: Cancel, Show log.
+    pub fn quiet(
         mut self,
-        open: bool,
-        terminal: impl IntoElement,
-        toggle: impl Fn(&mut Window, &mut App) + 'static,
+        id: impl Into<ElementId>,
+        words: &'static str,
+        press: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
-        self.details = Some((open, Box::new(toggle)));
-        self.terminal = open.then(|| terminal.into_any_element());
+        self.quiet = Some(chrome::quiet_button(id, words).on_click(move |_, window, cx| press(window, cx)));
         self
     }
 
-    /// `job`'s details, when there's something to see there: it waits for typing, or it failed.
-    pub fn job(self, job: &QuietJob, toggle: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        if self.problem || job.asks().is_some() { self.details(job.is_open(), job.view.clone(), toggle) } else { self }
+    /// The code to enter, under the line, with the button that copies it right beside it.
+    pub fn code(mut self, code: impl Into<SharedString>, copy: impl IntoElement) -> Self {
+        self.code = Some((code.into(), copy.into_any_element()));
+        self
+    }
+
+    /// What stands under the line, as wide as the row: a log, a terminal.
+    pub fn under(mut self, under: impl IntoElement) -> Self {
+        self.under = Some(under.into_any_element());
+        self
+    }
+
+    /// `job`'s own part: its terminal while it asks for something, and its log, offered once it failed
+    /// or is slow. `change` changes the job where it's kept.
+    pub fn job(
+        mut self,
+        job: &QuietJob,
+        change: impl Fn(&mut App, &mut dyn FnMut(&mut QuietJob, &mut App)) + Clone + 'static,
+        cx: &App,
+    ) -> Self {
+        if job.asks().is_some() {
+            return self.under(chrome::card().h(px(TERMINAL_HEIGHT)).p(len(space::SPACE_2)).child(job.view.clone()));
+        }
+        if job.printed.is_empty() || !(self.problem || job.slow()) {
+            return self;
+        }
+        let id = job.view.entity_id().as_u64();
+        if self.problem {
+            let toggle = change.clone();
+            let words = if job.log == Log::Closed { "Show log" } else { "Hide log" };
+            self = self.quiet(("job-log-toggle", id), words, move |_, cx| toggle(cx, &mut |job, _| job.toggle_log()));
+        }
+        if self.problem && job.log == Log::Closed {
+            return self;
+        }
+        let copy = move |_: &mut Window, cx: &mut App| change(cx, &mut |job, cx| job.copy_log(cx));
+        self.under(log_box(id, &job.printed, job.log == Log::Copied, &job.log_scroll, copy, cx))
     }
 
     /// What goes in the row's slab.
     pub fn render(self, cx: &App) -> AnyElement {
-        let id = SharedString::from(format!("details-{}", self.title));
         // How far the name's first letter stands in from its box, for the code to start where it does.
         let medium = gpui_kit::Font { weight: FontWeight::MEDIUM, ..gpui_kit::font(chrome::look().sans) };
         let title_start = chrome::letter_start(&self.title, text::LABEL.size, &medium, cx);
@@ -284,58 +373,43 @@ impl Line {
             div().text_color(theme::color(color::INK_MUTED)).child(self.sentence)
         };
         let sentence = sentence.truncate().text_scale(text::META).line_height(px(text::META.line_height));
-        let line = || div().flex().items_center().justify_between().gap(len(space::SPACE_4)).h(len(CONTROL_HEIGHT));
+        let line = || div().flex().items_center().h(len(CONTROL_HEIGHT));
+        // On its own, a quiet button's words end where a button's edge would, not its room around them.
+        let alone = self.quiet.is_some() && self.control.is_none();
         let first = line()
+            .gap(len(space::SPACE_4))
             .children(self.lead.map(|lead| div().flex_none().w(px(icon::MD)).child(lead)))
             .child(chrome::slab_words().gap(len(space::SPACE_0)).child(title).child(sentence))
-            .children(self.control.map(|control| div().flex_none().child(control)));
-        let code = self.code.map(|code| {
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(len(space::SPACE_2))
+                    .when(alone, |end| end.mr(px(-space::SPACE_3)))
+                    .children(self.quiet)
+                    .children(self.control),
+            );
+        let code = self.code.map(|(code, copy)| {
             let bold = gpui_kit::Font { weight: FontWeight::BOLD, ..gpui_kit::font(akyba_design::font::MONO) };
             let start = chrome::letter_start(&code, text::TITLE.size, &bold, cx);
-            div()
+            let code = div()
                 .flex_none()
                 .ml(title_start - start)
                 .font(bold)
                 .text_scale(text::TITLE)
                 .line_height(px(text::TITLE.line_height))
                 .text_color(theme::color(color::INK))
-                .child(code)
-        });
-        let details = self.details.map(|(open, toggle)| {
-            div()
-                .id(id)
-                .flex_none()
-                .cursor_pointer()
-                .text_scale(text::META)
-                .line_height(px(text::META.line_height))
-                .text_color(theme::color(color::INK_MUTED))
-                .hover(|words| words.text_color(theme::color(color::INK)))
-                .child(if open { "Hide details" } else { "Show details" })
-                .on_click(move |_, window, cx| toggle(window, cx))
-        });
-        let has_second = code.is_some() || details.is_some() || self.action.is_some();
-        // Words alone need no button's height.
-        let words_only = code.is_none() && self.action.is_none();
-        let second = has_second.then(|| {
-            line()
-                .pl(px(inset))
-                // Trimmed to their letters, as `slab_words` are.
-                .when(words_only, |line| {
-                    line.h(px(text::META.line_height)).mb(px(-4.)) // off-scale: the 4px under its baseline
-                })
-                .child(div().flex().items_center().min_w_0().children(code).children(details))
-                .children(self.action.map(|action| div().flex_none().child(action)))
+                .child(code);
+            line().pl(px(inset)).gap(len(space::SPACE_5)).child(code).child(copy)
         });
         div()
             .flex()
             .flex_col()
             .gap(len(space::SPACE_4))
             .child(first)
-            .children(second)
-            .children(
-                self.terminal
-                    .map(|terminal| chrome::card().h(px(TERMINAL_HEIGHT)).p(len(space::SPACE_2)).child(terminal)),
-            )
+            .children(code)
+            .children(self.under)
             .into_any_element()
     }
 }

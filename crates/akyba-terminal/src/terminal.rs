@@ -255,10 +255,19 @@ impl Terminal {
 
     /// The screen's text with each line whole: one too long for the terminal's width is one again.
     pub fn whole_lines(&self) -> Vec<String> {
+        self.lines_from(Line(0))
+    }
+
+    /// The same of everything printed here that's kept, what has scrolled off included.
+    pub fn printed_lines(&self) -> Vec<String> {
+        self.lines_from(self.term.topmost_line())
+    }
+
+    fn lines_from(&self, first: Line) -> Vec<String> {
         let grid = self.term.grid();
         let mut lines = vec![String::new()];
-        for line in 0..self.term.screen_lines() {
-            let line = Line(i32::try_from(line).unwrap_or(i32::MAX));
+        for line in first.0..=self.term.bottommost_line().0 {
+            let line = Line(line);
             if let Some(last) = lines.last_mut() {
                 last.extend((&grid[line]).into_iter().map(|cell| cell.c));
             }
@@ -444,6 +453,15 @@ mod tests {
         terminal.advance(b"Visit:\r\nhttps://claude.ai/oauth/authorize?code=true\r\ndone");
         let lines = terminal.whole_lines();
         assert_eq!(lines[..3], ["Visit:", "https://claude.ai/oauth/authorize?code=true", "done"]);
+    }
+
+    #[test]
+    fn what_scrolled_off_is_still_read() {
+        let size = GridSize { cols: 20, rows: 4 };
+        let (mut terminal, _output) = Terminal::spawn(Path::new("/tmp"), size, &[]).expect("a shell starts");
+        terminal.advance(b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix");
+        assert_eq!(terminal.printed_lines()[..6], ["one", "two", "three", "four", "five", "six"]);
+        assert_eq!(terminal.whole_lines()[0], "three");
     }
 
     #[test]

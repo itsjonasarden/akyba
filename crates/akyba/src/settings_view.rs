@@ -12,6 +12,7 @@ use gpui_kit::{
 };
 use std::sync::Arc;
 
+use crate::agent_setup::AgentJobs;
 use crate::chrome;
 use crate::github_sign_in::{GitHubSignIn, SignedIn};
 use crate::keymap::{self, SHORTCUTS, Shortcut};
@@ -257,6 +258,8 @@ pub struct SettingsView {
     account_menu: Option<(Agent, String)>,
     /// Signing in to GitHub, for GitHub Issues.
     github: Entity<GitHubSignIn>,
+    /// Installing agents and logging them in.
+    agents: Entity<AgentJobs>,
     /// The link to add this Mac that was copied last: its button says so while that's still the link.
     copied_link: Option<String>,
     _subscriptions: Vec<Subscription>,
@@ -274,6 +277,8 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let content_scroll = gpui_kit::ScrollHandle::new();
+        let agents = cx.new(AgentJobs::new);
+        cx.observe(&agents, |_, _, cx| cx.notify()).detach();
         let github = cx.new(GitHubSignIn::new);
         // Signed in here: GitHub Issues is connected, with nothing more to press.
         cx.subscribe(&github, |this, _, _: &SignedIn, cx| {
@@ -369,6 +374,7 @@ impl SettingsView {
             status_line_problem: None,
             account_menu: None,
             github,
+            agents,
             copied_link: None,
             _subscriptions: subscriptions
                 .into_iter()
@@ -742,27 +748,12 @@ impl SettingsView {
         })
     }
 
-    /// What Akyba found of `agent` on this Mac, the first line under its heading.
-    fn found(agent: Agent, cx: &mut Context<Self>) -> Row {
-        let found = cx.try_global::<crate::agent_choice::Agents>().and_then(|agents| agents.found.clone());
-        let state = found.as_ref().and_then(|found| found.iter().find(|found| found.agent == agent).copied());
-        let (detail, status) = match state {
-            None => ("Looking for it…".to_owned(), "…"),
-            Some(found) if found.ready() => {
-                (format!("Installed and logged in: Akyba can start it ({}).", agent.program()), "Ready")
-            }
-            Some(found) if found.installed => {
-                (format!("Installed, not logged in. Run {} in a terminal to log in.", agent.program()), "Not logged in")
-            }
-            Some(_) => (format!("Not on this Mac. Install it to run {} agents here.", agent.name()), "Not installed"),
-        };
-        Row::new(
-            Section::Agents,
-            "On this Mac",
-            detail,
-            div().text_scale(text::LABEL).text_color(theme::color(color::INK_MUTED)).child(status),
-        )
-        .under(agent.name())
+    /// How `agent` stands on this Mac, the first line under its heading, with Install or Log in.
+    fn found(&self, agent: Agent, cx: &mut Context<Self>) -> Row {
+        const TITLE: &str = "On this Mac";
+        Row::new(Section::Agents, TITLE, "Install or log in to run its agents here.", div())
+            .line(AgentJobs::line(&self.agents, agent, TITLE, cx).render(cx))
+            .under(agent.name())
     }
 
     /// `agent`'s accounts, when it's on this Mac: each with who it's logged in as, which one new
@@ -1561,13 +1552,13 @@ impl SettingsView {
         rows.extend(self.appearance(&settings));
         // Agents: which one new panes start, then each agent under its own name.
         rows.extend(Self::new_agents_start(cx));
-        rows.push(Self::found(Agent::Claude, cx));
+        rows.push(self.found(Agent::Claude, cx));
         rows.extend(self.accounts(Agent::Claude, &settings, cx));
         rows.extend(self.claude(&settings, cx).into_iter().map(|row| row.under(Agent::Claude.name())));
-        rows.push(Self::found(Agent::Codex, cx));
+        rows.push(self.found(Agent::Codex, cx));
         rows.extend(self.accounts(Agent::Codex, &settings, cx));
         rows.extend(self.codex(&settings, cx).into_iter().map(|row| row.under(Agent::Codex.name())));
-        rows.push(Self::found(Agent::Antigravity, cx));
+        rows.push(self.found(Agent::Antigravity, cx));
         rows.extend(self.accounts(Agent::Antigravity, &settings, cx));
         rows.extend(self.antigravity(&settings, cx).into_iter().map(|row| row.under(Agent::Antigravity.name())));
         rows.extend(self.repos(cx));
@@ -2042,7 +2033,10 @@ impl SettingsView {
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // What a command asks for is typed in its terminal.
+        self.agents.update(cx, |agents, cx| agents.answer(window, cx));
+        self.github.update(cx, |github, cx| github.answer(window, cx));
         let query = self.search.read(cx).value().trim().to_owned();
         let searching = !query.is_empty();
         let rows = self.rows(cx);

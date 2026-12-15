@@ -7,7 +7,7 @@
 //! page shows only when it can't reach this Mac, and offers that from the start; `agy login` the same,
 //! and may ask how to log in first; `codex login` and `gh auth login` (told not to prompt) nothing;
 //! the installers nothing as they're run here, but Homebrew or a shell's startup files may ask for a
-//! password. What isn't known for certain shows after a while (`opens`).
+//! password. A login that takes a code shows its terminal after a while (`opens`).
 
 use std::time::Duration;
 
@@ -77,11 +77,11 @@ fn link(line: &str) -> Option<&str> {
 
 /// How long a login waits on the browser before its terminal opens, in case it wants a code back.
 const LONG_LOGIN: Duration = Duration::from_secs(60);
-/// How long an install may print nothing.
+/// How long an install may print nothing before it's said to be slow.
 const LONG_INSTALL: Duration = Duration::from_secs(90);
 
 /// Why the terminal opens by itself, in the words the row says it with; none while there's nothing
-/// to do there. `reading` says it for certain; past a fixed wait, it opens just in case.
+/// to type there. `reading` says it for certain; a login that takes a code opens after a fixed wait.
 #[must_use]
 pub fn opens(doing: Doing, reading: &Reading, quiet: Duration) -> Option<&'static str> {
     match reading.need {
@@ -91,13 +91,63 @@ pub fn opens(doing: Doing, reading: &Reading, quiet: Duration) -> Option<&'stati
         Some(Need::Answer) => return Some("It asks something, below."),
         None => {}
     }
-    match doing {
-        Doing::LogIn if quiet >= LONG_LOGIN && reading.takes_code => {
-            Some("If your browser shows a code, paste it below.")
+    (doing == Doing::LogIn && quiet >= LONG_LOGIN && reading.takes_code)
+        .then_some("If your browser shows a code, paste it below.")
+}
+
+/// Whether an install has been silent so long that its log is offered while it runs.
+#[must_use]
+pub fn slow(doing: Doing, quiet: Duration) -> bool {
+    doing == Doing::Install && quiet >= LONG_INSTALL
+}
+
+/// What the command printed, for someone to read: without the command itself, which its terminal
+/// shows first, what a shell's startup files said before that, and empty lines around it.
+#[must_use]
+pub fn log(printed: &[String]) -> Vec<String> {
+    let start = printed.iter().position(|line| line.starts_with("$ ")).map_or(0, |command| command + 1);
+    let said = &printed[start..];
+    let first = said.iter().position(|line| !line.is_empty()).unwrap_or(said.len());
+    let last = said.iter().rposition(|line| !line.is_empty()).map_or(first, |last| last + 1);
+    said[first..last].to_vec()
+}
+
+/// `result` ("Didn't install.") and why, in one sentence each: in plain words when that's known,
+/// else in the command's own last line that says something.
+#[must_use]
+pub fn outcome(result: &str, log: &[String]) -> String {
+    let reason = why(log).map(str::to_owned).or_else(|| log.iter().rev().find_map(|line| meaning(line)));
+    reason.map_or_else(|| result.to_owned(), |reason| format!("{result} {reason}"))
+}
+
+/// `line` as a sentence, if it can say why something failed: not what was being done, a question, an
+/// address or a drawing.
+fn meaning(line: &str) -> Option<String> {
+    const LONGEST: usize = 120;
+    let mut words = line.trim().trim_start_matches(|letter: char| !letter.is_alphanumeric());
+    // Who says it ("error:", "curl: (22)") isn't why.
+    if let Some((who, rest)) = words.split_once(": ")
+        && (!who.contains(' ') || who.to_lowercase().starts_with("error "))
+    {
+        words = rest.trim_start();
+        if let Some((number, rest)) = words.strip_prefix('(').and_then(|rest| rest.split_once(") "))
+            && number.chars().all(|digit| digit.is_ascii_digit())
+        {
+            words = rest;
         }
-        Doing::Install if quiet >= LONG_INSTALL => Some("It's taking long. See below what it's at."),
-        _ => None,
     }
+    let doing = words.split(' ').next().is_some_and(|word| word.ends_with("ing"));
+    let unfinished = words.ends_with([':', '>', '?', '…']) || words.ends_with("...");
+    let says = words.contains(' ') && words.chars().any(char::is_alphabetic) && words.chars().count() <= LONGEST;
+    if !says || doing || unfinished || words.contains("://") {
+        return None;
+    }
+    let mut letters = words.chars();
+    let mut sentence: String = letters.next()?.to_uppercase().chain(letters).collect();
+    if !sentence.ends_with(['.', '!']) {
+        sentence.push('.');
+    }
+    Some(sentence)
 }
 
 /// Why it didn't work, in plain words, when what it printed makes that clear.
@@ -182,11 +232,48 @@ mod tests {
     }
 
     #[test]
-    fn an_install_that_says_nothing_for_long_opens() {
+    fn an_install_that_says_nothing_for_long_is_slow_and_stays_closed() {
         let quiet = read(&lines("==> Pouring gh"), false, Duration::from_secs(90));
-        assert_eq!(opens(Doing::Install, &quiet, Duration::from_secs(89)), None);
-        assert!(opens(Doing::Install, &quiet, Duration::from_secs(90)).is_some());
-        assert_eq!(opens(Doing::LogIn, &quiet, Duration::from_secs(90)), None);
+        assert_eq!(opens(Doing::Install, &quiet, Duration::from_mins(15)), None, "there's nothing to type");
+        assert!(!slow(Doing::Install, Duration::from_secs(89)));
+        assert!(slow(Doing::Install, Duration::from_secs(90)));
+        assert!(!slow(Doing::LogIn, Duration::from_mins(15)), "that waits for someone");
+    }
+
+    #[test]
+    fn the_log_is_what_the_command_said() {
+        let printed = lines("Last login: today\n$ curl x | bash\n\nDownloading\n\nThe download is damaged.\n\n\n");
+        assert_eq!(log(&printed), ["Downloading", "", "The download is damaged."]);
+        assert_eq!(log(&lines("$ codex login\n\n")), Vec::<String>::new());
+        assert_eq!(log(&lines("no command here")), ["no command here"]);
+    }
+
+    #[test]
+    fn a_failure_says_the_result_and_why() {
+        let said = |screen: &str| outcome("Didn't install.", &lines(screen));
+        assert_eq!(
+            said("Downloading Antigravity 1.4.2\nChecking the download\nThe download is damaged."),
+            "Didn't install. The download is damaged."
+        );
+        assert_eq!(
+            said("curl: (6) Could not resolve host: x"),
+            "Didn't install. This Mac couldn't reach the internet."
+        );
+        assert_eq!(
+            said("curl: (22) The requested URL returned error: 404"),
+            "Didn't install. The requested URL returned error: 404."
+        );
+        assert_eq!(
+            said("Error logging in: the login was not completed"),
+            "Didn't install. The login was not completed."
+        );
+        assert_eq!(said("✗ error: macOS 12 is too old\n"), "Didn't install. MacOS 12 is too old.");
+        assert_eq!(said("Unsupported chip\nSee https://example.com/help\n####"), "Didn't install. Unsupported chip.");
+        for nothing in
+            ["", "Downloading Antigravity 1.4.2", "Opening browser to sign in...", "Paste code here >", "####"]
+        {
+            assert_eq!(said(nothing), "Didn't install.", "{nothing}");
+        }
     }
 
     #[test]

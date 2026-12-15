@@ -336,12 +336,12 @@ impl GitHubSignIn {
         again: impl gpui_kit::IntoElement,
         cx: &App,
     ) -> Line {
-        let toggle = {
+        let change = {
             let this = this.clone();
-            move |window: &mut Window, cx: &mut App| {
+            move |cx: &mut App, change: &mut dyn FnMut(&mut QuietJob, &mut App)| {
                 this.update(cx, |this, cx| {
                     if let Some(running) = &mut this.running {
-                        running.quiet.toggle(window, cx);
+                        change(&mut running.quiet, cx);
                     }
                     cx.notify();
                 });
@@ -349,37 +349,37 @@ impl GitHubSignIn {
         };
         let doing = running.job.doing();
         if running.job.failed() {
-            let words = running.quiet.why().unwrap_or_else(|| failed_words(doing));
-            return Line::failed(title, words).control(again).job(&running.quiet, toggle);
+            let words = running.quiet.outcome(failed_words(doing));
+            return Line::failed(title, words).control(again).job(&running.quiet, change, cx);
         }
         let sentence = match (running.quiet.asks(), &running.code) {
             (Some(asks), _) => asks,
             (None, Some(_)) => "Enter this code on GitHub. It continues by itself.",
+            (None, None) if running.quiet.slow() => "Still installing. It's taking long.",
             (None, None) if doing == Doing::Install => "Installing…",
             (None, None) => "Signing in…",
         };
-        let line = Line::new(title, sentence).job(&running.quiet, toggle);
-        let cancel = {
-            let this = this.clone();
-            chrome::row_button("github-cancel", "Cancel", false).on_click(move |_, _, cx| this.update(cx, Self::cancel))
-        };
-        let line = line.control(cancel);
+        let line = Line::new(title, sentence).job(&running.quiet, change, cx);
+        let cancel = this.clone();
+        let line = line.quiet("github-cancel", "Cancel", move |_, cx| cancel.update(cx, Self::cancel));
         let Some(code) = running.code.clone() else { return line };
         let this = this.clone();
-        line.code(code.clone()).action(code_button(running.copied, cx).on_click(move |_, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
-            cx.open_url(github::DEVICE_PAGE);
+        let copied = code.clone();
+        let copy = code_button(running.copied, cx).on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+            crate::spike::open_page(github::DEVICE_PAGE, cx);
             this.update(cx, |this, cx| {
                 if let Some(running) = &mut this.running {
                     running.copied = true;
                 }
                 cx.notify();
             });
-        }))
+        });
+        line.code(code, copy)
     }
 }
 
-/// What the code's line offers: as wide once it's copied as before.
+/// The button beside the code: as wide once it's copied as before.
 pub fn code_button(copied: bool, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
     const WORDS: &str = "Copy and open GitHub";
     let width = chrome::text_width(WORDS, text::LABEL, FontWeight::MEDIUM, cx) + px(2. * space::SPACE_4 + 1.);

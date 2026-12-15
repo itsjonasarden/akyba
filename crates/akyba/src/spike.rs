@@ -63,7 +63,7 @@
 //!   through one.
 //! - `AKYBA_ONBOARDING=agents` shows setup on that step; a fresh `AKYBA_USER_DATA` shows it from the start.
 //!   `AKYBA_SETUP_RUN=claude` presses that agent's Install or Log in after 3 seconds and really runs
-//!   it (`AKYBA_SETUP_DETAILS=1` with its details open): only with `HOME`, and stand-ins for the agents and `curl` on the shell's `PATH`, made for it.
+//!   it (`AKYBA_SETUP_LOG=1` with its log open): only with `HOME`, and stand-ins for the agents and `curl` on the shell's `PATH`, made for it.
 //! - `AKYBA_SETTINGS_SCROLL=1` scrolls the Settings section shown to its end.
 //! - `AKYBA_FAKE_BATTERY=9,battery,45` gives the made-up Mac (`AKYBA_FAKE_STATS`) that battery: its
 //!   percent, `charging`, `power` or `battery`, and minutes left or to full.
@@ -141,6 +141,15 @@ pub fn is_automated() -> bool {
 /// sharing that screen; without it, its window opens behind the others, there to be watched.
 pub fn is_hidden() -> bool {
     is_automated() && std::env::var_os("AKYBA_HIDDEN").is_some()
+}
+
+/// Opens a page in the person's browser; an automated run only says which, as nobody asked to see it.
+pub fn open_page(url: &str, cx: &gpui_kit::App) {
+    if is_automated() {
+        println!("page: {url}");
+    } else {
+        cx.open_url(url);
+    }
 }
 
 /// How many panes to open on start, when a spike asks for a number.

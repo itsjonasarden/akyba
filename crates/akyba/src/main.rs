@@ -2,6 +2,7 @@
 
 mod accounts;
 mod agent_choice;
+mod agent_setup;
 mod agents_view;
 mod app_view;
 mod assets;

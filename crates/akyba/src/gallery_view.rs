@@ -398,18 +398,23 @@ fn job_rows(width: f32, cx: &gpui_kit::App) -> impl IntoElement {
     const GITHUB: &str = "GitHub Issues";
     let button = |label: &'static str| chrome::row_button(("job-row", label.len()), label, false);
     let mark = || chrome::agent_mark(akyba_core::agents::Agent::Antigravity, icon::MD, theme::color(color::INK));
-    let details = || div().font_family(akyba_design::font::MONO).text_scale(text::META).child("Password:");
+    let cancel = |line: Line| line.quiet("job-row-cancel", "Cancel", |_, _| {});
     let code = |copied| {
-        Line::new(GITHUB, "Enter this code on GitHub. It continues by itself.")
-            .control(button("Cancel"))
-            .code("4F7K-92QX")
-            .action(crate::github_sign_in::code_button(copied, cx))
+        cancel(Line::new(GITHUB, "Enter this code on GitHub. It continues by itself."))
+            .code("4F7K-92QX", crate::github_sign_in::code_button(copied, cx))
+    };
+    let log = ["Downloading Antigravity 1.4.2", "Checking the download", "The download is damaged."].map(str::to_owned);
+    let failed = |words: &'static str, log: &'static str| {
+        Line::failed("Antigravity", words)
+            .lead(mark())
+            .quiet("job-row-log", log, |_, _| {})
+            .control(button("Try again"))
     };
     let agent = |sentence: &'static str| Line::new("Antigravity", sentence).lead(mark());
     let lines = [
         Line::new(GITHUB, "Sign in with your browser.").control(button("Sign in")),
         Line::new(GITHUB, "Needs GitHub's command line tool.").control(button("Install")),
-        Line::new(GITHUB, "Installing…").control(button("Cancel")),
+        cancel(Line::new(GITHUB, "Installing…")),
         Line::new(
             "A name far longer than any tracker or agent has, to see it shortened",
             "A sentence far longer than the row has room for, which ends in an ellipsis before anything moves.",
@@ -417,14 +422,17 @@ fn job_rows(width: f32, cx: &gpui_kit::App) -> impl IntoElement {
         .control(button("Connect")),
         code(false),
         code(true),
-        Line::failed(GITHUB, "The code ran out.").control(button("Try again")).details(false, div(), |_, _| {}),
-        agent("Finish in your browser.").control(button("Cancel")),
-        agent("Finish in your browser.").control(button("Cancel")).action(button("Open page")),
-        Line::failed("Antigravity", "This Mac couldn't reach the internet.")
-            .lead(mark())
-            .control(button("Try again"))
-            .details(false, div(), |_, _| {}),
-        agent("It needs your password, below.").control(button("Cancel")).details(true, details(), |_, _| {}),
+        cancel(agent("Finish in your browser.")),
+        cancel(agent("Finish in your browser.")).control(chrome::row_button("job-row-page", "Open page", true)),
+        failed("Didn't log in. This Mac couldn't reach the internet.", "Show log"),
+        failed("Didn't install. The download is damaged.", "Hide log").under(crate::quiet_job::log_box(
+            u64::from(width > 440.),
+            &log,
+            false,
+            &gpui_kit::ScrollHandle::new(),
+            |_, _| {},
+            cx,
+        )),
     ];
     div()
         .w(px(width))
