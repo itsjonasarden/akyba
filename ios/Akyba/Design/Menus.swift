@@ -163,6 +163,8 @@ struct MenuButton<Label: View>: View {
 private struct MenuHost: ViewModifier {
     @Environment(\.theme) private var theme
     @Environment(Menus.self) private var menus
+    /// How tall the open menu's lines are; 0 until they've been laid out once.
+    @State private var natural: CGFloat = 0
 
     func body(content: Content) -> some View {
         content
@@ -179,26 +181,28 @@ private struct MenuHost: ViewModifier {
                         let right = iconOnly ? anchor.midX + IconSize.control / 2 - 2.5 : anchor.maxX
                         let left = iconOnly ? anchor.midX - IconSize.control / 2 : anchor.minX
                         let width = root.size.width
+                        // Under what opened it, or over it where there's more room and it needs that
+                        // (low on a sideways phone); past the room there is, it scrolls.
+                        let under = root.size.height - (anchor.maxY - origin.y) - 4 - Spacing.between
+                        let over = anchor.minY - origin.y - 4 - Spacing.between
+                        let above = open.above || natural > under && over > under
                         ZStack(alignment: .topLeading) {
                             Color.black.opacity(0.001)
                                 .ignoresSafeArea()
                                 .onTapGesture { menus.close() }
                                 .accessibilityLabel(Text("Close menu"))
                                 .accessibilityAddTraits(.isButton)
-                            MenuPanel(entries: open.entries, column: open.above ? anchor.width : nil) { menus.close() }
+                            MenuPanel(entries: open.entries, column: open.above ? anchor.width : nil, natural: $natural, most: max(above ? over : under, Size.row)) { menus.close() }
                                 .framesScreen()
                                 // As wide as its longest line, like the Mac's menus, within the screen.
                                 .frame(minWidth: open.wide ? root.size.width - Spacing.edge * 2 : 200, maxWidth: root.size.width - Spacing.edge * 2)
                                 .fixedSize(horizontal: !open.wide, vertical: true)
-                                // Top-aligned: a taller box would centre the panel in it, away from what opened it.
-                                // Above what opened it, it's bottom-aligned instead, so it ends there.
-                                .frame(maxHeight: root.size.height * 0.7, alignment: open.above ? .bottom : .top)
                                 .alignmentGuide(.leading) { panel in
                                     let x = open.wide ? Spacing.edge : open.above ? anchor.minX - origin.x : trailing ? right - origin.x - panel.width : left - origin.x
                                     return -min(max(x, 16), width - panel.width - 16)
                                 }
                                 .alignmentGuide(.top) { panel in
-                                    open.above ? -(anchor.minY - origin.y - 4 - panel.height) : -(anchor.maxY - origin.y + 4)
+                                    above ? -(anchor.minY - origin.y - 4 - panel.height) : -(anchor.maxY - origin.y + 4)
                                 }
                         }
                         .accessibilityAddTraits(.isModal)
@@ -231,11 +235,18 @@ private struct MenuPanel: View {
     let entries: [Menus.Entry]
     /// The icon column's width when the menu lines up with the button that opened it.
     var column: CGFloat?
+    @Binding var natural: CGFloat
+    /// The tallest there's room for.
+    let most: CGFloat
     let close: () -> Void
 
     var body: some View {
-        ScrollView { MenuRows(entries: entries, column: column, close: close) }
+        ScrollView {
+            MenuRows(entries: entries, column: column, close: close)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { natural = $0 }
+        }
             .scrollBounceBehavior(.basedOnSize)
+            .frame(height: natural > 0 ? min(natural, most) : nil)
             .floating()
     }
 }
