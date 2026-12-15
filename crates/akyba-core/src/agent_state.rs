@@ -59,6 +59,39 @@ impl AgentState {
     }
 }
 
+/// Whether you've looked at a pane since its agent's turn ended: green says a turn finished that
+/// you haven't seen, so once you've clicked or typed in the pane its turn shows as idle (grey),
+/// everywhere a state shows. Working, needing you or an error forgets the look: the next turn
+/// that ends is green again.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Looked(bool);
+
+impl Looked {
+    /// The state to show for `state`, what the agent is: your turn is idle once looked at. Any
+    /// state but your turn or idle forgets the look.
+    #[must_use]
+    pub fn shown(&mut self, state: AgentState) -> AgentState {
+        match state {
+            AgentState::YourTurn if self.0 => AgentState::Idle,
+            AgentState::YourTurn | AgentState::Idle => state,
+            _ => {
+                self.0 = false;
+                state
+            }
+        }
+    }
+
+    /// You looked at the pane while its agent is `state`: a finished turn is seen. Whether that
+    /// changes what it shows.
+    pub fn look(&mut self, state: AgentState) -> bool {
+        let fresh = state == AgentState::YourTurn && !self.0;
+        if fresh {
+            self.0 = true;
+        }
+        fresh
+    }
+}
+
 /// Whether the bottom of an agent's screen shows it at work: the spinner line ("✻ Pondering… (12s ·
 /// esc to interrupt)") or background tasks still running in the footer ("1 background task").
 /// Claude reports its turn done when the main agent stops, though its subagents and background
@@ -217,6 +250,36 @@ impl Called {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finished_turn_is_green_until_looked_at_then_grey() {
+        use AgentState::{Idle, Working, YourTurn};
+        let mut looked = Looked::default();
+        assert_eq!(looked.shown(Working), Working);
+        assert_eq!(looked.shown(YourTurn), YourTurn, "finished and not seen: your turn");
+        assert!(looked.look(YourTurn), "looking at it is news");
+        assert_eq!(looked.shown(YourTurn), Idle, "seen: idle");
+        assert!(!looked.look(YourTurn), "looking again changes nothing");
+        assert_eq!(looked.shown(Idle), Idle);
+        assert_eq!(looked.shown(YourTurn), Idle, "the same turn reported again stays seen");
+        assert_eq!(looked.shown(Working), Working, "working again is blue");
+        assert_eq!(looked.shown(YourTurn), YourTurn, "the next turn that ends is green again");
+    }
+
+    #[test]
+    fn needing_you_stays_until_answered_however_often_looked_at() {
+        use AgentState::{Error, Idle, NeedsYou, YourTurn};
+        let mut looked = Looked::default();
+        assert!(!looked.look(NeedsYou), "looking doesn't answer a question");
+        assert_eq!(looked.shown(NeedsYou), NeedsYou);
+        assert!(!looked.look(Error));
+        assert_eq!(looked.shown(Error), Error);
+        // A look at a finished turn, then a question: the turn after it is news again.
+        looked.look(YourTurn);
+        assert_eq!(looked.shown(YourTurn), Idle);
+        assert_eq!(looked.shown(NeedsYou), NeedsYou);
+        assert_eq!(looked.shown(YourTurn), YourTurn);
+    }
 
     #[test]
     fn groups_count_their_states_and_share_a_width() {

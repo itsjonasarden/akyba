@@ -4310,6 +4310,9 @@ impl Workspace {
             self.show_group(page, window, cx);
         }
         self.unseen.remove(&tab);
+        if let Some(view) = self.terminals.get(&tab) {
+            view.update(cx, akyba_terminal::view::TerminalView::look);
+        }
         self.update_layout(window, cx, |layout| layout.activate_tab(tab));
     }
 
@@ -6223,6 +6226,10 @@ impl Workspace {
             // Coming back to the window isn't looking at the pane in front (your eyes may go to
             // another one); typing or clicking in it is.
             TerminalViewEvent::Used => {
+                // A finished turn is seen now: it turns grey, as the ring goes.
+                if let Some(view) = self.terminals.get(&tab) {
+                    view.update(cx, akyba_terminal::view::TerminalView::look);
+                }
                 if self.unseen.remove(&tab) {
                     self.report_attention(window, cx);
                     cx.notify();

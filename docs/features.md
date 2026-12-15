@@ -34,8 +34,13 @@ Akyba runs [Claude Code](https://claude.com/claude-code) and
 
 Each pane shows whether its agent is working, waiting for you, done or failed.
 
-- A pane that needs you rings **orange**, one that's done rings **green**, until you type or click
-  in it. The blue ring marks the pane your keyboard is in, and only while it's there.
+- A pane's square says where its agent is: **blue** working, **orange** needs you, **green** done
+  and not looked at yet, **grey** done and seen. A pane that needs you rings orange, one that's done
+  rings green, until you type or click in it; then a finished turn turns grey everywhere (the pane,
+  its group, the title bar's counts, Waiting for you, the menu bar and the iPhone) and no longer
+  counts as your turn. It's blue again when the agent works, and green the next time it finishes
+  while you're elsewhere. Orange stays until you answer. The blue ring marks the pane your keyboard
+  is in, and only while it's there.
 - When the grid is scrolled and such a pane is out of sight, the grid's edge on its side lights up
   in its colour, orange before green. Click the edge to go to it.
 - The title bar counts them, and ⌘⇧A jumps to the next one that needs you. Click a count for what

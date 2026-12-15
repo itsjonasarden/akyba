@@ -103,6 +103,8 @@ pub struct TerminalView {
     pub state: AgentState,
     /// What the agent last reported, by its status or its hooks.
     reported_state: AgentState,
+    /// Whether you've looked at the pane since its turn ended: a seen turn shows as idle.
+    looked: akyba_core::agent_state::Looked,
     /// Whether the bottom of the screen shows the agent at work (its spinner, agents running in the
     /// background), checked on every output.
     working_on_screen: bool,
@@ -179,6 +181,7 @@ impl TerminalView {
             title: None,
             state: AgentState::Shell,
             reported_state: AgentState::Shell,
+            looked: akyba_core::agent_state::Looked::default(),
             working_on_screen: false,
             message: None,
             progress: None,
@@ -326,7 +329,7 @@ impl TerminalView {
     /// The state shown, from what was reported and the screen; listeners hear of a change, or of
     /// every report when `always` (a status report also carries a new message and progress).
     fn settle(&mut self, always: bool, cx: &mut Context<Self>) {
-        let state = self.reported_state.on_screen(self.working_on_screen);
+        let state = self.looked.shown(self.reported_state.on_screen(self.working_on_screen));
         if state != self.state {
             state_log(|| format!("shown {:?} -> {state:?}", self.state));
         }
@@ -339,7 +342,16 @@ impl TerminalView {
     /// Sets the state as made-up agents in a spike report it.
     pub fn set_reported(&mut self, state: AgentState) {
         self.reported_state = state;
-        self.state = state.on_screen(self.working_on_screen);
+        self.state = self.looked.shown(state.on_screen(self.working_on_screen));
+    }
+
+    /// You clicked or typed in the pane (or went to it): a turn that ended is seen, and shows as
+    /// idle from now on, until the agent works again.
+    pub fn look(&mut self, cx: &mut Context<Self>) {
+        if self.looked.look(self.reported_state.on_screen(self.working_on_screen)) {
+            self.settle(false, cx);
+            cx.notify();
+        }
     }
 
     pub fn terminal(&self) -> &Terminal {
