@@ -69,7 +69,6 @@ use std::sync::Arc;
 actions!(
     akyba,
     [
-        LinkMac,
         RemoteAllow,
         RemoteDeny,
         RemoteMaximize,
@@ -96,7 +95,7 @@ actions!(
         ToggleEditor,
         OpenProject,
         OpenSettings,
-        ConnectPhone,
+        ShowDevices,
         SaveFile,
         OpenTicketPicker,
         FocusPane1,
@@ -354,8 +353,7 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Save the file", "file-code", Box::new(SaveFile)),
         ("Add a repository", "folder", Box::new(OpenProject)),
         ("Settings", "settings", Box::new(OpenSettings)),
-        ("Connect a phone", "smartphone", Box::new(ConnectPhone)),
-        ("Link another Mac", "monitor", Box::new(LinkMac)),
+        ("Devices: connect a phone, iPad or another Mac", "monitor-smartphone", Box::new(ShowDevices)),
         ("Check for updates", "square-arrow-right", Box::new(crate::CheckForUpdates)),
         ("Keyboard shortcuts", "keyboard", Box::new(crate::help::ShowShortcuts)),
         ("What's new in this version", "sparkles", Box::new(crate::help::ShowWhatsNew)),
@@ -2125,7 +2123,7 @@ impl Workspace {
         self.open_settings_on(None, window, cx);
     }
 
-    fn connect_phone(&mut self, _: &ConnectPhone, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_devices(&mut self, _: &ShowDevices, window: &mut Window, cx: &mut Context<Self>) {
         self.open_settings_on(Some(settings_view::Section::Devices), window, cx);
     }
 
@@ -9192,27 +9190,21 @@ impl Workspace {
         items
     }
 
-    /// Link a Mac…, and what a linked Mac's pane's ⋯ does.
+    /// What a linked Mac's pane's ⋯ does.
     fn remote_actions(root: gpui_kit::Div, linked: bool, cx: &mut Context<Self>) -> gpui_kit::Div {
-        root.offer(
-            linked,
-            cx.listener(|this, _: &LinkMac, window, cx| {
-                this.open_settings_on(Some(settings_view::Section::Devices), window, cx);
-            }),
-        )
-        .offer(linked, cx.listener(|this, _: &RemoteAllow, _, cx| this.answer_remote(true, cx)))
-        .offer(linked, cx.listener(|this, _: &RemoteDeny, _, cx| this.answer_remote(false, cx)))
-        .offer(linked, cx.listener(|this, _: &RemoteMaximize, _, cx| this.toggle_remote_maximized(cx)))
-        .offer(
-            linked,
-            cx.listener(|this, _: &RemoteClose, window, cx| {
-                if let Some((pane, _)) = this.remote_pane.clone() {
-                    this.close_remote(&pane, window, cx);
-                }
-            }),
-        )
-        .offer(linked, cx.listener(|this, _: &RemoteNewGroup, window, cx| this.ask_remote_group(window, cx)))
-        .offer(linked, cx.listener(|this, _: &RemoteNewTerminal, _, cx| this.new_remote_terminal(cx)))
+        root.offer(linked, cx.listener(|this, _: &RemoteAllow, _, cx| this.answer_remote(true, cx)))
+            .offer(linked, cx.listener(|this, _: &RemoteDeny, _, cx| this.answer_remote(false, cx)))
+            .offer(linked, cx.listener(|this, _: &RemoteMaximize, _, cx| this.toggle_remote_maximized(cx)))
+            .offer(
+                linked,
+                cx.listener(|this, _: &RemoteClose, window, cx| {
+                    if let Some((pane, _)) = this.remote_pane.clone() {
+                        this.close_remote(&pane, window, cx);
+                    }
+                }),
+            )
+            .offer(linked, cx.listener(|this, _: &RemoteNewGroup, window, cx| this.ask_remote_group(window, cx)))
+            .offer(linked, cx.listener(|this, _: &RemoteNewTerminal, _, cx| this.new_remote_terminal(cx)))
     }
 
     /// A new terminal in the linked Mac's repo, in the group showing.
@@ -10201,7 +10193,7 @@ impl Render for Workspace {
             .offer(linked, cx.listener(|this, _: &ToggleEditor, _, cx| this.toggle_editor(cx)))
             .offer(linked, cx.listener(|_, _: &OpenProject, window, cx| Self::open_project(window, cx)))
             .offer(linked, cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
-            .offer(linked, cx.listener(Self::connect_phone))
+            .offer(linked, cx.listener(Self::show_devices))
             .offer(linked, cx.listener(|this, _: &SaveFile, _, cx| this.save_file(cx)))
             .offer(
                 linked,

@@ -115,7 +115,7 @@ fn same(left: &str, right: &str) -> bool {
 /// How long a pairing code works, in seconds.
 pub const CODE_LIFETIME: i64 = 10 * 60;
 
-/// The code Settings → Phone shows (in its QR code), so a phone that has it is allowed without
+/// The code Settings → Devices shows (in its QR code), so a phone that has it is allowed without
 /// anyone clicking Allow. Kept in memory only, good for ten minutes and for one phone.
 #[derive(Debug, Default)]
 pub struct PairingCode {

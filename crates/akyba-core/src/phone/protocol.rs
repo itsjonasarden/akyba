@@ -22,7 +22,7 @@ pub enum FromPhone {
     /// it has, except [`FromPhone::Pair`].
     Hello { token: String },
     /// Asks to be allowed, naming itself; the person at the Mac answers. With the code Settings →
-    /// Phone shows (scanned from its QR code), it's allowed at once; a wrong or old code asks as
+    /// Devices shows (scanned from its QR code), it's allowed at once; a wrong or old code asks as
     /// if there were none.
     Pair {
         name: String,

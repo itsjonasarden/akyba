@@ -2327,10 +2327,10 @@ fn ask(
             window.open_dialog(cx, move |dialog, _, _| {
                 let (allow, refuse) = (Rc::clone(&answered), Rc::clone(&answered));
                 let body = chrome::over_buttons(
-                        div()
-                            .text_scale(akyba_design::text::BODY)
-                            .text_color(theme::color(akyba_design::color::INK_MUTED))
-                            .child(question.words.clone()),
+                    div()
+                        .text_scale(akyba_design::text::BODY)
+                        .text_color(theme::color(akyba_design::color::INK_MUTED))
+                        .child(question.words.clone()),
                     chrome::Above::Words,
                     div().flex().justify_end().child(chrome::button_group(
                         akyba_design::space::SPACE_2,
@@ -2348,17 +2348,17 @@ fn ask(
                                 window.close_dialog(cx);
                             }),
                         ],
-                    )));
-                chrome::question(dialog, question.title, akyba_design::size::DIALOG_MEDIUM, body)
-                    .on_close({
-                        let answered = Rc::clone(&answered);
-                        move |_, _, cx| {
-                            // Closed without an answer: a no.
-                            if let Some(answered) = answered.borrow_mut().take() {
-                                answered(false, cx);
-                            }
+                    )),
+                );
+                chrome::question(dialog, question.title, akyba_design::size::DIALOG_MEDIUM, body).on_close({
+                    let answered = Rc::clone(&answered);
+                    move |_, _, cx| {
+                        // Closed without an answer: a no.
+                        if let Some(answered) = answered.borrow_mut().take() {
+                            answered(false, cx);
                         }
-                    })
+                    }
+                })
             });
             window.window_handle()
         })

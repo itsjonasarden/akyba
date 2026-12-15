@@ -23,7 +23,7 @@ While its phone server is on and Akyba's tailnet is running, a Mac advertises `_
 Bonjour, on the local network only (not loopback, not VPN or Tailscale interfaces). The instance
 name is the Mac's name, the port 7377, and the TXT record `host=` the tailnet name to connect to;
 the address Bonjour resolves is never used. It says goodbye when the server or the tailnet stops,
-and when Akyba quits. The QR code in Settings → Phone holds the same as a link:
+and when Akyba quits. The QR code in Settings → Devices holds the same as a link:
 `akyba://add?host=<tailnet name>&port=7377&name=<Mac's name>&code=<pairing code>`, percent-encoded.
 
 ## Pairing
@@ -38,7 +38,7 @@ with `unpaired`. Binary frames are ignored.
 | `{"type":"pair","name","code"}` | with the Mac's pairing code: `paired` + `welcome` + `panes` at once           |
 | `{"type":"pair","name","kind"}` | the same, from another Mac (`kind`: `mac`); see [Machines](#machines)         |
 
-- `code` is optional: the pairing code Settings → Phone shows, in its QR code. It's 16 base32
+- `code` is optional: the pairing code Settings → Devices shows, in its QR code. It's 16 base32
   characters, works for 10 minutes and for one phone, and lives only in the Mac's memory. A matching
   code is the same as the person clicking Allow. A wrong or expired one is ignored and the Mac asks
   as usual; the phone isn't told the code was wrong.

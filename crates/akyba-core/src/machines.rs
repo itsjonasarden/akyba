@@ -9,7 +9,7 @@ use crate::phone::protocol::FromPhone;
 use crate::phone::remote::FromMac;
 use crate::phone::stats::Machine;
 
-/// Where another Mac is and how to get in: the link its Settings → Phone shows
+/// Where another Mac is and how to get in: the link its Settings → Devices shows
 /// (`akyba://add?host=…&port=…&name=…&code=…`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invitation {

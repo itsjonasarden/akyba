@@ -24,8 +24,8 @@ impl SettingsView {
         let page = stand_in.unwrap_or_else(|| page(settings.phone, cx));
         let mut rows = vec![self.connection(&page.connection, cx)];
         rows.extend(page.left_behind.as_deref().map(left_behind));
-        rows.extend(page.found.iter().map(found));
         rows.extend(page.asking.iter().map(wants_to_connect));
+        rows.extend(page.found.iter().map(found));
         rows.extend(page.devices.iter().enumerate().map(|(index, device)| your_device(index, device)));
         if page.can_add() {
             rows.push(self.add_a_phone(made_up, cx));
@@ -134,7 +134,7 @@ impl SettingsView {
 
 /// Signed out here, but Tailscale couldn't be told, so the person finishes it there.
 fn left_behind(name: &str) -> Row {
-    let open = chrome::row_button("devices-admin", "Open Tailscale", false)
+    let open = chrome::row_button("devices-admin", "Open page", false)
         .on_click(|_, _, cx| cx.open_url("https://login.tailscale.com/admin/machines"));
     Row::new(Section::Devices, "Signed out on this Mac only", devices::left_behind(name), open).icon("triangle-alert")
 }

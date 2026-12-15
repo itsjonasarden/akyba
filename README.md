@@ -53,7 +53,8 @@ It isn't an IDE; it's where the agents live.
    it and drag Akyba to Applications. macOS 12 or newer.
 2. The first run installs and signs in your agents, adds a repository and, if you like, your
    tracker.
-3. On your iPhone, get [Akyba from the App Store](https://apps.apple.com/app/akyba/id6847043844) and add your Mac.
+3. For your other Macs and your iPhone ([Akyba on the App Store](https://apps.apple.com/app/akyba/id6847043844)),
+   press Connect in Settings → Devices.
 
 <p align="center">
   <img src="docs/images/iphone.png" width="300" alt="The iPhone app: a Mac and its agents, one needing you" />

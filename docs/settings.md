@@ -1,8 +1,8 @@
 # Settings
 
 Open them with ⌘, or the gear in the title bar: sections on the left, in groups parted by a line
-(General, Permissions, Appearance; Agents, Repositories, Terminal, Editor; Integrations, Phone,
-Other Macs; Keyboard shortcuts), with a search across all of them. They're stored in `~/Library/Application Support/Akyba/settings.json`, along with which
+(General, Permissions, Appearance; Agents, Repositories, Terminal, Editor; Integrations,
+Devices; Keyboard shortcuts), with a search across all of them. They're stored in `~/Library/Application Support/Akyba/settings.json`, along with which
 panels (sidebar, editor, issues) were showing, so Akyba opens with the same ones.
 
 - **General**: open at login; reopening last session's panes (on); asking before quitting while an
@@ -56,12 +56,11 @@ panels (sidebar, editor, issues) were showing, so Akyba opens with the same ones
   settings; a credential helper you set for github.com yourself stays as it is. Without `gh`, Install
   gets it, with Homebrew if you have it, else GitHub's own release, checked and put in
   `~/.local/bin`.
-- **Phone** (off until you turn it on): Akyba on your phone, over Tailscale. Each phone asks once and
-  you allow it in a dialog, or scans the QR code shown here, which lets it in without asking. Copy link beside it copies the same invitation, to
-  paste in Add a Mac on another Mac; it works once, for ten minutes. The phones allowed are listed here, and removing one lets it go at once.
-  Also in the menu bar: Akyba → Connect Phone….
-- **Other Macs**: the other Macs whose repositories and agents show here. Add a Mac by the link
-  Copy link gives you in its Settings → Phone, or one found on the same network (someone there allows it once); each
-  one says whether it's linked, waiting to be allowed or away. Remove takes its tabs away here.
+- **Devices** (off until you press Connect): your iPhone, iPad and other Macs. Connect signs this Mac in
+  to Tailscale in the browser; then there's a switch, and the account, with Sign out at the foot of the
+  page. Your other Macs on the account are listed with Add, devices asking to be let in with Allow, and
+  every device linked or allowed with its state and Remove. Show code opens the QR code an iPhone or iPad
+  scans; Copy link and Paste link do the same between Macs. Search finds it by phone, iPhone, iPad, Mac,
+  Tailscale, remote or link. Also in the menu bar: Akyba → Devices….
 - **Keyboard shortcuts**: click one and press the keys you want; a shortcut that had them gives them
   up.

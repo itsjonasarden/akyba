@@ -40,7 +40,7 @@ pub fn decided(action: &str) -> Option<OnLinked> {
         // Every agent, on every Mac.
         | "NextAttention" | "ShowWaiting" | "SendToSeveral" | "ShowRoutines" | "SearchSessions" | "ShowSimulator"
         // Akyba itself.
-        | "OpenProject" | "OpenSettings" | "ConnectPhone" | "LinkMac" | "Quit" | "CheckForUpdates" | "ShowShortcuts"
+        | "OpenProject" | "OpenSettings" | "ShowDevices" | "Quit" | "CheckForUpdates" | "ShowShortcuts"
         | "ShowWhatsNew" | "TakeTour" | "GettingStarted" | "OpenDocs" | "ReportProblem" => OnLinked::App,
         "SplitRight" | "SplitDown" | "EvenOutPanes" | "GoToFile" | "ShowHistory" | "ShowSchema" | "ShowLineage"
         | "ShowProblems" | "SetUpWorktree" | "StartApp" | "CreateRecipe" | "ShowWorktrees" | "CleanUpWorktrees"
