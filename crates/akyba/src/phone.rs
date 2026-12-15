@@ -1,12 +1,12 @@
 //! The Phone feature in the app: the server phones reach Akyba through, and what it answers them.
-//! It runs while Settings → Phone has it on (or `AKYBA_PHONE=1` in spikes).
+//! It runs while Settings → Devices has it on (or `AKYBA_PHONE=1` in spikes).
 //!
 //! A phone is heard only once it shows the token it got when the person at the Mac allowed it
 //! (`akyba_core::phone::pairing`); until then it can only ask. One asks at a time. Once allowed, it sees the repos and panes of every window, kept up to date; opens a pane to get its
 //! screen and then its output; types and pastes into the panes it has open; answers an agent's
 //! permission; and opens new panes (`akyba_core::phone::protocol`).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -38,7 +38,7 @@ const PAGE: &str = "Akyba listens here for Akyba on your iPhone.";
 /// an agent asking for you shows on the phone at once, rarely enough to cost nothing.
 const LIST_EVERY: Duration = Duration::from_millis(500);
 
-/// What Settings → Phone shows, and the server while it runs.
+/// What Settings → Devices shows, and the server while it runs.
 pub struct PhoneState {
     /// The phones allowed, shared with the server while it runs.
     devices: Rc<RefCell<Devices>>,
@@ -226,6 +226,7 @@ fn serve(cx: &mut App) -> Status {
         advert: RefCell::default(),
         trusted: RefCell::default(),
         asking: RefCell::default(),
+        question: Cell::default(),
         watching: Rc::default(),
         owners: Rc::default(),
         last_list: RefCell::default(),
@@ -340,6 +341,17 @@ fn tailnet(
     Some(node)
 }
 
+/// A device asking to be allowed.
+#[derive(Clone)]
+pub struct Asking {
+    pub client: ClientId,
+    /// The name it gave.
+    pub name: String,
+    pub kind: pairing::DeviceKind,
+    /// When it asked, in Unix seconds.
+    pub at: i64,
+}
+
 /// The server, the phones on it, and who watches what.
 struct Phones {
     server: Rc<Server>,
@@ -353,8 +365,10 @@ struct Phones {
     advert: RefCell<Option<crate::bonjour::Advert>>,
     /// Connections that showed a good token, with the id of the phone it's theirs.
     trusted: RefCell<HashMap<ClientId, String>>,
-    /// The connection asking to be allowed, and the name it gave, while the Mac asks the person.
-    asking: RefCell<Option<(ClientId, String, pairing::DeviceKind)>>,
+    /// Who asks to be allowed, while the Mac asks the person.
+    asking: RefCell<Option<Asking>>,
+    /// The window the question about it is open in.
+    question: Cell<Option<AnyWindowHandle>>,
     /// Which phone watches which pane. A pane's watcher stops once its pair is gone from here.
     watching: Rc<RefCell<HashSet<(ClientId, String)>>>,
     /// Which phone a pane is sized for, while one is.
@@ -441,10 +455,11 @@ impl Phones {
     fn handle_closed(&self, client: ClientId, cx: &mut App) {
         self.trusted.borrow_mut().remove(&client);
         self.away.borrow_mut().remove(&client);
-        if self.asking.borrow().as_ref().is_some_and(|(asker, ..)| *asker == client) {
+        if self.asking.borrow().as_ref().is_some_and(|asking| asking.client == client) {
             self.asking.borrow_mut().take();
-            close_question(cx);
+            self.close_question(cx);
         }
+        tell_settings(cx);
         self.watching.borrow_mut().retain(|(phone, _)| *phone != client);
         self.follows.borrow_mut().retain(|(phone, _), _| *phone != client);
         self.simulators.borrow_mut().retain(|(phone, _), _| *phone != client);
@@ -469,7 +484,7 @@ impl Phones {
         self.watching.borrow_mut().clear();
         self.trusted.borrow_mut().clear();
         if self.asking.borrow_mut().take().is_some() {
-            close_question(cx);
+            self.close_question(cx);
         }
         self.server.stop();
     }
@@ -659,12 +674,13 @@ impl Phones {
         }
         let name = pairing::clean_name(name);
         let phones = Rc::clone(self);
-        if ask(&name, kind, move |allowed, cx| phones.answered(client, allowed, cx), cx) {
-            *self.asking.borrow_mut() = Some((client, name, kind));
-            spike_answer(self, client, cx);
-        } else {
-            self.send(client, &ToPhone::Failed { message: "Akyba has no window open to ask in.".into() });
-        }
+        let Some(question) = ask(&name, kind, move |allowed, cx| phones.answered(client, allowed, cx), cx) else {
+            return self.send(client, &ToPhone::Failed { message: "Akyba has no window open to ask in.".into() });
+        };
+        self.question.set(Some(question));
+        *self.asking.borrow_mut() = Some(Asking { client, name, kind, at: crate::worktrees_view::now() });
+        tell_settings(cx);
+        spike_answer(client, cx);
     }
 
     /// Advertises this Mac on Bonjour while the tailnet runs, and stops when it doesn't. The server
@@ -691,14 +707,24 @@ impl Phones {
 
     /// The person at the Mac answered a phone's request.
     fn answered(&self, client: ClientId, allowed: bool, cx: &mut App) {
-        let Some((asker, name, kind)) = self.asking.borrow_mut().take() else { return };
-        if asker != client {
-            return;
+        let Some(asking) = self.asking.borrow_mut().take_if(|asking| asking.client == client) else { return };
+        self.question.set(None);
+        if allowed {
+            self.allow(client, &asking.name, asking.kind, cx);
+        } else {
+            self.send(client, &ToPhone::Refused);
         }
-        if !allowed {
-            return self.send(client, &ToPhone::Refused);
-        }
-        self.allow(client, &name, kind, cx);
+        tell_settings(cx);
+    }
+
+    /// Closes the question, in whichever window it's open: it was answered in Settings, or whoever
+    /// asked went away. It's the dialog on top there, as nothing opens over a question.
+    fn close_question(&self, cx: &mut App) {
+        let Some(window) = self.question.take() else { return };
+        // Deferred: the answer may come from a click in that very window, which is busy until then.
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| window.close_dialog(cx));
+        });
     }
 
     /// Allows a phone: its token, kept as a hash; Settings lists it; it's welcomed.
@@ -711,10 +737,7 @@ impl Phones {
         };
         let id = self.devices.borrow().with_token(&token).map(|device| device.id.clone()).unwrap_or_default();
         save_devices(&self.devices.borrow(), cx);
-        // Settings → Phone lists it.
-        if cx.has_global::<PhoneState>() {
-            cx.update_global::<PhoneState, _>(|_, _| {});
-        }
+        tell_settings(cx);
         self.send(client, &ToPhone::Paired { token });
         self.welcome(client, id, cx);
     }
@@ -2064,9 +2087,14 @@ fn asking_window(cx: &App) -> Option<AnyWindowHandle> {
 }
 
 /// Asks the person at the Mac whether a phone may use Akyba; `answered` hears their answer once.
-/// False when there's no window to ask in.
-fn ask(name: &str, kind: pairing::DeviceKind, answered: impl Fn(bool, &mut App) + 'static, cx: &mut App) -> bool {
-    let Some(window) = asking_window(cx) else { return false };
+/// Returns the window the question is open in; none when there's no window to ask in.
+fn ask(
+    name: &str,
+    kind: pairing::DeviceKind,
+    answered: impl Fn(bool, &mut App) + 'static,
+    cx: &mut App,
+) -> Option<AnyWindowHandle> {
+    let window = asking_window(cx)?;
     let question = akyba_core::devices::Question::about(name, kind);
     // Akyba in the background: the dialog alone would go unseen.
     if cx.active_window().is_none() && !crate::spike::is_automated() {
@@ -2111,29 +2139,42 @@ fn ask(name: &str, kind: pairing::DeviceKind, answered: impl Fn(bool, &mut App) 
                         }
                     })
             });
+            window.window_handle()
         })
-        .is_ok()
+        .ok()
 }
 
-/// Closes the question when the phone that asked went away.
-fn close_question(cx: &mut App) {
-    if let Some(window) = asking_window(cx) {
-        let _ = window.update(cx, |_, window, cx| window.close_dialog(cx));
+/// Tells Settings → Devices that something on it changed.
+fn tell_settings(cx: &mut App) {
+    if cx.has_global::<PhoneState>() {
+        cx.update_global::<PhoneState, _>(|_, _| {});
+    }
+}
+
+/// The device asking to be allowed, if one is.
+pub fn asking(cx: &App) -> Option<Asking> {
+    cx.try_global::<PhoneState>()?.running.as_ref()?.phones.asking.borrow().clone()
+}
+
+/// Answers a device's request from Settings, and closes the question asked about it. Nothing when
+/// it isn't the one asking any more: an Allow is only ever for the device whose row it was on.
+pub fn answer(client: ClientId, allowed: bool, cx: &mut App) {
+    let running = cx.try_global::<PhoneState>().and_then(|state| state.running.as_ref());
+    let Some(phones) = running.map(|running| Rc::clone(&running.phones)) else { return };
+    if phones.asking.borrow().as_ref().is_some_and(|asking| asking.client == client) {
+        phones.close_question(cx);
+        phones.answered(client, allowed, cx);
     }
 }
 
 /// `AKYBA_PHONE_ANSWER=allow|deny` answers a phone's request after `AKYBA_PHONE_ANSWER_AFTER` seconds
 /// (else 4), as the person would, for spikes.
-fn spike_answer(phones: &Rc<Phones>, client: ClientId, cx: &mut App) {
+fn spike_answer(client: ClientId, cx: &mut App) {
     let Ok(answer) = std::env::var("AKYBA_PHONE_ANSWER") else { return };
     let after = std::env::var("AKYBA_PHONE_ANSWER_AFTER").ok().and_then(|seconds| seconds.parse().ok()).unwrap_or(4);
-    let phones = Rc::clone(phones);
     cx.spawn(async move |cx| {
         cx.background_executor().timer(Duration::from_secs(after)).await;
-        cx.update(|cx| {
-            close_question(cx);
-            phones.answered(client, answer == "allow", cx);
-        });
+        cx.update(|cx| self::answer(client, answer == "allow", cx));
     })
     .detach();
 }

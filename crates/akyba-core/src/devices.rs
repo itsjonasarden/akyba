@@ -107,6 +107,8 @@ impl Found {
 /// A device asking to be let in here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Asking {
+    /// Its connection, so an answer is for this request and no other.
+    pub client: u64,
     pub name: String,
     pub kind: Kind,
     /// How long ago it asked, in seconds.

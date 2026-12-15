@@ -24,7 +24,7 @@ impl SettingsView {
         let page = stand_in.unwrap_or_else(|| page(settings.phone, cx));
         let mut rows = vec![self.connection(&page.connection, cx)];
         rows.extend(page.found.iter().map(found));
-        rows.extend(page.asking.iter().enumerate().map(|(index, asking)| wants_to_connect(index, asking)));
+        rows.extend(page.asking.iter().map(wants_to_connect));
         rows.extend(page.devices.iter().enumerate().map(|(index, device)| your_device(index, device)));
         if page.can_add() {
             rows.push(self.add_a_phone(made_up, cx));
@@ -138,10 +138,16 @@ fn found(found: &Found) -> Row {
 }
 
 /// A device asking to be let in here.
-fn wants_to_connect(index: usize, asking: &Asking) -> Row {
-    let id = |what: &str| SharedString::from(format!("devices-{what}-{index}"));
-    let buttons =
-        [chrome::row_button(id("refuse"), "Don't allow", false), chrome::row_button(id("allow"), "Allow", true)];
+fn wants_to_connect(asking: &Asking) -> Row {
+    let client = asking.client;
+    let id = |what: &str| SharedString::from(format!("devices-{what}-{client}"));
+    let answer = move |allowed: bool| {
+        move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| crate::phone::answer(client, allowed, cx)
+    };
+    let buttons = [
+        chrome::row_button(id("refuse"), "Don't allow", false).on_click(answer(false)),
+        chrome::row_button(id("allow"), "Allow", true).on_click(answer(true)),
+    ];
     Row::new(Section::Devices, asking.name.clone(), asking.words(), beside(buttons))
         .icon(asking.kind.icon())
         .under("Wants to connect")
@@ -233,7 +239,13 @@ fn page(on: bool, cx: &App) -> Page {
             key: None,
         }));
     }
-    Page { connection, found, asking: Vec::new(), devices: devices::merge(linked, allowed) }
+    let asking = crate::phone::asking(cx).map(|asking| Asking {
+        client: asking.client,
+        kind: Kind::of(asking.kind, &asking.name),
+        name: asking.name,
+        ago: now - asking.at,
+    });
+    Page { connection, found, asking: asking.into_iter().collect(), devices: devices::merge(linked, allowed) }
 }
 
 /// Where this Mac stands; `known` when it has devices, so it was connected before.
@@ -373,7 +385,7 @@ fn stand_in() -> Option<Page> {
         "found" => Page { found: vec![studio(Ask::Not)], ..empty },
         "adding" => Page { found: vec![studio(Ask::Waiting)], ..empty },
         _ => Page {
-            asking: vec![Asking { name: "Sam's iPad".into(), kind: Kind::Tablet, ago: 5 }],
+            asking: vec![Asking { client: 0, name: "Sam's iPad".into(), kind: Kind::Tablet, ago: 5 }],
             devices: vec![
                 device("Studio", Kind::Mac, State::Connected { working: 3, need_you: 0 }),
                 device("Sam's iPhone", Kind::Phone, State::LastHere(120)),
