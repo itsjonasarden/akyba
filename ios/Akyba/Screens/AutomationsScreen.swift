@@ -30,11 +30,12 @@ struct AutomationsScreen: View {
                             .panel()
                         }
                     } else {
-                        Text("Reading automations…")
+                        Text(session.status == .connected ? "Reading automations…" : "Waiting for \(session.macName ?? session.mac.name)…")
                             .textStyle(.secondary)
                             .foregroundStyle(theme.palette.inkFaint.color)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, Spacing.edge)
                 .padding(.top, Spacing.between)
                 .padding(.bottom, Spacing.group)
