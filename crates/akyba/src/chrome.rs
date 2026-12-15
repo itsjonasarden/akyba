@@ -967,6 +967,26 @@ pub fn quiet_button(
         .child(label.into())
 }
 
+/// A button of words alone, with no box at all: muted, ink under the pointer. For an action on a
+/// heading's line (Skip setup), whose words sit exactly on the column's edge, nothing poking out.
+pub fn text_button(
+    id: impl Into<ElementId>,
+    label: impl Into<gpui_kit::SharedString>,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(len(CONTROL_HEIGHT))
+        .cursor_pointer()
+        .text_scale(text::LABEL)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme::color(color::INK_MUTED))
+        .hover(|s| s.text_color(theme::color(color::INK)))
+        .child(label.into())
+}
+
 /// A text button with an optional shortcut: an outline, lit under the pointer. `primary` is the
 /// one action a view is for, in blue.
 pub fn button(

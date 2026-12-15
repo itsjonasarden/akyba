@@ -691,10 +691,13 @@ impl Render for Setup {
                         .flex_col()
                         .gap(len(space::SPACE_2))
                         .child(
+                            // The title, and on its line at the column's right edge where the
+                            // steps are, then Skip setup, its words on the edge with no box.
                             div()
                                 .flex()
-                                .items_start()
+                                .items_center()
                                 .justify_between()
+                                .h(px(text::TITLE.line_height))
                                 .child(
                                     div()
                                         .text_scale(text::TITLE)
@@ -704,46 +707,44 @@ impl Render for Setup {
                                         .child(title),
                                 )
                                 .child(
-                                    // In the title's line box, so the two sit on one baseline.
                                     div()
-                                        .text_scale(text::META)
-                                        .line_height(px(text::TITLE.line_height))
-                                        // Smaller letters sit higher in the same box: this is the difference.
-                                        .mt(px(2.5)) // off-scale: measured, the title's baseline less the count's
-                                        .text_color(theme::color(color::INK_FAINT))
-                                        .child(format!("{number} of {shown}")),
+                                        .flex()
+                                        .items_center()
+                                        .gap(len(space::SPACE_5))
+                                        .child(
+                                            div()
+                                                .text_scale(text::META)
+                                                .text_color(theme::color(color::INK_FAINT))
+                                                .child(format!("{number} of {shown}")),
+                                        )
+                                        .when(!last, |right| {
+                                            right.child(
+                                                chrome::text_button("skip-all", "Skip setup")
+                                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::Skipped))),
+                                            )
+                                        }),
                                 ),
                         )
                         .child(lead),
                 )
                 .child(body)
+                // Back on the column's left edge, on at its right, one width. Nothing to go back
+                // to from the first step (the short setup has no welcome).
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(len(space::SPACE_2))
-                        .when(!last, |row| {
-                            // Its words on the column's left edge; the padding is only for its hover.
+                        .when(step > 0, |row| {
                             row.child(
-                                chrome::quiet_button("skip-all", "Skip all")
-                                    .ml(len(-space::SPACE_3))
-                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::Skipped))),
+                                chrome::row_action(chrome::button("back", "Back", None, false))
+                                    .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
                             )
                         })
                         .child(div().flex_1())
-                        // Back and on, one width. Nothing to go back to from the first step (the
-                        // short setup has no welcome).
-                        .child(chrome::button_group(
-                            space::SPACE_2,
-                            (step > 0)
-                                .then(|| {
-                                    chrome::button("back", "Back", None, false)
-                                        .on_click(cx.listener(|this, _, _, cx| this.back(cx)))
-                                })
-                                .into_iter()
-                                .chain([chrome::button("forward", forward, None, forward != "Skip")
-                                    .on_click(cx.listener(|this, _, _, cx| this.forward(cx)))]),
-                        )),
+                        .child(
+                            chrome::row_action(chrome::button("forward", forward, None, forward != "Skip"))
+                                .on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
+                        ),
                 )
         };
         div()
