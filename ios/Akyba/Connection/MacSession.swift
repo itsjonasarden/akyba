@@ -25,11 +25,6 @@ final class MacSession {
         let yours: Bool
     }
 
-    private enum Constants {
-        /// The first wait before reconnecting; it doubles up to `longestWait`.
-        static let firstWait = Duration.seconds(1)
-        static let longestWait = Duration.seconds(30)
-    }
 
     let mac: SavedMac
     private(set) var status: Status = .connecting
@@ -141,7 +136,7 @@ final class MacSession {
     }
 
     /// Tries again at once, for a connection that's lost or waiting to retry: after the phone
-    /// changed networks there's no point waiting out the back-off.
+    /// changed networks, or came back to the screen, there's no point waiting out the back-off.
     func retryNow() {
         guard loop != nil, status != .connected, status != .refused, status != .waitingForAllow else { return }
         stop()
@@ -155,8 +150,11 @@ final class MacSession {
         start()
     }
 
+    /// Connects, and after every drop or failed try connects again, waiting a little longer each
+    /// time (`Backoff`), for as long as the session runs: a Mac that slept or a node that failed
+    /// comes back without the app being opened again.
     private func run() async {
-        var wait = Constants.firstWait
+        var backoff = Backoff()
         while !Task.isCancelled {
             let socket: any MacLink
             if mac.isDemo {
@@ -167,10 +165,16 @@ final class MacSession {
                     return
                 }
                 if let host = url.host(), Tailnet.isTailnet(host) {
-                    // Only Akyba's own Tailscale reaches a tailnet name.
+                    // Only Akyba's own Tailscale reaches a tailnet name. A node that isn't up yet
+                    // (signing in, or failed while the phone slept) is tried again with the Mac.
                     guard let session = await Tailnet.shared.urlSession() else {
-                        status = .offline(reason: String(localized: "Sign in to Tailscale in Add a Mac to reach this Mac."))
-                        return
+                        if case .needsLogin = Tailnet.shared.state {
+                            status = .offline(reason: String(localized: "Sign in to Tailscale in Add a Mac to reach this Mac."))
+                        } else {
+                            status = .offline(reason: String(localized: "Tailscale isn't running yet."))
+                        }
+                        try? await Task.sleep(for: backoff.next())
+                        continue
                     }
                     socket = Socket(url: url, session: session)
                 } else {
@@ -197,9 +201,8 @@ final class MacSession {
                 }
             }
             if Task.isCancelled { return }
-            if welcomed { wait = Constants.firstWait }
-            try? await Task.sleep(for: wait)
-            wait = min(wait * 2, Constants.longestWait)
+            if welcomed { backoff.reset() }
+            try? await Task.sleep(for: backoff.next())
         }
     }
 

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 /// A Mac this phone connects to.
 struct SavedMac: Codable, Equatable, Hashable, Identifiable, Sendable {
@@ -62,6 +63,12 @@ final class MacList {
         // After a switch between Wi-Fi and mobile data, every Mac tries again at once; a
         // connection that was up drops on its own when its heartbeat goes unanswered.
         NotificationCenter.default.addObserver(forName: Tailnet.networkChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.sessions.values.forEach { $0.retryNow() }
+            }
+        }
+        // Back on the screen, a Mac that couldn't be reached is tried at once, not after its wait.
+        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.sessions.values.forEach { $0.retryNow() }
             }
