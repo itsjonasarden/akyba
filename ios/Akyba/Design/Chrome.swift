@@ -33,10 +33,11 @@ extension View {
     }
 }
 
-/// A hairline between rows.
+/// A hairline between rows. It stops where its card's edge begins: both are see-through, and one over
+/// the other left a darker dot at each end.
 struct Hairline: View {
     var body: some View {
-        Rectangle().fill(Color.tone(Line.inside)).frame(height: 1)
+        Rectangle().fill(Color.tone(Line.inside)).frame(height: 1).padding(.horizontal, 1)
     }
 }
 
