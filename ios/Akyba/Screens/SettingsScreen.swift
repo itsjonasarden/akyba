@@ -2,7 +2,6 @@ import SwiftUI
 
 /// The phone's settings: how it looks, what it tells you, and the Macs it knows.
 struct SettingsScreen: View {
-    @Environment(\.openURL) private var openURL
     @Environment(MacList.self) private var macs
     @Environment(Menus.self) private var menus
     @Environment(\.theme) private var theme
@@ -41,7 +40,7 @@ struct SettingsScreen: View {
                         VStack(spacing: 0) {
                             ForEach(Array(macs.macs.enumerated()), id: \.element.id) { index, mac in
                                 if index > 0 { Hairline() }
-                                SettingRow(title: mac.name, detail: mac.address) {
+                                SettingRow(title: mac.name, detail: mac.isDemo ? String(localized: "Made-up agents, inside the app") : mac.address) {
                                     Button(String(localized: "Remove")) {
                                         menus.confirm(String(localized: "Remove \(mac.name)?"), words: String(localized: "\(ThisDevice.capitalized) forgets it. To come back, \(mac.name) has to allow \(ThisDevice.name) again."), action: String(localized: "Remove")) {
                                             macs.remove(mac)
@@ -80,13 +79,9 @@ struct SettingsScreen: View {
 
                     SectionLabel(text: String(localized: "About")).padding(.top, Spacing.edge)
                     VStack(spacing: 0) {
-                        Button { openURL(Self.privacyPolicy) } label: {
-                            SettingRow(title: String(localized: "Privacy policy"), detail: String(localized: "Nothing leaves your devices but what your Mac and phone send each other")) {
-                                AkybaIcon(name: "external-link", size: IconSize.inline).foregroundStyle(theme.palette.inkFaint.color)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
+                        LinkRow(title: String(localized: "Support"), detail: String(localized: "Help, and how to reach us"), url: Self.support)
+                        Hairline()
+                        LinkRow(title: String(localized: "Privacy policy"), detail: String(localized: "What stays on your devices, and what your agents send"), url: Self.privacyPolicy)
                         Hairline()
                         SettingRow(title: String(localized: "Version"), detail: nil) {
                             Text(verbatim: Self.version).textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
@@ -102,6 +97,9 @@ struct SettingsScreen: View {
         .akybaScreen(readable: true)
     }
 
+    /// Where to get help.
+    static let support = URL(string: "https://akyba.dev/support")!
+
     /// Akyba's privacy policy, kept with its source.
     static let privacyPolicy = URL(string: "https://akyba.dev/privacy")!
 
@@ -111,6 +109,26 @@ struct SettingsScreen: View {
         let short = info?["CFBundleShortVersionString"] as? String ?? ""
         let build = info?["CFBundleVersion"] as? String ?? ""
         return build.isEmpty ? short : "\(short) (\(build))"
+    }
+}
+
+/// A setting's row that opens a page on the web.
+private struct LinkRow: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.openURL) private var openURL
+    let title: String
+    let detail: String
+    let url: URL
+
+    var body: some View {
+        Button { openURL(url) } label: {
+            SettingRow(title: title, detail: detail) {
+                AkybaIcon(name: "external-link", size: IconSize.inline).foregroundStyle(theme.palette.inkFaint.color)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isLink)
     }
 }
 

@@ -341,7 +341,8 @@ words sealed so only the phone reads them, and a Live Activity on the Lock Scree
 Island counts the agents that need you, work and have their turn. While a phone has a pane open,
 the agent draws for the phone's width, and the pane shows a
 phone mark here; when the phone goes to the background or closes it, the pane is the Mac's size again.
-Removing a phone (Settings → Phone) asks first, as the phone does when it removes a Mac.
+Removing a phone (Settings → Phone) asks first, as the phone does when it removes a Mac. The app's
+own Settings → About opens Support (akyba.dev/support) and the privacy policy.
 
 The phone's paperclip, beside a pane's message box, attaches anything: Photos (several at once),
 Camera, or Files (a PDF, a spreadsheet, a zip, several at once); a file dragged onto the pane from
