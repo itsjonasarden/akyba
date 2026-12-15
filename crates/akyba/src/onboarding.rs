@@ -428,6 +428,7 @@ impl Setup {
                         None,
                         false,
                     )
+                    .map(chrome::row_action)
                     .on_click(cx.listener(move |this, _, window, cx| this.run(agent, doing, window, cx)))
                     .into_any_element()
                 }
@@ -517,12 +518,12 @@ impl Setup {
             } else if let Some(signed) = gh.clone().filter(|signed| *signed != crate::github::SignIn::Unknown) {
                 let (workspace, view) = (workspace.downgrade(), cx.weak_entity());
                 match signed {
-                    crate::github::SignIn::As(_) => chrome::button(("use-tracker", kind as u64), "Use", None, false)
+                    crate::github::SignIn::As(_) => chrome::row_button(("use-tracker", kind as u64), "Use", false)
                         .on_click(move |_, _, cx| {
                             let _ = workspace.update(cx, |workspace, cx| workspace.check_tracker(kind, cx));
                         })
                         .into_any_element(),
-                    _ => chrome::button(("check-tracker", kind as u64), "Check again", None, false)
+                    _ => chrome::row_button(("check-tracker", kind as u64), "Check again", false)
                         .on_click(move |_, _, cx| {
                             let _ = view.update(cx, |_, cx| Self::check_sign_in(cx));
                         })
@@ -531,7 +532,7 @@ impl Setup {
             } else {
                 // Connecting is Settings → Integrations' own, over setup.
                 let workspace = workspace.downgrade();
-                chrome::button(("connect-tracker", kind as u64), "Connect", None, false)
+                chrome::row_button(("connect-tracker", kind as u64), "Connect", false)
                     .on_click(move |_, window, cx| {
                         let _ = workspace.update(cx, |workspace, cx| {
                             workspace.open_settings_on(Some(crate::settings_view::Section::Integrations), window, cx);

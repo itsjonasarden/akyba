@@ -807,7 +807,7 @@ impl SettingsView {
             let workspace = workspace.clone();
             let id_for_login = account.id.clone();
             controls = controls.child(
-                chrome::button(SharedString::from(format!("{id}-log-in")), "Log in", None, false).on_click(
+                chrome::row_button(SharedString::from(format!("{id}-log-in")), "Log in", false).on_click(
                     move |_, window, cx| {
                         let Some(folder) = folder.clone() else { return };
                         window.close_all_dialogs(cx);
@@ -1269,7 +1269,7 @@ impl SettingsView {
         };
         let disconnect = {
             let workspace = self.workspace.clone();
-            chrome::button(SharedString::from(format!("disconnect-{name}")), "Disconnect", None, false).on_click(
+            chrome::row_button(SharedString::from(format!("disconnect-{name}")), "Disconnect", false).on_click(
                 move |_, _, cx| {
                     let _ = workspace.update(cx, |workspace, cx| workspace.disconnect_tracker(kind, cx));
                 },
@@ -1289,7 +1289,7 @@ impl SettingsView {
         if let Some(connection) = connection.filter(|connection| connection.tracker.is_some()) {
             return self.connected_card(kind, connection, &status);
         }
-        let connect = |id: &str| chrome::button(SharedString::from(format!("{id}-{name}")), "Connect", None, true);
+        let connect = |id: &str| chrome::row_button(SharedString::from(format!("{id}-{name}")), "Connect", true);
         match kind.connect() {
             tracker::Connect::Token { create_at } => {
                 let field = if kind == tracker::Kind::Linear { &self.linear_key } else { &self.token };
@@ -1362,7 +1362,7 @@ impl SettingsView {
                 let (detail, control) = match crate::github::sign_in() {
                     crate::github::SignIn::As(login) => (
                         format!("Signed in with {tool} as {login}. {status}"),
-                        chrome::button(SharedString::from(format!("use-{name}")), "Use", None, true)
+                        chrome::row_button(SharedString::from(format!("use-{name}")), "Use", true)
                             .on_click(move |_, _, cx| {
                                 let _ = workspace.update(cx, |workspace, cx| workspace.check_tracker(kind, cx));
                             })
@@ -1370,7 +1370,7 @@ impl SettingsView {
                     ),
                     crate::github::SignIn::SignedOut => (
                         format!("Run `{command}` in Terminal. {status}"),
-                        chrome::button(SharedString::from(format!("check-{name}")), "Check again", None, false)
+                        chrome::row_button(SharedString::from(format!("check-{name}")), "Check again", false)
                             .on_click(move |_, _, cx| {
                                 let _ = view.update(cx, |_, cx| Self::check_sign_in(cx));
                             })
@@ -1616,7 +1616,7 @@ impl SettingsView {
                         "Allowed {}. Removing it lets it go at once; it can ask again.",
                         crate::worktrees_view::ago(now - phone.paired_at)
                     ),
-                    chrome::button(SharedString::from(format!("phone-remove-{}", phone.id)), "Remove", None, false)
+                    chrome::row_button(SharedString::from(format!("phone-remove-{}", phone.id)), "Remove", false)
                         .on_click({
                             let name = phone.name.clone();
                             move |_, window, cx| {
@@ -1662,7 +1662,7 @@ impl SettingsView {
                     Section::Machines,
                     found.name.clone(),
                     format!("Someone at {} allows this Mac once.", found.name),
-                    chrome::button(SharedString::from(format!("machines-nearby-{}", found.host)), "Add", None, false)
+                    chrome::row_button(SharedString::from(format!("machines-nearby-{}", found.host)), "Add", false)
                         .on_click(move |_, _, cx| crate::machines::add(linked.clone(), None, cx)),
                 )
                 .under("On this network"),
@@ -1687,8 +1687,8 @@ impl SettingsView {
                     Section::Machines,
                     name.clone(),
                     detail,
-                    chrome::button(SharedString::from(format!("machines-remove-{key}")), "Remove", None, false)
-                        .on_click(move |_, window, cx| {
+                    chrome::row_button(SharedString::from(format!("machines-remove-{key}")), "Remove", false).on_click(
+                        move |_, window, cx| {
                             chrome::confirm(
                                 format!("Remove {name}?"),
                                 format!("Its repositories and agents leave this Mac. To link again, add {name} again."),
@@ -1697,7 +1697,8 @@ impl SettingsView {
                                 window,
                                 cx,
                             );
-                        }),
+                        },
+                    ),
                 )
                 .under("Linked Macs"),
             );

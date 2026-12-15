@@ -1018,6 +1018,25 @@ pub fn primary_ink() -> gpui_kit::Hsla {
     theme::color(color::BLUE)
 }
 
+/// How wide the action at the end of a list's row is (Connect, Use, Check again, Remove), so the
+/// actions down one list line up whatever their words: room for the longest of them.
+pub const ROW_ACTION_WIDTH: f32 = 96.; // off-scale: "Check again" and its padding
+
+/// A button as the action at the end of a list's row: `ROW_ACTION_WIDTH` wide at least, its words
+/// centred, so it lines up with the others down the list.
+pub fn row_action(button: gpui_kit::Stateful<gpui_kit::Div>) -> gpui_kit::Stateful<gpui_kit::Div> {
+    button.min_w(px(ROW_ACTION_WIDTH)).justify_center()
+}
+
+/// A row's closing action: a `button` with no shortcut, as wide as `row_action` makes it.
+pub fn row_button(
+    id: impl Into<ElementId>,
+    label: impl Into<gpui_kit::SharedString>,
+    primary: bool,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    row_action(button(id, label, None, primary))
+}
+
 /// A button for an action that costs something (closing a pane, removing a phone): the same outline,
 /// in red, its words red too, so it reads as the one to think twice about.
 pub fn danger_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> gpui_kit::Stateful<gpui_kit::Div> {
