@@ -115,7 +115,7 @@ struct PaneScreen: View {
             }
             if let pane, pane.agent != nil, !chatUnavailable {
                 AgentStatusLine(pane: pane, conversation: session.conversations[pane.id]) { agentsShown = nil; listsAgents = true }
-                    .padding(.horizontal, Spacing.edge + 2)
+                    .padding(.horizontal, Spacing.edge)
                     .padding(.bottom, Spacing.chip)
             }
             attachmentRow
@@ -453,7 +453,7 @@ private struct DetailsRow: View {
                     Button { openURL(ticket.url) } label: {
                         HStack(spacing: Spacing.between) {
                             Rectangle().fill(Color(hex: ticket.statusColor) ?? theme.palette.inkMuted.color).frame(width: Size.stateMark, height: Size.stateMark)
-                            Text(ticket.status).foregroundStyle(theme.palette.inkMuted.color)
+                            Text(ticket.status).foregroundStyle(theme.palette.inkMuted.color).lineLimit(1)
                         }
                         .chip()
                     }
