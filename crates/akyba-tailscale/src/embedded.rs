@@ -47,14 +47,19 @@ impl Node {
         std::fs::create_dir_all(state)?;
         let dir = text(&state.to_string_lossy())?;
         let name = text(host_name)?;
-        let log = std::fs::File::create(state.join("tailscale.log"))?;
+        // Its log passes through here on the way to its file, so no sign-in link is ever in it.
+        let log = super::private_log(state)?;
+        let (from_node, to_log) = io::pipe()?;
+        std::thread::Builder::new()
+            .name("akyba-tailscale-log".into())
+            .spawn(move || super::copy_log(from_node, log))?;
         #[expect(unsafe_code, reason = "libtailscale's C interface; the strings outlive the calls")]
         let handle = unsafe {
             let handle = tailscale_new();
             tailscale_set_dir(handle, dir.as_ptr());
             tailscale_set_hostname(handle, name.as_ptr());
-            // libtailscale takes the file and writes its log there, not on Akyba's stderr.
-            tailscale_set_logfd(handle, std::os::fd::IntoRawFd::into_raw_fd(log));
+            // libtailscale takes the pipe and writes its log there, not on Akyba's stderr.
+            tailscale_set_logfd(handle, std::os::fd::IntoRawFd::into_raw_fd(to_log));
             handle
         };
         let node = Self { handle };

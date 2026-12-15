@@ -127,6 +127,70 @@ pub fn forward_while(
     Ok(())
 }
 
+/// A line of Tailscale's log without where its links lead: the sign-in page's address lets
+/// whoever has it finish the sign-in, so only the site's name stays.
+pub fn without_links(words: &str) -> String {
+    let mut out = String::with_capacity(words.len());
+    let mut rest = words;
+    while let Some(at) = rest.find("http://").into_iter().chain(rest.find("https://")).min() {
+        let (before, link) = rest.split_at(at);
+        out.push_str(before);
+        let end = link.find(|c: char| c.is_whitespace() || "\"'<>`)]}".contains(c)).unwrap_or(link.len());
+        let (link, after) = link.split_at(end);
+        let site = link.find("://").map_or(0, |scheme| scheme + 3);
+        match link[site..].find('/').filter(|slash| site + slash + 1 < link.len()) {
+            Some(slash) => {
+                out.push_str(&link[..site + slash]);
+                out.push_str("/…");
+            }
+            None => out.push_str(link),
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The file in the node's folder Tailscale's log goes to.
+const LOG: &str = "tailscale.log";
+
+/// Opens the node's log afresh, in a folder and a file only this user can read, whoever could
+/// before.
+fn private_log(folder: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
+    let path = folder.join(LOG);
+    let log = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
+    log.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    Ok(log)
+}
+
+/// Makes a log an earlier Akyba left private, and takes the links out of it. Nothing to do where no
+/// node ever ran.
+pub fn tidy_log(folder: &std::path::Path) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let kept = match std::fs::read(folder.join(LOG)) {
+        Ok(kept) => kept,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let tidied: Vec<String> = String::from_utf8_lossy(&kept).lines().map(without_links).collect();
+    private_log(folder)?.write_all((tidied.join("\n") + "\n").as_bytes())
+}
+
+/// Copies a log from `from` to `to`, line by line, its links taken out, until it ends. A line that
+/// can't be written is dropped: Tailscale must never wait on its log.
+#[cfg(any(feature = "embedded", test))]
+fn copy_log(from: impl std::io::Read, mut to: impl std::io::Write) {
+    use std::io::BufRead as _;
+    let mut from = std::io::BufReader::new(from);
+    let mut line = Vec::new();
+    while from.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) {
+        let _ = to.write_all(without_links(&String::from_utf8_lossy(&line)).as_bytes());
+        line.clear();
+    }
+}
+
 #[cfg(feature = "embedded")]
 mod embedded;
 
@@ -211,6 +275,39 @@ mod tests {
     fn reads_a_node_that_has_no_address_yet() {
         let json = r#"{"BackendState":"NeedsLogin","AuthURL":"https://login.example/a/1","TailscaleIPs":null,"Self":{"DNSName":"","TailscaleIPs":null},"CurrentTailnet":null}"#;
         assert_eq!(State::from_status(json), State::NeedsLogin { url: Some("https://login.example/a/1".into()) });
+    }
+
+    #[test]
+    fn a_sign_in_link_never_reaches_the_log() {
+        assert_eq!(
+            without_links("control: AuthURL is https://login.tailscale.com/a/0123abc, go"),
+            "control: AuthURL is https://login.tailscale.com/… go"
+        );
+        assert_eq!(
+            without_links(r#"{"AuthURL":"https://login.tailscale.com/a/0123abc"} http://127.0.0.1:80/auth/x"#),
+            r#"{"AuthURL":"https://login.tailscale.com/…"} http://127.0.0.1:80/…"#
+        );
+        assert_eq!(without_links("derp https://derp1.example.com/ up"), "derp https://derp1.example.com/ up");
+        assert_eq!(without_links("no link, café"), "no link, café");
+        let mut kept = Vec::new();
+        copy_log(&b"one\ngo to: https://login.tailscale.com/a/1\nlast"[..], &mut kept);
+        assert_eq!(String::from_utf8_lossy(&kept), "one\ngo to: https://login.tailscale.com/…\nlast");
+    }
+
+    #[test]
+    fn an_older_log_becomes_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = std::env::temp_dir().join(format!("akyba-tailscale-log-{}", std::process::id()));
+        assert!(tidy_log(&folder).is_ok(), "nothing there yet");
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let path = folder.join(LOG);
+        std::fs::write(&path, "go to: https://login.tailscale.com/a/1\n").expect("writes");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("opens it up");
+        tidy_log(&folder).expect("tidies");
+        assert_eq!(std::fs::read_to_string(&path).expect("reads"), "go to: https://login.tailscale.com/…\n");
+        let mode = |path: &std::path::Path| std::fs::metadata(path).expect("there").permissions().mode() & 0o777;
+        assert_eq!((mode(&path), mode(&folder)), (0o600, 0o700));
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

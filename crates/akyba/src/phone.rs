@@ -130,7 +130,13 @@ impl PhoneState {
 /// `AKYBA_PHONE=1`) has it on.
 pub fn start(on: bool, cx: &mut App) {
     // A process and a file: off the main thread.
-    let read = cx.background_spawn(async { (mac_name(), load_devices()) });
+    let read = cx.background_spawn(async {
+        // The log an Akyba before 0.7 left could be read by others, with a sign-in link in it.
+        if let Some(Err(error)) = settings::data_dir().map(|dir| akyba_tailscale::tidy_log(&dir.join("tailscale"))) {
+            eprintln!("Phone: couldn't tidy Tailscale's log: {error}");
+        }
+        (mac_name(), load_devices())
+    });
     cx.spawn(async move |cx| {
         let (mac, devices) = read.await;
         cx.update(|cx| {
