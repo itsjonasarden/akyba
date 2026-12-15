@@ -102,7 +102,9 @@ impl SettingsView {
         let copy = chrome::row_button("devices-copy", if self.link_copied { "Copied" } else { "Copy link" }, false)
             .on_click(cx.listener(|this, _, _, cx| {
                 let Some(link) = cx.try_global::<PhoneState>().and_then(PhoneState::add_link) else { return };
-                cx.write_to_clipboard(ClipboardItem::new_string(link));
+                if !crate::spike::copied(&link) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(link));
+                }
                 this.link_copied = true;
                 cx.notify();
             }));
