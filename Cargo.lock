@@ -285,6 +285,7 @@ dependencies = [
  "anyhow",
  "async-channel",
  "gpui-kit",
+ "nix",
  "portable-pty",
  "tempfile",
 ]

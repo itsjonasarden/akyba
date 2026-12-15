@@ -14,6 +14,8 @@ alacritty_terminal.workspace = true
 portable-pty.workspace = true
 anyhow.workspace = true
 async-channel.workspace = true
+# The version portable-pty gives a pty's settings in.
+nix = { version = "0.28", default-features = false, features = ["term"] }
 
 [dev-dependencies]
 tempfile.workspace = true

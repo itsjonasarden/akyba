@@ -11,12 +11,10 @@ use std::time::Duration;
 use akyba_core::agents::Agent;
 use akyba_core::setup_job::{Doing, Job, Look};
 use akyba_design::{color, icon, space, text};
-use akyba_terminal::view::{TerminalView, TerminalViewEvent};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnimationExt as _, AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement, PathPromptOptions, Render,
-    StatefulInteractiveElement as _, Styled, Subscription, WeakEntity, Window, div, px,
+    AnimationExt as _, AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement, PathPromptOptions, Render, StatefulInteractiveElement as _,
+    Styled, Subscription, WeakEntity, Window, div, px,
 };
 
 use akyba_core::github_repos::Gh;
@@ -25,6 +23,7 @@ use akyba_core::onboarding::Plan;
 use crate::chrome;
 use crate::clone_view::{CloneView, Cloned};
 use crate::github_sign_in::{GitHubSignIn, SignedIn};
+use crate::quiet_job::{Line, QuietJob};
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 use crate::workspace::Workspace;
@@ -89,47 +88,33 @@ pub enum SetupEvent {
     Skipped,
 }
 
-/// The command that runs, typed in where you see it, and what it does in a line.
-fn command(agent: Agent, doing: Doing) -> (&'static str, &'static str) {
+/// The command that installs `agent` or logs it in, unseen.
+fn command(agent: Agent, doing: Doing) -> &'static str {
     match (agent, doing) {
-        (Agent::Claude, Doing::Install) => (
-            "curl -fsSL https://claude.ai/install.sh | bash",
-            "Installing Claude Code with Anthropic's installer, into your home folder.",
-        ),
-        (Agent::Codex, Doing::Install) => (
-            "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
-            "Installing Codex with OpenAI's installer, into your home folder.",
-        ),
-        (Agent::Antigravity, Doing::Install) => (
-            "curl -fsSL https://antigravity.google/cli/install.sh | bash",
-            "Installing Antigravity's command line with Google's installer, into your home folder.",
-        ),
-        (Agent::Claude, Doing::LogIn) => {
-            ("claude auth login", "Logging in to Claude Code: your browser opens to sign in.")
+        (Agent::Claude, Doing::Install) => "curl -fsSL https://claude.ai/install.sh | bash",
+        (Agent::Codex, Doing::Install) => {
+            "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh"
         }
-        (Agent::Codex, Doing::LogIn) => ("codex login", "Logging in to Codex: your browser opens to sign in."),
-        (Agent::Antigravity, Doing::LogIn) => {
-            ("agy login", "Logging in to Antigravity: your browser opens to sign in.")
-        }
+        (Agent::Antigravity, Doing::Install) => "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        (Agent::Claude, Doing::LogIn) => "claude auth login",
+        (Agent::Codex, Doing::LogIn) => "codex login",
+        (Agent::Antigravity, Doing::LogIn) => "agy login",
     }
 }
 
-/// The terminal a job runs in, which ends as its command does.
+/// The job that runs, or the last one that didn't work, kept for its details.
 struct Running {
     agent: Agent,
-    doing: Doing,
-    view: Entity<TerminalView>,
-    ended: bool,
-    _end: Subscription,
+    quiet: QuietJob,
 }
 
-/// What a terminal here runs: `command`, shown first. A spike only shows it, unless it's asked to run
+/// What a terminal here runs: `command`, shown first as `words`. A spike only shows it, unless it's asked to run
 /// it (`AKYBA_SETUP_RUN`, with stand-ins for the agents on its `PATH`).
-pub fn setup_script(command: &str) -> String {
+pub fn setup_script(words: &str, command: &str) -> String {
     if crate::spike::is_automated() && std::env::var_os("AKYBA_SETUP_RUN").is_none() {
-        akyba_core::setup_job::only_shown(command)
+        akyba_core::setup_job::only_shown(words)
     } else {
-        akyba_core::setup_job::shown_and_run(command)
+        akyba_core::setup_job::said_and_run(words, command)
     }
 }
 
@@ -180,9 +165,9 @@ impl Setup {
                 this.github.update(cx, GitHubSignIn::look_again);
             }
         });
-        let github = cx.new(|cx| GitHubSignIn::new(window, cx));
+        let github = cx.new(GitHubSignIn::new);
         cx.observe(&github, |_, _, cx| cx.notify()).detach();
-        cx.subscribe(&github, |this, _, _: &SignedIn, cx| this.signed_in(cx)).detach();
+        cx.subscribe_in(&github, window, |this, _, _: &SignedIn, window, cx| this.signed_in(window, cx)).detach();
         let clone = cx.new(|cx| CloneView::new(github.clone(), window, cx));
         cx.subscribe(&clone, |this, _, Cloned(folder), cx| this.pick(folder.clone(), cx)).detach();
         // What its button does waits on where gh stands.
@@ -197,11 +182,11 @@ impl Setup {
         }
         // A spike presses an agent's Install or Log in (`AKYBA_SETUP_RUN=claude`).
         if let Some(agent) = std::env::var("AKYBA_SETUP_RUN").ok().and_then(|name| Agent::of_program(&name)) {
-            cx.spawn_in(window, async move |this, cx| {
+            cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
-                let _ = this.update_in(cx, |this, window, cx| {
+                let _ = this.update(cx, |this, cx| {
                     let installed = Self::found(agent, cx).is_some_and(|found| found.installed);
-                    this.run(agent, if installed { Doing::LogIn } else { Doing::Install }, window, cx);
+                    this.run(agent, if installed { Doing::LogIn } else { Doing::Install }, cx);
                 });
             })
             .detach();
@@ -231,9 +216,12 @@ impl Setup {
         }
     }
 
-    /// Signed in on the issues step: GitHub Issues is connected, with nothing more to press.
-    fn signed_in(&self, cx: &mut Context<Self>) {
-        if self.current() == Some("issues")
+    /// Signed in, with nothing more to press: on the issues step GitHub Issues is connected, and on the
+    /// repository's, its repositories are there to clone.
+    fn signed_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.current() == Some("repo") && !self.cloning {
+            self.toggle_clone(window, cx);
+        } else if self.current() == Some("issues")
             && let Some(workspace) = self.workspace.as_ref().and_then(WeakEntity::upgrade)
         {
             workspace.update(cx, |workspace, cx| workspace.check_tracker(crate::tracker::Kind::GitHub, cx));
@@ -274,13 +262,28 @@ impl Setup {
         self.workspace = Some(workspace);
     }
 
-    /// While setup shows: the agents found again every two seconds, and a running job's end
-    /// noticed, so a status turns green on its own.
+    /// While setup shows: what runs is read twice a second, and the agents are found again every two
+    /// seconds, or each second once a job has ended, so a row turns green on its own.
     fn watch(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
+            let mut glances = 0_u32;
             loop {
-                cx.background_executor().timer(Duration::from_secs(2)).await;
-                let Ok(()) = this.update(cx, Setup::tick) else { break };
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                glances += 1;
+                let going = this.update(cx, |this, cx| {
+                    if let Some(running) = &mut this.running
+                        && running.quiet.glance(cx)
+                    {
+                        cx.notify();
+                    }
+                    let settling = this.jobs.values().any(Job::settling);
+                    if glances.is_multiple_of(if settling { 2 } else { 4 }) {
+                        this.tick(cx);
+                    }
+                });
+                if going.is_err() {
+                    break;
+                }
             }
         })
         .detach();
@@ -304,17 +307,21 @@ impl Setup {
         else {
             return;
         };
-        let running = self.running.as_ref().map(|running| (running.agent, running.ended));
+        let running = self.running.as_ref().map(|running| (running.agent, running.quiet.ended(), running.quiet.late()));
         self.jobs.retain(|agent, job| {
             let there = Self::found(*agent, cx).is_some_and(|found| match job.doing() {
                 Doing::Install => found.installed,
                 Doing::LogIn => found.ready(),
             });
-            let ended = running.is_none_or(|(running, ended)| running != *agent || ended);
-            !job.look(Look { ended, started, answered, there })
+            // One that couldn't start has no command to wait for.
+            let (ended, late) = match running {
+                Some((running, ended, late)) if running == *agent => (ended, late),
+                _ => (true, true),
+            };
+            !job.look(Look { ended, started, answered, there, late })
         });
-        // Its terminal stays until it's known how it went.
-        if running.is_some_and(|(agent, _)| self.jobs.get(&agent).is_none_or(Job::failed)) {
+        // Its terminal stays while it isn't known how it went, and after it went wrong.
+        if running.is_some_and(|(agent, ..)| !self.jobs.contains_key(&agent)) {
             self.running = None;
         }
         cx.notify();
@@ -325,29 +332,34 @@ impl Setup {
         agents.found.as_ref()?.iter().find(|found| found.agent == agent).copied()
     }
 
-    /// Runs an install or a login in the terminal under the rows, its command shown there. One at a
-    /// time.
-    fn run(&mut self, agent: Agent, doing: Doing, window: &mut Window, cx: &mut Context<Self>) {
-        if self.running.is_some() {
+    /// Whether an install or a login runs.
+    fn busy(&self) -> bool {
+        self.jobs.values().any(|job| !job.failed())
+    }
+
+    /// Runs an install or a login, unseen. One at a time.
+    fn run(&mut self, agent: Agent, doing: Doing, cx: &mut Context<Self>) {
+        if self.busy() {
             return;
         }
-        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return };
-        let Ok((terminal, output)) = TerminalView::run(&home, &setup_script(command(agent, doing).0)) else {
-            self.jobs.insert(agent, Job::failed_to_start(doing));
-            return;
-        };
-        let view = cx.new(|cx| TerminalView::new(terminal, output, &home, cx));
-        let end = cx.subscribe(&view, |this, _, event, cx| {
-            if *event == TerminalViewEvent::Exited
-                && let Some(running) = &mut this.running
-            {
-                running.ended = true;
-                this.judge(cx);
+        let ended = |this: &mut Self, cx: &mut Context<Self>| {
+            if let Some(running) = &mut this.running {
+                running.quiet.end(cx);
             }
-        });
-        window.focus(&view.focus_handle(cx), cx);
-        self.jobs.insert(agent, Job::new(doing));
-        self.running = Some(Running { agent, doing, view, ended: false, _end: end });
+            this.judge(cx);
+            this.tick(cx);
+        };
+        let quiet = QuietJob::start(command(agent, doing), command(agent, doing), doing, ended, cx);
+        self.jobs.insert(agent, if quiet.is_some() { Job::new(doing) } else { Job::failed_to_start(doing) });
+        self.running = quiet.map(|quiet| Running { agent, quiet });
+        cx.notify();
+    }
+
+    /// Stops what runs; nothing went wrong.
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        if let Some(running) = self.running.take() {
+            self.jobs.remove(&running.agent);
+        }
         cx.notify();
     }
 
@@ -421,66 +433,75 @@ impl Setup {
                 Some(found) if found.installed => "Installed, not logged in.",
                 Some(_) => "Not on this Mac yet.",
             };
-            let control = match (self.jobs.get(&agent), found) {
-                (Some(job), _) if !job.failed() => {
-                    status(false, if job.doing() == Doing::Install { "Installing…" } else { "Logging in…" })
-                }
-                (Some(job), _) => {
-                    let doing = job.doing();
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(len(space::SPACE_4))
-                        .child(
-                            chrome::problem(if doing == Doing::Install { "Didn't install" } else { "Didn't log in" })
-                                .items_center()
-                                .text_scale(text::LABEL),
-                        )
-                        .child(chrome::button(("try-again", agent as u64), "Try again", false).on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.jobs.remove(&agent);
-                                this.run(agent, doing, window, cx);
-                            },
-                        )))
-                        .into_any_element()
-                }
-                (None, Some(found)) if found.ready() => status(true, "Ready"),
+            let mark = chrome::agent_mark(agent, icon::MD, theme::color(color::INK));
+            let line = match (self.jobs.get(&agent), found) {
+                (Some(job), _) => self.job_line(agent, *job, cx),
+                (None, Some(found)) if found.ready() => Line::new(agent.name(), detail).control(status(true, "Ready")),
                 (None, Some(found)) => {
                     let doing = if found.installed { Doing::LogIn } else { Doing::Install };
-                    chrome::button(
-                        ("agent-action", agent as u64),
-                        if doing == Doing::Install { "Install" } else { "Log in" },
-                        false,
+                    let label = if doing == Doing::Install { "Install" } else { "Log in" };
+                    Line::new(agent.name(), detail).control(
+                        chrome::row_button(("agent-action", agent as u64), label, false)
+                            .on_click(cx.listener(move |this, _, _, cx| this.run(agent, doing, cx))),
                     )
-                    .map(chrome::row_action)
-                    .on_click(cx.listener(move |this, _, window, cx| this.run(agent, doing, window, cx)))
-                    .into_any_element()
                 }
-                (None, None) => status(false, "…"),
+                (None, None) => Line::new(agent.name(), detail),
             };
-            let mark = chrome::agent_mark(agent, icon::MD, theme::color(color::INK)).into_any_element();
-            rows = rows.child(row(agent.name(), detail, Some(mark), control));
-        }
-        if let Some(running) = &self.running {
-            let what = command(running.agent, running.doing).1;
-            rows = rows.child(
-                div()
-                    .mt(len(space::SPACE_2))
-                    .flex()
-                    .flex_col()
-                    .gap(len(space::SPACE_2))
-                    .child(div().text_scale(text::META).text_color(theme::color(color::INK_MUTED)).child(what))
-                    .child(chrome::card().h(px(TERMINAL_HEIGHT)).p(len(space::SPACE_2)).child(running.view.clone())),
-            );
+            rows = rows.child(chrome::slab(false).child(line.lead(mark).render(cx)));
         }
         rows.into_any_element()
+    }
+
+    /// An agent's row while its install or login runs, or after it didn't work.
+    fn job_line(&self, agent: Agent, job: Job, cx: &mut Context<Self>) -> Line {
+        let doing = job.doing();
+        let quiet = self.running.as_ref().filter(|running| running.agent == agent).map(|running| &running.quiet);
+        let toggle = {
+            let this = cx.weak_entity();
+            move |window: &mut Window, cx: &mut gpui_kit::App| {
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(running) = &mut this.running {
+                        running.quiet.toggle(window, cx);
+                    }
+                    cx.notify();
+                });
+            }
+        };
+        let with_details = |line: Line| match quiet {
+            Some(quiet) => line.job(quiet, toggle),
+            None => line,
+        };
+        if job.failed() {
+            let failed = if doing == Doing::Install { "Didn't install." } else { "Didn't log in." };
+            let line = Line::failed(agent.name(), quiet.and_then(QuietJob::why).unwrap_or(failed));
+            return with_details(line).control(
+                chrome::row_button(("try-again", agent as u64), "Try again", false)
+                    .on_click(cx.listener(move |this, _, _, cx| this.run(agent, doing, cx))),
+            );
+        }
+        let going = if doing == Doing::Install { "Installing…" } else { "Finish in your browser." };
+        let sentence = quiet.and_then(QuietJob::asks).unwrap_or(going);
+        let line = with_details(Line::new(agent.name(), sentence)).control(
+            chrome::row_button(("cancel-job", agent as u64), "Cancel", false)
+                .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+        );
+        let page = quiet.filter(|_| doing == Doing::LogIn).and_then(QuietJob::page).map(str::to_owned);
+        match page {
+            Some(page) => line.action(
+                chrome::row_button(("open-page", agent as u64), "Open page", false)
+                    .on_click(move |_, _, cx| cx.open_url(&page)),
+            ),
+            None => line,
+        }
     }
 
     /// The repository picked, then the two ways to one: a folder on this Mac, or a clone from GitHub,
     /// unfolded under its button. Without `gh` there's no cloning, and a row installs it.
     fn render_repository(&self, cx: &mut Context<Self>) -> AnyElement {
         let gh = self.github.read(cx).standing();
-        let can_clone = matches!(gh, Gh::SignedOut | Gh::Ready);
+        // An install goes on to signing in, in the same row, before there's anything to unfold.
+        let row = gh == Gh::Missing || (!self.cloning && self.github.read(cx).occupied());
+        let can_clone = !row && matches!(gh, Gh::SignedOut | Gh::Ready);
         let open = chrome::button("open-folder", "Open folder…", false)
             .tooltip(chrome::tip_for("Open a folder", crate::workspace::OpenProject))
             .on_click(cx.listener(|_, _, window, cx| Self::pick_folder(window, cx)));
@@ -501,15 +522,7 @@ impl Setup {
                     .child(repository_row(project))
             }))
             .child(div().flex().child(chrome::button_group(space::SPACE_2, std::iter::once(open).chain(clone))))
-            .children((gh == Gh::Missing).then(|| {
-                let (detail, control) = (self.github.read(cx).detail(), GitHubSignIn::control(&self.github, cx));
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(len(space::SPACE_2))
-                    .child(row("Clone from GitHub", detail, None, control))
-                    .children(GitHubSignIn::below(&self.github, cx))
-            }))
+            .children(row.then(|| chrome::slab(false).child(GitHubSignIn::row(&self.github, "Clone from GitHub", cx))))
             .children((can_clone && self.cloning).then(|| self.clone.clone()))
             .into_any_element()
     }
@@ -531,8 +544,12 @@ impl Setup {
                 let connect = move |cx: &mut gpui_kit::App| {
                     let _ = workspace.update(cx, |workspace, cx| workspace.check_tracker(kind, cx));
                 };
-                let (detail, control, below) = GitHubSignIn::issues_row(&self.github, connect, cx);
-                rows = rows.child(row(kind.name(), detail, None, control)).children(below);
+                rows = rows.child(chrome::slab(false).child(GitHubSignIn::issues_row(
+                    &self.github,
+                    kind.name(),
+                    connect,
+                    cx,
+                )));
                 continue;
             } else {
                 // Connecting is Settings → Integrations' own, over setup.
@@ -551,7 +568,7 @@ impl Setup {
                 crate::tracker::Connect::Cli { tool } => format!("Signed in with {tool}."),
                 crate::tracker::Connect::Nothing => "Made-up issues, to try Akyba with.".to_owned(),
             };
-            rows = rows.child(row(kind.name(), detail, None, control));
+            rows = rows.child(row(kind.name(), detail, control, cx));
         }
         rows.child(
             div()
@@ -563,9 +580,6 @@ impl Setup {
         .into_any_element()
     }
 }
-
-/// How tall the terminal under the agents is.
-const TERMINAL_HEIGHT: f32 = 180.; // off-scale: a dozen lines of an installer's output
 
 /// The repository picked: its name, and where it is.
 fn repository_row(project: &Path) -> gpui_kit::Div {
@@ -600,6 +614,10 @@ impl Render for Setup {
         if self.steps.is_none() {
             self.steps = self.short_steps(cx);
         }
+        if let Some(running) = &mut self.running {
+            running.quiet.answer(window, cx);
+        }
+        self.github.update(cx, |github, cx| github.answer(window, cx));
         let Some(steps) = self.steps.clone() else { return div().id("setup").size_full().into_any_element() };
         let repository = self.workspace.is_some();
         // The short setup can begin on a step with nothing to show yet, or have none that has.
@@ -686,7 +704,17 @@ impl Render for Setup {
                 }),
                 chrome::button("forward", forward, done).on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
             ));
-        self.frame(cx).flex().items_center().justify_center().child(content).into_any_element()
+        // In the middle of the window, and scrolling where it's taller than that (a job's details open
+        // in the smallest one).
+        let middle = div()
+            .min_h_full()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .py(len(space::SPACE_6))
+            .child(content);
+        self.frame(cx).child(div().id("setup-step").size_full().overflow_y_scroll().child(middle)).into_any_element()
     }
 }
 
@@ -703,7 +731,9 @@ impl Setup {
             .key_context("Setup")
             .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
                 // Return goes on, unless a terminal or a field has the keys.
-                let taken = this.running.is_some() || this.clone.read(cx).has_keys(window, cx);
+                let taken = this.running.as_ref().is_some_and(|running| running.quiet.has_keys(window, cx))
+                    || this.github.read(cx).has_keys(window, cx)
+                    || this.clone.read(cx).has_keys(window, cx);
                 if event.keystroke.key == "enter" && !taken {
                     this.forward(cx);
                 }
@@ -824,44 +854,19 @@ fn permission_rows(cx: &gpui_kit::App) -> AnyElement {
             crate::permissions::lines(cx)
                 .into_iter()
                 .filter(|line| line.first_day)
-                .map(|line| row(line.title, line.detail, None, line.control)),
+                .map(|line| row(line.title, line.detail, line.control, cx)),
         )
         .into_any_element()
 }
 
-/// A row as Settings draws one: its title and a line under it on the left, a control on the right.
-pub fn row(
+/// A row of a step: what it's about, a line on it, and its control at the end.
+fn row(
     title: impl Into<gpui_kit::SharedString>,
     detail: impl Into<gpui_kit::SharedString>,
-    lead: Option<AnyElement>,
     control: AnyElement,
+    cx: &gpui_kit::App,
 ) -> AnyElement {
-    chrome::slab(false)
-        .flex()
-        .items_center()
-        .gap(len(space::SPACE_4))
-        .children(lead)
-        .child(
-            chrome::slab_words()
-                .gap(len(space::SPACE_0))
-                .child(
-                    div()
-                        .text_scale(text::LABEL)
-                        .line_height(px(text::LABEL.line_height))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme::color(color::INK))
-                        .child(title.into()),
-                )
-                .child(
-                    div()
-                        .text_scale(text::META)
-                        .line_height(px(text::META.line_height))
-                        .text_color(theme::color(color::INK_MUTED))
-                        .child(chrome::words_with_code(detail.into())),
-                ),
-        )
-        .child(div().flex_none().child(control))
-        .into_any_element()
+    chrome::slab(false).child(Line::new(title, detail).control(control).render(cx)).into_any_element()
 }
 
 /// A status in words, with its mark: green and checked when it's done, muted when it isn't yet.

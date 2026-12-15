@@ -241,6 +241,14 @@ pub fn letter_edges(letter: char, size: Pixels, weight: FontWeight, cx: &App) ->
         .map_or((px(0.), px(0.)), |ink| (ink.origin.x, (-ink.origin.y).max(px(0.))))
 }
 
+/// How far the first letter of `words` stands in from where they're set, in `font` at `size`: what
+/// lines two texts of different faces or sizes up by their letters.
+pub fn letter_start(words: &str, size: f32, font: &gpui_kit::Font, cx: &App) -> Pixels {
+    let text = cx.text_system();
+    let Some(letter) = words.chars().next() else { return px(0.) };
+    text.typographic_bounds(text.resolve_font(font), px(size), letter).map_or(px(0.), |ink| ink.origin.x)
+}
+
 /// The widest digit's width in the theme's face at `style`'s size: a count's slot is this wide per
 /// digit, so counts line up from row to row whatever their digits (Rajdhani's 1 is narrower than its
 /// 3, and it has no tabular figures to fix that).

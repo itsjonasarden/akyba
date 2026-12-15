@@ -134,8 +134,9 @@ struct Row {
     badge: Option<SharedString>,
     /// The control alone, without the slab or words: a button under a list (Add account).
     bare: bool,
-    /// What goes under its line while something runs there (a sign-in's code and terminal).
-    below: Option<AnyElement>,
+    /// What the slab holds instead of the words and the control, which search still finds it by: a
+    /// line of its own, with what runs in it (a sign-in).
+    line: Option<AnyElement>,
 }
 
 impl Row {
@@ -156,7 +157,7 @@ impl Row {
             plain: None,
             badge: None,
             bare: false,
-            below: None,
+            line: None,
         }
     }
 
@@ -178,8 +179,8 @@ impl Row {
         self
     }
 
-    fn below(mut self, below: Option<AnyElement>) -> Self {
-        self.below = below;
+    fn line(mut self, line: AnyElement) -> Self {
+        self.line = Some(line);
         self
     }
 
@@ -256,9 +257,9 @@ pub struct SettingsView {
     account_menu: Option<(Agent, String)>,
     /// Signing in to GitHub, for GitHub Issues.
     github: Entity<GitHubSignIn>,
-    _subscriptions: Vec<Subscription>,
     /// The link to add this Mac that was copied last: its button says so while that's still the link.
     copied_link: Option<String>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl SettingsView {
@@ -273,7 +274,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let content_scroll = gpui_kit::ScrollHandle::new();
-        let github = cx.new(|cx| GitHubSignIn::new(window, cx));
+        let github = cx.new(GitHubSignIn::new);
         // Signed in here: GitHub Issues is connected, with nothing more to press.
         cx.subscribe(&github, |this, _, _: &SignedIn, cx| {
             let _ = this.workspace.update(cx, |workspace, cx| workspace.check_tracker(tracker::Kind::GitHub, cx));
@@ -290,8 +291,8 @@ impl SettingsView {
             })
             .detach();
         }
-        // Spikes type a search up front (`AKYBA_SETTINGS_SEARCH=issues`).
         Self::press_copy_link(cx);
+        // Spikes type a search up front (`AKYBA_SETTINGS_SEARCH=issues`).
         let typed = std::env::var("AKYBA_SETTINGS_SEARCH").unwrap_or_default();
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings").default_value(typed));
         let token = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("pk_…"));
@@ -368,8 +369,8 @@ impl SettingsView {
             status_line_problem: None,
             account_menu: None,
             github,
-            _subscriptions: subscriptions
             copied_link: None,
+            _subscriptions: subscriptions
                 .into_iter()
                 .chain(ticket_saves)
                 .chain(observed)
@@ -1393,9 +1394,13 @@ impl SettingsView {
                 let connect = move |cx: &mut App| {
                     let _ = workspace.update(cx, |workspace, cx| workspace.check_tracker(kind, cx));
                 };
-                let (detail, control, below) = GitHubSignIn::issues_row(&self.github, connect, cx);
-                Row::new(Section::Integrations, name, format!("{detail} {status}").trim_end().to_owned(), control)
-                    .below(below)
+                // What went wrong connecting, if anything did, is under its name while nothing runs.
+                let line = if status.is_empty() || self.github.read(cx).busy() {
+                    GitHubSignIn::issues_row(&self.github, name, connect, cx)
+                } else {
+                    crate::quiet_job::Line::new(name, status.clone()).render(cx)
+                };
+                Row::new(Section::Integrations, name, "Sign in with your browser, through gh.", div()).line(line)
             }
             tracker::Connect::Nothing => Row::new(Section::Integrations, name, status, div()),
         }
@@ -1745,11 +1750,6 @@ impl SettingsView {
     ) -> Option<Row> {
         let akyba_tailscale::State::Running { name, .. } = tailscale else { return None };
         let squares = akyba_core::phone::add::Squares::of(link)?;
-        Some(
-            Row::new(
-                Section::Phone,
-                "Add this Mac on your phone",
-                "",
         let copy = {
             let (view, link) = (view.clone(), link.to_owned());
             chrome::button("copy-add-link", "Copy link", false).on_click(move |_, _, cx| {
@@ -1774,6 +1774,11 @@ impl SettingsView {
                     .child(copy)
                     .children(copied.then(|| crate::onboarding::status(true, "Copied"))),
             );
+        Some(
+            Row::new(
+                Section::Phone,
+                "Add this Mac on your phone",
+                "",
                 div().flex().items_center().gap(len(space::SPACE_4)).child(qr_code(squares)).child(
                     // Beside the QR code, centred on it; it wraps rather than running out of the card.
                     div()
@@ -1902,23 +1907,10 @@ impl SettingsView {
         // Each setting its own slab, a few pixels from the next.
         let line =
             chrome::slab(row.compact).id(("setting", index)).when(index > 0, |line| line.mt(len(space::SPACE_1)));
-        if row.wide {
+        if let Some(own) = row.line {
+            line.child(own).into_any_element()
+        } else if row.wide {
             line.flex().flex_col().gap(len(space::SPACE_2)).child(words).child(row.control).into_any_element()
-        } else if let Some(below) = row.below {
-            line.flex()
-                .flex_col()
-                .gap(len(space::SPACE_4))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(len(space::SPACE_6))
-                        .child(words)
-                        .child(div().flex_none().child(row.control)),
-                )
-                .child(below)
-                .into_any_element()
         } else {
             line.flex()
                 .items_center()

@@ -381,28 +381,15 @@ impl CloneView {
         }
         .into_any_element()
     }
-
-    fn render_sign_in(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .flex()
-            .flex_col()
-            .gap(len(space::SPACE_2))
-            .child(crate::onboarding::row(
-                "GitHub",
-                self.gh.read(cx).detail(),
-                None,
-                GitHubSignIn::control(&self.gh, cx),
-            ))
-            .children(GitHubSignIn::below(&self.gh, cx))
-            .into_any_element()
-    }
 }
 
 impl Render for CloneView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match github_repos::shows(self.gh(cx), &self.listing, "") {
             Shows::Waiting => return div().into_any_element(),
-            Shows::SignIn => return self.render_sign_in(cx),
+            Shows::SignIn => {
+                return chrome::slab(false).child(GitHubSignIn::row(&self.gh, "GitHub", cx)).into_any_element();
+            }
             Shows::Choose { .. } => {}
         }
         let view = cx.weak_entity();

@@ -51,6 +51,7 @@ mod preview_view;
 mod problems_view;
 mod pull_requests_view;
 mod queue_view;
+mod quiet_job;
 mod references_view;
 mod review_comments;
 mod routines_view;

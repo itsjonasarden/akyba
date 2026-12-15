@@ -253,6 +253,22 @@ impl Terminal {
             .collect()
     }
 
+    /// The screen's text with each line whole: one too long for the terminal's width is one again.
+    pub fn whole_lines(&self) -> Vec<String> {
+        let grid = self.term.grid();
+        let mut lines = vec![String::new()];
+        for line in 0..self.term.screen_lines() {
+            let line = Line(i32::try_from(line).unwrap_or(i32::MAX));
+            if let Some(last) = lines.last_mut() {
+                last.extend((&grid[line]).into_iter().map(|cell| cell.c));
+            }
+            if !grid[line][self.term.last_column()].flags.contains(Flags::WRAPLINE) {
+                lines.push(String::new());
+            }
+        }
+        lines.iter().map(|line| line.trim_end().to_owned()).collect()
+    }
+
     pub fn mode(&self) -> TermMode {
         *self.term.mode()
     }
@@ -390,6 +406,14 @@ impl Terminal {
         }
     }
 
+    /// Whether what's typed here now doesn't show, as while a password is asked for.
+    pub fn hides_typing(&self) -> bool {
+        match &self.pty {
+            Backend::Local(pty) => pty.hides_typing(),
+            Backend::Remote(_) => false,
+        }
+    }
+
     pub fn shell_pid(&self) -> Option<u32> {
         match &self.pty {
             Backend::Local(pty) => pty.shell_pid(),
@@ -413,6 +437,15 @@ fn scheme_report(dark: bool) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_wrapped_line_is_read_whole() {
+        let size = GridSize { cols: 20, rows: 6 };
+        let (mut terminal, _output) = Terminal::spawn(Path::new("/tmp"), size, &[]).expect("a shell starts");
+        terminal.advance(b"Visit:\r\nhttps://claude.ai/oauth/authorize?code=true\r\ndone");
+        let lines = terminal.whole_lines();
+        assert_eq!(lines[..3], ["Visit:", "https://claude.ai/oauth/authorize?code=true", "done"]);
+    }
+
     #[test]
     fn reports_the_colour_scheme_as_programs_expect() {
         assert_eq!(super::scheme_report(true), b"\x1b[?997;1n");

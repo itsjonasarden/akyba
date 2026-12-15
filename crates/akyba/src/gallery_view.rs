@@ -11,6 +11,7 @@ use gpui_kit::{
 };
 
 use crate::chrome;
+use crate::quiet_job::Line;
 use crate::theme::{self, TypeScale as _, len};
 
 pub struct GalleryView {
@@ -368,6 +369,71 @@ fn states() -> impl IntoElement {
     )
 }
 
+/// What went wrong, at both sizes it's said in, under a line its mark lines up with, and wrapped.
+fn problems() -> impl IntoElement {
+    let said = |style: akyba_design::TextStyle, words: &'static str| {
+        div()
+            .w(px(240.))
+            .flex()
+            .flex_col()
+            .text_scale(style)
+            .line_height(px(style.line_height))
+            .child("GitHub Issues")
+            .child(chrome::problem(words))
+    };
+    let column = |style| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(len(space::SPACE_4))
+            .child(said(style, "The code ran out."))
+            .child(said(style, "The folder is there already, with files in it. Pick another name for this one."))
+    };
+    row().items_start().child(column(text::LABEL)).child(column(text::META))
+}
+
+/// A row with a job on it in every state (`quiet_job::Line`), as narrow as Settings' column gets or as
+/// wide as setup: one sentence and one button each, and a second line where a job needs it.
+fn job_rows(width: f32, cx: &gpui_kit::App) -> impl IntoElement {
+    const GITHUB: &str = "GitHub Issues";
+    let button = |label: &'static str| chrome::row_button(("job-row", label.len()), label, false);
+    let mark = || chrome::agent_mark(akyba_core::agents::Agent::Antigravity, icon::MD, theme::color(color::INK));
+    let details = || div().font_family(akyba_design::font::MONO).text_scale(text::META).child("Password:");
+    let code = |copied| {
+        Line::new(GITHUB, "Enter this code on GitHub. It continues by itself.")
+            .control(button("Cancel"))
+            .code("4F7K-92QX")
+            .action(crate::github_sign_in::code_button(copied, cx))
+    };
+    let agent = |sentence: &'static str| Line::new("Antigravity", sentence).lead(mark());
+    let lines = [
+        Line::new(GITHUB, "Sign in with your browser.").control(button("Sign in")),
+        Line::new(GITHUB, "Needs GitHub's command line tool.").control(button("Install")),
+        Line::new(GITHUB, "Installing…").control(button("Cancel")),
+        Line::new(
+            "A name far longer than any tracker or agent has, to see it shortened",
+            "A sentence far longer than the row has room for, which ends in an ellipsis before anything moves.",
+        )
+        .control(button("Connect")),
+        code(false),
+        code(true),
+        Line::failed(GITHUB, "The code ran out.").control(button("Try again")).details(false, div(), |_, _| {}),
+        agent("Finish in your browser.").control(button("Cancel")),
+        agent("Finish in your browser.").control(button("Cancel")).action(button("Open page")),
+        Line::failed("Antigravity", "This Mac couldn't reach the internet.")
+            .lead(mark())
+            .control(button("Try again"))
+            .details(false, div(), |_, _| {}),
+        agent("It needs your password, below.").control(button("Cancel")).details(true, details(), |_, _| {}),
+    ];
+    div()
+        .w(px(width))
+        .flex()
+        .flex_col()
+        .gap(len(space::SPACE_1))
+        .children(lines.map(|line| chrome::slab(false).child(line.render(cx))))
+}
+
 fn choices() -> impl IntoElement {
     row()
         .child(chrome::choice(
@@ -469,10 +535,17 @@ impl Render for GalleryView {
                             .child(section("Tracks and tabs", tracks()))
                             .child(section("Choices and switches", choices()))
                             .child(section("Agent states", states()))
+                            .child(section("Problems", problems()))
+                            .child(section("Rows with a job", job_rows(480., cx)))
                             .child(section("Field", div().w(px(320.)).child(chrome::input(&self.input))))
                             .child(section("Panels", panels())),
                     )
-                    .child(column().child(section("Menu", menu(cx))).child(section("Every icon", every_icon()))),
+                    .child(
+                        column()
+                            .child(section("Menu", menu(cx)))
+                            .child(section("Rows with a job, narrow", job_rows(400., cx)))
+                            .child(section("Every icon", every_icon())),
+                    ),
             )
     }
 }

@@ -144,10 +144,10 @@ pub fn init(cx: &mut App) {
     for linked in saved.machines {
         add(linked, None, cx);
     }
-    look_nearby(cx);
     if let Some(Err(why)) = pasted.map(|link| add_from_link(&link, cx)) {
         eprintln!("akyba: the link wasn't taken: {why}");
     }
+    look_nearby(cx);
 }
 
 /// Keeps the list of Macs with Akyba on the local network. A spike lists made-up ones instead

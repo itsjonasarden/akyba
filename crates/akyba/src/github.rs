@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+use akyba_core::gh_release;
 use akyba_core::github_issues;
 use akyba_core::github_repos::{self, Gh, Repo, Trouble};
 use akyba_core::open_pull_requests::{self, OpenPullRequest};
@@ -89,24 +90,18 @@ pub fn known_ready() -> bool {
 
 static READY: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
 
-/// What signs `gh` in, in the terminal it's run in: it prints a one-time code to enter on GitHub and
-/// waits for that. Told not to ask anything, it waits for no key and opens no browser (Akyba does),
-/// and leaves out its question whether git may use the sign-in, so that's said after it: without it,
-/// a repository cloned here can't be pushed.
-pub const SIGN_IN: &str = "GH_PROMPT_DISABLED=1 gh auth login --hostname github.com --git-protocol https --web && gh auth setup-git --hostname github.com";
-
 /// Where the one-time code is entered.
 pub const DEVICE_PAGE: &str = "https://github.com/login/device";
 
-/// What installs `gh`, with Homebrew.
-pub const INSTALL: &str = "brew install gh";
-
-/// Where `gh` is to be had without Homebrew.
-pub const INSTALL_PAGE: &str = "https://cli.github.com";
-
-/// Whether this Mac has Homebrew. Asks the disk.
-pub fn has_homebrew() -> bool {
-    crate::lsp::login_path().split(':').any(|folder| Path::new(folder).join("brew").is_file())
+/// What installs `gh` here, and how its terminal shows it: Homebrew where there is one, else GitHub's
+/// own release (`akyba_core::gh_release`). Asks the Mac.
+pub fn install_command() -> (&'static str, String) {
+    if crate::lsp::login_path().split(':').any(|folder| Path::new(folder).join("brew").is_file()) {
+        return ("brew install gh", "brew install gh".to_owned());
+    }
+    let chip = std::process::Command::new("/usr/sbin/sysctl").args(["-n", "hw.optional.arm64"]).output();
+    let chip = chip.map(|output| String::from_utf8_lossy(&output.stdout).into_owned()).unwrap_or_default();
+    (gh_release::SHOWN, gh_release::install(gh_release::Chip::of(&chip)))
 }
 
 /// What a spike stands in for `gh` when choosing a repository (`AKYBA_GH`: `missing`, `signed-out`,

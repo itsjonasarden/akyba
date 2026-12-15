@@ -12,6 +12,9 @@ pub enum Doing {
 /// How many looks begun after the command ended have to find nothing before it failed.
 const MISSES: u8 = 2;
 
+/// How long after the command ended a login may still land, however many looks found nothing.
+pub const GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Where a job is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -35,6 +38,9 @@ pub struct Look {
     pub answered: u64,
     /// What the job is for was there: the agent installed, or logged in.
     pub there: bool,
+    /// Nothing more is to be expected: `GRACE` has passed since the command ended, or what it printed
+    /// says why it failed.
+    pub late: bool,
 }
 
 /// One job. It's over, and can be dropped, once [`Job::look`] says so.
@@ -84,8 +90,8 @@ impl Job {
             Phase::Running if now.ended => self.phase = Phase::Ended { seen: now.started, misses: 0 },
             Phase::Ended { seen, misses } if now.answered > *seen => {
                 *seen = now.answered;
-                *misses += 1;
-                if *misses >= MISSES {
+                *misses = misses.saturating_add(1);
+                if *misses >= MISSES && now.late {
                     self.phase = Phase::Failed;
                 }
             }
@@ -99,7 +105,13 @@ impl Job {
 /// so its end is known however long the shell took to start.
 #[must_use]
 pub fn shown_and_run(command: &str) -> String {
-    format!("{}; {command}", shown(command))
+    said_and_run(command, command)
+}
+
+/// The same for a command that's too long to show: `words` stand in for it.
+#[must_use]
+pub fn said_and_run(words: &str, command: &str) -> String {
+    format!("{}; {command}", shown(words))
 }
 
 /// The same, shown and not run: what a spike's terminal does.
@@ -116,12 +128,26 @@ fn shown(command: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Runs `looks` (ended, started, answered, there) through a job: whether each ended it.
+    /// Runs `looks` (ended, started, answered, there) through a job, long after its end: whether each
+    /// ended it.
     fn run(job: &mut Job, looks: &[(bool, u64, u64, bool)]) -> Vec<bool> {
         looks
             .iter()
-            .map(|&(ended, started, answered, there)| job.look(Look { ended, started, answered, there }))
+            .map(|&(ended, started, answered, there)| job.look(Look { ended, started, answered, there, late: true }))
             .collect()
+    }
+
+    #[test]
+    fn quick_looks_dont_fail_a_login_still_on_its_way() {
+        let mut job = Job::new(Doing::LogIn);
+        for look in 1..8 {
+            assert!(!job.look(Look { ended: true, started: look, answered: look, there: false, late: false }));
+        }
+        assert!(job.settling(), "however many, the keychain may take a moment");
+        let mut landed = job;
+        assert!(landed.look(Look { ended: true, started: 8, answered: 8, there: true, late: false }));
+        job.look(Look { ended: true, started: 8, answered: 8, there: false, late: true });
+        assert!(job.failed(), "past the grace, the next one says it");
     }
 
     #[test]
@@ -165,7 +191,7 @@ mod tests {
     fn a_slow_shell_fails_nothing() {
         let mut job = Job::new(Doing::LogIn);
         for look in 1..500 {
-            assert!(!job.look(Look { ended: false, started: look, answered: look, there: false }));
+            assert!(!job.look(Look { ended: false, started: look, answered: look, there: false, late: false }));
         }
         assert!(!job.failed() && !job.settling());
     }

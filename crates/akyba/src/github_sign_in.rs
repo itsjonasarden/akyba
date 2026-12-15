@@ -1,51 +1,49 @@
 //! Signing in to GitHub, through its command line tool `gh`, wherever Akyba needs it: setup's clone
-//! step, its issues step and Settings → Integrations show the same words, button, code and terminal.
+//! step, its issues step and Settings → Integrations show the same row, with the code to enter.
 //! Without `gh`, it's installed first, by Homebrew or by the person. When it has worked is
 //! decided in `akyba_core::setup_job`, as for the agents' logins.
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use akyba_core::github_repos::{self, Gh};
 use akyba_core::setup_job::{Doing, Job, Look};
-use akyba_design::{color, space, text};
-use akyba_terminal::view::{TerminalView, TerminalViewEvent};
+use akyba_design::{space, text};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, Focusable as _, FontWeight,
-    IntoElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, FontWeight,
+    StatefulInteractiveElement as _, Styled as _, Window, px,
 };
 
 use crate::chrome;
 use crate::github;
-use crate::theme::TypeScale as _;
-use crate::theme::{self, len};
+use crate::quiet_job::{Line, QuietJob};
 
 /// Somebody signed in here, and who is known (`github::sign_in`).
 pub struct SignedIn;
 
 pub struct GitHubSignIn {
     standing: Gh,
-    homebrew: bool,
+    /// What installs `gh` here, shown and run (`github::install_command`).
+    install: Option<(&'static str, String)>,
     /// GitHub turned the sign-in down that's kept, so it counts as none.
     refused: bool,
     running: Option<Running>,
-    /// What didn't work last.
+    /// One that couldn't even start.
     failed: Option<Doing>,
     /// The sign-in landed; who it is, is being asked.
     landing: bool,
+    /// Which run is followed: an older one's follower stops.
+    run: u64,
 }
 
-/// A sign-in or an install, in a terminal that ends as its command does.
+/// A sign-in or an install that runs, or the last one that didn't work, kept for its details.
 struct Running {
-    view: Entity<TerminalView>,
-    ended: bool,
     job: Job,
+    quiet: QuietJob,
     /// How many times it was asked where `gh` stands since.
     asked: u64,
-    /// The one-time code, once `gh` has printed it, and whether it was copied.
+    /// The one-time code, once `gh` has printed it and while it works, and whether it was copied.
     code: Option<String>,
     copied: bool,
-    _end: Subscription,
 }
 
 impl EventEmitter<SignedIn> for GitHubSignIn {}
@@ -54,22 +52,27 @@ impl EventEmitter<SignedIn> for GitHubSignIn {}
 const GLANCE: Duration = Duration::from_millis(500);
 /// How many glances apart `gh` is asked where it stands.
 const ASK_EVERY: u32 = 4;
-/// How tall the terminal is.
-const TERMINAL_HEIGHT: f32 = 140.; // off-scale: the dozen lines either command prints
-
 impl GitHubSignIn {
     /// Asks where `gh` stands at once.
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         Self::look(cx);
         // A spike presses its button (`AKYBA_SETUP_RUN=gh`).
         if std::env::var("AKYBA_SETUP_RUN").is_ok_and(|what| what == "gh") {
-            cx.spawn_in(window, async move |this, cx| {
+            cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
-                let _ = this.update_in(cx, Self::press);
+                let _ = this.update(cx, Self::press);
             })
             .detach();
         }
-        Self { standing: Gh::Unknown, homebrew: false, refused: false, running: None, failed: None, landing: false }
+        Self {
+            standing: Gh::Unknown,
+            install: None,
+            refused: false,
+            running: None,
+            failed: None,
+            landing: false,
+            run: 0,
+        }
     }
 
     /// Where `gh` stands, as far as it's any use.
@@ -79,12 +82,24 @@ impl GitHubSignIn {
 
     /// Whether something runs here now.
     pub fn busy(&self) -> bool {
-        self.running.is_some() || self.landing
+        self.landing || self.running.as_ref().is_some_and(|running| !running.job.failed())
+    }
+
+    /// Gives its terminal the keyboard when the command asks for something.
+    pub fn answer(&mut self, window: &mut Window, cx: &mut App) {
+        if let Some(running) = &mut self.running {
+            running.quiet.answer(window, cx);
+        }
+    }
+
+    /// Whether its row has a job on it, one that failed included.
+    pub fn occupied(&self) -> bool {
+        self.landing || self.running.is_some()
     }
 
     /// Whether the keyboard is in its terminal: Return is that one's then.
     pub fn has_keys(&self, window: &Window, cx: &App) -> bool {
-        self.running.as_ref().is_some_and(|running| running.view.focus_handle(cx).is_focused(window))
+        self.running.as_ref().is_some_and(|running| running.quiet.has_keys(window, cx))
     }
 
     /// GitHub turned the kept sign-in down: it takes a new one.
@@ -109,21 +124,21 @@ impl GitHubSignIn {
                 }
                 cx.background_executor().timer(Duration::from_millis(100)).await;
             }
-            let (standing, homebrew) = cx
+            let (standing, install) = cx
                 .background_spawn(async {
                     let standing = github::standing();
                     if standing == Gh::Ready {
                         github::check_sign_in();
                     }
-                    (standing, github::has_homebrew())
+                    (standing, (standing == Gh::Missing).then(github::install_command))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                (this.standing, this.homebrew) = (standing, homebrew);
+                (this.standing, this.install) = (standing, install);
                 // One GitHub no longer takes is no sign-in.
                 this.refused = standing == Gh::Ready && github::sign_in() == github::SignIn::SignedOut;
                 if this.standing() == Gh::Ready {
-                    this.failed = None;
+                    (this.failed, this.running) = (None, None);
                 }
                 cx.notify();
             });
@@ -132,59 +147,56 @@ impl GitHubSignIn {
     }
 
     /// What its button does: signs in, or installs what that takes.
-    fn press(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn press(&mut self, cx: &mut Context<Self>) {
         match self.standing() {
-            Gh::Missing if self.homebrew => self.run(Doing::Install, window, cx),
-            Gh::Missing => cx.open_url(github::INSTALL_PAGE),
-            Gh::SignedOut => self.run(Doing::LogIn, window, cx),
+            Gh::Missing => self.run(Doing::Install, cx),
+            Gh::SignedOut => self.run(Doing::LogIn, cx),
             Gh::Unknown | Gh::Ready => {}
         }
     }
 
-    fn run(&mut self, doing: Doing, window: &mut Window, cx: &mut Context<Self>) {
+    fn run(&mut self, doing: Doing, cx: &mut Context<Self>) {
         if self.busy() {
             return;
         }
-        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return };
-        let command = if doing == Doing::Install { github::INSTALL } else { github::SIGN_IN };
-        let Ok((terminal, output)) = TerminalView::run(&home, &crate::onboarding::setup_script(command)) else {
-            self.failed = Some(doing);
-            cx.notify();
-            return;
+        let (words, command) = match (doing, &self.install) {
+            (Doing::LogIn, _) => ("gh auth login --web", akyba_core::gh_release::SIGN_IN.to_owned()),
+            (Doing::Install, Some((words, command))) => (*words, command.clone()),
+            (Doing::Install, None) => return,
         };
-        let view = cx.new(|cx| TerminalView::new(terminal, output, &home, cx));
-        let end = cx.subscribe(&view, |this, _, event, _| {
-            if *event == TerminalViewEvent::Exited
-                && let Some(running) = &mut this.running
-            {
-                // What was asked before now doesn't say how it went.
-                running.ended = true;
-                running.job.look(Look { ended: true, started: running.asked, answered: 0, there: false });
+        let ended = |this: &mut Self, cx: &mut Context<Self>| {
+            if let Some(running) = &mut this.running {
+                // What was asked before now doesn't say how it went. The code is no use any more.
+                running.quiet.end(cx);
+                let look = Look { ended: true, started: running.asked, answered: 0, there: false, late: false };
+                running.job.look(look);
+                running.code = None;
             }
-        });
-        // Homebrew may ask something; a sign-in has nothing to type here.
-        if doing == Doing::Install {
-            window.focus(&view.focus_handle(cx), cx);
-        }
-        self.failed = None;
-        self.running =
-            Some(Running { view, ended: false, job: Job::new(doing), asked: 0, code: None, copied: false, _end: end });
+            cx.notify();
+        };
+        let quiet = QuietJob::start(words, &command, doing, ended, cx);
+        self.failed = quiet.is_none().then_some(doing);
+        self.running = quiet.map(|quiet| Running { job: Job::new(doing), quiet, asked: 0, code: None, copied: false });
+        self.run += 1;
         cx.notify();
-        Self::follow(doing, cx);
+        Self::follow(doing, self.run, cx);
     }
 
-    /// Follows what runs until it has worked or failed.
-    fn follow(doing: Doing, cx: &mut Context<Self>) {
+    /// Stops what runs; nothing went wrong.
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        self.running = None;
+        cx.notify();
+    }
+
+    /// Follows what runs until it has worked or is cancelled. One that failed is still looked after,
+    /// now and then: it may land late, or be done elsewhere.
+    fn follow(doing: Doing, run: u64, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let mut glance = 0_u32;
+            let mut glances = 0_u32;
             loop {
                 cx.background_executor().timer(GLANCE).await;
-                glance += 1;
-                let asks = glance.is_multiple_of(ASK_EVERY);
-                let going = this.update(cx, |this, cx| this.glance(asks, cx));
-                if !matches!(going, Ok(true)) {
-                    break;
-                }
+                glances += 1;
+                let Ok(Some(asks)) = this.update(cx, |this, cx| this.glance(run, glances, cx)) else { break };
                 if !asks {
                     continue;
                 }
@@ -205,36 +217,50 @@ impl GitHubSignIn {
         .detach();
     }
 
-    /// Reads the code off the terminal; false when nothing runs any more.
-    fn glance(&mut self, asks: bool, cx: &mut Context<Self>) -> bool {
-        let Some(running) = &mut self.running else { return false };
-        if running.job.doing() == Doing::LogIn && running.code.is_none() {
-            running.code = github_repos::one_time_code(&running.view.read(cx).terminal().screen_text().join("\n"));
-            if running.code.is_some() {
-                cx.notify();
-            }
+    /// Reads what runs; whether to ask where `gh` stands now, or none when nothing runs any more.
+    fn glance(&mut self, run: u64, glances: u32, cx: &mut Context<Self>) -> Option<bool> {
+        let running = self.running.as_mut().filter(|_| self.run == run)?;
+        let mut changed = running.quiet.glance(cx);
+        if !running.quiet.ended() && running.job.doing() == Doing::LogIn {
+            let code = github_repos::one_time_code(&running.quiet.screen().join("\n"));
+            changed |= code != running.code;
+            running.code = code;
         }
+        if changed {
+            cx.notify();
+        }
+        // Once it has ended, how it went is asked at once, and again right after.
+        let settling = running.job.settling();
+        let asks = glances.is_multiple_of(if settling { 1 } else { ASK_EVERY });
         running.asked += u64::from(asks);
-        true
+        Some(asks)
     }
 
     /// Takes in where `gh` stands: true while it goes on.
     fn judge(&mut self, standing: Gh, cx: &mut Context<Self>) -> bool {
-        let Some(Running { ended, job, asked, .. }) = &mut self.running else { return false };
+        let Some(Running { job, quiet, asked, .. }) = &mut self.running else { return false };
         let doing = job.doing();
         let there = match doing {
             Doing::Install => standing != Gh::Missing,
             // One that was turned down is there still until a new one replaces it.
-            Doing::LogIn => standing == Gh::Ready && (!self.refused || *ended),
+            Doing::LogIn => standing == Gh::Ready && (!self.refused || quiet.ended()),
         };
-        let worked = job.look(Look { ended: *ended, started: *asked, answered: *asked, there });
-        if !worked && !job.failed() {
+        let late = quiet.late();
+        let worked = job.look(Look { ended: quiet.ended(), started: *asked, answered: *asked, there, late });
+        if !worked {
+            if job.failed() && self.standing != standing {
+                self.standing = standing;
+            }
+            cx.notify();
             return true;
         }
-        self.running = None;
         self.standing = standing;
-        self.failed = (!worked).then_some(doing);
-        if worked && doing == Doing::LogIn {
+        cx.notify();
+        self.running = None;
+        if standing == Gh::SignedOut {
+            // Installed: the press was to sign in, so that's next.
+            self.run(Doing::LogIn, cx);
+        } else {
             self.refused = false;
             self.landing = true;
             cx.spawn(async move |this, cx| {
@@ -247,129 +273,120 @@ impl GitHubSignIn {
             })
             .detach();
         }
-        cx.notify();
         false
     }
 
-    /// GitHub Issues' row, not connected yet: its line, its button and what goes under it. Signed in
-    /// already, `connect` connects it; a sign-in here says so by itself (`SignedIn`).
+    /// GitHub Issues' row, not connected yet. Signed in already, `connect` connects it; a sign-in
+    /// here says so by itself (`SignedIn`).
     pub fn issues_row(
         this: &Entity<Self>,
+        title: &'static str,
         connect: impl Fn(&mut App) + 'static,
         cx: &App,
-    ) -> (String, AnyElement, Option<AnyElement>) {
+    ) -> AnyElement {
         let state = this.read(cx);
         if state.busy() || state.standing() != Gh::Ready {
-            return (state.detail().to_owned(), Self::control(this, cx), Self::below(this, cx));
+            return Self::row(this, title, cx);
         }
         match github::sign_in() {
-            github::SignIn::As(login) => (
-                format!("Signed in with gh as {login}."),
-                chrome::row_button("github-use", "Use", false).on_click(move |_, _, cx| connect(cx)).into_any_element(),
-                None,
-            ),
+            github::SignIn::As(login) => Line::new(title, format!("Signed in with gh as {login}."))
+                .control(chrome::row_button("github-use", "Use", false).on_click(move |_, _, cx| connect(cx)))
+                .render(cx),
             github::SignIn::Unreachable => {
                 let this = this.clone();
-                let again = chrome::row_button("github-again", "Check again", false)
-                    .on_click(move |_, _, cx| this.update(cx, |_, cx| Self::look(cx)));
-                ("GitHub didn't answer.".to_owned(), again.into_any_element(), None)
+                Line::new(title, "GitHub didn't answer.")
+                    .control(
+                        chrome::row_button("github-again", "Check again", false)
+                            .on_click(move |_, _, cx| this.update(cx, |_, cx| Self::look(cx))),
+                    )
+                    .render(cx)
             }
-            github::SignIn::Unknown | github::SignIn::SignedOut => {
-                (state.detail().to_owned(), div().into_any_element(), None)
-            }
+            github::SignIn::Unknown | github::SignIn::SignedOut => Self::row(this, title, cx),
         }
     }
 
-    /// The line under the row's name: what's needed, or what to do now.
-    pub fn detail(&self) -> &'static str {
-        match (&self.running, self.standing()) {
-            (Some(running), _) if running.code.is_some() => "Enter this code on GitHub to let Akyba in.",
-            (_, Gh::Missing) => "Needs GitHub's command line tool, gh.",
-            (_, Gh::SignedOut) => "Sign in with your browser.",
-            (_, Gh::Unknown | Gh::Ready) => "Checking gh's sign-in…",
-        }
-    }
-
-    /// The row's button, or how far it is.
-    pub fn control(this: &Entity<Self>, cx: &App) -> AnyElement {
+    /// The row: what's needed and the button for it, or what runs.
+    pub fn row(this: &Entity<Self>, title: &'static str, cx: &App) -> AnyElement {
         let state = this.read(cx);
         let press = |label: &'static str| {
             let this = this.clone();
-            chrome::row_button("github-sign-in", label, false)
-                .on_click(move |_, window, cx| this.update(cx, |this, cx| this.press(window, cx)))
+            chrome::row_button("github-sign-in", label, false).on_click(move |_, _, cx| this.update(cx, Self::press))
         };
-        if state.landing {
-            return crate::onboarding::status(false, "Signing in…");
-        }
-        if let Some(running) = &state.running {
-            let installs = running.job.doing() == Doing::Install;
-            return crate::onboarding::status(false, if installs { "Installing…" } else { "Signing in…" });
-        }
-        if let Some(doing) = state.failed {
-            let words = if doing == Doing::Install { "Didn't install" } else { "Didn't sign in" };
-            return div()
-                .flex()
-                .items_center()
-                .gap(len(space::SPACE_4))
-                .child(chrome::problem(words).items_center().text_scale(text::LABEL))
-                .child(press("Try again"))
-                .into_any_element();
-        }
-        match state.standing() {
-            Gh::Missing if state.homebrew => press("Install").into_any_element(),
-            Gh::Missing => press("Open cli.github.com").into_any_element(),
-            Gh::SignedOut => press("Sign in").into_any_element(),
-            Gh::Unknown | Gh::Ready => div().into_any_element(),
-        }
+        let line = if state.landing {
+            Line::new(title, "Signing in…")
+        } else if let Some(running) = &state.running {
+            Self::running_line(this, title, running, press("Try again"), cx)
+        } else if let Some(doing) = state.failed {
+            Line::failed(title, failed_words(doing)).control(press("Try again"))
+        } else {
+            match state.standing() {
+                Gh::Missing => Line::new(title, "Needs GitHub's command line tool.").control(press("Install")),
+                Gh::SignedOut => Line::new(title, "Sign in with your browser.").control(press("Sign in")),
+                Gh::Unknown | Gh::Ready => Line::new(title, "Checking gh's sign-in…"),
+            }
+        };
+        line.render(cx)
     }
 
-    /// What goes under the row while something runs: the code to enter, large, with the button that
-    /// copies it and opens GitHub, and the terminal.
-    pub fn below(this: &Entity<Self>, cx: &App) -> Option<AnyElement> {
-        let running = this.read(cx).running.as_ref()?;
-        let code = running.code.clone().map(|code| {
-            let (this, copied) = (this.clone(), running.copied);
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(len(space::SPACE_4))
-                .child(
-                    div()
-                        .font_family(akyba_design::font::MONO)
-                        .font_weight(FontWeight::BOLD)
-                        .text_scale(text::TITLE)
-                        .text_color(theme::color(color::INK))
-                        .child(code.clone()),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(len(space::SPACE_3))
-                        .children(copied.then(|| crate::onboarding::status(true, "Copied")))
-                        .child(chrome::button("github-code", "Copy and open GitHub", true).on_click(
-                            move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
-                                cx.open_url(github::DEVICE_PAGE);
-                                this.update(cx, |this, cx| {
-                                    if let Some(running) = &mut this.running {
-                                        running.copied = true;
-                                    }
-                                    cx.notify();
-                                });
-                            },
-                        )),
-                )
-        });
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(len(space::SPACE_3))
-                .children(code)
-                .child(chrome::card().h(px(TERMINAL_HEIGHT)).p(len(space::SPACE_2)).child(running.view.clone()))
-                .into_any_element(),
-        )
+    /// The row while something runs, with the code to enter on GitHub, or after it didn't work.
+    fn running_line(
+        this: &Entity<Self>,
+        title: &'static str,
+        running: &Running,
+        again: impl gpui_kit::IntoElement,
+        cx: &App,
+    ) -> Line {
+        let toggle = {
+            let this = this.clone();
+            move |window: &mut Window, cx: &mut App| {
+                this.update(cx, |this, cx| {
+                    if let Some(running) = &mut this.running {
+                        running.quiet.toggle(window, cx);
+                    }
+                    cx.notify();
+                });
+            }
+        };
+        let doing = running.job.doing();
+        if running.job.failed() {
+            let words = running.quiet.why().unwrap_or_else(|| failed_words(doing));
+            return Line::failed(title, words).control(again).job(&running.quiet, toggle);
+        }
+        let sentence = match (running.quiet.asks(), &running.code) {
+            (Some(asks), _) => asks,
+            (None, Some(_)) => "Enter this code on GitHub. It continues by itself.",
+            (None, None) if doing == Doing::Install => "Installing…",
+            (None, None) => "Signing in…",
+        };
+        let line = Line::new(title, sentence).job(&running.quiet, toggle);
+        let cancel = {
+            let this = this.clone();
+            chrome::row_button("github-cancel", "Cancel", false).on_click(move |_, _, cx| this.update(cx, Self::cancel))
+        };
+        let line = line.control(cancel);
+        let Some(code) = running.code.clone() else { return line };
+        let this = this.clone();
+        line.code(code.clone()).action(code_button(running.copied, cx).on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+            cx.open_url(github::DEVICE_PAGE);
+            this.update(cx, |this, cx| {
+                if let Some(running) = &mut this.running {
+                    running.copied = true;
+                }
+                cx.notify();
+            });
+        }))
     }
+}
+
+/// What the code's line offers: as wide once it's copied as before.
+pub fn code_button(copied: bool, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
+    const WORDS: &str = "Copy and open GitHub";
+    let width = chrome::text_width(WORDS, text::LABEL, FontWeight::MEDIUM, cx) + px(2. * space::SPACE_4 + 1.);
+    chrome::button("github-code", if copied { "Copied" } else { WORDS }, true).min_w(width).justify_center()
+}
+
+/// What didn't work, when why isn't clear.
+fn failed_words(doing: Doing) -> &'static str {
+    if doing == Doing::Install { "Didn't install." } else { "Didn't sign in." }
 }

@@ -102,6 +102,15 @@ impl Pty {
         self.master.process_group_leader()
     }
 
+    /// Whether what's typed now doesn't show, as while a password is asked for: lines are read whole,
+    /// and not echoed. A program that draws its own input reads key by key, which isn't that.
+    pub fn hides_typing(&self) -> bool {
+        use nix::sys::termios::LocalFlags;
+        self.master.get_termios().is_some_and(|settings| {
+            settings.local_flags.contains(LocalFlags::ICANON) && !settings.local_flags.contains(LocalFlags::ECHO)
+        })
+    }
+
     pub fn shell_pid(&self) -> Option<u32> {
         self.shell
     }
