@@ -41,7 +41,7 @@ private struct SheetHost<Sheet: View>: ViewModifier {
 
 /// The sheet itself: the screen dimmed above it, then the grabber and what it holds on the raised
 /// surface, its fill running on under the home indicator.
-private struct SheetFrame<Content: View>: View {
+struct SheetFrame<Content: View>: View {
     @Environment(\.theme) private var theme
     let tall: Bool
     let close: () -> Void

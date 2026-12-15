@@ -201,86 +201,100 @@ private struct MenuHost: ViewModifier {
                     }
                 }
             }
-            .overlay(alignment: .bottom) {
-                if let sheet = menus.sheet {
-                    BottomSheet(entries: sheet) { menus.sheet = nil }
+            // These rise and leave as `akybaSheet` does, without moving what's behind them.
+            .overlay {
+                ZStack {
+                    if let sheet = menus.sheet {
+                        BottomSheet(entries: sheet) { menus.sheet = nil }
+                    }
                 }
+                .animation(.snappy(duration: 0.25), value: menus.sheet == nil)
             }
             .overlay(alignment: .bottom) {
-                if let confirmation = menus.confirmation {
-                    ConfirmSheet(confirmation: confirmation) { menus.confirmation = nil }
+                ZStack {
+                    if let confirmation = menus.confirmation {
+                        ConfirmSheet(confirmation: confirmation) { menus.confirmation = nil }
+                    }
                 }
+                .animation(.snappy(duration: 0.25), value: menus.confirmation == nil)
             }
     }
 }
 
+/// A menu's lines on their own floating surface, scrolling when they're too many.
 private struct MenuPanel: View {
-    @Environment(\.theme) private var theme
     let entries: [Menus.Entry]
     /// The icon column's width when the menu lines up with the button that opened it.
     var column: CGFloat?
-    /// Drawn on its own floating surface; a bottom sheet draws its own instead.
-    var floats = true
     let close: () -> Void
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(entries) { entry in
-                    switch entry {
-                    case .item(let item):
-                        Button {
-                            close()
-                            item.action()
-                        } label: {
-                            MenuRow(item: item, column: column)
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            ForEach(item.more) { tile in
-                                Button {
-                                    close()
-                                    tile.action()
-                                } label: { Label { Text(tile.label) } icon: { Image(tile.icon) } }
-                            }
-                        }
-                    case .separator:
-                        Hairline().padding(.vertical, Spacing.chip)
-                    case .rule:
-                        Hairline()
-                    case .header(let words):
-                        SectionLabel(text: words)
-                            .padding(.horizontal, Spacing.edge)
-                            .padding(.top, Spacing.between)
-                            .padding(.bottom, Spacing.chip)
-                    case .pane(let pane, let current, let action):
-                        Button {
-                            close()
-                            action()
-                        } label: {
-                            // The one showing sits on the pressed tone, as a chosen row does on the Mac.
-                            PaneRow(pane: pane, selected: current)
-                                .background(Rectangle().fill(current ? Color.tone(Tone.pressed) : .clear))
-                                .accessibilityAddTraits(current ? .isSelected : [])
-                        }
-                        .buttonStyle(.plain)
-                    case .info(let title, let words):
-                        VStack(alignment: .leading, spacing: Spacing.chip) {
-                            Text(title).textStyle(.name).foregroundStyle(theme.palette.ink.color)
-                            if let words {
-                                Text(words).textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
-                            }
-                        }
-                        .padding(.horizontal, Spacing.edge)
-                        .padding(.vertical, Spacing.iconGap)
-                        .accessibilityElement(children: .combine)
+        ScrollView { MenuRows(entries: entries, column: column, close: close) }
+            .scrollBounceBehavior(.basedOnSize)
+            .floating()
+    }
+}
+
+private struct MenuRows: View {
+    @Environment(\.theme) private var theme
+    let entries: [Menus.Entry]
+    var column: CGFloat?
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(entries) { entry in
+                switch entry {
+                case .item(let item):
+                    Button {
+                        close()
+                        item.action()
+                    } label: {
+                        MenuRow(item: item, column: column)
                     }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        ForEach(item.more) { tile in
+                            Button {
+                                close()
+                                tile.action()
+                            } label: { Label { Text(tile.label) } icon: { Image(tile.icon) } }
+                        }
+                    }
+                case .separator:
+                    Hairline().padding(.vertical, Spacing.chip)
+                case .rule:
+                    Hairline()
+                case .header(let words):
+                    SectionLabel(text: words)
+                        .padding(.horizontal, Spacing.edge)
+                        .padding(.top, Spacing.between)
+                        .padding(.bottom, Spacing.chip)
+                case .pane(let pane, let current, let action):
+                    Button {
+                        close()
+                        action()
+                    } label: {
+                        // The one showing sits on the pressed tone, as a chosen row does on the Mac.
+                        PaneRow(pane: pane, selected: current)
+                            .background(Rectangle().fill(current ? Color.tone(Tone.pressed) : .clear))
+                            .accessibilityAddTraits(current ? .isSelected : [])
+                    }
+                    .buttonStyle(.plain)
+                case .info(let title, let words):
+                    VStack(alignment: .leading, spacing: Spacing.chip) {
+                        Text(title).textStyle(.name).foregroundStyle(theme.palette.ink.color)
+                        if let words {
+                            Text(words).textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
+                        }
+                    }
+                    .padding(.horizontal, Spacing.edge)
+                    .padding(.vertical, Spacing.iconGap)
+                    .accessibilityElement(children: .combine)
                 }
             }
-            .padding(.vertical, Spacing.chip)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .modifier(FloatingIf(floats: floats))
+        .padding(.vertical, Spacing.chip)
         .sensoryFeedback(.selection, trigger: entries.count)
     }
 }
@@ -329,15 +343,6 @@ private struct MenuRow: View {
     }
 }
 
-/// What floats, when it does.
-private struct FloatingIf: ViewModifier {
-    let floats: Bool
-
-    func body(content: Content) -> some View {
-        if floats { content.floating() } else { content }
-    }
-}
-
 /// The question before something that can't be undone, at the bottom as iOS asks them, in Akyba's
 /// look: what it costs, then Cancel and the action in red.
 private struct ConfirmSheet: View {
@@ -370,41 +375,17 @@ private struct ConfirmSheet: View {
     }
 }
 
-/// A list risen from the bottom, a sheet flush with the screen's bottom edge: dims what's behind,
-/// closes on a tap outside or a swipe down.
+/// A list risen from the bottom, in the same sheet as any other: as tall as its rows, scrolling past
+/// 85% of the screen, centred on an iPad.
 private struct BottomSheet: View {
     let entries: [Menus.Entry]
     let dismiss: () -> Void
-    @State private var drag: CGFloat = 0
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            Color.black.opacity(0.55).ignoresSafeArea().onTapGesture(perform: dismiss)
-                .accessibilityLabel(Text("Close"))
-                .accessibilityAddTraits(.isButton)
-            GeometryReader { root in
-                VStack {
-                    Spacer(minLength: 0)
-                    MenuPanel(entries: entries, floats: false, close: dismiss)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxHeight: root.size.height * 0.75, alignment: .bottom)
-                        .padding(.bottom, Spacing.between)
-                        .modifier(SheetSurface())
-                }
-            }
-            .offset(y: max(drag, 0))
-            .gesture(
-                DragGesture()
-                    .onChanged { drag = $0.translation.height }
-                    .onEnded { value in
-                        if value.translation.height > 80 { dismiss() }
-                        drag = 0
-                    }
-            )
-            .accessibilityAddTraits(.isModal)
-            .accessibilityAction(.escape, dismiss)
+        SheetFrame(tall: false, close: dismiss) {
+            MenuRows(entries: entries, close: dismiss)
+                .padding(.bottom, Spacing.between)
         }
-        .transition(.move(edge: .bottom))
     }
 }
 
