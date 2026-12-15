@@ -1,0 +1,351 @@
+//! Settings → Devices: this Mac's way to the person's other devices, as one page. Here is what the
+//! page holds and what it says, from what the app knows: whether this Mac is connected, the Macs
+//! found to add, who asks to be let in, and every device linked or allowed, each once.
+
+use crate::agent_state::AgentState;
+use crate::phone::pairing::DeviceKind;
+
+/// What a device is, for its icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Phone,
+    Tablet,
+    Mac,
+}
+
+impl Kind {
+    /// A phone and an iPad ask the same way, so an iPad is told by the name it gives.
+    pub fn of(kind: DeviceKind, name: &str) -> Self {
+        match kind {
+            DeviceKind::Mac => Self::Mac,
+            DeviceKind::Phone if name.to_lowercase().contains("ipad") => Self::Tablet,
+            DeviceKind::Phone => Self::Phone,
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Phone => "smartphone",
+            Self::Tablet => "tablet",
+            Self::Mac => "monitor",
+        }
+    }
+}
+
+/// Whether this Mac is connected to the person's account, where its devices meet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Connection {
+    /// Never connected: one button does it all.
+    New,
+    /// On its way, and what it waits for.
+    Connecting(Wait),
+    /// Connected, signed in as this account when it's known.
+    On { account: Option<String> },
+    /// Connected before and switched off.
+    Off,
+    /// Switched on, but nothing can reach this Mac: why.
+    Failed(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    /// For Tailscale to start.
+    Start,
+    /// For the person to sign in, in their browser.
+    SignIn,
+}
+
+impl Connection {
+    pub fn words(&self) -> String {
+        match self {
+            Self::New => "See this Mac's agents on your iPhone, iPad and other Macs, and answer them from there. \
+                          Connect opens your browser to sign in to Tailscale."
+                .into(),
+            Self::Connecting(Wait::Start) => "Starting Tailscale…".into(),
+            Self::Connecting(Wait::SignIn) => "Waiting for you to sign in to Tailscale in your browser.".into(),
+            Self::On { account: Some(account) } => {
+                format!("Signed in as {account}. Use the same account on every device.")
+            }
+            Self::On { account: None } => "Use the same account on every device.".into(),
+            Self::Off => "Off. Your devices can't reach this Mac, and it can't reach your other Macs.".into(),
+            Self::Failed(why) => format!("Your devices can't connect right now: {why}."),
+        }
+    }
+}
+
+/// Another Mac that runs Akyba and isn't linked yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub ask: Ask,
+    /// The link being made, once Add was pressed.
+    pub key: Option<u64>,
+}
+
+/// Where asking another Mac to let this one in stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ask {
+    Not,
+    Waiting,
+    Refused,
+    Away(String),
+}
+
+impl Found {
+    pub fn words(&self) -> String {
+        match &self.ask {
+            Ask::Not => "Press Add here, then Allow there.".into(),
+            Ask::Waiting => format!("Waiting for you to press Allow in Akyba on {}.", self.name),
+            Ask::Refused => format!("{} didn't allow this Mac.", self.name),
+            Ask::Away(why) => format!("Away. {why}"),
+        }
+    }
+}
+
+/// A device asking to be let in here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asking {
+    pub name: String,
+    pub kind: Kind,
+    /// How long ago it asked, in seconds.
+    pub ago: i64,
+}
+
+impl Asking {
+    pub fn words(&self) -> String {
+        format!("Asked {}.", ago(self.ago))
+    }
+}
+
+/// A device that's linked from here, allowed in here, or both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    pub name: String,
+    pub kind: Kind,
+    pub state: State,
+    /// The link to it, when this Mac shows its agents.
+    pub linked: Option<u64>,
+    /// Its ids among the devices allowed in here.
+    pub allowed: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum State {
+    /// Here now, with what its agents do when it's a Mac linked from here.
+    Connected {
+        working: usize,
+        need_you: usize,
+    },
+    Connecting,
+    /// Not reachable, and why.
+    Away(String),
+    /// Seconds since it was last here.
+    LastHere(i64),
+    /// Seconds since it was allowed, for one not seen since Akyba started keeping that.
+    Allowed(i64),
+}
+
+impl State {
+    /// A linked Mac that's here, from its agents' states.
+    pub fn connected(agents: impl IntoIterator<Item = AgentState>) -> Self {
+        let (mut working, mut need_you) = (0, 0);
+        for agent in agents {
+            match agent {
+                AgentState::Working => working += 1,
+                AgentState::NeedsYou | AgentState::Error => need_you += 1,
+                AgentState::Shell | AgentState::Idle | AgentState::YourTurn => {}
+            }
+        }
+        Self::Connected { working, need_you }
+    }
+
+    pub fn words(&self) -> String {
+        let agents = |count: usize| if count == 1 { "1 agent".to_owned() } else { format!("{count} agents") };
+        let need = |count: usize| if count == 1 { "needs" } else { "need" };
+        match self {
+            Self::Connected { working: 0, need_you: 0 } => "Connected.".into(),
+            Self::Connected { working, need_you: 0 } => format!("Connected. {} working.", agents(*working)),
+            Self::Connected { working: 0, need_you } => {
+                format!("Connected. {} {} you.", agents(*need_you), need(*need_you))
+            }
+            Self::Connected { working, need_you } => {
+                format!("Connected. {} working, {need_you} {} you.", agents(*working), need(*need_you))
+            }
+            Self::Connecting => "Connecting…".into(),
+            Self::Away(why) => format!("Away. {why}"),
+            Self::LastHere(seconds) => format!("Last here {}.", ago(*seconds)),
+            Self::Allowed(seconds) => format!("Allowed {}.", ago(*seconds)),
+        }
+    }
+}
+
+impl Device {
+    /// What Remove's question says goes: what shows here, what the device can do here, or both.
+    pub fn cost(&self) -> String {
+        let name = &self.name;
+        match (self.linked.is_some(), self.allowed.is_empty()) {
+            (true, false) => format!(
+                "Its repositories and agents leave this Mac, and {name} stops seeing this Mac's. \
+                 To connect them again, add {name} again."
+            ),
+            (true, true) => {
+                format!("Its repositories and agents leave this Mac. To connect again, add {name} again.")
+            }
+            (false, _) => {
+                format!("{name} stops seeing this Mac's agents at once. It can ask again.")
+            }
+        }
+    }
+}
+
+/// Everything the page shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Page {
+    pub connection: Connection,
+    pub found: Vec<Found>,
+    pub asking: Vec<Asking>,
+    pub devices: Vec<Device>,
+}
+
+impl Page {
+    /// Whether devices can be added now: only this Mac connected can show a code or a link.
+    pub fn can_add(&self) -> bool {
+        matches!(self.connection, Connection::On { .. })
+    }
+
+    /// How to add another Mac: in full until there's one, then in short.
+    pub fn another_mac(&self) -> &'static str {
+        if self.devices.iter().any(|device| device.kind == Kind::Mac) {
+            "Press Connect in Settings → Devices there."
+        } else {
+            "Open Settings → Devices in Akyba there and press Connect. It shows up here by itself. \
+             Or paste this Mac's link there."
+        }
+    }
+}
+
+/// The linked Macs and the devices allowed in, one row each: a Mac that's both is one row, its
+/// state the link's, which knows more. The two are matched by name, the one thing both sides have;
+/// where a name isn't one Mac's alone, every one of them keeps its own row.
+pub fn merge(linked: Vec<Device>, allowed: Vec<Device>) -> Vec<Device> {
+    let macs = |list: &[Device]| -> Vec<String> {
+        list.iter().filter(|device| device.kind == Kind::Mac).map(|device| device.name.clone()).collect()
+    };
+    let (here, there) = (macs(&linked), macs(&allowed));
+    let alone =
+        |name: &String| [&here, &there].iter().all(|names| names.iter().filter(|other| *other == name).count() == 1);
+    let mut rows = linked;
+    for device in allowed {
+        let both = device.kind == Kind::Mac && alone(&device.name);
+        match rows.iter_mut().find(|row| both && row.linked.is_some() && row.name == device.name) {
+            Some(row) => row.allowed.extend(device.allowed),
+            None => rows.push(device),
+        }
+    }
+    rows
+}
+
+/// How long ago, in words: "just now", "2 minutes ago", "3 days ago".
+pub fn ago(seconds: i64) -> String {
+    let count = |number: i64, unit: &str| {
+        if number == 1 { format!("1 {unit} ago") } else { format!("{number} {unit}s ago") }
+    };
+    match seconds {
+        ..60 => "just now".into(),
+        60..3_600 => count(seconds / 60, "minute"),
+        3_600..86_400 => count(seconds / 3_600, "hour"),
+        86_400..1_209_600 => count(seconds / 86_400, "day"),
+        1_209_600..5_184_000 => count(seconds / 604_800, "week"),
+        _ => count(seconds / 2_592_000, "month"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device(name: &str, kind: Kind, linked: Option<u64>, allowed: &[&str]) -> Device {
+        Device {
+            name: name.into(),
+            kind,
+            state: State::connected([]),
+            linked,
+            allowed: allowed.iter().map(|id| (*id).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn an_ipad_is_told_by_its_name() {
+        assert_eq!(Kind::of(DeviceKind::Phone, "Sam's iPhone"), Kind::Phone);
+        assert_eq!(Kind::of(DeviceKind::Phone, "Sam's iPad"), Kind::Tablet);
+        assert_eq!(Kind::of(DeviceKind::Mac, "Studio"), Kind::Mac);
+    }
+
+    #[test]
+    fn a_mac_linked_and_allowed_is_one_row() {
+        let rows = merge(
+            vec![device("Studio", Kind::Mac, Some(1), &[])],
+            vec![device("Studio", Kind::Mac, None, &["a"]), device("Sam's iPhone", Kind::Phone, None, &["b"])],
+        );
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].linked, rows[0].allowed.as_slice()), (Some(1), ["a".to_owned()].as_slice()));
+        assert!(rows[0].cost().contains("stops seeing this Mac's"));
+    }
+
+    #[test]
+    fn macs_that_share_a_name_stay_apart() {
+        let rows = merge(
+            vec![device("MacBook Pro", Kind::Mac, Some(1), &[]), device("MacBook Pro", Kind::Mac, Some(2), &[])],
+            vec![device("MacBook Pro", Kind::Mac, None, &["a"])],
+        );
+        assert_eq!(rows.len(), 3);
+        let rows = merge(
+            vec![device("Studio", Kind::Mac, Some(1), &[])],
+            vec![device("Studio", Kind::Mac, None, &["a"]), device("Studio", Kind::Mac, None, &["b"])],
+        );
+        assert_eq!(rows.len(), 3);
+        // A phone that calls itself Studio isn't the Mac.
+        let rows =
+            merge(vec![device("Studio", Kind::Mac, Some(1), &[])], vec![device("Studio", Kind::Phone, None, &["a"])]);
+        assert_eq!(rows.len(), 2);
+    }
+
+    #[test]
+    fn says_what_a_macs_agents_do() {
+        use AgentState::{Idle, NeedsYou, Shell, Working};
+        assert_eq!(State::connected([Shell, Idle]).words(), "Connected.");
+        assert_eq!(State::connected([Working]).words(), "Connected. 1 agent working.");
+        assert_eq!(State::connected([Working, Working, Working]).words(), "Connected. 3 agents working.");
+        assert_eq!(State::connected([NeedsYou]).words(), "Connected. 1 agent needs you.");
+        assert_eq!(State::connected([Working, NeedsYou, NeedsYou]).words(), "Connected. 1 agent working, 2 need you.");
+    }
+
+    #[test]
+    fn says_how_long_ago() {
+        assert_eq!(ago(-5), "just now");
+        assert_eq!(ago(59), "just now");
+        assert_eq!(ago(60), "1 minute ago");
+        assert_eq!(ago(120), "2 minutes ago");
+        assert_eq!(ago(7_200), "2 hours ago");
+        assert_eq!(ago(86_400 * 3), "3 days ago");
+        assert_eq!(ago(86_400 * 14), "2 weeks ago");
+        assert_eq!(ago(86_400 * 60), "2 months ago");
+    }
+
+    #[test]
+    fn says_how_to_add_a_mac_in_full_only_the_first_time() {
+        let mut page = Page {
+            connection: Connection::On { account: None },
+            found: Vec::new(),
+            asking: Vec::new(),
+            devices: vec![device("Sam's iPhone", Kind::Phone, None, &["a"])],
+        };
+        assert!(page.can_add() && page.another_mac().contains("paste this Mac's link"));
+        page.devices.push(device("Studio", Kind::Mac, Some(1), &[]));
+        assert!(!page.another_mac().contains("paste"));
+        page.connection = Connection::Off;
+        assert!(!page.can_add());
+    }
+}
