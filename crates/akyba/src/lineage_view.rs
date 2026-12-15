@@ -11,7 +11,7 @@ use std::rc::Rc;
 use akyba_core::dbt::{self, Kind, Lineage, NODE_HEIGHT, NODE_WIDTH, Placed};
 use akyba_core::schema;
 use akyba_design::{color, radius, space};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, Context, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement,
     MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, PathBuilder, PinchEvent, Pixels, Point, Render,
@@ -609,8 +609,7 @@ impl Render for LineageView {
                 .flex()
                 .items_center()
                 .gap(len(space::SPACE_2))
-                .child(chrome::icon("search", icon::MD, theme::color(color::INK_FAINT)))
-                .child(div().flex_1().child(Input::new(&search).appearance(false)))
+                .child(div().flex_1().child(chrome::search_input(&search)))
                 .when(!self.query.is_empty(), |row| row.child(chrome::clear_button(&search)))
                 .when(!self.query.trim().is_empty(), |row| {
                     row.child(

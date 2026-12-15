@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use akyba_core::schema::{self, FRAME_TITLE, Frame, HEADER_HEIGHT, Key, Placed, ROW_HEIGHT, Schema};
 use akyba_design::{color, radius, space};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, PathBuilder, PinchEvent, Pixels, Point, Render,
@@ -561,8 +561,7 @@ impl Render for SchemaView {
                 .flex()
                 .items_center()
                 .gap(len(space::SPACE_2))
-                .child(chrome::icon("search", icon::MD, theme::color(color::INK_FAINT)))
-                .child(div().flex_1().child(Input::new(&search).appearance(false)))
+                .child(div().flex_1().child(chrome::search_input(&search)))
                 .when(!self.query.is_empty(), |row| row.child(chrome::clear_button(&search)))
                 .when(!self.query.trim().is_empty(), |row| {
                     row.child(

@@ -10,7 +10,7 @@ use std::rc::Rc;
 use akyba_core::fuzzy;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::{
     Action, AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, KeyDownEvent,
@@ -237,8 +237,7 @@ impl Render for Palette {
                     .px(len(space::SPACE_3))
                     .rounded(theme::corner(radius::RADIUS_SM))
                     .bg(theme::fill_control())
-                    .child(chrome::icon("search", icon::MD, theme::color(color::INK_FAINT)))
-                    .child(div().flex_1().child(Input::new(&self.search).appearance(false))),
+                    .child(div().flex_1().child(chrome::search_input(&self.search))),
             )
             .child(if rows.is_empty() {
                 let words = if self.query(cx).is_empty() {
