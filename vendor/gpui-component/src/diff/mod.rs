@@ -551,6 +551,12 @@ fn render_diff(
         selected: state.selected_span(),
         geometry: state.geometry().clone(),
         state: cx.entity(),
+        // Akyba's patch: see `CodePresentation::collapsed`.
+        collapsed: state
+            .files()
+            .iter()
+            .map(|file| state.is_file_collapsed(file.path()))
+            .collect(),
     });
     let rows = state.rows().clone();
     let scrollbar = state.list().clone();
@@ -806,6 +812,9 @@ struct CodePresentation {
     selected: Option<SelectedLines>,
     geometry: Rc<std::cell::RefCell<selection::SelectionGeometry>>,
     state: Entity<DiffState>,
+    // Akyba's patch: which files are folded, read once for the frame. The pinned header is built
+    // while `render_diff` holds the state, so it must not read the entity: that panics.
+    collapsed: Vec<bool>,
 }
 
 impl CodePresentation {
@@ -1171,7 +1180,8 @@ fn render_file_header(
     let document = &code.files[file];
     let foreground = cx.theme().muted_foreground;
     let border = cx.theme().border;
-    let collapsed = code.state.read(cx).is_file_collapsed(document.path());
+    // Akyba's patch: not read from `code.state`, see `CodePresentation::collapsed`.
+    let collapsed = code.collapsed[file];
     let content = if let Some(render) = &code.header.content {
         render(document, window, cx)
     } else {

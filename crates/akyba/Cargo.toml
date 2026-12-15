@@ -102,6 +102,8 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 mdns-sd = "0.22.1"
 
 [dev-dependencies]
+# A window that is never shown, for the tests that draw.
+gpui-pre = { version = "=0.3.9", features = ["test-support"] }
 tempfile.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
