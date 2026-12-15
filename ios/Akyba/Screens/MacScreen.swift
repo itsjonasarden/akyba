@@ -83,6 +83,12 @@ struct MacScreen: View {
                 .tourStop("more")
             }
             content
+            // What the Mac couldn't do, at the foot, as under a pane; beside an open one, it's said there.
+            if shownPane == nil, let notice = session.notice {
+                BannerLine(banner: .init(icon: "circle-x", words: notice, tint: .red))
+                    .padding(.horizontal, Spacing.edge)
+                    .padding(.bottom, Spacing.between)
+            }
         }
     }
 }
@@ -119,6 +125,9 @@ extension MacScreen {
             }
         }
         .onAppear { session.start() }
+        .onChange(of: session.notice) { _, notice in
+            if notice != nil { Task { try? await Task.sleep(for: .seconds(4)); session.notice = nil } }
+        }
         // One simulator opens at once; with several, they're listed; with none, it says so.
         .onChange(of: session.simulators) { _, list in
             guard simulatorWanted, let list else { return }

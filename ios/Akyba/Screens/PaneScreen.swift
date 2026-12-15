@@ -672,7 +672,7 @@ private struct ScrollsPast: ViewModifier {
 }
 
 /// A line above the message box for what just happened: sent, couldn't send, reconnecting.
-private struct BannerLine: View {
+struct BannerLine: View {
     @Environment(\.theme) private var theme
     let banner: PaneScreen.Model.Banner
 
