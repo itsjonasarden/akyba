@@ -73,6 +73,8 @@ pub fn spike_step() -> Option<usize> {
 
 /// How wide every step is, centred in the window.
 const COLUMN: f32 = 640.; // off-scale: a reading column, narrower than the window's grid of panes
+/// The most of a folder's path a repository's line shows: about the column's width at META size.
+const FOLDER_CHARACTERS: usize = 90;
 
 /// What setup tells the window.
 pub enum SetupEvent {
@@ -479,21 +481,39 @@ impl Setup {
             .flex_col()
             .gap(len(space::SPACE_4))
             .children(list)
+            // Two ways in, each its own row: a folder on this Mac, or a clone from GitHub, its field
+            // and its button one height, from the column's left edge to its right.
             .child(
-                div()
-                    .flex()
-                    .gap(len(space::SPACE_2))
-                    .child(
-                        chrome::button("open-folder", "Open folder…", Some("⌘O"), false)
-                            .on_click(cx.listener(|_, _, window, cx| Self::pick_folder(window, cx))),
-                    )
-                    .when(gh, |buttons| {
-                        buttons.child(div().w(px(220.)).child(chrome::input(&self.clone))).child(
-                            chrome::button("clone", "Clone from GitHub", None, false)
-                                .on_click(cx.listener(|this, _, _, cx| this.clone_repository(cx))),
-                        )
-                    }),
+                div().flex().child(
+                    chrome::button("open-folder", "Open folder…", Some("⌘O"), false)
+                        .on_click(cx.listener(|_, _, window, cx| Self::pick_folder(window, cx))),
+                ),
             )
+            .when(gh, |ways| {
+                ways.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(len(space::SPACE_2))
+                        .child(
+                            div()
+                                .text_scale(text::META)
+                                .text_color(theme::color(color::INK_MUTED))
+                                .child("Or clone from GitHub"),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(len(space::SPACE_2))
+                                .child(div().flex_1().min_w_0().child(chrome::input(&self.clone)))
+                                .child(
+                                    chrome::button("clone", "Clone", None, false)
+                                        .on_click(cx.listener(|this, _, _, cx| this.clone_repository(cx))),
+                                ),
+                        ),
+                )
+            })
             .children(
                 self.cloning
                     .clone()
@@ -572,11 +592,9 @@ const TERMINAL_HEIGHT: f32 = 180.; // off-scale: a dozen lines of an installer's
 fn repository_row(index: usize, project: &Path) -> gpui_kit::Stateful<gpui_kit::Div> {
     let name =
         project.file_name().map_or_else(|| project.display().to_string(), |name| name.to_string_lossy().into_owned());
+    // On one line: home as ~, and a path too long for the column cut in its middle.
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let folder = match home.as_deref().and_then(|home| project.strip_prefix(home).ok()) {
-        Some(rest) => format!("~/{}", rest.display()),
-        None => project.display().to_string(),
-    };
+    let folder = akyba_core::shown_path::shown(project, home.as_deref(), FOLDER_CHARACTERS);
     div()
         .id(("setup-repository", index))
         .flex()
@@ -593,7 +611,9 @@ fn repository_row(index: usize, project: &Path) -> gpui_kit::Stateful<gpui_kit::
                         .text_color(theme::color(color::INK))
                         .child(name),
                 )
-                .child(div().text_scale(text::META).text_color(theme::color(color::INK_FAINT)).child(folder)),
+                .child(
+                    div().text_scale(text::META).text_color(theme::color(color::INK_FAINT)).truncate().child(folder),
+                ),
         )
 }
 

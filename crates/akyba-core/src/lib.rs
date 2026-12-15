@@ -57,6 +57,7 @@ pub mod session_usage;
 pub mod shared_env;
 pub mod sharp_icon;
 pub mod shell_env;
+pub mod shown_path;
 pub mod simulator;
 pub mod snapshot;
 pub mod status_hue;
