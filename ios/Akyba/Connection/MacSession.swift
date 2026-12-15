@@ -28,6 +28,9 @@ final class MacSession {
 
     let mac: SavedMac
     private(set) var status: Status = .connecting
+    /// Whether it's offline because the Mac itself didn't answer, rather than for something to set
+    /// right here (a sign-in, an address), which the reason already says.
+    private(set) var unanswered = false
     /// The Mac's own name, once it said.
     private(set) var macName: String?
     private(set) var repos: [Repo] = []
@@ -161,6 +164,7 @@ final class MacSession {
                 socket = DemoMac()
             } else {
                 guard let url = mac.socketURL else {
+                    unanswered = false
                     status = .offline(reason: String(localized: "That address isn't one Akyba can reach."))
                     return
                 }
@@ -168,6 +172,7 @@ final class MacSession {
                     // Only Akyba's own Tailscale reaches a tailnet name. A node that isn't up yet
                     // (signing in, or failed while the phone slept) is tried again with the Mac.
                     guard let session = await Tailnet.shared.urlSession() else {
+                        unanswered = false
                         if case .needsLogin = Tailnet.shared.state {
                             status = .offline(reason: String(localized: "Sign in to Tailscale in Add a Mac to reach this Mac."))
                         } else {
@@ -196,6 +201,7 @@ final class MacSession {
                 case .bytes(let pane, let bytes):
                     outputs[pane]?(bytes)
                 case .closed(let reason):
+                    unanswered = true
                     status = .offline(reason: reason)
                     attachments.connectionLost()
                 }

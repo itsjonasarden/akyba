@@ -250,7 +250,7 @@ extension MacScreen {
         default:
             // A repo with nothing running still shows, with its +, so an agent can start there.
             if nothingKnown, case .offline(let reason) = session.status {
-                Message(icon: "monitor", tint: theme.palette.inkFaint.color, title: String(localized: "Can't reach \(session.mac.name)"), words: reason + " " + String(localized: "Check that it's awake with Akyba open. This keeps trying.")) {
+                Message(icon: "monitor", tint: theme.palette.inkFaint.color, title: String(localized: "Can't reach \(session.mac.name)"), words: session.unanswered ? String(localized: "Check that it's awake, with Akyba open and phones on. This keeps trying.") : reason) {
                     Button(String(localized: "Try now"), action: session.retryNow).buttonStyle(.akyba)
                 }
             } else if nothingKnown, session.status == .connecting {
