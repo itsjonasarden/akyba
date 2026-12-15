@@ -432,7 +432,8 @@ private struct Welcome<Actions: View>: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .background(alignment: .topLeading) { mark(in: room.size) }
+            // Up to the screen's own edge, on a sideways phone too.
+            .background(alignment: .topLeading) { mark(in: CGSize(width: room.size.width + room.safeAreaInsets.trailing, height: room.size.height)) }
         }
     }
 
