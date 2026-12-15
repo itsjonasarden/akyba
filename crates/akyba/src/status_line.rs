@@ -2,7 +2,7 @@
 //! after each message) and turning it on and off in Claude Code's own settings.
 
 use std::io::Read as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use akyba_core::status_line;
 use serde_json::Value;
@@ -63,8 +63,14 @@ fn remember_status(input: &Value, now: u64) {
 /// is working draws its line far more often than this.
 const PLAN_LIMITS_FRESH_FOR: u64 = 10 * 60;
 
-fn plan_limits_path() -> Option<PathBuf> {
-    crate::settings::data_dir().map(|dir| dir.join("plan-limits.json"))
+/// Where an account's are kept: the main one's, or with its `folder` (`CLAUDE_CONFIG_DIR`) an added
+/// one's, which runs this same status line when it shares the main one's settings.
+fn plan_limits_path(folder: Option<&Path>) -> Option<PathBuf> {
+    let name = match folder.and_then(Path::file_name) {
+        Some(folder) => format!("plan-limits-{}.json", folder.to_string_lossy()),
+        None => "plan-limits.json".to_owned(),
+    };
+    crate::settings::data_dir().map(|dir| dir.join(name))
 }
 
 /// Keeps the plan's limits this session was handed, with when, for the usage card: they cost
@@ -74,14 +80,17 @@ fn remember_plan_limits(input: &Value, now: u64) {
     let Some(rate_limits) = input.get("rate_limits").filter(|_| !status_line::plan_limits(input).is_empty()) else {
         return;
     };
-    if let Some(path) = plan_limits_path() {
+    let folder = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
+    let main = std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".claude"));
+    if let Some(path) = plan_limits_path(folder.as_deref().filter(|folder| Some(*folder) != main.as_deref())) {
         let _ = std::fs::write(path, serde_json::json!({ "at": now, "rate_limits": rate_limits }).to_string());
     }
 }
 
-/// The plan's limits a status line was handed in the last few minutes, if any was.
-pub fn recent_plan_limits(now: u64) -> Option<Vec<akyba_core::usage::Limit>> {
-    let saved: Value = serde_json::from_str(&std::fs::read_to_string(plan_limits_path()?).ok()?).ok()?;
+/// The plan's limits a status line was handed in the last few minutes, if any was: the main
+/// account's, or those of the added one in `folder`.
+pub fn recent_plan_limits(folder: Option<&Path>, now: u64) -> Option<Vec<akyba_core::usage::Limit>> {
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(plan_limits_path(folder)?).ok()?).ok()?;
     let at = saved.get("at")?.as_u64()?;
     let limits = status_line::plan_limits(&saved);
     (now.saturating_sub(at) < PLAN_LIMITS_FRESH_FOR && !limits.is_empty()).then_some(limits)

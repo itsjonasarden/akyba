@@ -202,7 +202,7 @@ pub fn refresh(now: bool, cx: &mut App) {
                 // of date.
                 let codex = (akyba_core::codex_usage::read(&path, None), akyba_core::antigravity_usage::read(&path));
                 let now = u64::try_from(unix_now()).unwrap_or(0);
-                let main = match crate::status_line::recent_plan_limits(now) {
+                let main = match crate::status_line::recent_plan_limits(None, now) {
                     Some(limits) => (Some(Some(limits)), false, codex),
                     None if may_ask_claude => (Some(usage::read(&path, None)), true, codex),
                     // Asked a few minutes ago: what it said stands until the next question.
@@ -213,7 +213,9 @@ pub fn refresh(now: bool, cx: &mut App) {
                 let others: Vec<(Account, Asked)> = added
                     .into_iter()
                     .map(|(agent, id, folder)| {
+                        let handed = || crate::status_line::recent_plan_limits(Some(&folder), now);
                         let limits = match agent {
+                            Agent::Claude if let Some(limits) = handed() => Some(Some(limits)),
                             Agent::Claude if may_ask_claude => Some(usage::read(&path, Some(&folder))),
                             Agent::Codex => Some(akyba_core::codex_usage::read(&path, Some(&folder))),
                             _ => None,
