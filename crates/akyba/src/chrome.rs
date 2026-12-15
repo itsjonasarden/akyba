@@ -231,6 +231,16 @@ pub fn baseline_and_caps(style: akyba_design::TextStyle, line_height: Pixels, cx
     ((line_height - line.ascent - line.descent) / 2. + line.ascent, caps)
 }
 
+/// How far `letter`'s ink starts in from where it's set, at `size` and `weight`, and how far it
+/// reaches under the baseline: to line large letters up with what's under them, and to leave a set
+/// room under the last of some words.
+pub fn letter_edges(letter: char, size: Pixels, weight: FontWeight, cx: &App) -> (Pixels, Pixels) {
+    let text = cx.text_system();
+    let font = text.resolve_font(&gpui_kit::Font { weight, ..gpui_kit::font(look().sans) });
+    text.typographic_bounds(font, size, letter)
+        .map_or((px(0.), px(0.)), |ink| (ink.origin.x, (-ink.origin.y).max(px(0.))))
+}
+
 /// The widest digit's width in the theme's face at `style`'s size: a count's slot is this wide per
 /// digit, so counts line up from row to row whatever their digits (Rajdhani's 1 is narrower than its
 /// 3, and it has no tabular figures to fix that).
@@ -1257,12 +1267,14 @@ pub fn mark(height: f32) -> impl IntoElement {
 }
 
 /// Akyba's mark behind a whole window, very faint, as `akyba_core::onboarding::mark_behind` places
-/// it: both slabs one tone, drawn as shapes, so a window being resized doesn't keep a picture of
-/// each size.
+/// it: the short slab at half the tall one's strength, as in the logo. Drawn as shapes, so a window
+/// being resized doesn't keep a picture of each size.
 pub fn mark_behind() -> impl IntoElement {
     // The slabs' corners in the drawing, 500 by 496.
-    const SLABS: [[(f32, f32); 4]; 2] =
-        [[(0., 496.), (190., 0.), (310., 0.), (120., 496.)], [(265., 196.), (385., 196.), (500., 496.), (380., 496.)]];
+    const SLABS: [([(f32, f32); 4], akyba_design::Tone); 2] = [
+        ([(0., 496.), (190., 0.), (310., 0.), (120., 496.)], tone::BEHIND),
+        ([(265., 196.), (385., 196.), (500., 496.), (380., 496.)], tone::BEHIND_FAINT),
+    ];
     gpui_kit::canvas(
         |_, _, _| (),
         |window_bounds, (), window, _| {
@@ -1274,7 +1286,7 @@ pub fn mark_behind() -> impl IntoElement {
             let place = |(x, y): (f32, f32)| {
                 window_bounds.origin + gpui_kit::point(px(left + x * tall / 496.), px(top + y * tall / 496.))
             };
-            for [first, rest @ ..] in SLABS {
+            for ([first, rest @ ..], strength) in SLABS {
                 let mut fill = gpui_kit::PathBuilder::fill();
                 fill.move_to(place(first));
                 for corner in rest {
@@ -1282,7 +1294,7 @@ pub fn mark_behind() -> impl IntoElement {
                 }
                 fill.close();
                 if let Ok(path) = fill.build() {
-                    window.paint_path(path, theme::tone(tone::BEHIND));
+                    window.paint_path(path, theme::tone(strength));
                 }
             }
         },

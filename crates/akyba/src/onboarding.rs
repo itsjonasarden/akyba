@@ -724,8 +724,10 @@ impl Setup {
             }))
     }
 
-    /// The first screen: what Akyba is for, as large as the window takes, at its foot, and the way
-    /// on beside the words under it. Akyba's mark stands behind, faint.
+    /// The first screen: what Akyba is for, as large as the window takes, a line about it and the way
+    /// on, one column at the left. Measured from the headline's capitals to the button's foot it stands
+    /// a little under the window's middle, where it looks centred: so heavy a headline pulls the eye up.
+    /// Akyba's mark stands behind, faint.
     fn render_welcome(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let size = akyba_core::onboarding::headline_size(
             f32::from(window.viewport_size().width),
@@ -734,25 +736,39 @@ impl Setup {
             text::HERO_SMALL.size,
             text::HERO_LARGE.size,
         );
+        let line = px(size * text::HERO.line_height / text::HERO.size);
+        let (baseline, capitals) = chrome::baseline_and_caps(akyba_design::TextStyle { size, ..text::HERO }, line, cx);
+        // Each line starts where its first letter's ink does, on the sentence's and the button's edge.
+        let starts = |letter, weight| chrome::letter_edges(letter, px(size), weight, cx).0;
         let light = gpui_kit::HighlightStyle { font_weight: Some(FontWeight::LIGHT), ..Default::default() };
         let headline = div()
+            // Counted from its capitals' top, not its line's.
+            .mt(capitals - baseline)
             .text_size(px(size))
-            .line_height(px(size * text::HERO.line_height / text::HERO.size))
+            .line_height(line)
             .font_weight(FontWeight::SEMIBOLD)
             .whitespace_nowrap()
             .text_color(theme::color(color::INK))
-            .child(gpui_kit::StyledText::new("Run many\ncoding agents.").with_highlights([(0.."Run ".len(), light)]));
-        let foot = div()
-            .flex()
-            .items_end()
-            .justify_between()
-            .gap(len(space::SPACE_7))
             .child(
                 div()
-                    .min_w_0()
+                    .ml(-starts('R', FontWeight::LIGHT))
+                    .child(gpui_kit::StyledText::new("Run many").with_highlights([(0.."Run ".len(), light)])),
+            )
+            .child(div().ml(-starts('c', FontWeight::SEMIBOLD)).child("coding agents."));
+        let lead = px(text::LEAD.line_height);
+        let under = lead
+            - chrome::baseline_and_caps(text::LEAD, lead, cx).0
+            - chrome::letter_edges('y', px(text::LEAD.size), FontWeight::NORMAL, cx).1;
+        let rest = div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(WELCOME_BUTTON_GAP) - under)
+            .child(
+                div()
                     .max_w(px(akyba_design::size::DIALOG_SMALL))
                     .text_scale(text::LEAD)
-                    .line_height(px(text::LEAD.line_height))
+                    .line_height(lead)
                     .text_color(theme::color(color::INK_BODY))
                     .child("Akyba shows them side by side, and tells you when one needs you."),
             )
@@ -762,20 +778,35 @@ impl Setup {
         self.frame(cx)
             .flex()
             .flex_col()
-            .justify_end()
-            .gap(len(space::SPACE_6))
-            .p(px(WELCOME_MARGIN))
+            .px(px(WELCOME_MARGIN))
             .child(chrome::mark_behind())
-            .child(rising("welcome-headline", headline, 0., self.entrance))
-            .child(rising("welcome-foot", foot, 50., self.entrance))
+            .child(free_room(57.))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .flex_col()
+                    .gap(len(space::SPACE_6))
+                    .child(rising("welcome-headline", headline, 0., self.entrance))
+                    .child(rising("welcome-rest", rest, 50., self.entrance)),
+            )
+            .child(free_room(43.))
             .into_any_element()
     }
 }
 
-/// The window the welcome's headline is `text::HERO` in, and how far its words stand from the
-/// window's edges.
+/// `share` of a column's free height, left empty.
+fn free_room(share: f32) -> gpui_kit::Div {
+    let mut room = div().flex_basis(px(0.));
+    room.style().flex_grow = Some(share);
+    room
+}
+
+/// The window the welcome's headline is `text::HERO` in, how far its words stand from the window's
+/// left edge, and how far the button is under the last letters.
 const WELCOME_WINDOW: f32 = 1200.;
 const WELCOME_MARGIN: f32 = 56.; // off-scale: the headline's own margin, half its size
+const WELCOME_BUTTON_GAP: f32 = 32.; // off-scale: between SPACE_6 and SPACE_7, for type this large
 
 /// `element` fading in as it rises 10px, over 450ms, `after` that many milliseconds; just there when
 /// it's `Still`.
