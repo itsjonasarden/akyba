@@ -256,7 +256,7 @@ fn serve(cx: &mut App) -> Status {
                 listing.push_tick(cx);
                 listing.advertise(cx);
                 // A QR code showing an expired code is drawn again, with the next one.
-                if listing.code.borrow().stale(crate::worktrees_view::now()) {
+                if listing.code.borrow_mut().expire(crate::worktrees_view::now()) {
                     cx.refresh_windows();
                 }
             });
