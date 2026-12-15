@@ -944,7 +944,8 @@ pub fn window_size() -> gpui_kit::Size<gpui_kit::Pixels> {
 /// would do, and as many pictures along the way as asked for, in points from the window's top left.
 /// `wait 2`, `move 390,600`, `click 390,600` (`rclick`, `double`, `cmd-click`, `shift-click`, `alt-click`),
 /// `press 390,600` and `release 390,600` (a drag, with `pull 390,700` between), `scroll 390,600 0,-300`,
-/// `key cmd-shift-p`, `type fix login`, `run History` (a palette command), `shot /tmp/a.png`, `quit`.
+/// `key cmd-shift-p`, `type fix login`, `run History` (a palette command), `drop 390,600 /tmp/a|/tmp/b` (files
+/// from Finder), `clip text hello` (see `step_clipboard`), `shot /tmp/a.png`, `quit`.
 fn run_steps(window: &mut Window, cx: &mut gpui_kit::App) {
     let Ok(steps) = std::env::var("AKYBA_STEPS") else { return };
     let handle = window.window_handle();
@@ -1057,8 +1058,52 @@ fn one_step(what: &str, rest: &str, window: &mut Window, cx: &mut gpui_kit::App)
             Some((_, _, action)) => window.dispatch_action(action, cx),
             None => eprintln!("step: no command named {rest:?}"),
         },
+        "drop" => {
+            let Some(position) = step_point(first) else {
+                eprintln!("step: no point in {what} {rest}");
+                return;
+            };
+            let paths = gpui_kit::ExternalPaths(second.split('|').map(std::path::PathBuf::from).collect());
+            for event in [
+                gpui_kit::FileDropEvent::Entered { position, paths },
+                gpui_kit::FileDropEvent::Pending { position },
+                gpui_kit::FileDropEvent::Submit { position },
+            ] {
+                window.dispatch_event(PlatformInput::FileDrop(event), cx);
+                // What takes a drop is known once the drag is drawn over it.
+                window.draw(cx).clear(cx);
+            }
+        }
+        "clip" => step_clipboard(first, second, cx),
         "shot" => step_shot(rest, window, cx),
         _ => eprintln!("step: unknown {what:?}"),
+    }
+}
+
+/// Puts something on the run's own clipboard, as another app would (`clip text hello`, `clip image
+/// /tmp/a.png`, `clip files /tmp/a.csv|/tmp/b`), or writes its text to a file (`clip save /tmp/a`).
+fn step_clipboard(what: &str, rest: &str, cx: &mut gpui_kit::App) {
+    use gpui_kit::{ClipboardEntry, ClipboardItem};
+    match what {
+        "text" => cx.write_to_clipboard(ClipboardItem::new_string(rest.to_owned())),
+        "image" => match std::fs::read(rest) {
+            Ok(bytes) => {
+                let image = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, bytes);
+                cx.write_to_clipboard(ClipboardItem::new_image(&image));
+            }
+            Err(error) => eprintln!("step: can't read {rest}: {error}"),
+        },
+        "files" => {
+            let paths = gpui_kit::ExternalPaths(rest.split('|').map(std::path::PathBuf::from).collect());
+            cx.write_to_clipboard(ClipboardItem { entries: vec![ClipboardEntry::ExternalPaths(paths)] });
+        }
+        "save" => {
+            let text = cx.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
+            if let Err(error) = std::fs::write(rest, text) {
+                eprintln!("step: can't write {rest}: {error}");
+            }
+        }
+        _ => eprintln!("step: unknown clip {what:?}"),
     }
 }
 
