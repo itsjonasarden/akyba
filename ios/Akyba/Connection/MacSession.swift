@@ -108,14 +108,17 @@ final class MacSession {
     /// Registers this phone for pushes; told when the Mac welcomes it.
     @ObservationIgnored weak var pushes: PushRegistrar?
     @ObservationIgnored private var socket: (any MacLink)?
+    /// What to connect through instead of the network, for tests.
+    @ObservationIgnored private let link: (any MacLink)?
     @ObservationIgnored private var loop: Task<Void, Never>?
     /// Who draws each open pane's bytes.
     @ObservationIgnored private var outputs: [String: (Data) -> Void] = [:]
     /// The panes open and the size asked for, to open again after a reconnect.
     @ObservationIgnored private var open: [String: (cols: Int, rows: Int)] = [:]
 
-    init(mac: SavedMac, tokens: TokenStoring) {
+    init(mac: SavedMac, tokens: TokenStoring, link: (any MacLink)? = nil) {
         self.mac = mac
+        self.link = link
         self.tokens = tokens
         pairingCode = mac.code
         attachments.send = { [weak self] message in self?.send(message) }
@@ -160,7 +163,9 @@ final class MacSession {
         var backoff = Backoff()
         while !Task.isCancelled {
             let socket: any MacLink
-            if mac.isDemo {
+            if let link {
+                socket = link
+            } else if mac.isDemo {
                 socket = DemoMac()
             } else {
                 guard let url = mac.socketURL else {
@@ -226,8 +231,8 @@ final class MacSession {
         case .welcome(let name, let machine):
             macName = name
             self.machine = machine
-            if statsWatchers > 0 { send(.stats(watch: true)) }
             status = .connected
+            if statsWatchers > 0 { send(.stats(watch: true)) }
             pushes?.connected(self)
             activity.pushes = pushes
             // Open again what was open before the connection dropped.
@@ -244,7 +249,7 @@ final class MacSession {
         case .unpaired:
             tokens.delete(for: mac.id)
             status = .waitingForAllow
-            send(.pair(name: UIDevice.current.name, code: pairingCode))
+            if let socket { Task { await greet(socket) } }
         case .panes(let repos, let panes, let agents, let defaultAgent, let accounts):
             self.repos = repos
             self.accounts = accounts
@@ -469,8 +474,10 @@ final class MacSession {
         send(.conversation(pane: pane, before: before))
     }
 
+    /// Only a Mac that has welcomed this phone hears it: said before the token is, anything else is
+    /// answered as from a stranger, and the token would be thrown away for nothing.
     private func send(_ message: PhoneMessage) {
-        guard let socket else { return }
+        guard let socket, status == .connected else { return }
         Task { await socket.send(message) }
     }
 
