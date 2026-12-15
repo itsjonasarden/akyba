@@ -58,7 +58,7 @@ struct SettingsScreen: View {
                     VStack(spacing: 0) {
                         // Back to the Macs, where the list opens the first one and the tour starts on it.
                         Button { tourDone = false; dismiss() } label: {
-                            SettingRow(title: String(localized: "Take the tour"), detail: String(localized: "Shows on your Mac's screen")) {
+                            SettingRow(title: String(localized: "Take the tour"), detail: String(localized: "Shows you around a Mac's page")) {
                                 AkybaIcon(name: "chevron-right", size: IconSize.inline).foregroundStyle(theme.palette.inkFaint.color)
                             }
                             .contentShape(Rectangle())
