@@ -398,7 +398,15 @@ struct ProtocolTests {
         #expect(OpenedFiles.fileName("Image #1", for: png) == "Image #1.png")
         #expect(OpenedFiles.fileName("shot.png", for: png) == "shot.png")
         #expect(OpenedFiles.fileName("Image #2", for: Data([0xFF, 0xD8, 0xFF, 0xE0])) == "Image #2.jpg")
-        #expect(OpenedFiles.fileName("notes", for: Data("hello".utf8)) == "notes")
+    }
+
+    @Test func namesCodeSoQuickLookShowsItsText() {
+        let text = Data("export const total = 3\n".utf8)
+        // .ts is also a video stream's ending.
+        #expect(OpenedFiles.fileName("filter.ts", for: text) == "filter.ts.txt")
+        #expect(OpenedFiles.fileName("Makefile", for: text) == "Makefile.txt")
+        #expect(OpenedFiles.fileName("data.json", for: Data("{}".utf8)) == "data.json")
+        #expect(OpenedFiles.fileName("clip.ts", for: Data([0x47, 0x00, 0x11, 0x10])) == "clip.ts")
     }
 
     @Test func opensALocalServerThroughTheTailnet() throws {

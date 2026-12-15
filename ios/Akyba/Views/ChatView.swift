@@ -1,5 +1,6 @@
 import QuickLook
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A pane's conversation, drawn here from the agent's own record rather than mirrored from its
 /// terminal: your messages, the agent's answers in markdown, and its steps as quiet one-line rows.
@@ -473,11 +474,20 @@ enum OpenedFiles {
     }
 
     /// The name with an extension Quick Look can go by: a picture pasted into Claude Code is named
-    /// "Image #1", without one, and Quick Look shows such a file as unknown data.
+    /// "Image #1", without one, and Quick Look shows such a file as unknown data. Code it doesn't know
+    /// (`.rs`, `.vue`), or takes for something else (`.ts` is also a video), is shown as the text it is.
     static func fileName(_ name: String, for data: Data) -> String {
         let name = name.isEmpty ? "File" : name.replacingOccurrences(of: "/", with: "-")
+        if kind(of: data) == nil, isText(data), UTType(filenameExtension: (name as NSString).pathExtension)?.conforms(to: .text) != true {
+            return name + ".txt"
+        }
         guard (name as NSString).pathExtension.isEmpty, let kind = kind(of: data) else { return name }
         return name + "." + kind
+    }
+
+    /// Whether these bytes read as text: valid UTF-8 without a zero byte.
+    private static func isText(_ data: Data) -> Bool {
+        !data.isEmpty && !data.contains(0) && String(data: data, encoding: .utf8) != nil
     }
 
     /// What the first bytes say the file is.
