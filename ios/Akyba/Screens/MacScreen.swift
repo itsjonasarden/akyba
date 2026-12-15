@@ -310,8 +310,9 @@ struct PaneLink: Hashable {
     let id: String
 }
 
-/// A repo's panes, under its name and its +. With groups, the panes sit under their group's
-/// line, Ungrouped first, as the Mac's sidebar lists them; its pull requests fold at the bottom.
+/// A repo's panes, under its name and its +. The panes sit under their group's line, Ungrouped
+/// first and always there (as on the Mac, a pane in no group is in Ungrouped), as the Mac's
+/// sidebar lists them; its pull requests fold at the bottom.
 private struct RepoCard: View {
     @Environment(\.theme) private var theme
     @Environment(\.shownPaneID) private var shownPaneID
@@ -347,16 +348,10 @@ private struct RepoCard: View {
             // The + glyph's own edge in line with the rows' pull requests and counts under it.
             .padding(.trailing, Spacing.edge - (Size.target - IconSize.control) / 2 - 2)
             .frame(minHeight: 48)
-            if repo.groups.isEmpty {
-                rows(panes)
-            } else {
-                let ungrouped = panes.filter { pane in pane.group == nil || !repo.groups.contains { $0.id == pane.group } }
-                if !ungrouped.isEmpty {
-                    section(id: nil, name: String(localized: "Ungrouped"), icon: "inbox", panes: ungrouped)
-                }
-                ForEach(repo.groups) { group in
-                    section(id: group.id, name: group.name, icon: "layers", panes: panes.filter { $0.group == group.id })
-                }
+            let ungrouped = panes.filter { pane in pane.group == nil || !repo.groups.contains { $0.id == pane.group } }
+            section(id: nil, name: String(localized: "Ungrouped"), icon: "inbox", panes: ungrouped)
+            ForEach(repo.groups) { group in
+                section(id: group.id, name: group.name, icon: "layers", panes: panes.filter { $0.group == group.id })
             }
             if repo.pullRequests {
                 Hairline()
