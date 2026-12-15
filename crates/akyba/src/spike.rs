@@ -717,6 +717,9 @@ fn click(at: &str, times: usize, window: &mut Window, cx: &mut Context<Workspace
             window.dispatch_event(gpui_kit::PlatformInput::MouseMove(event), cx);
         });
         cx.background_executor().timer(Duration::from_millis(80)).await;
+        // A hidden window gets no frames from macOS: drawn here, what shows only under the pointer
+        // (a tab's ✕) is there to be clicked.
+        let _ = cx.update(|window, cx| window.draw(cx).clear(cx));
         for click_count in 1..=times {
             let _ = cx.update(|window, cx| {
                 let button = gpui_kit::MouseButton::Left;
