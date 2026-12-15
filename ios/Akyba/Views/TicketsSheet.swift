@@ -5,7 +5,7 @@ import SwiftUI
 /// starts by default, a long press another.
 struct TicketsSheet: View {
     @Environment(\.theme) private var theme
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeSheet) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var search = ""
     let repo: Repo
@@ -66,10 +66,6 @@ struct TicketsSheet: View {
             }
         }
         .background(theme.palette.ground.color)
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .presentationCornerRadius(0)
-        .presentationBackground(theme.palette.ground.color)
         .onAppear {
             session.askTickets(repo.id)
         }

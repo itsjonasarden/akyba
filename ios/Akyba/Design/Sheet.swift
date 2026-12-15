@@ -1,0 +1,114 @@
+import SwiftUI
+
+extension EnvironmentValues {
+    /// Closes the Akyba sheet a view is in (`akybaSheet`); nothing outside one.
+    @Entry var closeSheet: () -> Void = {}
+}
+
+extension View {
+    /// Akyba's own sheet over this view while `isPresented`: risen from the bottom, flush with the
+    /// screen's edges and bottom, square, with a grabber to swipe it down by. It's as tall as what
+    /// it holds, which scrolls past 85% of the screen; a `tall` one, which scrolls by itself (a
+    /// list with its own search), takes that height at once.
+    func akybaSheet(isPresented: Binding<Bool>, tall: Bool = false, @ViewBuilder content: @escaping () -> some View) -> some View {
+        modifier(SheetHost(shown: isPresented.wrappedValue, tall: tall, close: { isPresented.wrappedValue = false }, sheet: content))
+    }
+
+    /// The same, for as long as `item` has a value, made from it.
+    func akybaSheet<Item, Sheet: View>(item: Binding<Item?>, tall: Bool = false, @ViewBuilder content: @escaping (Item) -> Sheet) -> some View {
+        modifier(SheetHost(shown: item.wrappedValue != nil, tall: tall, close: { item.wrappedValue = nil }) {
+            if let value = item.wrappedValue { content(value) }
+        })
+    }
+}
+
+private struct SheetHost<Sheet: View>: ViewModifier {
+    let shown: Bool
+    let tall: Bool
+    let close: () -> Void
+    @ViewBuilder let sheet: () -> Sheet
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if shown {
+                    SheetFrame(tall: tall, close: close, content: sheet)
+                }
+            }
+            .animation(.snappy(duration: 0.25), value: shown)
+    }
+}
+
+/// The sheet itself: the screen dimmed above it, then the grabber and what it holds on the raised
+/// surface, its fill running on under the home indicator.
+private struct SheetFrame<Content: View>: View {
+    @Environment(\.theme) private var theme
+    let tall: Bool
+    let close: () -> Void
+    @ViewBuilder let content: () -> Content
+    @State private var drag: CGFloat = 0
+    @State private var height: CGFloat = 0
+
+    /// The share of the screen a sheet goes up to.
+    private static var most: CGFloat { 0.85 }
+
+    var body: some View {
+        GeometryReader { root in
+            let room = root.size.height * Self.most - Grabber.height
+            ZStack(alignment: .bottom) {
+                Color.black.opacity(0.55)
+                    .ignoresSafeArea()
+                    .onTapGesture(perform: close)
+                    .accessibilityLabel(Text("Close"))
+                    .accessibilityAddTraits(.isButton)
+                    .transition(.opacity)
+                VStack(spacing: 0) {
+                    Grabber()
+                        .gesture(
+                            DragGesture()
+                                .onChanged { drag = $0.translation.height }
+                                .onEnded { value in
+                                    if value.translation.height > 80 { close() }
+                                    drag = 0
+                                }
+                        )
+                    if tall {
+                        content().frame(height: room)
+                    } else {
+                        ScrollView {
+                            content().onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .frame(height: min(height, room))
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .background {
+                    Rectangle().fill(theme.palette.surfaceRaised.color).ignoresSafeArea(edges: .bottom)
+                }
+                .overlay(alignment: .top) {
+                    Rectangle().fill(Color.tone(Line.control)).frame(height: 1)
+                }
+                .offset(y: max(drag, 0))
+                .environment(\.closeSheet, close)
+                .accessibilityAddTraits(.isModal)
+                .accessibilityAction(.escape, close)
+                .transition(.move(edge: .bottom))
+            }
+        }
+    }
+}
+
+/// The bar a sheet is swiped down by, in a strip as wide as the sheet so a thumb finds it.
+private struct Grabber: View {
+    static let height: CGFloat = 20
+
+    var body: some View {
+        Rectangle()
+            .fill(Color.tone(Tone.strong))
+            .frame(width: 36, height: 4)
+            .frame(maxWidth: .infinity, minHeight: Self.height)
+            .contentShape(Rectangle())
+            .accessibilityHidden(true)
+    }
+}

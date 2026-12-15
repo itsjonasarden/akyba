@@ -95,7 +95,7 @@ private struct MacScreenEvents: ViewModifier {
 extension MacScreen {
     @ViewBuilder fileprivate func events(_ content: some View) -> some View {
         content
-        .sheet(isPresented: $statsShown) { MacStatsSheet(session: session) }
+        .akybaSheet(isPresented: $statsShown) { MacStatsSheet(session: session) }
         .navigationDestination(isPresented: $automationsShown) {
             AutomationsScreen(session: session) { pane in
                 automationsShown = false
@@ -130,10 +130,10 @@ extension MacScreen {
             }
         }
         .fullScreenCover(item: $simulator) { SimulatorScreen(session: session, simulator: $0) }
-        .sheet(item: $naming) { naming in
+        .akybaSheet(item: $naming) { naming in
             GroupNameSheet(naming: naming, session: session)
         }
-        .sheet(item: $ticketsOf) { repo in
+        .akybaSheet(item: $ticketsOf, tall: true) { repo in
             TicketsSheet(repo: repo, session: session) { model.opened = PaneLink(id: $0) }
         }
         .task {

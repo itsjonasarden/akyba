@@ -4,7 +4,7 @@ import SwiftUI
 /// come from (the agent's own, the project's, yours, plugins'). Picking one puts it in the box.
 struct CommandsSheet: View {
     @Environment(\.theme) private var theme
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeSheet) private var dismiss
     @State private var search = ""
     @FocusState private var searching: Bool
     let commands: [SlashCommands.Command]
@@ -46,11 +46,6 @@ struct CommandsSheet: View {
             }
         }
         .background(theme.palette.ground.color)
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        // Square and opaque, as Akyba's own sheets, not iOS's rounded glass.
-        .presentationCornerRadius(0)
-        .presentationBackground(theme.palette.ground.color)
     }
 
     private static let sections: [(source: String, title: String)] = [

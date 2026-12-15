@@ -191,23 +191,19 @@ struct PaneScreen: View {
                 Rectangle().strokeBorder(theme.palette.blue.color, lineWidth: 2).ignoresSafeArea().allowsHitTesting(false)
             }
         }
-        .sheet(isPresented: $listsAgents) {
+        .akybaSheet(isPresented: $listsAgents, tall: true) {
             SubagentsSheet(pane: model.paneID, agents: session.conversations[model.paneID]?.agents ?? [], session: session) { path in
                 listsAgents = false
                 session.openFile(path, in: model.paneID)
             }
         }
-        .sheet(item: $agentsShown) { agent in
+        .akybaSheet(item: $agentsShown, tall: true) { agent in
             NavigationStack {
                 SubagentScreen(pane: model.paneID, agent: agent, session: session) { path in
                     agentsShown = nil
                     session.openFile(path, in: model.paneID)
                 }
             }
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
-            .presentationCornerRadius(0)
-            .presentationBackground(theme.palette.ground.color)
         }
         .onChange(of: session.notice) { _, notice in
             if notice != nil { Task { try? await Task.sleep(for: .seconds(4)); session.notice = nil } }

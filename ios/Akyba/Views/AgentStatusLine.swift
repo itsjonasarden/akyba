@@ -96,10 +96,6 @@ struct SubagentsSheet: View {
             }
             .background(theme.palette.ground.color)
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .presentationCornerRadius(0)
-        .presentationBackground(theme.palette.ground.color)
     }
 }
 

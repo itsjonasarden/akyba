@@ -152,7 +152,7 @@ struct PullRequestRow: View {
 /// Asks for a group's name: a new group, or a new name for one.
 struct GroupNameSheet: View {
     @Environment(\.theme) private var theme
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeSheet) private var dismiss
     @State private var text = ""
     @FocusState private var focused: Bool
     let naming: Naming
@@ -174,12 +174,6 @@ struct GroupNameSheet: View {
                 .padding(.top, Spacing.between)
         }
         .padding(Spacing.edge)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(theme.palette.ground.color)
-        .presentationDetents([.height(220)])
-        .presentationDragIndicator(.visible)
-        .presentationCornerRadius(0)
-        .presentationBackground(theme.palette.ground.color)
         .onAppear {
             text = naming.current
             focused = true
