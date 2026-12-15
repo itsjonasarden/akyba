@@ -177,13 +177,17 @@ impl TicketsView {
     ) -> AnyElement {
         let (picked, url) = (ticket.clone(), ticket.url.clone());
         let group = gpui_kit::SharedString::from(format!("ticket-{}", ticket.id));
+        // The square hangs off the title, centred on the capitals of its first line, so a title
+        // that wraps keeps its square by its first words; its column stays empty for it.
+        let (baseline, caps) = chrome::baseline_and_caps(text::LABEL, px(text::BODY.line_height), cx);
+        let mark_top = baseline - caps / 2. - px(akyba_design::size::DOT_LARGE / 2.);
         div()
             .id(gpui_kit::SharedString::from(format!("panel-ticket-{}", ticket.id)))
             .group(group.clone())
             .flex()
-            // The square centred on the ticket's two lines, as every list's state square is.
-            .items_center()
-            .gap(len(space::SPACE_2))
+            .items_start()
+            // As far from its words as every list's state square (Waiting for you).
+            .gap(len(space::SPACE_3))
             .px(len(space::SPACE_2))
             .pt(len(space::SPACE_2))
             // off-scale: Rajdhani leaves more room above its capitals than its words use below, so
@@ -192,7 +196,7 @@ impl TicketsView {
             .rounded(theme::corner(radius::RADIUS_SM))
             .cursor_pointer()
             .hover(|s| s.bg(theme::fill_hover()))
-            .child(status_dot(ticket))
+            .child(div().flex_none().w(px(akyba_design::size::DOT_LARGE)))
             .child(
                 div()
                     .flex_1()
@@ -200,21 +204,20 @@ impl TicketsView {
                     .flex()
                     .flex_col()
                     .gap(len(space::SPACE_0))
+                    // The id small and faint over the title, a step under its status's heading.
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(len(space::SPACE_2))
                             .text_scale(text::MICRO)
-                            .font_family(akyba_design::font::MONO)
-                            .text_color(theme::color(color::INK_MUTED))
+                            .text_color(theme::color(color::INK_FAINT))
                             .child(ticket.key().to_owned())
                             .when(running, |line| {
                                 line.child(
                                     div()
                                         .flex()
                                         .gap(len(space::SPACE_1))
-                                        .font_family(akyba_design::look().sans)
                                         .text_color(theme::word(color::BLUE))
                                         .child(div().text_color(theme::color(color::BLUE)).child("●"))
                                         .child("agent running"),
@@ -223,14 +226,24 @@ impl TicketsView {
                     )
                     .child(
                         div()
+                            .relative()
                             .text_scale(text::LABEL)
                             .line_height(px(text::BODY.line_height))
                             .text_color(theme::color(color::INK))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(mark_top)
+                                    .right_full()
+                                    .mr(len(space::SPACE_3))
+                                    .child(status_dot(ticket)),
+                            )
                             .child(ticket.title.clone()),
                     ),
             )
             .child(
                 chrome::icon_button(gpui_kit::SharedString::from(format!("open-{}", ticket.id)), "external-link", true)
+                    .self_center()
                     .invisible()
                     .group_hover(group, gpui_kit::Styled::visible)
                     .tooltip(move |window, cx| {
@@ -337,6 +350,8 @@ impl TicketsView {
         cx: &mut Context<Self>,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
         for (status, group) in tracker::by_status(tickets) {
+            // The status a level above its issues, as the sidebar's Groups heads its rows: its
+            // name in capitals, muted and medium, its count fainter.
             list = list.child(
                 div()
                     .flex()
@@ -347,9 +362,9 @@ impl TicketsView {
                     .px(len(space::SPACE_2))
                     .text_scale(text::MICRO)
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme::color(color::INK_FAINT))
+                    .text_color(theme::color(color::INK_MUTED))
                     .child(status.to_uppercase())
-                    .child(group.len().to_string()),
+                    .child(div().text_color(theme::color(color::INK_FAINT)).child(group.len().to_string())),
             );
             for ticket in group {
                 list = list.child(Self::render_ticket(ticket, running.contains(ticket.key()), state_name.clone(), cx));
