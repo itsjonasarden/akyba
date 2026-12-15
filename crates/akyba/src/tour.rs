@@ -630,7 +630,12 @@ fn callout(title: &'static str, body: &'static str, at: Option<(usize, usize, Sh
                         .child(title),
                 )
                 .children(at.map(|_| {
+                    // Its x as far in from the card's right edge as the words are from its left,
+                    // centred on the title's line: the button's room round its icon hangs outside.
                     chrome::icon_button("tour-skip", "x", true)
+                        .m(len(-(chrome::CONTROL_HEIGHT - akyba_design::icon::MD) / 2.))
+                        // The x is smaller than its icon's box.
+                        .right(px(-2.)) // off-scale: measured at 2x
                         .tooltip(chrome::tip("Skip tour"))
                         .on_click(|_, window, _| stop(window))
                 })),
