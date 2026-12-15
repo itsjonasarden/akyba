@@ -881,7 +881,7 @@ private struct LimitStrip: View {
             if let first = limit.to.first {
                 HStack(spacing: Spacing.between) {
                     Button(String(localized: "Continue in \(first.name)")) { carryOn(first.id) }
-                        .buttonStyle(.akybaCompact)
+                        .buttonStyle(ChromeButtonStyle(kind: .compact, accent: !first.startsNew))
                     if limit.to.count > 1 {
                         MenuButton(testName: "limit", accessibilityLabel: String(localized: "Others that can continue")) { others } label: {
                             AkybaIcon(name: "chevron-down", size: IconSize.inline)
@@ -891,13 +891,19 @@ private struct LimitStrip: View {
                     }
                     Spacer(minLength: 0)
                     if limit.used != nil {
-                        Button(String(localized: "Not now"), action: notNow).buttonStyle(.akybaCompact)
+                        // Its words end on the card's inset, as the lines above do.
+                        Button(String(localized: "Not now"), action: notNow)
+                            .buttonStyle(.akybaQuiet)
+                            .padding(.trailing, -Spacing.iconGap)
                     }
                 }
             }
         }
         .padding(.horizontal, Spacing.edge)
-        .padding(.vertical, Spacing.between)
+        // Rajdhani's line holds more room above its capitals, as in a row (`PaneRow`); a button's
+        // edge sits as far from the foot as from the sides.
+        .padding(.top, 11)
+        .padding(.bottom, limit.to.isEmpty ? 13 : Spacing.edge)
         .panel()
     }
 
