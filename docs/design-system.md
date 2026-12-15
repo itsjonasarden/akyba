@@ -80,7 +80,7 @@ In Rust, `Look` holds a theme's choices and each control is an enum (`akyba_desi
 
 ## The iPhone's scales
 
-The iPhone app uses the same colours, tones and theme, from the same file. Being touched rather than pointed at, it has its own scales under `phone` in `design/tokens.json`: spacing on Apple's 4-point grid (`tight` 4, `gap` 8, `row` 12, `edge` 16, `group` 24, `section` 32), type (title 20, name 17, body 16, secondary 14, label 13 in capitals), icons (16 inline, 20 in buttons, 56 for a screen's one picture), cuts (panels 12, controls 8, compact 6) and heights (header 52, rows, buttons and touch targets 44, compact buttons 32). `scripts/ios-tokens.mjs` writes them as Swift, and the phone's components are named after `chrome.rs`'s.
+The iPhone app uses the same colours, tones and theme, from the same file. Being touched rather than pointed at, it has its own scales under `phone` in `design/tokens.json`: spacing on Apple's 4-point grid (`tight` 4, `gap` 8, `row` 12, `edge` 16, `group` 24, `section` 32), type (title 20, name 17, body 16, secondary 14, label 13 in capitals), icons (16 inline, 20 in buttons, 56 for a screen's one picture) and heights (header 52, rows, buttons and touch targets 44, compact buttons 32). `scripts/ios-tokens.mjs` writes them as Swift, and the phone's components are named after `chrome.rs`'s.
 
 ## Mac and iPhone
 

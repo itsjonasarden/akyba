@@ -53,7 +53,7 @@ private struct TourOverlay: View {
         let lit = area
         let below = lit.maxY + 200 < size.height
         ZStack(alignment: .topLeading) {
-            // Everything but the lit part dims, its cut corner included.
+            // Everything but the lit part dims.
             Path { path in
                 path.addRect(CGRect(origin: .zero, size: size))
                 path.addRect(lit)
@@ -110,8 +110,8 @@ private struct TourOverlay: View {
             .padding(.top, 2)
         }
         .padding(Spacing.edge)
-        .background(CutCorner(cut: theme.panelCut).fill(theme.palette.surfaceRaised.color))
-        .overlay(CutCorner(cut: theme.panelCut).strokeBorder(Color.tone(Line.control), lineWidth: 1))
+        .background(Rectangle().fill(theme.palette.surfaceRaised.color))
+        .overlay(Rectangle().strokeBorder(Color.tone(Line.control), lineWidth: 1))
         .overlay(alignment: below ? .topLeading : .bottomLeading) {
             // The arrow, pointing at the lit part from the card's edge.
             Triangle(up: below)

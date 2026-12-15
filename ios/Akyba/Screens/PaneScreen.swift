@@ -717,7 +717,7 @@ private struct Composer: View {
             }
         }
         .frame(minHeight: Size.button)
-        .panel(cut: theme.controlCut)
+        .panel()
     }
 }
 
@@ -823,7 +823,7 @@ private struct AttachmentChip: View {
         .textStyle(.secondary)
         .chip()
         .padding(.horizontal, 2)
-        .panel(cut: theme.controlCut)
+        .panel()
         .overlay(alignment: .bottomLeading) {
             if let progress = item.progress {
                 GeometryReader { box in

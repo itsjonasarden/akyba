@@ -25,14 +25,7 @@ enum Theme: String, CaseIterable, Identifiable, Sendable {
     var fontName: String { "Rajdhani-Medium" }
     var strongFontName: String { "Rajdhani-SemiBold" }
     var boldFontName: String { "Rajdhani-Bold" }
-    var monoFontName: String { "JetBrainsMonoRoman-Regular" }
-
-    /// How far a corner is cut along each edge: panels, sheets and menus; buttons and fields; compact
-    /// buttons. Always the top right, as on the Mac.
-    var panelCut: CGFloat { 12 }
-    var controlCut: CGFloat { 8 }
-    var compactCut: CGFloat { 6 }
-}
+    var monoFontName: String { "JetBrainsMonoRoman-Regular" }}
 
 extension TokenColor {
     /// The colour in the current appearance.

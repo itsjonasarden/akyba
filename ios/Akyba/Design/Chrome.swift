@@ -5,39 +5,13 @@ import SwiftUI
 
 // MARK: Surfaces
 
-/// A rectangle with its top right corner cut `cut` points along each edge: Cyberdeck's one cut,
-/// on panels, buttons and fields alike.
-struct CutCorner: InsettableShape {
-    var cut: CGFloat
-    var inset: CGFloat = 0
-
-    func path(in rect: CGRect) -> Path {
-        let rect = rect.insetBy(dx: inset, dy: inset)
-        // The cut shrinks with the inset, so a stroke drawn inside follows the fill's edge.
-        let cut = max(cut - inset * 0.41, 0)
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX - cut, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + cut))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-        path.closeSubpath()
-        return path
-    }
-
-    func inset(by amount: CGFloat) -> CutCorner {
-        CutCorner(cut: cut, inset: inset + amount)
-    }
-}
-
 private struct PanelModifier: ViewModifier {
     @Environment(\.theme) private var theme
     let ring: Color?
-    let cut: CGFloat?
     var raised = false
 
     func body(content: Content) -> some View {
-        let shape = CutCorner(cut: cut ?? theme.panelCut)
+        let shape = Rectangle()
         content
             .background(raised ? theme.palette.surfaceRaised.color : theme.palette.surface.color, in: shape)
             .overlay(shape.strokeBorder(ring ?? .tone(Line.card), lineWidth: 1))
@@ -46,16 +20,16 @@ private struct PanelModifier: ViewModifier {
 }
 
 extension View {
-    /// A panel: the surface with its edge, its top right cut. `ring` colours the edge with a
-    /// state (the open pane's terminal).
-    func panel(ring: Color? = nil, cut: CGFloat? = nil) -> some View {
-        modifier(PanelModifier(ring: ring, cut: cut))
+    /// A panel: the surface with its edge, square. `ring` colours the edge with a state (the open
+    /// pane's terminal).
+    func panel(ring: Color? = nil) -> some View {
+        modifier(PanelModifier(ring: ring))
     }
 
     /// What floats above the rest (menus, sheets, questions): the raised surface with a control's
     /// stronger edge, as the Mac's `chrome::floating` draws it.
     func floating() -> some View {
-        modifier(PanelModifier(ring: .tone(Line.control), cut: nil, raised: true))
+        modifier(PanelModifier(ring: .tone(Line.control), raised: true))
     }
 }
 
@@ -150,7 +124,7 @@ struct StateMark: View, @MainActor Equatable {
 
 // MARK: Buttons
 
-/// Akyba's button: an outline with its top right cut. The primary one blue, a destructive one red,
+/// Akyba's button: a square outline. The primary one blue, a destructive one red,
 /// a compact one shorter for inside a row.
 struct ChromeButtonStyle: ButtonStyle {
     enum Kind {
@@ -175,7 +149,7 @@ struct ChromeButtonStyle: ButtonStyle {
         case .danger: (palette.red.color, .clear, palette.red.color)
         case .normal, .compact: (.tone(Line.control), .clear, palette.ink.color)
         }
-        let shape = CutCorner(cut: kind == .compact ? theme.compactCut : theme.controlCut)
+        let shape = Rectangle()
         return configuration.label
             .textStyle(kind == .compact ? .secondary : .body, strong: true)
             .foregroundStyle(ink)
@@ -289,7 +263,7 @@ enum ControlColumn {
     static let width: CGFloat = 140
 }
 
-/// Akyba's switch, drawn as the Mac draws it: the word, then a cut box whose cut block sits right
+/// Akyba's switch, drawn as the Mac draws it: the word, then a square box whose block sits right
 /// and lit when on, left and dim when off.
 struct Switch: View {
     @Environment(\.theme) private var theme
@@ -304,9 +278,9 @@ struct Switch: View {
                     .foregroundStyle(isOn ? theme.palette.ink.color : theme.palette.inkMuted.color)
                 // The Mac's proportions: a 52 by 22 box sunk to the ground, a 22 wide block in it.
                 ZStack(alignment: isOn ? .trailing : .leading) {
-                    CutCorner(cut: 6).fill(theme.palette.ground.color)
-                    CutCorner(cut: 6).strokeBorder(Color.tone(Line.control), lineWidth: 1)
-                    CutCorner(cut: 5)
+                    Rectangle().fill(theme.palette.ground.color)
+                    Rectangle().strokeBorder(Color.tone(Line.control), lineWidth: 1)
+                    Rectangle()
                         .fill(isOn ? theme.palette.ink.color : Color.tone(Tone.strong))
                         .frame(width: 22)
                         .padding(3)
@@ -325,7 +299,7 @@ struct Switch: View {
     }
 }
 
-/// A choice of one value, as the Mac's dropdowns: the value with a ⌄ in a cut field; tapping it
+/// A choice of one value, as the Mac's dropdowns: the value with a ⌄ in a square field; tapping it
 /// opens Akyba's menu under it, the chosen value ticked.
 struct Dropdown<Value: Hashable>: View {
     @Environment(\.theme) private var theme
@@ -351,8 +325,8 @@ struct Dropdown<Value: Hashable>: View {
             }
             .padding(.horizontal, Spacing.iconGap)
             .frame(width: ControlColumn.width, height: Size.compactButton)
-            .background(CutCorner(cut: theme.controlCut).fill(Color.tone(Tone.wash)))
-            .overlay(CutCorner(cut: theme.controlCut).strokeBorder(Color.tone(Line.control), lineWidth: 1))
+            .background(Rectangle().fill(Color.tone(Tone.wash)))
+            .overlay(Rectangle().strokeBorder(Color.tone(Line.control), lineWidth: 1))
             .contentShape(Rectangle())
         }
         .sensoryFeedback(.selection, trigger: selection)
@@ -360,7 +334,7 @@ struct Dropdown<Value: Hashable>: View {
     }
 }
 
-/// A one-line field with Akyba's edge and cut.
+/// A one-line field with Akyba's edge.
 struct Field: View {
     @Environment(\.theme) private var theme
     @Binding var text: String
@@ -372,6 +346,6 @@ struct Field: View {
             .foregroundStyle(theme.palette.ink.color)
             .padding(.horizontal, Spacing.edge)
             .frame(minHeight: Size.button)
-            .panel(cut: theme.controlCut)
+            .panel()
     }
 }

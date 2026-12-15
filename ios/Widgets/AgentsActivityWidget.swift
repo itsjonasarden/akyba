@@ -140,7 +140,7 @@ private struct Mark: View {
     }
 }
 
-/// Cyberdeck's outlined button, its top right corner cut.
+/// Cyberdeck's outlined button, square.
 private struct Outline: ButtonStyle {
     let primary: Bool
 
@@ -150,22 +150,9 @@ private struct Outline: ButtonStyle {
             .font(Font.akyba(15, strong: true))
             .foregroundStyle(primary ? Ink.blue : Ink.primary)
             .frame(width: 52, height: 32)
-            .background(primary ? Ink.blue.opacity(0.12) : .clear, in: Cut())
-            .overlay(Cut().stroke(edge, lineWidth: 1))
+            .background(primary ? Ink.blue.opacity(0.12) : .clear, in: Rectangle())
+            .overlay(Rectangle().strokeBorder(edge, lineWidth: 1))
             .opacity(configuration.isPressed ? 0.6 : 1)
-    }
-}
-
-private struct Cut: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX - 8, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + 8))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-        path.closeSubpath()
-        return path
     }
 }
 
