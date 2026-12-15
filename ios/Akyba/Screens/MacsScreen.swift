@@ -19,7 +19,7 @@ struct MacsScreen: View {
                             .tracking(2.4)
                     }
                     .foregroundStyle(theme.palette.ink.color)
-                    .padding(.leading, Spacing.edge)
+                    .padding(.leading, Spacing.edge - Spacing.header)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
@@ -29,7 +29,7 @@ struct MacsScreen: View {
                         IconButton(icon: "plus", label: String(localized: "Add a Mac")) { model.path.append(Route.addMac) }
                     }
                 }
-                .padding(.horizontal, 6)
+                .padding(.horizontal, Spacing.header)
                 .frame(minHeight: Size.header)
                 .padding(.bottom, Spacing.between)
 

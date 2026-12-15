@@ -24,6 +24,8 @@ struct Header<Trailing: View>: View {
                     .scaleEffect(x: -1)
             } else if back, !inSplit {
                 IconButton(icon: "chevron-left", label: String(localized: "Back")) { dismiss() }
+                    // Its arrow has more room at its left than the others' icons: it ends on the edge too.
+                    .offset(x: -3.8)
             }
             Group {
                 if let titleMenu {
@@ -41,11 +43,12 @@ struct Header<Trailing: View>: View {
                     titleText()
                 }
             }
-            .padding(.leading, (back && !inSplit) || (inSplit && listToggle != nil) ? 2 : Spacing.edge)
+            // On the line the app's name starts on, on the first screen.
+            .padding(.leading, (back && !inSplit) || (inSplit && listToggle != nil) ? 0.5 : Spacing.edge - Spacing.header)
             .frame(maxWidth: .infinity, alignment: .leading)
             trailing
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, Spacing.header)
         .frame(minHeight: Size.header)
         .padding(.bottom, Spacing.between)
     }

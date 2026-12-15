@@ -10,6 +10,9 @@ enum Spacing {
     static let iconGap: CGFloat = 12
     /// The screen's edge; inside cards.
     static let edge: CGFloat = 16
+    /// Around a header's buttons, so their icons end on the screen's edge, above the cards': an icon is
+    /// 20 of the 44 points there are to touch, and about 2.5 of those are empty at its sides.
+    static let header: CGFloat = edge - (Size.target - IconSize.control) / 2 - 2.5
     /// Between groups.
     static let group: CGFloat = 24
     /// From a card's or sheet's last words to the buttons at its foot: 24 of clear space under the

@@ -22,7 +22,7 @@ struct PageView: View {
                     .disabled(!page.canGoBack)
                 IconButton(icon: "refresh-cw", label: String(localized: "Reload")) { page.view?.reload() }
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, Spacing.header)
             .frame(minHeight: Size.header)
             WebPage(url: url, page: page)
                 .ignoresSafeArea(edges: .bottom)

@@ -124,7 +124,7 @@ private struct TourOverlay: View {
                 .fill(theme.palette.surfaceRaised.color)
                 .overlay(Triangle(up: below).stroke(Color.tone(Line.control), lineWidth: 1))
                 .frame(width: 14, height: 7)
-                .offset(x: min(max(x - 7, Spacing.chip), width - 14 - Spacing.chip), y: below ? -7 : 7)
+                .offset(x: min(max(x - 7, 0), width - 14), y: below ? -7 : 7)
         }
     }
 }

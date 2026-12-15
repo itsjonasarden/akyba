@@ -25,8 +25,9 @@ struct SimulatorScreen: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, Spacing.header)
             .frame(minHeight: Size.header)
+            .padding(.bottom, Spacing.between)
             GeometryReader { box in
                 let size = fitted(in: box.size)
                 ZStack {
