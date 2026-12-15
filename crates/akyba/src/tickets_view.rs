@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use akyba_core::tracker::{self, Due, Filter, Ticket};
 use akyba_design::{color, radius, space};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div,
@@ -19,7 +19,6 @@ use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 use crate::ticket_picker::status_dot;
 use crate::workspace::{OpenSettings, Workspace};
-use akyba_design::icon;
 use akyba_design::text;
 
 pub struct TicketsView {
@@ -467,20 +466,7 @@ impl TicketsView {
                         )
                     }),
             )
-            .when(connected, |panel| {
-                panel.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(len(space::SPACE_2))
-                        .h(len(chrome::CONTROL_HEIGHT))
-                        .px(len(space::SPACE_2))
-                        .rounded(theme::corner(radius::RADIUS_SM))
-                        .bg(theme::fill_control())
-                        .child(chrome::icon("search", icon::SM, theme::color(color::INK_FAINT)))
-                        .child(div().flex_1().child(Input::new(&self.search).appearance(false))),
-                )
-            })
+            .when(connected, |panel| panel.child(chrome::search_field(&self.search)))
             .children(problem.map(|problem| chrome::problem(problem).px(len(space::SPACE_2)).text_scale(text::META)))
             .children(note.map(|note| {
                 div()
@@ -550,20 +536,8 @@ impl Render for TicketsView {
                         .flex_none()
                         .items_center()
                         .gap(len(space::SPACE_1))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_1()
-                                .min_w_0()
-                                .items_center()
-                                .gap(len(space::SPACE_2))
-                                .h(len(chrome::CONTROL_HEIGHT))
-                                .px(len(space::SPACE_2))
-                                .rounded(theme::corner(radius::RADIUS_SM))
-                                .bg(theme::fill_control())
-                                .child(chrome::icon("search", icon::SM, theme::color(color::INK_FAINT)))
-                                .child(div().flex_1().child(Input::new(&self.search).appearance(false))),
-                        )
+                        // As far from the filter as the filter is from the refresh.
+                        .child(chrome::search_field(&self.search).flex_1().min_w_0())
                         .child(filter_button)
                         .child(refresh),
                 )

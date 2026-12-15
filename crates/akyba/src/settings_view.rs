@@ -4,7 +4,7 @@
 use crate::workspace::Connection;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity,
@@ -1993,16 +1993,7 @@ impl Render for SettingsView {
                 .pr(len(space::SPACE_2));
         let content =
             if searching { Self::render_found(content, rows, &query) } else { self.render_section(content, rows) };
-        let search = div()
-            .flex()
-            .items_center()
-            .gap(len(space::SPACE_2))
-            .h(len(chrome::CONTROL_HEIGHT))
-            .px(len(space::SPACE_2))
-            .rounded(theme::corner(radius::RADIUS_SM))
-            .bg(theme::fill_control())
-            .child(chrome::icon("search", icon::SM, theme::color(color::INK_FAINT)))
-            .child(div().flex_1().child(Input::new(&self.search).appearance(false)));
+        let search = chrome::search_field(&self.search);
         div()
             .flex()
             .w_full()

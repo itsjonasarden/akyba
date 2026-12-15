@@ -809,6 +809,22 @@ pub fn choice(
         .into_any_element()
 }
 
+/// A search field: grey, as tall as every control, its words `SPACE_2` in from its edge and no
+/// magnifier before them, so they line up with a panel's title above (the title sits `SPACE_2` in
+/// from where the field starts).
+pub fn search_field(state: &gpui_kit::Entity<gpui_kit::component::input::InputState>) -> gpui_kit::Div {
+    // The field's own padding gives way to the grey's, so the words start where it says.
+    let field = gpui_kit::Styled::px(gpui_kit::component::input::Input::new(state).appearance(false), px(0.));
+    div()
+        .flex()
+        .items_center()
+        .h(len(CONTROL_HEIGHT))
+        .px(len(space::SPACE_2))
+        .rounded(theme::corner(radius::RADIUS_SM))
+        .bg(theme::fill_control())
+        .child(div().flex_1().min_w_0().child(field))
+}
+
 /// A text field as tall as every control, so it lines up with the button beside it.
 pub fn input(state: &gpui_kit::Entity<gpui_kit::component::input::InputState>) -> gpui_kit::component::input::Input {
     // The style's height: `Input::h` sets only a multi-line field's.
