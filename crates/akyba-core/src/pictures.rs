@@ -33,6 +33,9 @@ pub fn capture(browser: &Path, url: &str, (width, height): (u32, u32), out: &Pat
     let profile = std::env::temp_dir().join(format!("akyba-pictures-{}", std::process::id()));
     let mut child = Command::new(browser)
         .args(["--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check"])
+        // A throwaway profile has no passwords to keep: without these the browser asks macOS for the
+        // login keychain, and macOS asks the person.
+        .args(["--use-mock-keychain", "--password-store=basic"])
         .arg(format!("--user-data-dir={}", profile.display()))
         .arg(format!("--window-size={width},{height}"))
         // Time for the page's scripts to draw it.
