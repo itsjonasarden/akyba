@@ -75,8 +75,10 @@ impl SettingsView {
         let row = Row::new(Section::Devices, "iPhone or iPad", "Scan a code with its camera.", button)
             .icon(Kind::Phone.icon())
             .under("Add another");
-        // A code is made only while one shows.
-        let shown = if !open {
+        // A code is made only while one shows: every section's rows are built for search, and a search
+        // can leave the code open behind another section.
+        let on_screen = self.is_shown(Section::Devices, cx);
+        let shown = if !open || !on_screen {
             None
         } else if made_up {
             let host = "akyba-sam-s-macbook.example.ts.net";

@@ -482,6 +482,18 @@ impl SettingsView {
         repo
     }
 
+    /// Whether a section's rows may be on screen: it's the one picked, or a search looks through all.
+    pub fn is_shown(&self, section: Section, cx: &App) -> bool {
+        self.section == section || !self.search.read(cx).value().trim().is_empty()
+    }
+
+    /// Goes to a section. Leaving Devices puts its code away, so none is made while none shows.
+    fn show(&mut self, section: Section) {
+        self.section = section;
+        self.code_open = false;
+        self.link_copied = false;
+    }
+
     pub fn change(&self, cx: &mut App, change: impl FnOnce(&mut Settings)) {
         let _ = self.workspace.update(cx, |workspace, cx| workspace.change_settings(change, cx));
     }
@@ -1734,7 +1746,7 @@ impl SettingsView {
                     ))
                     .child(section.name())
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.section = section;
+                        this.show(section);
                         this.search.update(cx, |search, cx| search.set_value("", window, cx));
                         cx.notify();
                     })),
@@ -1899,7 +1911,7 @@ pub fn open(
     let view = cx.new(|cx| {
         let mut view = SettingsView::new(workspace, repos, agent_commands, window, cx);
         if let Some(section) = section {
-            view.section = section;
+            view.show(section);
         }
         view
     });
