@@ -41,6 +41,7 @@ extension View {
 
 private struct TourOverlay: View {
     @Environment(\.theme) private var theme
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let stops: [(TourStep, CGRect)]
     let size: CGSize
     let done: () -> Void
@@ -52,6 +53,9 @@ private struct TourOverlay: View {
         // Exactly on the part's own edge: rows and buttons here have square corners.
         let lit = area
         let below = lit.maxY + 200 < size.height
+        // Centred on the lit part, within the screen's edges.
+        let width = sizeClass == .regular ? Size.tourCard : size.width - Spacing.edge * 2
+        let left = min(max(lit.midX - width / 2, Spacing.edge), size.width - Spacing.edge - width)
         ZStack(alignment: .topLeading) {
             // Everything but the lit part dims.
             Path { path in
@@ -66,9 +70,11 @@ private struct TourOverlay: View {
                 .frame(width: lit.width, height: lit.height)
                 .offset(x: lit.minX, y: lit.minY)
                 .allowsHitTesting(false)
-            card(step, number: at + 1, pointsAt: lit.midX, below: below)
-                .frame(width: size.width - Spacing.edge * 2)
-                .offset(x: Spacing.edge, y: below ? lit.maxY + 12 : max(lit.minY - 12 - 168, 8))
+            card(step, number: at + 1, pointsAt: lit.midX - left, width: width, below: below)
+                .frame(width: width)
+                .offset(x: left)
+                // Under the lit part, or standing on it, however tall its words make the card.
+                .alignmentGuide(.top) { card in below ? -(lit.maxY + 12) : -max(lit.minY - 12 - card.height, 8) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
@@ -76,7 +82,7 @@ private struct TourOverlay: View {
         .transaction { $0.animation = nil; $0.disablesAnimations = true }
     }
 
-    private func card(_ step: TourStep, number: Int, pointsAt x: CGFloat, below: Bool) -> some View {
+    private func card(_ step: TourStep, number: Int, pointsAt x: CGFloat, width: CGFloat, below: Bool) -> some View {
         VStack(alignment: .leading, spacing: Spacing.between) {
             // As on the Mac: the title, where the tour is at the end of its line, and the ways on at
             // the foot.
@@ -118,7 +124,7 @@ private struct TourOverlay: View {
                 .fill(theme.palette.surfaceRaised.color)
                 .overlay(Triangle(up: below).stroke(Color.tone(Line.control), lineWidth: 1))
                 .frame(width: 14, height: 7)
-                .offset(x: min(max(x - Spacing.edge - 7, 16), size.width - Spacing.edge * 2 - 30), y: below ? -7 : 7)
+                .offset(x: min(max(x - 7, 16), width - 30), y: below ? -7 : 7)
         }
     }
 }
