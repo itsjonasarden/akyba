@@ -222,6 +222,8 @@ pub struct Diff {
     on_line_hover: Option<HoverHandler>,
     // Akyba's patch: see `HunkRenderer`.
     hunk_suffix: Option<HunkRenderer>,
+    // Akyba's patch: see `Diff::pinned_header_background`.
+    pinned_header_background: Option<Hsla>,
 }
 
 fn file_renderer<F, E>(render: F) -> FileRenderer
@@ -252,7 +254,15 @@ impl Diff {
             on_line_click: None,
             on_line_hover: None,
             hunk_suffix: None,
+            pinned_header_background: None,
         }
+    }
+
+    /// Akyba's patch: the colour behind the header that stays at the top while its file's lines
+    /// scroll under it. Opaque, or the lines show through; the theme's background unless set.
+    pub fn pinned_header_background(mut self, color: Hsla) -> Self {
+        self.pinned_header_background = Some(color);
+        self
     }
 
     /// Akyba's patch: inserts trailing content in each hunk's `@@` line, given the file, the
@@ -471,6 +481,8 @@ fn render_diff(
 ) -> AnyElement {
     state.set_window(window.window_handle().window_id());
     state.ensure_presentation(cx);
+    // Akyba's patch: a pinned header is less than two rows of lines tall, see `sticky`.
+    state.pinned_rows = if props.header_visible { 2 } else { 0 };
     let rem = window.rem_size();
     let font_size = rem * (f32::from(cx.theme().mono_font_size) / 16.);
     let font_family = cx.theme().mono_font_family.clone();
@@ -574,7 +586,11 @@ fn render_diff(
                     .top_0()
                     .left_0()
                     .w_full()
-                    .bg(cx.theme().background)
+                    // The lines under it take no pointer, but the wheel still scrolls them.
+                    .block_mouse_except_scroll()
+                    .bg(props
+                        .pinned_header_background
+                        .unwrap_or(cx.theme().background))
                     .child(render_file_header(file, &code, window, cx))
             })
     };

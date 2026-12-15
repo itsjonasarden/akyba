@@ -207,6 +207,8 @@ pub struct DiffState {
     mode: DiffMode,
     context_lines: Option<usize>,
     expansion_lines: usize,
+    /// Akyba's patch: how many rows of lines the pinned header covers, as last drawn.
+    pub(crate) pinned_rows: usize,
     min_collapsed_lines: usize,
     expanded: Vec<Vec<Range<usize>>>,
     collapsed: HashSet<SharedString>,
@@ -336,6 +338,7 @@ impl DiffState {
             mode: DiffMode::Unified,
             context_lines: Some(3),
             expansion_lines: 20,
+            pinned_rows: 0,
             min_collapsed_lines: 2,
             collapsed: HashSet::new(),
             resolutions: HashMap::new(),
@@ -1167,17 +1170,27 @@ impl DiffState {
         range
     }
 
+    /// Akyba's patch: the row to put at the top so that row `ix` is in view: some rows above it,
+    /// which the pinned header covers, but never above its own file's header.
+    fn row_under_pinned_header(&self, ix: usize) -> usize {
+        let header = self.header_rows.partition_point(|header| *header <= ix);
+        let header = header.checked_sub(1).map_or(0, |at| self.header_rows[at]);
+        ix.saturating_sub(self.pinned_rows).max(header)
+    }
+
     fn move_change(&mut self, forward: bool, cx: &mut Context<Self>) {
         let top = self.list.logical_scroll_top().item_ix;
         let groups = &self.change_rows;
+        // Akyba's patch: see `row_under_pinned_header`.
+        let place = |ix: &usize| self.row_under_pinned_header(*ix);
         let target = if forward {
             groups
-                .get(groups.partition_point(|ix| *ix <= top))
+                .get(groups.partition_point(|ix| place(ix) <= top))
                 .copied()
                 .or(groups.first().copied())
         } else {
             groups
-                .partition_point(|ix| *ix < top)
+                .partition_point(|ix| place(ix) < top)
                 .checked_sub(1)
                 .and_then(|ix| groups.get(ix))
                 .copied()
@@ -1185,7 +1198,7 @@ impl DiffState {
         };
         if let Some(ix) = target {
             self.list.scroll_to(ListOffset {
-                item_ix: ix,
+                item_ix: self.row_under_pinned_header(ix),
                 offset_in_item: px(0.),
             });
             cx.notify();

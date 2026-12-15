@@ -1700,7 +1700,9 @@ impl EditorView {
     fn render_review(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(review) = &self.review else { return div().into_any_element() };
         let comments = review.comments.as_ref().map(|(comments, _)| comments.clone());
-        let mut diff = Diff::new(&review.state).size_full().render_header({
+        // The header at the top lies over the lines, on the card's own surface.
+        let surface = theme::color(color::SURFACE);
+        let mut diff = Diff::new(&review.state).size_full().pinned_header_background(surface).render_header({
             let comments = comments.clone();
             let editor = cx.weak_entity();
             move |file, _, cx| render_file_header(file, comments.as_ref(), editor.clone(), cx)

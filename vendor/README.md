@@ -56,7 +56,9 @@ widgets are built on, copied here so its diff can take the review Akyba draws. T
 - `src/diff/mod.rs`: the header of the file at the top of a review stays there while its lines
   scroll under it. Which files are folded is read once for the frame, since that header is built
   while the diff's state is held and reading it there panics; `crates/akyba/tests/review_scroll.rs`
-  holds it to that.
+  holds it to that. `Diff::pinned_header_background` is its colour, since Akyba's theme has a clear
+  background, and the lines under it take no pointer.
+- `src/diff/state.rs`: stepping to a change puts it below that header, not under it.
 - `src/diff/mod.rs`: a picked line is outlined in the focus colour, its text keeping its colours,
   instead of filled like a text selection.
 
