@@ -178,7 +178,7 @@ impl TicketsView {
         let group = gpui_kit::SharedString::from(format!("ticket-{}", ticket.id));
         // The square hangs off the title, centred on the capitals of its first line, so a title
         // that wraps keeps its square by its first words; its column stays empty for it.
-        let (baseline, caps) = chrome::baseline_and_caps(text::LABEL, px(text::BODY.line_height), cx);
+        let (baseline, caps) = chrome::baseline_and_caps(text::LABEL, px(text::LABEL.line_height), cx);
         let mark_top = baseline - caps / 2. - px(akyba_design::size::DOT_LARGE / 2.);
         div()
             .id(gpui_kit::SharedString::from(format!("panel-ticket-{}", ticket.id)))
@@ -188,10 +188,7 @@ impl TicketsView {
             // As far from its words as every list's state square (Waiting for you).
             .gap(len(space::SPACE_3))
             .px(len(space::SPACE_2))
-            .pt(len(space::SPACE_2))
-            // off-scale: Rajdhani leaves more room above its capitals than its words use below, so
-            // the foot gets 2px more to look even, as the iPhone's rows do.
-            .pb(len(space::SPACE_2) + px(2.))
+            .py(len(space::SPACE_2))
             .rounded(theme::corner(radius::RADIUS_SM))
             .cursor_pointer()
             .hover(|s| s.bg(theme::fill_hover()))
@@ -203,7 +200,23 @@ impl TicketsView {
                     .flex()
                     .flex_col()
                     .gap(len(space::SPACE_0))
-                    // The id small and faint over the title, a step under its status's heading.
+                    .child(
+                        div()
+                            .relative()
+                            .text_scale(text::LABEL)
+                            .line_height(px(text::LABEL.line_height))
+                            .text_color(theme::color(color::INK))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(mark_top)
+                                    .right_full()
+                                    .mr(len(space::SPACE_3))
+                                    .child(status_dot(ticket)),
+                            )
+                            .child(ticket.title.clone()),
+                    )
+                    // The id small and faint under the title, a step under its status's heading.
                     .child(
                         div()
                             .flex()
@@ -222,22 +235,6 @@ impl TicketsView {
                                         .child("agent running"),
                                 )
                             }),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .text_scale(text::LABEL)
-                            .line_height(px(text::BODY.line_height))
-                            .text_color(theme::color(color::INK))
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top(mark_top)
-                                    .right_full()
-                                    .mr(len(space::SPACE_3))
-                                    .child(status_dot(ticket)),
-                            )
-                            .child(ticket.title.clone()),
                     ),
             )
             .child(
@@ -527,21 +524,19 @@ impl Render for TicketsView {
             .child(crate::tour::on_panel("issues"))
             .pb(len(space::SPACE_1))
             .gap(len(space::SPACE_1))
-            .children(head)
-            // The search, with the filter and refresh at its row's end.
-            .when(connected, |panel| {
-                panel.child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(len(space::SPACE_1))
-                        // As far from the filter as the filter is from the refresh.
-                        .child(chrome::search_field(&self.search).flex_1().min_w_0())
-                        .child(filter_button)
-                        .child(refresh),
-                )
-            })
+            // The title, with the filter and refresh at its end.
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(len(space::SPACE_1))
+                    .child(div().flex_1().min_w_0().children(head))
+                    .when(connected, |row| row.child(filter_button).child(refresh)),
+            )
+            // The search on a line of its own, as wide as the list's rows: the same inset from the
+            // card on both sides, its words where the title's and the headings' are.
+            .when(connected, |panel| panel.child(chrome::search_field(&self.search)))
             .when(connected && self.filtering, |panel| panel.child(self.render_filters(&all, &filter, cx)))
             .children(problem.map(|problem| chrome::problem(problem).px(len(space::SPACE_2)).text_scale(text::META)))
             .children(note.map(|note| {
