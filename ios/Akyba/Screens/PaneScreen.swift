@@ -150,6 +150,8 @@ struct PaneScreen: View {
             try? await Task.sleep(for: .seconds(2))
             menus.openOnAppear = UserDefaults.standard.string(forKey: "akybaShowMenu")
             if menus.openOnAppear == "agents" { listsAgents = true }
+            if let draft = Scripted.draft { model.draft = draft }
+            if Scripted.notice { askAboutSending() }
             if UserDefaults.standard.bool(forKey: "akybaShowCommands") { model.draft = "/" }
             // `-akybaShowAttachments`: a row of attachments in each kind and stage.
             if UserDefaults.standard.bool(forKey: "akybaShowAttachments") { session.attachments.showcase(in: model.paneID) }
@@ -238,16 +240,17 @@ struct PaneScreen: View {
     /// Sends something to the Mac, after saying once where it goes (`SendingNotice`). What was typed
     /// stays in the box when the answer is Cancel.
     private func explained(_ send: @escaping () -> Void) {
-        let notice = notice
-        notice.before(sendingTo: session.mac, ask: {
-            writing = false
-            menus.confirm(
-                String(localized: "Where your messages go"),
-                words: String(localized: "Messages and files go to your own Mac. Your agent there may send them to its provider (Anthropic, OpenAI or Google), under your own account with them."),
-                action: String(localized: "Continue"), destructive: false,
-                cancelled: notice.cancel, run: notice.accept
-            )
-        }, send: send)
+        notice.before(sendingTo: session.mac, ask: askAboutSending, send: send)
+    }
+
+    private func askAboutSending() {
+        writing = false
+        menus.confirm(
+            String(localized: "Where your messages go"),
+            words: String(localized: "Messages and files go to your own Mac. Your agent there may send them to its provider (Anthropic, OpenAI or Google), under your own account with them."),
+            action: String(localized: "Continue"), destructive: false,
+            cancelled: notice.cancel, run: notice.accept
+        )
     }
 
     /// Anything dragged in (a screenshot's thumbnail, a photo or a file from another app) goes with

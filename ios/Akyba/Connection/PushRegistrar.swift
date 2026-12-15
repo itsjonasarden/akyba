@@ -39,7 +39,7 @@ final class PushRegistrar {
     /// Asks for permission to notify, then registers with Apple; the token arrives in
     /// `registered(token:)`.
     func start() {
-        guard relay != nil else { return }
+        guard relay != nil, !Scripted.asksNothing else { return }
         Task {
             let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
             if granted {

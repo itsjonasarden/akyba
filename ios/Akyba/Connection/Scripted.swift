@@ -8,7 +8,10 @@ import Foundation
 /// (`waiting|refused|offline|unreachable|empty|quiet|many`), `-akybaFakeSimulator YES` runs a
 /// simulator on it, `-akybaExpandStep t4` opens that step of its conversation, and
 /// `-akybaFakeTailnet starting|login|approval|alone|running|failed` stands in for Tailscale, which
-/// then never starts. Debug builds only: a release has none.
+/// then never starts. `-akybaAskNothing YES` leaves out iOS's question about notifications, which no
+/// script can answer, `-akybaDraft "words"` writes them in a
+/// pane's message box, and `-akybaShowNotice YES` says where messages go, as before the first one to a
+/// real Mac. Debug builds only: a release has none.
 nonisolated enum Scripted {
     /// How the demo Mac behaves instead of as usual.
     enum Mac: String {
@@ -21,6 +24,9 @@ nonisolated enum Scripted {
     }
 
     static var demoMac: Bool { word("akybaDemoMac") == "YES" }
+    static var asksNothing: Bool { word("akybaAskNothing") == "YES" }
+    static var notice: Bool { word("akybaShowNotice") == "YES" }
+    static var draft: String? { word("akybaDraft") }
     static var tickets: Bool { word("akybaFakeTickets") == "YES" }
     static var simulator: Bool { word("akybaFakeSimulator") == "YES" }
     static var limit: String? { word("akybaFakeLimit") }
