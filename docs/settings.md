@@ -13,7 +13,7 @@ panels (sidebar, editor, issues) were showing, so Akyba opens with the same ones
   worktrees; hints the first time you meet something new (on); checking for updates automatically,
   once a day (on), and now.
 - **Permissions**: each macOS permission Akyba uses or works better with, whether it's given, why it
-  helps and Open System Settings on its page: notifications (Allow… while never asked), Full Disk
+  helps and Open System Settings on its page: notifications (Allow while never asked), Full Disk
   Access (agents read and write anywhere without macOS asking for each folder), the local network
   (asked the first time Akyba looks for your other Macs; it's in Privacy & Security, under Local Network) and Developer Tools (optional: macOS lists
   only apps added with +, so its button also shows Akyba.app in Finder to drag in). Read again

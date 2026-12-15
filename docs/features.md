@@ -12,7 +12,8 @@ the menu bar lists them all. ⌘⇧P finds any of them by name.
   login in a terminal under the rows, the command and its output in view; the row says Installing…
   and turns green when it's done (or Didn't install, with Try again). A repository: a recent one,
   Open folder…, or Clone from GitHub when `gh` is signed in. Your issues: connect a tracker, as
-  Settings → Integrations does, or later. Permissions: as Settings → Permissions shows them. Done
+  Settings → Integrations does, or later. Permissions: Notifications and Full Disk Access, as
+  Settings → Permissions shows them; it has the rest. Done
   opens the repository and starts the tour. Setup left unfinished comes back on the next start.
 - **The tour**: the window dims, and one part at a time stays lit in blue with a card beside it that
   says what it is: the repositories, the sidebar, groups, New agent, a pane and its state, who needs

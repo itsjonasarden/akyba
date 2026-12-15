@@ -96,9 +96,6 @@ fn developer_tools() -> Given {
 /// System Settings' pages, by the anchors this macOS knows (`com.apple.settings.PrivacySecurity.extension`'s).
 const PRIVACY: &str = "com.apple.settings.PrivacySecurity.extension";
 
-/// How wide a status is beside a button ("Not asked yet", the widest), so the rows' words wrap at
-/// one place and their buttons line up.
-const STATUS_WIDTH: f32 = 96.; // off-scale: the widest status's words
 /// How wide a row's button is: "Open System Settings" and its padding.
 const ACTION_WIDTH: f32 = 152.; // off-scale: the longest button's words
 
@@ -107,9 +104,11 @@ pub struct Line {
     pub title: &'static str,
     pub detail: &'static str,
     pub control: AnyElement,
+    /// Worth asking on the first day, so setup has it too: the others come up when they're needed.
+    pub first_day: bool,
 }
 
-/// The four, as they stand now.
+/// The four, as they stand now, the first day's first.
 pub fn lines(cx: &App) -> Vec<Line> {
     let given = cx.try_global::<Permissions>();
     let notifications = given.map_or(Given::Unknown, |given| given.notifications);
@@ -118,50 +117,48 @@ pub fn lines(cx: &App) -> Vec<Line> {
     vec![
         Line {
             title: "Notifications",
+            first_day: true,
             detail: "So you hear when an agent needs you while Akyba is behind other windows.",
             control: match notifications {
                 Given::Yes => allowed(),
                 Given::NotAsked => control(
-                    status(false, "Not asked yet"),
-                    Some(
-                        action_button(chrome::button("allow-notifications", "Allow", false))
-                            .on_click(|_, _, cx| {
-                                crate::notify::request_permission();
-                                refresh(cx);
-                            })
-                            .into_any_element(),
-                    ),
+                    action_button(chrome::button("allow-notifications", "Allow", false))
+                        .on_click(|_, _, cx| {
+                            crate::notify::request_permission();
+                            refresh(cx);
+                        })
+                        .into_any_element(),
                 ),
-                Given::No => control(status(false, "Off"), Some(open("Notifications", notifications_page))),
+                Given::No => control(open("Notifications", notifications_page)),
                 // A build run from source has no notifications, and System Settings can't change that.
-                Given::Unknown => control(status(false, "Needs the installed app"), None),
+                Given::Unknown => control(status(false, "Needs the installed app")),
             },
         },
         Line {
             title: "Full Disk Access",
+            first_day: true,
             detail: "Agents read and write files anywhere, without macOS asking for each folder.",
             control: if full_disk == Given::Yes {
                 allowed()
             } else {
-                control(
-                    status(false, "Not yet"),
-                    Some(open("Full Disk Access", &format!("{PRIVACY}?Privacy_AllFiles"))),
-                )
+                control(open("Full Disk Access", &format!("{PRIVACY}?Privacy_AllFiles")))
             },
         },
         Line {
             title: "Local network",
+            first_day: false,
             // macOS 26 has no link to Local Network itself: the row says where it is.
-            detail: "Finds your other Macs and lets your phone find this one. In Privacy & Security, scroll to Local Network.",
-            control: control(status(false, "Asked when needed"), Some(open("Local network", PRIVACY))),
+            detail: "Finds your other Macs and lets your phone find this one. macOS asks when it's first needed; after that it's in Privacy & Security, under Local Network.",
+            control: control(open("Local network", PRIVACY)),
         },
         Line {
             title: "Developer Tools",
-            detail: "Commands agents run start faster, as in Terminal. Add Akyba with +, then turn it on.",
+            first_day: false,
+            detail: "Optional: commands agents run start faster, as in Terminal. Add Akyba with +, then turn it on.",
             control: if given.is_some_and(|given| given.developer_tools == Given::Yes) {
                 allowed()
             } else {
-                control(status(false, "Optional"), Some(open_developer_tools()))
+                control(open_developer_tools())
             },
         },
     ]
@@ -169,22 +166,13 @@ pub fn lines(cx: &App) -> Vec<Line> {
 
 /// A permission that's given: its check and the word, with nothing left to do.
 fn allowed() -> AnyElement {
-    control(status(true, "Allowed"), None)
+    control(status(true, "Allowed"))
 }
 
-/// The rows' one right column, the same width in every row so their words wrap at one place: the
-/// status, then the way to it when there's something to do, at the column's right edge.
-fn control(status: AnyElement, action: Option<AnyElement>) -> AnyElement {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_end()
-        .gap(len(space::SPACE_4))
-        .w(px(STATUS_WIDTH + space::SPACE_4 + ACTION_WIDTH))
-        .child(status)
-        .children(action)
-        .into_any_element()
+/// The rows' one right column, the same width in every row so their words wrap at one place: that
+/// it's allowed, or the way to allow it, at the column's right edge.
+fn control(says: AnyElement) -> AnyElement {
+    div().flex().flex_none().items_center().justify_end().w(px(ACTION_WIDTH)).child(says).into_any_element()
 }
 
 /// A row's button, as wide as every other row's, so they line up.

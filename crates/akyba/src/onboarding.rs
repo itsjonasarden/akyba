@@ -659,11 +659,7 @@ impl Render for Setup {
                 "Connect where your tasks live, and start an agent on one in a click.",
                 self.render_issues(cx),
             ),
-            _ => (
-                "Permissions",
-                "None of these is needed to start. Each makes something work better.",
-                permission_rows(cx),
-            ),
+            _ => ("Permissions", "Neither is needed to start. Each makes something work better.", permission_rows(cx)),
         };
         let last = step + 1 == steps.len();
         let lead = div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(lead);
@@ -760,14 +756,18 @@ impl Render for Setup {
     }
 }
 
-/// The permissions, as Settings → Permissions shows them.
+/// The permissions worth asking on the first day, as Settings → Permissions shows them; it has the
+/// rest.
 fn permission_rows(cx: &gpui_kit::App) -> AnyElement {
     div()
         .flex()
         .flex_col()
         .gap(len(space::SPACE_1))
         .children(
-            crate::permissions::lines(cx).into_iter().map(|line| row(line.title, line.detail, None, line.control)),
+            crate::permissions::lines(cx)
+                .into_iter()
+                .filter(|line| line.first_day)
+                .map(|line| row(line.title, line.detail, None, line.control)),
         )
         .into_any_element()
 }
