@@ -1984,8 +1984,11 @@ impl Workspace {
     ) {
         // The repo open here first, then every other repo Akyba has opened.
         let mut repos = vec![self.project.clone()];
-        repos.extend(self.settings.recent().into_iter().filter(|repo| *repo != self.project));
-        let repos = repos.into_iter().map(|repo| (repo.clone(), self.settings.project(&repo))).collect();
+        repos.extend(self.settings.recent());
+        let repos = akyba_core::shown_path::distinct(repos)
+            .into_iter()
+            .map(|repo| (repo.clone(), self.settings.project(&repo)))
+            .collect();
         settings_view::open(cx.weak_entity(), repos, self.settings.agent_commands.clone(), section, window, cx);
     }
 

@@ -46,6 +46,31 @@ fn middle(text: &str, most: usize) -> String {
     characters[..start].iter().chain(['…'].iter()).chain(&characters[characters.len() - end..]).collect()
 }
 
+/// Which folder a path is, whatever its spelling: a link, `..` or other capitals.
+fn folder_of(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt as _;
+    std::fs::metadata(path).ok().map(|folder| (folder.dev(), folder.ino()))
+}
+
+/// Whether two paths are one folder: spelled the same, or the same once they're followed.
+#[must_use]
+pub fn same_folder(one: &Path, other: &Path) -> bool {
+    one == other || folder_of(one).is_some_and(|one| folder_of(other) == Some(one))
+}
+
+/// The paths with each folder once, by its first spelling: a project opened as `/tmp/acme-web` and
+/// `/private/tmp/x/../acme-web` is one.
+#[must_use]
+pub fn distinct(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut kept: Vec<PathBuf> = Vec::new();
+    for path in paths {
+        if !kept.iter().any(|known| same_folder(known, &path)) {
+            kept.push(path);
+        }
+    }
+    kept
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -56,6 +81,22 @@ mod tests {
         assert_eq!(shown(Path::new("/Users/sam/code/acme-web"), Some(home), 60), "~/code/acme-web");
         assert_eq!(shown(Path::new("/Users/sam"), Some(home), 60), "~");
         assert_eq!(shown(Path::new("/opt/acme-web"), Some(home), 60), "/opt/acme-web");
+    }
+
+    #[test]
+    fn one_folder_spelled_two_ways_is_listed_once() {
+        let dir = tempfile::tempdir().expect("a temporary folder");
+        let (web, api) = (dir.path().join("acme-web"), dir.path().join("acme-api"));
+        for folder in [&web, &api] {
+            std::fs::create_dir_all(folder).expect("made");
+        }
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&web, &link).expect("linked");
+        let around = api.join("../acme-web");
+        assert!(same_folder(&web, &around) && same_folder(&link, &web) && !same_folder(&web, &api));
+        assert_eq!(distinct(vec![around.clone(), web, link, api.clone()]), [around, api]);
+        let gone = PathBuf::from("/nowhere/acme-web");
+        assert_eq!(distinct(vec![gone.clone(), gone.clone()]), [gone]);
     }
 
     #[test]
