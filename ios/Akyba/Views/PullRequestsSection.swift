@@ -95,7 +95,8 @@ struct PullRequestRow: View {
     let working: Pane?
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Spacing.iconGap) {
+        // Who works on it in the middle of the whole row, as a pane's mark is.
+        HStack(spacing: Spacing.iconGap) {
             VStack(alignment: .leading, spacing: 2) {
                 (Text(verbatim: "#\(item.number)  ").foregroundStyle(theme.palette.inkMuted.color)
                     + Text(item.title).foregroundStyle(theme.palette.rowName()))
