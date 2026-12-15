@@ -95,6 +95,7 @@ struct TicketsSheet: View {
 /// A ticket: its status's colour, its key and title, and the pane working on it if one does.
 private struct TicketRow: View {
     @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
     let ticket: TicketList.Item
     let working: Pane?
 
@@ -108,10 +109,13 @@ private struct TicketRow: View {
                 Text(ticket.title)
                     .textStyle(.name)
                     .foregroundStyle(theme.palette.rowName())
-                    .lineLimit(2)
-                HStack(spacing: Spacing.chip) {
+                    .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                // A line each, without the dot, at the sizes where they don't fit on one.
+                let stacked = typeSize.isAccessibilitySize
+                let line = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: Spacing.chip))
+                line {
                     Text(ticket.key).foregroundStyle(theme.palette.rowQuiet)
-                    Text(verbatim: "·")
+                    if !stacked { Text(verbatim: "·") }
                     Text(ticket.status)
                 }
                 .textStyle(.secondary)

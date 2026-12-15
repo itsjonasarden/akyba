@@ -178,6 +178,14 @@ struct ChromeButtonStyle: ButtonStyle {
     }
 }
 
+extension View {
+    /// For what frames a screen (its header, strips, the tour, a card of readings): its words stop growing
+    /// at the first accessibility size, as iOS's own bars do, so what's read keeps the room.
+    func framesScreen() -> some View {
+        dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+}
+
 extension EnvironmentValues {
     /// Whether a button fills the width it's given (in a `ButtonGroup`) rather than its words'.
     @Entry var fillsWidth = false
@@ -383,6 +391,7 @@ struct Switch: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .framesScreen()
         .sensoryFeedback(.selection, trigger: isOn)
         .accessibilityLabel(Text(label))
         .accessibilityValue(Text(isOn ? "On" : "Off"))
@@ -415,11 +424,13 @@ struct Dropdown<Value: Hashable>: View {
                     .foregroundStyle(theme.palette.inkMuted.color)
             }
             .padding(.horizontal, Spacing.iconGap)
-            .frame(width: ControlColumn.width, height: Size.compactButton)
+            .frame(width: ControlColumn.width)
+            .frame(minHeight: Size.compactButton)
             .background(Rectangle().fill(Color.tone(Tone.wash)))
             .overlay(Rectangle().strokeBorder(Color.tone(Line.control), lineWidth: 1))
             .contentShape(Rectangle())
         }
+        .framesScreen()
         .sensoryFeedback(.selection, trigger: selection)
         .accessibilityValue(Text(name(selection)))
     }

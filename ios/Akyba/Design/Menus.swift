@@ -185,6 +185,7 @@ private struct MenuHost: ViewModifier {
                                 .accessibilityLabel(Text("Close menu"))
                                 .accessibilityAddTraits(.isButton)
                             MenuPanel(entries: open.entries, column: open.above ? anchor.width : nil) { menus.close() }
+                                .framesScreen()
                                 // As wide as its longest line, like the Mac's menus, within the screen.
                                 .frame(minWidth: open.wide ? root.size.width - Spacing.edge * 2 : 200, maxWidth: root.size.width - Spacing.edge * 2)
                                 .fixedSize(horizontal: !open.wide, vertical: true)
@@ -352,31 +353,43 @@ private struct MenuRow: View {
 /// means, then Cancel and the action, in red when it can't be undone.
 private struct ConfirmSheet: View {
     @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
     let confirmation: Menus.Confirmation
     let dismiss: () -> Void
 
     var body: some View {
         ZStack(alignment: .bottom) {
             Color.black.opacity(0.55).ignoresSafeArea().onTapGesture(perform: cancel)
-            VStack(alignment: .leading, spacing: Spacing.chip) {
-                Text(confirmation.title).textStyle(.name).foregroundStyle(theme.palette.ink.color)
-                Text(confirmation.words).textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
-                HStack(spacing: Spacing.between) {
-                    Button(String(localized: "Cancel"), action: cancel).buttonStyle(.akyba)
-                    Button(confirmation.action) {
-                        dismiss()
-                        confirmation.run()
-                    }
-                    .buttonStyle(confirmation.destructive ? .akybaDanger : .akybaPrimary)
-                }
-                .padding(.top, Spacing.overButtons - Spacing.chip)
+            // Scrolling only when large text makes it taller than the screen.
+            ViewThatFits(in: .vertical) {
+                question
+                ScrollView { question }
             }
-            .padding(Spacing.edge)
             .modifier(SheetSurface())
             .accessibilityAddTraits(.isModal)
             .accessibilityAction(.escape, cancel)
         }
         .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    private var question: some View {
+        // Side by side, or one under the other at the sizes where their words wouldn't fit.
+        let buttons = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: Spacing.between)) : AnyLayout(HStackLayout(spacing: Spacing.between))
+        return VStack(alignment: .leading, spacing: Spacing.chip) {
+            Text(confirmation.title).textStyle(.name).foregroundStyle(theme.palette.ink.color)
+            Text(confirmation.words).textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
+            buttons {
+                Button(String(localized: "Cancel"), action: cancel).buttonStyle(.akyba)
+                Button(confirmation.action) {
+                    dismiss()
+                    confirmation.run()
+                }
+                .buttonStyle(confirmation.destructive ? .akybaDanger : .akybaPrimary)
+            }
+            .padding(.top, Spacing.overButtons - Spacing.chip)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(Spacing.edge)
     }
 
     private func cancel() {

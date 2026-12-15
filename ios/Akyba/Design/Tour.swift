@@ -71,6 +71,7 @@ private struct TourOverlay: View {
                 .offset(x: lit.minX, y: lit.minY)
                 .allowsHitTesting(false)
             card(step, number: at + 1, pointsAt: lit.midX - left, width: width, below: below)
+                .framesScreen()
                 .frame(width: width)
                 .offset(x: left)
                 // Under the lit part, or standing on it, however tall its words make the card.

@@ -15,6 +15,7 @@ struct MacStatsSheet: View {
         .padding(.top, Spacing.between)
         .padding(.horizontal, Spacing.edge)
         .padding(.bottom, Spacing.group)
+        .framesScreen()
         .onAppear { session.watchStats(true) }
         .onDisappear { session.watchStats(false) }
     }
@@ -50,6 +51,8 @@ private struct ReadingRow: View {
             HStack(alignment: .firstTextBaseline, spacing: Spacing.chip * 2) {
                 Text(reading.label)
                     .foregroundStyle(theme.palette.ink.color)
+                    .lineLimit(1)
+                    .fixedSize()
 
                 Text(reading.detail)
                     .textStyle(.secondary)

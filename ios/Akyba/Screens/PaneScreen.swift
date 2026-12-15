@@ -44,17 +44,20 @@ struct PaneScreen: View {
             }
             if let pane {
                 DetailsRow(pane: pane, session: session)
+                    .framesScreen()
                     .padding(.horizontal, Spacing.edge - 6)
                     // The header already leaves room under the name; its chips' own padding is enough.
                     .padding(.top, -Spacing.chip)
                     .padding(.bottom, Spacing.between)
                 if let limit = pane.details.limit ?? pane.details.nearLimit {
                     LimitStrip(limit: limit, notNow: { session.limitNotNow(pane.id) }) { session.continueOn(pane.id, account: $0) }
+                        .framesScreen()
                         .padding(.horizontal, Spacing.edge)
                         .padding(.bottom, Spacing.between)
                 }
                 if let conflicts = session.changes[pane.id]?.conflicts, !conflicts.files.isEmpty {
                     ConflictsStrip(conflicts: conflicts, agent: pane.agent) { session.resolveConflicts(pane.id) }
+                        .framesScreen()
                         .padding(.horizontal, Spacing.edge)
                         .padding(.bottom, Spacing.between)
                 }
@@ -98,7 +101,7 @@ struct PaneScreen: View {
             // Under the terminal, where a thumb reaches, the answers just above the message box.
             // They come first for VoiceOver: they're what the pane wants.
             if let pane, let card = AnswerCard.kind(for: pane) {
-                AnswerCard(pane: pane, kind: card, session: session, labelled: pane.agent != nil && !chatUnavailable, most: height * 0.5, tryAgain: {
+                AnswerCard(pane: pane, kind: card, session: session, labelled: pane.agent != nil && !chatUnavailable, most: height * (typeSize.isAccessibilitySize ? 0.36 : 0.5), tryAgain: {
                     explained { session.message(String(localized: "Try again."), to: pane.id) }
                 }) { writing = true }
                     .padding(.horizontal, Spacing.edge)
@@ -114,11 +117,13 @@ struct PaneScreen: View {
             }
             if let banner = model.banner ?? session.notice.map({ Model.Banner(icon: "circle-x", words: $0, tint: .red) }) {
                 BannerLine(banner: banner)
+                    .framesScreen()
                     .padding(.horizontal, Spacing.edge)
                     .padding(.bottom, Spacing.between)
             }
             if let pane, pane.agent != nil, !chatUnavailable {
                 AgentStatusLine(pane: pane, conversation: session.conversations[pane.id]) { agentsShown = nil; listsAgents = true }
+                    .framesScreen()
                     .padding(.horizontal, Spacing.edge)
                     .padding(.bottom, Spacing.chip)
             }
@@ -218,6 +223,8 @@ struct PaneScreen: View {
         }
     }
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     /// The screen's height, less the keyboard's when it's up.
     @State private var height: CGFloat = 800
 
@@ -301,6 +308,7 @@ struct PaneScreen: View {
         let attached = session.attachments.items(in: model.paneID)
         if !attached.isEmpty {
             AttachmentRow(items: attached) { session.attachments.remove($0, from: model.paneID) }
+                .framesScreen()
                 .padding(.bottom, Spacing.between)
         }
     }

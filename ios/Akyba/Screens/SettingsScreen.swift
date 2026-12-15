@@ -134,12 +134,15 @@ private struct LinkRow: View {
 
 private struct SettingRow<Control: View>: View {
     @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
     let title: String
     var detail: String?
     @ViewBuilder var control: Control
 
     var body: some View {
-        HStack(spacing: Spacing.iconGap) {
+        // Its control under the words at the sizes where they'd break mid-word beside it.
+        let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .trailing, spacing: Spacing.between)) : AnyLayout(HStackLayout(spacing: Spacing.iconGap))
+        row {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).textStyle(.body).foregroundStyle(theme.palette.ink.color)
                 if let detail {

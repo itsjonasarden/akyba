@@ -70,6 +70,7 @@ struct AutomationsScreen: View {
 /// when its last run didn't happen and "paused" faint while it's off.
 private struct AutomationRow: View {
     @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
     let automation: Automation
     let repo: String
 
@@ -91,22 +92,25 @@ private struct AutomationRow: View {
                 Text(automation.name)
                     .textStyle(.name)
                     .foregroundStyle(automation.on ? theme.palette.rowName() : theme.palette.inkMuted.color)
-                    .lineLimit(2)
-                HStack(spacing: Spacing.chip) {
+                    .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                // A line each, without the dots, at the sizes where they don't fit on one.
+                let stacked = typeSize.isAccessibilitySize
+                let line = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: Spacing.chip))
+                line {
                     Text(automation.schedule)
-                    Text(verbatim: "·")
+                    if !stacked { Text(verbatim: "·") }
                     Text(repo)
                     if !automation.on {
-                        Text(verbatim: "·")
+                        if !stacked { Text(verbatim: "·") }
                         Text("paused").foregroundStyle(theme.palette.inkFaint.color)
                     } else if automation.last?.state == .missed {
-                        Text(verbatim: "·")
+                        if !stacked { Text(verbatim: "·") }
                         Text("missed").foregroundStyle(theme.palette.orange.color)
                     }
                 }
                 .textStyle(.secondary)
                 .foregroundStyle(theme.palette.inkMuted.color)
-                .lineLimit(1)
+                .lineLimit(stacked ? 3 : 1)
                 if automation.on, let next = automation.next {
                     Text("Next: \(Self.when.string(from: next))")
                         .textStyle(.secondary)

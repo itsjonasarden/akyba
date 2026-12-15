@@ -56,6 +56,7 @@ struct Header<Trailing: View>: View {
         .padding(.horizontal, Spacing.header)
         .frame(minHeight: Size.header)
         .padding(.bottom, Spacing.between)
+        .framesScreen()
     }
 
     private func titleText() -> some View {

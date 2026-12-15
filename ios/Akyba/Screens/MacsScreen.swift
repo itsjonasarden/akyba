@@ -152,31 +152,41 @@ struct StatsLine: View {
     let stats: MachineStats
 
     var body: some View {
-        HStack(spacing: Spacing.chip) {
+        // A line each, without the dots, where large text doesn't fit on one.
+        ViewThatFits(in: .horizontal) {
+            readings(stacked: false)
+            readings(stacked: true)
+        }
+        .textStyle(.secondary)
+        .foregroundStyle(theme.palette.inkFaint.color)
+        .lineLimit(1)
+        .framesScreen()
+    }
+
+    private func readings(stacked: Bool) -> some View {
+        let line = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: Spacing.chip))
+        return line {
             if let cpu = stats.cpu { Text("CPU \(Int(cpu.rounded()))%") }
             if let used = stats.memory?.used, let total = stats.memory?.total {
-                if stats.cpu != nil { Text(verbatim: "·") }
+                if stats.cpu != nil, !stacked { Text(verbatim: "·") }
                 Text("RAM \(Self.gigabytes(used)) of \(Self.gigabytes(total)) GB")
             }
             // What's left on the disk, which is what runs out when agents build a lot.
             if let free = stats.disk?.free ?? stats.disk.flatMap({ disk in disk.total.flatMap { total in disk.used.map { total - $0 } } }) {
-                Text(verbatim: "·")
+                if !stacked { Text(verbatim: "·") }
                 Text("\(Self.gigabytes(max(free, 0))) GB free")
             }
             switch stats.thermal {
             case .serious:
-                Text(verbatim: "·")
+                if !stacked { Text(verbatim: "·") }
                 Text("Hot").foregroundStyle(theme.palette.orange.color)
             case .critical:
-                Text(verbatim: "·")
+                if !stacked { Text(verbatim: "·") }
                 Text("Too hot").foregroundStyle(theme.palette.red.color)
             default:
                 EmptyView()
             }
         }
-        .textStyle(.secondary)
-        .foregroundStyle(theme.palette.inkFaint.color)
-        .lineLimit(1)
     }
 
     /// "12" or "12.4": one decimal under 100 GB.
@@ -189,6 +199,7 @@ struct StatsLine: View {
 /// How many agents need you, have their turn, and work: each with its mark, in its colour.
 struct Counts: View {
     @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
     let panes: [Pane]
 
     var body: some View {
@@ -198,7 +209,8 @@ struct Counts: View {
             (.yourTurn, panes.count { $0.state == .yourTurn }, String(localized: "your turn")),
             (.working, panes.count { $0.state == .working }, String(localized: "working")),
         ]
-        HStack(spacing: Spacing.edge) {
+        let line = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: Spacing.edge))
+        line {
             ForEach(counts.filter { $0.1 > 0 }, id: \.0) { state, count, words in
                 // The square stands on the words' baseline, as tall as their capitals, so it reads as
                 // centred on the letters rather than on Rajdhani's taller line box.

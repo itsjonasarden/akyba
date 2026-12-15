@@ -301,6 +301,7 @@ extension MacScreen {
                                     RowChevron()
                                 }
                                 .padding(.horizontal, Spacing.edge)
+                                .padding(.vertical, Spacing.between)
                                 .frame(minHeight: Size.row)
                                 .contentShape(Rectangle())
                             }
@@ -525,6 +526,7 @@ private struct NewButton: View {
 /// A tap folds or unfolds it.
 private struct GroupLine: View {
     @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
     let name: String
     let icon: String
     let panes: [Pane]
@@ -549,9 +551,11 @@ private struct GroupLine: View {
                     Text(name)
                         .textStyle(.name)
                         .foregroundStyle(theme.palette.rowName())
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                        .framesScreen()
                         .frame(maxWidth: .infinity, alignment: .leading)
                     GroupMarks(panes: panes, digits: digits)
+                        .framesScreen()
                 }
                 .padding(.leading, Spacing.edge)
                 .frame(minHeight: Size.row)
@@ -613,6 +617,7 @@ private struct GroupMarks: View {
 /// request and comments.
 struct PaneRow: View {
     @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
     let pane: Pane
     /// The one showing, beside the list or in the switcher.
     var selected = false
@@ -628,13 +633,13 @@ struct PaneRow: View {
                 Text(pane.name)
                     .textStyle(.name)
                     .foregroundStyle(theme.palette.rowName(selected: selected))
-                    .lineLimit(1)
+                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 // What it waits for; the agent itself isn't named: its pane shows which it is.
                 if let line = waiting ?? (pane.agent == nil ? String(localized: "Terminal") : nil) {
                     Text(line)
                         .textStyle(.secondary)
                         .foregroundStyle(pane.state == .needsYou && waiting != nil ? theme.palette.orange.color : theme.palette.inkMuted.color)
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -652,6 +657,7 @@ struct PaneRow: View {
             .textStyle(.secondary)
             .foregroundStyle(theme.palette.inkMuted.color)
             .frame(minHeight: 22)
+            .framesScreen()
         }
         // Rajdhani's line box holds more room above its capitals than its plain words need below,
         // so equal padding looks taller on top: give the bottom the difference.
