@@ -731,17 +731,19 @@ impl Render for Setup {
                             )
                         })
                         .child(div().flex_1())
-                        // Nothing to go back to from the first step (the short setup has no welcome).
-                        .when(step > 0, |row| {
-                            row.child(
-                                chrome::button("back", "← Back", None, false)
-                                    .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
-                            )
-                        })
-                        .child(
-                            chrome::button("forward", forward, Some("↩"), forward != "Skip")
-                                .on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
-                        ),
+                        // Back and on, one width. Nothing to go back to from the first step (the
+                        // short setup has no welcome).
+                        .child(chrome::button_group(
+                            space::SPACE_2,
+                            (step > 0)
+                                .then(|| {
+                                    chrome::button("back", "← Back", None, false)
+                                        .on_click(cx.listener(|this, _, _, cx| this.back(cx)))
+                                })
+                                .into_iter()
+                                .chain([chrome::button("forward", forward, Some("↩"), forward != "Skip")
+                                    .on_click(cx.listener(|this, _, _, cx| this.forward(cx)))]),
+                        )),
                 )
         };
         div()

@@ -656,21 +656,23 @@ fn callout(title: &'static str, body: &'static str, at: Option<(usize, usize, Sh
                             .child(format!("{number} of {of}")),
                     )
                     .child(div().flex_1())
-                    .when(number > 1, |row| {
-                        row.child(
-                            chrome::button("tour-back", "← Back", None, false)
-                                .on_click(move |_, window, _| step(showing, false, window)),
-                        )
-                    })
-                    .child(
-                        chrome::button(
-                            "tour-next",
-                            if last { "Done" } else { "Next" },
-                            Some(if last { "↩" } else { "→" }),
-                            true,
-                        )
-                        .on_click(move |_, window, _| step(showing, true, window)),
-                    )
+                    // Back and on, one width.
+                    .child(chrome::button_group(
+                        space::SPACE_2,
+                        (number > 1)
+                            .then(|| {
+                                chrome::button("tour-back", "← Back", None, false)
+                                    .on_click(move |_, window, _| step(showing, false, window))
+                            })
+                            .into_iter()
+                            .chain([chrome::button(
+                                "tour-next",
+                                if last { "Done" } else { "Next" },
+                                Some(if last { "↩" } else { "→" }),
+                                true,
+                            )
+                            .on_click(move |_, window, _| step(showing, true, window))]),
+                    ))
                 }
             }
         }))

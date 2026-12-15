@@ -903,22 +903,21 @@ impl RoutinesView {
         }
         if draft {
             detail = detail.child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(len(space::SPACE_3))
-                    .pt(len(space::SPACE_4))
-                    .child(chrome::button("automation-cancel", "Cancel", None, false).on_click(cx.listener(
-                        |this, _, window, cx| {
-                            this.on = None;
-                            let first = this.book.as_ref().and_then(|book| book.routines.first()).map(|r| r.id.clone());
-                            this.select(first.map(Selected::Automation), window, cx);
-                        },
-                    )))
-                    .child(
+                div().flex().justify_end().pt(len(space::SPACE_4)).child(chrome::button_group(
+                    space::SPACE_3,
+                    [
+                        chrome::button("automation-cancel", "Cancel", None, false).on_click(cx.listener(
+                            |this, _, window, cx| {
+                                this.on = None;
+                                let first =
+                                    this.book.as_ref().and_then(|book| book.routines.first()).map(|r| r.id.clone());
+                                this.select(first.map(Selected::Automation), window, cx);
+                            },
+                        )),
                         chrome::button("automation-add", "Add automation", None, true)
                             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
-                    ),
+                    ],
+                )),
             );
         }
         detail.into_any_element()

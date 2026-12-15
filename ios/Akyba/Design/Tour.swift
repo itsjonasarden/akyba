@@ -99,13 +99,16 @@ private struct TourOverlay: View {
                     .textStyle(.secondary)
                     .foregroundStyle(theme.palette.inkFaint.color)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if number > 1 {
-                    Button(String(localized: "← Back")) { index -= 1 }.buttonStyle(.akybaCompact)
+                // Back and on, one width.
+                ButtonGroup {
+                    if number > 1 {
+                        Button(String(localized: "← Back")) { index -= 1 }.buttonStyle(.akybaCompact)
+                    }
+                    Button(number == stops.count ? String(localized: "Done") : String(localized: "Next →")) {
+                        if number == stops.count { done() } else { index += 1 }
+                    }
+                    .buttonStyle(ChromeButtonStyle(kind: .compact, accent: true))
                 }
-                Button(number == stops.count ? String(localized: "Done") : String(localized: "Next →")) {
-                    if number == stops.count { done() } else { index += 1 }
-                }
-                .buttonStyle(ChromeButtonStyle(kind: .compact, accent: true))
             }
             .padding(.top, 2)
         }

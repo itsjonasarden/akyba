@@ -2139,18 +2139,15 @@ fn add_account(workspace: &WeakEntity<Workspace>, agent: Agent, window: &mut Win
                     })),
             )
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(len(space::SPACE_3))
-                    .child(
+                div().flex().justify_end().child(chrome::button_group(
+                    space::SPACE_3,
+                    [
                         chrome::button("account-cancel", "Cancel", None, false)
                             .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
                         chrome::button("account-log-in", "Log in", None, true)
                             .on_click(move |_, window, cx| submit(window, cx)),
-                    ),
+                    ],
+                )),
             );
         chrome::dialog(dialog, format!("Add {} account", agent.name()), akyba_design::size::DIALOG_SMALL, content)
             .on_ok(move |_, window, cx| {

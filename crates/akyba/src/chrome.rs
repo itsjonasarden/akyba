@@ -1044,6 +1044,14 @@ pub fn row_button(
     row_action(button(id, label, None, primary))
 }
 
+/// Buttons that belong together (Back and Continue, Cancel and Remove), side by side, each as wide
+/// as the widest of them, its words centred: a grid of equal columns sized to the longest words.
+pub fn button_group(gap: f32, buttons: impl IntoIterator<Item = gpui_kit::Stateful<gpui_kit::Div>>) -> gpui_kit::Div {
+    let buttons: Vec<_> = buttons.into_iter().map(gpui_kit::Styled::justify_center).collect();
+    let columns = u16::try_from(buttons.len()).unwrap_or(u16::MAX);
+    div().grid().grid_cols_min_content(columns).gap(len(gap)).children(buttons)
+}
+
 /// A button for an action that costs something (closing a pane, removing a phone): the same outline,
 /// in red, its words red too, so it reads as the one to think twice about.
 pub fn danger_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> gpui_kit::Stateful<gpui_kit::Div> {
@@ -1100,20 +1108,16 @@ pub fn confirm(
             .flex_col()
             .gap(len(space::SPACE_5))
             .child(div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(cost.clone()))
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(len(space::SPACE_3))
-                    .child(
-                        button("confirm-cancel", "Cancel", None, false)
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(danger_button("confirm-action", action).on_click(move |_, window, cx| {
+            .child(div().flex().justify_end().child(button_group(
+                space::SPACE_3,
+                [
+                    button("confirm-cancel", "Cancel", None, false).on_click(|_, window, cx| window.close_dialog(cx)),
+                    danger_button("confirm-action", action).on_click(move |_, window, cx| {
                         window.close_dialog(cx);
                         confirmed(window, cx);
-                    })),
-            );
+                    }),
+                ],
+            )));
         self::dialog(dialog, title.clone(), akyba_design::size::DIALOG_SMALL, content).on_ok(move |_, window, cx| {
             on_return(window, cx);
             true

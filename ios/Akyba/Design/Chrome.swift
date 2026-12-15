@@ -136,6 +136,8 @@ struct ChromeButtonStyle: ButtonStyle {
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
+    /// In a `ButtonGroup`: as wide as it's given, so the group's buttons share one width.
+    @Environment(\.fillsWidth) private var fillsWidth
     var kind: Kind = .normal
     /// Words on the left (a list of answers), not centred.
     var leading = false
@@ -156,7 +158,7 @@ struct ChromeButtonStyle: ButtonStyle {
             .frame(maxWidth: kind == .compact || !leading ? nil : .infinity, alignment: leading ? .leading : .center)
             .padding(.horizontal, kind == .compact ? Spacing.iconGap : Spacing.edge)
             .frame(minHeight: kind == .compact ? Size.compactButton : Size.button)
-            .frame(maxWidth: kind == .compact ? nil : .infinity, alignment: leading ? .leading : .center)
+            .frame(maxWidth: kind == .compact && !fillsWidth ? nil : .infinity, alignment: leading ? .leading : .center)
             .background(fill, in: shape)
             .background(theme.palette.surface.color, in: shape)
             .overlay(shape.strokeBorder(edge, lineWidth: 1))
@@ -164,6 +166,43 @@ struct ChromeButtonStyle: ButtonStyle {
             .opacity(isEnabled ? 1 : 0.4)
             .contentShape(shape)
             .sensoryFeedback(.selection, trigger: configuration.isPressed) { _, pressed in pressed }
+    }
+}
+
+extension EnvironmentValues {
+    /// Whether a button fills the width it's given (in a `ButtonGroup`) rather than its words'.
+    @Entry var fillsWidth = false
+}
+
+/// Buttons that belong together (Back and Next, Cancel and Remove), side by side, each as wide as
+/// the widest of them, as the Mac's `chrome::button_group` lays them out.
+struct ButtonGroup<Content: View>: View {
+    var spacing: CGFloat = Spacing.between
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        EqualWidths(spacing: spacing) { content }
+            .environment(\.fillsWidth, true)
+    }
+}
+
+/// Its views side by side, each given the widest one's own width.
+private struct EqualWidths: Layout {
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let widest = sizes.map(\.width).max() ?? 0
+        let count = CGFloat(subviews.count)
+        return CGSize(width: widest * count + spacing * max(count - 1, 0), height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let widest = subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        for (index, subview) in subviews.enumerated() {
+            let x = bounds.minX + CGFloat(index) * (widest + spacing)
+            subview.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: widest, height: bounds.height))
+        }
     }
 }
 
