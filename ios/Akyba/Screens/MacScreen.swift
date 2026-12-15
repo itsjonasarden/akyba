@@ -46,10 +46,13 @@ struct MacScreen: View {
     /// is opened, the first agent waiting for you (or the first pane) shows there.
     private var split: some View {
         HStack(spacing: 0) {
-            if !listHidden {
+            if shownPane == nil, session.repos.isEmpty {
+                column
+            } else if !listHidden {
                 column.frame(width: 380).environment(\.shownPaneID, shownPane)
                 Rectangle().fill(Color.tone(Line.inside)).frame(width: 1).ignoresSafeArea()
             }
+            // With no pane and no repository there's nothing to list either: one message, the whole width.
             if let shown = shownPane {
                 PaneScreen(session: session, paneID: shown)
                     .environment(\.inSplit, true)
@@ -57,7 +60,7 @@ struct MacScreen: View {
                     .id(shown)
                     .frame(maxWidth: .infinity)
             } else {
-                Spacer()
+                Spacer(minLength: 0)
             }
         }
     }
@@ -211,6 +214,7 @@ extension MacScreen {
         case .connected:
             let repos = Set(session.panes.map(\.repo)).count
             let panes = session.panes.count
+            if panes == 0 { return session.repos.isEmpty ? nil : String(localized: "No panes open") }
             return panes == 1 && repos == 1 ? String(localized: "1 pane in 1 repository")
                 : repos == 1 ? String(localized: "\(panes) panes in 1 repository")
                 : String(localized: "\(panes) panes in \(repos) repositories")
@@ -236,7 +240,13 @@ extension MacScreen {
             }
         default:
             // A repo with nothing running still shows, with its +, so an agent can start there.
-            if session.panes.isEmpty, session.repos.isEmpty, session.status == .connected {
+            if nothingKnown, case .offline(let reason) = session.status {
+                Message(icon: "monitor", tint: theme.palette.inkFaint.color, title: String(localized: "Can't reach \(session.mac.name)"), words: reason + " " + String(localized: "Check that it's awake with Akyba open. This keeps trying.")) {
+                    Button(String(localized: "Try now"), action: session.retryNow).buttonStyle(.akyba)
+                }
+            } else if nothingKnown, session.status == .connecting {
+                Spacer()
+            } else if session.panes.isEmpty, session.repos.isEmpty, session.status == .connected {
                 Message(icon: "square-terminal", tint: theme.palette.inkFaint.color, title: String(localized: "No repository open on \(session.macName ?? session.mac.name)"), words: String(localized: "Open one in Akyba on your Mac to start agents in it from here.")) {
                     EmptyView()
                 }
@@ -277,6 +287,11 @@ extension MacScreen {
                 }
             }
         }
+    }
+
+    /// Nothing of this Mac to show yet: it hasn't answered since it was added or the app opened.
+    private var nothingKnown: Bool {
+        session.panes.isEmpty && session.repos.isEmpty && session.macName == nil
     }
 
     private var foldedBinding: Binding<Set<String>> {
