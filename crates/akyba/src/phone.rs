@@ -261,6 +261,12 @@ fn open_sign_in(cx: &mut App) {
 /// Opens Tailscale's sign-in page. The address comes over the network, so only a web page is
 /// opened, and an automated run opens nothing.
 pub fn open_sign_in_page(url: &str, cx: &App) {
+    // A test's stand-in for Tailscale: visiting its page is all signing in takes.
+    #[cfg(debug_assertions)]
+    if std::env::var("AKYBA_TAILNET_CONTROL").is_ok_and(|control| url.starts_with(&control)) {
+        let url = url.to_owned();
+        return cx.background_spawn(async move { drop(ureq::get(&url).call()) }).detach();
+    }
     if url.starts_with("https://") && !crate::spike::is_automated() {
         cx.open_url(url);
     }

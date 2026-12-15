@@ -421,8 +421,8 @@ fn paste_link(window: &mut Window, cx: &mut App) {
     );
 }
 
-/// A spike draws the page at one of its moments, made up (`AKYBA_FAKE_DEVICES=new`, `connecting`,
-/// `left-behind`, `found`, `adding`, `connected`), reaching nothing.
+/// A spike draws the page at one of its moments, made up, reaching nothing
+/// (`AKYBA_FAKE_DEVICES=connected`, or any of the others here).
 fn stand_in() -> Option<Page> {
     let moment = std::env::var("AKYBA_FAKE_DEVICES").ok()?;
     let signed_in = Connection::On { account: Some("sam@example.com".into()) };
@@ -445,6 +445,18 @@ fn stand_in() -> Option<Page> {
     };
     Some(match moment.as_str() {
         "new" => Page { connection: Connection::New, ..empty },
+        "slow" => Page { connection: Connection::Connecting(Wait::Slow), ..empty },
+        "signed-out" => Page { connection: Connection::SignedOut, ..empty },
+        "off" => Page {
+            connection: Connection::Off,
+            devices: vec![device("Sam's iPhone", Kind::Phone, State::LastHere(86_400))],
+            ..empty
+        },
+        "failed" => Page {
+            connection: Connection::Failed("another app, maybe another Akyba, uses port 7377 on this Mac".into()),
+            ..empty
+        },
+        "refused" => Page { found: vec![studio(Ask::Refused)], ..empty },
         "connecting" => Page { connection: Connection::Connecting(Wait::SignIn), ..empty },
         "left-behind" => Page { connection: Connection::New, left_behind: Some("akyba-sam-s-macbook".into()), ..empty },
         "found" => Page { found: vec![studio(Ask::Not)], ..empty },
