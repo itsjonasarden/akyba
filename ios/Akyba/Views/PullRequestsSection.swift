@@ -28,7 +28,8 @@ struct PullRequestsSection: View {
                         .textStyle(.name)
                         .foregroundStyle(theme.palette.rowName())
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if let list {
+                    // None to count when it couldn't be read.
+                    if let list, list.error == nil {
                         Text(verbatim: "\(list.items.count)")
                             .textStyle(.secondary)
                             .foregroundStyle(theme.palette.inkFaint.color)
