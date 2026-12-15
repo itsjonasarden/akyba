@@ -119,6 +119,33 @@ impl Asking {
     }
 }
 
+/// What the question about letting a device in says. The name is the device's own word and could
+/// be anyone's, so it's quoted as that; what kind of device it is comes first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    pub title: &'static str,
+    pub words: String,
+    /// The notification's line, while Akyba is in the background.
+    pub notice: String,
+}
+
+impl Question {
+    pub fn about(name: &str, kind: DeviceKind) -> Self {
+        let (title, device) = match kind {
+            DeviceKind::Mac => ("Allow this Mac?", "A Mac"),
+            DeviceKind::Phone => ("Allow this iPhone or iPad?", "An iPhone or iPad"),
+        };
+        Self {
+            title,
+            words: format!(
+                "{device} that calls itself \"{name}\" wants to connect. It will see every terminal open in Akyba and \
+                 can type in them. Allow it only if it's yours and you're connecting it now."
+            ),
+            notice: format!("{device} that calls itself \"{name}\" wants to connect"),
+        }
+    }
+}
+
 /// A device that's linked from here, allowed in here, or both.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Device {
@@ -320,6 +347,16 @@ mod tests {
         assert_eq!(State::connected([Working, Working, Working]).words(), "Connected. 3 agents working.");
         assert_eq!(State::connected([NeedsYou]).words(), "Connected. 1 agent needs you.");
         assert_eq!(State::connected([Working, NeedsYou, NeedsYou]).words(), "Connected. 1 agent working, 2 need you.");
+    }
+
+    #[test]
+    fn the_question_says_whose_word_the_name_is() {
+        let mac = Question::about("Sam's iPhone", DeviceKind::Mac);
+        assert_eq!(mac.title, "Allow this Mac?");
+        assert!(mac.words.starts_with("A Mac that calls itself \"Sam's iPhone\" wants to connect."));
+        let phone = Question::about("Sam's iPad", DeviceKind::Phone);
+        assert_eq!(phone.title, "Allow this iPhone or iPad?");
+        assert_eq!(phone.notice, "An iPhone or iPad that calls itself \"Sam's iPad\" wants to connect");
     }
 
     #[test]

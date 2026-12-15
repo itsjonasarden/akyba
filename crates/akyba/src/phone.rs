@@ -2067,13 +2067,12 @@ fn asking_window(cx: &App) -> Option<AnyWindowHandle> {
 /// False when there's no window to ask in.
 fn ask(name: &str, kind: pairing::DeviceKind, answered: impl Fn(bool, &mut App) + 'static, cx: &mut App) -> bool {
     let Some(window) = asking_window(cx) else { return false };
-    let device = if kind == pairing::DeviceKind::Mac { "Mac" } else { "phone" };
+    let question = akyba_core::devices::Question::about(name, kind);
     // Akyba in the background: the dialog alone would go unseen.
     if cx.active_window().is_none() && !crate::spike::is_automated() {
-        crate::notify::post("phone-pairing", &format!("{name} wants to connect"), "Allow it in Akyba.", true);
+        crate::notify::post("phone-pairing", &question.notice, "Allow it in Akyba.", true);
     }
     let answered = Rc::new(RefCell::new(Some(answered)));
-    let name = name.to_owned();
     window
         .update(cx, |_, window, cx| {
             window.open_dialog(cx, move |dialog, _, _| {
@@ -2082,21 +2081,17 @@ fn ask(name: &str, kind: pairing::DeviceKind, answered: impl Fn(bool, &mut App) 
                         div()
                             .text_scale(akyba_design::text::BODY)
                             .text_color(theme::color(akyba_design::color::INK_MUTED))
-                            .child(format!(
-                                "{name} wants to connect. It will see every terminal open in Akyba and can type in them. Allow only a {device} that's yours."
-                            )),
+                            .child(question.words.clone()),
                     chrome::Above::Words,
                     div().flex().justify_end().child(chrome::button_group(
                         akyba_design::space::SPACE_2,
                         [
-                            chrome::button("phone-refuse", "Don't allow", false).on_click(
-                                move |_, window, cx| {
-                                    if let Some(answered) = refuse.borrow_mut().take() {
-                                        answered(false, cx);
-                                    }
-                                    window.close_dialog(cx);
-                                },
-                            ),
+                            chrome::button("phone-refuse", "Don't allow", false).on_click(move |_, window, cx| {
+                                if let Some(answered) = refuse.borrow_mut().take() {
+                                    answered(false, cx);
+                                }
+                                window.close_dialog(cx);
+                            }),
                             chrome::button("phone-allow", "Allow", true).on_click(move |_, window, cx| {
                                 if let Some(answered) = allow.borrow_mut().take() {
                                     answered(true, cx);
@@ -2105,7 +2100,7 @@ fn ask(name: &str, kind: pairing::DeviceKind, answered: impl Fn(bool, &mut App) 
                             }),
                         ],
                     )));
-                chrome::question(dialog, format!("Allow this {device}?"), akyba_design::size::DIALOG_MEDIUM, body)
+                chrome::question(dialog, question.title, akyba_design::size::DIALOG_MEDIUM, body)
                     .on_close({
                         let answered = Rc::clone(&answered);
                         move |_, _, cx| {
