@@ -676,13 +676,18 @@ pub fn worth_sending(last: Option<&Stats>, next: &Stats, since: Duration) -> boo
 pub fn machine_id(file: &Path) -> Option<String> {
     if let Ok(id) = std::fs::read_to_string(file) {
         let id = id.trim();
-        if id.len() == 16 && id.chars().all(|c| c.is_ascii_hexdigit()) {
+        if is_machine_id(id) {
             return Some(id.to_owned());
         }
     }
     let id = super::pairing::random_hex(8)?;
     std::fs::write(file, &id).ok()?;
     Some(id)
+}
+
+/// Whether `id` looks like a Mac's id: 16 hex characters.
+pub fn is_machine_id(id: &str) -> bool {
+    id.len() == 16 && id.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// The Mac's model in Apple's words (`Mac mini`) from `system_profiler SPHardwareDataType -json`.

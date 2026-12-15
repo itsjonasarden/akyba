@@ -47,7 +47,8 @@ with `unpaired`. Binary frames are ignored.
 - `welcome` carries `mac`, the Mac's name, and `machine`, which Mac it is (see
   [Machines](#machines)); older Akybas leave `machine` out.
 - One phone asks at a time; another asking meanwhile gets `failed`.
-- Removing the phone on the Mac closes its connection; its token then gets `unpaired`.
+- Removing the phone on the Mac closes its connection; its token then gets `unpaired`. A linked Mac
+  that gets it asks again only when the person there says so.
 
 ## The panes
 
@@ -710,6 +711,9 @@ linked Mac apart from phones; nothing else changes. A linked Mac never sends `re
 }
 ```
 
+- A linked Mac answers `welcome` with `{"type":"machine","id"}`, its own id, so a Mac that's both
+  linked to and allowed in is shown once. It says it only there, never while asking to be let in;
+  an Akyba before 0.7 doesn't say it, and passes over it when it hears it.
 - `id` is random, made once and kept in Akyba's data folder: two Macs called the same are still two.
   `model` and `os` are left out when unknown.
 

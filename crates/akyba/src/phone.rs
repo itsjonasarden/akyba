@@ -87,6 +87,8 @@ pub struct Allowed {
     pub kind: pairing::DeviceKind,
     /// Connected now.
     pub here: bool,
+    pub last_here: Option<i64>,
+    pub machine: Option<String>,
 }
 
 impl PhoneState {
@@ -121,6 +123,8 @@ impl PhoneState {
                 paired_at: device.paired_at,
                 kind: device.kind,
                 here: here.contains(&device.id),
+                last_here: device.last_here,
+                machine: device.machine.clone(),
             })
             .collect()
     }
@@ -453,7 +457,9 @@ impl Phones {
 
     /// A phone went away: what it watched, sized or asked for goes with it.
     fn handle_closed(&self, client: ClientId, cx: &mut App) {
-        self.trusted.borrow_mut().remove(&client);
+        if let Some(device) = self.trusted.borrow_mut().remove(&client) {
+            self.here_now(&device, cx);
+        }
         self.away.borrow_mut().remove(&client);
         if self.asking.borrow().as_ref().is_some_and(|asking| asking.client == client) {
             self.asking.borrow_mut().take();
@@ -482,7 +488,9 @@ impl Phones {
             self.release(client, &pane, cx);
         }
         self.watching.borrow_mut().clear();
-        self.trusted.borrow_mut().clear();
+        for (_, device) in self.trusted.take() {
+            self.here_now(&device, cx);
+        }
         if self.asking.borrow_mut().take().is_some() {
             self.close_question(cx);
         }
@@ -500,8 +508,34 @@ impl Phones {
         }
     }
 
+    /// Keeps when a device was last here: as it comes, and as it goes.
+    fn here_now(&self, device: &str, cx: &App) {
+        {
+            let mut devices = self.devices.borrow_mut();
+            let Some(device) = devices.device_mut(device) else { return };
+            device.last_here = Some(crate::worktrees_view::now());
+        }
+        save_devices(&self.devices.borrow(), cx);
+    }
+
+    /// An allowed Mac says which Mac it is, which Settings needs to show it once.
+    fn is_machine(&self, client: ClientId, id: String, cx: &mut App) {
+        let Some(device) = self.trusted.borrow().get(&client).cloned() else { return };
+        {
+            let mut devices = self.devices.borrow_mut();
+            let Some(device) = devices.device_mut(&device) else { return };
+            let news = device.kind == pairing::DeviceKind::Mac && device.machine.as_ref() != Some(&id);
+            if !news || !stats::is_machine_id(&id) {
+                return;
+            }
+            device.machine = Some(id);
+        }
+        save_devices(&self.devices.borrow(), cx);
+        tell_settings(cx);
+    }
+
     /// A phone shows its token: welcomed, with the list, or told it isn't allowed.
-    fn hello(&self, client: ClientId, token: &str, cx: &App) {
+    fn hello(&self, client: ClientId, token: &str, cx: &mut App) {
         let device = self.devices.borrow().with_token(token).map(|device| device.id.clone());
         match device {
             Some(id) => self.welcome(client, id, cx),
@@ -511,8 +545,10 @@ impl Phones {
         }
     }
 
-    fn welcome(&self, client: ClientId, device: String, cx: &App) {
+    fn welcome(&self, client: ClientId, device: String, cx: &mut App) {
+        self.here_now(&device, cx);
         self.trusted.borrow_mut().insert(client, device);
+        tell_settings(cx);
         // What the Mac is comes from its own look, read once at start.
         let machine = self.machine.borrow().clone().map(|machine| match cx.try_global::<crate::this_mac::ThisMac>() {
             Some(mac) => Machine { model: mac.model.clone(), os: mac.os.clone(), ..machine },
@@ -746,6 +782,7 @@ impl Phones {
         match message {
             // Handled before a phone is trusted.
             FromPhone::Hello { .. } | FromPhone::Pair { .. } => {}
+            FromPhone::Machine { id } => self.is_machine(client, id, cx),
             FromPhone::RegisterPush { device, activity, activity_start, key } => {
                 self.register_push(client, device, activity, activity_start, key, cx);
             }

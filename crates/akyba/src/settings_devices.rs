@@ -127,9 +127,16 @@ fn found(found: &Found) -> Row {
                 Linked { name: found.name.clone(), host: found.host.clone(), port: found.port, token: None, id: None };
             chrome::row_button(id("add"), "Add", true)
                 .on_click(move |_, _, cx| crate::machines::add(linked.clone(), None, cx))
+                .into_any_element()
         }
-        (_, Some(key)) => {
-            chrome::row_button(id("cancel"), "Cancel", false).on_click(move |_, _, cx| crate::machines::remove(key, cx))
+        (ask, Some(key)) => {
+            let cancel = chrome::row_button(id("cancel"), "Cancel", false)
+                .on_click(move |_, _, cx| crate::machines::remove(key, cx));
+            let again = (*ask == Ask::Refused).then(|| {
+                chrome::row_button(id("again"), "Ask again", true)
+                    .on_click(move |_, _, cx| crate::machines::ask_again(key, cx))
+            });
+            beside([cancel].into_iter().chain(again)).into_any_element()
         }
     };
     Row::new(Section::Devices, found.name.clone(), found.words(), control)
@@ -191,10 +198,15 @@ fn page(on: bool, cx: &App) -> Page {
         .into_iter()
         .map(|device| Device {
             kind: Kind::of(device.kind, &device.name),
-            state: if device.here { State::connected([]) } else { State::Allowed(now - device.paired_at) },
+            state: match device.last_here {
+                _ if device.here => State::connected([]),
+                Some(last) => State::LastHere(now - last),
+                None => State::Allowed(now - device.paired_at),
+            },
             name: device.name,
             linked: None,
             allowed: vec![device.id],
+            machine: device.machine,
         })
         .collect();
     let machines = cx.try_global::<Machines>().map(|machines| machines.list.as_slice()).unwrap_or_default();
@@ -213,6 +225,7 @@ fn page(on: bool, cx: &App) -> Page {
             },
             linked: Some(machine.key),
             allowed: Vec::new(),
+            machine: machine.saved.id.clone(),
         })
         .collect();
     let connection = connection(on, state, !allowed.is_empty() || !machines.is_empty());
@@ -378,6 +391,7 @@ fn stand_in() -> Option<Page> {
         state,
         linked: (kind == Kind::Mac).then_some(0),
         allowed: vec![name.into()],
+        machine: None,
     };
     Some(match moment.as_str() {
         "new" => Page { connection: Connection::New, ..empty },

@@ -147,6 +147,9 @@ pub fn init(cx: &mut App) {
     {
         saved.machines.push(Linked { name: "Mac".into(), host: host.to_owned(), port, token: None, id: None });
     }
+    // One that never let this Mac in, or removed it, isn't asked again by itself: Devices finds it.
+    let asks = std::env::var_os("AKYBA_LINK").is_some();
+    saved.machines.retain(|machine| asks || machine.token.is_some());
     cx.set_global(Machines::default());
     for linked in saved.machines {
         add(linked, None, cx);
@@ -233,6 +236,13 @@ pub fn remove(key: u64, cx: &mut App) {
     cx.update_global::<Machines, _>(|machines, _| machines.list.retain(|machine| machine.key != key));
     save(cx);
     cx.refresh_windows();
+}
+
+/// Asks a Mac that said no, or removed this one, once more.
+pub fn ask_again(key: u64, cx: &mut App) {
+    let Some(linked) = machine(key, cx).map(|machine| machine.saved.clone()) else { return };
+    remove(key, cx);
+    add(Linked { token: None, ..linked }, None, cx);
 }
 
 /// Links to a Mac: kept, and connected to at once; with its pairing code, it lets this Mac in
@@ -335,17 +345,24 @@ pub fn states(cx: &App) -> Vec<AgentState> {
 async fn run(key: u64, cx: &mut AsyncApp) {
     let mut attempt = 0;
     loop {
-        let Some((linked, code, this_mac)) = cx.update(|cx| {
+        let Some((linked, code)) = cx.update(|cx| {
             let code = with(key, cx, |machine, _| machine.code.take()).flatten();
             let machine = machine(key, cx)?;
-            (machine.standing != Standing::Refused).then(|| (machine.saved.clone(), code, crate::phone::mac_name()))
+            (machine.standing != Standing::Refused).then(|| (machine.saved.clone(), code))
         }) else {
             return;
         };
         set_standing(key, Standing::Connecting, cx);
         let node = cx.update(|cx| crate::phone::node(cx));
         let (host, port) = (linked.host.clone(), linked.port);
-        let opened = cx.background_spawn(async move { open(&host, port, node.as_deref()) }).await;
+        // Its name and id are a process and a file to read: off the main thread, like the dialling.
+        let (this_mac, this_id, opened) = cx
+            .background_spawn(async move {
+                let id =
+                    settings::data_dir().and_then(|dir| akyba_core::phone::stats::machine_id(&dir.join("machine-id")));
+                (crate::phone::mac_name(), id, open(&host, port, node.as_deref()))
+            })
+            .await;
         let (link, incoming) = match opened {
             Ok(opened) => opened,
             Err(error) => {
@@ -358,7 +375,7 @@ async fn run(key: u64, cx: &mut AsyncApp) {
         attempt = 0;
         let link = Rc::new(link);
         cx.update(|cx| with(key, cx, |machine, _| machine.link = Some(Rc::clone(&link))));
-        let mut greeting = Greeting { this_mac, token: linked.token, code };
+        let mut greeting = Greeting { this_mac, this_id, token: linked.token, code };
         cx.update(|cx| apply(key, greeting.opening(), cx));
         while let Ok(incoming) = incoming.recv().await {
             match incoming {

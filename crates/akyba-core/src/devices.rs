@@ -98,7 +98,7 @@ impl Found {
         match &self.ask {
             Ask::Not => "Press Add here, then Allow there.".into(),
             Ask::Waiting => format!("Waiting for you to press Allow in Akyba on {}.", self.name),
-            Ask::Refused => format!("{} didn't allow this Mac.", self.name),
+            Ask::Refused => format!("{} doesn't allow this Mac.", self.name),
             Ask::Away(why) => format!("Away. {why}"),
         }
     }
@@ -158,6 +158,8 @@ pub struct Device {
     pub linked: Option<u64>,
     /// Its ids among the devices allowed in here.
     pub allowed: Vec<String>,
+    /// Which Mac it is, once it said.
+    pub machine: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -256,19 +258,16 @@ impl Page {
 }
 
 /// The linked Macs and the devices allowed in, one row each: a Mac that's both is one row, its
-/// state the link's, which knows more. The two are matched by name, the one thing both sides have;
-/// where a name isn't one Mac's alone, every one of them keeps its own row.
+/// state the link's, which knows more. Only a Mac's own id says two are the same; a shared name
+/// doesn't (two can both be called Studio), and Remove would then take the wrong one with it. A Mac
+/// that hasn't said its id, its Akyba being older than 0.7, keeps two rows.
 pub fn merge(linked: Vec<Device>, allowed: Vec<Device>) -> Vec<Device> {
-    let macs = |list: &[Device]| -> Vec<String> {
-        list.iter().filter(|device| device.kind == Kind::Mac).map(|device| device.name.clone()).collect()
-    };
-    let (here, there) = (macs(&linked), macs(&allowed));
-    let alone =
-        |name: &String| [&here, &there].iter().all(|names| names.iter().filter(|other| *other == name).count() == 1);
     let mut rows = linked;
     for device in allowed {
-        let both = device.kind == Kind::Mac && alone(&device.name);
-        match rows.iter_mut().find(|row| both && row.linked.is_some() && row.name == device.name) {
+        let same = rows.iter_mut().find(|row| {
+            row.linked.is_some() && device.kind == Kind::Mac && row.machine.is_some() && row.machine == device.machine
+        });
+        match same {
             Some(row) => row.allowed.extend(device.allowed),
             None => rows.push(device),
         }
@@ -302,7 +301,12 @@ mod tests {
             state: State::connected([]),
             linked,
             allowed: allowed.iter().map(|id| (*id).to_owned()).collect(),
+            machine: None,
         }
+    }
+
+    fn mac(id: &str, linked: Option<u64>, allowed: &[&str]) -> Device {
+        Device { machine: Some(id.into()), ..device("MacBook Pro", Kind::Mac, linked, allowed) }
     }
 
     #[test]
@@ -314,31 +318,24 @@ mod tests {
 
     #[test]
     fn a_mac_linked_and_allowed_is_one_row() {
-        let rows = merge(
-            vec![device("Studio", Kind::Mac, Some(1), &[])],
-            vec![device("Studio", Kind::Mac, None, &["a"]), device("Sam's iPhone", Kind::Phone, None, &["b"])],
-        );
+        let phone = device("Sam's iPhone", Kind::Phone, None, &["c"]);
+        // Allowed twice, the token of the first time forgotten: still the one Mac.
+        let rows =
+            merge(vec![mac("one", Some(1), &[])], vec![mac("one", None, &["a"]), mac("one", None, &["b"]), phone]);
         assert_eq!(rows.len(), 2);
-        assert_eq!((rows[0].linked, rows[0].allowed.as_slice()), (Some(1), ["a".to_owned()].as_slice()));
+        assert_eq!((rows[0].linked, rows[0].allowed.join(" ")), (Some(1), "a b".into()));
         assert!(rows[0].cost().contains("stops seeing this Mac's"));
     }
 
     #[test]
-    fn macs_that_share_a_name_stay_apart() {
-        let rows = merge(
-            vec![device("MacBook Pro", Kind::Mac, Some(1), &[]), device("MacBook Pro", Kind::Mac, Some(2), &[])],
-            vec![device("MacBook Pro", Kind::Mac, None, &["a"])],
-        );
-        assert_eq!(rows.len(), 3);
-        let rows = merge(
-            vec![device("Studio", Kind::Mac, Some(1), &[])],
-            vec![device("Studio", Kind::Mac, None, &["a"]), device("Studio", Kind::Mac, None, &["b"])],
-        );
-        assert_eq!(rows.len(), 3);
-        // A phone that calls itself Studio isn't the Mac.
-        let rows =
-            merge(vec![device("Studio", Kind::Mac, Some(1), &[])], vec![device("Studio", Kind::Phone, None, &["a"])]);
-        assert_eq!(rows.len(), 2);
+    fn macs_are_never_taken_for_one_by_their_name() {
+        let rows = merge(vec![mac("one", Some(1), &[])], vec![mac("two", None, &["a"])]);
+        assert_eq!(rows.len(), 2, "two Macs of one name");
+        let unsaid = || device("MacBook Pro", Kind::Mac, None, &["a"]);
+        assert_eq!(merge(vec![mac("one", Some(1), &[])], vec![unsaid()]).len(), 2, "one didn't say which it is");
+        assert_eq!(merge(vec![device("MacBook Pro", Kind::Mac, Some(1), &[])], vec![unsaid()]).len(), 2);
+        let phone = Device { kind: Kind::Phone, ..mac("one", None, &["a"]) };
+        assert_eq!(merge(vec![mac("one", Some(1), &[])], vec![phone]).len(), 2, "a phone is no Mac");
     }
 
     #[test]

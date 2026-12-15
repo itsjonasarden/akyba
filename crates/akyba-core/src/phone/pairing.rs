@@ -27,6 +27,13 @@ pub struct Device {
     /// A phone, or another Mac's Akyba linked to this one.
     #[serde(default)]
     pub kind: DeviceKind,
+    /// When it was last connected, in Unix seconds. Left out by an Akyba before 0.7, which also
+    /// passes over this and the next one when it reads the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_here: Option<i64>,
+    /// Which Mac it is, as it said once it was allowed: the id the same Mac gives in `welcome`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 /// What kind of device is paired: a phone, or a Mac whose Akyba links to this one (Machines).
@@ -56,6 +63,8 @@ impl Devices {
             token_hash: hash(&token),
             push: crate::phone::push::Targets::default(),
             kind,
+            last_here: None,
+            machine: None,
         });
         Some(token)
     }
@@ -204,6 +213,21 @@ mod tests {
         assert!(devices.remove(&device.id));
         assert_eq!(devices.with_token(&token), None);
         assert!(!devices.remove(&device.id));
+    }
+
+    #[test]
+    fn files_go_between_this_akyba_and_an_older_one() {
+        // As 0.6 wrote it, and as it reads what this one writes: unknown fields pass, an unknown
+        // kind wouldn't, so the kinds stay the two it knows.
+        let older = r#"{"devices":[{"id":"1","name":"Sam's iPad","paired_at":5,"token_hash":"ab","kind":"phone"}]}"#;
+        let mut devices: Devices = serde_json::from_str(older).expect("reads an older file");
+        assert_eq!((devices.devices[0].last_here, devices.devices[0].machine.clone()), (None, None));
+        assert_eq!(serde_json::to_value(&devices).expect("writes")["devices"][0].get("last_here"), None);
+        let ipad = devices.device_mut("1").expect("the iPad");
+        (ipad.last_here, ipad.machine) = (Some(9), Some("a1b2c3d4e5f60718".into()));
+        let written = serde_json::to_value(&devices).expect("writes");
+        assert_eq!(written["devices"][0]["kind"], "phone");
+        assert_eq!(written["devices"][0]["token_hash"], "ab");
     }
 
     #[test]
