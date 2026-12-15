@@ -734,12 +734,9 @@ pub fn ask_name(
             )
             .child(crate::chrome::input(&input))
             .children(wrong.map(|why| chrome::problem(why).pt(len(space::SPACE_2)).text_scale(text::LABEL)))
-            .child(
-                div().flex().justify_end().pt(len(space::SPACE_4)).child(
-                    chrome::button(("ask-name", 0usize), button, None, true)
-                        .on_click(move |_, window, cx| submit(window, cx)),
-                ),
-            );
+            .child(div().flex().justify_end().pt(len(space::SPACE_4)).child(
+                chrome::button(("ask-name", 0usize), button, true).on_click(move |_, window, cx| submit(window, cx)),
+            ));
         chrome::dialog(dialog, title, akyba_design::size::DIALOG_SMALL, content).on_ok(move |_, window, cx| {
             on_ok(window, cx);
             false

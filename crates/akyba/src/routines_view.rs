@@ -817,7 +817,7 @@ impl RoutinesView {
             let run = routine.clone();
             let on = self.on;
             header = header
-                .child(chrome::button("automation-run", "Run now", None, missed).on_click(move |_, window, cx| {
+                .child(chrome::button("automation-run", "Run now", missed).on_click(move |_, window, cx| {
                     // Another Mac's runs there; its pane shows in its repository here.
                     if let Some(key) = on {
                         let run_there = akyba_core::phone::protocol::FromPhone::RunAutomation { id: run.id.clone() };
@@ -906,7 +906,7 @@ impl RoutinesView {
                 div().flex().justify_end().pt(len(space::SPACE_4)).child(chrome::button_group(
                     space::SPACE_3,
                     [
-                        chrome::button("automation-cancel", "Cancel", None, false).on_click(cx.listener(
+                        chrome::button("automation-cancel", "Cancel", false).on_click(cx.listener(
                             |this, _, window, cx| {
                                 this.on = None;
                                 let first =
@@ -914,7 +914,7 @@ impl RoutinesView {
                                 this.select(first.map(Selected::Automation), window, cx);
                             },
                         )),
-                        chrome::button("automation-add", "Add automation", None, true)
+                        chrome::button("automation-add", "Add automation", true)
                             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
                     ],
                 )),
@@ -956,7 +956,7 @@ impl RoutinesView {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(unreadable.name.clone()),
                     )
-                    .child(chrome::button("automation-run", "Run now", None, false).on_click(move |_, _, cx| {
+                    .child(chrome::button("automation-run", "Run now", false).on_click(move |_, _, cx| {
                         let run = akyba_core::phone::protocol::FromPhone::RunAutomation { id: run_id.clone() };
                         crate::machines::tell(key, &run, cx);
                     })),
@@ -1304,7 +1304,7 @@ impl RoutinesView {
                 ),
             )
             .child(
-                chrome::button("automation-first", "New automation", None, true)
+                chrome::button("automation-first", "New automation", true)
                     .on_click(cx.listener(|this, _, window, cx| this.select(Some(Selected::Draft), window, cx))),
             )
             .into_any_element()

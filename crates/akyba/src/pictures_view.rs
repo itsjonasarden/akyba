@@ -230,7 +230,7 @@ impl Render for PicturesView {
                 .child(servers)
                 .child(div().flex_1().min_w_0().child(crate::chrome::input(&self.pages)))
                 .child(
-                    chrome::button("take-pictures", if self.taking { "Taking…" } else { "Take pictures" }, None, true)
+                    chrome::button("take-pictures", if self.taking { "Taking…" } else { "Take pictures" }, true)
                         .on_click(cx.listener(|this, _, _, cx| {
                             if !this.taking {
                                 this.take(cx);
@@ -259,7 +259,7 @@ impl Render for PicturesView {
                     .flex()
                     .items_center()
                     .child(div().flex_1().text_scale(text::LABEL).font_weight(FontWeight::MEDIUM).child("Sets"))
-                    .child(chrome::button("open-pictures", "Open folder", None, false).on_click(move |_, _, _| {
+                    .child(chrome::button("open-pictures", "Open folder", false).on_click(move |_, _, _| {
                         let _ = std::fs::create_dir_all(&root);
                         let _ = std::process::Command::new("open").arg(&root).spawn();
                     })),

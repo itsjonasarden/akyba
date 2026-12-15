@@ -248,7 +248,6 @@ impl WorktreesView {
             chrome::button(
                 gpui_kit::SharedString::from(format!("restore-{}", archived.path.display())),
                 "Restore",
-                None,
                 false,
             )
             .on_click(cx.listener(move |this, _, _, cx| this.restore(picked.clone(), cx)))
@@ -348,7 +347,6 @@ impl WorktreesView {
                         chrome::button(
                             gpui_kit::SharedString::from(format!("archive-{}", worktree.path.display())),
                             "Archive",
-                            None,
                             false,
                         )
                         .tooltip(chrome::tip(
@@ -364,7 +362,6 @@ impl WorktreesView {
                 chrome::button(
                     gpui_kit::SharedString::from(format!("remove-{}", worktree.path.display())),
                     label,
-                    None,
                     false,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.remove(vec![worktree.clone()], cx)))
@@ -472,7 +469,7 @@ impl Render for WorktreesView {
                             .child(summary),
                     )
                     .children((!finished.is_empty()).then(|| {
-                        chrome::button("remove-finished", "Remove the finished ones", None, true)
+                        chrome::button("remove-finished", "Remove the finished ones", true)
                             .on_click(cx.listener(move |this, _, _, cx| this.remove(finished.clone(), cx)))
                     })),
             )

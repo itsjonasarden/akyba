@@ -2059,7 +2059,7 @@ fn ask(name: &str, answered: impl Fn(bool, &mut App) + 'static, cx: &mut App) ->
                     .child(div().flex().justify_end().child(chrome::button_group(
                         akyba_design::space::SPACE_2,
                         [
-                            chrome::button("phone-refuse", "Don't allow", None, false).on_click(
+                            chrome::button("phone-refuse", "Don't allow", false).on_click(
                                 move |_, window, cx| {
                                     if let Some(answered) = refuse.borrow_mut().take() {
                                         answered(false, cx);
@@ -2067,7 +2067,7 @@ fn ask(name: &str, answered: impl Fn(bool, &mut App) + 'static, cx: &mut App) ->
                                     window.close_dialog(cx);
                                 },
                             ),
-                            chrome::button("phone-allow", "Allow", None, true).on_click(move |_, window, cx| {
+                            chrome::button("phone-allow", "Allow", true).on_click(move |_, window, cx| {
                                 if let Some(answered) = allow.borrow_mut().take() {
                                     answered(true, cx);
                                 }

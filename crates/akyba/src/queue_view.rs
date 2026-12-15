@@ -96,7 +96,7 @@ fn render_row(workspace: &WeakEntity<Workspace>, row: Row) -> impl IntoElement {
     let answers = answers(workspace, &at, &row.choices);
     let button = |id: &'static str, label: &'static str, primary: bool, act: Act| {
         let (workspace, at) = (workspace.clone(), at.clone());
-        chrome::button((id, number), label, None, primary).on_click(move |_, window, cx| {
+        chrome::button((id, number), label, primary).on_click(move |_, window, cx| {
             let _ = workspace.update(cx, |workspace, cx| match act {
                 Act::Allow => workspace.answer_at(&at, true, cx),
                 Act::Deny => workspace.answer_at(&at, false, cx),
@@ -180,7 +180,7 @@ fn answers(workspace: &WeakEntity<Workspace>, at: &At, choices: &[Choice]) -> Op
         let (workspace, key, at) = (workspace.clone(), choice.key.clone(), at.clone());
         let says_no = choice.label.to_lowercase().starts_with("no");
         let id = gpui_kit::SharedString::from(format!("waiting-answer-{}-{index}", at.number()));
-        list = list.child(chrome::button(id, format!("{}. {}", index + 1, choice.label), None, false).on_click(
+        list = list.child(chrome::button(id, format!("{}. {}", index + 1, choice.label), false).on_click(
             move |_, window, cx| {
                 let _ = workspace.update(cx, |workspace, cx| {
                     workspace.choose_at(&at, &key, cx);

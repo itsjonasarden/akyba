@@ -413,12 +413,12 @@ impl Setup {
                                 .items_center()
                                 .text_scale(text::LABEL),
                         )
-                        .child(chrome::button(("try-again", agent as u64), "Try again", None, false).on_click(
-                            cx.listener(move |this, _, window, cx| {
+                        .child(chrome::button(("try-again", agent as u64), "Try again", false).on_click(cx.listener(
+                            move |this, _, window, cx| {
                                 this.jobs.remove(&agent);
                                 this.run(agent, doing, window, cx);
-                            }),
-                        ))
+                            },
+                        )))
                         .into_any_element()
                 }
                 (None, Some(found)) if found.ready() => status(true, "Ready"),
@@ -427,7 +427,6 @@ impl Setup {
                     chrome::button(
                         ("agent-action", agent as u64),
                         if doing == Doing::Install { "Install" } else { "Log in" },
-                        None,
                         false,
                     )
                     .map(chrome::row_action)
@@ -485,7 +484,8 @@ impl Setup {
             // and its button one height, from the column's left edge to its right.
             .child(
                 div().flex().child(
-                    chrome::button("open-folder", "Open folder…", Some("⌘O"), false)
+                    chrome::button("open-folder", "Open folder…", false)
+                        .tooltip(chrome::tip_for("Open a folder", crate::workspace::OpenProject))
                         .on_click(cx.listener(|_, _, window, cx| Self::pick_folder(window, cx))),
                 ),
             )
@@ -508,7 +508,7 @@ impl Setup {
                                 .gap(len(space::SPACE_2))
                                 .child(div().flex_1().min_w_0().child(chrome::input(&self.clone)))
                                 .child(
-                                    chrome::button("clone", "Clone", None, false)
+                                    chrome::button("clone", "Clone", false)
                                         .on_click(cx.listener(|this, _, _, cx| this.clone_repository(cx))),
                                 ),
                         ),
@@ -685,12 +685,9 @@ impl Render for Setup {
                         .child(title),
                 )
                 .child(lead)
-                .child(
-                    div().pt(len(space::SPACE_6)).child(
-                        chrome::button("forward", "Start", None, true)
-                            .on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
-                    ),
-                )
+                .child(div().pt(len(space::SPACE_6)).child(
+                    chrome::button("forward", "Start", true).on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
+                ))
         } else {
             // With no agent ready, the way on is to skip it.
             let ready = !crate::agent_choice::ready(cx).is_empty();
@@ -756,13 +753,13 @@ impl Render for Setup {
                         .items_center()
                         .when(step > 0, |row| {
                             row.child(
-                                chrome::row_action(chrome::button("back", "Back", None, false))
+                                chrome::row_action(chrome::button("back", "Back", false))
                                     .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
                             )
                         })
                         .child(div().flex_1())
                         .child(
-                            chrome::row_action(chrome::button("forward", forward, None, forward != "Skip"))
+                            chrome::row_action(chrome::button("forward", forward, forward != "Skip"))
                                 .on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
                         ),
                 )

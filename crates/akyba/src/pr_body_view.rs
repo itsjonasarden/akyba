@@ -122,11 +122,11 @@ impl Render for PrBodyView {
                         .children(said),
                 )
                 .child(
-                    chrome::button("pr-body-agent", "Ask the agent to write it", None, false)
+                    chrome::button("pr-body-agent", "Ask the agent to write it", false)
                         .on_click(cx.listener(|this, _, window, cx| this.ask_agent(window, cx))),
                 )
                 .child(
-                    chrome::button("pr-body-save", if self.saving { "Saving…" } else { "Save to GitHub" }, None, true)
+                    chrome::button("pr-body-save", if self.saving { "Saving…" } else { "Save to GitHub" }, true)
                         .on_click(cx.listener(|this, _, _, cx| {
                             if this.loaded && !this.saving {
                                 this.save(cx);

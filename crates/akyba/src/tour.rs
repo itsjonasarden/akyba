@@ -644,7 +644,7 @@ fn callout(title: &'static str, body: &'static str, at: Option<(usize, usize, Sh
         .child(div().flex().items_center().gap(len(space::SPACE_2)).pt(len(space::SPACE_1)).map(|row| {
             match at {
                 // A hint: one way on, and it's gone for good.
-                None => row.child(div().flex_1()).child(chrome::button("hint-got-it", "Got it", None, true).on_click(
+                None => row.child(div().flex_1()).child(chrome::button("hint-got-it", "Got it", true).on_click(
                     |_, window, _| {
                         if let Some(hint) = HINT_SHOWN.get() {
                             seen(hint);
@@ -666,11 +666,11 @@ fn callout(title: &'static str, body: &'static str, at: Option<(usize, usize, Sh
                         space::SPACE_2,
                         (number > 1)
                             .then(|| {
-                                chrome::button("tour-back", "Back", None, false)
+                                chrome::button("tour-back", "Back", false)
                                     .on_click(move |_, window, _| step(showing, false, window))
                             })
                             .into_iter()
-                            .chain([chrome::button("tour-next", if last { "Done" } else { "Next" }, None, true)
+                            .chain([chrome::button("tour-next", if last { "Done" } else { "Next" }, true)
                                 .on_click(move |_, window, _| step(showing, true, window))]),
                     ))
                 }

@@ -535,7 +535,7 @@ impl SettingsView {
                 Section::General,
                 "Updates",
                 version,
-                chrome::button("check-updates", "Check now", None, false)
+                chrome::button("check-updates", "Check now", false)
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::CheckForUpdates), cx)),
             ),
         ]
@@ -1655,7 +1655,7 @@ impl SettingsView {
             Section::Machines,
             "Your other Macs, here",
             "Their repositories and agents show beside this Mac's, marked with the Mac's name. Each one runs Akyba with Phone on, on your own Tailscale.",
-            chrome::button("machines-add", "Add a Mac", None, true).on_click(|_, window, cx| add_a_mac(window, cx)),
+            chrome::button("machines-add", "Add a Mac", true).on_click(|_, window, cx| add_a_mac(window, cx)),
         )];
         for found in crate::machines::unlinked_nearby(cx) {
             let linked = akyba_core::machines::Linked {
@@ -1777,7 +1777,7 @@ impl SettingsView {
                     Section::Phone,
                     "Sign in to Tailscale",
                     "With the account your phone uses. This Mac's own Tailscale stays as it is.",
-                    chrome::button("phone-tailscale-sign-in", "Sign in", None, true)
+                    chrome::button("phone-tailscale-sign-in", "Sign in", true)
                         .on_click(move |_, _, cx| cx.open_url(&url)),
                 )
             }
@@ -2146,17 +2146,13 @@ fn add_account(workspace: &WeakEntity<Workspace>, agent: Agent, window: &mut Win
                         window.refresh();
                     })),
             )
-            .child(
-                div().flex().justify_end().child(chrome::button_group(
-                    space::SPACE_3,
-                    [
-                        chrome::button("account-cancel", "Cancel", None, false)
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                        chrome::button("account-log-in", "Log in", None, true)
-                            .on_click(move |_, window, cx| submit(window, cx)),
-                    ],
-                )),
-            );
+            .child(div().flex().justify_end().child(chrome::button_group(
+                space::SPACE_3,
+                [
+                    chrome::button("account-cancel", "Cancel", false).on_click(|_, window, cx| window.close_dialog(cx)),
+                    chrome::button("account-log-in", "Log in", true).on_click(move |_, window, cx| submit(window, cx)),
+                ],
+            )));
         chrome::dialog(dialog, format!("Add {} account", agent.name()), akyba_design::size::DIALOG_SMALL, content)
             .on_ok(move |_, window, cx| {
                 on_ok(window, cx);
@@ -2221,7 +2217,7 @@ fn sprint_switch(kind: tracker::Kind) -> &'static str {
 
 /// "Create a token": opens the page where the tracker makes one, signed in as you there.
 fn create_token(kind: tracker::Kind, url: &'static str) -> gpui_kit::Stateful<gpui_kit::Div> {
-    chrome::button(SharedString::from(format!("create-token-{}", kind.name())), "Create a token", None, false)
+    chrome::button(SharedString::from(format!("create-token-{}", kind.name())), "Create a token", false)
         .on_click(move |_, _, cx| cx.open_url(url))
 }
 

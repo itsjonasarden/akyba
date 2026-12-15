@@ -7592,7 +7592,7 @@ impl Workspace {
                 format!("Start a new conversation in {}", first.name)
             };
             let id = first.id.clone();
-            chrome::button(("limit-continue", key), words, None, first.same_agent)
+            chrome::button(("limit-continue", key), words, first.same_agent)
                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 .on_click(cx.listener(move |this, _, window, cx| this.continue_on(tab, &id, window, cx)))
         });

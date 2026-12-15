@@ -124,7 +124,7 @@ pub fn lines(cx: &App) -> Vec<Line> {
                 Given::NotAsked => control(
                     status(false, "Not asked yet"),
                     Some(
-                        action_button(chrome::button("allow-notifications", "Allow", None, false))
+                        action_button(chrome::button("allow-notifications", "Allow", false))
                             .on_click(|_, _, cx| {
                                 crate::notify::request_permission();
                                 refresh(cx);
@@ -213,7 +213,7 @@ pub fn status(done: bool, words: &'static str) -> AnyElement {
 /// Developer Tools lists only the apps added to it with +: its page opens, and Akyba.app shows in
 /// Finder beside it, to drag into the list.
 fn open_developer_tools() -> AnyElement {
-    action_button(chrome::button("open-system-settings-developer-tools", "Open System Settings", None, false))
+    action_button(chrome::button("open-system-settings-developer-tools", "Open System Settings", false))
         .on_click(|_, _, _| {
             let page = format!("x-apple.systempreferences:{PRIVACY}?Privacy_DevTools");
             let _ = std::process::Command::new("open").arg(page).spawn();
@@ -235,7 +235,6 @@ fn open(id: &'static str, pane: &str) -> AnyElement {
     action_button(chrome::button(
         gpui_kit::SharedString::from(format!("open-system-settings-{id}")),
         "Open System Settings",
-        None,
         false,
     ))
     .on_click(move |_, _, _| {

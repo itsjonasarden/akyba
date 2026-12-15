@@ -1005,16 +1005,14 @@ pub fn text_button(
         .child(label.into())
 }
 
-/// A text button with an optional shortcut: an outline, lit under the pointer. `primary` is the
-/// one action a view is for, in blue.
+/// A text button, its words alone: an outline, lit under the pointer. `primary` is the one action
+/// a view is for, in blue. A shortcut that does the same goes in its tooltip (`tip_for`).
 pub fn button(
     id: impl Into<ElementId>,
     label: impl Into<gpui_kit::SharedString>,
-    shortcut: Option<&'static str>,
     primary: bool,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let label = label.into();
-    let hint = if primary { primary_ink().opacity(0.7) } else { theme::color(color::INK_FAINT) };
     div()
         .id(id)
         .flex()
@@ -1042,7 +1040,6 @@ pub fn button(
         })
         // Its words cut short with … where a narrow place gives the button less room than they need.
         .child(div().min_w_0().truncate().child(label))
-        .children(shortcut.map(|keys| div().flex_none().font_weight(FontWeight::NORMAL).text_color(hint).child(keys)))
 }
 
 /// The surface of the one primary action: a blue outline round a faint blue fill. A split
@@ -1077,7 +1074,7 @@ pub fn row_button(
     label: impl Into<gpui_kit::SharedString>,
     primary: bool,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    row_action(button(id, label, None, primary))
+    row_action(button(id, label, primary))
 }
 
 /// Buttons that belong together (Back and Continue, Cancel and Remove), side by side, each as wide
@@ -1138,7 +1135,7 @@ pub fn confirm(
             .child(div().flex().justify_end().child(button_group(
                 space::SPACE_3,
                 [
-                    button("confirm-cancel", "Cancel", None, false).on_click(|_, window, cx| window.close_dialog(cx)),
+                    button("confirm-cancel", "Cancel", false).on_click(|_, window, cx| window.close_dialog(cx)),
                     danger_button("confirm-action", action).on_click(move |_, window, cx| {
                         window.close_dialog(cx);
                         confirmed(window, cx);
@@ -1472,7 +1469,11 @@ pub fn empty_grid(new_terminal: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut
                                         .child("Open a shell in the project folder, then start your agent in it."),
                                 ),
                         )
-                        .child(button("empty-new", "New terminal", Some("⌘T"), true).on_click(new_terminal)),
+                        .child(
+                            button("empty-new", "New terminal", true)
+                                .tooltip(tip_for("New terminal", crate::workspace::NewTab))
+                                .on_click(new_terminal),
+                        ),
                 ),
             ),
         )

@@ -185,11 +185,11 @@ impl Render for TeachView {
                             .children(self.said.clone()),
                     )
                     .child(
-                        chrome::button("teach-agent", "Ask the agent to word it", None, false)
+                        chrome::button("teach-agent", "Ask the agent to word it", false)
                             .on_click(cx.listener(|this, _, window, cx| this.ask_agent(window, cx))),
                     )
                     .child(
-                        chrome::button("teach-add", "Add it", None, true)
+                        chrome::button("teach-add", "Add it", true)
                             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
                     ),
             )

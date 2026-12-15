@@ -334,7 +334,7 @@ impl ChangesView {
                 .child(div().flex().flex_none().min_w_0().pt(len(space::SPACE_2)).child({
                     let label = format!("Resolve with {}", agent.name());
                     let tip = label.clone();
-                    chrome::button("resolve-conflicts", label, None, true)
+                    chrome::button("resolve-conflicts", label, true)
                         .flex_1()
                         .min_w_0()
                         .justify_center()

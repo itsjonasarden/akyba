@@ -784,7 +784,7 @@ impl EditorView {
                 .gap(len(space::SPACE_1))
                 .child(note(format!("No {} language server", spec.name), color::INK_FAINT))
                 .child(
-                    chrome::button("install-language", "Install", None, false)
+                    chrome::button("install-language", "Install", false)
                         .tooltip(|window, cx| {
                             Tooltip::new("Installs it with npm into Akyba's own folder").build(window, cx)
                         })
@@ -1013,11 +1013,11 @@ impl EditorView {
                         .child(format!("{} changed on disk", file.name())),
                 )
                 .child(
-                    chrome::button("disk-reload", "Reload", None, false)
+                    chrome::button("disk-reload", "Reload", false)
                         .on_click(cx.listener(|this, _, window, cx| this.reload_active(window, cx))),
                 )
                 .child(
-                    chrome::button("disk-keep", "Keep mine", None, false)
+                    chrome::button("disk-keep", "Keep mine", false)
                         .on_click(cx.listener(|this, _, _, cx| this.keep_active(cx))),
                 )
                 .into_any_element(),
@@ -1818,7 +1818,7 @@ impl EditorView {
                 } else {
                     format!("Send {waiting} comments to the agent")
                 };
-                chrome::button("review-send", words, None, true)
+                chrome::button("review-send", words, true)
                     .on_click(move |_, _, cx| comments.update(cx, ReviewComments::send))
             }))
             .child(
@@ -2209,7 +2209,7 @@ impl EditorView {
     fn render_picture_controls(path: &Path, zoomed: bool, percent: f32, cx: &mut Context<Self>) -> gpui_kit::Div {
         let (smaller, bigger, fit) = (path.to_owned(), path.to_owned(), path.to_owned());
         let step = |id: &'static str, label: &'static str, tip: &'static str| {
-            chrome::button(id, label, None, false)
+            chrome::button(id, label, false)
                 .w(len(chrome::CONTROL_HEIGHT))
                 .px_0()
                 .justify_center()
@@ -2231,9 +2231,9 @@ impl EditorView {
                 this.zoom_picture(&bigger, ZOOM_STEP, None, cx);
             })))
             .when(zoomed, |track| {
-                track.child(chrome::button("picture-fit", "Fit", None, false).on_click(cx.listener(
-                    move |this, _, _, cx| this.change_picture(&fit, cx, |picture| picture.zoom = Zoom::default()),
-                )))
+                track.child(chrome::button("picture-fit", "Fit", false).on_click(cx.listener(move |this, _, _, cx| {
+                    this.change_picture(&fit, cx, |picture| picture.zoom = Zoom::default());
+                })))
             })
     }
 }

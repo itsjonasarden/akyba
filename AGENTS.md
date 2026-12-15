@@ -66,7 +66,7 @@ Akyba has a design system, and the code follows it. Full rules in
   Weights 400 for text, 500 for controls and names; semibold only in headlines.
 - **Icon buttons have a tooltip** saying what they do: `chrome::tip(..)`, or `chrome::tip_for(..,
 Action)` when a shortcut does the same, so the shortcut shows. A button that says what it does
-  in words (and shows its shortcut) needs none. One tooltip per element (GPUI panics on two).
+  in words needs one only for its shortcut: no glyph or shortcut is drawn in a button. One tooltip per element (GPUI panics on two).
 - **Only what can be clicked reacts to the pointer.** A mark or a label gets no hover.
 - **Every feature has a way in you can see**, not only the command palette: a button where it
   applies (the arrow beside New agent, a pane's ⋯, the repo's ⋯, a chip) and its line in the menu

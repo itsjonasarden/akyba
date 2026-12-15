@@ -131,7 +131,7 @@ impl Render for BroadcastView {
                             .children(self.said.clone()),
                     )
                     .child(
-                        chrome::button("broadcast-send", label, None, true)
+                        chrome::button("broadcast-send", label, true)
                             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
                     ),
             )

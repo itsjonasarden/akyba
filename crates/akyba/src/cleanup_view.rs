@@ -240,7 +240,7 @@ impl Render for CleanupView {
                 .child("Removing…")
                 .into_any_element()
         } else {
-            chrome::button("cleanup-remove", format!("Remove {}", worktrees_word(count)), None, count > 0)
+            chrome::button("cleanup-remove", format!("Remove {}", worktrees_word(count)), count > 0)
                 .on_click(cx.listener(|this, _, window, cx| this.ask_remove(window, cx)))
                 .into_any_element()
         };

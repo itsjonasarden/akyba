@@ -187,7 +187,8 @@ impl AppView {
 
     fn render_welcome(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let recent = settings::load().recent();
-        let open = chrome::button("open-folder", "Open folder…", Some("⌘O"), true)
+        let open = chrome::button("open-folder", "Open folder…", true)
+            .tooltip(chrome::tip_for("Open a folder", OpenProject))
             .on_click(cx.listener(|_, _, window, cx| Self::pick_folder(window, cx)));
         div()
             .id("welcome")

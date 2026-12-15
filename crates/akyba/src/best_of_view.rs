@@ -197,7 +197,7 @@ impl Render for StartView {
                             .children(self.said.clone()),
                     )
                     .child(
-                        chrome::button("best-of-start", format!("Start {} attempts", self.agents.len()), None, true)
+                        chrome::button("best-of-start", format!("Start {} attempts", self.agents.len()), true)
                             .on_click(cx.listener(|this, _, window, cx| this.begin(window, cx))),
                     ),
             )
@@ -354,7 +354,7 @@ impl CompareView {
         let list = self.file_list(index, &worktree.path, outcome);
         let go = pane.map(|(tab, _)| {
             let workspace = self.workspace.clone();
-            chrome::button(("attempt-go", index), "Go to it", None, false).on_click(move |_, window, cx| {
+            chrome::button(("attempt-go", index), "Go to it", false).on_click(move |_, window, cx| {
                 let _ = workspace.update(cx, |workspace, cx| workspace.go_to_tab(tab, window, cx));
                 window.close_dialog(cx);
             })
@@ -411,7 +411,7 @@ impl CompareView {
             .child(list)
             .child(
                 div().flex().gap(len(space::SPACE_2)).children(go).child(div().flex_1()).child(
-                    chrome::button(("attempt-keep", index), "Keep this one", None, false)
+                    chrome::button(("attempt-keep", index), "Keep this one", false)
                         .tooltip(chrome::tip("Closes the other attempts' panes and archives their worktrees"))
                         .on_click(cx.listener(move |this, _, window, cx| this.keep(number, window, cx))),
                 ),

@@ -139,7 +139,7 @@ impl Render for WhatsNew {
                 .flex_col()
                 .gap(len(space::SPACE_3))
                 .child(quiet("The release notes couldn't be read here."))
-                .child(chrome::button("whats-new-github", "Read them on GitHub", None, false).on_click(|_, _, _| {
+                .child(chrome::button("whats-new-github", "Read them on GitHub", false).on_click(|_, _, _| {
                     open(&format!("{REPO}/releases/tag/v{VERSION}"));
                 }))
                 .into_any_element(),

@@ -550,7 +550,8 @@ impl Render for TicketsView {
                     .child(note)
                     .when(!connected, |note| {
                         note.child(
-                            chrome::button("tickets-connect", "Open Settings", Some("⌘,"), false)
+                            chrome::button("tickets-connect", "Open Settings", false)
+                                .tooltip(chrome::tip_for("Open Settings", OpenSettings))
                                 .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx)),
                         )
                     })
