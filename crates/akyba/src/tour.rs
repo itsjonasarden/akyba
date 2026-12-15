@@ -284,6 +284,12 @@ fn noted(key: &'static str, fit: Fit) -> impl IntoElement {
         move |bounds, window: &mut Window, _: &mut App| {
             let id = window.window_handle().window_id();
             let now = frame(id);
+            // Only what's in view: a pane wider than the window ends at its edge, and a button
+            // scrolled out of it isn't on screen, so its stop is left out.
+            let bounds = bounds.intersect(&window.content_mask().bounds);
+            if bounds.is_empty() {
+                return;
+            }
             let moved = TARGETS.with_borrow_mut(|targets| {
                 targets.insert((id, key), (bounds, fit, now)).is_none_or(|(was, _, at)| was != bounds || at + 1 < now)
             });
