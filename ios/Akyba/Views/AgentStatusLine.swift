@@ -192,7 +192,9 @@ struct SubagentScreen: View {
             }
             .padding(Spacing.edge)
         }
-        .defaultScrollAnchor(.bottom)
+        // Opens at its newest, and a short one starts at the top, under its title.
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(.bottom, for: .sizeChanges)
         .task(id: agent.id) {
             session.askSubagent(agent.id, in: pane)
             // Asked again while it works: the Mac sends a subagent's page when asked.
