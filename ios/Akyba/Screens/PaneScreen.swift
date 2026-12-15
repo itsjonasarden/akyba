@@ -852,6 +852,8 @@ private struct LimitStrip: View {
     let limit: PaneLimit
     let notNow: () -> Void
     let carryOn: (String) -> Void
+    /// The strip's left edge, where the others' menu starts, so its words line up with the strip's.
+    @State private var left: CGFloat = 0
 
     private var said: String {
         let what = if let used = limit.used {
@@ -881,7 +883,7 @@ private struct LimitStrip: View {
                     Button(String(localized: "Continue in \(first.name)")) { carryOn(first.id) }
                         .buttonStyle(ChromeButtonStyle(kind: .compact, accent: !first.startsNew))
                     if limit.to.count > 1 {
-                        MenuButton(testName: "limit", accessibilityLabel: String(localized: "Others that can continue")) { others } label: {
+                        MenuButton(start: left, testName: "limit", accessibilityLabel: String(localized: "Others that can continue")) { others } label: {
                             AkybaIcon(name: "chevron-down", size: IconSize.inline)
                                 .foregroundStyle(theme.palette.inkMuted.color)
                                 .frame(width: Size.compactButton, height: Size.compactButton)
@@ -903,6 +905,7 @@ private struct LimitStrip: View {
         .padding(.top, 11)
         .padding(.bottom, limit.to.isEmpty ? 13 : Spacing.edge)
         .panel()
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { left = $0 }
     }
 
     /// Everyone who can carry on: in the same conversation, then in a new one.

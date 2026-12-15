@@ -119,6 +119,9 @@ struct MenuButton<Label: View>: View {
     var edge: Menus.Edge = .trailing
     var wide = false
     var above = false
+    /// Where the menu starts, across the screen, when that's the edge of the card its button is in
+    /// rather than the button's own.
+    var start: CGFloat?
     /// The name scripted screenshots open it by (`-akybaShowMenu`).
     var testName: String?
     var accessibilityLabel: String
@@ -126,22 +129,31 @@ struct MenuButton<Label: View>: View {
     @ViewBuilder var label: Label
 
     var body: some View {
-        Button { menus.show(entries(), from: frame, edge: edge, wide: wide, above: above) } label: { label }
+        Button { show() } label: { label }
             .buttonStyle(.plain)
             .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }, action: { new in
                 frame = new
                 if let testName, menus.openOnAppear == testName, new.width > 0 {
                     menus.openOnAppear = nil
-                    Task { menus.show(entries(), from: new, edge: edge, wide: wide, above: above) }
+                    Task { show() }
                 }
             })
             .onChange(of: menus.openOnAppear) { _, name in
                 if let testName, name == testName, frame.width > 0 {
                     menus.openOnAppear = nil
-                    menus.show(entries(), from: frame, edge: edge, wide: wide, above: above)
+                    show()
                 }
             }
             .accessibilityLabel(Text(accessibilityLabel))
+    }
+
+    private func show() {
+        guard let start else {
+            menus.show(entries(), from: frame, edge: edge, wide: wide, above: above)
+            return
+        }
+        let from = CGRect(x: start, y: frame.minY, width: frame.maxX - start, height: frame.height)
+        menus.show(entries(), from: from, edge: .leading, wide: wide, above: above)
     }
 }
 
