@@ -394,6 +394,9 @@ tracker, New agent starts work you name, and the rest doesn't show up.
 
 ## Looks
 
+A window goes down to 720 by 480, where a pane still fits beside the sidebar. A menu opens over its
+button when there is no room under it.
+
 One theme, Cyberdeck: square panels on a near-black ground, true greys, neon
 signals and sharp icons. It follows macOS's appearance, or you pick light or dark (Settings →
 Appearance). Terminals tell programs
