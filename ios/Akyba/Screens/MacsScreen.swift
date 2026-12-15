@@ -123,8 +123,12 @@ private struct MacCard: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            AkybaIcon(name: reachable ? "chevron-right" : "rotate-ccw", size: IconSize.control)
-                .foregroundStyle(theme.palette.inkFaint.color)
+            if reachable {
+                RowChevron()
+            } else {
+                AkybaIcon(name: "rotate-ccw", size: IconSize.control)
+                    .foregroundStyle(theme.palette.inkFaint.color)
+            }
         }
         .padding(.horizontal, Spacing.edge)
         .padding(.vertical, Spacing.iconGap + 2)
@@ -343,8 +347,7 @@ struct AddMacScreen: View {
                             if !mac.online {
                                 Text("Offline").textStyle(.secondary).foregroundStyle(theme.palette.inkFaint.color)
                             }
-                            AkybaIcon(name: "chevron-right", size: IconSize.control)
-                                .foregroundStyle(theme.palette.inkFaint.color)
+                            RowChevron()
                         }
                         .padding(.horizontal, Spacing.edge)
                         .padding(.top, Spacing.iconGap + 1)

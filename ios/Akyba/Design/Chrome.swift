@@ -238,6 +238,20 @@ extension ButtonStyle where Self == ChromeButtonStyle {
     static var akybaQuiet: ChromeButtonStyle { ChromeButtonStyle(kind: .quiet) }
 }
 
+/// The chevron at the end of a row that opens something. Its arrow sits in the middle of its box, so
+/// the box runs past the row's inset by the room it leaves: the arrow ends where counts and + do.
+struct RowChevron: View {
+    @Environment(\.theme) private var theme
+    var size: CGFloat = IconSize.control
+
+    var body: some View {
+        AkybaIcon(name: "chevron-right", size: size)
+            .foregroundStyle(theme.palette.inkFaint.color)
+            // 8 of the icon's 24 units are empty at its right.
+            .padding(.trailing, -size / 3)
+    }
+}
+
 /// A bare icon button: the header's back and ⋯, a row's +. 44 points to touch, the icon alone to see.
 struct IconButton: View {
     @Environment(\.theme) private var theme

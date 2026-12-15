@@ -136,8 +136,7 @@ struct SubagentSummary: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if opens {
-                AkybaIcon(name: "chevron-right", size: IconSize.inline)
-                    .foregroundStyle(theme.palette.inkFaint.color)
+                RowChevron(size: IconSize.inline)
             }
         }
         .contentShape(Rectangle())

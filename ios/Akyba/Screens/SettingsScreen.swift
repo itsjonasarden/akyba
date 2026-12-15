@@ -59,7 +59,7 @@ struct SettingsScreen: View {
                         // Back to the Macs, where the list opens the first one and the tour starts on it.
                         Button { tourDone = false; dismiss() } label: {
                             SettingRow(title: String(localized: "Take the tour"), detail: String(localized: "Shows you around a Mac's page")) {
-                                AkybaIcon(name: "chevron-right", size: IconSize.inline).foregroundStyle(theme.palette.inkFaint.color)
+                                RowChevron(size: IconSize.inline)
                             }
                             .contentShape(Rectangle())
                         }
@@ -69,7 +69,7 @@ struct SettingsScreen: View {
                             // Akyba with made-up agents, for a look without a Mac at hand.
                             Button { macs.addDemo(); dismiss() } label: {
                                 SettingRow(title: String(localized: "Try the demo Mac"), detail: String(localized: "Made-up agents, inside the app")) {
-                                    AkybaIcon(name: "chevron-right", size: IconSize.inline).foregroundStyle(theme.palette.inkFaint.color)
+                                    RowChevron(size: IconSize.inline)
                                 }
                                 .contentShape(Rectangle())
                             }

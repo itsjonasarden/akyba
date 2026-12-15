@@ -252,8 +252,7 @@ extension MacScreen {
                                         .foregroundStyle(theme.palette.inkMuted.color)
                                     StatsLine(stats: stats)
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                    AkybaIcon(name: "chevron-right", size: IconSize.control)
-                                        .foregroundStyle(theme.palette.inkFaint.color)
+                                    RowChevron()
                                 }
                                 .padding(.horizontal, Spacing.edge)
                                 .frame(minHeight: Size.row)
