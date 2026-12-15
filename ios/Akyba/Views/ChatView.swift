@@ -524,10 +524,13 @@ enum OpenedFiles {
 private struct DiffLines: View {
     @Environment(\.theme) private var theme
     let lines: [Conversation.Turn.DiffLine]
+    @State private var width: CGFloat = 0
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
+                // At least as wide as the box, so a short edit's colours reach its right edge too.
+                Color.clear.frame(width: width, height: 0)
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     let (mark, tint, fill): (String, Color, Color) = switch line.kind {
                     case .added: ("+", theme.palette.termGreen.color, theme.palette.termGreen.color.opacity(0.14))
@@ -547,6 +550,7 @@ private struct DiffLines: View {
             }
             .padding(.vertical, Spacing.chip)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .background(Color.tone(Tone.track))
     }
 }
