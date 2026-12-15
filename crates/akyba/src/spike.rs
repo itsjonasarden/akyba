@@ -52,6 +52,11 @@
 //!   first automation there, and pauses it), with "Run in a fresh worktree" on when
 //!   `AKYBA_AUTOMATIONS_FRESH=1`.
 //! - `AKYBA_HELP=1` opens the Help menu; `AKYBA_TAKE_TOUR=1` sends Help → Take the tour.
+//! - `AKYBA_COPY_LINK=1` presses Copy link in Settings → Phone (`AKYBA_TAILNET=acme` stands in a
+//!   tailnet) and prints the link, leaving the clipboard alone; `AKYBA_LINK=akyba://add?…` with
+//!   `AKYBA_LINK_TO=[::1]:7392` pastes it in another spike.
+//! - `AKYBA_GH=stand-in` uses the `gh` on the shell's `PATH`, which the run brings itself, and
+//!   `AKYBA_SETUP_RUN=gh` presses its Sign in or Install.
 //! - `AKYBA_GH=ready|signed-out|missing|loading|offline|empty` is what `gh` says in setup's
 //!   repository step (an automated run never asks the real one), `AKYBA_CLONE_OPEN=1` unfolds Clone
 //!   from GitHub, `AKYBA_GH_QUERY` is typed in it, `AKYBA_GH_CLONING=acme/acme-web=45` is part way

@@ -257,6 +257,8 @@ pub struct SettingsView {
     /// Signing in to GitHub, for GitHub Issues.
     github: Entity<GitHubSignIn>,
     _subscriptions: Vec<Subscription>,
+    /// The link to add this Mac that was copied last: its button says so while that's still the link.
+    copied_link: Option<String>,
 }
 
 impl SettingsView {
@@ -289,6 +291,7 @@ impl SettingsView {
             .detach();
         }
         // Spikes type a search up front (`AKYBA_SETTINGS_SEARCH=issues`).
+        Self::press_copy_link(cx);
         let typed = std::env::var("AKYBA_SETTINGS_SEARCH").unwrap_or_default();
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings").default_value(typed));
         let token = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("pk_…"));
@@ -366,6 +369,7 @@ impl SettingsView {
             account_menu: None,
             github,
             _subscriptions: subscriptions
+            copied_link: None,
                 .into_iter()
                 .chain(ticket_saves)
                 .chain(observed)
@@ -1572,7 +1576,8 @@ impl SettingsView {
     }
 
     /// Phone: on or off, whether phones can reach the Mac, and the phones allowed.
-    fn phone(&self, settings: &Settings, cx: &App) -> Vec<Row> {
+    fn phone(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
+        let view = cx.weak_entity();
         let state = cx.try_global::<crate::phone::PhoneState>();
         // Working needs no words; only a failure says something.
         let status = match state.map(|state| &state.status) {
@@ -1588,12 +1593,10 @@ impl SettingsView {
             self.switch("phone", settings.phone, |settings, on| settings.phone = on),
         )];
         if let Some(state) = state.filter(|state| matches!(state.status, crate::phone::Status::Listening(_))) {
-            rows.extend(
-                state.add_link().map_or_else(
-                    || Self::tailnet(&state.tailscale),
-                    |link| Self::add_this_mac(&link, &state.tailscale),
-                ),
-            );
+            rows.extend(state.add_link().map_or_else(
+                || Self::tailnet(&state.tailscale),
+                |link| Self::add_this_mac(&link, self.copied_link.as_ref() == Some(&link), &view, &state.tailscale),
+            ));
         }
         let allowed = state.map(crate::phone::PhoneState::allowed).unwrap_or_default();
         if allowed.is_empty() {
@@ -1705,8 +1708,41 @@ impl SettingsView {
         rows
     }
 
-    /// The QR code a phone scans to add this Mac, with the name to type for one that can't.
-    fn add_this_mac(link: &str, tailscale: &akyba_tailscale::State) -> Option<Row> {
+    /// A spike presses Copy link once phones can reach this Mac (`AKYBA_COPY_LINK=1`).
+    fn press_copy_link(cx: &mut Context<Self>) {
+        if std::env::var_os("AKYBA_COPY_LINK").is_some() {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+                let _ = this.update(cx, |this, cx| {
+                    let link = cx.try_global::<crate::phone::PhoneState>().and_then(crate::phone::PhoneState::add_link);
+                    if let Some(link) = link {
+                        this.copy_link(link, cx);
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// Copies the link another Mac adds this one by. A spike prints it and leaves the clipboard alone.
+    fn copy_link(&mut self, link: String, cx: &mut Context<Self>) {
+        if crate::spike::is_automated() {
+            println!("link: {link}");
+        } else {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(link.clone()));
+        }
+        self.copied_link = Some(link);
+        cx.notify();
+    }
+
+    /// The QR code a phone scans to add this Mac, with the name to type for one that can't, and the
+    /// same as a link for another Mac.
+    fn add_this_mac(
+        link: &str,
+        copied: bool,
+        view: &WeakEntity<Self>,
+        tailscale: &akyba_tailscale::State,
+    ) -> Option<Row> {
         let akyba_tailscale::State::Running { name, .. } = tailscale else { return None };
         let squares = akyba_core::phone::add::Squares::of(link)?;
         Some(
@@ -1714,6 +1750,30 @@ impl SettingsView {
                 Section::Phone,
                 "Add this Mac on your phone",
                 "",
+        let copy = {
+            let (view, link) = (view.clone(), link.to_owned());
+            chrome::button("copy-add-link", "Copy link", false).on_click(move |_, _, cx| {
+                let _ = view.update(cx, |this, cx| this.copy_link(link.clone(), cx));
+            })
+        };
+        let other_mac = div()
+            .flex()
+            .flex_col()
+            .gap(len(space::SPACE_2))
+            .child(
+                div()
+                    .text_scale(text::META)
+                    .text_color(theme::color(color::INK_MUTED))
+                    .child("To add this Mac on another Mac. It works once, for ten minutes."),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(len(space::SPACE_3))
+                    .child(copy)
+                    .children(copied.then(|| crate::onboarding::status(true, "Copied"))),
+            );
                 div().flex().items_center().gap(len(space::SPACE_4)).child(qr_code(squares)).child(
                     // Beside the QR code, centred on it; it wraps rather than running out of the card.
                     div()
@@ -1746,7 +1806,8 @@ impl SettingsView {
                                         .w_full()
                                         .text_scale(text::BODY),
                                 ),
-                        ),
+                        )
+                        .child(other_mac),
                 ),
             )
             .wide(),

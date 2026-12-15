@@ -123,10 +123,16 @@ impl Machine {
 }
 
 /// Starts linking to every saved Mac. A spike links to another spike's server on loopback
-/// (`AKYBA_LINK=[::1]:7392`), without the tailnet.
+/// (`AKYBA_LINK=[::1]:7392`), without the tailnet; or by a copied link, as if pasted
+/// (`AKYBA_LINK=akyba://add?…`), whose host `AKYBA_LINK_TO=[::1]:7392` stands in for.
 pub fn init(cx: &mut App) {
     let mut saved = load();
-    if let Ok(address) = std::env::var("AKYBA_LINK")
+    let wanted = std::env::var("AKYBA_LINK").ok();
+    let (pasted, address) = match wanted {
+        Some(link) if link.starts_with("akyba://") => (Some(link), None),
+        address => (None, address),
+    };
+    if let Some(address) = address
         && let Some((host, port)) = address.rsplit_once(':')
         && let Ok(port) = port.parse()
         && !saved.machines.iter().any(|machine| machine.host == host && machine.port == port)
@@ -138,6 +144,9 @@ pub fn init(cx: &mut App) {
         add(linked, None, cx);
     }
     look_nearby(cx);
+    if let Some(Err(why)) = pasted.map(|link| add_from_link(&link, cx)) {
+        eprintln!("akyba: the link wasn't taken: {why}");
+    }
 }
 
 /// Keeps the list of Macs with Akyba on the local network. A spike lists made-up ones instead
@@ -378,7 +387,7 @@ fn open(
     node: Option<&akyba_tailscale::Node>,
 ) -> Result<(Link, async_channel::Receiver<Incoming>), String> {
     let opened = if std::env::var_os("AKYBA_LINK").is_some() {
-        let address = format!("{host}:{port}");
+        let address = std::env::var("AKYBA_LINK_TO").unwrap_or_else(|_| format!("{host}:{port}"));
         std::net::TcpStream::connect(&address).and_then(|stream| Link::open(stream, &address))
     } else {
         let node = node.ok_or("Turn on Tailscale in Settings → Phone to reach other Macs.")?;
