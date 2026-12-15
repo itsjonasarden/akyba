@@ -114,6 +114,8 @@
 //! - `AKYBA_MENU=new-agent|pane|repo|pr|comments|simulator` opens that button's menu (`pr` and `comments` on the
 //!   first pane with a pull request, or with review comments) after 2 seconds (`AKYBA_MENU_PICK=2`
 //!   picks its third line instead).
+//! - `AKYBA_STEPS="click 390,600 ;; wait 1 ;; shot /tmp/a.png"` does those one after the other, as many
+//!   pictures as asked for (see `run_steps`).
 //! - `AKYBA_SCREENSHOT=path.png` saves what the window draws after `AKYBA_SCREENSHOT_AFTER`
 //!   seconds (needs the `capture` feature); `AKYBA_QUIT_AFTER` quits after that many seconds. With
 //!   either, `AKYBA_HIDDEN=1` makes the run invisible and silent.
@@ -872,6 +874,7 @@ fn open_palette(which: String, window: &mut Window, cx: &mut Context<Workspace>)
 /// The screenshot and the timed quit, for the window itself: they apply on the welcome screen too.
 pub fn start_window<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
     capture(window, cx);
+    run_steps(window, cx);
     draw_unseen(window, cx);
     if let Some(seconds) = var::<u64>("AKYBA_QUIT_AFTER") {
         cx.spawn(async move |_, cx| {
@@ -936,3 +939,139 @@ pub fn window_size() -> gpui_kit::Size<gpui_kit::Pixels> {
     let (width, height) = asked.unwrap_or((1600., 1000.));
     gpui_kit::size(gpui_kit::px(width), gpui_kit::px(height))
 }
+
+/// A run of steps, in order, for the picture review (`AKYBA_STEPS`, separated by `;;`): what a person
+/// would do, and as many pictures along the way as asked for, in points from the window's top left.
+/// `wait 2`, `move 390,600`, `click 390,600` (`rclick`, `double`, `cmd-click`, `shift-click`, `alt-click`),
+/// `press 390,600` and `release 390,600` (a drag, with `pull 390,700` between), `scroll 390,600 0,-300`,
+/// `key cmd-shift-p`, `type fix login`, `run History` (a palette command), `shot /tmp/a.png`, `quit`.
+fn run_steps(window: &mut Window, cx: &mut gpui_kit::App) {
+    let Ok(steps) = std::env::var("AKYBA_STEPS") else { return };
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        for step in steps.split(";;").map(str::trim).filter(|step| !step.is_empty()) {
+            let (what, rest) = step.split_once(' ').unwrap_or((step, ""));
+            let rest = rest.trim();
+            if what == "wait" {
+                let seconds = rest.parse::<f64>().unwrap_or(1.);
+                cx.background_executor().timer(Duration::from_secs_f64(seconds)).await;
+                continue;
+            }
+            if what == "quit" {
+                cx.update(|cx| cx.quit());
+                return;
+            }
+            let (what, rest) = (what.to_owned(), rest.to_owned());
+            let done = handle.update(cx, |_, window, cx| one_step(&what, &rest, window, cx));
+            if done.is_err() {
+                eprintln!("step failed, the window is gone: {step}");
+                return;
+            }
+            cx.background_executor().timer(Duration::from_millis(120)).await;
+        }
+    })
+    .detach();
+}
+
+/// Two numbers, `390,600`, as a point.
+fn step_point(text: &str) -> Option<gpui_kit::Point<gpui_kit::Pixels>> {
+    let (x, y) = text.split_once(',')?;
+    Some(gpui_kit::point(gpui_kit::px(x.trim().parse().ok()?), gpui_kit::px(y.trim().parse().ok()?)))
+}
+
+fn one_step(what: &str, rest: &str, window: &mut Window, cx: &mut gpui_kit::App) {
+    use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
+    let (first, second) = rest.split_once(' ').unwrap_or((rest, ""));
+    let modifiers = Modifiers {
+        platform: matches!(what, "cmd-click" | "cmd-move"),
+        shift: what == "shift-click",
+        alt: what == "alt-click",
+        ..Modifiers::default()
+    };
+    let button = if what == "rclick" { MouseButton::Right } else { MouseButton::Left };
+    match what {
+        "move" | "cmd-move" | "click" | "rclick" | "double" | "cmd-click" | "shift-click" | "alt-click" | "press"
+        | "pull" | "release" => {
+            let Some(position) = step_point(first) else {
+                eprintln!("step: no point in {what} {rest}");
+                return;
+            };
+            let pressed_button = matches!(what, "pull" | "release").then_some(button);
+            if what == "cmd-move" {
+                let held = gpui_kit::ModifiersChangedEvent { modifiers, capslock: gpui_kit::Capslock::default() };
+                window.dispatch_event(PlatformInput::ModifiersChanged(held), cx);
+            }
+            window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button, modifiers }), cx);
+            // What shows only under the pointer is drawn before it's pressed.
+            window.draw(cx).clear(cx);
+            let clicks = match what {
+                "move" | "cmd-move" | "pull" | "release" => 0,
+                "double" => 2,
+                _ => 1,
+            };
+            for click_count in 1..=clicks {
+                let down = MouseDownEvent { button, position, modifiers, click_count, first_mouse: false };
+                window.dispatch_event(PlatformInput::MouseDown(down), cx);
+                if what != "press" {
+                    let up = MouseUpEvent { button, position, modifiers, click_count };
+                    window.dispatch_event(PlatformInput::MouseUp(up), cx);
+                }
+            }
+            if what == "release" {
+                let up = MouseUpEvent { button, position, modifiers, click_count: 1 };
+                window.dispatch_event(PlatformInput::MouseUp(up), cx);
+            }
+        }
+        "scroll" => {
+            let (Some(position), Some(by)) = (step_point(first), step_point(second)) else {
+                eprintln!("step: no point in {what} {rest}");
+                return;
+            };
+            let event = gpui_kit::ScrollWheelEvent {
+                position,
+                delta: gpui_kit::ScrollDelta::Pixels(by),
+                modifiers: Modifiers::default(),
+                touch_phase: gpui_kit::TouchPhase::Moved,
+            };
+            window.dispatch_event(PlatformInput::ScrollWheel(event), cx);
+        }
+        "key" => {
+            for key in rest.split_whitespace() {
+                if let Ok(keystroke) = gpui_kit::Keystroke::parse(key) {
+                    window.dispatch_keystroke(keystroke, cx);
+                    window.draw(cx).clear(cx);
+                }
+            }
+        }
+        "type" => {
+            for letter in rest.chars() {
+                if let Ok(mut keystroke) = gpui_kit::Keystroke::parse("a") {
+                    keystroke.key = letter.to_lowercase().to_string();
+                    keystroke.key_char = Some(letter.to_string());
+                    window.dispatch_keystroke(keystroke, cx);
+                    window.draw(cx).clear(cx);
+                }
+            }
+        }
+        "run" => match crate::workspace::commands().into_iter().find(|(label, _, _)| *label == rest) {
+            Some((_, _, action)) => window.dispatch_action(action, cx),
+            None => eprintln!("step: no command named {rest:?}"),
+        },
+        "shot" => step_shot(rest, window, cx),
+        _ => eprintln!("step: unknown {what:?}"),
+    }
+}
+
+#[cfg(feature = "capture")]
+fn step_shot(path: &str, window: &mut Window, cx: &mut gpui_kit::App) {
+    window.draw(cx).clear(cx);
+    window.draw(cx).clear(cx);
+    match window.render_to_image().map(|image| image.save(path)) {
+        Ok(Ok(())) => eprintln!("screenshot: {path}"),
+        Ok(Err(error)) => eprintln!("screenshot failed: {error}"),
+        Err(error) => eprintln!("screenshot failed: {error}"),
+    }
+}
+
+#[cfg(not(feature = "capture"))]
+fn step_shot(_: &str, _: &mut Window, _: &mut gpui_kit::App) {}
