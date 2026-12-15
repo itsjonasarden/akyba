@@ -96,9 +96,11 @@ fn developer_tools() -> Given {
 /// System Settings' pages, by the anchors this macOS knows (`com.apple.settings.PrivacySecurity.extension`'s).
 const PRIVACY: &str = "com.apple.settings.PrivacySecurity.extension";
 
-/// How wide a status is ("Not asked yet", the widest), so the rows' words wrap at one place and
-/// their buttons line up.
+/// How wide a status is beside a button ("Not asked yet", the widest), so the rows' words wrap at
+/// one place and their buttons line up.
 const STATUS_WIDTH: f32 = 96.; // off-scale: the widest status's words
+/// How wide a row's button is: "Open System Settings" and its padding.
+const ACTION_WIDTH: f32 = 152.; // off-scale: the longest button's words
 
 /// One permission as a row shows it: its name, why it helps, and its status with the way to it.
 pub struct Line {
@@ -112,72 +114,82 @@ pub fn lines(cx: &App) -> Vec<Line> {
     let given = cx.try_global::<Permissions>();
     let notifications = given.map_or(Given::Unknown, |given| given.notifications);
     let full_disk = given.map_or(Given::Unknown, |given| given.full_disk);
+    let notifications_page = "com.apple.Notifications-Settings.extension?id=dev.akyba.workbench";
     vec![
         Line {
             title: "Notifications",
             detail: "So you hear when an agent needs you while Akyba is behind other windows.",
             control: match notifications {
-                Given::Yes => control(
-                    status(true, "Allowed"),
-                    open("Notifications", "com.apple.Notifications-Settings.extension?id=dev.akyba.workbench"),
-                ),
+                Given::Yes => allowed(),
                 Given::NotAsked => control(
                     status(false, "Not asked yet"),
-                    chrome::button("allow-notifications", "Allow…", None, false)
-                        .on_click(|_, _, cx| {
-                            crate::notify::request_permission();
-                            refresh(cx);
-                        })
-                        .into_any_element(),
+                    Some(
+                        action_button(chrome::button("allow-notifications", "Allow…", None, false))
+                            .on_click(|_, _, cx| {
+                                crate::notify::request_permission();
+                                refresh(cx);
+                            })
+                            .into_any_element(),
+                    ),
                 ),
-                Given::No => control(
-                    status(false, "Off"),
-                    open("Notifications", "com.apple.Notifications-Settings.extension?id=dev.akyba.workbench"),
-                ),
-                Given::Unknown => control(
-                    status(false, "Only in Akyba.app"),
-                    open("Notifications", "com.apple.Notifications-Settings.extension?id=dev.akyba.workbench"),
-                ),
+                Given::No => control(status(false, "Off"), Some(open("Notifications", notifications_page))),
+                // A build run from source has no notifications, and System Settings can't change that.
+                Given::Unknown => control(status(false, "Needs the installed app"), None),
             },
         },
         Line {
             title: "Full Disk Access",
             detail: "Agents read and write files anywhere, without macOS asking for each folder.",
-            control: control(
-                status(full_disk == Given::Yes, if full_disk == Given::Yes { "Allowed" } else { "Not yet" }),
-                open("Full Disk Access", &format!("{PRIVACY}?Privacy_AllFiles")),
-            ),
+            control: if full_disk == Given::Yes {
+                allowed()
+            } else {
+                control(
+                    status(false, "Not yet"),
+                    Some(open("Full Disk Access", &format!("{PRIVACY}?Privacy_AllFiles"))),
+                )
+            },
         },
         Line {
             title: "Local network",
             // macOS 26 has no link to Local Network itself: the row says where it is.
             detail: "Finds your other Macs and lets your phone find this one. In Privacy & Security, scroll to Local Network.",
-            control: control(status(false, "Asked when needed"), open("Local network", PRIVACY)),
+            control: control(status(false, "Asked when needed"), Some(open("Local network", PRIVACY))),
         },
         Line {
             title: "Developer Tools",
             detail: "Commands agents run start faster, as in Terminal. Add Akyba with +, then turn it on.",
-            control: control(
-                if given.is_some_and(|given| given.developer_tools == Given::Yes) {
-                    status(true, "Allowed")
-                } else {
-                    status(false, "Optional")
-                },
-                open_developer_tools(),
-            ),
+            control: if given.is_some_and(|given| given.developer_tools == Given::Yes) {
+                allowed()
+            } else {
+                control(status(false, "Optional"), Some(open_developer_tools()))
+            },
         },
     ]
 }
 
-/// The status in its column, then the button.
-fn control(status: AnyElement, action: AnyElement) -> AnyElement {
+/// A permission that's given: its check and the word, with nothing left to do.
+fn allowed() -> AnyElement {
+    control(status(true, "Allowed"), None)
+}
+
+/// The rows' one right column, the same width in every row so their words wrap at one place: the
+/// status, then the way to it when there's something to do, at the column's right edge.
+fn control(status: AnyElement, action: Option<AnyElement>) -> AnyElement {
     div()
         .flex()
+        .flex_none()
         .items_center()
+        .justify_end()
         .gap(len(space::SPACE_4))
-        .child(div().w(px(STATUS_WIDTH)).flex().justify_end().child(status))
-        .child(action)
+        .w(px(STATUS_WIDTH + space::SPACE_4 + ACTION_WIDTH))
+        .child(status)
+        .children(action)
         .into_any_element()
+}
+
+/// A row's button, as wide as every other row's, so they line up.
+fn action_button(button: gpui_kit::Stateful<gpui_kit::Div>) -> gpui_kit::Stateful<gpui_kit::Div> {
+    button.w(px(ACTION_WIDTH)).justify_center()
 }
 
 /// A status in words: green and checked when given, muted when not yet.
@@ -201,7 +213,7 @@ pub fn status(done: bool, words: &'static str) -> AnyElement {
 /// Developer Tools lists only the apps added to it with +: its page opens, and Akyba.app shows in
 /// Finder beside it, to drag into the list.
 fn open_developer_tools() -> AnyElement {
-    chrome::button("open-system-settings-developer-tools", "Open System Settings", None, false)
+    action_button(chrome::button("open-system-settings-developer-tools", "Open System Settings", None, false))
         .on_click(|_, _, _| {
             let page = format!("x-apple.systempreferences:{PRIVACY}?Privacy_DevTools");
             let _ = std::process::Command::new("open").arg(page).spawn();
@@ -220,12 +232,12 @@ fn open_developer_tools() -> AnyElement {
 /// System Settings, on the page for one permission.
 fn open(id: &'static str, pane: &str) -> AnyElement {
     let pane = pane.to_owned();
-    chrome::button(
+    action_button(chrome::button(
         gpui_kit::SharedString::from(format!("open-system-settings-{id}")),
         "Open System Settings",
         None,
         false,
-    )
+    ))
     .on_click(move |_, _, _| {
         let _ = std::process::Command::new("open").arg(format!("x-apple.systempreferences:{pane}")).spawn();
     })
