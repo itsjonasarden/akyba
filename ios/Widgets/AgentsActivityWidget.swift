@@ -24,7 +24,8 @@ struct AgentsActivityWidget: Widget {
             return DynamicIsland {
                 // The camera sits in the top middle: the mark and the Mac beside it, the rest below.
                 DynamicIslandExpandedRegion(.bottom) {
-                    Row(mac: context.attributes.mac, state: state).padding(.horizontal, 6)
+                    // In and up from the island's round corners, which would cut a square button.
+                    Row(mac: context.attributes.mac, state: state).padding(.horizontal, 12).padding(.bottom, 6)
                 }
             } compactLeading: {
                 Mark(size: 14)
