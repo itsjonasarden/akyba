@@ -14,6 +14,7 @@ struct TailnetCard: View {
                 Spacer()
                 status
             }
+            .framesScreen()
             Text(words).textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
             switch tailnet.state {
             case .needsLogin(let url):
