@@ -122,6 +122,32 @@ pub fn real_name(name: &str) -> String {
     if short.is_empty() { "upload".to_owned() } else { short }
 }
 
+/// A phone's file name made safe (`real_name`), with the extension its type has when it came
+/// without one: a picture or a file named only "image" still opens as what it is, and an agent
+/// attaches a photo by its extension.
+pub fn named(name: &str, mime: &str) -> String {
+    let safe = real_name(name);
+    if safe.rsplit_once('.').is_some_and(|(stem, extension)| !stem.is_empty() && !extension.is_empty()) {
+        return safe;
+    }
+    let extension = match mime.trim().to_ascii_lowercase().as_str() {
+        "image/png" => "png",
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/heic" => "heic",
+        "image/heif" => "heif",
+        "image/avif" => "avif",
+        "image/tiff" => "tiff",
+        "application/pdf" => "pdf",
+        "video/mp4" => "mp4",
+        "video/quicktime" => "mov",
+        "text/plain" => "txt",
+        _ => return safe,
+    };
+    format!("{safe}.{extension}")
+}
+
 /// The folder an upload gets of its own, so it keeps its name: when it came (`yyyymmdd-hhmmss`,
 /// the Mac's clock) and the upload's id.
 pub fn folder_name(unix: u64, upload: &str) -> String {
@@ -300,6 +326,16 @@ mod tests {
         assert_eq!(real_name("a:b\nc.csv"), "a-b-c.csv");
         let long = format!("{}.xlsx", "a".repeat(200));
         assert_eq!(real_name(&long), format!("{}.xlsx", "a".repeat(115)));
+    }
+
+    #[test]
+    fn a_name_without_an_extension_gets_its_types() {
+        assert_eq!(named("image", "image/png"), "image.png");
+        assert_eq!(named("Screenshot", "IMAGE/JPEG"), "Screenshot.jpg");
+        assert_eq!(named("IMG_1.HEIC", "image/heic"), "IMG_1.HEIC");
+        assert_eq!(named("Report.pdf", "image/png"), "Report.pdf", "its own extension is kept");
+        assert_eq!(named("notes", "application/x-unknown"), "notes");
+        assert_eq!(named(".png", "image/png"), "png.png");
     }
 
     #[test]

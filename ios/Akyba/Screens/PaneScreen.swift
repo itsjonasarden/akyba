@@ -234,13 +234,24 @@ struct PaneScreen: View {
         let pane = model.paneID
         let attachments = session.attachments
         for provider in providers {
-            guard let type = provider.registeredTypeIdentifiers.first else { continue }
-            _ = provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
-                // The file is only there during this call: copied now.
-                guard let url, let ready = MediaPick.copy(url, scoped: false) else { return }
-                Task { @MainActor in
-                    let thumbnail = ready.mime.hasPrefix("image/") ? Attachments.thumbnail(of: ready.url) : nil
-                    attachments.add(ready.url, name: ready.name, mime: ready.mime, thumbnail: thumbnail, to: pane)
+            // A screenshot's thumbnail offers UIKit's archived image first: a picture is read as
+            // its PNG, JPEG or HEIC instead, so it arrives as one the agent can attach.
+            if let type = MediaPick.readableType(provider.registeredTypeIdentifiers) {
+                _ = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
+                    // The file is only there during this call: copied now.
+                    guard let url, let ready = MediaPick.copy(url, scoped: false, as: type) else { return }
+                    Task { @MainActor in
+                        let thumbnail = ready.mime.hasPrefix("image/") ? Attachments.thumbnail(of: ready.url) : nil
+                        attachments.add(ready.url, name: ready.name, mime: ready.mime, thumbnail: thumbnail, to: pane)
+                    }
+                }
+            } else if provider.canLoadObject(ofClass: UIImage.self) {
+                _ = provider.loadObject(ofClass: UIImage.self) { image, _ in
+                    guard let png = (image as? UIImage)?.pngData() else { return }
+                    Task { @MainActor in
+                        guard let ready = MediaPick.photo(png, type: .png) else { return }
+                        attachments.add(ready.url, name: ready.name, mime: ready.mime, thumbnail: ready.thumbnail, to: pane)
+                    }
                 }
             }
         }

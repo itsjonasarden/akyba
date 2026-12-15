@@ -96,7 +96,9 @@ pub fn start(server: Rc<Server>, client: ClientId, declared: Declared, waitings:
             Ok(kind) => kind,
             Err(refused) => return fail(refused.message()),
         };
-        let (worktree, name, id) = (declared.worktree.clone(), declared.name.clone(), upload.clone());
+        // The name keeps its extension, or gets its type's: an agent goes by it.
+        let name = upload::named(&declared.name, &declared.mime);
+        let (worktree, id) = (declared.worktree.clone(), upload.clone());
         let made = cx.background_spawn(async move { prepare(&worktree, &id, &name) }).await;
         let Ok((file, path)) = made else { return fail("The Mac couldn't make a place for it.") };
         let mut partial = Partial { path, keep: false };
@@ -178,7 +180,7 @@ fn prepare(worktree: &Path, upload: &str, name: &str) -> std::io::Result<(std::f
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
     let folder = uploads.join(upload::folder_name(now, upload));
     std::fs::create_dir_all(&folder)?;
-    let path = folder.join(upload::real_name(name));
+    let path = folder.join(name);
     let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
     Ok((file, path))
 }

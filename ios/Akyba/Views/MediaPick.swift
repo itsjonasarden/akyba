@@ -39,16 +39,32 @@ enum MediaPick {
     }
 
     /// A file from Files (or dropped from another app) copied to the app's own, under its name;
-    /// nil when it can't be read. Blocks: call it off the main thread.
-    nonisolated static func copy(_ url: URL, scoped: Bool) -> Ready? {
+    /// nil when it can't be read. `type` is what it was read as, for a name without an extension
+    /// (a dropped item's temporary file): the name gets that type's, so the agent knows what it is.
+    /// Blocks: call it off the main thread.
+    nonisolated static func copy(_ url: URL, scoped: Bool, as type: UTType? = nil) -> Ready? {
         let reading = scoped && url.startAccessingSecurityScopedResource()
         defer { if reading { url.stopAccessingSecurityScopedResource() } }
-        let name = url.lastPathComponent
+        let name = named(url.lastPathComponent, as: type)
         let out = Attachments.place(for: name)
         guard (try? FileManager.default.copyItem(at: url, to: out)) != nil else { return nil }
-        let type = UTType(filenameExtension: url.pathExtension)
-        let mime = type?.preferredMIMEType ?? "application/octet-stream"
+        let mime = UTType(filenameExtension: (name as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         return Ready(url: out, name: name, mime: mime)
+    }
+
+    /// A name with an extension: its own, or else `type`'s.
+    nonisolated static func named(_ name: String, as type: UTType?) -> String {
+        guard (name as NSString).pathExtension.isEmpty, let ending = type?.preferredFilenameExtension else { return name }
+        return name + "." + ending
+    }
+
+    /// What to read a dropped item as, from the types it offers: a picture as a real image file
+    /// (PNG, JPEG, HEIC…), never UIKit's archived UIImage (`com.apple.uikit.image`, a binary
+    /// plist no agent can open); anything else as its first type that has a file extension. Nil
+    /// when it offers only an archived image, which is then read as a UIImage and sent as a PNG.
+    nonisolated static func readableType(_ identifiers: [String]) -> UTType? {
+        let types = identifiers.compactMap(UTType.init).filter { $0.preferredFilenameExtension != nil }
+        return types.first { $0.conforms(to: .image) } ?? types.first
     }
 
     /// A file's size and type before it's copied, to refuse one too big without copying it.
