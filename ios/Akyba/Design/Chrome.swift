@@ -427,6 +427,6 @@ struct Field: View {
             .foregroundStyle(theme.palette.ink.color)
             .padding(.horizontal, Spacing.edge)
             .frame(minHeight: Size.button)
-            .panel()
+            .panel(ring: .tone(Line.control))
     }
 }

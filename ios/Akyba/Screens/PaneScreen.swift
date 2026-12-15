@@ -755,7 +755,7 @@ private struct Composer: View {
             }
         }
         .frame(minHeight: Size.button)
-        .panel()
+        .panel(ring: .tone(Line.control))
     }
 }
 
