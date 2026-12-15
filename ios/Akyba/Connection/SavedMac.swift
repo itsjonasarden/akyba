@@ -79,8 +79,19 @@ final class MacList {
         if let session = sessions[mac.id] { return session }
         let session = MacSession(mac: mac, tokens: tokens)
         session.pushes = pushes
+        session.named = { [weak self] name in self?.learn(name, of: mac.id) }
         sessions[mac.id] = session
         return session
+    }
+
+    /// Keeps the name a Mac added by its address says it has, so it's called that while it's away too.
+    func learn(_ name: String, of id: UUID) {
+        guard let index = macs.firstIndex(where: { $0.id == id }) else { return }
+        // The address, or its first part, is what adding it without a name called it.
+        let address = macs[index].address
+        guard [address, address.split(separator: ".").first.map(String.init)].contains(macs[index].name) else { return }
+        macs[index].name = name
+        save()
     }
 
     /// Answers a pane's agent from outside the app (the Live Activity, a notification): connects to

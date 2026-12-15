@@ -107,6 +107,8 @@ final class MacSession {
     @ObservationIgnored private let activity = ActivityController()
     /// Registers this phone for pushes; told when the Mac welcomes it.
     @ObservationIgnored weak var pushes: PushRegistrar?
+    /// Told the Mac's own name when it says it.
+    @ObservationIgnored var named: ((String) -> Void)?
     @ObservationIgnored private var socket: (any MacLink)?
     /// What to connect through instead of the network, for tests.
     @ObservationIgnored private let link: (any MacLink)?
@@ -230,6 +232,7 @@ final class MacSession {
         switch message {
         case .welcome(let name, let machine):
             macName = name
+            named?(name)
             self.machine = machine
             status = .connected
             if statsWatchers > 0 { send(.stats(watch: true)) }
