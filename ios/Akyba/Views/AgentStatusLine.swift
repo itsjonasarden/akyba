@@ -70,7 +70,6 @@ private struct ContextBar: View {
 
 /// The subagents a pane's agent started: running ones first, each opening its own conversation.
 struct SubagentsSheet: View {
-    @Environment(\.theme) private var theme
     let pane: String
     let agents: [Subagent]
     let session: MacSession
@@ -78,7 +77,11 @@ struct SubagentsSheet: View {
     @State private var opened: Subagent?
 
     var body: some View {
-        NavigationStack {
+        // Not a NavigationStack: one inside the app's own takes its place, and the screen under the
+        // sheet goes back to the list of Macs.
+        if let opened {
+            SubagentScreen(pane: pane, agent: opened, session: session, openFile: openFile) { self.opened = nil }
+        } else {
             ScrollView {
                 VStack(spacing: 0) {
                     let sorted = agents.filter { $0.status == .running } + agents.filter { $0.status != .running }
@@ -91,10 +94,6 @@ struct SubagentsSheet: View {
                 .panel()
                 .padding(Spacing.edge)
             }
-            .navigationDestination(item: $opened) { agent in
-                SubagentScreen(pane: pane, agent: agent, session: session, openFile: openFile)
-            }
-            .background(theme.palette.surfaceRaised.color)
         }
     }
 }
@@ -151,11 +150,31 @@ struct SubagentScreen: View {
     let agent: Subagent
     let session: MacSession
     let openFile: (String) -> Void
+    /// Back to the list it was opened from; none when the conversation opened it.
+    var back: (() -> Void)?
 
     var body: some View {
-        let page = session.subagentPages[agent.id]
         let live = session.conversations[pane]?.agents.first { $0.id == agent.id } ?? agent
-        ScrollView {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                if let back {
+                    IconButton(icon: "chevron-left", label: String(localized: "Back"), action: back)
+                }
+                Text(live.type)
+                    .textStyle(.name)
+                    .foregroundStyle(theme.palette.ink.color)
+                    .padding(.leading, back == nil ? Spacing.edge : 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            .frame(minHeight: Size.target)
+            conversation(live)
+        }
+    }
+
+    private func conversation(_ live: Subagent) -> some View {
+        let page = session.subagentPages[agent.id]
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: Spacing.edge) {
                 SubagentSummary(agent: live, opens: false)
                 if page?.earlier != nil {
@@ -174,9 +193,6 @@ struct SubagentScreen: View {
             .padding(Spacing.edge)
         }
         .defaultScrollAnchor(.bottom)
-        .background(theme.palette.surfaceRaised.color)
-        .navigationTitle(live.type)
-        .navigationBarTitleDisplayMode(.inline)
         .task(id: agent.id) {
             session.askSubagent(agent.id, in: pane)
             // Asked again while it works: the Mac sends a subagent's page when asked.

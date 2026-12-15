@@ -200,12 +200,10 @@ struct PaneScreen: View {
             }
         }
         .akybaSheet(item: $agentsShown, tall: true) { agent in
-            NavigationStack {
-                SubagentScreen(pane: model.paneID, agent: agent, session: session) { path in
-                    agentsShown = nil
-                    session.openFile(path, in: model.paneID)
-                }
-            }
+            SubagentScreen(pane: model.paneID, agent: agent, session: session, openFile: { path in
+                agentsShown = nil
+                session.openFile(path, in: model.paneID)
+            })
         }
         .onChange(of: session.notice) { _, notice in
             if notice != nil { Task { try? await Task.sleep(for: .seconds(4)); session.notice = nil } }
