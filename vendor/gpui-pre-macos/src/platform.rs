@@ -187,6 +187,8 @@ pub(crate) struct MacPlatformState {
     application_created: bool,
     general_pasteboard: Pasteboard,
     find_pasteboard: Pasteboard,
+    /// Akyba's patch: an automated run's own clipboard, in place of the Mac's.
+    own_clipboard: Option<Option<ClipboardItem>>,
     reopen: Option<Box<dyn FnMut()>>,
     on_keyboard_layout_change: Option<Box<dyn FnMut()>>,
     thermal_observer: Option<ThermalObserver>,
@@ -225,6 +227,15 @@ fn native_activation_policy(policy: ActivationPolicy) -> NSApplicationActivation
     }
 }
 
+/// Akyba's patch: a run that's driven by a script (a picture, a timed quit) keeps its clipboard to
+/// itself, so it never reads or replaces what the person at the Mac copied.
+fn own_clipboard() -> Option<Option<ClipboardItem>> {
+    ["AKYBA_SCREENSHOT", "AKYBA_QUIT_AFTER"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+        .then_some(None)
+}
+
 impl MacPlatform {
     pub fn new(headless: bool) -> Self {
         let marker = MainThreadMarker::new().expect("Mac platform not created on main thread");
@@ -256,6 +267,7 @@ impl MacPlatform {
             renderer_context: renderer::Context::default(),
             general_pasteboard: Pasteboard::general(),
             find_pasteboard: Pasteboard::find(),
+            own_clipboard: own_clipboard(),
             reopen: None,
             quit: None,
             menu_command: None,
@@ -1247,11 +1259,18 @@ impl Platform for MacPlatform {
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         let state = self.0.lock();
+        if let Some(own) = &state.own_clipboard {
+            return own.clone();
+        }
         state.general_pasteboard.read()
     }
 
     fn write_to_clipboard(&self, item: ClipboardItem) {
-        let state = self.0.lock();
+        let mut state = self.0.lock();
+        if let Some(own) = &mut state.own_clipboard {
+            *own = Some(item);
+            return;
+        }
         state.general_pasteboard.write(item);
     }
 
