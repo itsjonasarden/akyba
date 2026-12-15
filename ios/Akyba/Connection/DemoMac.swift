@@ -69,8 +69,12 @@ actor DemoMac: MacLink {
             finishLater(pane, reply: allow ? String(localized: "Migrated the database and ran the tests: all 41 pass.") : String(localized: "Understood, I won't run the migration. What should I do instead?"))
         case .choose(let pane, let key):
             await send(.answer(pane: pane, allow: key != "esc"))
-        case .conversation(let pane, _, _):
-            sendConversation(pane)
+        case .conversation(let pane, _, let agent):
+            if let agent {
+                continuation.yield(.message(.conversation(MacSession.madeUpSubagent(agent, pane: pane))))
+            } else {
+                sendConversation(pane)
+            }
         case .chat(let pane, let follow):
             if follow {
                 following.insert(pane)

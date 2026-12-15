@@ -744,7 +744,7 @@ extension MacSession {
     }
 
     /// For scripted screenshots: what a subagent did.
-    static func madeUpSubagent(_ id: String, pane: String) -> Conversation {
+    nonisolated static func madeUpSubagent(_ id: String, pane: String) -> Conversation {
         func tool(_ id: String, _ text: String, _ name: String, status: Conversation.Turn.Status = .ok) -> Conversation.Turn {
             var turn = Conversation.Turn(id: id, who: .tool, text: text)
             turn.tool = name
