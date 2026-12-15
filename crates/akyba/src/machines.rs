@@ -747,6 +747,21 @@ pub fn tell(key: u64, message: &FromPhone, cx: &App) {
     send(key, message, cx);
 }
 
+/// Hands a message to a linked Mac's pane as if typed there, with Return. A pane takes one only from
+/// who has it open or follows its conversation, so one that isn't open here is followed as long as
+/// that takes.
+pub fn message(key: u64, pane: &str, text: String, cx: &App) {
+    let open = machine(key, cx).is_some_and(|machine| machine.terminals.contains_key(pane));
+    let follow = |follow| send(key, &FromPhone::Chat { pane: pane.to_owned(), follow }, cx);
+    if !open {
+        follow(true);
+    }
+    send(key, &FromPhone::Paste { pane: pane.to_owned(), text, submit: true, uploads: Vec::new() }, cx);
+    if !open {
+        follow(false);
+    }
+}
+
 /// Listens to what a linked Mac says about one of its roots; it's watched (changes come by
 /// themselves) while anyone listens. Dropping the receiver stops listening.
 pub fn listen(key: u64, root: &str, cx: &mut App) -> async_channel::Receiver<RootNews> {

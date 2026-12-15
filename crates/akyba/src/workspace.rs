@@ -4408,13 +4408,7 @@ impl Workspace {
                     }
                     Reach::Busy(_) => continue,
                 };
-                let paste = akyba_core::phone::protocol::FromPhone::Paste {
-                    pane: id.clone(),
-                    text,
-                    submit: true,
-                    uploads: Vec::new(),
-                };
-                crate::machines::tell(*key, &paste, cx);
+                crate::machines::message(*key, id, text, cx);
                 continue;
             }
             let crate::queue_view::At::Here(tab) = pane.at else { continue };
