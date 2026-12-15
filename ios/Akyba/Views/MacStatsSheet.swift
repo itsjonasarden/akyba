@@ -105,11 +105,69 @@ private struct Value: View {
                     .foregroundStyle(ink)
                     .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + capHeight / 2 }
             }
-            Text(reading.value)
+            Figures(value: reading.value, size: size)
                 .fontWeight(.medium)
                 .foregroundStyle(ink)
         }
         .lineLimit(1)
+    }
+}
+
+/// A value whose width holds while its digits change, as on the Mac: each digit in a slot as wide as
+/// the widest (Rajdhani has no tabular figures), and each of a pair of rates ("Read 5.4 MB/s   Write
+/// 2.2 MB/s") in a slot for the longest rate.
+private struct Figures: View {
+    @Environment(\.theme) private var theme
+    let value: String
+    let size: CGFloat
+
+    private var font: UIFont { UIFont(name: theme.fontName, size: size) ?? .systemFont(ofSize: size) }
+
+    private func width(_ words: String) -> CGFloat {
+        (words as NSString).size(withAttributes: [.font: font]).width
+    }
+
+    var body: some View {
+        let digit = (0...9).map { width(String($0)) }.max() ?? 0
+        let parts = value.components(separatedBy: "   ")
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.between) {
+            ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                if parts.count > 1, let space = part.firstIndex(of: " ") {
+                    HStack(alignment: .firstTextBaseline, spacing: Spacing.chip) {
+                        Text(verbatim: String(part[..<space]))
+                        slotted(String(part[part.index(after: space)...]), digit: digit)
+                            .frame(minWidth: digit * 3 + width(". MB/s"), alignment: .trailing)
+                    }
+                } else {
+                    slotted(part, digit: digit)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: value))
+    }
+
+    /// Words with each digit centred in a slot.
+    private func slotted(_ words: String, digit: CGFloat) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            ForEach(Array(Self.pieces(words).enumerated()), id: \.offset) { _, piece in
+                Text(verbatim: piece).frame(width: piece.first?.isNumber == true ? digit : nil)
+            }
+        }
+        .fixedSize()
+    }
+
+    /// Each digit alone, and the words between them whole.
+    private static func pieces(_ words: String) -> [String] {
+        var pieces: [String] = []
+        for character in words {
+            if !character.isNumber, let last = pieces.last, last.first?.isNumber == false {
+                pieces[pieces.count - 1].append(character)
+            } else {
+                pieces.append(String(character))
+            }
+        }
+        return pieces
     }
 }
 

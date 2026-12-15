@@ -1,7 +1,8 @@
 //! This Mac's own stats, read every couple of seconds while Akyba runs. The status bar's chip for
 //! this Mac and its card show them, and phones and linked Macs watching this Mac are sent the same
 //! look, so every place says the same numbers. The chip needs only the CPU and heat; the rest is
-//! read while something shows it (`watch`).
+//! read every couple of seconds while something shows it (`watch`), and now and then otherwise, so
+//! a card always opens with every reading.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -17,8 +18,8 @@ pub struct ThisMac {
     /// What it is (`Mac mini`) and its system (`macOS 26.1`), once read.
     pub model: Option<String>,
     pub os: Option<String>,
-    /// How many show the whole card (this Mac's card, phones, linked Macs): all is read while any
-    /// does.
+    /// How many show the whole card (this Mac's card, phones, linked Macs): all is read every time
+    /// while any does.
     watchers: usize,
     sampler: Option<Arc<Mutex<stats::Sampler>>>,
 }
@@ -67,11 +68,11 @@ pub fn start(cx: &mut App) {
     .detach();
 }
 
-/// One look, kept for whoever shows it: the whole of it while anyone watches.
+/// One look, kept for whoever shows it.
 async fn look(sampler: &Arc<Mutex<stats::Sampler>>, cx: &mut gpui_kit::AsyncApp) {
     // A spike shows the same made-up Mac every time (`AKYBA_FAKE_STATS=1`).
     let fake = std::env::var_os("AKYBA_FAKE_STATS").is_some();
-    let full = cx.update(|cx| cx.try_global::<ThisMac>().is_some_and(|mac| mac.watchers > 0));
+    let watched = cx.update(|cx| cx.try_global::<ThisMac>().is_some_and(|mac| mac.watchers > 0));
     let thermal = thermal_state();
     let sampling = Arc::clone(sampler);
     let next = cx
@@ -82,14 +83,14 @@ async fn look(sampler: &Arc<Mutex<stats::Sampler>>, cx: &mut gpui_kit::AsyncApp)
                     ..stats::fake(thermal)
                 };
             }
-            sampling.lock().unwrap_or_else(PoisonError::into_inner).sample(thermal, full)
+            sampling.lock().unwrap_or_else(PoisonError::into_inner).sample(thermal, watched)
         })
         .await;
     cx.update(|cx| cx.update_global::<ThisMac, _>(|mac, _| mac.stats = Some(next)));
 }
 
-/// Something starts (`on`) or stops showing the whole card. The first one gets a whole look at
-/// once rather than at the next tick.
+/// Something starts (`on`) or stops showing the whole card. The first one gets a fresh
+/// look at once rather than at the next tick.
 pub fn watch(on: bool, cx: &mut App) {
     let Some(mac) = cx.try_global::<ThisMac>() else { return };
     let first = on && mac.watchers == 0;

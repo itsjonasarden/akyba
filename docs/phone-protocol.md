@@ -711,6 +711,8 @@ they move and every 10 while they don't. `watch:false`, or the connection closin
 - `battery` only on a Mac with one: `percent`, `charging`, `on_power` (plugged in, charging or
   not), and `minutes` to full while charging or to empty on battery, left out when macOS doesn't
   know yet.
+- `readings` has every row the Mac will ever have from the first message on: one whose reading
+  hasn't come yet says `–`, and a rate that needs two looks keeps the last known.
 - `thermal` is macOS's thermal state: `nominal`, `fair`, `serious` (the Mac slows itself down) or
   `critical`. Exact temperatures need an administrator and aren't sent.
 - A part that couldn't be read is left out.

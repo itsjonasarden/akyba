@@ -235,8 +235,26 @@ pub fn baseline_and_caps(style: akyba_design::TextStyle, line_height: Pixels, cx
 /// digit, so counts line up from row to row whatever their digits (Rajdhani's 1 is narrower than its
 /// 3, and it has no tabular figures to fix that).
 pub fn digit_width(style: akyba_design::TextStyle, cx: &App) -> Pixels {
+    digit_width_at(style, FontWeight::NORMAL, cx)
+}
+
+/// How wide `words` are in the theme's face at `style`'s size and `weight`.
+pub fn text_width(words: &'static str, style: akyba_design::TextStyle, weight: FontWeight, cx: &App) -> Pixels {
+    let run = gpui_kit::TextRun {
+        len: words.len(),
+        font: gpui_kit::Font { weight, ..gpui_kit::font(look().sans) },
+        color: gpui_kit::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    gpui_kit::WindowTextSystem::new(cx.text_system().clone()).layout_line(words, px(style.size), &[run], None).width
+}
+
+/// `digit_width` at a `weight` of its own.
+pub fn digit_width_at(style: akyba_design::TextStyle, weight: FontWeight, cx: &App) -> Pixels {
     let text = cx.text_system();
-    let font = text.resolve_font(&gpui_kit::font(look().sans));
+    let font = text.resolve_font(&gpui_kit::Font { weight, ..gpui_kit::font(look().sans) });
     let size = px(style.size);
     ('0'..='9')
         .filter_map(|digit| text.advance(font, size, digit).ok().map(|advance| advance.width))

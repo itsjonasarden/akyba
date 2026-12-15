@@ -350,7 +350,8 @@ impl StatusBar {
         shown
             .into_iter()
             .map(|MachineChip { key, name, words, heat, linked }| {
-                let open = self.machine_open == Some(key) && linked;
+                // Its card waits for its first stats, so it opens whole.
+                let open = self.machine_open == Some(key) && linked && words.is_some();
                 let card = open.then(|| {
                     let machine = crate::machines::get(key, cx)?;
                     Some(Self::card_above(crate::machine_card::linked(machine, cx).into_any_element()))

@@ -55,6 +55,18 @@ pub struct Stats {
     /// Seconds since the Mac started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uptime: Option<u64>,
+    /// What the Mac that read this has, when it's this one: its card then has a row for each from
+    /// the start. Not sent: the readings go worded.
+    #[serde(skip)]
+    pub has: Option<Has>,
+}
+
+/// The parts not every Mac has, found once: whether a row is there is the Mac's doing, never
+/// whether its reading has come yet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Has {
+    pub gpu: bool,
+    pub battery: bool,
 }
 
 /// Memory in bytes: what's in use (as Activity Monitor's Memory Used), of the whole, and how hard
@@ -159,10 +171,16 @@ pub struct Sampler {
     disk_bytes: Option<(u64, u64)>,
     /// The battery as last read, and when: it changes slowly, so it's read every `BATTERY_EVERY`.
     battery: Option<(Instant, Option<Battery>)>,
+    has: Has,
+    /// The last whole look, each part the last known, and when it was: what a card opens with.
+    known: Stats,
+    known_at: Option<Instant>,
 }
 
 /// How often the battery is read again.
 const BATTERY_EVERY: Duration = Duration::from_secs(30);
+/// How often the whole Mac is read while nothing shows it, so a card opens with every reading.
+const UNWATCHED_EVERY: Duration = Duration::from_secs(30);
 
 impl Default for Sampler {
     fn default() -> Self {
@@ -175,39 +193,53 @@ impl Sampler {
         let mut system = sysinfo::System::new();
         // CPU use is the difference between two looks; the first one only sets the start.
         system.refresh_cpu_usage();
+        let battery = system_tools::ioreg("AppleSmartBattery").as_deref().and_then(system_tools::battery);
+        let gpu = system_tools::ioreg("IOAccelerator").as_deref().and_then(system_tools::gpu);
         Self {
             system,
             networks: sysinfo::Networks::new_with_refreshed_list(),
             disks: sysinfo::Disks::new_with_refreshed_list(),
             last: Some(Instant::now()),
-            // Counted from the first full look, so nothing runs while nobody watches.
-            disk_bytes: None,
-            battery: None,
+            // Counted from here, so the first whole look has rates already.
+            disk_bytes: system_tools::ioreg("IOBlockStorageDriver").as_deref().and_then(system_tools::disk_bytes),
+            battery: Some((Instant::now(), battery)),
+            has: Has { gpu: gpu.is_some(), battery: battery.is_some() },
+            known: Stats::default(),
+            known_at: None,
         }
     }
 
-    /// One look; `thermal` comes from the app, which asks macOS for it. Without `full`, only the
-    /// CPU and heat a chip shows, which cost next to nothing to read; the rest only while a card,
-    /// a phone or a linked Mac shows them.
-    pub fn sample(&mut self, thermal: Option<Thermal>, full: bool) -> Stats {
+    /// One look, always whole: `thermal` comes from the app, which asks macOS for it. While
+    /// `watched` (a card, a phone or a linked Mac shows it) everything is read; otherwise the CPU
+    /// and heat a chip shows, which cost next to nothing, over what was last read of the rest, and
+    /// that is read again every `UNWATCHED_EVERY`.
+    pub fn sample(&mut self, thermal: Option<Thermal>, watched: bool) -> Stats {
         self.system.refresh_cpu_usage();
         let cpus = self.system.cpus().len();
-        if !full {
-            // The next full look has no rate to give: there's no recent count to compare with.
-            self.last = None;
-            return Stats {
-                cpu: (cpus > 0).then(|| percent(self.system.global_cpu_usage())),
-                cores: u16::try_from(cpus).ok().filter(|cores| *cores > 0),
-                thermal,
-                ..Stats::default()
-            };
+        let chip = Stats {
+            cpu: (cpus > 0).then(|| percent(self.system.global_cpu_usage())),
+            cores: u16::try_from(cpus).ok().filter(|cores| *cores > 0),
+            thermal,
+            ..Stats::default()
+        };
+        if watched || self.known_at.is_none_or(|at| at.elapsed() >= UNWATCHED_EVERY) {
+            let read = self.read_the_rest();
+            self.known = read.over(&self.known);
+            self.known_at = Some(Instant::now());
         }
+        Stats { has: Some(self.has), ..chip.over(&self.known) }
+    }
+
+    /// Everything but the CPU and the heat.
+    fn read_the_rest(&mut self) -> Stats {
         self.system.refresh_memory();
         self.networks.refresh();
         self.disks.refresh();
         let now = Instant::now();
         let seconds = self.last.map(|last| now.duration_since(last).as_secs_f64()).filter(|s| *s > 0.1);
-        self.last = Some(now);
+        if seconds.is_some() || self.last.is_none() {
+            self.last = Some(now);
+        }
         let total = self.system.total_memory();
         let (received, sent) = self
             .networks
@@ -229,24 +261,24 @@ impl Sampler {
             }
             _ => None,
         };
-        self.disk_bytes = disk_bytes;
+        if seconds.is_some() {
+            self.disk_bytes = disk_bytes;
+        }
         let swap =
             Some(Swap { used: self.system.used_swap(), total: self.system.total_swap() }).filter(|swap| swap.total > 0);
         let pressure = system_tools::run("/usr/sbin/sysctl", &["-n", "kern.memorystatus_vm_pressure_level"])
             .as_deref()
             .and_then(system_tools::pressure);
         Stats {
-            cpu: (cpus > 0).then(|| percent(self.system.global_cpu_usage())),
-            cores: u16::try_from(cpus).ok().filter(|cores| *cores > 0),
             gpu: system_tools::ioreg("IOAccelerator").as_deref().and_then(system_tools::gpu),
             memory: (total > 0).then(|| Memory { used: self.system.used_memory(), total, pressure, swap }),
             network: seconds
                 .map(|seconds| Network { received: per_second(received, seconds), sent: per_second(sent, seconds) }),
             disk: disk.map(|disk| Disk { free: disk.available_space(), total: disk.total_space() }),
             disk_io,
-            thermal,
             battery: self.battery(now),
             uptime: Some(sysinfo::System::uptime()).filter(|uptime| *uptime > 0),
+            ..Stats::default()
         }
     }
 
@@ -347,8 +379,12 @@ pub fn fake(thermal: Option<Thermal>) -> Stats {
         thermal: thermal.or(Some(Thermal::Nominal)),
         battery: Some(Battery { percent: 84, charging: true, on_power: true, minutes: Some(90) }),
         uptime: Some(864_000),
+        has: None,
     }
 }
+
+/// What stands in a row for a reading that hasn't come yet, where its value will be.
+const UNREAD: &str = "–";
 
 /// One row of a Mac's card, in words to show: CPU, Memory, Disk, Network, Heat, and whatever a
 /// newer Mac reads. The Mac that read the stats words them, so a phone or an older Mac shows a
@@ -483,15 +519,43 @@ fn minutes(count: u32) -> String {
 }
 
 impl Stats {
-    /// The card's rows, in the order it shows them; a part that wasn't read has no row.
+    /// This look, with `last`'s reading for each part this one couldn't read: a rate that needs
+    /// two looks, say, stays the last known.
+    #[must_use]
+    pub fn over(self, last: &Self) -> Self {
+        Self {
+            cpu: self.cpu.or(last.cpu),
+            cores: self.cores.or(last.cores),
+            gpu: self.gpu.or(last.gpu),
+            memory: self.memory.or(last.memory),
+            network: self.network.or(last.network),
+            disk: self.disk.or(last.disk),
+            disk_io: self.disk_io.or(last.disk_io),
+            thermal: self.thermal.or(last.thermal),
+            battery: self.battery.or(last.battery),
+            uptime: self.uptime.or(last.uptime),
+            has: self.has.or(last.has),
+        }
+    }
+
+    /// The card's rows, in the order it shows them. Of this Mac (`has`) every row it will ever
+    /// have, a reading still to come as "–" in its place, so the card opens whole and never
+    /// jumps; of another, a part it didn't send has no row.
     pub fn readings(&self) -> Vec<Reading> {
+        let whole = self.has.is_some();
+        let has = self.has.unwrap_or_default();
         let mut rows = Vec::new();
+        let unread = |label: &str, value: &str| Reading::new(label, "", value);
         if let Some(cpu) = self.cpu {
             let cores = self.cores.map(|cores| format!("{cores} cores")).unwrap_or_default();
             rows.push(Reading::new("CPU", cores, format!("{cpu}%")).metered(f64::from(cpu)));
+        } else if whole {
+            rows.push(unread("CPU", UNREAD).metered(0.));
         }
         if let Some(gpu) = self.gpu {
             rows.push(Reading::new("GPU", "", format!("{gpu}%")).metered(f64::from(gpu)));
+        } else if has.gpu {
+            rows.push(unread("GPU", UNREAD).metered(0.));
         }
         if let Some(memory) = self.memory {
             let value = format!("{} of {}", bytes(memory.used), bytes(memory.total));
@@ -504,18 +568,26 @@ impl Stats {
                 level,
                 ..Reading::new("Memory", detail, value).metered(share(memory.used, memory.total))
             });
+        } else if whole {
+            rows.push(unread("Memory", UNREAD).metered(0.));
         }
         if let Some(disk) = self.disk {
             let used = share(disk.total.saturating_sub(disk.free), disk.total);
             rows.push(Reading::new("Disk", format!("{} free", bytes(disk.free)), bytes(disk.total)).metered(used));
+        } else if whole {
+            rows.push(unread("Disk", UNREAD).metered(0.));
         }
         if let Some(io) = self.disk_io {
             let value = format!("Read {}   Write {}", rate(io.read), rate(io.write));
             rows.push(Reading::new("Disk activity", "", value));
+        } else if whole {
+            rows.push(unread("Disk activity", &format!("Read {UNREAD}   Write {UNREAD}")));
         }
         if let Some(network) = self.network {
             let value = format!("↓ {}   ↑ {}", rate(network.received), rate(network.sent));
             rows.push(Reading::new("Network", "", value));
+        } else if whole {
+            rows.push(unread("Network", &format!("↓ {UNREAD}   ↑ {UNREAD}")));
         }
         if let Some(battery) = self.battery {
             rows.push(Reading {
@@ -523,9 +595,13 @@ impl Stats {
                 icon: battery.icon().map(str::to_owned),
                 ..Reading::new("Battery", battery.words(), format!("{}%", battery.percent))
             });
+        } else if has.battery {
+            rows.push(unread("Battery", UNREAD));
         }
         if let Some(thermal) = self.thermal {
             rows.push(Reading { level: thermal.into(), ..Reading::new("Heat", "", thermal.words()) });
+        } else if whole {
+            rows.push(unread("Heat", UNREAD));
         }
         rows
     }
@@ -700,15 +776,40 @@ mod tests {
     }
 
     #[test]
+    fn a_card_has_all_its_rows_before_the_readings_come() {
+        let labels = |stats: &Stats| stats.readings().into_iter().map(|row| row.label).collect::<Vec<_>>();
+        let laptop = Has { gpu: true, battery: true };
+        let unread = Stats { has: Some(laptop), ..Stats::default() };
+        let read = fake(None);
+        assert_eq!(labels(&unread), labels(&read), "the same rows, read or not");
+        let metered = |stats: &Stats| stats.readings().iter().map(|row| row.meter.is_some()).collect::<Vec<_>>();
+        assert_eq!(metered(&unread), metered(&read), "and as tall");
+        assert_eq!(unread.readings()[4].value, "Read –   Write –");
+        let desktop = Stats { has: Some(Has { gpu: true, battery: false }), ..Stats::default() };
+        assert!(!labels(&desktop).contains(&"Battery".to_owned()), "no battery, no row, ever");
+        assert!(Stats::default().readings().is_empty(), "another Mac's: only what it sent");
+    }
+
+    #[test]
+    fn a_part_that_couldnt_be_read_stays_the_last_known() {
+        let last = fake(None);
+        let next = Stats { cpu: Some(50), ..Stats::default() }.over(&last);
+        assert_eq!((next.cpu, next.network, next.disk_io), (Some(50), last.network, last.disk_io));
+    }
+
+    #[test]
     fn samples_this_mac() {
         let mut sampler = Sampler::new();
         std::thread::sleep(Duration::from_millis(250));
-        let chip = sampler.sample(None, false);
-        assert!(chip.cpu.is_some() && chip.memory.is_none() && chip.network.is_none());
+        let first = sampler.sample(None, false);
+        assert!(first.cpu.is_some() && first.memory.is_some(), "the first look is whole, though nothing shows it");
+        assert!(first.network.is_some() && first.disk_io.is_some(), "with rates, counted from the start");
+        let quiet = sampler.sample(None, false);
+        assert_eq!((quiet.memory, quiet.disk_io), (first.memory, first.disk_io), "then the last known stands");
         let stats = sampler.sample(None, true);
         assert!(stats.cores.is_some_and(|cores| cores > 0));
         assert!(stats.memory.is_some_and(|memory| memory.pressure.is_some()));
-        assert!(stats.disk_io.is_none(), "no rate on the first full look after a light one");
+        assert!(stats.disk_io.is_some(), "a look too soon for a rate keeps the last");
         std::thread::sleep(Duration::from_millis(150));
         let next = sampler.sample(None, true);
         assert!(next.disk_io.is_some() && next.network.is_some(), "the disks' bytes, compared with the last look");

@@ -108,7 +108,7 @@ fn row(reading: Reading, set: Set) -> impl IntoElement {
         .flex()
         .flex_col()
         .gap(len(space::SPACE_2))
-        .child(line(reading.label, &reading.detail, reading.value, reading.icon, level_color(reading.level), set))
+        .child(line(reading.label, &reading.detail, &reading.value, reading.icon, level_color(reading.level), set))
         .children(meter.map(crate::usage::meter))
 }
 
@@ -145,7 +145,7 @@ fn usage(plans: &[akyba_core::usage::Plan]) -> Option<impl IntoElement> {
 fn line(
     label: String,
     detail: &str,
-    value: String,
+    value: &str,
     icon: Option<String>,
     tint: Option<Hsla>,
     set: Set,
@@ -210,8 +210,42 @@ fn line(
                             .child(crate::chrome::icon(&name, size, tint.unwrap_or(value_ink))),
                     )
                 }))
-                .child(value),
+                .child(figures(value, set)),
         )
+}
+
+/// A value whose width holds while its digits change: each digit in a slot as wide as the widest
+/// (Rajdhani has no tabular figures), and each of a pair of rates ("Read 5.4 MB/s   Write 2.2
+/// MB/s") in a slot for the longest rate, its word at the slot's left and its number at the right.
+fn figures(value: &str, set: Set) -> impl IntoElement {
+    let pair = value.contains(PAIR_GAP);
+    div().flex().gap(len(space::SPACE_4)).children(value.split(PAIR_GAP).map(|part| {
+        match part.split_once(' ') {
+            Some((what, rate)) if pair => div()
+                .flex()
+                .gap(len(space::SPACE_1))
+                .child(what.to_owned())
+                .child(div().w(set.rate).flex().justify_end().child(slotted(rate, set.digit))),
+            _ => slotted(part, set.digit),
+        }
+    }))
+}
+
+/// What stands between the two halves of a value that says two things, as the Mac words them.
+const PAIR_GAP: &str = "   ";
+
+/// Words with each digit centred in a slot `digit` wide.
+fn slotted(words: &str, digit: Pixels) -> gpui_kit::Div {
+    let mut row = div().flex().flex_none().whitespace_nowrap();
+    let mut rest = words;
+    while let Some(first) = rest.chars().next() {
+        let digits = first.is_ascii_digit();
+        let end = if digits { 1 } else { rest.find(|c: char| c.is_ascii_digit()).unwrap_or(rest.len()) };
+        let piece = rest[..end].to_owned();
+        row = row.child(if digits { div().w(digit).flex().justify_center().child(piece) } else { div().child(piece) });
+        rest = &rest[end..];
+    }
+    row
 }
 
 /// A reading icon's slot: as wide as the widest drawn, the plug.
@@ -229,6 +263,9 @@ struct Set {
     label_baseline: Pixels,
     detail_baseline: Pixels,
     caps_centre: Pixels,
+    /// A value's digit slot, and the slot for a rate: "99.9 MB/s", the longest one.
+    digit: Pixels,
+    rate: Pixels,
 }
 
 impl Set {
@@ -236,6 +273,14 @@ impl Set {
         let height = px(text::LABEL.line_height);
         let (label_baseline, caps) = crate::chrome::baseline_and_caps(text::LABEL, height, cx);
         let (detail_baseline, _) = crate::chrome::baseline_and_caps(text::MICRO, height, cx);
-        Self { label_baseline, detail_baseline, caps_centre: label_baseline - caps / 2. }
+        let digit = crate::chrome::digit_width_at(text::LABEL, FontWeight::MEDIUM, cx);
+        let rest = crate::chrome::text_width(". MB/s", text::LABEL, FontWeight::MEDIUM, cx);
+        Self {
+            label_baseline,
+            detail_baseline,
+            caps_centre: label_baseline - caps / 2.,
+            digit,
+            rate: digit * 3. + rest,
+        }
     }
 }
