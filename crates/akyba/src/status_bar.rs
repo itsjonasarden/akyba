@@ -506,7 +506,10 @@ impl StatusBar {
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleGridScroll), cx))
                 .into_any_element(),
         );
-        toggles.push(chrome::track_separator().into_any_element());
+        // What follows is this Mac's repository's, hidden behind a linked Mac's.
+        if workspace.read(cx).remote_repo().is_none() {
+            toggles.push(chrome::track_separator().into_any_element());
+        }
         toggles
     }
 
@@ -593,7 +596,12 @@ impl StatusBar {
 
 impl Render for StatusBar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let status = self.editor.read(cx).status(cx);
+        // While a linked Mac's repository shows, its editor; what this Mac's has (problems, services,
+        // its branch) is hidden with it.
+        let linked = self.workspace.upgrade().filter(|workspace| workspace.read(cx).remote_repo().is_some());
+        let editor = linked.as_ref().map_or_else(|| self.editor.clone(), |linked| linked.read(cx).editor().clone());
+        let here = linked.is_none();
+        let status = editor.read(cx).status(cx);
         let server = status.server.clone().filter(|(name, _)| !name.is_empty()).map(|(name, state)| {
             let (dot, tip) = match state {
                 ServerState::Ready => (color::TERM_GREEN, "The language server is ready"),
@@ -618,9 +626,9 @@ impl Render for StatusBar {
             .text_scale(text::META)
             .text_color(theme::color(color::INK_MUTED))
             .children(self.render_toggles(cx))
-            .child(Self::render_problems(status.errors, status.warnings, cx))
+            .children(here.then(|| Self::render_problems(status.errors, status.warnings, cx)))
             .children(server)
-            .children(self.render_services(cx))
+            .children(here.then(|| self.render_services(cx)).into_iter().flatten())
             .child(div().flex_1())
             .children(self.render_this_mac(cx))
             .children(self.render_machines(cx))
@@ -631,7 +639,7 @@ impl Render for StatusBar {
                     .map(|(line, column)| Self::item("status-cursor").child(format!("Ln {line}, Col {column}"))),
             )
             .children(status.language.map(|language| Self::item("status-language").child(language)))
-            .children(self.render_branch(cx))
+            .children(here.then(|| self.render_branch(cx)).flatten())
             .children(Self::render_update(cx))
     }
 }

@@ -60,6 +60,7 @@ use crate::theme::{self, len};
 use crate::tickets_view::TicketsView;
 use crate::tracker;
 use crate::{dock, github, menu_bar, notify, palette, settings_view, ticket_picker};
+use akyba_core::linked_actions::{self, Meant};
 use akyba_design::icon;
 use akyba_design::text;
 use akyba_design::tone;
@@ -278,6 +279,24 @@ pub fn in_any(cx: &mut gpui_kit::App, act: impl FnOnce(&mut Workspace, &mut Wind
     let Some((window, workspace)) = chosen else { return false };
     let Some(workspace) = workspace.upgrade() else { return false };
     window.update(cx, |_, window, cx| workspace.update(cx, |workspace, cx| act(workspace, window, cx))).is_ok()
+}
+
+/// Registers what actions do, for as long as they can be done: one that's off while a linked Mac's
+/// repo shows (`linked_actions`) gets no handler, so the menu bar's line is off and nothing happens
+/// to this Mac's repo hidden behind.
+trait Offer: gpui_kit::InteractiveElement + Sized {
+    fn offer<A: Action>(self, linked: bool, listener: impl Fn(&A, &mut Window, &mut gpui_kit::App) + 'static) -> Self {
+        if linked_actions::offered(A::name_for_type(), linked) { self.on_action(listener) } else { self }
+    }
+}
+
+impl<E: gpui_kit::InteractiveElement> Offer for E {}
+
+/// What an action is called where people find it: in the command palette, else in Settings' shortcuts.
+pub fn name_of(action: &str) -> Option<&'static str> {
+    let command = commands().into_iter().find(|(_, _, known)| known.name() == action).map(|(name, ..)| name);
+    let shortcut = || crate::keymap::SHORTCUTS.iter().find(|known| (known.action)().name() == action);
+    command.or_else(|| shortcut().map(|shortcut| shortcut.name))
 }
 
 /// Every command the command palette offers: its name, its icon, and the action it runs (whose
@@ -650,6 +669,8 @@ pub struct Workspace {
     linked: Option<LinkedRoot>,
     /// The linked Mac's group showing, by its id; none: its Ungrouped.
     remote_group: Option<String>,
+    /// What's said under the linked Mac's pane in front, and what takes it away after a moment.
+    linked_words: Option<(String, Task<()>)>,
 }
 
 /// A linked Mac's repo shown as this Mac's are (Machines): the same tree, changes list and editor,
@@ -1496,27 +1517,34 @@ fn render_transfer(key: u64, pane: &str, cx: &gpui_kit::App) -> Option<AnyElemen
         Shown::Note(note) => (div().child(note.clone()).into_any_element(), "Dismiss"),
     };
     let pane_id = pane.to_owned();
-    Some(
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(len(space::SPACE_2))
-            .border_t_1()
-            .border_color(chrome::line::inside())
-            .pl(len(space::SPACE_2))
-            .pr(len(space::SPACE_1))
-            .py(len(space::SPACE_1))
-            .text_scale(text::LABEL)
-            .text_color(theme::color(color::INK_MUTED))
-            .child(div().flex_1().min_w_0().child(words))
-            .child(
-                chrome::icon_button(("transfer-stop", remote_menu_id(pane)), "x", true)
-                    .tooltip(chrome::tip(tip))
-                    .on_click(move |_, _, cx| crate::machine_transfer::stop(key, &pane_id, cx)),
-            )
-            .into_any_element(),
-    )
+    let stop = move |_: &ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
+        crate::machine_transfer::stop(key, &pane_id, cx);
+    };
+    Some(strip(("transfer-stop", remote_menu_id(pane)), words, tip, stop))
+}
+
+/// A strip of a pane's own under its terminal, below a hairline as the limit's: what's said, and a ✕.
+fn strip(
+    id: impl Into<gpui_kit::ElementId>,
+    words: impl IntoElement,
+    tip: &'static str,
+    put_away: impl Fn(&ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(len(space::SPACE_2))
+        .border_t_1()
+        .border_color(chrome::line::inside())
+        // No room after the ✕, which stands under the pane's own.
+        .pl(len(space::SPACE_2))
+        .py(len(space::SPACE_1))
+        .text_scale(text::LABEL)
+        .text_color(theme::color(color::INK_MUTED))
+        .child(div().flex_1().min_w_0().child(words))
+        .child(chrome::icon_button(id, "x", true).tooltip(chrome::tip(tip)).on_click(put_away))
+        .into_any_element()
 }
 
 /// What a pane says when its repo has no recipe yet.
@@ -1819,6 +1847,7 @@ impl Workspace {
             remote_keyboard: None,
             linked: None,
             remote_group: None,
+            linked_words: None,
             check_runs: HashMap::new(),
             roots,
             root: project.clone(),
@@ -1851,23 +1880,38 @@ impl Workspace {
         }
     }
 
+    /// Whether a pane of this Mac's is maximised over the panels. A linked Mac's is only over its grid,
+    /// and one of this Mac's hidden behind it covers nothing.
+    fn covered(&self) -> bool {
+        self.remote.is_none() && self.layout.maximized.is_some()
+    }
+
+    /// Restores the pane that covers the panels, when one does.
+    fn uncover(&mut self) -> bool {
+        let covered = self.covered();
+        if covered {
+            self.layout.maximized = None;
+        }
+        covered
+    }
+
     /// Shows the editor panel. A maximised pane covers it, so the pane is restored first.
     fn show_editor(&mut self) {
         self.panels.editor = true;
-        self.layout.maximized = None;
+        self.uncover();
     }
 
     /// The sidebar's button and shortcut (⌘B). A maximised pane covers the sidebar, so asking for
     /// it then restores the pane and shows it, rather than toggling something unseen.
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.panels.sidebar = self.layout.maximized.take().is_some() || !self.panels.sidebar;
+        self.panels.sidebar = self.uncover() || !self.panels.sidebar;
         self.remember_panels(cx);
         cx.notify();
     }
 
     /// The editor's button and shortcut (⌘E), the same way as the sidebar's.
     fn toggle_editor(&mut self, cx: &mut Context<Self>) {
-        self.panels.editor = self.layout.maximized.take().is_some() || !self.panels.editor;
+        self.panels.editor = self.uncover() || !self.panels.editor;
         self.remember_panels(cx);
         cx.notify();
     }
@@ -1996,19 +2040,18 @@ impl Workspace {
         self.open_settings_on(Some(settings_view::Section::Phone), window, cx);
     }
 
-    /// Next and previous pane, and Help's shortcuts and what's new, from the keyboard, the Help
-    /// menu and the menu bar.
-    fn on_more_actions<E: gpui_kit::InteractiveElement>(root: E, cx: &mut Context<Self>) -> E {
-        root.on_action(
-            cx.listener(|this, _: &NextTab, window, cx| this.update_layout(window, cx, |l| l.cycle_pane(true))),
+    /// Help's shortcuts and what's new, from the keyboard, the Help menu and the menu bar.
+    fn on_more_actions<E: gpui_kit::InteractiveElement>(root: E, linked: bool, cx: &mut Context<Self>) -> E {
+        root.offer(
+            linked,
+            cx.listener(|this, _: &crate::help::ShowShortcuts, window, cx| {
+                this.open_settings_on(Some(settings_view::Section::Keymap), window, cx);
+            }),
         )
-        .on_action(cx.listener(|this, _: &PreviousTab, window, cx| {
-            this.update_layout(window, cx, |l| l.cycle_pane(false));
-        }))
-        .on_action(cx.listener(|this, _: &crate::help::ShowShortcuts, window, cx| {
-            this.open_settings_on(Some(settings_view::Section::Keymap), window, cx);
-        }))
-        .on_action(cx.listener(|_, _: &crate::help::ShowWhatsNew, window, cx| crate::help::open_whats_new(window, cx)))
+        .offer(
+            linked,
+            cx.listener(|_, _: &crate::help::ShowWhatsNew, window, cx| crate::help::open_whats_new(window, cx)),
+        )
     }
 
     /// Opens Settings on one section (Connect phone opens it on Phone).
@@ -2051,6 +2094,7 @@ impl Workspace {
     /// Shows `project` in the sidebar and makes it where new tabs open. Choosing a repo by hand
     /// stops the sidebar following panes, so the choice sticks.
     pub fn select_project(&mut self, project: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_remote(cx);
         self.follow_pane = false;
         self.switch_to(project, window, cx);
         self.after_layout_change(window, cx);
@@ -2165,16 +2209,28 @@ impl Workspace {
     }
 
     /// Next and previous pane, and next and previous group, from the keyboard and the menu bar.
-    fn on_cycle_actions<E: gpui_kit::InteractiveElement>(root: E, cx: &mut Context<Self>) -> E {
-        root.on_action(
-            cx.listener(|this, _: &NextTab, window, cx| this.update_layout(window, cx, |l| l.cycle_pane(true))),
+    fn on_cycle_actions<E: gpui_kit::InteractiveElement>(root: E, linked: bool, cx: &mut Context<Self>) -> E {
+        root.offer(
+            linked,
+            cx.listener(|this, _: &NextTab, window, cx| {
+                this.go_to_pane(
+                    window,
+                    cx,
+                    |l| l.cycle_pane(true),
+                    |at, count| Some(at.map_or(0, |at| at + 1) % count),
+                );
+            }),
         )
-        .on_action(cx.listener(|this, _: &PreviousTab, window, cx| {
-            this.update_layout(window, cx, |l| l.cycle_pane(false));
-        }))
-        .on_action(cx.listener(|this, _: &NextGroup, window, cx| this.cycle_group(true, window, cx)))
-        .on_action(cx.listener(|this, _: &PreviousGroup, window, cx| this.cycle_group(false, window, cx)))
-        .on_action(cx.listener(|this, _: &ShowPullRequests, window, cx| this.show_pull_requests(window, cx)))
+        .offer(
+            linked,
+            cx.listener(|this, _: &PreviousTab, window, cx| {
+                let there = |at: Option<usize>, count| Some((at.unwrap_or(0) + count - 1) % count);
+                this.go_to_pane(window, cx, |l| l.cycle_pane(false), there);
+            }),
+        )
+        .offer(linked, cx.listener(|this, _: &NextGroup, window, cx| this.cycle_group(true, window, cx)))
+        .offer(linked, cx.listener(|this, _: &PreviousGroup, window, cx| this.cycle_group(false, window, cx)))
+        .offer(linked, cx.listener(|this, _: &ShowPullRequests, window, cx| this.show_pull_requests(window, cx)))
     }
 
     /// The repo's open pull requests under the files, foldable: a header (a chevron, "Pull requests"
@@ -2525,6 +2581,14 @@ impl Workspace {
 
     /// Shows the selected repo's next (or previous) group.
     fn cycle_group(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((key, repo)) = self.remote.clone() {
+            let ids = Self::remote_groups(key, &repo, cx).into_iter().map(|(id, _)| Some(id));
+            let groups: Vec<Option<String>> = std::iter::once(None).chain(ids).collect();
+            if let Some(group) = akyba_core::groups::next(&groups, &self.remote_group, forward) {
+                self.show_remote_group(group, window, cx);
+            }
+            return;
+        }
         let groups = self.groups_of(&self.project);
         if let Some(group) = akyba_core::groups::next(&groups, &self.page, forward) {
             self.go_to_group(group, window, cx);
@@ -3196,6 +3260,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let Some(command) = crate::session::resume_command(agent, id) else { return };
+        // Resumed on this Mac: its repo shows, not the linked Mac's over it.
+        self.leave_remote(cx);
         self.opening_for = Some((agent, account));
         let Some(tab) = self.spawn_terminal(folder, window, cx) else { return };
         self.place_new(tab);
@@ -3904,8 +3970,12 @@ impl Workspace {
         .detach();
     }
 
-    /// Shows a faint line from Akyba in the pane in front.
-    pub fn note_in_front(&self, text: &str, cx: &mut Context<Self>) {
+    /// Shows a faint line from Akyba in the pane in front, or under a linked Mac's.
+    pub fn note_in_front(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.remote.is_some() {
+            self.say_on_linked(text.to_owned(), cx);
+            return;
+        }
         if let Some(tab) = self.focused_tab() {
             self.note(tab, text, cx);
         }
@@ -3920,7 +3990,7 @@ impl Workspace {
 
     /// The repo or worktree the focused pane works in.
     fn focused_checkout(&self, cx: &gpui_kit::App) -> PathBuf {
-        let Some(tab) = self.layout.focused_tab() else { return self.project.clone() };
+        let Some(tab) = self.focused_tab() else { return self.project.clone() };
         self.checkouts
             .get(&tab)
             .map(|checkout| checkout.root.clone())
@@ -4332,7 +4402,6 @@ impl Workspace {
     pub fn go_to(&mut self, at: &crate::queue_view::At, window: &mut Window, cx: &mut Context<Self>) {
         match at {
             crate::queue_view::At::Here(tab) => {
-                self.leave_remote(cx);
                 self.go_to_tab(*tab, window, cx);
             }
             crate::queue_view::At::There(key, pane) => self.show_remote_pane(*key, pane, window, cx),
@@ -4474,6 +4543,7 @@ impl Workspace {
 
     /// Brings a tab to the front and gives it the keyboard, showing its repo's grid if another shows.
     pub fn go_to_tab(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_remote(cx);
         let page = self.pages.iter().find(|(_, grid)| grid.tabs().any(|t| t == tab)).map(|(page, _)| page.clone());
         if let Some(page) = page {
             self.show_group(page, window, cx);
@@ -4640,7 +4710,7 @@ impl Workspace {
     /// Opens or closes the Tickets panel, reading the tickets again as it opens. A maximised pane
     /// covers it, so the pane is restored and the panel shows.
     pub fn toggle_tickets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.layout.maximized.take().is_some() || !self.panels.tickets {
+        if self.uncover() || !self.panels.tickets {
             self.open_tickets(window, cx);
         } else {
             self.panels.tickets = false;
@@ -5335,11 +5405,7 @@ impl Workspace {
     /// worktrees, attempts and history, and its database diagram and dbt lineage when it has them.
     fn render_repo_menu_at(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let position = self.repo_menu_at?;
-        let views = self.roots.get(&self.root);
-        let items = repo_menu(
-            views.is_some_and(|views| views.has_schema),
-            views.is_some_and(|views| views.dbt_project.is_some()),
-        );
+        let items = self.menu_items(OpenMenu::Repo);
         let this = cx.weak_entity();
         Some(menu::render_at(
             "repo-menu-at",
@@ -6606,6 +6672,11 @@ impl Workspace {
         self.sync_root(window, cx);
         self.save_session(cx);
         self.reveal_focused(cx);
+        // Hidden behind a linked Mac's repo, this Mac's grid changes without taking the keyboard.
+        if self.remote.is_some() {
+            cx.notify();
+            return;
+        }
         if let Some(front) = self.layout.focused_tab() {
             if self.renaming.is_none()
                 && let Some(view) = self.terminals.get(&front)
@@ -7489,8 +7560,12 @@ impl Workspace {
         }
     }
 
-    /// The pane in front's tab: what a pane's menu acts on once it focused the pane.
+    /// The pane in front's tab: what a pane's menu acts on once it focused the pane. None while a
+    /// linked Mac's repo shows, which hides this Mac's panes.
     fn focused_tab(&self) -> Option<TabId> {
+        if self.remote.is_some() {
+            return None;
+        }
         self.layout.focused.and_then(|cell| self.layout.cell(cell)).map(|cell| cell.active)
     }
 
@@ -8016,7 +8091,7 @@ impl Workspace {
     /// their toggles in the status bar: the sidebar, the editor, and the tickets when a tracker is
     /// connected.
     pub fn panels_shown(&self) -> (bool, bool, Option<bool>) {
-        let panels = self.panels.on_screen(self.layout.maximized.is_some());
+        let panels = self.panels.on_screen(self.covered());
         let right = self.tracker.connected() || self.simulator_tab_applies();
         (panels.sidebar, panels.editor, right.then_some(panels.tickets))
     }
@@ -8340,7 +8415,12 @@ impl Workspace {
             .filter(|pane| pane.repo == repo && pane.group == self.remote_group)
             .map(|pane| (pane.clone(), machine.terminal(&pane.id)))
             .collect();
+        // Under the pane in front, else the first.
+        let mut words = self.linked_words.as_ref().map(|(words, _)| words.clone());
         if panes.is_empty() {
+            if let Some(words) = words {
+                return remote_note(&words);
+            }
             return remote_note(&match &machine.standing {
                 akyba_core::machines::Standing::Linked => format!("No terminals open here on {name}."),
                 standing => crate::machines::standing_words(&name, standing),
@@ -8351,13 +8431,17 @@ impl Workspace {
         {
             panes.retain(|(pane, _)| pane.id == *alone);
         }
+        let front = self.remote_keyboard.clone().or_else(|| self.remote_clicked(cx));
+        let front = front.filter(|front| panes.iter().any(|(pane, _)| pane.id == *front));
+        let front = front.unwrap_or_else(|| panes[0].0.id.clone());
         let gap = len(chrome::pane_gap());
         let mut grid = div().size_full().flex().flex_col().gap(gap);
         let mut panes = panes.into_iter().peekable();
         while panes.peek().is_some() {
             let mut cells = div().flex().flex_1().min_h_0().gap(gap);
             for (pane, terminal) in panes.by_ref().take(REMOTE_ACROSS) {
-                cells = cells.child(self.render_remote_pane(key, &name, &pane, terminal, cx));
+                let said = if pane.id == front { words.take() } else { None };
+                cells = cells.child(self.render_remote_pane(key, &name, &pane, terminal, said, cx));
             }
             grid = grid.child(cells);
         }
@@ -8372,6 +8456,7 @@ impl Workspace {
         machine: &str,
         pane: &akyba_core::phone::remote::Pane,
         terminal: Option<Entity<TerminalView>>,
+        words: Option<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let state = pane.state();
@@ -8436,7 +8521,7 @@ impl Workspace {
                     .tooltip(chrome::tip("Close this terminal"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.remote_pane = Some((for_close.clone(), permission));
-                        this.close_remote(window, cx);
+                        this.close_remote(&for_close, window, cx);
                     })),
             );
         chrome::lit_panel(glow)
@@ -8458,6 +8543,13 @@ impl Workspace {
                     .children(terminal),
             )
             .children(render_transfer(key, &pane.id, cx))
+            .children(words.map(|words| {
+                let put_away = cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.linked_words = None;
+                    cx.notify();
+                });
+                strip("linked-words", div().child(words), "Dismiss", put_away)
+            }))
             .into_any_element()
     }
 
@@ -8590,10 +8682,8 @@ impl Workspace {
                             .child(state_summary(&states, digits, cx)),
                     )
                     .children(actions)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.remote_group.clone_from(&picked);
-                        this.remote_maximized = None;
-                        cx.notify();
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.show_remote_group(picked.clone(), window, cx);
                     })),
             );
         }
@@ -8622,8 +8712,7 @@ impl Workspace {
         });
         let Some((pane, permission)) = first else { return };
         if what == "close" {
-            self.remote_pane = Some((pane, permission));
-            self.close_remote(window, cx);
+            self.close_remote(&pane, window, cx);
             return;
         }
         if what == "new-agent" {
@@ -8659,26 +8748,29 @@ impl Workspace {
     /// Gives one of a linked Mac's panes the keyboard.
     fn focus_remote(&mut self, key: u64, pane: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(terminal) = crate::machines::get(key, cx).and_then(|machine| machine.terminal(pane)) else { return };
-        let permission = crate::machines::get(key, cx)
-            .and_then(|machine| machine.panes.iter().find(|known| known.id == pane))
-            .is_some_and(|known| known.waiting.as_ref().is_some_and(|waiting| waiting.kind == "permission"));
-        self.remote_pane = Some((pane.to_owned(), permission));
+        self.remember_remote_pane(pane, cx);
         window.focus(&terminal.focus_handle(cx), cx);
         cx.notify();
     }
 
-    /// The linked Mac's pane whose terminal has the keyboard.
+    /// Makes one of the linked Mac's panes the one clicked last, which its menu's actions are for.
+    fn remember_remote_pane(&mut self, pane: &str, cx: &gpui_kit::App) {
+        let permission = self
+            .remote
+            .as_ref()
+            .and_then(|(key, _)| crate::machines::get(*key, cx))
+            .and_then(|machine| machine.panes.iter().find(|known| known.id == pane))
+            .is_some_and(|known| known.waiting.as_ref().is_some_and(|waiting| waiting.kind == "permission"));
+        self.remote_pane = Some((pane.to_owned(), permission));
+    }
+
+    /// The linked Mac's pane on screen whose terminal has the keyboard.
     fn remote_with_keyboard(&self, window: &Window, cx: &gpui_kit::App) -> Option<String> {
-        let (key, repo) = self.remote.as_ref()?;
+        let (key, _) = self.remote.as_ref()?;
         let machine = crate::machines::get(*key, cx)?;
-        machine
-            .panes
-            .iter()
-            .filter(|pane| pane.repo == *repo)
-            .find(|pane| {
-                machine.terminal(&pane.id).is_some_and(|view| view.focus_handle(cx).contains_focused(window, cx))
-            })
-            .map(|pane| pane.id.clone())
+        self.remote_shown(cx)
+            .into_iter()
+            .find(|pane| machine.terminal(pane).is_some_and(|view| view.focus_handle(cx).contains_focused(window, cx)))
     }
 
     /// A linked Mac's pane's ⋯: what can be done to it from here.
@@ -8702,24 +8794,34 @@ impl Workspace {
     }
 
     /// Link a Mac…, and what a linked Mac's pane's ⋯ does.
-    fn remote_actions(root: gpui_kit::Div, cx: &mut Context<Self>) -> gpui_kit::Div {
-        root.on_action(cx.listener(|this, _: &LinkMac, window, cx| {
-            this.open_settings_on(Some(settings_view::Section::Machines), window, cx);
-        }))
-        .on_action(cx.listener(|this, _: &RemoteAllow, _, cx| this.answer_remote(true, cx)))
-        .on_action(cx.listener(|this, _: &RemoteDeny, _, cx| this.answer_remote(false, cx)))
-        .on_action(cx.listener(|this, _: &RemoteMaximize, _, cx| this.toggle_remote_maximized(cx)))
-        .on_action(cx.listener(|this, _: &RemoteClose, window, cx| this.close_remote(window, cx)))
-        .on_action(cx.listener(|this, _: &RemoteNewGroup, window, cx| this.ask_remote_group(window, cx)))
-        .on_action(cx.listener(|this, _: &RemoteNewTerminal, _, cx| {
-            let Some((key, repo)) = this.remote.clone() else { return };
-            let group = this.remote_group.clone();
-            crate::machines::tell(
-                key,
-                &akyba_core::phone::protocol::FromPhone::NewPane { repo, agent: None, group, account: None },
-                cx,
-            );
-        }))
+    fn remote_actions(root: gpui_kit::Div, linked: bool, cx: &mut Context<Self>) -> gpui_kit::Div {
+        root.offer(
+            linked,
+            cx.listener(|this, _: &LinkMac, window, cx| {
+                this.open_settings_on(Some(settings_view::Section::Machines), window, cx);
+            }),
+        )
+        .offer(linked, cx.listener(|this, _: &RemoteAllow, _, cx| this.answer_remote(true, cx)))
+        .offer(linked, cx.listener(|this, _: &RemoteDeny, _, cx| this.answer_remote(false, cx)))
+        .offer(linked, cx.listener(|this, _: &RemoteMaximize, _, cx| this.toggle_remote_maximized(cx)))
+        .offer(
+            linked,
+            cx.listener(|this, _: &RemoteClose, window, cx| {
+                if let Some((pane, _)) = this.remote_pane.clone() {
+                    this.close_remote(&pane, window, cx);
+                }
+            }),
+        )
+        .offer(linked, cx.listener(|this, _: &RemoteNewGroup, window, cx| this.ask_remote_group(window, cx)))
+        .offer(linked, cx.listener(|this, _: &RemoteNewTerminal, _, cx| this.new_remote_terminal(cx)))
+    }
+
+    /// A new terminal in the linked Mac's repo, in the group showing.
+    fn new_remote_terminal(&self, cx: &gpui_kit::App) {
+        let Some((key, repo)) = self.remote.clone() else { return };
+        let group = self.remote_group.clone();
+        let new = akyba_core::phone::protocol::FromPhone::NewPane { repo, agent: None, group, account: None };
+        crate::machines::tell(key, &new, cx);
     }
 
     /// Asks for a new group's name in the linked Mac's repo showing, and makes it there.
@@ -8757,8 +8859,8 @@ impl Workspace {
     }
 
     /// Closes the linked Mac's pane once the person says yes: its agent stops over there.
-    fn close_remote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some((key, _)), Some((pane, _))) = (self.remote.clone(), self.remote_pane.clone()) else { return };
+    fn close_remote(&mut self, pane: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some((key, _)), pane) = (self.remote.clone(), pane.to_owned()) else { return };
         let Some(machine) = crate::machines::get(key, cx) else { return };
         let name = machine.saved.name.clone();
         let title = match machine.panes.iter().find(|known| known.id == pane) {
@@ -8796,6 +8898,7 @@ impl Workspace {
         self.remote_group = None;
         // The pane clicked last was another repo's.
         self.remote_pane = None;
+        self.remote_maximized = None;
         cx.notify();
     }
 
@@ -9003,14 +9106,13 @@ impl Workspace {
                         ))
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.leave_remote(cx);
                         this.select_project(picked.clone(), window, cx);
                     }))
                     // A right click offers the repo's actions, the repo showing first.
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, event: &gpui_kit::MouseDownEvent, window, cx| {
-                            if this.project != menu_for {
+                            if this.project != menu_for || this.remote.is_some() {
                                 this.select_project(menu_for.clone(), window, cx);
                             }
                             this.repo_menu_at = Some(event.position);
@@ -9035,7 +9137,7 @@ impl Workspace {
     /// Sidebar | (editor / grid) | tickets, with draggable dividers. The panels stay in the same
     /// place in the tree when toggled, so terminals never restart. A maximised pane covers them all.
     fn render_workbench(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let panels = self.panels.on_screen(self.layout.maximized.is_some());
+        let panels = self.panels.on_screen(self.covered());
         // Another Mac's repo has an editor of its own, its files read and saved through the link.
         let editor = self.linked.as_ref().map_or_else(|| self.editor.clone(), |linked| linked.editor.clone());
         let editor_maximized = editor.read(cx).maximized();
@@ -9177,18 +9279,117 @@ impl Workspace {
         self.layout.focused_tab().and_then(|tab| self.terminals.get(&tab)).cloned()
     }
 
-    /// The linked Mac's pane in front, while its repo shows: the one clicked last, when it's one of
-    /// the panes on screen.
-    fn remote_view(&self, cx: &gpui_kit::App) -> Option<Entity<TerminalView>> {
-        let (key, repo) = self.remote.as_ref()?;
+    /// The linked Mac's panes in the group showing, in their order; none while this Mac's repos show.
+    fn remote_panes(&self, cx: &gpui_kit::App) -> Vec<String> {
+        let Some((key, repo)) = &self.remote else { return Vec::new() };
+        let Some(machine) = crate::machines::get(*key, cx) else { return Vec::new() };
+        let showing = |pane: &&akyba_core::phone::remote::Pane| pane.repo == *repo && pane.group == self.remote_group;
+        machine.panes.iter().filter(showing).map(|pane| pane.id.clone()).collect()
+    }
+
+    /// Those on screen: all of the group's, or the one maximised.
+    fn remote_shown(&self, cx: &gpui_kit::App) -> Vec<String> {
+        let mut panes = self.remote_panes(cx);
+        if let Some(alone) = self.remote_maximized.as_ref().filter(|alone| panes.contains(alone)) {
+            panes.retain(|pane| pane == alone);
+        }
+        panes
+    }
+
+    /// The linked Mac's pane in front: the one with the keyboard, else the one clicked last, while
+    /// it's on screen.
+    fn remote_front(&self, window: &Window, cx: &gpui_kit::App) -> Option<String> {
+        self.remote_with_keyboard(window, cx).or_else(|| self.remote_clicked(cx))
+    }
+
+    fn remote_clicked(&self, cx: &gpui_kit::App) -> Option<String> {
         let (clicked, _) = self.remote_pane.as_ref()?;
-        let machine = crate::machines::get(*key, cx)?;
-        let in_group = |id: &String| {
-            machine.panes.iter().any(|pane| pane.id == *id && pane.repo == *repo && pane.group == self.remote_group)
+        self.remote_shown(cx).into_iter().find(|pane| pane == clicked)
+    }
+
+    /// The pane an action is for: the one in front of those that show, here or on the linked Mac.
+    fn pane_meant(&self, window: &Window, cx: &gpui_kit::App) -> Option<Meant<TabId, String>> {
+        let linked = self.remote.is_some().then(|| self.remote_front(window, cx));
+        linked_actions::meant(self.layout.focused_tab(), linked)
+    }
+
+    /// Goes to another pane: `here` in this Mac's grid, or while a linked Mac's repo shows, to the one
+    /// `there` gives from where the pane in front is among its group's and how many there are.
+    fn go_to_pane(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        here: impl FnOnce(&mut Layout),
+        there: impl FnOnce(Option<usize>, usize) -> Option<usize>,
+    ) {
+        let Some((key, _)) = self.remote.clone() else { return self.update_layout(window, cx, here) };
+        let panes = self.remote_panes(cx);
+        if panes.is_empty() {
+            return;
+        }
+        let front = self.remote_front(window, cx);
+        let at = panes.iter().position(|pane| Some(pane) == front.as_ref());
+        let Some(pane) = there(at, panes.len()).and_then(|index| panes.get(index)) else { return };
+        // As this Mac's grid does, the pane gone to is the one maximised.
+        if self.remote_maximized.is_some() {
+            self.remote_maximized = Some(pane.clone());
+        }
+        self.focus_remote(key, pane, window, cx);
+    }
+
+    fn go_beside(&mut self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
+        let there = |at: Option<usize>, count| match at {
+            Some(at) => linked_actions::beside(at, count, REMOTE_ACROSS, direction),
+            None => Some(0),
         };
-        let alone = self.remote_maximized.as_ref().filter(|alone| in_group(alone));
-        let shows = in_group(clicked) && alone.is_none_or(|alone| alone == clicked);
-        shows.then(|| machine.terminal(clicked)).flatten()
+        self.go_to_pane(window, cx, |layout| layout.focus_direction(direction), there);
+    }
+
+    fn go_to_nth(&mut self, number: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_to_pane(window, cx, |layout| layout.focus_nth(number), |_, _| number.checked_sub(1));
+    }
+
+    /// Shows one of the linked Mac's groups (none: its Ungrouped), its first pane in front.
+    fn show_remote_group(&mut self, group: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.remote_group = group;
+        self.remote_maximized = None;
+        // The keyboard leaves the pane put out of sight, also when the group has none to take it.
+        window.focus(&self.focus, cx);
+        if let (Some((key, _)), Some(first)) = (self.remote.clone(), self.remote_panes(cx).first()) {
+            self.focus_remote(key, first, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The shortcut of something that can't be done on the linked Mac showing was pressed: says so.
+    fn say_whats_off(&mut self, event: &gpui_kit::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        // The latest binding rules, and a shortcut changed in Settings leaves an `Unbind` on its old keys.
+        let mut unbound = Vec::new();
+        let action = cx.all_bindings_for_input(std::slice::from_ref(&event.keystroke)).into_iter().find_map(|bound| {
+            if let Some(gone) = bound.action().as_any().downcast_ref::<gpui_kit::Unbind>() {
+                unbound.push(gone.0.to_string());
+                return None;
+            }
+            let name = bound.action().name();
+            (bound.predicate().is_none() && !unbound.iter().any(|gone| gone == name)).then_some(name)
+        });
+        let Some(action) = action.filter(|action| !linked_actions::offered(action, true)) else { return };
+        let words = linked_actions::why_off(name_of(action).unwrap_or("This"));
+        self.say_on_linked(words, cx);
+        cx.stop_propagation();
+    }
+
+    /// Says something under the linked Mac's pane in front for a few seconds.
+    fn say_on_linked(&mut self, words: String, cx: &mut Context<Self>) {
+        let hide = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(5)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.linked_words = None;
+                cx.notify();
+            });
+        });
+        self.linked_words = Some((words, hide));
+        cx.notify();
     }
 }
 
@@ -9196,18 +9397,24 @@ impl Workspace {
     /// Copy and paste: in the focused terminal, unless the keyboard is in a text field (the editor,
     /// a dialog's input), which gets them instead. ⌘V and ⌘C reach Akyba first, through the Edit
     /// menu, so without this a token pasted into `.env` would be typed into the agent's pane.
-    fn clipboard_actions(element: gpui_kit::Div, cx: &mut Context<Self>) -> gpui_kit::Div {
+    fn clipboard_actions(element: gpui_kit::Div, linked: bool, cx: &mut Context<Self>) -> gpui_kit::Div {
         element
-            .on_action(cx.listener(|this, _: &Copy, window, cx| match this.terminal_for_keys(window, cx) {
-                Some(view) => {
-                    view.update(cx, |view, cx| view.copy_selection(cx));
-                }
-                None => window.dispatch_action(Box::new(gpui_kit::component::input::Copy), cx),
-            }))
-            .on_action(cx.listener(|this, _: &Paste, window, cx| match this.terminal_for_keys(window, cx) {
-                Some(view) => view.update(cx, TerminalView::paste_from_clipboard),
-                None => window.dispatch_action(Box::new(gpui_kit::component::input::Paste), cx),
-            }))
+            .offer(
+                linked,
+                cx.listener(|this, _: &Copy, window, cx| match this.terminal_for_keys(window, cx) {
+                    Some(view) => {
+                        view.update(cx, |view, cx| view.copy_selection(cx));
+                    }
+                    None => window.dispatch_action(Box::new(gpui_kit::component::input::Copy), cx),
+                }),
+            )
+            .offer(
+                linked,
+                cx.listener(|this, _: &Paste, window, cx| match this.terminal_for_keys(window, cx) {
+                    Some(view) => view.update(cx, TerminalView::paste_from_clipboard),
+                    None => window.dispatch_action(Box::new(gpui_kit::component::input::Paste), cx),
+                }),
+            )
     }
 
     /// The terminal the keyboard is in: the focused pane's, here or on the linked Mac whose repo
@@ -9222,7 +9429,10 @@ impl Workspace {
             let with_keyboard = self
                 .remote_with_keyboard(window, cx)
                 .and_then(|pane| crate::machines::get(*key, cx).and_then(|machine| machine.terminal(&pane)));
-            Panes { with_keyboard, in_front: self.remote_view(cx) }
+            let in_front = self
+                .remote_clicked(cx)
+                .and_then(|pane| crate::machines::get(*key, cx).and_then(|machine| machine.terminal(&pane)));
+            Panes { with_keyboard, in_front }
         });
         let field_has_keys = window.focused(cx).is_some_and(|focused| focused != self.focus);
         akyba_core::machines::terminal_for_keys(here, linked, field_has_keys)
@@ -9248,102 +9458,166 @@ impl Workspace {
     }
 
     /// The palettes, and the views the command palette opens by name.
-    fn palette_actions(element: gpui_kit::Div, cx: &mut Context<Self>) -> gpui_kit::Div {
+    #[expect(clippy::too_many_lines, reason = "the actions, one after the other")]
+    fn palette_actions(element: gpui_kit::Div, linked: bool, cx: &mut Context<Self>) -> gpui_kit::Div {
         element
-            .on_action(cx.listener(|this, _: &ToggleTickets, window, cx| this.toggle_tickets(window, cx)))
-            .on_action(cx.listener(|this, _: &TogglePullRequests, window, cx| this.toggle_pull_requests(window, cx)))
-            .on_action(cx.listener(|this, _: &StartOnIssue, window, cx| {
-                ticket_picker::open_issues(cx.weak_entity(), this.tracker.connected(), window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &TextBigger, _, cx| this.change_text_size(Some(1), cx)))
-            .on_action(cx.listener(|this, _: &TextSmaller, _, cx| this.change_text_size(Some(-1), cx)))
-            .on_action(cx.listener(|this, _: &TextReset, _, cx| this.change_text_size(None, cx)))
-            .on_action(cx.listener(|this, _: &GoToFile, window, cx| {
-                palette::go_to_file(cx.weak_entity(), this.root.clone(), window, cx);
-            }))
-            .on_action(cx.listener(|_, _: &CommandPalette, window, cx| palette::commands(window, cx)))
-            .on_action(cx.listener(|this, _: &ShowHistory, _, cx| this.show_history(cx)))
-            .on_action(cx.listener(|this, _: &ShowSchema, _, cx| this.show_schema(cx)))
-            .on_action(cx.listener(|this, _: &SetUpWorktree, window, cx| this.set_up_worktree(window, cx)))
-            .on_action(cx.listener(|this, _: &StartApp, window, cx| this.start_app(window, cx)))
-            .on_action(cx.listener(|this, _: &CreateRecipe, window, cx| this.create_recipe(window, cx)))
-            .on_action(cx.listener(|this, _: &ShowWorktrees, window, cx| this.show_worktrees(window, cx)))
-            .on_action(cx.listener(|this, _: &CleanUpWorktrees, window, cx| this.clean_up_worktrees(window, cx)))
+            .offer(linked, cx.listener(|this, _: &ToggleTickets, window, cx| this.toggle_tickets(window, cx)))
+            .offer(
+                linked,
+                cx.listener(|this, _: &TogglePullRequests, window, cx| this.toggle_pull_requests(window, cx)),
+            )
+            .offer(
+                linked,
+                cx.listener(|this, _: &StartOnIssue, window, cx| {
+                    // A linked Mac's issues are in the side panel, where an agent starts on one there.
+                    if this.remote.is_some() {
+                        this.open_tickets(window, cx);
+                    } else {
+                        ticket_picker::open_issues(cx.weak_entity(), this.tracker.connected(), window, cx);
+                    }
+                }),
+            )
+            .offer(linked, cx.listener(|this, _: &TextBigger, _, cx| this.change_text_size(Some(1), cx)))
+            .offer(linked, cx.listener(|this, _: &TextSmaller, _, cx| this.change_text_size(Some(-1), cx)))
+            .offer(linked, cx.listener(|this, _: &TextReset, _, cx| this.change_text_size(None, cx)))
+            .offer(
+                linked,
+                cx.listener(|this, _: &GoToFile, window, cx| {
+                    palette::go_to_file(cx.weak_entity(), this.root.clone(), window, cx);
+                }),
+            )
+            .offer(
+                linked,
+                cx.listener(|this, _: &CommandPalette, window, cx| {
+                    palette::commands(this.remote.is_some(), window, cx);
+                }),
+            )
+            .offer(linked, cx.listener(|this, _: &ShowHistory, _, cx| this.show_history(cx)))
+            .offer(linked, cx.listener(|this, _: &ShowSchema, _, cx| this.show_schema(cx)))
+            .offer(linked, cx.listener(|this, _: &SetUpWorktree, window, cx| this.set_up_worktree(window, cx)))
+            .offer(linked, cx.listener(|this, _: &StartApp, window, cx| this.start_app(window, cx)))
+            .offer(linked, cx.listener(|this, _: &CreateRecipe, window, cx| this.create_recipe(window, cx)))
+            .offer(linked, cx.listener(|this, _: &ShowWorktrees, window, cx| this.show_worktrees(window, cx)))
+            .offer(linked, cx.listener(|this, _: &CleanUpWorktrees, window, cx| this.clean_up_worktrees(window, cx)))
             // The folder the sidebar shows: its path to paste, or Finder at it.
-            .on_action(cx.listener(|this, _: &CopyRepoPath, _, cx| {
-                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(this.root.display().to_string()));
-            }))
-            .on_action(cx.listener(|this, _: &ShowRepoInFinder, _, _| {
-                let _ = std::process::Command::new("open").arg(&this.root).spawn();
-            }))
-            .on_action(cx.listener(|this, _: &crate::files_view::NewFile, window, cx| this.ask_new(false, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::files_view::NewFolder, window, cx| this.ask_new(true, window, cx)))
-            .on_action(cx.listener(|this, _: &EditPrBody, window, cx| this.edit_pr_body(window, cx)))
-            .on_action(cx.listener(|this, _: &SendFailedChecks, window, cx| {
-                if let Some(tab) = this.focused_tab() {
-                    this.fix_ci(tab, window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &SendReviewComments, window, cx| {
-                if let Some(tab) = this.focused_tab() {
-                    this.send_review_notes(tab, window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &OpenPullRequest, _, _| {
-                if let Some(pr) = this.focused_tab().and_then(|tab| this.pull_request_of(tab)) {
-                    let _ = std::process::Command::new("open").arg(&pr.url).spawn();
-                }
-            }))
-            .on_action(cx.listener(|this, _: &ShowPictures, window, cx| this.show_pictures(window, cx)))
-            .on_action(cx.listener(|this, _: &ChooseSimulator, _, cx| this.choose_simulator(cx)))
-            .on_action(cx.listener(|this, _: &ShowSimulator, _, cx| this.show_simulator(cx)))
-            .on_action(cx.listener(|this, _: &ShowPreview, window, cx| this.show_preview(window, cx)))
-            .on_action(cx.listener(|this, _: &TeachRepo, window, cx| {
-                let checkout = this.focused_checkout(cx);
-                let asked = this.layout.focused_tab().map(|tab| this.typed_prompts(tab)).unwrap_or_default();
-                crate::teach_view::open(cx.weak_entity(), checkout, asked, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ShowContext, window, cx| {
-                let checkout = this.focused_checkout(cx);
-                let folder = this
-                    .layout
-                    .focused_tab()
-                    .and_then(|tab| this.terminals.get(&tab))
-                    .map(|view| view.read(cx).cwd.clone())
-                    .filter(|folder| folder.starts_with(&checkout))
-                    .unwrap_or_else(|| checkout.clone());
-                // The pane's own agent, else the one new panes start.
-                let agent = this
-                    .layout
-                    .focused_tab()
-                    .and_then(|tab| this.agent_in(tab))
-                    .unwrap_or_else(|| crate::agent_choice::current(cx));
-                crate::context_view::open(cx.weak_entity(), checkout, &folder, agent, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &RunCheck, window, cx| {
-                let checkout = this.focused_checkout(cx);
-                crate::palette::checks(cx.weak_entity(), checkout, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &BestOfN, window, cx| this.best_of(window, cx)))
-            .on_action(cx.listener(|this, _: &CompareAttempts, window, cx| this.compare_attempts(window, cx)))
-            .on_action(cx.listener(|this, _: &ShowRoutines, window, cx| {
-                let folder = this.focused_checkout(cx);
-                let repos = this.repos().to_vec();
-                crate::routines_view::open(cx.weak_entity(), folder, repos, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &SearchSessions, window, cx| {
-                let open = this.sessions.iter().map(|(tab, (_, id))| (id.clone(), *tab)).collect();
-                crate::sessions_view::open(cx.weak_entity(), open, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &SendToSeveral, window, cx| {
-                let panes = this.broadcast_panes(cx);
-                crate::broadcast_view::open(cx.weak_entity(), panes, window, cx);
-            }))
-            .on_action(cx.listener(|_, _: &ShowWaiting, window, cx| {
-                crate::queue_view::open(cx.weak_entity(), window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ShowLineage, _, cx| this.show_lineage(cx)))
-            .on_action(cx.listener(|this, _: &ShowProblems, _, cx| this.show_problems(cx)))
+            .offer(
+                linked,
+                cx.listener(|this, _: &CopyRepoPath, _, cx| {
+                    let path =
+                        this.remote.as_ref().map_or_else(|| this.root.display().to_string(), |(_, repo)| repo.clone());
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(path));
+                }),
+            )
+            .offer(
+                linked,
+                cx.listener(|this, _: &ShowRepoInFinder, _, _| {
+                    let _ = std::process::Command::new("open").arg(&this.root).spawn();
+                }),
+            )
+            .offer(
+                linked,
+                cx.listener(|this, _: &crate::files_view::NewFile, window, cx| this.ask_new(false, window, cx)),
+            )
+            .offer(
+                linked,
+                cx.listener(|this, _: &crate::files_view::NewFolder, window, cx| this.ask_new(true, window, cx)),
+            )
+            .offer(linked, cx.listener(|this, _: &EditPrBody, window, cx| this.edit_pr_body(window, cx)))
+            .offer(
+                linked,
+                cx.listener(|this, _: &SendFailedChecks, window, cx| {
+                    if let Some(tab) = this.focused_tab() {
+                        this.fix_ci(tab, window, cx);
+                    }
+                }),
+            )
+            .offer(
+                linked,
+                cx.listener(|this, _: &SendReviewComments, window, cx| {
+                    if let Some(tab) = this.focused_tab() {
+                        this.send_review_notes(tab, window, cx);
+                    }
+                }),
+            )
+            .offer(
+                linked,
+                cx.listener(|this, _: &OpenPullRequest, _, _| {
+                    if let Some(pr) = this.focused_tab().and_then(|tab| this.pull_request_of(tab)) {
+                        let _ = std::process::Command::new("open").arg(&pr.url).spawn();
+                    }
+                }),
+            )
+            .offer(linked, cx.listener(|this, _: &ShowPictures, window, cx| this.show_pictures(window, cx)))
+            .offer(linked, cx.listener(|this, _: &ChooseSimulator, _, cx| this.choose_simulator(cx)))
+            .offer(linked, cx.listener(|this, _: &ShowSimulator, _, cx| this.show_simulator(cx)))
+            .offer(linked, cx.listener(|this, _: &ShowPreview, window, cx| this.show_preview(window, cx)))
+            .offer(
+                linked,
+                cx.listener(|this, _: &TeachRepo, window, cx| {
+                    let checkout = this.focused_checkout(cx);
+                    let asked = this.layout.focused_tab().map(|tab| this.typed_prompts(tab)).unwrap_or_default();
+                    crate::teach_view::open(cx.weak_entity(), checkout, asked, window, cx);
+                }),
+            )
+            .offer(
+                linked,
+                cx.listener(|this, _: &ShowContext, window, cx| {
+                    let checkout = this.focused_checkout(cx);
+                    let folder = this
+                        .layout
+                        .focused_tab()
+                        .and_then(|tab| this.terminals.get(&tab))
+                        .map(|view| view.read(cx).cwd.clone())
+                        .filter(|folder| folder.starts_with(&checkout))
+                        .unwrap_or_else(|| checkout.clone());
+                    // The pane's own agent, else the one new panes start.
+                    let agent = this
+                        .layout
+                        .focused_tab()
+                        .and_then(|tab| this.agent_in(tab))
+                        .unwrap_or_else(|| crate::agent_choice::current(cx));
+                    crate::context_view::open(cx.weak_entity(), checkout, &folder, agent, window, cx);
+                }),
+            )
+            .offer(
+                linked,
+                cx.listener(|this, _: &RunCheck, window, cx| {
+                    let checkout = this.focused_checkout(cx);
+                    crate::palette::checks(cx.weak_entity(), checkout, window, cx);
+                }),
+            )
+            .offer(linked, cx.listener(|this, _: &BestOfN, window, cx| this.best_of(window, cx)))
+            .offer(linked, cx.listener(|this, _: &CompareAttempts, window, cx| this.compare_attempts(window, cx)))
+            .offer(
+                linked,
+                cx.listener(|this, _: &ShowRoutines, window, cx| {
+                    let folder = this.focused_checkout(cx);
+                    let repos = this.repos().to_vec();
+                    crate::routines_view::open(cx.weak_entity(), folder, repos, window, cx);
+                }),
+            )
+            .offer(
+                linked,
+                cx.listener(|this, _: &SearchSessions, window, cx| {
+                    let open = this.sessions.iter().map(|(tab, (_, id))| (id.clone(), *tab)).collect();
+                    crate::sessions_view::open(cx.weak_entity(), open, window, cx);
+                }),
+            )
+            .offer(
+                linked,
+                cx.listener(|this, _: &SendToSeveral, window, cx| {
+                    let panes = this.broadcast_panes(cx);
+                    crate::broadcast_view::open(cx.weak_entity(), panes, window, cx);
+                }),
+            )
+            .offer(
+                linked,
+                cx.listener(|_, _: &ShowWaiting, window, cx| {
+                    crate::queue_view::open(cx.weak_entity(), window, cx);
+                }),
+            )
+            .offer(linked, cx.listener(|this, _: &ShowLineage, _, cx| this.show_lineage(cx)))
+            .offer(linked, cx.listener(|this, _: &ShowProblems, _, cx| this.show_problems(cx)))
     }
 }
 
@@ -9367,6 +9641,7 @@ impl Render for Workspace {
                 }
             });
         }
+        let linked = self.remote.is_some();
         div()
             .size_full()
             .flex()
@@ -9378,81 +9653,107 @@ impl Render for Workspace {
             .font_family(akyba_design::look().sans)
             .track_focus(&self.focus)
             .key_context("Workspace")
-            .map(|element| Self::palette_actions(element, cx))
-            .map(|element| Self::clipboard_actions(element, cx))
-            .on_action(cx.listener(|this, _: &NewTab, window, cx| {
-                this.open_terminal(Placement::New, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &SplitRight, window, cx| {
-                this.open_terminal(Placement::Right, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &SplitDown, window, cx| {
-                this.open_terminal(Placement::Down, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
-                if let Some(tab) = this.layout.focused_tab() {
-                    this.close_tab(tab, window, cx);
-                }
-            }))
-            .map(|root| Self::on_cycle_actions(root, cx))
-            .map(|root| Self::on_more_actions(root, cx))
-            .on_action(cx.listener(|this, _: &FocusLeft, window, cx| {
-                this.update_layout(window, cx, |l| l.focus_direction(Direction::Left));
-            }))
-            .on_action(cx.listener(|this, _: &FocusRight, window, cx| {
-                this.update_layout(window, cx, |l| l.focus_direction(Direction::Right));
-            }))
-            .on_action(cx.listener(|this, _: &FocusUp, window, cx| {
-                this.update_layout(window, cx, |l| l.focus_direction(Direction::Up));
-            }))
-            .on_action(cx.listener(|this, _: &FocusDown, window, cx| {
-                this.update_layout(window, cx, |l| l.focus_direction(Direction::Down));
-            }))
-            .on_action(cx.listener(|this, _: &ToggleMaximize, window, cx| {
-                this.update_layout(window, cx, Layout::toggle_maximize);
-            }))
-            .on_action(cx.listener(|this, _: &EvenOutPanes, window, cx| {
-                this.update_layout(window, cx, Layout::even_out);
-            }))
-            .on_action(cx.listener(|this, _: &ToggleGridScroll, _, cx| this.toggle_grid_scroll(cx)))
-            .on_action(cx.listener(|this, _: &NextAttention, window, cx| this.next_attention(window, cx)))
-            .map(|root| Self::remote_actions(root, cx))
-            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
-            .on_action(cx.listener(|this, _: &ToggleEditor, _, cx| this.toggle_editor(cx)))
-            .on_action(cx.listener(|_, _: &OpenProject, window, cx| Self::open_project(window, cx)))
-            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
-            .on_action(cx.listener(Self::connect_phone))
-            .on_action(cx.listener(|this, _: &SaveFile, _, cx| this.save_file(cx)))
-            .on_action(cx.listener(|this, _: &OpenTicketPicker, window, cx| {
-                ticket_picker::open(cx.weak_entity(), this.tracker.connected(), window, cx);
-            }))
-            .on_action(
-                cx.listener(|this, _: &FocusPane1, window, cx| this.update_layout(window, cx, |l| l.focus_nth(1))),
+            .map(|element| Self::palette_actions(element, linked, cx))
+            .map(|element| Self::clipboard_actions(element, linked, cx))
+            .offer(
+                linked,
+                cx.listener(|this, _: &NewTab, window, cx| {
+                    if this.remote.is_some() {
+                        this.new_remote_terminal(cx);
+                    } else {
+                        this.open_terminal(Placement::New, window, cx);
+                    }
+                }),
             )
-            .on_action(
-                cx.listener(|this, _: &FocusPane2, window, cx| this.update_layout(window, cx, |l| l.focus_nth(2))),
+            .offer(
+                linked,
+                cx.listener(|this, _: &SplitRight, window, cx| {
+                    this.open_terminal(Placement::Right, window, cx);
+                }),
             )
-            .on_action(
-                cx.listener(|this, _: &FocusPane3, window, cx| this.update_layout(window, cx, |l| l.focus_nth(3))),
+            .offer(
+                linked,
+                cx.listener(|this, _: &SplitDown, window, cx| {
+                    this.open_terminal(Placement::Down, window, cx);
+                }),
             )
-            .on_action(
-                cx.listener(|this, _: &FocusPane4, window, cx| this.update_layout(window, cx, |l| l.focus_nth(4))),
+            .offer(
+                linked,
+                cx.listener(|this, _: &CloseTab, window, cx| match this.pane_meant(window, cx) {
+                    Some(Meant::Here(tab)) => this.close_tab(tab, window, cx),
+                    Some(Meant::There(pane)) => this.close_remote(&pane, window, cx),
+                    None => {}
+                }),
             )
-            .on_action(
-                cx.listener(|this, _: &FocusPane5, window, cx| this.update_layout(window, cx, |l| l.focus_nth(5))),
+            .map(|root| Self::on_cycle_actions(root, linked, cx))
+            .map(|root| Self::on_more_actions(root, linked, cx))
+            .offer(
+                linked,
+                cx.listener(|this, _: &FocusLeft, window, cx| {
+                    this.go_beside(Direction::Left, window, cx);
+                }),
             )
-            .on_action(
-                cx.listener(|this, _: &FocusPane6, window, cx| this.update_layout(window, cx, |l| l.focus_nth(6))),
+            .offer(
+                linked,
+                cx.listener(|this, _: &FocusRight, window, cx| {
+                    this.go_beside(Direction::Right, window, cx);
+                }),
             )
-            .on_action(
-                cx.listener(|this, _: &FocusPane7, window, cx| this.update_layout(window, cx, |l| l.focus_nth(7))),
+            .offer(
+                linked,
+                cx.listener(|this, _: &FocusUp, window, cx| {
+                    this.go_beside(Direction::Up, window, cx);
+                }),
             )
-            .on_action(
-                cx.listener(|this, _: &FocusPane8, window, cx| this.update_layout(window, cx, |l| l.focus_nth(8))),
+            .offer(
+                linked,
+                cx.listener(|this, _: &FocusDown, window, cx| {
+                    this.go_beside(Direction::Down, window, cx);
+                }),
             )
-            .on_action(
-                cx.listener(|this, _: &FocusPane9, window, cx| this.update_layout(window, cx, |l| l.focus_nth(9))),
+            .offer(
+                linked,
+                cx.listener(|this, _: &ToggleMaximize, window, cx| match this.pane_meant(window, cx) {
+                    Some(Meant::There(pane)) => {
+                        this.remember_remote_pane(&pane, cx);
+                        this.toggle_remote_maximized(cx);
+                    }
+                    Some(Meant::Here(_)) => this.update_layout(window, cx, Layout::toggle_maximize),
+                    None => {}
+                }),
             )
+            .offer(
+                linked,
+                cx.listener(|this, _: &EvenOutPanes, window, cx| {
+                    this.update_layout(window, cx, Layout::even_out);
+                }),
+            )
+            .offer(linked, cx.listener(|this, _: &ToggleGridScroll, _, cx| this.toggle_grid_scroll(cx)))
+            .offer(linked, cx.listener(|this, _: &NextAttention, window, cx| this.next_attention(window, cx)))
+            .map(|root| Self::remote_actions(root, linked, cx))
+            .offer(linked, cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
+            .offer(linked, cx.listener(|this, _: &ToggleEditor, _, cx| this.toggle_editor(cx)))
+            .offer(linked, cx.listener(|_, _: &OpenProject, window, cx| Self::open_project(window, cx)))
+            .offer(linked, cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
+            .offer(linked, cx.listener(Self::connect_phone))
+            .offer(linked, cx.listener(|this, _: &SaveFile, _, cx| this.save_file(cx)))
+            .offer(
+                linked,
+                cx.listener(|this, _: &OpenTicketPicker, window, cx| {
+                    ticket_picker::open(cx.weak_entity(), this.tracker.connected(), window, cx);
+                }),
+            )
+            .offer(linked, cx.listener(|this, _: &FocusPane1, window, cx| this.go_to_nth(1, window, cx)))
+            .offer(linked, cx.listener(|this, _: &FocusPane2, window, cx| this.go_to_nth(2, window, cx)))
+            .offer(linked, cx.listener(|this, _: &FocusPane3, window, cx| this.go_to_nth(3, window, cx)))
+            .offer(linked, cx.listener(|this, _: &FocusPane4, window, cx| this.go_to_nth(4, window, cx)))
+            .offer(linked, cx.listener(|this, _: &FocusPane5, window, cx| this.go_to_nth(5, window, cx)))
+            .offer(linked, cx.listener(|this, _: &FocusPane6, window, cx| this.go_to_nth(6, window, cx)))
+            .offer(linked, cx.listener(|this, _: &FocusPane7, window, cx| this.go_to_nth(7, window, cx)))
+            .offer(linked, cx.listener(|this, _: &FocusPane8, window, cx| this.go_to_nth(8, window, cx)))
+            .offer(linked, cx.listener(|this, _: &FocusPane9, window, cx| this.go_to_nth(9, window, cx)))
+            // What can't be done on a linked Mac has no handler above: its shortcut ends up here.
+            .when(linked, |root| root.on_key_down(cx.listener(Self::say_whats_off)))
             .child(self.render_titlebar(cx))
             .child(self.render_workbench(cx))
             .child(self.status_bar.clone())

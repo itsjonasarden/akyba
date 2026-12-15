@@ -36,6 +36,7 @@ pub mod job_screen;
 pub mod layout;
 pub mod limits;
 pub mod linear;
+pub mod linked_actions;
 pub mod links;
 pub mod lsp;
 pub mod machines;

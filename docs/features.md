@@ -382,6 +382,9 @@ sent, and the pane says why. If the link drops or you stop it, nothing is typed 
 It's a copy, in that Mac's `~/Library/Caches/Akyba/uploads`: what the agent changes in it stays there, and it's
 removed when the pane closes, or after a week. Folders, empty files and files over 100 MB need this version of Akyba on both Macs.
 
+Shortcuts, menus and the command palette act on the linked repository while it shows, never on this Mac's
+behind it. What can't be done there yet is off, and its shortcut says so.
+
 ## Issues (optional)
 
 Connect a tracker in Settings → Integrations, or several at once, and New agent (⌘⇧N) also searches the

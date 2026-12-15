@@ -856,7 +856,7 @@ fn open_palette(which: String, window: &mut Window, cx: &mut Context<Workspace>)
             if which == "files" {
                 crate::palette::go_to_file(cx.weak_entity(), workspace.root().to_owned(), window, cx);
             } else {
-                crate::palette::commands(window, cx);
+                crate::palette::commands(workspace.remote_repo().is_some(), window, cx);
             }
         });
         cx.background_executor().timer(Duration::from_millis(600)).await;
@@ -945,7 +945,8 @@ pub fn window_size() -> gpui_kit::Size<gpui_kit::Pixels> {
 /// `wait 2`, `move 390,600`, `click 390,600` (`rclick`, `double`, `cmd-click`, `shift-click`, `alt-click`),
 /// `press 390,600` and `release 390,600` (a drag, with `pull 390,700` between), `scroll 390,600 0,-300`,
 /// `key cmd-shift-p`, `type fix login`, `run History` (a palette command), `drop 390,600 /tmp/a|/tmp/b` (files
-/// from Finder), `clip text hello` (see `step_clipboard`), `shot /tmp/a.png`, `quit`.
+/// from Finder), `clip text hello` (see `step_clipboard`), `lines-off` (prints the menu bar's lines that are
+/// off), `shot /tmp/a.png`, `quit`.
 fn run_steps(window: &mut Window, cx: &mut gpui_kit::App) {
     let Ok(steps) = std::env::var("AKYBA_STEPS") else { return };
     let handle = window.window_handle();
@@ -1074,9 +1075,21 @@ fn one_step(what: &str, rest: &str, window: &mut Window, cx: &mut gpui_kit::App)
                 window.draw(cx).clear(cx);
             }
         }
+        "lines-off" => step_lines_off(window, cx),
         "clip" => step_clipboard(first, second, cx),
         "shot" => step_shot(rest, window, cx),
         _ => eprintln!("step: unknown {what:?}"),
+    }
+}
+
+/// Prints the menu bar's lines that are off now, asked as macOS does.
+fn step_lines_off(window: &Window, cx: &gpui_kit::App) {
+    for item in crate::menus().into_iter().flat_map(|menu| menu.items) {
+        if let gpui_kit::MenuItem::Action { name, action, .. } = item
+            && !window.is_action_available(action.as_ref(), cx)
+        {
+            eprintln!("line off: {name}");
+        }
     }
 }
 

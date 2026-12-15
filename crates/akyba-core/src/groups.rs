@@ -2,11 +2,9 @@
 //! the sidebar and shown one at a time, each in its own layout. A repo's panes in no group are its
 //! "Ungrouped", first in the list, so nothing is ever out of reach.
 
-use std::path::{Path, PathBuf};
-
 /// The group after (or before) `current` in `groups`, round from the last to the first.
 #[must_use]
-pub fn next(groups: &[PathBuf], current: &Path, forward: bool) -> Option<PathBuf> {
+pub fn next<T: Clone + PartialEq>(groups: &[T], current: &T, forward: bool) -> Option<T> {
     let count = groups.len();
     if count < 2 {
         return None;
@@ -25,14 +23,16 @@ pub fn name(typed: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     #[test]
     fn goes_round_the_groups() {
         let groups = [PathBuf::from("/a"), PathBuf::from("/b"), PathBuf::from("/c")];
-        assert_eq!(next(&groups, Path::new("/c"), true), Some(PathBuf::from("/a")));
-        assert_eq!(next(&groups, Path::new("/a"), false), Some(PathBuf::from("/c")));
-        assert_eq!(next(&groups[..1], Path::new("/a"), true), None);
+        assert_eq!(next(&groups, &groups[2], true), Some(PathBuf::from("/a")));
+        assert_eq!(next(&groups, &groups[0], false), Some(PathBuf::from("/c")));
+        assert_eq!(next(&groups[..1], &groups[0], true), None);
     }
 
     #[test]

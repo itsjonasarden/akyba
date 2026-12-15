@@ -84,3 +84,7 @@ In the tour (Help → Take the tour):
 
 Every shortcut but copy, paste, quit, the review's own and the tour's can be changed in Settings →
 Keyboard shortcuts.
+
+While a linked Mac's repository shows, shortcuts act on its panes and files: ⌘W closes the pane there, after
+asking, ⌘T opens a terminal there. What can't be done on a linked Mac yet (splitting, going to a file, history,
+worktrees, checks) is off in the menus, and its shortcut says so under the pane.

@@ -148,7 +148,12 @@ fn bind_keys(cx: &mut App) {
 
 /// The menu bar's menus; set again when a shortcut changes, so they show its new keys.
 pub fn set_menus(cx: &mut App) {
-    cx.set_menus(vec![
+    cx.set_menus(menus());
+}
+
+/// The menu bar's menus. A line is off while nothing in the window in front takes its action.
+pub fn menus() -> Vec<Menu> {
+    vec![
         Menu::new("Akyba").items([
             MenuItem::action("Check for Updates…", CheckForUpdates),
             MenuItem::action("Settings…", OpenSettings),
@@ -248,7 +253,7 @@ pub fn set_menus(cx: &mut App) {
             MenuItem::action("Documentation", help::OpenDocs),
             MenuItem::action("Report a Problem…", help::ReportProblem),
         ]),
-    ]);
+    ]
 }
 
 fn main() {
@@ -315,14 +320,11 @@ fn main() {
         cx.on_action(|_: &Quit, cx| workspace::quit_asking(cx));
         cx.on_action(|_: &CheckForUpdates, _| updates::check());
         help::bind(cx);
-        // Only when the window's own handlers didn't get them: nothing had the keyboard.
-        cx.on_action(|_: &GoToFile, cx| {
-            workspace::in_front(cx, |workspace, window, cx| {
-                palette::go_to_file(cx.weak_entity(), workspace.root().to_owned(), window, cx);
-            });
-        });
+        // Only when the window's own handler didn't get it: nothing had the keyboard.
         cx.on_action(|_: &CommandPalette, cx| {
-            workspace::in_front(cx, |_, window, cx| palette::commands(window, cx));
+            workspace::in_front(cx, |workspace, window, cx| {
+                palette::commands(workspace.remote_repo().is_some(), window, cx);
+            });
         });
         set_menus(cx);
         // A new version shows in every window's status bar, never in a window of its own.
@@ -415,4 +417,41 @@ fn show_menu_bar(cx: &mut App) {
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use akyba_core::linked_actions::{OnLinked, decided};
+
+    use super::*;
+
+    /// What an action does while a linked Mac's repo shows is decided in `linked_actions`: something new
+    /// in the shortcuts, the menu bar or the palette says there whether it acts on that Mac, on the
+    /// app as a whole, or is off.
+    #[test]
+    fn everything_offered_is_decided_for_a_linked_mac() {
+        let shortcuts = keymap::SHORTCUTS.iter().map(|shortcut| (shortcut.action)().name());
+        let commands = workspace::commands().into_iter().map(|(_, _, action)| action.name());
+        let lines = menus().into_iter().flat_map(|menu| menu.items).filter_map(|item| match item {
+            MenuItem::Action { action, .. } => Some(action.name()),
+            _ => None,
+        });
+        let every = gpui_kit::generate_list_of_all_registered_actions()
+            .map(|action| action.name)
+            .filter(|name| name.starts_with("akyba::"));
+        let undecided: std::collections::BTreeSet<&str> =
+            shortcuts.chain(commands).chain(lines).chain(every).filter(|name| decided(name).is_none()).collect();
+        assert!(undecided.is_empty(), "decide what these do on a linked Mac: {undecided:?}");
+    }
+
+    /// Something off says its name when its shortcut is pressed.
+    #[test]
+    fn every_shortcut_thats_off_has_a_name_to_say() {
+        for shortcut in keymap::SHORTCUTS {
+            let action = (shortcut.action)();
+            if decided(action.name()) == Some(OnLinked::Off) {
+                assert!(workspace::name_of(action.name()).is_some(), "{}", shortcut.id);
+            }
+        }
+    }
 }
