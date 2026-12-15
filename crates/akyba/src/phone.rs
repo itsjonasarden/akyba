@@ -729,6 +729,9 @@ impl Phones {
                 let nothing = "That account can't carry on now.";
                 self.act(client, &pane, PhoneAction::ContinueOn(account), nothing, cx);
             }
+            FromPhone::LimitNotNow { pane } => {
+                self.act(client, &pane, PhoneAction::LimitNotNow, "There's nothing to put off.", cx);
+            }
             FromPhone::FixCi { pane } => {
                 self.act(client, &pane, PhoneAction::FixCi, "No checks failed on its pull request.", cx);
             }

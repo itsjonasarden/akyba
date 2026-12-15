@@ -10,6 +10,7 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use akyba_core::agents::Agent;
+use akyba_core::limits::{self, Marks};
 use akyba_core::usage::{self, Limit};
 use akyba_design::space;
 use gpui_kit::{
@@ -44,12 +45,38 @@ pub struct Usage {
     /// When Claude Code was last asked, rather than its status line read.
     asked_claude_at: Option<Instant>,
     reading: bool,
-    /// The highest warning given for each limit's current window (80 or 95), by label and reset.
-    warned: std::collections::HashMap<(String, Option<i64>), u8>,
+    /// The warnings given, each for its limit's current window.
+    warned: Marks,
+    /// The panes' offers put away before a limit was reached (Not now), kept across launches.
+    put_away: Marks,
 }
 
-/// Where a limit gets a notification: once nearly used, once almost gone.
-const WARN_AT: [u8; 2] = [80, 95];
+/// Where the offers put away are kept.
+fn put_away_file() -> Option<std::path::PathBuf> {
+    crate::settings::data_dir().map(|dir| dir.join("limits-put-away.json"))
+}
+
+/// The offers put away, for every pane.
+pub fn put_away(cx: &App) -> Option<&Marks> {
+    cx.try_global::<Usage>().map(|usage| &usage.put_away)
+}
+
+/// Puts the offer for `limit` away at `mark`, in every pane on `whose` account.
+pub fn put_away_at(whose: &str, limit: &Limit, mark: u8, cx: &mut App) {
+    if !cx.has_global::<Usage>() {
+        return;
+    }
+    let usage = cx.global_mut::<Usage>();
+    usage.put_away.set(whose, limit, mark, unix_now());
+    let kept = serde_json::to_string(&usage.put_away);
+    cx.background_spawn(async move {
+        if let (Ok(kept), Some(file)) = (kept, put_away_file()) {
+            let _ = std::fs::write(file, kept);
+        }
+    })
+    .detach();
+    cx.refresh_windows();
+}
 
 /// The 5-hour window's start, from the session limit's reset: what agents' own use is measured
 /// against.
@@ -67,53 +94,41 @@ pub fn session_percent(cx: &App) -> Option<f64> {
     cx.try_global::<Usage>()?.limits.as_ref()?.iter().find(|limit| limit.label == "Session").map(|limit| limit.percent)
 }
 
-/// A notification when a limit passes 80% or 95% of its window, once each per window. With
-/// several accounts, it says whose: "80% of your Codex Work weekly limit used".
-fn warn(usage: &mut Usage, settings: &crate::settings::Settings) {
-    let main = [
-        (Agent::Claude, usage.limits.clone()),
-        (Agent::Codex, usage.codex.clone()),
-        (Agent::Antigravity, usage.antigravity.clone()),
-    ]
-    .into_iter()
-    .map(|(agent, limits)| (agent, akyba_core::accounts::MAIN.to_owned(), limits));
-    let main: Vec<(Agent, String, Option<Vec<Limit>>)> = main.collect();
-    let added =
-        usage.accounts.iter().map(|((agent, id), limits)| (*agent, id.clone(), limits.clone())).collect::<Vec<_>>();
-    for (agent, id, limits) in main.into_iter().chain(added) {
+/// A notification when a limit passes 90% or 95% of its window, once each per window. With
+/// several accounts, it says whose: "90% of your Codex Work weekly limit used"; and who could
+/// carry on, when somebody can.
+fn warn(settings: &crate::settings::Settings, cx: &mut App) {
+    let now = unix_now();
+    let standings = crate::limits::standings(settings, cx);
+    for standing in &standings {
+        let agent = standing.agent;
         let agent_name = if agent == Agent::Claude { String::new() } else { format!("{} ", agent.name()) };
-        let account =
-            crate::accounts::shown_name(agent, &id, settings).map(|name| format!("{name} ")).unwrap_or_default();
-        warn_about(usage, &format!("{agent_name}{account}"), &limits.unwrap_or_default());
-    }
-}
-
-/// Warns about each of a plan's limits nearly used (`whose`: "" for Claude's, "Codex " for Codex's).
-fn warn_about(usage: &mut Usage, whose: &str, limits: &[Limit]) {
-    for limit in limits {
-        let level = WARN_AT.iter().rev().copied().find(|at| limit.percent >= f64::from(*at));
-        let Some(level) = level else { continue };
-        let key = (format!("{whose}{}", limit.label), limit.resets_at);
-        if usage.warned.get(&key).is_some_and(|warned| *warned >= level) {
-            continue;
+        let account = crate::accounts::shown_name(agent, &standing.account, settings)
+            .map(|name| format!("{name} "))
+            .unwrap_or_default();
+        let whose = crate::limits::whose(agent, &standing.account);
+        let next = limits::who_can(agent, &standing.account, false, &standings, limits::Why::Near, now);
+        let next = next.first().map(|next| format!(" You can continue in {}.", next.name)).unwrap_or_default();
+        for limit in standing.limits.iter().flatten() {
+            if limit.resets_at.is_some_and(|at| at <= now) {
+                continue;
+            }
+            let Some(mark) = limits::mark(limit.percent) else { continue };
+            let usage = cx.global_mut::<Usage>();
+            if usage.warned.of(&whose, limit) >= mark {
+                continue;
+            }
+            usage.warned.set(&whose, limit, mark, now);
+            let which = limits::words(&limit.label);
+            let resets = limit
+                .resets_at
+                .and_then(|at| limits::resets_words(at, now))
+                .map(|at| format!(" It resets {at}."))
+                .unwrap_or_default();
+            let title = format!("{mark}% of your {agent_name}{account}{which} used");
+            let body = format!("Agents slow down or stop when it runs out.{resets}{next}");
+            crate::notify::post(&format!("limit-{whose}-{}", limit.label), &title, &body, false);
         }
-        usage.warned.insert(key, level);
-        let which = akyba_core::limits::words(&limit.label);
-        let resets =
-            limit.resets_at.map(|at| format!(" It resets {}.", resets_in(at - unix_now()))).unwrap_or_default();
-        let title = format!("{level}% of your {whose}{which} used");
-        let body = format!("Agents slow down or stop when it runs out.{resets}");
-        crate::notify::post(&format!("limit-{whose}{}", limit.label), &title, &body, false);
-    }
-}
-
-/// "in 2 h 15 min", "in 3 days".
-fn resets_in(seconds: i64) -> String {
-    let minutes = seconds.max(0) / 60;
-    match minutes {
-        0..=59 => format!("in {minutes} min"),
-        60..=1439 => format!("in {} h {} min", minutes / 60, minutes % 60),
-        _ => format!("in {} days", minutes / 1440),
     }
 }
 
@@ -122,7 +137,11 @@ impl Global for Usage {}
 /// Starts reading the usage, once for the app. Automated runs show made-up numbers when asked
 /// (`AKYBA_FAKE_USAGE`), and read the real ones only when asked to (`AKYBA_USAGE_LIVE`).
 pub fn start(cx: &mut App) {
-    cx.set_global(Usage::default());
+    let put_away = put_away_file()
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .and_then(|kept| serde_json::from_str(&kept).ok())
+        .unwrap_or_default();
+    cx.set_global(Usage { put_away, ..Usage::default() });
     let live = std::env::var_os("AKYBA_USAGE_LIVE").is_some();
     if (crate::spike::is_automated() && !live) || std::env::var_os("AKYBA_FAKE_USAGE").is_some() {
         if std::env::var_os("AKYBA_FAKE_USAGE").is_some() {
@@ -246,7 +265,7 @@ pub fn refresh(now: bool, cx: &mut App) {
                     usage.accounts.insert(account, limits);
                 }
             }
-            warn(usage, &settings);
+            warn(&settings, cx);
             cx.refresh_windows();
         });
     })

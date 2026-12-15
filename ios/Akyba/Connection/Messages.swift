@@ -64,6 +64,8 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     case automations
     /// Starts the pane's agent again on another account of the same agent, where the last one stopped.
     case continueOn(pane: String, account: String)
+    /// Puts the pane's limit offer away, as the Mac's Not now does.
+    case limitNotNow(pane: String)
     /// Hands the pane's checkout's git conflicts to its agent, as the Mac's Resolve button does.
     case resolveConflicts(pane: String)
     /// Closes a pane on the Mac: what runs in it stops.
@@ -245,6 +247,9 @@ nonisolated extension PhoneMessage: Encodable {
             try container.encode("continue_on", forKey: .type)
             try container.encode(pane, forKey: .pane)
             try container.encode(account, forKey: .account)
+        case .limitNotNow(let pane):
+            try container.encode("limit_not_now", forKey: .type)
+            try container.encode(pane, forKey: .pane)
         case .resolveConflicts(let pane):
             try container.encode("resolve_conflicts", forKey: .type)
             try container.encode(pane, forKey: .pane)
@@ -721,6 +726,8 @@ nonisolated struct Details: Decodable, Equatable, Sendable {
     var reviewComments: Int = 0
     /// Its account ran out: which, why, and the same agent's other accounts it can carry on with.
     var limit: PaneLimit?
+    /// The same before it has: its account is past 90% of a limit.
+    var nearLimit: PaneLimit?
 
     private enum Keys: String, CodingKey {
         case ticket
@@ -728,6 +735,7 @@ nonisolated struct Details: Decodable, Equatable, Sendable {
         case checks
         case reviewComments = "review_comments"
         case limit
+        case nearLimit = "near_limit"
     }
 
     init(ticket: Ticket? = nil, pullRequest: PullRequest? = nil, checks: [CheckRun] = [], reviewComments: Int = 0) {
@@ -744,6 +752,7 @@ nonisolated struct Details: Decodable, Equatable, Sendable {
         checks = try container.decodeIfPresent([CheckRun].self, forKey: .checks) ?? []
         reviewComments = try container.decodeIfPresent(Int.self, forKey: .reviewComments) ?? 0
         limit = try? container.decodeIfPresent(PaneLimit.self, forKey: .limit)
+        nearLimit = try? container.decodeIfPresent(PaneLimit.self, forKey: .nearLimit)
     }
 }
 
@@ -849,8 +858,8 @@ nonisolated struct Conflicts: Decodable, Equatable, Sendable {
     }
 }
 
-/// A pane's account hit its limit: "Work" ran out of its "5-hour limit", and who can carry on: the
-/// same agent's other accounts, then other agents. Nobody can when it's empty.
+/// A pane's account hit its limit, or is near it: "Work" ran out of its "5-hour limit", and who can
+/// carry on: the same agent's other accounts, then other agents. Nobody can when it's empty.
 nonisolated struct PaneLimit: Decodable, Equatable, Sendable {
     struct Account: Decodable, Equatable, Sendable, Identifiable {
         let id: String
@@ -870,16 +879,19 @@ nonisolated struct PaneLimit: Decodable, Equatable, Sendable {
 
     let from: String
     let limit: String
+    /// How much of it is used, in percent, while it's only near.
+    var used: Int?
     /// When the limit starts again, as the Mac words it after "It resets".
     var resets: String?
     var to: [Account] = []
 
-    private enum CodingKeys: String, CodingKey { case from, limit, resets, to }
+    private enum CodingKeys: String, CodingKey { case from, limit, used, resets, to }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         from = try container.decodeIfPresent(String.self, forKey: .from) ?? ""
         limit = try container.decodeIfPresent(String.self, forKey: .limit) ?? ""
+        used = try? container.decodeIfPresent(Int.self, forKey: .used)
         resets = try? container.decodeIfPresent(String.self, forKey: .resets)
         to = (try? container.decodeIfPresent([Account].self, forKey: .to)) ?? []
     }

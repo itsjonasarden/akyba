@@ -69,6 +69,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   resumes the same session when both accounts share their sessions. After those come the other agents
   you're logged in to that are below 90% of their own limits: they start a new conversation that
   reads the folder's changes. With nobody left to continue, the pane still says when the limit resets.
+  The same is offered before that, at 90% of a limit and again at 95%: between turns, never in the
+  middle of one, and only with somebody to go to who is below 90%. Not now puts it away in every pane
+  on that account, until 95% and then until the limit resets.
 - **Send to several agents** (the arrow beside New agent): one message, typed into every pane you
   pick. Panes with an agent are picked to begin with; a pane with only a shell starts your agent with
   it, and a busy one (a server, a build) is left alone.
@@ -106,7 +109,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   with when it resets. With several accounts, the card has each account's, and the bar shows the
   focused pane's account and any other near its limit. Asked of each agent; offline, they aren't shown. With Akyba's status line on, Claude's come from
   what its sessions are already given, so Akyba asks Anthropic for them far less often.
-  At 80% and 95% of a limit, a notification says so. With Akyba's status line on (Settings, off to
+  At 90% and 95% of a limit, a notification says so, and which account or agent you could continue in. With Akyba's status line on (Settings, off to
   begin with), each Claude Code agent shows under its prompt roughly how much of the 5-hour limit it
   used (`session 40% (≈2% here)`).
 - Akyba opens where you left off, the windows you had open when it quit, however it's started (the

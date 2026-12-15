@@ -198,6 +198,9 @@ struct ProtocolTests {
         let details = try JSONDecoder().decode(Details.self, from: Data(#"{"limit":{"from":"Work","limit":"5-hour limit","resets":"Friday at 02:00","to":[{"id":"main","name":"Main"},{"id":"codex/main","name":"Codex","new":true}]}}"#.utf8))
         #expect(details.limit?.from == "Work")
         #expect(details.limit?.resets == "Friday at 02:00")
+        let near = try JSONDecoder().decode(Details.self, from: Data(#"{"near_limit":{"from":"Main","limit":"weekly limit","used":90,"to":[{"id":"0f9e","name":"Work"}]}}"#.utf8))
+        #expect(near.limit == nil)
+        #expect(near.nearLimit?.used == 90)
         #expect(details.limit?.to.map(\.name) == ["Main", "Codex"])
         #expect(details.limit?.to.map(\.startsNew) == [false, true])
         guard case .changes(let changes) = try read(#"{"type":"changes","pane":"1-2","files":[],"conflicts":{"operation":"merge","said":"A merge of main into abc stopped on them.","files":["a.ts","b.ts"]}}"#) else {
@@ -215,6 +218,7 @@ struct ProtocolTests {
             String(decoding: try JSONSerialization.data(withJSONObject: try JSONSerialization.jsonObject(with: JSONEncoder().encode(message)), options: [.sortedKeys]), as: UTF8.self)
         }
         #expect(try write(.continueOn(pane: "1-2", account: "main")) == #"{"account":"main","pane":"1-2","type":"continue_on"}"#)
+        #expect(try write(.limitNotNow(pane: "1-2")) == #"{"pane":"1-2","type":"limit_not_now"}"#)
         #expect(try write(.resolveConflicts(pane: "1-2")) == #"{"pane":"1-2","type":"resolve_conflicts"}"#)
         #expect(try write(.closePane(pane: "1-2")) == #"{"pane":"1-2","type":"close_pane"}"#)
     }

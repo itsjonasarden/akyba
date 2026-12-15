@@ -48,8 +48,8 @@ struct PaneScreen: View {
                     // The header already leaves room under the name; its chips' own padding is enough.
                     .padding(.top, -Spacing.chip)
                     .padding(.bottom, Spacing.between)
-                if let limit = pane.details.limit {
-                    LimitStrip(limit: limit) { session.continueOn(pane.id, account: $0) }
+                if let limit = pane.details.limit ?? pane.details.nearLimit {
+                    LimitStrip(limit: limit, notNow: { session.limitNotNow(pane.id) }) { session.continueOn(pane.id, account: $0) }
                         .padding(.horizontal, Spacing.edge)
                         .padding(.bottom, Spacing.between)
                 }
@@ -844,16 +844,21 @@ private struct AttachmentChip: View {
     }
 }
 
-/// The pane's account ran out: which limit and when it starts again, and who can carry on (the
+/// The pane's account ran out, or nearly: which limit and when it starts again, and who can carry on (the
 /// first one offered, the others under a ⌄), saying so when that's a new conversation. With nobody
 /// to carry on, only what happened. Never on its own.
 private struct LimitStrip: View {
     @Environment(\.theme) private var theme
     let limit: PaneLimit
+    let notNow: () -> Void
     let carryOn: (String) -> Void
 
     private var said: String {
-        let what = String(localized: "\(limit.from) hit its \(limit.limit).")
+        let what = if let used = limit.used {
+            String(localized: "\(limit.from) has used \(used)% of its \(limit.limit).")
+        } else {
+            String(localized: "\(limit.from) hit its \(limit.limit).")
+        }
         guard let resets = limit.resets else { return what }
         return what + " " + String(localized: "It resets \(resets).")
     }
@@ -881,6 +886,10 @@ private struct LimitStrip: View {
                                 .foregroundStyle(theme.palette.inkMuted.color)
                                 .frame(width: Size.compactButton, height: Size.compactButton)
                         }
+                    }
+                    Spacer(minLength: 0)
+                    if limit.used != nil {
+                        Button(String(localized: "Not now"), action: notNow).buttonStyle(.akybaCompact)
                     }
                 }
             }

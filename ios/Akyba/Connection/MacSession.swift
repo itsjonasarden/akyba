@@ -556,6 +556,11 @@ final class MacSession {
         send(.continueOn(pane: pane, account: account))
     }
 
+    /// Puts the pane's offer to continue elsewhere away, on every pane of its account.
+    func limitNotNow(_ pane: String) {
+        send(.limitNotNow(pane: pane))
+    }
+
     /// Hands the pane's git conflicts to its agent.
     func resolveConflicts(_ pane: String) {
         send(.resolveConflicts(pane: pane))

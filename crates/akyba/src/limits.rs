@@ -34,6 +34,11 @@ pub fn standings(settings: &Settings, cx: &App) -> Vec<Standing> {
         .collect()
 }
 
+/// Whose a limit is, to remember what was said or put away about it.
+pub fn whose(agent: Agent, account: &str) -> String {
+    format!("{}/{account}", agent.program())
+}
+
 /// What an account is called in a pane's words: its name, or its agent's when it's the only one.
 pub fn called(agent: Agent, account: &str, settings: &Settings) -> String {
     accounts::shown_name(agent, account, settings).unwrap_or_else(|| agent.name().to_owned())

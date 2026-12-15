@@ -85,6 +85,8 @@ pub enum FromPhone {
     /// Carries on what stopped at its account's limit in the pane, in a new pane on another account
     /// of the same agent (by its id from the pane's `limit`).
     ContinueOn { pane: String, account: String },
+    /// Puts the pane's `limit` or `near_limit` away, as the Mac's Not now does.
+    LimitNotNow { pane: String },
     /// A new pane in a repo (by its id from `panes`), with an agent started in it or a plain shell;
     /// in one of the repo's groups (by its id) when `group` names one, else in its Ungrouped.
     NewPane {
@@ -751,15 +753,22 @@ pub struct Details {
     /// [`FromPhone::ContinueOn`] does.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<LimitOffer>,
+    /// The same before the limit is reached, past 90% of it. Apart from `limit`, which a phone
+    /// that doesn't know this one reads as reached.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub near_limit: Option<LimitOffer>,
 }
 
-/// An account that ran out, and who can carry on.
+/// An account that ran out, or nearly, and who can carry on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LimitOffer {
     /// The account that ran out, by name ("Work").
     pub from: String,
     /// Which limit, in words ("5-hour limit").
     pub limit: String,
+    /// How much of it is used, in whole percent, while it's only near.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub used: Option<u8>,
     /// When it starts again, for "It resets …" ("Friday at 02:00"), when that's known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resets: Option<String>,
@@ -1669,6 +1678,7 @@ mod tests {
             limit: Some(LimitOffer {
                 from: "Work".into(),
                 limit: "5-hour limit".into(),
+                used: None,
                 resets: Some("Friday at 02:00".into()),
                 to: vec![
                     CarryOn { id: "main".into(), name: "Main".into(), new: false },
@@ -1716,6 +1726,10 @@ mod tests {
         assert_eq!(
             read(r#"{"type":"continue_on","pane":"1-2","account":"main"}"#),
             Some(FromPhone::ContinueOn { pane: "1-2".into(), account: "main".into() })
+        );
+        assert_eq!(
+            read(r#"{"type":"limit_not_now","pane":"1-2"}"#),
+            Some(FromPhone::LimitNotNow { pane: "1-2".into() })
         );
         assert_eq!(
             read(r#"{"type":"send_review_comments","pane":"1-2"}"#),

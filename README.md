@@ -39,7 +39,7 @@ It isn't an IDE; it's where the agents live.
 - **A worktree per agent.** New agent (`⌘⇧N`) makes a branch and a worktree and starts the agent in it.
 - **Review every change.** Diffs, comments that go straight to the agent, pull requests and their checks.
 - **Your issues.** ClickUp, GitHub, Jira or Linear: click an issue to start an agent on it.
-- **Several accounts.** When one Claude or Codex account hits its limit, carry on in another.
+- **Several accounts.** When an account nears its limit, carry on in another, or in another agent.
 - **Your other Macs.** Their repositories and agents beside this Mac's, in one window.
 - **Automations.** Agents on a schedule: every weekday morning, every few hours.
 - **From your iPhone.** See every agent, allow a command or answer in one tap, wherever you are.

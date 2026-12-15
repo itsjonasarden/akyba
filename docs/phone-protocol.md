@@ -801,7 +801,9 @@ words ("5-hour limit"), when it starts again, to follow "It resets" ("Friday at 
 carry on: the agent's other accounts, then other agents, whose `id` is `codex/main`. `new` is true
 for one that starts a new conversation and reads the folder's changes. `to` is empty when nobody can.
 `{"type":"continue_on","pane":"3","account":"d4e5f6"}` carries on in a new pane with one of those
-ids, as the Mac's Continue in does; the old pane stays as it was.
+ids, as the Mac's Continue in does; the old pane stays as it was. Past 90% of a limit, and past 95%,
+the pane carries `near_limit` instead, the same with `used`, the whole percent used.
+`{"type":"limit_not_now","pane":"3"}` puts either away, as the Mac's Not now does.
 
 ## Best of N
 

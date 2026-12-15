@@ -314,6 +314,13 @@ pub fn near<'a>(limits: &'a [Limit], whose: &str, put_away: &Marks, now: i64) ->
         .max_by(|(a, _), (b, _)| a.percent.total_cmp(&b.percent))
 }
 
+/// A share as it's said: whole, and never rounded up to a mark it hasn't passed.
+#[must_use]
+#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped to 0–100 first")]
+pub fn whole(percent: f64) -> u8 {
+    percent.clamp(0., 100.).floor() as u8
+}
+
 /// The last mark a share passed.
 #[must_use]
 pub fn mark(percent: f64) -> Option<u8> {

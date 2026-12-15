@@ -28,6 +28,7 @@ use akyba_core::shared_env;
 use akyba_core::snapshot::{self, Snapshot};
 use akyba_core::teams::{self, Team};
 use akyba_core::tracker::{Choice, Scope, Ticket};
+use akyba_core::usage::Limit;
 use akyba_core::waiting::{self, Waiting};
 use akyba_core::worktree_include;
 use akyba_core::worktrees::Worktree;
@@ -214,12 +215,28 @@ pub struct LimitOffer {
     pub from: String,
     /// Which limit, in words: "5-hour limit".
     pub limit: String,
+    /// How much of it is used, while it's only near: 90, say. None once it's reached.
+    pub used: Option<u8>,
+    /// The limit it's near and the mark it passed (90 or 95), to put the offer away by.
+    near: Option<(String, Limit, u8)>,
     /// When it starts again, for "It resets …", when that's known.
     pub resets: Option<String>,
     resets_at: Option<i64>,
     /// Who can carry on (`akyba_core::limits::who_can`): the same agent's other accounts first,
     /// then other agents. Empty when none can: the strip then only says what happened.
     pub to: Vec<CarryOn>,
+}
+
+impl LimitOffer {
+    fn for_phone(self) -> akyba_core::phone::protocol::LimitOffer {
+        akyba_core::phone::protocol::LimitOffer {
+            from: self.from,
+            limit: self.limit,
+            used: self.used,
+            resets: self.resets,
+            to: self.to.into_iter().map(Into::into).collect(),
+        }
+    }
 }
 
 /// What the panes' limit offers remember: the ones put away, until the limit starts again (when
@@ -242,6 +259,8 @@ pub enum PhoneAction {
     ResolveConflicts(String),
     /// Carries on on another account of the same agent, by its id.
     ContinueOn(String),
+    /// Puts the pane's limit offer away, as its Not now does.
+    LimitNotNow,
 }
 
 /// Runs `act` on the workspace of the window in front, else of the first window open, for what
@@ -3270,8 +3289,10 @@ impl Workspace {
 
     /// What a pane says when its agent stopped at its account's limit, and who it offers to carry
     /// on: `None` while it works or when it's put away. The plan's own reading is enough, and so is
-    /// what the agent says on its screen. A spike makes one up for the first pane
-    /// (`AKYBA_FAKE_LIMIT=Work`, the account that ran out, or `agy/Main`, another agent's).
+    /// what the agent says on its screen. Past 90% of a limit, and again past 95%, it offers the
+    /// same before it's reached, between turns and only with somebody to offer. A spike makes one up
+    /// for the first pane (`AKYBA_FAKE_LIMIT=Work`, the account that ran out, `agy/Main`, another
+    /// agent's, or `Main=90`, how much it used).
     pub fn limit_offer(&self, tab: TabId, cx: &gpui_kit::App) -> Option<LimitOffer> {
         let now = crate::usage::unix_now();
         if self.limit_offers.dismissed.get(&tab).is_some_and(|until| until.is_none_or(|until| until > now)) {
@@ -3293,6 +3314,10 @@ impl Workspace {
         if busy && !self.is_fake_limit(tab) {
             return None;
         }
+        let session = self.is_fake_limit(tab) || self.sessions.get(&tab).is_some_and(|(of, _)| *of == agent);
+        let standings = crate::limits::standings(&self.settings, cx);
+        let from = crate::limits::called(agent, &account, &self.settings);
+        let who = |why| limits::who_can(agent, &account, session, &standings, why, now);
         let said = limits::on_screen(&screen);
         let (limit, resets_at, resets) = match (limits::used_up(&limits, now), said) {
             (Some(limit), _) => (limits::words(&limit.label), limit.resets_at, None),
@@ -3301,16 +3326,33 @@ impl Workspace {
                 let read = limits.iter().find(|limit| limits::words(&limit.label) == hit.limit);
                 (hit.limit, read.and_then(|limit| limit.resets_at).filter(|at| *at > now), hit.resets)
             }
-            (None, None) => return None,
+            (None, None) => {
+                // A question mid-turn is still the turn: the offer waits for its end.
+                if state == AgentState::NeedsYou {
+                    return None;
+                }
+                let whose = crate::limits::whose(agent, &account);
+                let (limit, mark) = limits::near(&limits, &whose, crate::usage::put_away(cx)?, now)?;
+                let to = Some(who(limits::Why::Near)).filter(|to| !to.is_empty())?;
+                return Some(LimitOffer {
+                    from,
+                    limit: limits::words(&limit.label),
+                    used: Some(limits::whole(limit.percent)),
+                    near: Some((whose, limit.clone(), mark)),
+                    resets: limit.resets_at.and_then(|at| limits::resets_words(at, now)),
+                    resets_at: limit.resets_at,
+                    to,
+                });
+            }
         };
-        let session = self.sessions.get(&tab).is_some_and(|(of, _)| *of == agent);
-        let standings = crate::limits::standings(&self.settings, cx);
         Some(LimitOffer {
-            from: crate::limits::called(agent, &account, &self.settings),
+            from,
             limit,
+            used: None,
+            near: None,
             resets: resets_at.and_then(|at| limits::resets_words(at, now)).or(resets),
             resets_at,
-            to: limits::who_can(agent, &account, session, &standings, limits::Why::Reached, now),
+            to: who(limits::Why::Reached),
         })
     }
 
@@ -3323,17 +3365,32 @@ impl Workspace {
     /// A spike's limit: the agent, its account and the plan it ran out of.
     fn fake_limit(&self, tab: TabId, now: i64) -> Option<(Agent, String, Vec<akyba_core::usage::Limit>)> {
         let wanted = std::env::var("AKYBA_FAKE_LIMIT").ok().filter(|_| self.is_fake_limit(tab))?;
+        let (wanted, percent) = match wanted.split_once('=') {
+            Some((wanted, percent)) => (wanted, percent.parse().ok()?),
+            None => (wanted.as_str(), 100.),
+        };
         let (agent, name) = match wanted.split_once('/') {
             Some((program, name)) => (Agent::of_program(program)?, name),
-            None => (Agent::Claude, wanted.as_str()),
+            None => (Agent::Claude, wanted),
         };
         let account = crate::accounts::of(agent, &self.settings).into_iter().find(|choice| choice.name == name)?.id;
-        let limit =
-            akyba_core::usage::Limit { label: "Week".to_owned(), percent: 100., resets_at: Some(now + 3 * 86_400) };
+        let limit = akyba_core::usage::Limit { label: "Week".to_owned(), percent, resets_at: Some(now + 3 * 86_400) };
         Some((agent, account, vec![limit]))
     }
 
-    /// Puts a pane's limit offer away, until the limit starts again or the pane's agent does.
+    /// Puts a pane's limit offer away ("Not now"): one for a limit reached in this pane, until the
+    /// limit starts again or the pane's agent does; one for a limit that's near in every pane on
+    /// the account, until 95% and then until the limit starts again.
+    pub fn put_off_limit(&mut self, tab: TabId, cx: &mut Context<Self>) -> bool {
+        let Some(offer) = self.limit_offer(tab, cx) else { return false };
+        match offer.near {
+            Some((whose, limit, mark)) => crate::usage::put_away_at(&whose, &limit, mark, cx),
+            None => self.dismiss_limit_offer(tab, offer.resets_at, cx),
+        }
+        self.limit_offers.choosing = None;
+        true
+    }
+
     fn dismiss_limit_offer(&mut self, tab: TabId, until: Option<i64>, cx: &mut Context<Self>) {
         self.limit_offers.dismissed.insert(tab, until);
         self.limit_offers.choosing = None;
@@ -3355,7 +3412,11 @@ impl Workspace {
         let Some(new) = self.spawn_terminal(&cwd, window, cx) else { return };
         self.place_new(new);
         let how = if to.resumes { "" } else { " A new conversation: it reads this folder's changes first." };
-        self.note(new, &format!("Carries on from {}, which hit its {}.{how}", offer.from, offer.limit), cx);
+        let why = match offer.used {
+            Some(used) => format!("used {used}% of its {}", offer.limit),
+            None => format!("hit its {}", offer.limit),
+        };
+        self.note(new, &format!("Carries on from {}, which {why}.{how}", offer.from), cx);
         self.type_into(new, &command, cx);
         self.after_layout_change(window, cx);
     }
@@ -6622,17 +6683,14 @@ impl Workspace {
                     .collect()
             })
             .unwrap_or_default();
+        let mut offer = self.limit_offer(tab, cx);
         protocol::Details {
             ticket: self.ticket_of(tab, cx).map(protocol::Ticket::of),
             pull_request: self.pull_request_of(tab).map(protocol::PullRequest::of),
             checks,
             review_comments: self.review_notes.get(&tab).map_or(0, ReviewNotes::count),
-            limit: self.limit_offer(tab, cx).map(|offer| protocol::LimitOffer {
-                from: offer.from,
-                limit: offer.limit,
-                resets: offer.resets,
-                to: offer.to.into_iter().map(protocol::CarryOn::from).collect(),
-            }),
+            limit: offer.take_if(|offer| offer.used.is_none()).map(LimitOffer::for_phone),
+            near_limit: offer.map(LimitOffer::for_phone),
         }
     }
 
@@ -6653,6 +6711,7 @@ impl Workspace {
                 }
                 offered
             }
+            PhoneAction::LimitNotNow => self.put_off_limit(tab, cx),
             PhoneAction::FixCi => {
                 let failed = self.pull_request_of(tab).is_some_and(|pr| pr.checks.state() == Some(ChecksState::Failed));
                 if failed {
@@ -7471,7 +7530,7 @@ impl Workspace {
         pane.into_any_element()
     }
 
-    /// The strip over a pane whose agent stopped at its account's limit: what ran out and when it
+    /// The strip over a pane whose agent stopped at its account's limit, or is near it: what ran out and when it
     /// starts again, in words, and one button to carry on (blue for another of the agent's
     /// accounts, a ⌄ beside it when there are several choices), then Not now. With another agent, or
     /// an account that can't resume the session, a second line says it's a new conversation.
@@ -7479,7 +7538,7 @@ impl Workspace {
         let tab = cell.active;
         let offer = self.limit_offer(tab, cx)?;
         let key = cell.id.key();
-        let said = limits::said(&offer.from, &offer.limit, None, offer.resets.as_deref());
+        let said = limits::said(&offer.from, &offer.limit, offer.used, offer.resets.as_deref());
         // In a narrow pane the buttons go short before the message wraps much: the strip's width is
         // the one it was drawn at last.
         let wide =
@@ -7516,8 +7575,9 @@ impl Workspace {
                 )
                 .children(self.limit_choices(tab, &offer, cx))
         });
-        let until = offer.resets_at;
-        let put_away = cx.listener(move |this, _: &ClickEvent, _, cx| this.dismiss_limit_offer(tab, until, cx));
+        let put_away = cx.listener(move |this, _: &ClickEvent, _, cx| {
+            this.put_off_limit(tab, cx);
+        });
         let not_now = if wide {
             chrome::quiet_button(("limit-dismiss", key), "Not now").on_click(put_away)
         } else {
@@ -7602,7 +7662,10 @@ impl Workspace {
             .map(|choice| {
                 let (id, workspace) = (choice.id.clone(), cx.weak_entity());
                 let detail = if choice.resumes {
-                    format!("{} hit its {}", offer.from, offer.limit)
+                    match offer.used {
+                        Some(used) => format!("{} has used {used}% of its {}", offer.from, offer.limit),
+                        None => format!("{} hit its {}", offer.from, offer.limit),
+                    }
                 } else {
                     "A new conversation, from this folder's changes".to_owned()
                 };
