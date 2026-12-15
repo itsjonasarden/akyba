@@ -755,6 +755,13 @@ private struct Composer: View {
                 .accessibilityIdentifier("composer")
                 .submitLabel(.send)
                 .onSubmit(send)
+                // A field that grows takes the keyboard's Send as a new line: it sends, as it says. Lines
+                // that came with a paste stay.
+                .onChange(of: text) { before, after in
+                    guard PaneScreen.Model.isReturn(typedInto: before, making: after) else { return }
+                    text = before
+                    send()
+                }
                 // Next to the picture button the button's own touch area is the gap.
                 .padding(.leading, attach == nil ? Spacing.edge : 0)
                 .padding(.vertical, 11)
