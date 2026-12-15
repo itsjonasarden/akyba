@@ -24,6 +24,10 @@ actor DemoMac: MacLink {
     private var next = 5
     /// The panes whose conversation the phone follows, to send again as it grows.
     private var following: Set<String> = []
+    /// acme-web's groups, as made, renamed and deleted here.
+    private var groups: [(id: String, name: String)] = [("/demo/acme-web/billing", String(localized: "Billing"))]
+    /// The automations paused here.
+    private var paused: Set<String> = []
 
     init() {
         (events, continuation) = AsyncStream.makeStream(of: Socket.Event.self)
@@ -47,6 +51,8 @@ actor DemoMac: MacLink {
         // Typing into a pane comes back as its echo, as a shell would show it.
         // An upload's bytes ("up:<id>") aren't typing.
         guard let (pane, typed) = Frame.read(bytes), !pane.hasPrefix("up:") else { return }
+        // Esc is Stop: an agent ends its turn there.
+        if agent(of: pane) != nil, typed.elementsEqual([0x1b]) { return set(pane, state: "idle", waiting: nil) }
         let shown = Data(typed.flatMap { $0 == 13 ? [UInt8(13), 10] : [$0] })
         continuation.yield(.bytes(pane: pane, shown))
     }
@@ -115,11 +121,40 @@ actor DemoMac: MacLink {
             ]])
         case .tickets(let repo) where Scripted.tickets:
             emit(["type": "tickets", "repo": repo, "tracker": "Linear", "tickets": Self.madeUpTickets])
-        case .automations, .pauseAutomation:
+        case .pauseAutomation(let id, let on):
+            if on { paused.remove(id) } else { paused.insert(id) }
+            await send(.automations)
+        case .newGroup(_, let name, let pane):
+            let id = "/demo/acme-web/group-\(next)"
+            next += 1
+            groups.append((id, name))
+            if let pane { move(pane, to: id) }
+            sendPanes()
+        case .renameGroup(let group, let name):
+            if let index = groups.firstIndex(where: { $0.id == group }) { groups[index].name = name }
+            sendPanes()
+        case .deleteGroup(let group):
+            groups.removeAll { $0.id == group }
+            sendPanes()
+        case .movePane(let pane, let group):
+            move(pane, to: group)
+            sendPanes()
+        case .file(let pane, let path, _, _):
+            emit(["type": "file", "pane": pane, "path": path, "mime": "text/plain", "data": Data(Self.file.utf8).base64EncodedString()])
+        case .commands(let pane):
+            emit(["type": "commands", "pane": pane, "commands": Self.commands])
+        case .simulators:
+            emit(["type": "simulators", "simulators": [[String: Any]](), "control": true])
+        case .startTicket(let repo, let key, let agent):
+            open(name: key, repo: repo, agent: agent?.rawValue ?? "claude")
+        case .fixCI(let pane), .sendReviewComments(let pane), .sendCheckFailure(let pane, _), .resolveConflicts(let pane):
+            set(pane, state: "working", waiting: nil)
+            finishLater(pane, reply: String(localized: "Fixed, and the checks pass again. This is the demo Mac, so nothing changed."))
+        case .automations:
             let tomorrow = Calendar.current.startOfDay(for: Date().addingTimeInterval(86_400)).addingTimeInterval(9 * 3_600).timeIntervalSince1970
             emit(["type": "automations", "items": [
-                ["id": "demo-morning", "name": String(localized: "Morning dependency check"), "repo": "/demo/acme-web", "schedule": String(localized: "Weekdays at 09:00"), "agent": "claude", "on": true, "fresh_worktree": true, "next": tomorrow],
-                ["id": "demo-nightly", "name": String(localized: "Nightly test sweep"), "repo": "/demo/acme-api", "schedule": String(localized: "Every day at 02:00"), "agent": "codex", "on": true, "fresh_worktree": false, "next": tomorrow - 7 * 3_600],
+                ["id": "demo-morning", "name": String(localized: "Morning dependency check"), "repo": "/demo/acme-web", "schedule": String(localized: "Weekdays at 09:00"), "agent": "claude", "on": !paused.contains("demo-morning"), "fresh_worktree": true, "next": tomorrow],
+                ["id": "demo-nightly", "name": String(localized: "Nightly test sweep"), "repo": "/demo/acme-api", "schedule": String(localized: "Every day at 02:00"), "agent": "codex", "on": !paused.contains("demo-nightly"), "fresh_worktree": false, "next": tomorrow - 7 * 3_600],
             ]])
         case .upload(_, let upload, _, _, _, _):
             emit(["type": "upload_ready", "upload": upload])
@@ -201,13 +236,18 @@ actor DemoMac: MacLink {
         }
         #endif
         emit(["type": "panes", "agents": ["claude", "codex"], "default_agent": "claude", "panes": panes, "repos": [
-            ["id": "/demo/acme-web", "name": "acme-web", "tracker": tracker, "pull_requests": true, "groups": [["id": "/demo/acme-web/billing", "name": String(localized: "Billing")]]],
+            ["id": "/demo/acme-web", "name": "acme-web", "tracker": tracker, "pull_requests": true, "groups": groups.map { ["id": $0.id, "name": $0.name] }],
             ["id": "/demo/acme-api", "name": "acme-api", "pull_requests": true],
         ]])
     }
 
     private func agent(of pane: String) -> Agent? {
         (panes.first { $0["id"] as? String == pane }?["agent"] as? String).flatMap(Agent.init(rawValue:))
+    }
+
+    private func move(_ pane: String, to group: String?) {
+        guard let index = panes.firstIndex(where: { $0["id"] as? String == pane }) else { return }
+        panes[index]["group"] = group
     }
 
     private func set(_ pane: String, state: String, waiting: [String: Any]?) {
@@ -221,7 +261,7 @@ actor DemoMac: MacLink {
     private func finishLater(_ pane: String, reply: String) {
         Task {
             try? await Task.sleep(for: .seconds(2))
-            await self.finish(pane, reply: reply)
+            self.finish(pane, reply: reply)
         }
     }
 
@@ -260,6 +300,26 @@ actor DemoMac: MacLink {
         ["key": "ABC-128", "title": "Retry failed webhooks", "status": "In review", "status_color": "#e8590c", "pane": "demo-3"],
         ["key": "ABC-140", "title": "Dark mode for the admin pages", "status": "To do", "status_color": "#8a8a8a"],
         ["key": "ABC-142", "title": "Export invoices as CSV", "status": "To do", "status_color": "#8a8a8a"],
+    ] }
+
+    /// What any file named in a conversation holds.
+    private static let file = """
+    import type { FilterOptions, Invoice } from './types'
+
+    export function keep(rows: Invoice[], options: FilterOptions) {
+      if (options.showArchived) {
+        return rows
+      }
+      return rows.filter((row) => !row.archived)
+    }
+
+    """
+
+    private static var commands: [[String: String]] { [
+        ["name": "/compact", "description": String(localized: "Clear the conversation but keep a summary in context"), "source": "builtin"],
+        ["name": "/model", "description": String(localized: "Set the model"), "source": "builtin"],
+        ["name": "/review", "description": String(localized: "Review a pull request"), "source": "builtin"],
+        ["name": "/start", "description": String(localized: "Start work on a ticket"), "source": "project"],
     ] }
 
     private static func madeUpPanes() -> [[String: Any]] {
