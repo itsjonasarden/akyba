@@ -86,8 +86,8 @@ linked from the design doc) is kept in step with it.
 
 ## Trying a change
 
-Run it with `pnpm dev`. To see it without touching the screen, Akyba's spikes drive it from
-environment variables and save what the window draws, offscreen
+Run it with `pnpm dev`. To see it without touching the keyboard or the mouse, Akyba's spikes drive it from
+environment variables and save what the window draws, without capturing the screen
 (see the top of `crates/akyba/src/spike.rs` for the full list):
 
 ```sh
@@ -98,8 +98,10 @@ AKYBA_SCREENSHOT=/tmp/shot.png AKYBA_SCREENSHOT_AFTER=5 AKYBA_QUIT_AFTER=7
 ```
 
 - `AKYBA_USER_DATA=<dir>` keeps a test's settings out of your own.
-- Automated runs never bring a window forward or take the keyboard: whoever is at the Mac keeps
-  typing into their own app. Don't add anything that activates a window in a spike.
+- An automated run opens a real window, behind the others, and closes itself: it never comes forward
+  or takes the keyboard, so whoever is at the Mac keeps typing into their own app. Don't add anything
+  that activates a window in a spike. When someone is presenting or in a meeting, run nothing without
+  `AKYBA_HIDDEN=1`: no window, Dock icon or menu bar item, no sound, no notification.
 - Never capture the real screen (`screencapture`): it shows whatever else is open. Use
   `AKYBA_SCREENSHOT`, which renders Akyba's window alone.
 - Language servers: `AKYBA_LSP_DEBUG=1` prints every message a server sends;

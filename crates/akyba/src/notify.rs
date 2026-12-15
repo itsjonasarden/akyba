@@ -70,7 +70,7 @@ pub fn request_permission() {
 
 /// Shows a notification. One `id` (one tab) keeps one notification: a newer one replaces it.
 pub fn post(id: &str, title: &str, body: &str, sound: bool) {
-    if !available() {
+    if !available() || crate::spike::is_hidden() {
         return;
     }
     let content = UNMutableNotificationContent::new();

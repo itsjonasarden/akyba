@@ -266,7 +266,12 @@ fn main() {
         |project| vec![Some(project)],
     );
 
-    let app = gpui_kit::application().with_assets(assets::Assets);
+    let mut app = gpui_kit::application().with_assets(assets::Assets);
+    // Nothing of a hidden run shows, its Dock icon included, so that's said before it launches. It
+    // still opens its windows, unseen.
+    if spike::is_hidden() {
+        app = app.with_windowing(gpui_kit::WindowingRequest::Headless);
+    }
     // Clicking the Dock icon with no window open (the last one was closed) opens one, as a fresh
     // start does: the welcome screen, where a recent repo comes back with its grid.
     app.on_reopen(|cx| {
@@ -365,8 +370,9 @@ fn open_main_window(project: Option<std::path::PathBuf>, cx: &mut App) {
         // it was never seen, and it cost WindowServer a pass on every frame the terminals drew.
         window_background: WindowBackgroundAppearance::Opaque,
         // An automated run (a spike, a screenshot, the agent tests) shows its window, so it can be
-        // watched, but never takes the keyboard from whoever is at the Mac.
+        // watched, but never takes the keyboard from whoever is at the Mac; a hidden one shows none.
         focus: !spike::is_automated(),
+        show: !spike::is_hidden(),
         ..WindowOptions::default()
     };
     // The design system's gallery instead, to see every component in the theme Settings has.

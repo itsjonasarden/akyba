@@ -41,4 +41,4 @@ Want to change something? [AGENTS.md](../AGENTS.md) has the rules, for people an
 
 `AKYBA_PANES=12 AKYBA_COMMAND="node scripts/tui-load.mjs 30 14" AKYBA_PERF=1 cargo run -p akyba --release`
 opens a busy grid and prints frame timings. With `--features capture`, `AKYBA_SCREENSHOT=out.png`
-saves what the window draws.
+saves what the window draws. The window opens behind the others; `AKYBA_HIDDEN=1` shows nothing at all.

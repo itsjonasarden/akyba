@@ -109,6 +109,9 @@ const SOUNDS: [(&str, Option<&str>); 6] = [
 /// Plays one of macOS's own sounds by name (`Tink`): to hear one before choosing it, and when an
 /// agent starts waiting for you.
 pub fn play_sound(name: &str) {
+    if crate::spike::is_hidden() {
+        return;
+    }
     let _ = std::process::Command::new("afplay").arg(format!("/System/Library/Sounds/{name}.aiff")).spawn();
 }
 

@@ -110,7 +110,8 @@
 //!   first pane with a pull request, or with review comments) after 2 seconds (`AKYBA_MENU_PICK=2`
 //!   picks its third line instead).
 //! - `AKYBA_SCREENSHOT=path.png` saves what the window draws after `AKYBA_SCREENSHOT_AFTER`
-//!   seconds (needs the `capture` feature); `AKYBA_QUIT_AFTER` quits after that many seconds.
+//!   seconds (needs the `capture` feature); `AKYBA_QUIT_AFTER` quits after that many seconds. With
+//!   either, `AKYBA_HIDDEN=1` makes the run invisible and silent.
 
 use std::time::Duration;
 
@@ -126,6 +127,13 @@ fn var<T: std::str::FromStr>(name: &str) -> Option<T> {
 /// Whether this run is driven by a script (screenshot or timed quit) rather than a person.
 pub fn is_automated() -> bool {
     std::env::var_os("AKYBA_SCREENSHOT").is_some() || std::env::var_os("AKYBA_QUIT_AFTER").is_some()
+}
+
+/// Whether this run shows nothing at the Mac it runs on: no window, Dock icon or menu bar item, no
+/// sound and no notification. An automated run asks for it (`AKYBA_HIDDEN=1`) when somebody is
+/// sharing that screen; without it, its window opens behind the others, there to be watched.
+pub fn is_hidden() -> bool {
+    is_automated() && std::env::var_os("AKYBA_HIDDEN").is_some()
 }
 
 /// How many panes to open on start, when a spike asks for a number.
@@ -859,6 +867,7 @@ fn open_palette(which: String, window: &mut Window, cx: &mut Context<Workspace>)
 /// The screenshot and the timed quit, for the window itself: they apply on the welcome screen too.
 pub fn start_window<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
     capture(window, cx);
+    draw_unseen(window, cx);
     if let Some(seconds) = var::<u64>("AKYBA_QUIT_AFTER") {
         cx.spawn(async move |_, cx| {
             cx.background_executor().timer(Duration::from_secs(seconds)).await;
@@ -866,6 +875,24 @@ pub fn start_window<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
         })
         .detach();
     }
+}
+
+/// macOS sends no frames to a window that isn't shown, and some of what Akyba does waits for one (a
+/// list's first heights, a step that decides what shows): a hidden run draws its own.
+fn draw_unseen<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
+    if !is_hidden() {
+        return;
+    }
+    let handle = window.window_handle();
+    cx.spawn(async move |_, cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_millis(100)).await;
+            if handle.update(cx, |_, window, cx| window.draw(cx).clear(cx)).is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
 }
 
 #[cfg(feature = "capture")]

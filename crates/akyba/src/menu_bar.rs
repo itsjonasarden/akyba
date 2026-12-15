@@ -89,6 +89,7 @@ pub fn on_click(sender: async_channel::Sender<Choice>) {
 /// Shows the item, or takes it away.
 pub fn set_shown(shown: bool) {
     let Some(main_thread) = MainThreadMarker::new() else { return };
+    let shown = shown && !crate::spike::is_hidden();
     STATE.with_borrow_mut(|state| {
         if shown && state.item.is_none() {
             let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
