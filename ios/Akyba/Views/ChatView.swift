@@ -34,8 +34,8 @@ struct ChatView: View {
                     agents: Dictionary((conversation?.agents ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
                     pane: pane, session: session, openFile: openFile, openImage: openImage, openAgent: openAgent
                 )
-                if conversation == nil {
-                    Text("Reading the conversation…")
+                if conversation?.turns.isEmpty ?? true {
+                    Text(conversation == nil ? String(localized: "Reading the conversation…") : String(localized: "No messages yet"))
                         .textStyle(.secondary)
                         .foregroundStyle(theme.palette.inkFaint.color)
                 }
