@@ -338,7 +338,8 @@ issue and status, pull request and checks, preview link, check runs); opens a pa
 size; types and pastes into it; allows or refuses an agent's permission; sends failed GitHub checks, review comments or a failed
 check to the agent with one tap; and opens new terminals and agents. When the app isn't open, the phone hears when an agent needs you, finishes or fails, with the
 words sealed so only the phone reads them, and a Live Activity on the Lock Screen and in the Dynamic
-Island counts the agents that need you, work and have their turn. While a phone has a pane open,
+Island counts the agents that need you, work and have their turn, with No and Yes there when one asks
+for a permission. While a phone has a pane open,
 the agent draws for the phone's width, and the pane shows a
 phone mark here; when the phone goes to the background or closes it, the pane is the Mac's size again.
 Removing a phone (Settings → Phone) asks first, as the phone does when it removes a Mac. The app's
