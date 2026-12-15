@@ -31,7 +31,8 @@ use crate::theme::TypeScale as _;
 use crate::workspace::{self, PhoneAction, PhonePane, Workspace};
 use crate::{chrome, settings, theme};
 
-/// What a browser sees at the server's address: the phone talks to it through Akyba for iPhone.
+/// What a browser sees at the server's address, which starts with `akyba_phone::GREETING`: the phone
+/// talks to it through Akyba for iPhone.
 const PAGE: &str = "Akyba listens here for Akyba on your iPhone.";
 
 /// How often the pane list is looked at for changes while a phone is connected: often enough that
@@ -2257,6 +2258,14 @@ pub fn node(cx: &App) -> Option<Arc<akyba_tailscale::Node>> {
     cx.try_global::<PhoneState>()?.running.as_ref()?.node.as_ref().map(|open| Arc::clone(&open.node))
 }
 
+/// The name devices reach this Mac by, while the tailnet runs.
+pub fn host(cx: &App) -> Option<String> {
+    match &cx.try_global::<PhoneState>()?.tailscale {
+        akyba_tailscale::State::Running { name, .. } => Some(name.clone()),
+        _ => None,
+    }
+}
+
 /// The Mac's name as people know it (Settings → General → About), else its host name.
 pub fn mac_name() -> String {
     // A spike names a made-up Mac (`AKYBA_MAC_NAME=Sam's MacBook`).
@@ -2357,7 +2366,7 @@ fn ask(
 }
 
 /// Tells Settings → Devices that something on it changed.
-fn tell_settings(cx: &mut App) {
+pub fn tell_settings(cx: &mut App) {
     if cx.has_global::<PhoneState>() {
         cx.update_global::<PhoneState, _>(|_, _| {});
     }
@@ -2580,4 +2589,12 @@ fn watch_usage(server: Rc<Server>, client: ClientId, cx: &mut App) -> Task<()> {
             cx.background_executor().timer(std::time::Duration::from_secs(15)).await;
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn other_macs_know_akyba_by_its_page() {
+        assert!(super::PAGE.starts_with(akyba_phone::GREETING));
+    }
 }

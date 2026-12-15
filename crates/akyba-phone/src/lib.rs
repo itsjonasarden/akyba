@@ -23,6 +23,9 @@ pub mod client;
 /// The port Akyba listens on, the same every time, so a phone's home-screen app keeps finding it.
 pub const DEFAULT_PORT: u16 = 7377;
 
+/// How the line a browser gets at `/` starts, on every Akyba: how one Mac knows another runs it.
+pub const GREETING: &str = "Akyba listens here";
+
 /// How many messages may wait for one phone. A phone further behind is let go; it reconnects and
 /// starts again from a fresh copy of the screen, which is cheaper than buffering without end.
 const QUEUE: usize = 1024;

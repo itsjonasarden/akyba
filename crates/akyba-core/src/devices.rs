@@ -112,9 +112,9 @@ pub enum Ask {
 impl Found {
     pub fn words(&self) -> String {
         match &self.ask {
-            Ask::Not => "Press Add here, then Allow there.".into(),
+            Ask::Not => "Add it to see its agents here. Press Allow there once.".into(),
             Ask::Waiting => format!("Waiting for you to press Allow in Akyba on {}.", self.name),
-            Ask::Refused => format!("{} doesn't allow this Mac.", self.name),
+            Ask::Refused => "It doesn't allow this Mac.".into(),
             Ask::Away(why) => format!("Away. {why}"),
         }
     }
@@ -275,6 +275,53 @@ impl Page {
     }
 }
 
+/// A Mac's name from where it is on the tailnet, for one that never said it: Akyba names its nodes
+/// "akyba-" and the Mac's name with its punctuation lost, so `akyba-sam-s-studio.acme.ts.net` reads
+/// "Sam's Studio". The iPhone app reads them the same way.
+pub fn name_from_host(host: &str) -> String {
+    let label = host.split('.').next().unwrap_or(host);
+    let mut words: Vec<String> = Vec::new();
+    for word in label.strip_prefix("akyba-").unwrap_or(label).split('-').filter(|word| !word.is_empty()) {
+        match (word, words.last_mut()) {
+            ("s", Some(last)) => last.push_str("'s"),
+            ("macbook", _) => words.push("MacBook".into()),
+            ("imac", _) => words.push("iMac".into()),
+            ("mini", Some(last)) if last == "Mac" => words.push("mini".into()),
+            _ => words.push(word.chars().take(1).flat_map(char::to_uppercase).chain(word.chars().skip(1)).collect()),
+        }
+    }
+    if words.is_empty() { "Mac".into() } else { words.join(" ") }
+}
+
+/// The Macs to offer, each once, by name: those of the person's own on the tailnet (`own`, where
+/// each is) that answered as Akyba (`answered`) or say so on the local network (`nearby`, a name
+/// and where it is), without this Mac and those linked. The local network only adds to what's
+/// known of a Mac: anyone there can claim anything, so one that isn't the person's own stays out.
+pub fn to_add(
+    own: &[String],
+    answered: &[String],
+    nearby: &[(String, String)],
+    this_mac: &str,
+    linked: &[String],
+) -> Vec<(String, String)> {
+    let same = |one: &str, other: &str| one.trim_end_matches('.').eq_ignore_ascii_case(other.trim_end_matches('.'));
+    let mut found: Vec<(String, String)> = Vec::new();
+    for host in own {
+        if same(host, this_mac) || linked.iter().any(|linked| same(linked, host)) {
+            continue;
+        }
+        let said =
+            nearby.iter().find(|(_, at)| same(at, host)).map(|(name, _)| crate::phone::pairing::clean_name(name));
+        if (said.is_some() || answered.iter().any(|answered| same(answered, host)))
+            && !found.iter().any(|(_, known)| same(known, host))
+        {
+            found.push((said.unwrap_or_else(|| name_from_host(host)), host.clone()));
+        }
+    }
+    found.sort();
+    found
+}
+
 /// What signing out costs, for its question.
 pub const SIGN_OUT_COST: &str = "Your devices can't reach this Mac, and it can't reach your other Macs, until you \
                                  connect again. They stay on this page, and reach it again on the same account.";
@@ -376,6 +423,35 @@ mod tests {
         assert_eq!(State::connected([Working, Working, Working]).words(), "Connected. 3 agents working.");
         assert_eq!(State::connected([NeedsYou]).words(), "Connected. 1 agent needs you.");
         assert_eq!(State::connected([Working, NeedsYou, NeedsYou]).words(), "Connected. 1 agent working, 2 need you.");
+    }
+
+    #[test]
+    fn reads_a_macs_name_from_where_it_is() {
+        assert_eq!(name_from_host("akyba-sam-s-macbook-pro.acme.ts.net"), "Sam's MacBook Pro");
+        assert_eq!(name_from_host("akyba-studio-1.acme.ts.net."), "Studio 1");
+        assert_eq!(name_from_host("akyba-mac-mini.acme.ts.net"), "Mac mini");
+        assert_eq!(name_from_host("akyba.acme.ts.net"), "Akyba");
+        assert_eq!(name_from_host(""), "Mac");
+    }
+
+    #[test]
+    fn offers_each_of_the_persons_macs_once() {
+        let hosts =
+            |names: &[&str]| -> Vec<String> { names.iter().map(|name| format!("akyba-{name}.acme.ts.net")).collect() };
+        let nearby = |name: &str, host: &str| (name.to_owned(), format!("akyba-{host}.acme.ts.net."));
+        let own = hosts(&["attic", "laptop", "mini", "studio", "studio", "desk"]);
+        let found = to_add(
+            &own,
+            &hosts(&["laptop", "mini", "studio"]),
+            // Studio says its own name; a stranger's Mac on the same Wi-Fi isn't the person's.
+            &[nearby("Sam's Studio", "studio"), nearby("Kim's MacBook", "kims"), nearby("Desk", "desk")],
+            "akyba-laptop.acme.ts.net",
+            &hosts(&["mini"]),
+        );
+        let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
+        // Attic never answered, laptop is this Mac, mini is linked.
+        assert_eq!(names, ["Desk", "Sam's Studio"]);
+        assert_eq!(to_add(&own, &hosts(&["attic"]), &[], "", &[]), [("Attic".to_owned(), own[0].clone())]);
     }
 
     #[test]

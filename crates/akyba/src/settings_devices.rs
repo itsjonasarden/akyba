@@ -88,7 +88,7 @@ impl SettingsView {
             let host = "akyba-sam-s-macbook.example.ts.net";
             Some((akyba_core::phone::add::link(host, 7377, "Sam's MacBook", "ABCDEFGHIJKLMNOP"), host.to_owned()))
         } else {
-            cx.try_global::<PhoneState>().and_then(|state| Some((state.add_link()?, host(state)?)))
+            cx.try_global::<PhoneState>().and_then(|state| Some((state.add_link()?, crate::phone::host(cx)?)))
         };
         match shown.and_then(|(link, host)| Some((akyba_core::phone::add::Squares::of(&link)?, host))) {
             Some((squares, host)) => row.below(Some(code(squares, host).into_any_element())),
@@ -278,10 +278,10 @@ fn page(on: bool, cx: &App) -> Page {
         })
         .collect();
     if matches!(connection, Connection::On { .. }) {
-        found.extend(crate::machines::unlinked_nearby(cx).into_iter().map(|near| Found {
-            name: near.name,
-            host: near.host,
-            port: near.port,
+        found.extend(crate::machines::to_add(cx).into_iter().map(|(name, host)| Found {
+            name,
+            host,
+            port: akyba_phone::DEFAULT_PORT,
             ask: Ask::Not,
             key: None,
         }));
@@ -339,14 +339,6 @@ fn connection(on: bool, state: Option<&PhoneState>, known: bool) -> Connection {
 fn sign_in_page(cx: &App) -> Option<String> {
     match &cx.try_global::<PhoneState>()?.tailscale {
         akyba_tailscale::State::NeedsLogin { url } => url.clone(),
-        _ => None,
-    }
-}
-
-/// The name devices reach this Mac by.
-fn host(state: &PhoneState) -> Option<String> {
-    match &state.tailscale {
-        akyba_tailscale::State::Running { name, .. } => Some(name.clone()),
         _ => None,
     }
 }

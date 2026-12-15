@@ -307,6 +307,7 @@ pub struct SettingsView {
     /// Devices: the QR code is open in its row, and this Mac's link was just copied.
     pub code_open: bool,
     pub link_copied: bool,
+    looking: Option<gpui_kit::Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -421,6 +422,7 @@ impl SettingsView {
             agents,
             code_open: false,
             link_copied: false,
+            looking: None,
             _subscriptions: subscriptions
                 .into_iter()
                 .chain(ticket_saves)
@@ -492,8 +494,11 @@ impl SettingsView {
     }
 
     /// Goes to a section. Leaving Devices puts its code away, so none is made while none shows.
-    fn show(&mut self, section: Section) {
+    fn show(&mut self, section: Section, cx: &mut App) {
         self.section = section;
+        // Other Macs are looked for only while Devices shows: leaving it, or closing Settings, drops
+        // the search.
+        self.looking = (section == Section::Devices).then(|| crate::machines::look(cx));
         self.code_open = false;
         self.link_copied = false;
     }
@@ -1750,7 +1755,7 @@ impl SettingsView {
                     ))
                     .child(section.name())
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.show(section);
+                        this.show(section, cx);
                         this.search.update(cx, |search, cx| search.set_value("", window, cx));
                         cx.notify();
                     })),
@@ -1914,9 +1919,7 @@ pub fn open(
     crate::accounts::refresh_logins(cx);
     let view = cx.new(|cx| {
         let mut view = SettingsView::new(workspace, repos, agent_commands, window, cx);
-        if let Some(section) = section {
-            view.show(section);
-        }
+        view.show(section.unwrap_or(view.section), cx);
         view
     });
     let workspace = view.read(cx).workspace.clone();
