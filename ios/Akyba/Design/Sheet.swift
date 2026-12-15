@@ -55,8 +55,12 @@ private struct SheetFrame<Content: View>: View {
     var body: some View {
         GeometryReader { root in
             let room = root.size.height * Self.most - Grabber.height
+            // A pane beside an iPad's list starts where the list ends: its sheet dims the list too,
+            // and stands in the middle of the screen, as one the list opens does.
+            let aside = root.frame(in: .global).minX
             ZStack(alignment: .bottom) {
                 Color.black.opacity(0.55)
+                    .padding(.leading, -aside)
                     .ignoresSafeArea()
                     .onTapGesture(perform: close)
                     .accessibilityLabel(Text("Close"))
@@ -83,7 +87,7 @@ private struct SheetFrame<Content: View>: View {
                     }
                 }
                 .modifier(SheetSurface())
-                .offset(y: max(drag, 0))
+                .offset(x: -aside / 2, y: max(drag, 0))
                 .environment(\.closeSheet, close)
                 .accessibilityAddTraits(.isModal)
                 .accessibilityAction(.escape, close)
