@@ -282,30 +282,37 @@ fn account_chip(workspace: &Entity<Workspace>, remote: bool, cx: &App) -> Option
                 let is_default = account.id == default;
                 // Another Mac's are its own to know.
                 let email = (!remote).then(|| crate::accounts::email(agent, &account.id, cx)).flatten();
-                crate::chrome::dropdown_row_with(
-                    ("account-chip-row", index),
-                    None,
-                    account.name.clone(),
-                    account.id == picked,
-                )
-                .children(is_default.then(|| crate::chrome::tag("Default")))
-                .children(email.map(|email| crate::chrome::tag(email).text_scale(text::META)))
-                .on_click(move |_, window, cx| {
-                    ACCOUNT_CHOOSING.set(false);
-                    let id = account.id.clone();
-                    let _ = weak.update(cx, |workspace, cx| {
-                        if remote {
-                            workspace.pick_remote_account(Some((agent, id)), cx);
-                        } else {
-                            workspace.pick_account(Some((agent, id)), cx);
-                        }
-                    });
-                    window.refresh();
-                })
-                .into_any_element()
+                crate::chrome::dropdown_row_with(("account-chip-row", index), None, "", account.id == picked)
+                    .child(div().flex_none().child(account.name.clone()))
+                    .children(is_default.then(|| crate::chrome::tag("Default")))
+                    // The email gives way before the name does, at the list's right edge.
+                    .children(email.map(|email| {
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_right()
+                            .text_scale(text::META)
+                            .text_color(theme::color(color::INK_FAINT))
+                            .child(email)
+                    }))
+                    .on_click(move |_, window, cx| {
+                        ACCOUNT_CHOOSING.set(false);
+                        let id = account.id.clone();
+                        let _ = weak.update(cx, |workspace, cx| {
+                            if remote {
+                                workspace.pick_remote_account(Some((agent, id)), cx);
+                            } else {
+                                workspace.pick_account(Some((agent, id)), cx);
+                            }
+                        });
+                        window.refresh();
+                    })
+                    .into_any_element()
             })
             .collect();
-        crate::chrome::dropdown_list("account-chip-list", None, rows, |window, _| {
+        let width = px(akyba_design::size::ROW * 10.);
+        crate::chrome::dropdown_list_sized("account-chip-list", None, rows, width, |window, _| {
             ACCOUNT_CHOOSING.set(false);
             window.refresh();
         })
