@@ -339,6 +339,7 @@ private struct RepoCard: View {
                 Text(repo.name)
                     .textStyle(.name)
                     .foregroundStyle(theme.palette.ink.color)
+                    .padding(.vertical, Spacing.between)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
                 NewButton(label: String(localized: "New in \(repo.name)"), testName: "new", defaultAgent: defaultAgent, otherAgents: otherAgents,
