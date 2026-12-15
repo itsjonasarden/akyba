@@ -6172,6 +6172,15 @@ impl Workspace {
         match event {
             TerminalViewEvent::Exited => self.forget(tab, window, cx),
             TerminalViewEvent::StateChanged => {
+                // A turn that ends in the pane you're looking at (Akyba in front, the pane focused)
+                // is seen as it ends: grey at once. Seeing it says so again, as idle.
+                if self.tab_state(tab, cx) == AgentState::YourTurn
+                    && self.is_looking_at(tab, window, cx)
+                    && let Some(view) = self.terminals.get(&tab)
+                {
+                    view.update(cx, akyba_terminal::view::TerminalView::look);
+                    return;
+                }
                 let shown = self.terminals.get(&tab).map(|view| view.read(cx).state);
                 let asks = shown.is_some_and(AgentState::asks_for_you);
                 // Once per change: Claude repeats its report while it waits, and a notification

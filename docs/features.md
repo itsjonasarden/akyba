@@ -36,7 +36,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 
 - A pane's square says where its agent is: **blue** working, **orange** needs you, **green** done
   and not looked at yet, **grey** done and seen. A pane that needs you rings orange, one that's done
-  rings green, until you type or click in it; then a finished turn turns grey everywhere (the pane,
+  rings green, until you type or click in it (a turn that ends in the pane you're in, with Akyba in
+  front, is seen at once); then a finished turn turns grey everywhere (the pane,
   its group, the title bar's counts, Waiting for you, the menu bar and the iPhone) and no longer
   counts as your turn. It's blue again when the agent works, and green the next time it finishes
   while you're elsewhere. Orange stays until you answer. The blue ring marks the pane your keyboard
