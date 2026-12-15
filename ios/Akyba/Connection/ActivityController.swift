@@ -48,7 +48,8 @@ final class ActivityController {
                 paneID: pane.id,
                 name: pane.name,
                 text: pane.waiting?.text ?? pane.state.words,
-                needsYou: pane.state == .needsYou || pane.state == .error
+                needsYou: pane.state == .needsYou || pane.state == .error,
+                permission: pane.waiting?.kind == .permission
             )
         }
         return AgentsActivity.ContentState(

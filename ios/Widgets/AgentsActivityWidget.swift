@@ -38,7 +38,7 @@ struct AgentsActivityWidget: Widget {
     }
 }
 
-/// One row, everywhere: the mark, one sentence, and No and Yes when an agent needs you.
+/// One row, everywhere: the mark, one sentence, and No and Yes when an agent asks for a permission.
 private struct LockScreenCard: View {
     let mac: String
     let state: AgentsActivity.ContentState
@@ -53,19 +53,20 @@ private struct Row: View {
     let state: AgentsActivity.ContentState
 
     var body: some View {
-        let needing = state.focus.flatMap { $0.needsYou ? $0 : nil }
+        let needing = state.focus?.needsYou == true
         HStack(spacing: 10) {
             Mark(size: 16)
-            StateSquare(state: needing != nil ? .needsYou : state.working > 0 ? .working : .yourTurn)
-            Text(state.sentence)
+            StateSquare(state: needing ? .needsYou : state.working > 0 ? .working : .yourTurn)
+            Text(state.asking == nil ? state.sentence : state.short)
                 .font(Font.akyba(16, strong: true))
-                .foregroundStyle(needing != nil ? Ink.orange : Ink.primary)
+                .foregroundStyle(needing ? Ink.orange : Ink.primary)
                 .lineLimit(1)
+                .accessibilityLabel(state.sentence)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if let needing {
-                Button(intent: AnswerIntent(mac: mac, pane: needing.paneID, allow: false)) { Text("No") }
+            if let asking = state.asking {
+                Button(intent: AnswerIntent(mac: mac, pane: asking.paneID, allow: false)) { Text("No") }
                     .buttonStyle(Outline(primary: false))
-                Button(intent: AnswerIntent(mac: mac, pane: needing.paneID, allow: true)) { Text("Yes") }
+                Button(intent: AnswerIntent(mac: mac, pane: asking.paneID, allow: true)) { Text("Yes") }
                     .buttonStyle(Outline(primary: true))
             }
         }

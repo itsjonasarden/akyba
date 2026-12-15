@@ -22,6 +22,9 @@ nonisolated struct AgentsActivity: ActivityAttributes {
         /// What it waits for, in words; empty when it says nothing.
         let text: String
         let needsYou: Bool
+        /// Whether it asks for a permission, which No and Yes answer; an error or a question with
+        /// its own answers isn't. A Mac's push that doesn't say is taken as asking.
+        var permission: Bool?
     }
 }
 
@@ -29,6 +32,17 @@ nonisolated extension AgentsActivity.ContentState {
     /// Opens the pane the activity is about.
     var url: URL? {
         focus.flatMap { URL(string: "akyba://pane/\($0.paneID)") }
+    }
+
+    /// The pane No and Yes answer, when one asks for a permission.
+    var asking: AgentsActivity.Focus? {
+        focus.flatMap { $0.needsYou && $0.permission ?? true ? $0 : nil }
+    }
+
+    /// What stands beside No and Yes: the name, and how many more. The orange square says the rest.
+    var short: String {
+        guard let focus else { return sentence }
+        return needsYou > 1 ? String(localized: "\(focus.name) + \(needsYou - 1)") : focus.name
     }
 
     /// The whole activity in one short sentence: who needs you, else how many work and wait.

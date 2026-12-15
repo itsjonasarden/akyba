@@ -393,6 +393,17 @@ struct ProtocolTests {
         #expect(AgentsActivity.ContentState(needsYou: 0, working: 1, yourTurn: 0, focus: nil).sentence == "1 agent working")
     }
 
+    @Test func onlyAPermissionIsAnsweredFromTheLockScreen() {
+        func state(needing: Int, permission: Bool?) -> AgentsActivity.ContentState {
+            AgentsActivity.ContentState(needsYou: needing, working: 0, yourTurn: 0, focus: .init(paneID: "1", name: "Round VAT half up", text: "", needsYou: true, permission: permission))
+        }
+        #expect(state(needing: 1, permission: true).asking != nil)
+        #expect(state(needing: 1, permission: nil).asking != nil)
+        #expect(state(needing: 1, permission: false).asking == nil)
+        #expect(state(needing: 1, permission: true).short == "Round VAT half up")
+        #expect(state(needing: 3, permission: true).short == "Round VAT half up + 2")
+    }
+
     @Test func namesAPictureSoQuickLookShowsIt() {
         let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
         #expect(OpenedFiles.fileName("Image #1", for: png) == "Image #1.png")
