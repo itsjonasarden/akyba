@@ -96,7 +96,7 @@ struct PaneScreen: View {
             // Under the terminal, where a thumb reaches, the answers just above the message box.
             // They come first for VoiceOver: they're what the pane wants.
             if let pane, let card = AnswerCard.kind(for: pane) {
-                AnswerCard(pane: pane, kind: card, session: session, labelled: pane.agent != nil && !chatUnavailable) { writing = true }
+                AnswerCard(pane: pane, kind: card, session: session, labelled: pane.agent != nil && !chatUnavailable, most: height * 0.5) { writing = true }
                     .padding(.horizontal, Spacing.edge)
                     .padding(.bottom, Spacing.between)
                     .accessibilitySortPriority(2)
@@ -134,6 +134,7 @@ struct PaneScreen: View {
             .padding(.bottom, Spacing.between)
         }
         .akybaScreen()
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .contentShape(Rectangle())
         .gesture(swipe)
         .sensoryFeedback(.selection, trigger: model.paneID)
@@ -210,6 +211,9 @@ struct PaneScreen: View {
             if notice != nil { Task { try? await Task.sleep(for: .seconds(4)); session.notice = nil } }
         }
     }
+
+    /// The screen's height, less the keyboard's when it's up.
+    @State private var height: CGFloat = 800
 
     /// The subagents listed, or one opened from the conversation.
     @State private var listsAgents = false
@@ -530,7 +534,14 @@ private struct AnswerCard: View {
     /// In the conversation the terminal isn't above to say what the numbers mean, so the card says
     /// the question and each answer in words.
     var labelled = false
+    /// The tallest it may be, with large text or long answers: past it, it scrolls.
+    var most: CGFloat = .infinity
     let write: () -> Void
+
+    /// Whether a line of text is on top, rather than the numbered answers.
+    private var startsWithWords: Bool {
+        kind == .error || pane.waiting?.choices.isEmpty ?? true && kind == .question || labelled && pane.waiting?.choices.isEmpty == false
+    }
 
     static func kind(for pane: Pane) -> Kind? {
         if pane.state == .error { return .error }
@@ -563,12 +574,14 @@ private struct AnswerCard: View {
                     .textStyle(.body, strong: true)
                     .foregroundStyle(theme.palette.ink.color)
                 Button(String(localized: "Try again")) { session.message(String(localized: "Try again."), to: pane.id) }
-                    .buttonStyle(.akybaPrimary)
-            }
+                    .buttonStyle(.akybaPrimary)            }
         }
-        // One inset all round, so the title and the answers share an edge.
+        // One inset all round, so the title and the answers share an edge; a line's own room above its
+        // capitals would make the top look deeper than the sides, so words on top give it back.
         .padding(Spacing.edge)
+        .padding(.top, startsWithWords ? -5 : 0)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(ScrollsPast(height: most))
         .panel(ring: tint)
     }
 
@@ -591,10 +604,8 @@ private struct AnswerCard: View {
             Text(text)
                 .textStyle(.body, strong: true)
                 .foregroundStyle(theme.palette.ink.color)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                // In line with the answers' edges below it.
-                // The line's own room above its capitals would make the top look deeper than the sides.
-                .padding(.top, -5)
         }
         VStack(spacing: Spacing.between) {
             ForEach(Array(choices.enumerated()), id: \.element) { index, choice in
@@ -604,6 +615,8 @@ private struct AnswerCard: View {
                 } label: {
                     Text(choice.label)
                         .multilineTextAlignment(.leading)
+                        // Never cut, however little room the pane has left: it's what gets chosen.
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         // A long answer wraps; it keeps the room a one-line answer has around it.
                         .padding(.vertical, Spacing.between)
@@ -640,6 +653,20 @@ private struct AnswerCard: View {
         .buttonStyle(.akyba)
         .accessibilityLabel(Text(spoken))
         .accessibilityIdentifier("answer-" + title)
+    }
+}
+
+/// As tall as what it holds up to `height`, and scrolling past it.
+private struct ScrollsPast: ViewModifier {
+    let height: CGFloat
+    @State private var natural: CGFloat?
+
+    func body(content: Content) -> some View {
+        ScrollView {
+            content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { natural = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: natural.map { min($0, height) })
     }
 }
 
