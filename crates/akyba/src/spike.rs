@@ -31,7 +31,8 @@
 //!   `AKYBA_DROP_HOLD=1`, holds it there without letting go, to see what lights up);
 //!   `AKYBA_DRAG=270,600:390,600` drags the mouse from one point to the other, a few pixels a frame
 //!   (after `AKYBA_DRAG_AFTER` seconds, else 2);
-//!   `AKYBA_DOUBLE_CLICK=390,600` double-clicks there four seconds in (a divider goes back).
+//!   `AKYBA_DOUBLE_CLICK=390,600` double-clicks there four seconds in (a divider goes back), and
+//!   `AKYBA_CLICK=390,600` clicks once.
 //! - `AKYBA_RUN_COMMAND="Start the app"` runs that command from the palette's list, by its name
 //!   (after `AKYBA_RUN_COMMAND_AFTER` seconds, else 1.5); `AKYBA_THEN_COMMAND` runs a second one
 //!   later (`AKYBA_THEN_AFTER`, else 8).
@@ -690,13 +691,17 @@ fn input_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
         .detach();
     }
     if let Ok(at) = std::env::var("AKYBA_DOUBLE_CLICK") {
-        double_click(&at, window, cx);
+        click(&at, 2, window, cx);
+    }
+    if let Ok(at) = std::env::var("AKYBA_CLICK") {
+        click(&at, 1, window, cx);
     }
 }
 
-/// Clicks twice at a point, four seconds in, after a drag (`AKYBA_DOUBLE_CLICK=390,600`): how a
-/// divider's way back to its first place is tried.
-fn double_click(at: &str, window: &mut Window, cx: &mut Context<Workspace>) {
+/// Clicks at a point, four seconds in, once (`AKYBA_CLICK=390,600`) or twice, after a drag
+/// (`AKYBA_DOUBLE_CLICK=390,600`): how a divider's way back to its first place is tried, and what
+/// takes a click where one thing lies over another.
+fn click(at: &str, times: usize, window: &mut Window, cx: &mut Context<Workspace>) {
     let Some((x, y)) = at.split_once(',') else { return };
     let (Ok(x), Ok(y)) = (x.trim().parse::<f32>(), y.trim().parse::<f32>()) else { return };
     let position = gpui_kit::point(gpui_kit::px(x), gpui_kit::px(y));
@@ -709,7 +714,7 @@ fn double_click(at: &str, window: &mut Window, cx: &mut Context<Workspace>) {
             window.dispatch_event(gpui_kit::PlatformInput::MouseMove(event), cx);
         });
         cx.background_executor().timer(Duration::from_millis(80)).await;
-        for click_count in 1..=2 {
+        for click_count in 1..=times {
             let _ = cx.update(|window, cx| {
                 let button = gpui_kit::MouseButton::Left;
                 let modifiers = gpui_kit::Modifiers::default();

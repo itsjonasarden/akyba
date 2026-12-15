@@ -262,6 +262,7 @@ impl Setup {
         if self.current() == Some("agents") {
             crate::agent_choice::rescan(cx);
         }
+        self.prepare_clone(cx);
         let Some(running) = &mut self.running else { return };
         let (shell, front) = {
             let view = running.view.read(cx);
@@ -328,6 +329,7 @@ impl Setup {
             }
             self.step += 1;
         }
+        self.prepare_clone(cx);
         cx.notify();
     }
 
@@ -346,6 +348,13 @@ impl Setup {
         self.cloning = false;
         cx.emit(SetupEvent::Open(project));
         cx.notify();
+    }
+
+    /// On the repository step, has the repositories on GitHub read before they're asked for.
+    fn prepare_clone(&mut self, cx: &mut Context<Self>) {
+        if self.current() == Some("repo") {
+            self.clone.update(cx, CloneView::prepare);
+        }
     }
 
     fn toggle_clone(&mut self, window: &mut Window, cx: &mut Context<Self>) {

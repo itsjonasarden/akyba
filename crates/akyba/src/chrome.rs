@@ -692,6 +692,59 @@ pub fn dropdown_list_sized(
         .into_any_element()
 }
 
+/// How many rows a field's list shows before it scrolls.
+const FIELD_LIST_ROWS: f32 = 8.;
+
+/// The list under a search field as it's typed in: hung off the field's bottom edge (or standing on
+/// its top one, with no room under it), as wide as the field, over whatever is there, so nothing on
+/// the page moves for it. As tall as its rows, up to eight, then it scrolls (`scroll` keeps the
+/// selected one in view). The field has to be `relative`, with this its child. A click outside
+/// closes it.
+pub fn field_list(
+    id: &'static str,
+    rows: Vec<AnyElement>,
+    scroll: &gpui_kit::ScrollHandle,
+    dismiss: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let up = crate::menu::opens_up(id);
+    let list = floating(div())
+        .id(id)
+        .w(crate::menu::width_over(id))
+        // Its rows keep off its edge, and with their own SPACE_1 have their words under the field's.
+        .p(len(space::SPACE_0))
+        .occlude()
+        .on_mouse_down_out(move |_, window, cx| dismiss(window, cx))
+        .child(
+            div()
+                .id((id, 1_usize))
+                .flex()
+                .flex_col()
+                .max_h(px(akyba_design::size::ROW * FIELD_LIST_ROWS))
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                .children(rows),
+        )
+        .child(crate::menu::measure_hung(id));
+    let (point, anchor) = if up {
+        (div().absolute().bottom_full(), gpui_kit::Anchor::BottomLeft)
+    } else {
+        (div().absolute().top_full(), gpui_kit::Anchor::TopLeft)
+    };
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .child(crate::menu::measure_button(id))
+        .child(
+            point.left_0().child(
+                gpui_kit::deferred(gpui_kit::anchored().anchor(anchor).snap_to_window_with_margin(px(8.)).child(list))
+                    .with_priority(10),
+            ),
+        )
+        .into_any_element()
+}
+
 /// A value in a dropdown's list, the chosen one checked and outlined as the line you're on.
 pub fn dropdown_row(
     id: impl Into<ElementId>,

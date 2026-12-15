@@ -13,8 +13,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, Focusable as _, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Window, div, px,
+    IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, px,
 };
 
 use crate::chrome;
@@ -30,10 +30,21 @@ enum Job {
     Failed(String),
 }
 
+/// The list's place, for where it opens.
+const LIST: &str = "clone-repositories";
+
 pub struct CloneView {
     gh: Gh,
     listing: Listing,
     search: Entity<InputState>,
+    /// The list is open under the field.
+    listed: bool,
+    /// The row ↑ and ↓ move and Return picks: the first while something is typed, else none until
+    /// it's moved to.
+    selected: Option<usize>,
+    scroll: ScrollHandle,
+    /// The repositories are wanted as soon as `gh` is known to be signed in.
+    wanted: bool,
     job: Option<Job>,
     /// The terminal `gh` signs in in, and whether its command has run in it yet.
     signing: Option<(Entity<TerminalView>, bool)>,
@@ -44,32 +55,41 @@ impl EventEmitter<Cloned> for CloneView {}
 
 /// How many of the repositories are drawn: more than anyone reads down, typing finds the rest.
 const DRAWN: usize = 100;
-/// How tall the list is, whatever's in it, so typing never moves what's under it.
-const LIST_HEIGHT: f32 = size::ROW * 6.;
-/// How far in from the list's edge its words are: under the search's words.
-const ROW_INSET: f32 = space::SPACE_2;
 /// How tall the sign-in's terminal is.
 const TERMINAL_HEIGHT: f32 = 180.; // off-scale: as setup's other terminal, a dozen lines
 
 impl CloneView {
     /// Asks where `gh` stands at once; the repositories only when they're first shown (`open`).
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let typed = std::env::var("AKYBA_GH_QUERY").unwrap_or_default();
+        // A spike's typed words, or the name of what it's part way through cloning.
+        let cloning = std::env::var("AKYBA_GH_CLONING").ok();
+        let cloning = cloning.as_deref().and_then(|job| job.split_once('='));
+        let typed = std::env::var("AKYBA_GH_QUERY").ok();
+        let typed = typed.or_else(|| cloning.map(|(full, _)| full.to_owned())).unwrap_or_default();
         let search = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Search yours, or type owner/repository").default_value(typed)
         });
         let heard = cx.subscribe(&search, |this, _, event, cx| match event {
-            InputEvent::PressEnter { .. } => this.clone_only(cx),
-            InputEvent::Change => cx.notify(),
-            _ => {}
+            InputEvent::Change => this.typed(cx),
+            InputEvent::Focus => this.list(true, cx),
+            InputEvent::Blur => this.list(false, cx),
+            // Return is the list's (`key`).
+            InputEvent::PressEnter { .. } => {}
         });
         Self::look(cx);
-        let job = std::env::var("AKYBA_GH_CLONING").ok().and_then(|job| {
-            // A spike's clone, part way (`AKYBA_GH_CLONING=acme/acme-web=45`).
-            let (full, percent) = job.split_once('=')?;
-            Some(Job::Running { full: full.to_owned(), percent: percent.parse().ok() })
-        });
-        Self { gh: Gh::Unknown, listing: Listing::Unasked, search, job, signing: None, _search: heard }
+        let job = cloning.map(|(full, percent)| Job::Running { full: full.to_owned(), percent: percent.parse().ok() });
+        Self {
+            gh: Gh::Unknown,
+            listing: Listing::Unasked,
+            search,
+            listed: false,
+            selected: None,
+            scroll: ScrollHandle::new(),
+            wanted: false,
+            job,
+            signing: None,
+            _search: heard,
+        }
     }
 
     pub fn gh(&self) -> Gh {
@@ -82,13 +102,96 @@ impl CloneView {
             || self.signing.as_ref().is_some_and(|(view, _)| view.focus_handle(cx).is_focused(window))
     }
 
-    /// It shows: reads the repositories the first time, and takes the keyboard.
-    pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let search = self.search.focus_handle(cx);
-        window.focus(&search, cx);
+    /// Its step shows: the repositories are read now, if `gh` is signed in, so they're usually there
+    /// by the time they're asked for.
+    pub fn prepare(&mut self, cx: &mut Context<Self>) {
+        self.wanted = true;
         if self.gh == Gh::Ready && self.listing == Listing::Unasked {
             self.read(cx);
         }
+    }
+
+    /// It's unfolded: the field takes the keyboard, its list open.
+    pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.prepare(cx);
+        let search = self.search.focus_handle(cx);
+        window.focus(&search, cx);
+        self.selected = (!self.query(cx).is_empty()).then_some(0);
+        self.list(true, cx);
+    }
+
+    /// What's typed, trimmed.
+    fn query(&self, cx: &gpui_kit::App) -> String {
+        self.search.read(cx).value().trim().to_owned()
+    }
+
+    /// Opens or closes the list; there's nothing to pick while one is cloned.
+    fn list(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.listed = open && !matches!(self.job, Some(Job::Running { .. }));
+        cx.notify();
+    }
+
+    fn typed(&mut self, cx: &mut Context<Self>) {
+        let query = self.query(cx);
+        // What a pick wrote in the field isn't typed.
+        if matches!(&self.job, Some(Job::Running { full, .. }) if *full == query) {
+            return;
+        }
+        self.selected = (!query.is_empty()).then_some(0);
+        self.scroll.scroll_to_item(0);
+        self.list(true, cx);
+    }
+
+    /// The repositories to pick from, as they're listed: one named in full that isn't theirs first.
+    fn choices(&self, cx: &gpui_kit::App) -> Vec<String> {
+        match github_repos::shows(self.gh, &self.listing, &self.query(cx)) {
+            Shows::Choose { repos, exact, .. } => {
+                exact.into_iter().chain(repos.iter().take(DRAWN).map(|repo| repo.full())).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The list's keys, taken before the field has them: true when one was the list's.
+    fn key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.listed {
+            if key == "down" {
+                self.list(true, cx);
+            }
+            return key == "down";
+        }
+        let choices = self.choices(cx);
+        match key {
+            "escape" => self.list(false, cx),
+            "up" | "down" if !choices.is_empty() => {
+                let last = choices.len() - 1;
+                let now = match (self.selected, key) {
+                    (Some(at), "down") => (at + 1).min(last),
+                    (Some(at), _) => at.saturating_sub(1),
+                    (None, _) => 0,
+                };
+                self.selected = Some(now);
+                self.scroll.scroll_to_item(now);
+                cx.notify();
+            }
+            "enter" => {
+                if let Some(full) = self.selected.and_then(|at| choices.get(at)).cloned() {
+                    self.pick(full, window, cx);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Picks one: its name in the field, the list closed, and it's cloned.
+    fn pick(&mut self, full: String, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.job, Some(Job::Running { .. })) {
+            return;
+        }
+        self.clone(full.clone(), window, cx);
+        self.search.update(cx, |search, cx| search.set_value(full, window, cx));
+        self.list(false, cx);
     }
 
     /// Asks where `gh` stands, off the main thread.
@@ -97,6 +200,9 @@ impl CloneView {
             let gh = cx.background_spawn(async { crate::github::standing() }).await;
             let _ = this.update(cx, |this, cx| {
                 this.gh = gh;
+                if this.wanted {
+                    this.prepare(cx);
+                }
                 cx.notify();
             });
         })
@@ -184,23 +290,7 @@ impl CloneView {
         true
     }
 
-    /// Return in the search: clones the one repository it has come down to.
-    fn clone_only(&mut self, cx: &mut Context<Self>) {
-        let typed = self.search.read(cx).value().to_string();
-        let only = match github_repos::shows(self.gh, &self.listing, &typed) {
-            Shows::Choose { repos, exact: Some(exact), .. } if repos.is_empty() => Some(exact),
-            Shows::Choose { repos, exact: None, .. } if repos.len() == 1 => Some(repos[0].full()),
-            _ => None,
-        };
-        if let Some(full) = only.filter(|_| !typed.trim().is_empty()) {
-            self.clone(full, cx);
-        }
-    }
-
-    fn clone(&mut self, full: String, cx: &mut Context<Self>) {
-        if matches!(self.job, Some(Job::Running { .. })) {
-            return;
-        }
+    fn clone(&mut self, full: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return };
         let target = github_repos::folder_for(&home, &full);
         self.job = Some(Job::Running { full: full.clone(), percent: None });
@@ -222,7 +312,7 @@ impl CloneView {
             }
         })
         .detach();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let into = target.clone();
             let cloned = cx
                 .background_spawn(async move {
@@ -231,9 +321,12 @@ impl CloneView {
                     })
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.job = cloned.as_ref().err().cloned().map(Job::Failed);
                 if cloned.is_ok() {
+                    // The next one starts from an empty field.
+                    this.search.update(cx, |search, cx| search.set_value("", window, cx));
+                    this.list(false, cx);
                     cx.emit(Cloned(target));
                 }
                 cx.notify();
@@ -242,68 +335,103 @@ impl CloneView {
         .detach();
     }
 
-    /// One to pick: its name, whose it is, and that it's private; while it's cloned, how far that is.
-    fn repository(&self, index: usize, repo: &Repo, what: Option<&'static str>, cx: &Context<Self>) -> AnyElement {
-        let full = repo.full();
-        let running = match &self.job {
-            Some(Job::Running { full: going, percent }) => Some((*going == full, *percent)),
-            _ => None,
-        };
-        let group = SharedString::from(format!("clone-{index}"));
-        let faint = theme::color(color::INK_FAINT);
+    /// One to pick: its name, whose it is, and that it's private.
+    fn row(&self, index: usize, repo: &Repo, what: Option<&'static str>, cx: &Context<Self>) -> AnyElement {
+        let (full, faint) = (repo.full(), theme::color(color::INK_FAINT));
+        let selected = self.selected == Some(index);
         div()
             .id(("clone-repository", index))
-            .group(group.clone())
             .flex()
             .flex_none()
             .items_center()
-            .gap(len(space::SPACE_3))
+            .gap(len(space::SPACE_2))
             .h(px(size::ROW))
-            .px(len(ROW_INSET))
+            .px(len(space::SPACE_1))
             .text_scale(text::LABEL)
-            .when(running.is_none(), |row| {
-                let picked = full.clone();
-                row.cursor_pointer()
-                    .hover(|s| s.bg(theme::fill_hover()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.clone(picked.clone(), cx)))
-            })
+            .cursor_pointer()
+            .when(selected, |row| row.bg(theme::fill_pressed()))
+            .when(!selected, |row| row.hover(|s| s.bg(theme::fill_hover())))
+            .children(what.map(|what| div().flex_none().text_color(theme::color(color::INK_MUTED)).child(what)))
             .child(
                 div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(len(space::SPACE_2))
-                    .children(what.map(|what| div().flex_none().text_color(theme::color(color::INK_MUTED)).child(what)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme::color(color::INK))
-                            .child(repo.name.clone()),
-                    )
-                    .child(div().min_w_0().truncate().text_color(faint).child(repo.owner.clone())),
+                    .flex_none()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme::color(color::INK))
+                    .child(repo.name.clone()),
             )
-            .map(|row| match running {
-                Some((true, percent)) => row
-                    .child(div().w(px(size::ROW * 3.)).child(crate::usage::meter(f64::from(percent.unwrap_or(0)))))
-                    .child(div().flex_none().text_color(theme::color(color::INK_MUTED)).child(match percent {
-                        Some(percent) => format!("Cloning {percent}%"),
-                        None => "Cloning…".to_owned(),
-                    })),
-                _ => row
-                    .when(running.is_none(), |row| {
-                        row.child(
-                            div()
-                                .flex_none()
-                                .text_color(theme::color(color::INK_MUTED))
-                                .invisible()
-                                .group_hover(group, gpui_kit::Styled::visible)
-                                .child("Clone"),
-                        )
-                    })
-                    .when(repo.private, |row| row.child(chrome::icon("lock", icon::SM, faint))),
-            })
+            .child(div().flex_1().min_w_0().truncate().text_color(faint).child(repo.owner.clone()))
+            .when(repo.private, |row| row.child(chrome::icon("lock", icon::SM, faint)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.pick(full.clone(), window, cx);
+            }))
             .into_any_element()
+    }
+
+    /// The list's rows: the repositories, or the one line that says why there are none.
+    fn rows(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let Shows::Choose { repos, exact, words, again } = github_repos::shows(self.gh, &self.listing, &self.query(cx))
+        else {
+            return Vec::new();
+        };
+        let line = |words: String| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(px(size::ROW))
+                .px(len(space::SPACE_1))
+                .text_scale(text::LABEL)
+                .text_color(theme::color(color::INK_MUTED))
+                .child(div().flex_1().min_w_0().truncate().child(words))
+        };
+        let mut rows = Vec::new();
+        if let Some((owner, name)) = exact.as_deref().and_then(|full| full.split_once('/')) {
+            let repo = Repo { owner: owner.to_owned(), name: name.to_owned(), private: false };
+            rows.push(self.row(0, &repo, Some("Clone"), cx));
+        }
+        for repo in repos.iter().take(DRAWN) {
+            rows.push(self.row(rows.len(), repo, None, cx));
+        }
+        let more = repos.len().saturating_sub(DRAWN);
+        if more > 0 {
+            rows.push(line(format!("{more} more: type to find one.")).into_any_element());
+        }
+        if let Some(words) = words {
+            let line = line(words).when(again, |line| {
+                line.child(chrome::quiet_button("clone-again", "Try again").px(len(space::SPACE_0)).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.read(cx);
+                    }),
+                ))
+            });
+            rows.push(line.into_any_element());
+        }
+        rows
+    }
+
+    /// The line under the field: where a clone goes, how far it is, or why it didn't.
+    fn foot(&self) -> AnyElement {
+        let line = div()
+            .flex()
+            .items_center()
+            .gap(len(space::SPACE_3))
+            .min_h(px(text::META.line_height))
+            .text_scale(text::META)
+            .text_color(theme::color(color::INK_FAINT));
+        match &self.job {
+            Some(Job::Failed(why)) => line.child(chrome::problem(why.clone())),
+            Some(Job::Running { percent, .. }) => line
+                .text_color(theme::color(color::INK_MUTED))
+                .child(match percent {
+                    Some(percent) => format!("Cloning into ~/Developer, {percent}%"),
+                    None => "Cloning into ~/Developer…".to_owned(),
+                })
+                .child(div().w(px(size::ROW * 5.)).child(crate::usage::meter(f64::from(percent.unwrap_or(0))))),
+            None => line.child("Clones into ~/Developer, in a folder of its own name."),
+        }
+        .into_any_element()
     }
 
     fn render_sign_in(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -343,67 +471,34 @@ impl CloneView {
 
 impl Render for CloneView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let typed = self.search.read(cx).value().to_string();
-        let shows = github_repos::shows(self.gh, &self.listing, &typed);
-        let (repos, exact, words, again) = match shows {
+        match github_repos::shows(self.gh, &self.listing, "") {
             Shows::Waiting => return div().into_any_element(),
             Shows::SignIn => return self.render_sign_in(cx),
-            Shows::Choose { repos, exact, words, again } => (repos, exact, words, again),
-        };
-        let quiet = |words: String| {
-            div().flex_none().text_scale(text::LABEL).text_color(theme::color(color::INK_MUTED)).child(words)
-        };
-        let more = repos.len().saturating_sub(DRAWN);
-        let named = exact.as_deref().and_then(|full| full.split_once('/')).map(|(owner, name)| {
-            let repo = Repo { owner: owner.to_owned(), name: name.to_owned(), private: false };
-            self.repository(DRAWN, &repo, Some("Clone"), cx)
+            Shows::Choose { .. } => {}
+        }
+        let view = cx.weak_entity();
+        let list = self.listed.then(|| {
+            chrome::field_list(LIST, self.rows(cx), &self.scroll, move |_, cx| {
+                let _ = view.update(cx, |this, cx| this.list(false, cx));
+            })
         });
-        let rows: Vec<AnyElement> =
-            repos.iter().take(DRAWN).enumerate().map(|(index, repo)| self.repository(index, repo, None, cx)).collect();
-        let list = chrome::card().h(px(LIST_HEIGHT)).child(
-            div()
-                .id("clone-repositories")
-                .size_full()
-                .flex()
-                .flex_col()
-                .py(len(space::SPACE_1))
-                .overflow_y_scroll()
-                .children(named)
-                .children(rows)
-                .children((more > 0).then(|| {
-                    quiet(format!("{more} more: type to find one.")).px(len(ROW_INSET)).py(len(space::SPACE_2))
-                }))
-                .children(words.map(|words| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(len(space::SPACE_3))
-                        .px(len(ROW_INSET))
-                        .py(len(space::SPACE_2))
-                        .child(quiet(words).flex_1())
-                        .when(again, |line| {
-                            line.child(
-                                chrome::row_button("clone-again", "Try again", false)
-                                    .on_click(cx.listener(|this, _, _, cx| this.read(cx))),
-                            )
-                        })
-                })),
-        );
-        let foot = match &self.job {
-            Some(Job::Failed(why)) => chrome::problem(why.clone()).text_scale(text::META).into_any_element(),
-            _ => div()
-                .text_scale(text::META)
-                .text_color(theme::color(color::INK_FAINT))
-                .child("Clones into ~/Developer, in a folder of its own name.")
-                .into_any_element(),
-        };
         div()
             .flex()
             .flex_col()
             .gap(len(space::SPACE_2))
-            .child(chrome::search_field(&self.search))
-            .child(list)
-            .child(foot)
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.key(event.keystroke.key.as_str(), window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .child(
+                chrome::search_field(&self.search)
+                    .relative()
+                    // A click in the field opens its list again.
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.list(true, cx)))
+                    .children(list),
+            )
+            .child(self.foot())
             .into_any_element()
     }
 }

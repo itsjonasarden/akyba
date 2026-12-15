@@ -114,6 +114,7 @@ const WINDOW_MARGIN: f32 = 8.; // off-scale: the window's own inset, as every li
 struct Place {
     button_top: Pixels,
     button_bottom: Pixels,
+    button_width: Pixels,
     menu: Pixels,
     window: Pixels,
 }
@@ -135,20 +136,20 @@ thread_local! {
         std::cell::RefCell::default();
 }
 
-#[expect(clippy::too_many_arguments, reason = "render's, and the layer it's drawn on")]
-fn render_layer(
-    id: &'static str,
-    label: Option<&'static str>,
-    facts: Vec<Fact>,
-    items: Vec<Item>,
-    pick: impl Fn(Box<dyn Action>, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
-    dismiss: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
-    layer: usize,
-    cx: &gpui_kit::App,
-) -> AnyElement {
-    let up = PLACES.with_borrow(|places| places.get(id).is_some_and(|place| place.up()));
-    // The menu's height, measured as it's drawn; a menu that now fits the other way is drawn again.
-    let measure = canvas(
+/// Whether what hangs off the button or field `id` opens upward, for want of room under it.
+pub fn opens_up(id: &'static str) -> bool {
+    PLACES.with_borrow(|places| places.get(id).is_some_and(|place| place.up()))
+}
+
+/// How wide the button or field `id` was drawn last, for a list as wide as it is.
+pub fn width_over(id: &'static str) -> Pixels {
+    PLACES.with_borrow(|places| places.get(id).map_or(px(0.), |place| place.button_width))
+}
+
+/// Laid over what hangs, measures how tall it is; one that now fits the other way is drawn again.
+pub fn measure_hung(id: &'static str) -> impl IntoElement {
+    let up = opens_up(id);
+    canvas(
         move |bounds, window, _| {
             let place = PLACES.with_borrow_mut(|places| {
                 let place = places.entry(id).or_default();
@@ -164,8 +165,45 @@ fn render_layer(
     .absolute()
     .top_0()
     .left_0()
-    .size_full();
-    let list = lines_with(id, label, facts, items, pick, dismiss, cx).child(measure);
+    .size_full()
+}
+
+/// Laid over the button or field something hangs off, measures where it is, for the next frame.
+pub fn measure_button(id: &'static str) -> impl IntoElement {
+    canvas(
+        move |bounds, window, _| {
+            let wider = PLACES.with_borrow_mut(|places| {
+                let place = places.entry(id).or_default();
+                place.button_top = bounds.top();
+                place.button_bottom = bounds.bottom();
+                place.window = window.viewport_size().height;
+                std::mem::replace(&mut place.button_width, bounds.size.width) != bounds.size.width
+            });
+            if wider {
+                window.refresh();
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+#[expect(clippy::too_many_arguments, reason = "render's, and the layer it's drawn on")]
+fn render_layer(
+    id: &'static str,
+    label: Option<&'static str>,
+    facts: Vec<Fact>,
+    items: Vec<Item>,
+    pick: impl Fn(Box<dyn Action>, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+    dismiss: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+    layer: usize,
+    cx: &gpui_kit::App,
+) -> AnyElement {
+    let up = opens_up(id);
+    let list = lines_with(id, label, facts, items, pick, dismiss, cx).child(measure_hung(id));
     // Clear of the strip the button sits in (whose padding is SPACE_1), so the menu's edge never
     // lies on a header's line or the button's own edge. Padding, not a margin: the window's edge
     // keeps its distance from the gap and the menu both.
@@ -175,28 +213,12 @@ fn render_layer(
     // it stands when there's no room under it; drawn above everything.
     let point = if up { div().absolute().bottom_full().right_0() } else { div().absolute().top_full().right_0() };
     let anchor = if up { Anchor::BottomRight } else { Anchor::TopRight };
-    // Where the button is, for the next frame.
-    let button = canvas(
-        move |bounds, window, _| {
-            PLACES.with_borrow_mut(|places| {
-                let place = places.entry(id).or_default();
-                place.button_top = bounds.top();
-                place.button_bottom = bounds.bottom();
-                place.window = window.viewport_size().height;
-            });
-        },
-        |_, (), _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full();
     div()
         .absolute()
         .top_0()
         .left_0()
         .size_full()
-        .child(button)
+        .child(measure_button(id))
         .child(
             point.child(
                 deferred(anchored().anchor(anchor).snap_to_window_with_margin(px(WINDOW_MARGIN)).child(held))
