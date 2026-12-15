@@ -153,7 +153,7 @@ extension MacScreen {
             case "tickets":
                 ticketsOf = session.repos.first { $0.tracker != nil }
             case "remove":
-                if case .item(let item) = macMenu.first { item.action() }
+                for case .item(let item) in macMenu where item.role == .destructive { item.action() }
             default: break
             }
         }

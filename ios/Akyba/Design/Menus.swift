@@ -207,6 +207,8 @@ private struct MenuPanel: View {
     let entries: [Menus.Entry]
     /// The icon column's width when the menu lines up with the button that opened it.
     var column: CGFloat?
+    /// Drawn on its own floating surface; a bottom sheet draws its own instead.
+    var floats = true
     let close: () -> Void
 
     var body: some View {
@@ -266,7 +268,7 @@ private struct MenuPanel: View {
             .padding(.vertical, Spacing.chip)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .floating()
+        .modifier(FloatingIf(floats: floats))
         .sensoryFeedback(.selection, trigger: entries.count)
     }
 }
@@ -315,6 +317,33 @@ private struct MenuRow: View {
     }
 }
 
+/// What floats, when it does.
+private struct FloatingIf: ViewModifier {
+    let floats: Bool
+
+    func body(content: Content) -> some View {
+        if floats { content.floating() } else { content }
+    }
+}
+
+/// A sheet's surface at the bottom of the screen: full width and flush with its bottom edge, the
+/// raised fill running on under the home indicator while what it holds stays above it, square,
+/// with a control's edge along its top where it meets what it dims.
+private struct SheetSurface: ViewModifier {
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                Rectangle().fill(theme.palette.surfaceRaised.color).ignoresSafeArea(edges: .bottom)
+            }
+            .overlay(alignment: .top) {
+                Rectangle().fill(Color.tone(Line.control)).frame(height: 1)
+            }
+    }
+}
+
 /// The question before something that can't be undone, at the bottom as iOS asks them, in Akyba's
 /// look: what it costs, then Cancel and the action in red.
 private struct ConfirmSheet: View {
@@ -339,11 +368,7 @@ private struct ConfirmSheet: View {
                 .padding(.top, Spacing.iconGap)
             }
             .padding(Spacing.edge)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .floating()
-            // A card floating at the screen's edge inset, above the home bar, like the panes' cards.
-            .padding(.horizontal, Spacing.between)
-            .padding(.bottom, Spacing.between)
+            .modifier(SheetSurface())
             .accessibilityAddTraits(.isModal)
             .accessibilityAction(.escape, dismiss)
         }
@@ -351,8 +376,8 @@ private struct ConfirmSheet: View {
     }
 }
 
-/// A list risen from the bottom, as a card at the screen's edge inset: dims what's behind, closes
-/// on a tap outside or a swipe down.
+/// A list risen from the bottom, a sheet flush with the screen's bottom edge: dims what's behind,
+/// closes on a tap outside or a swipe down.
 private struct BottomSheet: View {
     let entries: [Menus.Entry]
     let dismiss: () -> Void
@@ -366,13 +391,13 @@ private struct BottomSheet: View {
             GeometryReader { root in
                 VStack {
                     Spacer(minLength: 0)
-                    MenuPanel(entries: entries, close: dismiss)
+                    MenuPanel(entries: entries, floats: false, close: dismiss)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxHeight: root.size.height * 0.75, alignment: .bottom)
+                        .padding(.bottom, Spacing.between)
+                        .modifier(SheetSurface())
                 }
             }
-            .padding(.horizontal, Spacing.between)
-            .padding(.bottom, Spacing.between)
             .offset(y: max(drag, 0))
             .gesture(
                 DragGesture()
