@@ -112,10 +112,10 @@ struct SubagentSummary: View {
         case .error: theme.palette.red.color
         case .ok: theme.palette.inkFaint.color
         }
-        HStack(alignment: .firstTextBaseline, spacing: Spacing.iconGap) {
+        // The mark and the chevron in the middle of the whole row, as a pane's are.
+        HStack(spacing: Spacing.iconGap) {
             AkybaIcon(name: "bot", size: IconSize.inline)
                 .foregroundStyle(tint)
-                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
             VStack(alignment: .leading, spacing: 4) {
                 Text(agent.description.isEmpty ? agent.type : agent.description)
                     .textStyle(.body)
