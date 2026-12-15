@@ -191,8 +191,9 @@ struct Counts: View {
     let panes: [Pane]
 
     var body: some View {
+        let needing = panes.count { $0.state == .needsYou }
         let counts: [(AgentState, Int, String)] = [
-            (.needsYou, panes.count { $0.state == .needsYou }, String(localized: "needs you")),
+            (.needsYou, needing, needing == 1 ? String(localized: "needs you") : String(localized: "need you")),
             (.yourTurn, panes.count { $0.state == .yourTurn }, String(localized: "your turn")),
             (.working, panes.count { $0.state == .working }, String(localized: "working")),
         ]
