@@ -37,6 +37,7 @@ struct AutomationsScreen: View {
                 }
                 .padding(.horizontal, Spacing.edge)
                 .padding(.top, Spacing.between)
+                .padding(.bottom, Spacing.group)
             }
             .refreshable { session.askAutomations() }
         }
