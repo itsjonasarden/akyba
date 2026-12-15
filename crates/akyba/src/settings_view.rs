@@ -1461,7 +1461,7 @@ impl SettingsView {
                 Section::Repos,
                 "Forget this repository",
                 "Its settings are removed and it leaves your recent repositories; its files stay.",
-                chrome::danger_button(SharedString::from(format!("forget-repository-{index}")), "Forget…")
+                chrome::danger_button(SharedString::from(format!("forget-repository-{index}")), "Forget")
                     .on_click(move |_, window, cx| forget(window, cx)),
             ));
         }

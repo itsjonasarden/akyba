@@ -124,7 +124,7 @@ pub fn lines(cx: &App) -> Vec<Line> {
                 Given::NotAsked => control(
                     status(false, "Not asked yet"),
                     Some(
-                        action_button(chrome::button("allow-notifications", "Allow…", None, false))
+                        action_button(chrome::button("allow-notifications", "Allow", None, false))
                             .on_click(|_, _, cx| {
                                 crate::notify::request_permission();
                                 refresh(cx);
