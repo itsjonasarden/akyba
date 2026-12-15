@@ -1601,7 +1601,15 @@ pub fn problem(words: impl Into<SharedString>) -> gpui_kit::Div {
         .gap(len(space::SPACE_2))
         .text_color(theme::word(color::RED))
         .when(marks_only, |row| {
-            row.child(div().flex_none().pt(px(1.)).child(icon("circle-alert", icon::SM, theme::color(color::RED))))
+            row.child(
+                // As tall as the first line of its words, whatever their size, with the mark centred in
+                // it: an unseen letter of no width gives it that height.
+                div().flex_none().flex().items_center().child(div().w_0().child("\u{200b}")).child(icon(
+                    "circle-alert",
+                    icon::SM,
+                    theme::color(color::RED),
+                )),
+            )
         })
         .child(div().min_w_0().child(words.into()))
 }
