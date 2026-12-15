@@ -5660,6 +5660,17 @@ impl Workspace {
         }
         apply_app_settings(&self.settings, cx);
         cx.notify();
+        // Every window keeps the settings: one with older ones would show them, and write them back
+        // over these with its own next change.
+        let (settings, this) = (self.settings.clone(), cx.weak_entity());
+        cx.defer(move |cx| {
+            for (_, workspace) in all().into_iter().filter(|(_, workspace)| this != *workspace) {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.settings = settings.clone();
+                    cx.notify();
+                });
+            }
+        });
     }
 
     /// Takes the bridge's calls as they come: agents' hooks, and their simulator tools' calls.
