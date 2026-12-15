@@ -78,37 +78,34 @@ private struct TourOverlay: View {
 
     private func card(_ step: TourStep, number: Int, pointsAt x: CGFloat, below: Bool) -> some View {
         VStack(alignment: .leading, spacing: Spacing.between) {
-            // The usual tour card, as on the Mac: its close at the top right, where it is at the
-            // bottom left, the way on at the bottom right.
-            HStack(alignment: .center) {
+            // As on the Mac: the title, where the tour is at the end of its line, and the ways on at
+            // the foot.
+            HStack(alignment: .firstTextBaseline) {
                 Text(step.title)
                     .textStyle(.name)
                     .foregroundStyle(theme.palette.ink.color)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                // A full-size target that doesn't make the title's line taller.
-                IconButton(icon: "x", label: String(localized: "Skip tour"), action: done)
-                    .padding(.vertical, -12)
-                    .padding(.trailing, -12)
+                Text("\(number) of \(stops.count)")
+                    .textStyle(.secondary)
+                    .foregroundStyle(theme.palette.inkFaint.color)
             }
             Text(step.words)
                 .textStyle(.secondary)
                 .foregroundStyle(theme.palette.inkMuted.color)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: Spacing.between) {
-                Text("\(number) of \(stops.count)")
-                    .textStyle(.secondary)
-                    .foregroundStyle(theme.palette.inkFaint.color)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                // Back and on, one width.
-                ButtonGroup {
-                    if number > 1 {
-                        Button(String(localized: "Back")) { index -= 1 }.buttonStyle(.akybaCompact)
-                    }
-                    Button(number == stops.count ? String(localized: "Done") : String(localized: "Next")) {
-                        if number == stops.count { done() } else { index += 1 }
-                    }
-                    .buttonStyle(ChromeButtonStyle(kind: .compact, accent: true))
+            StepFooter {
+                if number > 1 {
+                    Button(String(localized: "Back")) { index -= 1 }.buttonStyle(.akybaCompact)
                 }
+            } skip: {
+                if number < stops.count {
+                    Button(String(localized: "Skip tour"), action: done).buttonStyle(.akybaQuiet)
+                }
+            } forward: {
+                Button(number == stops.count ? String(localized: "Done") : String(localized: "Next")) {
+                    if number == stops.count { done() } else { index += 1 }
+                }
+                .buttonStyle(ChromeButtonStyle(kind: .compact, accent: true))
             }
             .padding(.top, 2)
         }

@@ -132,7 +132,11 @@ struct ChromeButtonStyle: ButtonStyle {
         case primary
         case danger
         case compact
+        /// Words alone, muted: the way past something (a tour's Skip).
+        case quiet
     }
+
+    private var small: Bool { kind == .compact || kind == .quiet }
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
@@ -150,17 +154,18 @@ struct ChromeButtonStyle: ButtonStyle {
         case _ where accent, .primary: (palette.blue.color, palette.blue.color.opacity(0.12), palette.blue.color)
         case .danger: (palette.red.color, .clear, palette.red.color)
         case .normal, .compact: (.tone(Line.control), .clear, palette.ink.color)
+        case .quiet: (.clear, .clear, palette.inkMuted.color)
         }
         let shape = Rectangle()
         return configuration.label
-            .textStyle(kind == .compact ? .secondary : .body, strong: true)
+            .textStyle(small ? .secondary : .body, strong: true)
             .foregroundStyle(ink)
-            .frame(maxWidth: kind == .compact || !leading ? nil : .infinity, alignment: leading ? .leading : .center)
-            .padding(.horizontal, kind == .compact ? Spacing.iconGap : Spacing.edge)
-            .frame(minHeight: kind == .compact ? Size.compactButton : Size.button)
-            .frame(maxWidth: kind == .compact && !fillsWidth ? nil : .infinity, alignment: leading ? .leading : .center)
+            .frame(maxWidth: small || !leading ? nil : .infinity, alignment: leading ? .leading : .center)
+            .padding(.horizontal, small ? Spacing.iconGap : Spacing.edge)
+            .frame(minHeight: small ? Size.compactButton : Size.button)
+            .frame(maxWidth: small && !fillsWidth ? nil : .infinity, alignment: leading ? .leading : .center)
             .background(fill, in: shape)
-            .background(theme.palette.surface.color, in: shape)
+            .background(kind == .quiet ? .clear : theme.palette.surface.color, in: shape)
             .overlay(shape.strokeBorder(edge, lineWidth: 1))
             .overlay(shape.fill(Color.tone(configuration.isPressed ? Tone.pressed : 0)))
             .opacity(isEnabled ? 1 : 0.4)
@@ -183,6 +188,25 @@ struct ButtonGroup<Content: View>: View {
     var body: some View {
         EqualWidths(spacing: spacing) { content }
             .environment(\.fillsWidth, true)
+    }
+}
+
+/// The foot of a step in a run of them, as the Mac's `chrome::step_footer`: back at the left edge, the
+/// way past it all in quiet words and then the way on at the right, back and on one width.
+struct StepFooter<Back: View, Skip: View, Forward: View>: View {
+    @ViewBuilder let back: Back
+    @ViewBuilder let skip: Skip
+    @ViewBuilder let forward: Forward
+    /// Back's and on's width at the size the words are set at.
+    @ScaledMetric(relativeTo: .subheadline) private var width: CGFloat = 80
+
+    var body: some View {
+        HStack(spacing: Spacing.between) {
+            back.environment(\.fillsWidth, true).frame(width: width)
+            Spacer(minLength: 0)
+            skip.lineLimit(1).fixedSize()
+            forward.environment(\.fillsWidth, true).frame(width: width)
+        }
     }
 }
 
@@ -211,6 +235,7 @@ extension ButtonStyle where Self == ChromeButtonStyle {
     static var akybaPrimary: ChromeButtonStyle { ChromeButtonStyle(kind: .primary) }
     static var akybaDanger: ChromeButtonStyle { ChromeButtonStyle(kind: .danger) }
     static var akybaCompact: ChromeButtonStyle { ChromeButtonStyle(kind: .compact) }
+    static var akybaQuiet: ChromeButtonStyle { ChromeButtonStyle(kind: .quiet) }
 }
 
 /// A bare icon button: the header's back and ⋯, a row's +. 44 points to touch, the icon alone to see.

@@ -9,7 +9,6 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use akyba_design::{color, space, text};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Bounds, FontWeight, InteractiveElement as _, IntoElement, ParentElement, Pixels,
     StatefulInteractiveElement as _, Styled, Window, WindowId, canvas, div, px,
@@ -410,7 +409,7 @@ const PLAIN_PANE: Stop = Stop {
 };
 
 /// How wide a card is, and about how tall, for placing it; its arrow's length and half its width.
-const CARD_WIDTH: f32 = 320.;
+const CARD_WIDTH: f32 = 352.;
 const CARD_HEIGHT: f32 = 150.;
 const ARROW: f32 = 8.;
 
@@ -616,12 +615,13 @@ fn callout(title: &'static str, body: &'static str, at: Option<(usize, usize, Sh
         .p(len(space::SPACE_5))
         .child(chrome::surface(theme::color(color::BLUE), chrome::floating_surface(), 1.))
         .child(
-            // The usual tour card: its close at the top right, where it is at the bottom left, the
-            // way on at the bottom right.
+            // As setup's steps are: the title, where the tour is at the end of its line, and the ways
+            // on at the foot. Esc ends it too.
             div()
                 .flex()
                 .items_center()
                 .justify_between()
+                .gap(len(space::SPACE_3))
                 .child(
                     div()
                         .text_scale(text::SUBTITLE)
@@ -629,53 +629,39 @@ fn callout(title: &'static str, body: &'static str, at: Option<(usize, usize, Sh
                         .text_color(theme::color(color::INK))
                         .child(title),
                 )
-                .children(at.map(|_| {
-                    // Its x as far in from the card's right edge as the words are from its left,
-                    // centred on the title's line: the button's room round its icon hangs outside.
-                    chrome::icon_button("tour-skip", "x", true)
-                        .m(len(-(chrome::CONTROL_HEIGHT - akyba_design::icon::MD) / 2.))
-                        // The x is smaller than its icon's box.
-                        .right(px(-2.)) // off-scale: measured at 2x
-                        .tooltip(chrome::tip("Skip tour"))
-                        .on_click(|_, window, _| stop(window))
-                })),
+                .children(at.map(|(number, of, _)| chrome::step_count(number, of))),
         )
         .child(div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(unbroken_words(body)))
-        .child(div().flex().items_center().gap(len(space::SPACE_2)).pt(len(space::SPACE_1)).map(|row| {
+        .child(
             match at {
                 // A hint: one way on, and it's gone for good.
-                None => row.child(div().flex_1()).child(chrome::button("hint-got-it", "Got it", true).on_click(
-                    |_, window, _| {
+                None => chrome::step_footer(
+                    None,
+                    None,
+                    chrome::button("hint-got-it", "Got it", true).on_click(|_, window, _| {
                         if let Some(hint) = HINT_SHOWN.get() {
                             seen(hint);
                         }
                         window.refresh();
-                    },
-                )),
+                    }),
+                ),
                 Some((number, of, showing)) => {
                     let last = number == of;
-                    row.child(
-                        div()
-                            .text_scale(text::META)
-                            .text_color(theme::color(color::INK_FAINT))
-                            .child(format!("{number} of {of}")),
+                    chrome::step_footer(
+                        (number > 1).then(|| {
+                            chrome::button("tour-back", "Back", false)
+                                .on_click(move |_, window, _| step(showing, false, window))
+                        }),
+                        (!last).then(|| {
+                            chrome::quiet_button("tour-skip", "Skip tour").on_click(|_, window, _| stop(window))
+                        }),
+                        chrome::button("tour-next", if last { "Done" } else { "Next" }, true)
+                            .on_click(move |_, window, _| step(showing, true, window)),
                     )
-                    .child(div().flex_1())
-                    // Back and on, one width.
-                    .child(chrome::button_group(
-                        space::SPACE_2,
-                        (number > 1)
-                            .then(|| {
-                                chrome::button("tour-back", "Back", false)
-                                    .on_click(move |_, window, _| step(showing, false, window))
-                            })
-                            .into_iter()
-                            .chain([chrome::button("tour-next", if last { "Done" } else { "Next" }, true)
-                                .on_click(move |_, window, _| step(showing, true, window))]),
-                    ))
                 }
             }
-        }))
+            .pt(len(space::SPACE_1)),
+        )
         .into_any_element()
 }
 

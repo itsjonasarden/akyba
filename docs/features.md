@@ -7,7 +7,7 @@ the menu bar lists them all. ⌘⇧P finds any of them by name.
 
 ## First run
 
-- **Setup**, the first time Akyba opens on a Mac; someone who used Akyba before gets it once too, with only the steps they still need (an agent if none is ready, a repository if none was added, a tracker, permissions not yet given), and if nothing is missing, just the tour: one centred column of steps, each skippable, with Skip all. Your agents: Claude Code,
+- **Setup**, the first time Akyba opens on a Mac; someone who used Akyba before gets it once too, with only the steps they still need (an agent if none is ready, a repository if none was added, a tracker, permissions not yet given), and if nothing is missing, just the tour: one centred column of steps, Back and Continue at its foot, with Skip setup to leave it there. Your agents: Claude Code,
   Codex and Antigravity, each Ready, or Install or Log in, which runs the agent's own installer or
   login in a terminal under the rows, the command and its output in view; the row says Installing…
   and turns green when it's done (or Didn't install, with Try again). A repository: a recent one,
@@ -17,7 +17,8 @@ the menu bar lists them all. ⌘⇧P finds any of them by name.
 - **The tour**: the window dims, and one part at a time stays lit in blue with a card beside it that
   says what it is: the repositories, the sidebar, groups, New agent, a pane and its state, who needs
   you, automations, your issues, a simulator for an iPhone app (with Xcode), the status bar, and
-  everything else. Parts not on screen are left out. Next and ← Back, or → and ←; Esc ends it.
+  everything else. Parts not on screen are left out. Next and Back, or → and ←; Skip tour or Esc
+  ends it.
   Help → Take the tour shows it again.
 - **Hints**, once each: the first time an agent waits for you, and the first time your pull requests
   show. Got it puts one away for good; Settings → General turns them off.
