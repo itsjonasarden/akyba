@@ -79,12 +79,11 @@ private struct AutomationRow: View {
     }()
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Spacing.iconGap) {
+        // The agent in the middle of the whole row, as a pane's mark is.
+        HStack(spacing: Spacing.iconGap) {
             if let agent = automation.agent {
                 AkybaIcon(name: agent.icon, size: IconSize.inline)
                     .foregroundStyle(theme.palette.inkMuted.color)
-                    // Centred on the name's capitals, not standing on its baseline above them.
-                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(automation.name)

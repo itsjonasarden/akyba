@@ -176,44 +176,37 @@ impl TicketsView {
     ) -> AnyElement {
         let (picked, url) = (ticket.clone(), ticket.url.clone());
         let group = gpui_kit::SharedString::from(format!("ticket-{}", ticket.id));
-        // The square hangs off the title, centred on the capitals of its first line, so a title
-        // that wraps keeps its square by its first words; its column stays empty for it.
-        let (baseline, caps) = chrome::baseline_and_caps(text::LABEL, px(text::LABEL.line_height), cx);
-        let mark_top = baseline - caps / 2. - px(akyba_design::size::DOT_LARGE / 2.);
         div()
             .id(gpui_kit::SharedString::from(format!("panel-ticket-{}", ticket.id)))
             .group(group.clone())
             .flex()
-            .items_start()
+            // The square in the middle of the whole row, its title and its id together, however
+            // many lines they take, as a pane's is in the phone's list.
+            .items_center()
             // As far from its words as every list's state square (Waiting for you).
             .gap(len(space::SPACE_3))
             .px(len(space::SPACE_2))
-            .py(len(space::SPACE_2))
+            .py(px(4.5)) // off-scale: the row's 6, less half of what the words' foot needs (below)
             .rounded(theme::corner(radius::RADIUS_SM))
             .cursor_pointer()
             .hover(|s| s.bg(theme::fill_hover()))
-            .child(div().flex_none().w(px(akyba_design::size::DOT_LARGE)))
+            .child(div().flex_none().w(px(akyba_design::size::DOT_LARGE)).child(status_dot(ticket)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
+                    // The title's capitals start nearer the top of their line than the id's end to the
+                    // foot of its own: this much more above puts the words' ink in the row's middle,
+                    // and so the square in the middle of the words.
+                    .pt(px(3.)) // off-scale: measured at 2x
                     .flex()
                     .flex_col()
                     .gap(len(space::SPACE_0))
                     .child(
                         div()
-                            .relative()
                             .text_scale(text::LABEL)
                             .line_height(px(text::LABEL.line_height))
                             .text_color(theme::color(color::INK))
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top(mark_top)
-                                    .right_full()
-                                    .mr(len(space::SPACE_3))
-                                    .child(status_dot(ticket)),
-                            )
                             .child(ticket.title.clone()),
                     )
                     // The id small and faint under the title, a step under its status's heading.
@@ -239,7 +232,6 @@ impl TicketsView {
             )
             .child(
                 chrome::icon_button(gpui_kit::SharedString::from(format!("open-{}", ticket.id)), "external-link", true)
-                    .self_center()
                     .invisible()
                     .group_hover(group, gpui_kit::Styled::visible)
                     .tooltip(move |window, cx| {

@@ -99,7 +99,8 @@ private struct TicketRow: View {
     let working: Pane?
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Spacing.iconGap) {
+        // The mark in the middle of the whole row, as a pane's is.
+        HStack(spacing: Spacing.iconGap) {
             Rectangle()
                 .fill(Color(hex: ticket.statusColor) ?? (ticket.stage == "doing" ? theme.palette.blue.color : theme.palette.inkFaint.color))
                 .frame(width: Size.stateMark, height: Size.stateMark)
