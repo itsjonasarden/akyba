@@ -34,7 +34,7 @@ struct MacsScreen: View {
                 .padding(.bottom, Spacing.between)
 
                 if macs.macs.isEmpty {
-                    Message(mark: true, title: String(localized: "Your agents, on your phone"), words: String(localized: "Turn on Settings → Phone in Akyba on your Mac, then add it here. Your Mac asks you to allow this phone once.")) {
+                    Message(mark: true, title: String(localized: "Your agents, on \(ThisDevice.yours)"), words: String(localized: "Turn on Settings → Phone in Akyba on your Mac, then add it here. Your Mac asks you to allow \(ThisDevice.name) once.")) {
                         Button(String(localized: "Add a Mac")) { model.path.append(Route.addMac) }
                             .buttonStyle(.akybaPrimary)
                         // For trying it without a Mac at hand: a made-up one inside the app.

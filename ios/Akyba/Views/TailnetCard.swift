@@ -53,9 +53,9 @@ struct TailnetCard: View {
     private var words: String {
         switch tailnet.state {
         case .running:
-            String(localized: "This phone is on your tailnet. Add your Mac below.")
+            String(localized: "\(ThisDevice.capitalized) is on your tailnet. Add your Mac below.")
         case .needsApproval:
-            String(localized: "Signed in. Your tailnet asks an admin to approve this phone first, in Tailscale's admin console.")
+            String(localized: "Signed in. Your tailnet asks an admin to approve \(ThisDevice.name) first, in Tailscale's admin console.")
         case .failed(let reason):
             String(localized: "Tailscale couldn't start: \(reason)")
         default:

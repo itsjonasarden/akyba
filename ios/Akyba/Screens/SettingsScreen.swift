@@ -43,7 +43,7 @@ struct SettingsScreen: View {
                                 if index > 0 { Hairline() }
                                 SettingRow(title: mac.name, detail: mac.address) {
                                     Button(String(localized: "Remove")) {
-                                        menus.confirm(String(localized: "Remove \(mac.name)?"), words: String(localized: "This phone forgets it. To come back, \(mac.name) has to allow it again."), action: String(localized: "Remove")) {
+                                        menus.confirm(String(localized: "Remove \(mac.name)?"), words: String(localized: "\(ThisDevice.capitalized) forgets it. To come back, \(mac.name) has to allow \(ThisDevice.name) again."), action: String(localized: "Remove")) {
                                             macs.remove(mac)
                                         }
                                     }

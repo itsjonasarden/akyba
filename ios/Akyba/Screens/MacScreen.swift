@@ -240,11 +240,11 @@ extension MacScreen {
     @ViewBuilder private var content: some View {
         switch session.status {
         case .waitingForAllow:
-            Message(icon: "smartphone", tint: theme.palette.orange.color, title: String(localized: "Allow this phone on \(session.mac.name)"), words: String(localized: "Akyba on \(session.mac.name) is asking, in front of its other windows. You only do this once.")) {
+            Message(icon: "smartphone", tint: theme.palette.orange.color, title: String(localized: "Allow \(ThisDevice.name) on \(session.mac.name)"), words: String(localized: "Akyba on \(session.mac.name) is asking, in front of its other windows. You only do this once.")) {
                 Button(String(localized: "Cancel")) { dismiss() }.buttonStyle(.akyba)
             }
         case .refused:
-            Message(icon: "square-x", tint: theme.palette.red.color, title: String(localized: "\(session.mac.name) didn't allow this phone"), words: String(localized: "Ask again, and choose Allow on your Mac.")) {
+            Message(icon: "square-x", tint: theme.palette.red.color, title: String(localized: "\(session.mac.name) didn't allow \(ThisDevice.name)"), words: String(localized: "Ask again, and choose Allow on your Mac.")) {
                 Button(String(localized: "Ask again"), action: session.askAgain).buttonStyle(.akybaPrimary)
             }
         default:
@@ -322,7 +322,7 @@ extension MacScreen {
             }),
             .item(.init(icon: "square-minus", title: String(localized: "Remove this Mac"), role: .destructive) {
                 let name = session.macName ?? session.mac.name
-                menus.confirm(String(localized: "Remove \(name)?"), words: String(localized: "This phone forgets it. To come back, \(name) has to allow it again."), action: String(localized: "Remove")) {
+                menus.confirm(String(localized: "Remove \(name)?"), words: String(localized: "\(ThisDevice.capitalized) forgets it. To come back, \(name) has to allow \(ThisDevice.name) again."), action: String(localized: "Remove")) {
                     macs.remove(session.mac)
                     dismiss()
                 }
