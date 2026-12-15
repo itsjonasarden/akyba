@@ -8760,6 +8760,8 @@ impl Workspace {
         self.linked = Some(Self::linked_root(machine, &repo, window, cx));
         self.remote = Some((machine, repo));
         self.remote_group = None;
+        // The pane clicked last was another repo's.
+        self.remote_pane = None;
         cx.notify();
     }
 
@@ -9136,8 +9138,23 @@ impl Workspace {
         }
     }
 
+    /// This Mac's pane in front, also while a linked Mac's repo shows over it.
     fn focused_view(&self) -> Option<Entity<TerminalView>> {
         self.layout.focused_tab().and_then(|tab| self.terminals.get(&tab)).cloned()
+    }
+
+    /// The linked Mac's pane in front, while its repo shows: the one clicked last, when it's one of
+    /// the panes on screen.
+    fn remote_view(&self, cx: &gpui_kit::App) -> Option<Entity<TerminalView>> {
+        let (key, repo) = self.remote.as_ref()?;
+        let (clicked, _) = self.remote_pane.as_ref()?;
+        let machine = crate::machines::get(*key, cx)?;
+        let in_group = |id: &String| {
+            machine.panes.iter().any(|pane| pane.id == *id && pane.repo == *repo && pane.group == self.remote_group)
+        };
+        let alone = self.remote_maximized.as_ref().filter(|alone| in_group(alone));
+        let shows = in_group(clicked) && alone.is_none_or(|alone| alone == clicked);
+        shows.then(|| machine.terminal(clicked)).flatten()
     }
 }
 
@@ -9159,14 +9176,22 @@ impl Workspace {
             }))
     }
 
-    /// The terminal the keyboard is in: the focused pane's, when it has the keyboard or nothing
-    /// else does (the workspace holds it after a dialog closes). `None` when something else has
-    /// it, a text field say.
+    /// The terminal the keyboard is in: the focused pane's, here or on the linked Mac whose repo
+    /// shows, when it has the keyboard or nothing else does (the workspace holds it after a dialog
+    /// closes). `None` when something else has it, a text field say.
     fn terminal_for_keys(&self, window: &Window, cx: &gpui_kit::App) -> Option<Entity<TerminalView>> {
-        let view = self.focused_view()?;
-        let terminal_has_keys = view.read(cx).focus_handle(cx).is_focused(window);
-        let nothing_else = window.focused(cx).is_none_or(|focused| focused == self.focus);
-        (terminal_has_keys || nothing_else).then_some(view)
+        use akyba_core::machines::Panes;
+        let has_keys = |view: &Entity<TerminalView>| view.read(cx).focus_handle(cx).is_focused(window);
+        let here = self.focused_view();
+        let here = Panes { with_keyboard: here.clone().filter(has_keys), in_front: here };
+        let linked = self.remote.as_ref().map(|(key, _)| {
+            let with_keyboard = self
+                .remote_with_keyboard(window, cx)
+                .and_then(|pane| crate::machines::get(*key, cx).and_then(|machine| machine.terminal(&pane)));
+            Panes { with_keyboard, in_front: self.remote_view(cx) }
+        });
+        let field_has_keys = window.focused(cx).is_some_and(|focused| focused != self.focus);
+        akyba_core::machines::terminal_for_keys(here, linked, field_has_keys)
     }
 
     /// Best of N for the repo showing; on a linked Mac's, the attempts start there.

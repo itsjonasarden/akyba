@@ -176,9 +176,42 @@ impl Greeting {
     }
 }
 
+/// Where copy and paste could go in the panes of one Mac.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Panes<T> {
+    /// The one whose terminal has the keyboard.
+    pub with_keyboard: Option<T>,
+    /// The one in front: what gets the keyboard back when nothing else has it.
+    pub in_front: Option<T>,
+}
+
+/// The terminal copy and paste are for: the one with the keyboard, or the one in front while nothing
+/// else has it. While a linked Mac's repo shows, only its panes count: this Mac's are hidden then,
+/// and what's pasted must never land in one. `None` when a text field has the keyboard, which gets
+/// them instead.
+pub fn terminal_for_keys<T>(here: Panes<T>, linked: Option<Panes<T>>, field_has_keys: bool) -> Option<T> {
+    let showing = linked.unwrap_or(here);
+    showing.with_keyboard.or(if field_has_keys { None } else { showing.in_front })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copy_and_paste_go_to_the_terminal_that_shows() {
+        let panes = |with_keyboard, in_front| Panes { with_keyboard, in_front };
+        let here = || panes(None, Some("here"));
+        assert_eq!(terminal_for_keys(panes(Some("here"), Some("here")), None, true), Some("here"));
+        assert_eq!(terminal_for_keys(here(), None, false), Some("here"), "after a dialog closes");
+        assert_eq!(terminal_for_keys(here(), None, true), None, "a text field has it");
+        // A linked Mac's repo shows: this Mac's pane in front is hidden behind it.
+        let there = Some("there");
+        assert_eq!(terminal_for_keys(here(), Some(panes(there, there)), true), there);
+        assert_eq!(terminal_for_keys(here(), Some(panes(None, there)), false), there);
+        assert_eq!(terminal_for_keys(here(), Some(panes(None, there)), true), None, "a field there has it");
+        assert_eq!(terminal_for_keys(here(), Some(panes(None, None)), false), None, "never the hidden one");
+    }
 
     #[test]
     fn reads_the_link_settings_shows() {
