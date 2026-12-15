@@ -30,6 +30,18 @@ A value off a scale that a shape needs (a dot lined up with the first line of te
 
 **The gallery** shows every component in every state, in the appearance Settings has: `pnpm gallery`. With `AKYBA_GALLERY=1 AKYBA_SCREENSHOT=…` it is pictured offscreen like any spike, so a component's change can be seen in light and dark side by side before it ships.
 
+## Which grey words are
+
+| Ink         | Dark / light          | What                                                 |
+| ----------- | --------------------- | ---------------------------------------------------- |
+| `ink`       | `#ececec` / `#0b0b0c` | Titles, the active tab, the selected row's name      |
+| `ink-body`  | `#d4d4d4` / `#222223` | The name of every row in a list, running text        |
+| `ink-muted` | `#a8a8a8` / `#555555` | Icons, inactive tabs, section headings, second lines |
+| `ink-faint` | `#8c8c8c` / `#666666` | Counts, times, placeholders, idle marks              |
+| `ink-quiet` | `#7d7d7d` / `#707070` | Files git ignores, an issue's id                     |
+
+What you read and click is never secondary text: a list's names lead, over their icons. A view doesn't pick these itself: `chrome::row_name(selected)` colours a row's name in every list and `chrome::row_quiet()` what steps back in it (the phone: `palette.rowName(selected:)` and `palette.rowQuiet`); `design_rules.rs` checks it. `ink-quiet` is 4.6:1 on `surface`, in both appearances, and falls under 4.5:1 anywhere else, so on a hovered row or a raised surface `chrome::row_quiet_lit()` (`ink-faint`) takes its place. Each ink's contrast on every ground is written in `tokens.json`, and a test measures it.
+
 ## Which grey a line is
 
 Every line has a stated reason for its grey: three greys, lighter the further a line sits from the ground.

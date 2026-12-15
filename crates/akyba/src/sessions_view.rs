@@ -221,7 +221,11 @@ impl SessionsView {
                             .truncate()
                             .text_scale(text::LABEL)
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme::color(if usable { color::INK } else { color::INK_FAINT }))
+                            .text_color(if usable {
+                                crate::chrome::row_name(false)
+                            } else {
+                                theme::color(color::INK_FAINT)
+                            })
                             .child(session.title.clone()),
                     )
                     .child(

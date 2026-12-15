@@ -1381,7 +1381,7 @@ fn list_line(
                 .truncate()
                 .text_scale(text::LABEL)
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(theme::color(if selected { color::INK } else { color::INK_BODY }))
+                .text_color(chrome::row_name(selected))
                 .child(name),
         )
         .child(

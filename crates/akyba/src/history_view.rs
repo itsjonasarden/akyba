@@ -118,7 +118,7 @@ impl HistoryView {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_color(theme::color(if selected { color::INK } else { color::INK_BODY }))
+                            .text_color(crate::chrome::row_name(selected))
                             .child(commit.subject.clone()),
                     ),
             )

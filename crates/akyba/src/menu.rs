@@ -340,7 +340,7 @@ fn fact_line(index: usize, fact: Fact, close: Close) -> AnyElement {
                 .flex()
                 .flex_col()
                 // Each line as tall as its letters, so a name and its second line read as one.
-                .child(div().line_height(px(text::LABEL.size)).text_color(theme::color(color::INK)).child(words))
+                .child(div().line_height(px(text::LABEL.size)).text_color(chrome::row_name(false)).child(words))
                 .children(detail.map(|detail| {
                     div()
                         .mt(px(2.)) // off-scale: the tight gap between a name and its second line

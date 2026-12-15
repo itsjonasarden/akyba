@@ -88,7 +88,7 @@ private struct AutomationRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(automation.name)
                     .textStyle(.name)
-                    .foregroundStyle(automation.on ? theme.palette.ink.color : theme.palette.inkMuted.color)
+                    .foregroundStyle(automation.on ? theme.palette.rowName() : theme.palette.inkMuted.color)
                     .lineLimit(2)
                 HStack(spacing: Spacing.chip) {
                     Text(automation.schedule)

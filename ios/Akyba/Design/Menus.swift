@@ -247,7 +247,7 @@ private struct MenuPanel: View {
                             action()
                         } label: {
                             // The one showing sits on the pressed tone, as a chosen row does on the Mac.
-                            PaneRow(pane: pane)
+                            PaneRow(pane: pane, selected: current)
                                 .background(Rectangle().fill(current ? Color.tone(Tone.pressed) : .clear))
                                 .accessibilityAddTraits(current ? .isSelected : [])
                         }

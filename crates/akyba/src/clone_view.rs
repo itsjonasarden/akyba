@@ -356,7 +356,7 @@ impl CloneView {
                 div()
                     .flex_none()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme::color(color::INK))
+                    .text_color(chrome::row_name(selected))
                     .child(repo.name.clone()),
             )
             .child(div().flex_1().min_w_0().truncate().text_color(faint).child(repo.owner.clone()))

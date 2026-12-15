@@ -398,7 +398,7 @@ private struct RepoCard: View {
     @ViewBuilder private func rows(_ panes: [Pane], in group: String? = nil) -> some View {
         ForEach(panes) { pane in
             Hairline()
-            PaneRow(pane: pane)
+            PaneRow(pane: pane, selected: pane.id == shownPaneID)
                 .tapAndHold(tap: { open(pane.id) }, hold: { menus.showSheet(moveMenu(pane)) })
                 // Which pane shows beside the list, on an iPad: a plain fill, square like the row.
                 .background { if pane.id == shownPaneID { Rectangle().fill(Color.tone(Tone.pressed)) } }
@@ -496,7 +496,7 @@ private struct GroupLine: View {
                         .foregroundStyle(theme.palette.inkMuted.color)
                     Text(name)
                         .textStyle(.name)
-                        .foregroundStyle(theme.palette.inkMuted.color)
+                        .foregroundStyle(theme.palette.rowName())
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     GroupMarks(panes: panes, digits: digits)
@@ -562,6 +562,8 @@ private struct GroupMarks: View {
 struct PaneRow: View {
     @Environment(\.theme) private var theme
     let pane: Pane
+    /// The one showing, beside the list or in the switcher.
+    var selected = false
 
     var body: some View {
         let waiting = pane.waiting.map(\.text).flatMap { $0.isEmpty ? nil : $0 }
@@ -573,7 +575,7 @@ struct PaneRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(pane.name)
                     .textStyle(.name)
-                    .foregroundStyle(theme.palette.ink.color)
+                    .foregroundStyle(theme.palette.rowName(selected: selected))
                     .lineLimit(1)
                 // What it waits for; the agent itself isn't named: its pane shows which it is.
                 if let line = waiting ?? (pane.agent == nil ? String(localized: "Terminal") : nil) {

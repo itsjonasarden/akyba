@@ -766,8 +766,8 @@ pub fn dropdown_row_with(
         .gap(len(space::SPACE_2))
         .px(len(space::SPACE_2))
         .font_weight(FontWeight::NORMAL)
-        // Every value in ink: a quiet one would read as one that can't be picked.
-        .text_color(theme::color(color::INK))
+        // A row's name, never quieter: that would read as one that can't be picked.
+        .text_color(row_name(chosen))
         // The check's column is there on every line, so the words line up whichever is chosen.
         .child(
             div()
@@ -1378,12 +1378,30 @@ pub fn sidebar_header_tagged(
         .child(action)
 }
 
+/// The name of a row in a list, whatever the list: a file, a group, an issue, a pull request, a
+/// session. It leads its row, over icons and second lines in `ink-muted`; the selected row's is ink.
+pub fn row_name(selected: bool) -> gpui_kit::Hsla {
+    theme::color(if selected { color::INK } else { color::INK_BODY })
+}
+
+/// What steps back in a list on a panel's surface: a file git ignores, an issue's id. Its row takes
+/// `row_quiet_lit` under the pointer, as this is too weak to read on a fill.
+pub fn row_quiet() -> gpui_kit::Hsla {
+    theme::color(color::INK_QUIET)
+}
+
+/// `row_quiet` on a hovered row or a raised surface (a dialog, a menu).
+pub fn row_quiet_lit() -> gpui_kit::Hsla {
+    theme::color(color::INK_FAINT)
+}
+
 /// A section's header in the sidebar, the same for each: a chevron that says whether it's open,
-/// its name and its count, a control high. A click on it folds or opens the section.
+/// its name (in `ink`) and its count, a control high. A click on it folds or opens the section.
 pub fn section_header(
     id: impl Into<ElementId>,
     open: bool,
     title: &str,
+    ink: gpui_kit::Hsla,
     count: Option<usize>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     div()
@@ -1401,7 +1419,7 @@ pub fn section_header(
             div()
                 .text_scale(text::LABEL)
                 .font_weight(gpui_kit::FontWeight::MEDIUM)
-                .text_color(theme::color(color::INK_MUTED))
+                .text_color(ink)
                 .child(title.to_owned()),
         )
         .children(count.map(|count| {
@@ -1458,13 +1476,8 @@ pub fn group_row(id: impl Into<gpui_kit::ElementId>, selected: bool) -> gpui_kit
         .cursor_pointer()
         .text_scale(text::LABEL)
         .font_weight(gpui_kit::FontWeight::MEDIUM)
-        .map(|row| {
-            if selected {
-                row.bg(theme::fill_pressed()).text_color(theme::color(color::INK))
-            } else {
-                row.text_color(theme::color(color::INK_MUTED)).hover(|s| s.bg(theme::fill_hover()))
-            }
-        })
+        .map(|row| if selected { row.bg(theme::fill_pressed()) } else { row.hover(|s| s.bg(theme::fill_hover())) })
+        .text_color(row_name(selected))
 }
 
 /// The grid's edge lit in an agent's colour when that agent is scrolled out of sight on that

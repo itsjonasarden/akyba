@@ -26,7 +26,7 @@ struct PullRequestsSection: View {
                         .foregroundStyle(theme.palette.inkMuted.color)
                     Text("Pull requests")
                         .textStyle(.name)
-                        .foregroundStyle(theme.palette.inkMuted.color)
+                        .foregroundStyle(theme.palette.rowName())
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let list {
                         Text(verbatim: "\(list.items.count)")
@@ -98,7 +98,7 @@ struct PullRequestRow: View {
         HStack(alignment: .firstTextBaseline, spacing: Spacing.iconGap) {
             VStack(alignment: .leading, spacing: 2) {
                 (Text(verbatim: "#\(item.number)  ").foregroundStyle(theme.palette.inkMuted.color)
-                    + Text(item.title).foregroundStyle(theme.palette.ink.color))
+                    + Text(item.title).foregroundStyle(theme.palette.rowName()))
                     .textStyle(.name)
                     .lineLimit(2)
                 HStack(spacing: Spacing.between) {

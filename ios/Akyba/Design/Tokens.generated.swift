@@ -46,12 +46,14 @@ struct Palette: Equatable, Sendable {
     let lineStrong: TokenColor
     /// Headings, names, icons. Not pure white: Quarn's grey-white keeps the black calm.
     let ink: TokenColor
-    /// Running text and terminal output. Quarn's Grey (#D1D1D1).
+    /// Running text, terminal output, and the name of every row in a list (`chrome::row_name`). Quarn's Grey (#D1D1D1). On surface, surface-raised, control and ground: dark 12.8, 12.2, 11.9, 13.4; light 14.7, 13.8, 12.5, 13.1.
     let inkBody: TokenColor
-    /// Second lines, paths, inactive tabs. 7.9:1 or more in dark, 7:1 or more in light; clearly above `ink-faint`.
+    /// Icons, second lines, paths, inactive tabs, section headings; clearly above `ink-faint`. On surface, surface-raised, control and ground: dark 8.0, 7.6, 7.4, 8.4; light 6.9, 6.5, 5.9, 6.1.
     let inkMuted: TokenColor
-    /// Timestamps, placeholders, line numbers, idle marks. At least 4.5:1 on every surface, the ground and controls included, in dark and light, so it is still text.
+    /// Timestamps, placeholders, line numbers, idle marks. Counts and times too. On surface, surface-raised, control and ground: dark 5.7, 5.4, 5.2, 5.9; light 5.3, 5.0, 4.5, 4.7.
     let inkFaint: TokenColor
+    /// What steps back within a list: a file git ignores, an issue's id under its title (`chrome::row_quiet`). Only on `surface`, where it's still text; on a hovered or raised row `ink-faint` takes its place. On surface, surface-raised, control and ground: dark 4.6, 4.4, 4.3, 4.8; light 4.6, 4.3, 3.9, 4.1.
+    let inkQuiet: TokenColor
     /// Text on an `ink` fill: the selected pill.
     let inkInverse: TokenColor
     /// Text and icons on `blue-vivid` fills and the accent gradient (5:1), in both themes.
@@ -115,8 +117,9 @@ extension Palette {
         lineStrong: TokenColor(dark: RGBA(0.1725, 0.1725, 0.1765, 1), light: RGBA(0.7686, 0.7686, 0.7686, 1)),
         ink: TokenColor(dark: RGBA(0.9255, 0.9255, 0.9255, 1), light: RGBA(0.0431, 0.0431, 0.0471, 1)),
         inkBody: TokenColor(dark: RGBA(0.8314, 0.8314, 0.8314, 1), light: RGBA(0.1333, 0.1333, 0.1373, 1)),
-        inkMuted: TokenColor(dark: RGBA(0.6078, 0.6078, 0.6078, 1), light: RGBA(0.3333, 0.3333, 0.3333, 1)),
-        inkFaint: TokenColor(dark: RGBA(0.5059, 0.5059, 0.5059, 1), light: RGBA(0.4000, 0.4000, 0.4000, 1)),
+        inkMuted: TokenColor(dark: RGBA(0.6588, 0.6588, 0.6588, 1), light: RGBA(0.3333, 0.3333, 0.3333, 1)),
+        inkFaint: TokenColor(dark: RGBA(0.5490, 0.5490, 0.5490, 1), light: RGBA(0.4000, 0.4000, 0.4000, 1)),
+        inkQuiet: TokenColor(dark: RGBA(0.4902, 0.4902, 0.4902, 1), light: RGBA(0.4392, 0.4392, 0.4392, 1)),
         inkInverse: TokenColor(dark: RGBA(0.0392, 0.0392, 0.0431, 1), light: RGBA(0.9569, 0.9569, 0.9569, 1)),
         inkOnAccent: TokenColor(dark: RGBA(1.0000, 1.0000, 1.0000, 1), light: RGBA(1.0000, 1.0000, 1.0000, 1)),
         inkOnSignal: TokenColor(dark: RGBA(0.0667, 0.0667, 0.0667, 1), light: RGBA(0.0667, 0.0667, 0.0667, 1)),
@@ -132,7 +135,7 @@ extension Palette {
         statusNeedsYou: TokenColor(dark: RGBA(1.0000, 0.4824, 0.1216, 1), light: RGBA(0.9176, 0.3451, 0.0471, 1)),
         statusYourTurn: TokenColor(dark: RGBA(0.2000, 1.0000, 0.5412, 1), light: RGBA(0.0863, 0.6392, 0.2902, 1)),
         statusError: TokenColor(dark: RGBA(1.0000, 0.2392, 0.3412, 1), light: RGBA(0.9373, 0.2667, 0.2667, 1)),
-        statusIdle: TokenColor(dark: RGBA(0.5059, 0.5059, 0.5059, 1), light: RGBA(0.4000, 0.4000, 0.4000, 1)),
+        statusIdle: TokenColor(dark: RGBA(0.5490, 0.5490, 0.5490, 1), light: RGBA(0.4000, 0.4000, 0.4000, 1)),
         termBlack: TokenColor(dark: RGBA(0.0392, 0.0392, 0.0431, 1), light: RGBA(0.0431, 0.0431, 0.0471, 1)),
         termRed: TokenColor(dark: RGBA(1.0000, 0.2392, 0.3412, 1), light: RGBA(0.8118, 0.0588, 0.1804, 1)),
         termGreen: TokenColor(dark: RGBA(0.2000, 1.0000, 0.5412, 1), light: RGBA(0.0000, 0.4784, 0.1529, 1)),

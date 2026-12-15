@@ -206,18 +206,22 @@ impl TicketsView {
                         div()
                             .text_scale(text::LABEL)
                             .line_height(px(text::LABEL.line_height))
-                            .text_color(theme::color(color::INK))
+                            .text_color(chrome::row_name(false))
                             .child(ticket.title.clone()),
                     )
-                    // The id small and faint under the title, a step under its status's heading.
+                    // The id small and quiet under the title, a step under its status's heading.
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(len(space::SPACE_2))
                             .text_scale(text::MICRO)
-                            .text_color(theme::color(color::INK_FAINT))
-                            .child(ticket.key().to_owned())
+                            .child(
+                                div()
+                                    .text_color(chrome::row_quiet())
+                                    .group_hover(group.clone(), |s| s.text_color(chrome::row_quiet_lit()))
+                                    .child(ticket.key().to_owned()),
+                            )
                             .when(running, |line| {
                                 line.child(
                                     div()

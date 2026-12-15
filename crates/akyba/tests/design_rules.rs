@@ -119,6 +119,38 @@ fn colours_come_from_the_tokens() {
 }
 
 #[test]
+fn a_lists_names_and_quiet_words_have_one_colour() {
+    // A view never picks the greys itself: `chrome::row_name` leads a row, `chrome::row_quiet`
+    // steps back in it. Both, and the two inks they choose between, are named in chrome.rs alone.
+    let picks = ["color::INK_QUIET", "{ color::INK } else { color::INK_BODY }"];
+    let found = breaks(|file, line| file != "chrome.rs" && picks.iter().any(|pick| line.contains(pick)));
+    assert!(found.is_empty(), "write `chrome::row_name(selected)` or `chrome::row_quiet()`:\n{}", found.join("\n"));
+    // Every list's rows are named by it.
+    let lists = [
+        "files_view.rs",
+        "changes_view.rs",
+        "tickets_view.rs",
+        "ticket_picker.rs",
+        "pull_requests_view.rs",
+        "sessions_view.rs",
+        "history_view.rs",
+        "routines_view.rs",
+        "worktrees_view.rs",
+        "cleanup_view.rs",
+        "queue_view.rs",
+        "clone_view.rs",
+        "palette.rs",
+        "menu.rs",
+    ];
+    let lines = lines();
+    let without: Vec<&str> = lists
+        .into_iter()
+        .filter(|list| !lines.iter().any(|(file, _, line)| file == list && line.contains("chrome::row_name(")))
+        .collect();
+    assert!(without.is_empty(), "these lists name their rows without `chrome::row_name`: {without:?}");
+}
+
+#[test]
 fn no_view_asks_which_theme_is_on() {
     // A component reads the theme's description (`chrome::look()`); it never compares names.
     let found =

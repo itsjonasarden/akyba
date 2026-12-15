@@ -107,10 +107,10 @@ private struct TicketRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(ticket.title)
                     .textStyle(.name)
-                    .foregroundStyle(theme.palette.ink.color)
+                    .foregroundStyle(theme.palette.rowName())
                     .lineLimit(2)
                 HStack(spacing: Spacing.chip) {
-                    Text(ticket.key)
+                    Text(ticket.key).foregroundStyle(theme.palette.rowQuiet)
                     Text(verbatim: "·")
                     Text(ticket.status)
                 }

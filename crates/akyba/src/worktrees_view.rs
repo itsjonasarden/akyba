@@ -385,7 +385,7 @@ impl WorktreesView {
                         div()
                             .text_scale(text::BODY)
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme::color(color::INK))
+                            .text_color(chrome::row_name(false))
                             .truncate()
                             .child(folder_name(&row.worktree.path)),
                     )

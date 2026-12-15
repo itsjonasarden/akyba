@@ -673,12 +673,7 @@ impl ChangesView {
                     .flex_1()
                     .min_w_0()
                     .gap(len(space::SPACE_2))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(theme::color(if selected { color::INK } else { color::INK_BODY }))
-                            .child(name),
-                    )
+                    .child(div().flex_none().text_color(chrome::row_name(selected)).child(name))
                     .child(div().min_w_0().truncate().text_color(theme::color(color::INK_FAINT)).child(folder)),
             )
             .child(stats(file.additions(), file.deletions()))

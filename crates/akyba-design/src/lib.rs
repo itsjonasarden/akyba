@@ -395,6 +395,46 @@ mod tests {
         }
     }
 
+    /// The contrast written beside each ink in tokens.json is what its colours measure.
+    #[test]
+    fn the_inks_say_their_contrast_as_it_is() {
+        let tokens: serde_json::Value =
+            serde_json::from_str(include_str!("../../../design/tokens.json")).expect("the tokens");
+        let usage = |name: &str| {
+            let tokens = tokens["color"]["tokens"].as_array().expect("the colours");
+            let token = tokens.iter().find(|token| token["name"] == name).expect("the ink");
+            token["usage"].as_str().expect("its usage").to_owned()
+        };
+        let inks = [
+            ("ink-body", color::INK_BODY),
+            ("ink-muted", color::INK_MUTED),
+            ("ink-faint", color::INK_FAINT),
+            ("ink-quiet", color::INK_QUIET),
+        ];
+        for (name, ink) in inks {
+            let on = |appearance| {
+                [color::SURFACE, color::SURFACE_RAISED, color::CONTROL, color::GROUND]
+                    .map(|ground| {
+                        let ratio = contrast(ink.of("cyberdeck", appearance), ground.of("cyberdeck", appearance));
+                        format!("{ratio:.1}")
+                    })
+                    .join(", ")
+            };
+            let (dark, light) = (on(Appearance::Dark), on(Appearance::Light));
+            let said = format!("On surface, surface-raised, control and ground: dark {dark}; light {light}.");
+            assert!(usage(name).contains(&said), "{name} in design/tokens.json should say: {said}");
+        }
+    }
+
+    /// The quietest words are still text on `surface`, the only ground they're drawn on.
+    #[test]
+    fn quiet_text_reaches_four_and_a_half_to_one_on_the_surface() {
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            let quiet = color::INK_QUIET.of("cyberdeck", appearance);
+            assert!(contrast(quiet, color::SURFACE.of("cyberdeck", appearance)) >= 4.5, "{appearance:?}");
+        }
+    }
+
     #[test]
     fn the_type_scale_comes_from_the_tokens() {
         assert!((text::LABEL.size - 13.0).abs() < f32::EPSILON);

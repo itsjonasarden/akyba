@@ -2161,8 +2161,9 @@ impl Workspace {
         let open = self.section_open("pull-requests");
         // A pull request is its title and a line under it.
         let rows = f32::from(u8::try_from(count.unwrap_or(1).clamp(1, 8)).unwrap_or(8));
-        let header = chrome::section_header("pull-requests-section", open, "Pull requests", count)
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_section("pull-requests", cx)));
+        let header =
+            chrome::section_header("pull-requests-section", open, "Pull requests", chrome::row_name(false), count)
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_section("pull-requests", cx)));
         div()
             .flex()
             .flex_none()
@@ -8218,10 +8219,11 @@ impl Workspace {
                 Self::ask_group_name(String::new(), Self::go_to_group, window, cx);
             }),
         );
-        let header = chrome::section_header("groups-header", open, "Groups", Some(rows.len()))
-            .child(div().flex_1())
-            .child(add)
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_section("groups", cx)));
+        let header =
+            chrome::section_header("groups-header", open, "Groups", theme::color(color::INK_MUTED), Some(rows.len()))
+                .child(div().flex_1())
+                .child(add)
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_section("groups", cx)));
         chrome::group_list(header, open.then_some(rows)).into_any_element()
     }
 
@@ -8581,10 +8583,11 @@ impl Workspace {
                 this.ask_remote_group(window, cx);
             }),
         );
-        let header = chrome::section_header("groups-header", open, "Groups", Some(rows.len()))
-            .child(div().flex_1())
-            .child(add)
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_section("groups", cx)));
+        let header =
+            chrome::section_header("groups-header", open, "Groups", theme::color(color::INK_MUTED), Some(rows.len()))
+                .child(div().flex_1())
+                .child(add)
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_section("groups", cx)));
         chrome::group_list(header, open.then_some(rows)).into_any_element()
     }
 

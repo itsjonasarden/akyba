@@ -546,10 +546,13 @@ impl FilesView {
         };
         // A closed folder with changes beneath it gets a quiet dot, so nothing hides in it.
         let changed_inside = row.is_dir && !row.expanded && git::has_changes_under(&self.changes, &row.path);
+        // What git ignores (build output, node_modules, local env files) is listed, but its name,
+        // icon and chevron step back, so it reads as scenery.
+        let quiet = row.ignored && !selected;
         let name_color = match state {
-            _ if selected => color::INK,
-            Some(FileState::Deleted) => color::INK_FAINT,
-            _ => color::INK_MUTED,
+            _ if quiet => chrome::row_quiet(),
+            Some(FileState::Deleted) if !selected => theme::color(color::INK_FAINT),
+            _ => chrome::row_name(selected),
         };
         let icon = match (row.is_dir, row.expanded) {
             (true, true) => FileIcon::Icon("folder-open"),
@@ -568,20 +571,22 @@ impl FilesView {
             .rounded(theme::corner(radius::RADIUS_SM))
             .cursor_pointer()
             .text_scale(text::LABEL)
-            .text_color(theme::color(name_color))
-            // What git ignores (build output, node_modules, local env files) is listed, but the
-            // whole row steps back, icon and all, so it reads as scenery.
-            .when(row.ignored && !selected, |row| row.opacity(0.45))
+            .text_color(name_color)
             .when(selected, |row| row.bg(theme::fill_pressed()))
-            .when(!selected, |row| row.hover(|s| s.bg(theme::fill_hover())))
+            .when(!selected, |row| {
+                row.hover(move |s| {
+                    let s = s.bg(theme::fill_hover());
+                    if quiet { s.text_color(chrome::row_quiet_lit()) } else { s }
+                })
+            })
             .child(div().w(px(12.)).flex_none().when(row.is_dir, |slot| {
                 slot.child(chrome::icon(
                     if row.expanded { "chevron-down" } else { "chevron-right" },
                     icon::SM,
-                    theme::color(color::INK_FAINT),
+                    if quiet { chrome::row_quiet() } else { theme::color(color::INK_FAINT) },
                 ))
             }))
-            .child(render_icon(icon))
+            .child(render_icon(icon, if quiet { chrome::row_quiet() } else { theme::color(color::INK_MUTED) }))
             .child(div().flex_1().min_w_0().truncate().child(row.name.clone()))
             .children(state.map(|state| {
                 div()
@@ -632,8 +637,7 @@ impl FilesView {
 
 /// A file's mark: a Lucide icon, or a language's letters in a small square (filled for code,
 /// outlined for configuration formats), the icon's size and colour either way.
-fn render_icon(icon: FileIcon) -> AnyElement {
-    let tint = theme::color(color::INK_MUTED);
+fn render_icon(icon: FileIcon, tint: gpui_kit::Hsla) -> AnyElement {
     let letters = |text: &'static str, filled: bool| {
         div()
             .flex_none()

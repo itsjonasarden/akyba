@@ -128,7 +128,7 @@ fn render_row(workspace: &WeakEntity<Workspace>, row: Row) -> impl IntoElement {
                         // split the name from where it works.
                         .line_height(px(text::LABEL.line_height))
                         .child(
-                            div().font_weight(FontWeight::MEDIUM).text_color(theme::color(color::INK)).child(row.name),
+                            div().font_weight(FontWeight::MEDIUM).text_color(chrome::row_name(false)).child(row.name),
                         )
                         .children(what.map(|what| div().text_color(theme::color(color::INK_MUTED)).child(what))),
                 )
