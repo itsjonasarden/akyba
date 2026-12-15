@@ -19,9 +19,11 @@ struct TailnetCard: View {
             case .needsLogin(let url):
                 Button(String(localized: "Sign in to Tailscale")) { openURL(url) }
                     .buttonStyle(.akybaPrimary)
+                    .padding(.top, Spacing.overButtons - Spacing.iconGap)
             case .failed:
                 Button(String(localized: "Try again")) { tailnet.start() }
                     .buttonStyle(.akyba)
+                    .padding(.top, Spacing.overButtons - Spacing.iconGap)
             default:
                 EmptyView()
             }

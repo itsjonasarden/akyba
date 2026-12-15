@@ -574,7 +574,8 @@ private struct AnswerCard: View {
                     .textStyle(.body, strong: true)
                     .foregroundStyle(theme.palette.ink.color)
                 Button(String(localized: "Try again")) { session.message(String(localized: "Try again."), to: pane.id) }
-                    .buttonStyle(.akybaPrimary)            }
+                    .buttonStyle(.akybaPrimary)
+                    .padding(.top, Spacing.overButtons - Spacing.iconGap)            }
         }
         // One inset all round, so the title and the answers share an edge; a line's own room above its
         // capitals would make the top look deeper than the sides, so words on top give it back.
