@@ -280,6 +280,7 @@ private struct ToolRow: View {
 /// italics and links within lines.
 struct MarkdownText: View {
     @Environment(\.theme) private var theme
+    @Environment(\.legibilityWeight) private var legibility
     let text: String
 
     var body: some View {
@@ -316,7 +317,7 @@ struct MarkdownText: View {
     @ViewBuilder private func view(_ block: Block, widest: String) -> some View {
         switch block {
         case .heading(let words):
-            inline(words).textStyle(.name).foregroundStyle(theme.palette.ink.color).padding(.top, Spacing.chip)
+            inline(words, in: .name).textStyle(.name).foregroundStyle(theme.palette.ink.color).padding(.top, Spacing.chip)
         case .paragraph(let words):
             inline(words).textStyle(.body).foregroundStyle(theme.palette.inkBody.color)
         case .bullet(let words, let marker, let depth):
@@ -344,7 +345,7 @@ struct MarkdownText: View {
         }
     }
 
-    private func inline(_ words: String) -> Text {
+    private func inline(_ words: String, in style: TextStyle = .body) -> Text {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         guard var attributed = try? AttributedString(markdown: words, options: options) else { return Text(words) }
         for run in attributed.runs where run.inlinePresentationIntent?.contains(.code) == true {
@@ -355,6 +356,13 @@ struct MarkdownText: View {
             if run.link == nil, Self.looksLikePath(words) {
                 attributed[run.range].link = Self.fileURL(words)
                 attributed[run.range].underlineStyle = .single
+            }
+        }
+        // With Bold Text the words around are as heavy as iOS makes bold ones: these go a step further.
+        if legibility == .bold {
+            for run in attributed.runs where run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true && run.inlinePresentationIntent?.contains(.code) != true {
+                attributed[run.range].inlinePresentationIntent = nil
+                attributed[run.range].font = .custom(theme.boldFontName, size: style.size, relativeTo: style.relativeTo)
             }
         }
         for run in attributed.runs where run.link != nil {
