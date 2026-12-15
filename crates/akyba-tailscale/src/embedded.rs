@@ -11,6 +11,9 @@ use super::State;
 
 #[expect(unsafe_code, reason = "libtailscale's C interface, linked by build.rs")]
 unsafe extern "C" {
+    /// Akyba's own addition (scripts/libtailscale/akyba.go).
+    #[link_name = "AkybaKeepLogsHere"]
+    fn keep_logs_here();
     fn tailscale_new() -> c_int;
     fn tailscale_set_dir(sd: c_int, dir: *const c_char) -> c_int;
     fn tailscale_set_hostname(sd: c_int, name: *const c_char) -> c_int;
@@ -63,6 +66,8 @@ impl Node {
             .spawn(move || super::copy_log(from_node, log))?;
         #[expect(unsafe_code, reason = "libtailscale's C interface; the strings outlive the calls")]
         let handle = unsafe {
+            // First: nothing is sent to Tailscale's log server, or said on Akyba's error output.
+            keep_logs_here();
             let handle = tailscale_new();
             tailscale_set_dir(handle, dir.as_ptr());
             tailscale_set_hostname(handle, name.as_ptr());

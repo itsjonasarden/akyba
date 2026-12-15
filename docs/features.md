@@ -358,6 +358,9 @@ account there, so use the same account on every device.
 The account is at the foot of the page, with Sign out. It takes this Mac off your Tailscale account; if
 Tailscale can't be reached, the page says how to finish there by hand.
 
+Akyba's Tailscale sends no logs to Tailscale. A company's network can be set to take only devices that
+do; the page then says so, and you sign out to use another account.
+
 ### On your phone
 
 The phone has Tailscale built in too, with no Tailscale app to install: Add a Mac signs it in once, in

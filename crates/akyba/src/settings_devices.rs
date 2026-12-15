@@ -60,6 +60,7 @@ impl SettingsView {
                 });
                 beside(again.into_iter().chain([cancel])).into_any_element()
             }
+            Connection::WantsLogs => self.sign_out_button().into_any_element(),
             Connection::On { .. } | Connection::Off | Connection::Failed(_) => self
                 .switch("devices-on", *connection != Connection::Off, |settings, on| settings.phone = on)
                 .into_any_element(),
@@ -110,8 +111,15 @@ impl SettingsView {
 
     /// The account, to sign out of, at the foot: seldom needed, and away from the switch.
     fn account(&self, account: &str) -> Row {
+        let words = "Sign out to use another account on this Mac.";
+        Row::new(Section::Devices, account.to_owned(), words, self.sign_out_button())
+            .icon("user")
+            .under("Tailscale account")
+    }
+
+    fn sign_out_button(&self) -> gpui_kit::Stateful<gpui_kit::Div> {
         let workspace = self.workspace();
-        let sign_out = chrome::row_button("devices-sign-out", "Sign out", false).on_click(move |_, window, cx| {
+        chrome::row_button("devices-sign-out", "Sign out", false).on_click(move |_, window, cx| {
             let workspace = workspace.clone();
             chrome::confirm(
                 "Sign out of Tailscale?",
@@ -125,10 +133,7 @@ impl SettingsView {
                 window,
                 cx,
             );
-        });
-        Row::new(Section::Devices, account.to_owned(), "Sign out to use another account on this Mac.", sign_out)
-            .icon("user")
-            .under("Tailscale account")
+        })
     }
 }
 
@@ -331,6 +336,7 @@ fn connection(on: bool, state: Option<&PhoneState>, known: bool) -> Connection {
             }
         }
         (_, Node::NeedsLogin { url: Some(_) }) => Connection::Connecting(Wait::SignIn),
+        (_, Node::WantsLogs) => Connection::WantsLogs,
         (_, Node::NeedsApproval) => Connection::Connecting(Wait::Approval),
         (_, Node::Running { account, .. }) => Connection::On { account: account.clone() },
     }
@@ -460,6 +466,7 @@ fn stand_in() -> Option<Page> {
         "connecting" => Page { connection: Connection::Connecting(Wait::SignIn), ..empty },
         "left-behind" => Page { connection: Connection::New, left_behind: Some("akyba-sam-s-macbook".into()), ..empty },
         "found" => Page { found: vec![studio(Ask::Not)], ..empty },
+        "wants-logs" => Page { connection: Connection::WantsLogs, ..empty },
         "adding" => Page { found: vec![studio(Ask::Waiting)], ..empty },
         _ => Page {
             asking: vec![Asking { client: 0, name: "Sam's iPad".into(), kind: Kind::Tablet, ago: 5 }],

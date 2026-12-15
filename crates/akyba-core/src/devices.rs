@@ -45,6 +45,8 @@ pub enum Connection {
     SignedOut,
     /// Connected before and switched off.
     Off,
+    /// The account's network takes only devices that send Tailscale their logs, and Akyba's doesn't.
+    WantsLogs,
     /// Switched on, but nothing can reach this Mac: why.
     Failed(String),
 }
@@ -84,6 +86,9 @@ impl Connection {
                                 Connect opens your browser to sign in again."
                 .into(),
             Self::Off => "Off. Your devices can't reach this Mac, and it can't reach your other Macs.".into(),
+            Self::WantsLogs => "This account's network only takes devices that send Tailscale their logs, and \
+                                Akyba's stay on this Mac. Sign out to use another account."
+                .into(),
             Self::Failed(why) => format!("Your devices can't connect right now: {why}."),
         }
     }

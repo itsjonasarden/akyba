@@ -24,6 +24,9 @@ pub enum State {
         name: String,
         ips: Vec<String>,
     },
+    /// Its tailnet keeps its devices' logs at Tailscale, and takes none that doesn't send them, as
+    /// Akyba's node doesn't.
+    WantsLogs,
     Stopped,
 }
 
@@ -59,6 +62,10 @@ impl State {
             name: Option<String>,
         }
         let Ok(status) = serde_json::from_str::<Status>(json) else { return Self::Starting };
+        // Tailscale then leaves a node that sends none where it was, never running.
+        if status.me.as_ref().is_some_and(|me| me.cap_map.as_ref().is_some_and(|can| can.contains_key(WANTS_LOGS))) {
+            return Self::WantsLogs;
+        }
         match status.backend_state.as_str() {
             "Running" => Self::Running {
                 account: status
@@ -96,7 +103,13 @@ struct Peer {
     user_id: i64,
     #[serde(default)]
     online: bool,
+    /// What its tailnet gives it and asks of it; only this device's own is told.
+    #[serde(default)]
+    cap_map: Option<std::collections::HashMap<String, serde_json::Value>>,
 }
+
+/// What a tailnet that collects its devices' logs (Tailscale's network flow logs) asks of each.
+const WANTS_LOGS: &str = "https://tailscale.com/cap/data-plane-audit-logs";
 
 /// Where the other Macs that may run Akyba are, from the node's status: named as Akyba names its
 /// nodes, on now, and signed in as the very same person. A tailnet can be shared, at work say, and
@@ -349,6 +362,16 @@ mod tests {
             }
         );
         assert_eq!(State::from_status(r#"{"BackendState":"NeedsMachineAuth"}"#), State::NeedsApproval);
+        assert_eq!(
+            State::from_status(
+                r#"{"BackendState":"Starting","Self":{"CapMap":{"https://tailscale.com/cap/data-plane-audit-logs":null}}}"#
+            ),
+            State::WantsLogs
+        );
+        assert_eq!(
+            State::from_status(r#"{"BackendState":"NeedsMachineAuth","Self":{"CapMap":{"funnel":[]}}}"#),
+            State::NeedsApproval
+        );
         assert_eq!(State::from_status("{}"), State::Starting);
         assert_eq!(State::from_status("not json"), State::Starting);
     }

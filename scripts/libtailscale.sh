@@ -20,6 +20,11 @@ fi
 git -C "$src" fetch --quiet origin "$COMMIT" 2>/dev/null || true
 git -C "$src" checkout --quiet "$COMMIT"
 
+# What Akyba adds to it (no logs sent to Tailscale, none on the error output), for these builds alone:
+# the checkout is the iPhone app's too. ts_omit_logtail leaves out the part that keeps and sends them.
+trap 'rm -f "$src/akyba.go"' EXIT
+cp "$root/scripts/libtailscale/akyba.go" "$src/akyba.go"
+
 for arch in $archs; do
   case "$arch" in
     arm64) goarch=arm64 ;;
@@ -32,7 +37,7 @@ for arch in $archs; do
     cd "$src"
     GOOS=darwin GOARCH=$goarch CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=$MACOS_MIN \
       CGO_CFLAGS="-arch $arch -mmacos-version-min=$MACOS_MIN" CGO_LDFLAGS="-arch $arch -mmacos-version-min=$MACOS_MIN" \
-      go build -buildmode=c-archive -trimpath -ldflags="-s -w" -o "$out/libtailscale.a"
+      go build -tags ts_omit_logtail -buildmode=c-archive -trimpath -ldflags="-s -w" -o "$out/libtailscale.a"
   )
   echo "libtailscale for $arch: $out/libtailscale.a"
 done

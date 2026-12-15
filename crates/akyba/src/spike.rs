@@ -98,8 +98,8 @@
 //!   (`AKYBA_REMOTE_PANE=focus|menu|close|open:src/a.ts|changes|repo-menu|issues|waiting|new-agent|start:fix-login` then
 //!   focuses its first pane, opens its ⋯, asks to close it, opens that file in the editor, reviews its first change, opens the repo's ⋯, opens Your issues, opens Waiting for you, opens New agent, or starts named work there); `AKYBA_MACHINE_CARD=1` opens the first linked Mac's card;
 //!   `AKYBA_FAKE_NEARBY=Office:akyba-office.acme.ts.net` lists made-up Macs on the network.
-//! - `AKYBA_FAKE_DEVICES=new|connecting|slow|failed|signed-out|off|left-behind|found|adding|refused|connected` draws Settings → Devices
-//!   at that moment with made-up devices (`AKYBA_DEVICES_CODE=1` opens the QR code in its row).
+//! - `AKYBA_FAKE_DEVICES=new|connecting|slow|failed|signed-out|off|left-behind|wants-logs|found|adding|refused|allowed|
+//!   allowed-adding|connected` draws Settings → Devices at that moment with made-up devices (`AKYBA_DEVICES_CODE=1` opens the QR code in its row).
 //! - `AKYBA_TAILNET_CONTROL=http://127.0.0.1:9000` signs Akyba's Tailscale node in to a stand-in for
 //!   Tailscale's servers on this Mac instead (a debug build with the `tailscale` feature), and visits
 //!   its sign-in page as the person would; `AKYBA_TAILNET=acme` only pretends a tailnet runs.
