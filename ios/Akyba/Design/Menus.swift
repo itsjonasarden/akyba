@@ -295,7 +295,8 @@ private struct MenuRows: View {
                     } label: {
                         // The one showing sits on the pressed tone, as a chosen row does on the Mac.
                         PaneRow(pane: pane, selected: current)
-                            .background(Rectangle().fill(current ? Color.tone(Tone.pressed) : .clear))
+                            // In a sheet it runs to the screen's edges, past a sideways phone's island.
+                            .background(current ? Color.tone(Tone.pressed) : .clear, ignoresSafeAreaEdges: edge == 0 ? .horizontal : [])
                             .accessibilityAddTraits(current ? .isSelected : [])
                     }
                     .buttonStyle(.plain)
