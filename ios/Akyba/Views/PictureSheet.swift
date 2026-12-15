@@ -74,7 +74,8 @@ private struct ZoomableImage: UIViewRepresentable {
     @Binding var zoomed: Bool
 
     func makeUIView(context: Context) -> UIScrollView {
-        let scroll = UIScrollView()
+        let scroll = FittingScrollView()
+        scroll.laidOut = { [weak coordinator = context.coordinator] in coordinator?.layout($0) }
         scroll.delegate = context.coordinator
         scroll.minimumZoomScale = 1
         scroll.maximumZoomScale = 6
@@ -96,7 +97,6 @@ private struct ZoomableImage: UIViewRepresentable {
 
     func updateUIView(_ scroll: UIScrollView, context: Context) {
         context.coordinator.zoomed = $zoomed
-        context.coordinator.layout(scroll)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(zoomed: $zoomed) }
@@ -145,6 +145,17 @@ private struct ZoomableImage: UIViewRepresentable {
                 scroll.zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height), animated: true)
             }
         }
+    }
+}
+
+/// Says when it has a size: SwiftUI's own update comes before it has one, and a picture fitted then
+/// opened at its full size, cut off.
+private final class FittingScrollView: UIScrollView {
+    var laidOut: ((UIScrollView) -> Void)?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        laidOut?(self)
     }
 }
 
