@@ -87,6 +87,10 @@ const STOPS: [Stop; 11] = [
 /// The simulator stop is about Xcode's simulators: it shows only on a Mac that has Xcode.
 const SIMULATOR_STOP: &str = "pane-menu";
 
+/// The grid of panes: while it's drawn, the pane's stop is one of the tour's, wherever the pane is
+/// scrolled to.
+pub const GRID: &str = "grid";
+
 /// How the outline meets a part: on the part's own edge (a card's, a button's), or 4px round a
 /// part with no edge of its own (the tabs, the counts).
 #[derive(Clone, Copy)]
@@ -112,6 +116,8 @@ thread_local! {
     /// Each window's frame, counted as the tour's layer is built.
     static FRAMES: RefCell<HashMap<WindowId, u64>> = RefCell::new(HashMap::new());
     static TOUR: Cell<Option<Showing>> = const { Cell::new(None) };
+    /// The stop the pane was last brought into view for, by when the tour came to it.
+    static BROUGHT: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
     /// The hints seen, read once from settings.
     static SEEN: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
 }
@@ -179,6 +185,14 @@ pub fn key(key: &str, window: &mut Window) -> bool {
     false
 }
 
+/// Whether the tour just came to the pane's stop in `window`: the grid scrolls it into view, once.
+pub fn wants_pane(window: &Window) -> bool {
+    let Some(showing) = showing_in(window).filter(|showing| STOPS[showing.stop].target == Some("pane")) else {
+        return false;
+    };
+    BROUGHT.replace(Some(showing.since)) != Some(showing.since)
+}
+
 fn stop(window: &mut Window) {
     TOUR.set(None);
     window.refresh();
@@ -208,7 +222,8 @@ fn available(window: WindowId) -> Vec<usize> {
         .enumerate()
         .filter(|(_, stop)| match stop.target {
             Some(SIMULATOR_STOP) if !has_xcode() => false,
-            None | Some("pane") => true,
+            None => true,
+            Some("pane") => drawn(window, GRID, now).is_some(),
             Some(key) => drawn(window, key, now).is_some(),
         })
         .map(|(index, _)| index)
@@ -344,6 +359,12 @@ pub fn overlay(window: &mut Window) -> Option<AnyElement> {
     let lit = match key {
         Some(key) => {
             let Some(drawn) = drawn(id, key, now) else {
+                // The pane is on its way into view. One that doesn't come is passed over: the tour
+                // never holds the keys without showing.
+                if showing.since.elapsed() >= std::time::Duration::from_secs(1) {
+                    let next = on.iter().copied().find(|stop| *stop > showing.stop);
+                    TOUR.set(next.map(|stop| Showing { stop, since: std::time::Instant::now(), ..showing }));
+                }
                 window.request_animation_frame();
                 return None;
             };

@@ -8065,6 +8065,7 @@ impl Workspace {
         let edges = self.render_hidden_calls(cx);
         div()
             .relative()
+            .child(crate::tour::on_panel(crate::tour::GRID))
             .flex()
             .flex_1()
             .min_h_0()
@@ -8132,9 +8133,15 @@ impl Workspace {
 
     /// Scrolls the grid so the focused pane is wholly in sight, when it isn't.
     fn reveal_focused(&mut self, cx: &mut Context<Self>) {
-        let Some(focused) = self.layout.focused else { return };
+        if let Some(focused) = self.layout.focused {
+            self.reveal_pane(focused, cx);
+        }
+    }
+
+    /// Scrolls the grid so `pane` is wholly in sight, when it isn't.
+    fn reveal_pane(&mut self, pane: CellId, cx: &mut Context<Self>) {
         let geometry = self.grid_geometry(cx);
-        let Some(span) = geometry.span_of(focused) else { return };
+        let Some(span) = geometry.span_of(pane) else { return };
         if let Some(to) = grid_scroll::reveal(span, geometry.scroll, geometry.viewport, geometry.max) {
             self.glide_grid(to, cx);
         }
