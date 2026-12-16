@@ -29,6 +29,12 @@ pub struct AppView {
 impl AppView {
     pub fn new(project: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut view = Self { workspace: None, setup: None, focus: cx.focus_handle() };
+        // Files with unsaved changes are asked about before the window closes.
+        let this = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            let workspace = this.upgrade().and_then(|view| view.read(cx).workspace.clone());
+            workspace.is_none_or(|workspace| crate::workspace::may_close(&workspace, window, cx))
+        });
         spike::start_window(window, cx);
         match project {
             Some(project) => view.open(&project, window, cx),
@@ -58,19 +64,36 @@ impl AppView {
         cx.notify();
     }
 
+    /// Opens what setup picked, unless it's `same` as what's open, and shows setup its workspace.
+    fn open_from_setup(&mut self, project: &Path, same: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !same {
+            self.open(project, window, cx);
+        }
+        if let (Some((setup, _)), Some(workspace)) = (&self.setup, &self.workspace) {
+            let workspace = workspace.downgrade();
+            setup.update(cx, |setup, _| setup.opened(workspace));
+        }
+    }
+
     fn setup_said(&mut self, event: &crate::onboarding::SetupEvent, window: &mut Window, cx: &mut Context<Self>) {
         use crate::onboarding::SetupEvent;
         match event {
             SetupEvent::Open(project) => {
                 let same =
                     self.workspace.as_ref().is_some_and(|workspace| workspace.read(cx).root() == project.as_path());
-                if !same {
-                    self.open(project, window, cx);
+                let files = match &self.workspace {
+                    Some(workspace) if !same => workspace.read(cx).unsaved_files(cx),
+                    _ => Vec::new(),
+                };
+                if files.is_empty() {
+                    self.open_from_setup(project, same, window, cx);
+                    return;
                 }
-                if let (Some((setup, _)), Some(workspace)) = (&self.setup, &self.workspace) {
-                    let workspace = workspace.downgrade();
-                    setup.update(cx, |setup, _| setup.opened(workspace));
-                }
+                let (this, project) = (cx.weak_entity(), project.clone());
+                let open = move |window: &mut Window, cx: &mut gpui_kit::App| {
+                    let _ = this.update(cx, |this, cx| this.open_from_setup(&project, same, window, cx));
+                };
+                crate::unsaved::ask(files, false, open, window, cx);
             }
             SetupEvent::Done | SetupEvent::Skipped => {
                 // Seen: it doesn't show on its own again.

@@ -44,7 +44,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!("new-file", "New file", "Everyday", ["cmd-n"], NewFile),
     shortcut!("new-folder", "New folder", "Everyday", ["cmd-alt-n"], NewFolder),
     shortcut!("save", "Save the file", "Everyday", ["cmd-s"], SaveFile),
-    shortcut!("close-tab", "Close the pane", "Everyday", ["cmd-w"], CloseTab),
+    shortcut!("close-tab", "Close the pane, or the file you type in", "Everyday", ["cmd-w"], CloseTab),
     shortcut!("open-project", "Add a repository", "Everyday", ["cmd-o"], OpenProject),
     shortcut!("settings", "Settings", "Everyday", ["cmd-,"], OpenSettings),
     shortcut!("split-right", "Split right", "Everyday", ["cmd-d"], SplitRight),

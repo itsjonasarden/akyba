@@ -48,7 +48,7 @@ use gpui_kit::{
 use crate::changes_view::{ChangesEvent, ChangesView};
 use crate::chrome;
 use crate::clickup;
-use crate::editor_view::EditorView;
+use crate::editor_view::{CloseFile, EditorView};
 use crate::files_view::{FilesEvent, FilesView};
 use crate::menu;
 use crate::review_comments::{SendToAgent, Touched};
@@ -59,6 +59,7 @@ use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 use crate::tickets_view::TicketsView;
 use crate::tracker;
+use crate::unsaved::{self, Unsaved};
 use crate::{dock, github, menu_bar, notify, palette, settings_view, ticket_picker};
 use akyba_core::linked_actions::{self, Meant};
 use akyba_design::icon;
@@ -667,6 +668,8 @@ pub struct Workspace {
     remote_keyboard: Option<String>,
     /// The linked Mac's repo's tree, changes and editor, while it shows.
     linked: Option<LinkedRoot>,
+    /// Linked Macs' repos shown before, kept while files in their editors have unsaved changes.
+    linked_aside: Vec<LinkedRoot>,
     /// The linked Mac's group showing, by its id; none: its Ungrouped.
     remote_group: Option<String>,
     /// What's said under the linked Mac's pane in front, and what takes it away after a moment.
@@ -684,7 +687,7 @@ struct LinkedRoot {
     pull_requests: Entity<crate::pull_requests_view::PullRequestsView>,
     /// The branch checked out there, once its git state has said.
     branch: Option<String>,
-    _events: [Subscription; 3],
+    _events: [Subscription; 5],
     /// Hands what the other Mac says about the root to the views.
     _news: Task<()>,
 }
@@ -1220,15 +1223,60 @@ thread_local! {
     static WORKING: std::cell::RefCell<HashMap<gpui_kit::WindowId, usize>> = std::cell::RefCell::new(HashMap::new());
 }
 
-/// Quits, asking first while agents work (Settings → General → Ask before quitting).
+/// Quits, asking first about files with unsaved changes in any window, then while agents work.
 pub fn quit_asking(cx: &mut gpui_kit::App) {
+    // A shortcut or a menu's line gets here while its window is being updated: the question waits
+    // until it's free.
+    cx.defer(|cx| {
+        let open = all();
+        let files: Vec<Unsaved> = open.iter().flat_map(|(_, workspace)| workspace.read(cx).unsaved_files(cx)).collect();
+        let front = cx.active_window().filter(|front| open.iter().any(|(window, _)| window == front));
+        let Some(window) = front.or_else(|| open.first().map(|(window, _)| *window)).filter(|_| !files.is_empty())
+        else {
+            return quit_asking_agents(cx);
+        };
+        // Quit from the Dock or the menu bar, Akyba may be behind: the question would go unseen.
+        let forward = !crate::spike::is_automated();
+        if forward {
+            cx.activate(true);
+        }
+        let _ = window.update(cx, |_, window, cx| {
+            if forward {
+                window.activate_window();
+            }
+            unsaved::ask(files, false, |_, cx| cx.defer(quit_asking_agents), window, cx);
+        });
+    });
+}
+
+/// Whether `window` can close now. With unsaved changes in it, it asks, and closes once answered.
+pub fn may_close(workspace: &Entity<Workspace>, window: &mut Window, cx: &mut gpui_kit::App) -> bool {
+    let files = workspace.read(cx).unsaved_files(cx);
+    if files.is_empty() {
+        return true;
+    }
+    unsaved::ask(
+        files,
+        false,
+        |window, _| {
+            unsaved::count(window, 0);
+            window.remove_window();
+        },
+        window,
+        cx,
+    );
+    false
+}
+
+/// Quits, asking first while agents work (Settings → General → Ask before quitting).
+fn quit_asking_agents(cx: &mut gpui_kit::App) {
     let working: usize = WORKING.with_borrow(|working| working.values().sum());
     if working == 0 || !crate::settings::load().ask_before_quitting {
-        cx.quit();
+        unsaved::quit(cx);
         return;
     }
     let Some(window) = cx.active_window().or_else(|| cx.windows().first().copied()) else {
-        cx.quit();
+        unsaved::quit(cx);
         return;
     };
     let question = if working == 1 {
@@ -1246,7 +1294,7 @@ pub fn quit_asking(cx: &mut gpui_kit::App) {
         );
         cx.spawn(async move |cx| {
             if answer.await == Ok(0) {
-                cx.update(|cx| cx.quit());
+                cx.update(unsaved::quit);
             }
         })
         .detach();
@@ -1846,6 +1894,7 @@ impl Workspace {
             remote_maximized: None,
             remote_keyboard: None,
             linked: None,
+            linked_aside: Vec::new(),
             remote_group: None,
             linked_words: None,
             check_runs: HashMap::new(),
@@ -2698,15 +2747,106 @@ impl Workspace {
                 }
             }
         }
+        // Files being edited go with the panes.
+        if let Some(editor) = self.editors.remove(group) {
+            let unsaved = editor.update(cx, EditorView::take_unsaved);
+            let repo = self.repo_of_group(group);
+            if !unsaved.is_empty() {
+                let into = if repo == self.page {
+                    self.editor.clone()
+                } else {
+                    self.editors.entry(repo).or_insert_with(|| Self::new_editor(window, cx)).clone()
+                };
+                into.update(cx, |editor, cx| editor.adopt(unsaved, cx));
+            }
+        }
         self.groups.retain(|known| known.key != group);
         self.after_layout_change(window, cx);
+    }
+
+    /// The files with unsaved changes in every editor of the window, those out of sight too.
+    pub fn unsaved_files(&self, cx: &gpui_kit::App) -> Vec<Unsaved> {
+        let here = std::iter::once((&self.editor, self.root.clone()))
+            .chain(self.editors.iter().map(|(group, editor)| (editor, self.repo_of_group(group))));
+        let there =
+            self.linked.iter().chain(&self.linked_aside).map(|linked| (&linked.editor, PathBuf::from(&linked.root)));
+        here.chain(there).flat_map(|(editor, root)| Self::unsaved_in(editor, &root, cx)).collect()
+    }
+
+    fn unsaved_in(editor: &Entity<EditorView>, root: &Path, cx: &gpui_kit::App) -> Vec<Unsaved> {
+        let unsaved = editor.read(cx).unsaved(cx).into_iter();
+        unsaved.map(|(file, name)| Unsaved { editor: editor.clone(), file, name, root: root.to_owned() }).collect()
+    }
+
+    /// Keeps count of them, for macOS asking whether Akyba may quit.
+    fn count_unsaved(&self, window: &Window, cx: &gpui_kit::App) {
+        unsaved::count(window, self.unsaved_files(cx).len());
+    }
+
+    /// Closes a file open in `editor`, asking first when it has unsaved changes.
+    fn close_file(
+        &mut self,
+        editor: &Entity<EditorView>,
+        file: gpui_kit::EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let files: Vec<Unsaved> =
+            self.unsaved_files(cx).into_iter().filter(|open| open.editor == *editor && open.file == file).collect();
+        if files.is_empty() {
+            editor.update(cx, |editor, cx| editor.close(file, window, cx));
+            return;
+        }
+        let editor = editor.clone();
+        let close = move |window: &mut Window, cx: &mut gpui_kit::App| {
+            editor.update(cx, |editor, cx| editor.close(file, window, cx));
+        };
+        unsaved::ask(files, self.settings.format_on_save, close, window, cx);
+    }
+
+    /// Closes the file being typed in, if one is; ⌘W is a pane's otherwise.
+    fn close_typed_in(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let editor = self.editor().clone();
+        let Some(file) = editor.read(cx).typed_in(window, cx) else { return false };
+        self.close_file(&editor, file, window, cx);
+        true
+    }
+
+    /// Takes a repo out of the window's list, asking first about files of its with unsaved changes.
+    fn close_project(&mut self, project: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if self.projects.len() < 2 {
+            return;
+        }
+        let files: Vec<Unsaved> = self
+            .groups_of(project)
+            .iter()
+            .filter_map(|group| if *group == self.page { Some(&self.editor) } else { self.editors.get(group) })
+            .flat_map(|editor| Self::unsaved_in(editor, project, cx))
+            .collect();
+        if files.is_empty() {
+            self.remove_project(project, window, cx);
+            return;
+        }
+        let (workspace, project) = (cx.weak_entity(), project.to_owned());
+        let close = move |window: &mut Window, cx: &mut gpui_kit::App| {
+            let _ = workspace.update(cx, |this, cx| this.remove_project(&project, window, cx));
+        };
+        unsaved::ask(files, self.settings.format_on_save, close, window, cx);
     }
 
     /// An editor panel, for a repo's open files. The panel can take the grid's room; the workbench
     /// follows its changes.
     fn new_editor(window: &mut Window, cx: &mut Context<Self>) -> Entity<EditorView> {
         let editor = cx.new(|_| EditorView::default());
-        cx.observe(&editor, |_, _, cx| cx.notify()).detach();
+        cx.observe_in(&editor, window, |this, _, window, cx| {
+            this.count_unsaved(window, cx);
+            cx.notify();
+        })
+        .detach();
+        cx.subscribe_in(&editor, window, |this, editor, event: &CloseFile, window, cx| {
+            this.close_file(editor, event.0, window, cx);
+        })
+        .detach();
         // Review comments go to the agent working where the changes are.
         cx.subscribe_in(&editor, window, |this, _, event: &SendToAgent, window, cx| {
             this.send_to_agent(&event.repo, &event.message, window, cx);
@@ -2770,6 +2910,8 @@ impl Workspace {
             self.switch_to(first, window, cx);
         }
         for task in tasks {
+            // Its open files close with it.
+            self.editors.remove(&task);
             if let Some(left) = self.pages.remove(&task) {
                 for tab in left.tabs() {
                     self.layout.add_tab(tab, None);
@@ -8893,7 +9035,11 @@ impl Workspace {
         // menu bar's and the shortcuts' actions still reach the workspace.
         window.focus(&self.focus, cx);
         crate::machines::show(machine, &repo, true, cx);
-        self.linked = Some(Self::linked_root(machine, &repo, window, cx));
+        let aside = self.linked_aside.iter().position(|linked| linked.machine == machine && linked.root == repo);
+        self.linked = Some(match aside {
+            Some(index) => self.linked_aside.swap_remove(index),
+            None => Self::linked_root(machine, &repo, window, cx),
+        });
         self.remote = Some((machine, repo));
         self.remote_group = None;
         // The pane clicked last was another repo's.
@@ -8965,13 +9111,18 @@ impl Workspace {
                 crate::machines::tell(machine, &paste, cx);
             }
         });
+        let closes = cx.subscribe_in(&editor, window, |this, editor, event: &CloseFile, window, cx| {
+            this.close_file(editor, event.0, window, cx);
+        });
+        let counted = cx.observe_in(&editor, window, |this, _, window, cx| this.count_unsaved(window, cx));
         let workspace = cx.weak_entity();
         let pull_requests =
             cx.new(|cx| crate::pull_requests_view::PullRequestsView::linked(workspace, machine, root, cx));
         let heard = crate::machines::listen(machine, root, cx);
+        let of = root.to_owned();
         let news = cx.spawn_in(window, async move |this, cx| {
             while let Ok(news) = heard.recv().await {
-                let handled = this.update_in(cx, |this, window, cx| this.linked_news(&news, window, cx));
+                let handled = this.update_in(cx, |this, window, cx| this.linked_news(machine, &of, &news, window, cx));
                 if handled.is_err() {
                     break;
                 }
@@ -8985,38 +9136,48 @@ impl Workspace {
             editor,
             pull_requests,
             branch: None,
-            _events: [files_events, changes_events, editor_events],
+            _events: [files_events, changes_events, editor_events, closes, counted],
             _news: news,
         }
     }
 
-    /// What the linked Mac said about the repo showing, handed to the view it's for.
-    fn linked_news(&mut self, news: &crate::machines::RootNews, window: &mut Window, cx: &mut Context<Self>) {
+    /// What a linked Mac said about a repo, the one showing or one put aside with unsaved changes,
+    /// handed to the view it's for.
+    fn linked_news(
+        &mut self,
+        machine: u64,
+        root: &str,
+        news: &crate::machines::RootNews,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         use crate::machines::RootNews;
-        let Some(linked) = &self.linked else { return };
-        let (machine, root) = (linked.machine, linked.root.clone());
+        let is_it = |linked: &LinkedRoot| linked.machine == machine && linked.root == root;
+        let shows = self.linked.as_ref().is_some_and(is_it);
+        let known = self.linked.iter_mut().chain(&mut self.linked_aside);
+        let Some(linked) = known.into_iter().find(|linked| is_it(linked)) else { return };
         let (files, changes, editor) = (linked.files.clone(), linked.changes.clone(), linked.editor.clone());
         let pull_requests = linked.pull_requests.clone();
         match news {
             RootNews::Listed { .. } | RootNews::Changed(_) => files.update(cx, |files, cx| files.heard(news, cx)),
             RootNews::Git(state) => {
-                if let Some(linked) = &mut self.linked {
-                    linked.branch.clone_from(&state.branch);
-                }
+                linked.branch.clone_from(&state.branch);
                 changes.update(cx, |changes, cx| changes.heard(news, cx));
                 editor.update(cx, |editor, cx| editor.linked_git(state, cx));
             }
             RootNews::Text { path, text, version } => {
                 editor.update(cx, |editor, cx| {
-                    editor.open_linked(machine, &root, path, text.clone(), version.clone(), window, cx);
+                    editor.open_linked(machine, root, path, text.clone(), version.clone(), window, cx);
                 });
-                self.show_editor();
+                if shows {
+                    self.show_editor();
+                }
             }
             RootNews::Written { path, version, text } => editor.update(cx, |editor, cx| {
-                editor.written_linked(&root, path, version.clone(), text.clone(), window, cx);
+                editor.written_linked(root, path, version.clone(), text.clone(), window, cx);
             }),
             RootNews::Tickets(issues) => {
-                if let Some(view) = self.tickets_view.clone() {
+                if let Some(view) = self.tickets_view.clone().filter(|_| shows) {
                     view.update(cx, |view, cx| view.heard(issues, cx));
                 }
             }
@@ -9045,9 +9206,14 @@ impl Workspace {
     /// Back to this Mac's repos: the other Mac's panes close here and are its own size again.
     fn leave_remote(&mut self, cx: &mut Context<Self>) {
         if let Some(linked) = self.linked.take() {
-            let (machine, root) = (linked.machine, linked.root.clone());
-            drop(linked);
-            crate::machines::unlisten(machine, &root, cx);
+            if linked.editor.read(cx).unsaved(cx).is_empty() {
+                let (machine, root) = (linked.machine, linked.root.clone());
+                drop(linked);
+                crate::machines::unlisten(machine, &root, cx);
+            } else {
+                // Its files wait there with their changes, and are asked about before Akyba quits.
+                self.linked_aside.push(linked);
+            }
         }
         if let Some((machine, repo)) = self.remote.take() {
             crate::machines::show(machine, &repo, false, cx);
@@ -9101,7 +9267,7 @@ impl Workspace {
                                 ))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
-                                    this.remove_project(&removed, window, cx);
+                                    this.close_project(&removed, window, cx);
                                 })),
                         ))
                     })
@@ -9679,10 +9845,15 @@ impl Render for Workspace {
             )
             .offer(
                 linked,
-                cx.listener(|this, _: &CloseTab, window, cx| match this.pane_meant(window, cx) {
-                    Some(Meant::Here(tab)) => this.close_tab(tab, window, cx),
-                    Some(Meant::There(pane)) => this.close_remote(&pane, window, cx),
-                    None => {}
+                cx.listener(|this, _: &CloseTab, window, cx| {
+                    if this.close_typed_in(window, cx) {
+                        return;
+                    }
+                    match this.pane_meant(window, cx) {
+                        Some(Meant::Here(tab)) => this.close_tab(tab, window, cx),
+                        Some(Meant::There(pane)) => this.close_remote(&pane, window, cx),
+                        None => {}
+                    }
                 }),
             )
             .map(|root| Self::on_cycle_actions(root, linked, cx))

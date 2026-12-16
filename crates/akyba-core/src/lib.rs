@@ -72,6 +72,7 @@ pub mod status_line;
 pub mod teams;
 pub mod tracker;
 pub mod transfer;
+pub mod unsaved;
 pub mod usage;
 pub mod waiting;
 pub mod whats_new;

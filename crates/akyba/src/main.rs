@@ -75,6 +75,7 @@ mod ticket_picker;
 mod tickets_view;
 mod tour;
 mod tracker;
+mod unsaved;
 mod updates;
 mod usage;
 mod workspace;
@@ -319,6 +320,7 @@ fn main() {
             .expect("the bundled fonts load");
         bind_keys(cx);
         cx.on_action(|_: &Quit, cx| workspace::quit_asking(cx));
+        unsaved::answer_macos(cx);
         cx.on_action(|_: &CheckForUpdates, _| updates::check());
         help::bind(cx);
         // Only when the window's own handler didn't get it: nothing had the keyboard.

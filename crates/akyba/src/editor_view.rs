@@ -13,9 +13,9 @@ use akyba_design::{color, radius, space};
 use gpui_kit::component::diff::{Diff, DiffFile, DiffLinePosition, DiffLineRange, DiffMode, DiffState};
 use gpui_kit::component::input::{Editor, EditorState, InputEvent, InputState};
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
-    MouseButton, ObjectFit, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    Subscription, Task, Window, div, img, prelude::FluentBuilder as _, px,
+    AnyElement, AppContext as _, Context, Entity, EntityId, EventEmitter, FontWeight, InteractiveElement as _,
+    IntoElement, MouseButton, ObjectFit, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, Subscription, Task, Window, div, img, prelude::FluentBuilder as _, px,
 };
 
 use gpui_kit::component::tooltip::Tooltip;
@@ -160,6 +160,18 @@ impl Review {
     }
 }
 
+/// A file's tab was closed by its ✕. The workspace closes it, asking first if it has unsaved changes:
+/// it knows the repository the file is saved in.
+pub struct CloseFile(pub EntityId);
+
+/// How saving a file went.
+pub enum Saving {
+    Done,
+    /// A linked Mac has yet to say.
+    Waiting,
+    Failed(String),
+}
+
 /// What the editor panel tells the status bar.
 #[derive(Default)]
 pub struct EditorStatus {
@@ -275,17 +287,7 @@ impl EditorView {
             state.set_value(text.clone(), window, cx);
             state
         });
-        let changes = cx.subscribe(&state, |this, state, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                if let Some(index) = this.files.iter().position(|file| file.state == state)
-                    && let Some(document) = this.files[index].document()
-                {
-                    document.sync(state.read(cx).value().as_ref());
-                    this.pull_diagnostics(index, Duration::from_millis(400), cx);
-                }
-                cx.notify();
-            }
-        });
+        let changes = Self::follow_typing(&state, cx);
         let language = if image { None } else { self.start_language(path, &text, &state, cx) };
         self.files.push(OpenFile {
             path: path.to_owned(),
@@ -302,6 +304,21 @@ impl EditorView {
         self.active = self.files.len() - 1;
         self.pull_diagnostics(self.active, Duration::ZERO, cx);
         cx.notify();
+    }
+
+    /// Keeps a file's language server, and what shows of it, up with what's typed in it.
+    fn follow_typing(state: &Entity<EditorState>, cx: &mut Context<Self>) -> Subscription {
+        cx.subscribe(state, |this, state, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                if let Some(index) = this.files.iter().position(|file| file.state == state)
+                    && let Some(document) = this.files[index].document()
+                {
+                    document.sync(state.read(cx).value().as_ref());
+                    this.pull_diagnostics(index, Duration::from_millis(400), cx);
+                }
+                cx.notify();
+            }
+        })
     }
 
     /// Asks a server that reports problems only when asked (TypeScript 7) for the file's, after
@@ -1288,11 +1305,89 @@ impl EditorView {
     /// Writes the active file to disk and, if `format` is on, runs the project's formatter on it.
     /// The formatted text comes back through the file watcher, like any change on disk.
     pub fn save(&mut self, root: &Path, format: bool, cx: &mut Context<Self>) {
-        if self.front != Front::File {
-            return;
+        if self.front == Front::File {
+            self.save_at(self.active, root, format, cx);
         }
+    }
+
+    /// Saves `file` as `save` does, whether or not it's in front; `saving` says how that went.
+    pub fn save_file(&mut self, file: EntityId, root: &Path, format: bool, cx: &mut Context<Self>) {
+        if let Some(index) = self.position(file) {
+            self.save_at(index, root, format, cx);
+        }
+    }
+
+    /// How the last save of `file` went. One that's closed has nothing left to save.
+    pub fn saving(&self, file: EntityId, cx: &gpui_kit::App) -> Saving {
+        let Some(file) = self.position(file).map(|index| &self.files[index]) else { return Saving::Done };
+        if file.linked.as_ref().is_some_and(|linked| linked.saving.is_some()) {
+            Saving::Waiting
+        } else if file.dirty(cx) {
+            Saving::Failed(self.problem.clone().unwrap_or_else(|| format!("Could not save {}", file.name())))
+        } else {
+            Saving::Done
+        }
+    }
+
+    /// The open files with unsaved changes, and their names.
+    pub fn unsaved(&self, cx: &gpui_kit::App) -> Vec<(EntityId, String)> {
+        let unsaved = self.files.iter().filter(|file| file.dirty(cx));
+        unsaved.map(|file| (file.state.entity_id(), file.name())).collect()
+    }
+
+    /// The file being typed in, when one has the keyboard (its find field counts).
+    pub fn typed_in(&self, window: &Window, cx: &gpui_kit::App) -> Option<EntityId> {
+        let file = self.files.get(self.active).filter(|_| self.front == Front::File)?;
+        let focus = gpui_kit::Focusable::focus_handle(file.state.read(cx), cx);
+        focus.contains_focused(window, cx).then(|| file.state.entity_id())
+    }
+
+    /// Takes the files with unsaved changes out of this panel, for another to `adopt`.
+    pub fn take_unsaved(&mut self, cx: &mut Context<Self>) -> Vec<(PathBuf, Entity<EditorState>, String)> {
+        let files = std::mem::take(&mut self.files);
+        let (unsaved, kept) = files.into_iter().partition(|file| file.dirty(cx));
+        self.files = kept;
+        self.active = 0;
+        cx.notify();
+        let unsaved: Vec<OpenFile> = unsaved;
+        unsaved.into_iter().map(|file| (file.path, file.state, file.saved)).collect()
+    }
+
+    /// Opens files another panel had, their unsaved changes with them, behind the one in front. One
+    /// open here already stays as it is, beside it, unless it has nothing unsaved.
+    pub fn adopt(&mut self, files: Vec<(PathBuf, Entity<EditorState>, String)>, cx: &mut Context<Self>) {
+        for (path, state, saved) in files {
+            let text = state.read(cx).value().to_string();
+            let language = self.start_language(&path, &text, &state, cx);
+            let changes = Self::follow_typing(&state, cx);
+            let here = self.files.iter().position(|file| file.path == path && !file.dirty(cx));
+            let file = OpenFile {
+                path,
+                state,
+                saved,
+                changed_on_disk: false,
+                language,
+                pull: None,
+                image: false,
+                picture: Picture::default(),
+                linked: None,
+                _changes: changes,
+            };
+            match here {
+                Some(index) => self.files[index] = file,
+                None => self.files.push(file),
+            }
+        }
+        cx.notify();
+    }
+
+    fn position(&self, file: EntityId) -> Option<usize> {
+        self.files.iter().position(|open| open.state.entity_id() == file)
+    }
+
+    fn save_at(&mut self, index: usize, root: &Path, format: bool, cx: &mut Context<Self>) {
         // A picture is never written: its text is empty.
-        let Some(file) = self.files.get_mut(self.active).filter(|file| !file.image) else { return };
+        let Some(file) = self.files.get_mut(index).filter(|file| !file.image) else { return };
         let text = file.state.read(cx).value().to_string();
         // Another Mac's file is saved there, unless it changed there since it was read; its
         // formatter runs there too.
@@ -1372,14 +1467,17 @@ impl EditorView {
         .detach();
     }
 
-    fn close(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index < self.files.len() {
-            self.files.remove(index);
-            if self.active >= self.files.len() {
-                self.active = self.files.len().saturating_sub(1);
-            }
-            cx.notify();
+    /// Closes `file`, whatever it holds: who asks has asked about unsaved changes. Typed in, it
+    /// hands the keyboard to the file that shows in its place.
+    pub fn close(&mut self, file: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.position(file) else { return };
+        let typed_in = self.typed_in(window, cx) == Some(file);
+        self.files.remove(index);
+        self.active = akyba_core::unsaved::front_after(self.active, index, self.files.len());
+        if typed_in && let Some(next) = self.files.get(self.active) {
+            next.state.update(cx, |state, cx| state.focus(window, cx));
         }
+        cx.notify();
     }
 
     fn render_review_tab(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1574,7 +1672,7 @@ impl EditorView {
     fn render_tab(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let file = &self.files[index];
         let selected = index == self.active && self.front == Front::File;
-        let dirty = file.dirty(cx);
+        let (dirty, id) = (file.dirty(cx), file.state.entity_id());
         chrome::tab(("editor-tab", index), selected)
             .group("editor-tab")
             .pl(len(space::SPACE_3))
@@ -1584,6 +1682,7 @@ impl EditorView {
             .child(
                 div()
                     .id(("editor-close", index))
+                    .relative()
                     .flex()
                     .items_center()
                     .justify_center()
@@ -1591,7 +1690,9 @@ impl EditorView {
                     .rounded(theme::corner(radius::RADIUS_XS))
                     .hover(|s| s.bg(theme::fill_control()))
                     .map(|slot| {
-                        // An unsaved file shows a dot where its close button is, until hovered.
+                        let close = chrome::icon("x", icon::XS, theme::color(color::INK_MUTED));
+                        // An unsaved file shows a dot where its close button is, until the pointer is
+                        // on the tab.
                         if dirty {
                             slot.child(
                                 div()
@@ -1600,16 +1701,26 @@ impl EditorView {
                                     .bg(theme::color(color::INK))
                                     .group_hover("editor-tab", gpui_kit::Styled::invisible),
                             )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .invisible()
+                                    .group_hover("editor-tab", gpui_kit::Styled::visible)
+                                    .child(close),
+                            )
                         } else {
-                            slot.child(chrome::icon("x", icon::XS, theme::color(color::INK_MUTED)))
-                                .when(!selected, |slot| {
-                                    slot.invisible().group_hover("editor-tab", gpui_kit::Styled::visible)
-                                })
+                            slot.child(close).when(!selected, |slot| {
+                                slot.invisible().group_hover("editor-tab", gpui_kit::Styled::visible)
+                            })
                         }
                     })
                     .tooltip(chrome::tip("Close"))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, _, _, cx| this.close(index, cx))),
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(CloseFile(id)))),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.active = index;
@@ -1639,6 +1750,7 @@ fn apply_settings(
 
 impl EventEmitter<SendToAgent> for EditorView {}
 impl EventEmitter<Touched> for EditorView {}
+impl EventEmitter<CloseFile> for EditorView {}
 
 impl EditorView {
     /// Clicks line `line` of the review's first file, or presses one of the picked change's buttons:

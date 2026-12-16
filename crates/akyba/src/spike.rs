@@ -888,7 +888,7 @@ pub fn start_window<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
     if let Some(seconds) = var::<u64>("AKYBA_QUIT_AFTER") {
         cx.spawn(async move |_, cx| {
             cx.background_executor().timer(Duration::from_secs(seconds)).await;
-            cx.update(|cx| cx.quit());
+            cx.update(crate::unsaved::quit);
         })
         .detach();
     }
@@ -955,7 +955,7 @@ pub fn window_size() -> gpui_kit::Size<gpui_kit::Pixels> {
 /// `press 390,600` and `release 390,600` (a drag, with `pull 390,700` between), `scroll 390,600 0,-300`,
 /// `key cmd-shift-p`, `type fix login`, `run History` (a palette command), `drop 390,600 /tmp/a|/tmp/b` (files
 /// from Finder), `clip text hello` (see `step_clipboard`), `lines-off` (prints the menu bar's lines that are
-/// off), `shot /tmp/a.png`, `quit`.
+/// off), `close-window` and `dock-quit` (what macOS does), `shot /tmp/a.png`, `quit`.
 fn run_steps(window: &mut Window, cx: &mut gpui_kit::App) {
     let Ok(steps) = std::env::var("AKYBA_STEPS") else { return };
     let handle = window.window_handle();
@@ -968,8 +968,12 @@ fn run_steps(window: &mut Window, cx: &mut gpui_kit::App) {
                 cx.background_executor().timer(Duration::from_secs_f64(seconds)).await;
                 continue;
             }
+            if matches!(what, "close-window" | "dock-quit") {
+                step_macos(what);
+                continue;
+            }
             if what == "quit" {
-                cx.update(|cx| cx.quit());
+                cx.update(crate::unsaved::quit);
                 return;
             }
             let (what, rest) = (what.to_owned(), rest.to_owned());
@@ -1088,6 +1092,35 @@ fn one_step(what: &str, rest: &str, window: &mut Window, cx: &mut gpui_kit::App)
         "clip" => step_clipboard(first, second, cx),
         "shot" => step_shot(rest, window, cx),
         _ => eprintln!("step: unknown {what:?}"),
+    }
+}
+
+/// What macOS itself does to close a window (its red button) or to quit (Quit in the Dock). Nothing
+/// of GPUI's may be in use meanwhile, as when macOS does it.
+#[expect(unsafe_code, reason = "sending AppKit the messages its own buttons send")]
+fn step_macos(what: &str) {
+    use objc2::runtime::{AnyObject, Bool};
+    use objc2::{MainThreadMarker, msg_send};
+    let Some(main_thread) = MainThreadMarker::new() else { return };
+    let app = objc2_app_kit::NSApplication::sharedApplication(main_thread);
+    let nobody: Option<&AnyObject> = None;
+    if what == "dock-quit" {
+        app.terminate(nobody);
+        return;
+    }
+    // SAFETY: each is sent to what answers it: the app's windows, and GPUI's window, its own delegate.
+    unsafe {
+        let windows: objc2::rc::Retained<objc2_foundation::NSArray<AnyObject>> = msg_send![&*app, windows];
+        for window in windows {
+            let delegate: *mut AnyObject = msg_send![&*window, delegate];
+            let Some(delegate) = delegate.as_ref() else { continue };
+            let closes: Bool = msg_send![delegate, windowShouldClose: &*window];
+            eprintln!("the window closes: {}", closes.as_bool());
+            if closes.as_bool() {
+                let () = msg_send![&*window, close];
+            }
+            return;
+        }
     }
 }
 

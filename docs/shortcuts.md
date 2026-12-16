@@ -8,7 +8,7 @@ Everyday:
 | ⌘T           | New terminal, in a pane beside the focused one       |
 | ⌘N / ⌥⌘N     | New file / new folder, beside what the tree selects  |
 | ⌘S           | Save the open file                                   |
-| ⌘W           | Close the pane                                       |
+| ⌘W           | Close the pane, or the file you're typing in         |
 | ⌘O           | Add a repository                                     |
 | ⌘,           | Settings                                             |
 | ⌘D / ⌘⇧D     | Split right / down                                   |
