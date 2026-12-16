@@ -325,7 +325,6 @@ impl SettingsView {
         let start_antigravity = cx.new(|cx| {
             InputState::new(window, cx).placeholder(default.antigravity).default_value(agent_commands.antigravity)
         });
-        search.update(cx, |search, cx| search.focus(window, cx));
         let subscriptions = vec![
             cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -2095,7 +2094,8 @@ pub fn open(
         view
     });
     let workspace = view.read(cx).workspace.clone();
-    window.open_dialog(cx, move |dialog, _, _| {
+    let search = view.read(cx).search.clone();
+    chrome::open_dialog_at(&search, window, cx, move |dialog, _, _| {
         chrome::dialog(dialog, "Settings", akyba_design::size::DIALOG_LARGE, view.clone())
     });
     // A spike opens Add account for an agent, to see it (`AKYBA_ADD_ACCOUNT=codex`).
@@ -2119,11 +2119,11 @@ pub fn open(
 /// a pane where the agent logs in to it. Settings closes, so the login is in front.
 fn add_account(workspace: &WeakEntity<Workspace>, agent: Agent, window: &mut Window, cx: &mut App) {
     let name = cx.new(|cx| InputState::new(window, cx).placeholder("Work, Personal…"));
-    name.update(cx, |name, cx| name.focus(window, cx));
+    let field = name.clone();
     let share = std::rc::Rc::new(std::cell::Cell::new(true));
     let problem: std::rc::Rc<std::cell::RefCell<Option<String>>> = std::rc::Rc::default();
     let workspace = workspace.clone();
-    window.open_dialog(cx, move |dialog, _, _| {
+    chrome::open_dialog_at(&field, window, cx, move |dialog, _, _| {
         let submit = {
             let (name, share, problem, workspace) = (name.clone(), share.clone(), problem.clone(), workspace.clone());
             move |window: &mut Window, cx: &mut App| {
