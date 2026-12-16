@@ -37,7 +37,6 @@ use akyba_design::{color, radius, shadow, space};
 use akyba_terminal::view::{TerminalView, TerminalViewEvent};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     Action, AnyElement, AppContext as _, Bounds, ClickEvent, Context, CursorStyle, DragMoveEvent, Entity, FocusHandle,
     Focusable as _, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
@@ -1435,7 +1434,7 @@ fn pull_request_chip(cell: CellId, pr: &PullRequest, pressed: bool) -> gpui_kit:
         .child(chrome::icon(icon, icon::MD, theme::color(state_color)))
         // The number stays grey: the icon says the state, and turns red when checks failed.
         .child(format!("#{}", pr.number))
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .tooltip(crate::chrome::tip_saying(tip))
         .on_click(move |_, _, _| {
             let _ = std::process::Command::new("open").arg(&url).spawn();
         })
@@ -1457,7 +1456,7 @@ fn fix_checks_button(
     Some(
         chrome::icon_button(("fix-checks", cell.key()), "wrench", true)
             .size(len(TAB_HEIGHT))
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .tooltip(crate::chrome::tip_saying(tip))
             .on_click(cx.listener(move |this, _, window, cx| this.fix_ci(tab, window, cx)))
             .into_any_element(),
     )
@@ -1483,7 +1482,7 @@ fn preview_chip(cell: CellId, pr: &PullRequest) -> Option<impl IntoElement> {
             .rounded(theme::corner(radius::RADIUS_SM))
             .when(preview.url.is_some(), |chip| chip.cursor_pointer().hover(|s| s.bg(theme::fill_hover())))
             .child(chrome::icon("external-link", icon::SM, theme::color(tint)))
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .tooltip(crate::chrome::tip_saying(tip))
             .on_click(move |_, _, _| {
                 if let Some(url) = &preview.url {
                     let _ = std::process::Command::new("open").arg(url).spawn();
@@ -1515,7 +1514,7 @@ fn team_unread_chip(cell: CellId, tab: TabId, team: &Team, cx: &mut Context<Work
             .hover(|s| s.bg(theme::fill_hover()))
             .child(chrome::icon("users", icon::SM, theme::color(color::BLUE)))
             .child(unread.to_string())
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .tooltip(crate::chrome::tip_saying(tip))
             .on_click(cx.listener(move |this: &mut Workspace, _, window, cx| {
                 let title = this.teams.get(&tab).map(|team| team.name.clone()).unwrap_or_default();
                 crate::team_view::open(cx.weak_entity(), tab, title, window, cx);
@@ -1549,7 +1548,7 @@ fn overlap_chip(cell: CellId, others: &[(PathBuf, Vec<String>)]) -> impl IntoEle
         .text_color(theme::color(color::INK_MUTED))
         .child(chrome::icon("triangle-alert", icon::SM, theme::color(color::AMBER_TEXT)))
         .child(count.to_string())
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .tooltip(crate::chrome::tip_saying(tip))
 }
 
 /// The strip under a linked Mac's pane while files are on their way to it, as the limit's is: what
@@ -6009,7 +6008,7 @@ impl Workspace {
                             .child(div().flex_none().child(name))
                             .child(chrome::tag(tag).flex_shrink(1.).min_w_0().truncate()),
                     )
-                    .tooltip(move |window, cx| Tooltip::new(runtime.clone()).build(window, cx)),
+                    .tooltip(crate::chrome::tip_saying(runtime)),
             )
             .child(
                 chrome::icon_button("simulator-home", "house", true)
@@ -7353,7 +7352,7 @@ impl Workspace {
             .when(self.open_menu == Some(which), |chip| chip.bg(theme::fill_pressed()))
             .child(chrome::icon("message-square", icon::SM, theme::color(color::INK_MUTED)))
             .child(count.to_string())
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .tooltip(crate::chrome::tip_saying(tip))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(which, cx)));
         Some(self.with_menu(which, chip, cx).into_any_element())
     }
@@ -7440,7 +7439,7 @@ impl Workspace {
                 .child(
                     chrome::icon_button(("undo-turn", cell.id.key()), icon, true)
                         .when(turn.busy, |button| button.opacity(0.4))
-                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                        .tooltip(crate::chrome::tip_saying(tip))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             let undone = this.turns.get(&tab).is_some_and(|turn| turn.undone);
                             if undone { this.undo_turn(tab, cx) } else { this.confirm_undo(tab, window, cx) }
@@ -7846,7 +7845,7 @@ impl Workspace {
             };
             let id = first.id.clone();
             chrome::button(("limit-continue", key), words, first.same_agent)
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .tooltip(crate::chrome::tip_saying(tip))
                 .on_click(cx.listener(move |this, _, window, cx| this.continue_on(tab, &id, window, cx)))
         });
         let anew = offer.to.first().filter(|first| !first.resumes).map(|first| {
@@ -8534,7 +8533,7 @@ impl Workspace {
                         .text_color(theme::color(if selected { color::INK } else { color::INK_MUTED }))
                         .when_some(waiting, |item, state| item.child(status_dot(state)))
                         .child(repo_name)
-                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                        .tooltip(crate::chrome::tip_saying(tip))
                         .on_click(
                             cx.listener(move |this, _, window, cx| this.select_remote(key, id.clone(), window, cx)),
                         ),
@@ -9790,8 +9789,14 @@ impl Workspace {
 impl Render for Workspace {
     #[expect(clippy::too_many_lines, reason = "the window's actions, one to a line")]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::menu::note_window(window);
         self.report_attention(window, cx);
         self.follow_simulator(cx);
+        if crate::tour::wants_pane(window)
+            && let Some(pane) = self.tour_pane(cx).or_else(|| Some(self.layout.rows.first()?.cells.first()?.id))
+        {
+            self.reveal_pane(pane, cx);
+        }
         // Pull requests is made once gh is known to be signed in, which is found after the window
         // opens; a window that opens on a repo without switching makes it here.
         self.refresh_pull_requests_view(window, cx);

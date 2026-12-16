@@ -9,7 +9,6 @@ use akyba_core::agents::Agent;
 use akyba_core::git;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::input::EditorState;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, EntityId, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity,
@@ -380,7 +379,7 @@ impl StatusBar {
                     item.into_any_element()
                 } else {
                     let away = format!("{name} is away right now");
-                    item.tooltip(move |window, cx| Tooltip::new(away.clone()).build(window, cx)).into_any_element()
+                    item.tooltip(crate::chrome::tip_saying(away)).into_any_element()
                 }
             })
             .collect()
@@ -401,7 +400,7 @@ impl StatusBar {
                 Self::item(SharedString::from(format!("service-{index}")))
                     .child(service.name.clone())
                     .child(div().text_color(theme::color(color::INK_FAINT)).child(ports))
-                    .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    .tooltip(crate::chrome::tip_saying(tip))
                     .into_any_element()
             })
             .collect()
@@ -587,7 +586,7 @@ impl StatusBar {
                 .hover(|s| s.bg(theme::fill_hover()))
                 .child(chrome::icon("circle-arrow-down", icon::SM, blue))
                 .child(label)
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .tooltip(crate::chrome::tip_saying(tip))
                 .on_click(|_, _, _| crate::updates::act())
                 .into_any_element(),
         )

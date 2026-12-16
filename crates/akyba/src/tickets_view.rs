@@ -238,9 +238,7 @@ impl TicketsView {
                 chrome::icon_button(gpui_kit::SharedString::from(format!("open-{}", ticket.id)), "external-link", true)
                     .invisible()
                     .group_hover(group, gpui_kit::Styled::visible)
-                    .tooltip(move |window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(format!("Open in {tracker}")).build(window, cx)
-                    })
+                    .tooltip(crate::chrome::tip_saying(format!("Open in {tracker}")))
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         let _ = std::process::Command::new("open").arg(&url).spawn();

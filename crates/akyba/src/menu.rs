@@ -136,6 +136,54 @@ thread_local! {
         std::cell::RefCell::default();
 }
 
+thread_local! {
+    /// How tall the window being drawn is, for menus that open where nothing was measured.
+    static WINDOW_HEIGHT: std::cell::Cell<Pixels> = const { std::cell::Cell::new(px(0.)) };
+    /// What closes each window's menu. Only the menu itself holds it, so it's gone once the menu is.
+    static OPEN: std::cell::RefCell<std::collections::HashMap<gpui_kit::WindowId, std::rc::Weak<dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)>>> =
+        std::cell::RefCell::default();
+}
+
+/// Notes the window being drawn, so its menus keep within it.
+pub fn note_window(window: &gpui_kit::Window) {
+    WINDOW_HEIGHT.set(window.viewport_size().height);
+}
+
+fn open_in(window: &gpui_kit::Window) -> Option<Close> {
+    OPEN.with_borrow(|open| open.get(&window.window_handle().window_id())?.upgrade())
+}
+
+/// Whether a menu is open in `window`.
+pub fn is_open(window: &gpui_kit::Window) -> bool {
+    open_in(window).is_some()
+}
+
+/// Esc closes an open menu and goes no further: not to the terminal or the dialog under it.
+pub fn close_on_escape(cx: &mut gpui_kit::App) {
+    cx.intercept_keystrokes(|event, window, cx| {
+        if event.keystroke.key == "escape"
+            && !event.keystroke.modifiers.modified()
+            && let Some(close) = open_in(window)
+        {
+            close(window, cx);
+            window.refresh();
+            cx.stop_propagation();
+        }
+    })
+    .detach();
+}
+
+/// How tall a menu from the button `id` may be: the room over or under it, whichever is more. One
+/// with more lines scrolls.
+fn room(id: &'static str) -> Pixels {
+    let window = WINDOW_HEIGHT.get();
+    let place = PLACES.with_borrow(|places| places.get(id).copied()).filter(|place| place.window == window);
+    place.map_or(window - px(2. * WINDOW_MARGIN), |place| {
+        let gap = px(space::SPACE_2 + WINDOW_MARGIN);
+        (window - place.button_bottom - gap).max(place.button_top - gap)
+    })
+}
+
 /// Whether what hangs off the button or field `id` opens upward, for want of room under it.
 pub fn opens_up(id: &'static str) -> bool {
     PLACES.with_borrow(|places| places.get(id).is_some_and(|place| place.up()))
@@ -387,8 +435,21 @@ pub fn lines_with(
     let pick = std::rc::Rc::new(pick);
     let dismiss: Close = std::rc::Rc::new(dismiss);
     let outside = dismiss.clone();
+    let open = std::rc::Rc::downgrade(&dismiss);
     let mut list = chrome::floating(div())
         .id(id)
+        .max_h(room(id))
+        .overflow_y_scroll()
+        .child(
+            canvas(
+                move |_, window, _| {
+                    OPEN.with_borrow_mut(|menus| menus.insert(window.window_handle().window_id(), open));
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .size_0(),
+        )
         .flex()
         .flex_col()
         .min_w(px(240.))

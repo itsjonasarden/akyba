@@ -11,9 +11,9 @@ use akyba_core::agent_state::AgentState;
 use akyba_design::{Buttons, Choices, Corners, EmptyAreas, Icons, Look, Selection, Switch, Tabs, color, radius, space};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    Action, AnyElement, AnyView, App, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-    svg,
+    Action, AnyElement, AnyView, App, AppContext as _, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px, svg,
 };
 
 use crate::theme::TypeScale as _;
@@ -24,7 +24,23 @@ use akyba_design::tone;
 
 /// A tooltip saying what a control does.
 pub fn tip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    move |window, cx| Tooltip::new(text).build(window, cx)
+    tip_saying(text)
+}
+
+/// A tooltip in words made at run time.
+pub fn tip_saying(words: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let words = words.into();
+    move |window, cx| {
+        if crate::menu::is_open(window) {
+            return no_tip(cx);
+        }
+        Tooltip::new(words.clone()).build(window, cx)
+    }
+}
+
+/// Nothing to see: while a menu is open the button it's from says nothing over it.
+fn no_tip(cx: &mut App) -> AnyView {
+    cx.new(|_| gpui_kit::Empty).into()
 }
 
 /// A tooltip saying what a control does, with the shortcut that does the same (as the keymap
@@ -33,7 +49,12 @@ pub fn tip_for<A: Action + Clone>(
     text: &'static str,
     action: A,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    move |window, cx| Tooltip::new(text).action(&action, None).build(window, cx)
+    move |window, cx| {
+        if crate::menu::is_open(window) {
+            return no_tip(cx);
+        }
+        Tooltip::new(text).action(&action, None).build(window, cx)
+    }
 }
 
 /// The gap between cards (panes, the sidebar, the editor, the status bar) and round the window's
@@ -1542,9 +1563,7 @@ pub fn sidebar_header_tagged(
                 .id("sidebar-header-name")
                 .flex_1()
                 .min_w_0()
-                .when_some(tip, |names, tip| {
-                    names.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                })
+                .when_some(tip, |names, tip| names.tooltip(tip_saying(tip)))
                 .child(
                     div()
                         .text_scale(text::SUBTITLE)

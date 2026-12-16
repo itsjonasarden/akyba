@@ -18,8 +18,6 @@ use gpui_kit::{
     StyledImage as _, Subscription, Task, Window, div, img, prelude::FluentBuilder as _, px,
 };
 
-use gpui_kit::component::tooltip::Tooltip;
-
 use crate::chrome;
 use crate::history_view::{HistoryEvent, HistoryView};
 use crate::lineage_view::LineageView;
@@ -823,9 +821,7 @@ impl EditorView {
                 .child(note(format!("No {} language server", spec.name), color::INK_FAINT))
                 .child(
                     chrome::button("install-language", "Install", false)
-                        .tooltip(|window, cx| {
-                            Tooltip::new("Installs it with npm into Akyba's own folder").build(window, cx)
-                        })
+                        .tooltip(crate::chrome::tip_saying("Installs it with npm into Akyba's own folder"))
                         .on_click(cx.listener(|this, _, _, cx| this.install_language(cx))),
                 ),
             Status::Missing(spec) => {

@@ -13,7 +13,6 @@ use akyba_core::worktrees;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::{Textarea, TextareaState};
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
@@ -99,7 +98,7 @@ impl StartView {
             let tile = tile(("attempt", index), switches)
                 .group(group.clone())
                 .child(chrome::agent_mark(agent, chrome::AGENT_MARK, theme::color(color::INK)))
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .tooltip(crate::chrome::tip_saying(tip))
                 .when(switches, |tile| {
                     tile.on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(slot) = this.agents.get_mut(index) {

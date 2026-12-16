@@ -321,6 +321,7 @@ fn main() {
         bind_keys(cx);
         cx.on_action(|_: &Quit, cx| workspace::quit_asking(cx));
         unsaved::answer_macos(cx);
+        menu::close_on_escape(cx);
         cx.on_action(|_: &CheckForUpdates, _| updates::check());
         help::bind(cx);
         // Only when the window's own handler didn't get it: nothing had the keyboard.

@@ -189,7 +189,7 @@ impl ReviewComments {
                 .text_scale(text::META)
                 .text_color(theme::color(color::INK_MUTED))
                 .child(format!("Asked: “{latest}”"))
-                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                .tooltip(crate::chrome::tip_saying(tip))
                 .into_any_element(),
         )
     }

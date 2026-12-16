@@ -338,7 +338,7 @@ impl PullRequestsView {
             };
             let tip = format!("{} · open its pane", working_words(agent, agent_state));
             chrome::mark_button(("pull-request-pane", index), mark)
-                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                .tooltip(crate::chrome::tip_saying(tip))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     let _ = workspace.update(cx, |workspace, cx| match &working {
@@ -360,9 +360,7 @@ impl PullRequestsView {
                         ("pull-request-review", index),
                         chrome::agent_mark(default, icon::SM, theme::color(color::INK_MUTED)),
                     )
-                    .tooltip(move |window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                    })
+                    .tooltip(crate::chrome::tip_saying(tip))
                     .on_click(move |event, window, cx| {
                         cx.stop_propagation();
                         let agent = if event.modifiers().alt { other.unwrap_or(default) } else { default };

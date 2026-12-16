@@ -338,9 +338,7 @@ impl ChangesView {
                         .flex_1()
                         .min_w_0()
                         .justify_center()
-                        .tooltip(move |window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                        })
+                        .tooltip(crate::chrome::tip_saying(tip))
                         .on_click(
                             cx.listener(move |_, _, _, cx| cx.emit(ChangesEvent::Resolve { message: message.clone() })),
                         )
