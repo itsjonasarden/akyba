@@ -105,12 +105,15 @@ fn open_dialog(
         // On a linked Mac's repo, the agent starts on that Mac.
         let on = workspace.read(cx).remote_machine_name(cx);
         let state = workspace.read(cx).tracker();
-        let note = if let Some(problem) = state.problem().map(str::to_owned).filter(|_| state.connected()) {
-            Some(problem)
+        let problem = state.problem().map(str::to_owned).filter(|_| state.connected() && on.is_none());
+        let note = if problem.is_some() {
+            None
         } else if state.loading && rows.is_empty() {
             Some("Reading your issues…".to_owned())
         } else if ISSUES_ONLY.get() && !state.connected() {
             Some("Connect an issue tracker in Settings → Integrations to start on your issues.".to_owned())
+        } else if rows.is_empty() && ISSUES_ONLY.get() && query.trim().is_empty() {
+            Some("No open issues assigned to you.".to_owned())
         } else if rows.is_empty() && ISSUES_ONLY.get() {
             Some("None of your open issues matches.".to_owned())
         } else if rows.is_empty() && state.connected() {
@@ -135,6 +138,9 @@ fn open_dialog(
                 cx,
             )))
             .children(on.is_none().then(|| also_in_row(&workspace, cx)).flatten())
+            .children(
+                problem.map(|problem| crate::chrome::problem(problem).py(len(space::SPACE_4)).text_scale(text::BODY)),
+            )
             .children(note.filter(|_| on.is_none()).map(|note| {
                 div()
                     .py(len(space::SPACE_4))

@@ -21,6 +21,12 @@ pub fn question(names: &[String]) -> (String, String) {
     }
 }
 
+/// Why a file couldn't be written, in macOS's words without its number: "Permission denied".
+pub fn reason(error: &std::io::Error) -> String {
+    let said = error.to_string();
+    said.split(" (os error").next().unwrap_or(&said).to_owned()
+}
+
 /// Which file is in front once the one at `closed` is gone, `left` still open: the same one, or
 /// when it was the one that closed, the next, or the last.
 pub fn front_after(front: usize, closed: usize, left: usize) -> usize {
@@ -45,6 +51,12 @@ mod tests {
         let (title, stake) = ask(&["a", "b", "c", "d", "e", "f"]);
         assert_eq!(title, "Save the changes to 6 files?");
         assert!(stake.starts_with("a, b, c, d and 2 more. "), "{stake}");
+    }
+
+    #[test]
+    fn a_failed_save_says_why_without_a_number() {
+        assert_eq!(reason(&std::io::Error::from_raw_os_error(13)), "Permission denied");
+        assert_eq!(reason(&std::io::Error::other("the disk is full")), "the disk is full");
     }
 
     #[test]

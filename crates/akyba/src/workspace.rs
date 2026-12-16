@@ -774,8 +774,8 @@ struct Turn {
     undone: bool,
     /// Being undone or redone right now.
     busy: bool,
-    /// What the last undo or redo said.
-    said: Option<String>,
+    /// What the last undo or redo said, or why it couldn't.
+    said: Option<Result<String, String>>,
 }
 
 /// A background refresh: not running, running, or running with another asked for meanwhile (a new
@@ -4449,7 +4449,10 @@ impl Workspace {
                         .filter(|file| files.contains(file))
                         .collect();
                     if !moved.is_empty() {
-                        return Err(format!("{} changed since, so nothing was put back", moved.join(", ")));
+                        // What matters first: there's room for little more in the pane's header.
+                        let name = |path: &String| path.rsplit('/').next().unwrap_or(path).to_owned();
+                        let names: Vec<String> = moved.iter().map(name).collect();
+                        return Err(format!("Nothing put back: {} changed since", names.join(", ")));
                     }
                     snapshot::put_back(&checkout, expected, target)
                 })
@@ -7460,12 +7463,21 @@ impl Workspace {
                 .items_center()
                 .gap(len(space::SPACE_1))
                 .children(said.map(|said| {
-                    div()
-                        .max_w(px(260.))
-                        .truncate()
-                        .text_scale(text::META)
-                        .text_color(theme::color(color::INK_MUTED))
-                        .child(said)
+                    match said {
+                        Ok(said) => div()
+                            .max_w(px(260.))
+                            .truncate()
+                            .text_scale(text::META)
+                            .text_color(theme::color(color::INK_MUTED))
+                            .child(said)
+                            .into_any_element(),
+                        Err(problem) => div()
+                            .id(("undo-problem", cell.id.key()))
+                            .max_w(px(320.))
+                            .tooltip(chrome::tip_saying(problem.clone()))
+                            .child(chrome::problem_line(problem).text_scale(text::META))
+                            .into_any_element(),
+                    }
                 }))
                 .child(
                     chrome::icon_button(("undo-turn", cell.id.key()), icon, true)

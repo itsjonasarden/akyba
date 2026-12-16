@@ -29,7 +29,7 @@ pub struct PrBodyView {
     template: Option<(String, String)>,
     loaded: bool,
     saving: bool,
-    said: Option<String>,
+    said: Option<Result<String, String>>,
 }
 
 impl PrBodyView {
@@ -70,10 +70,7 @@ impl PrBodyView {
             let done = cx.background_spawn(async move { crate::github::set_pr_body(&checkout, number, &body) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.saving = false;
-                this.said = Some(match done {
-                    Ok(()) => format!("Saved to #{number} on GitHub."),
-                    Err(problem) => problem,
-                });
+                this.said = Some(done.map(|()| format!("Saved to #{number} on GitHub.")));
                 cx.notify();
             });
         })
@@ -107,7 +104,11 @@ impl Render for PrBodyView {
             }
             (!parts.is_empty()).then(|| format!("{} (from the template).", parts.join(". ")))
         });
-        let said = self.said.clone().or(warning);
+        let said = match self.said.clone() {
+            Some(Err(problem)) => Some(chrome::problem(problem).into_any_element()),
+            Some(Ok(said)) => Some(said.into_any_element()),
+            None => warning.map(gpui_kit::IntoElement::into_any_element),
+        };
         div().flex().flex_col().gap(len(space::SPACE_3)).child(Textarea::new(&self.text).h(px(380.))).child(
             div()
                 .flex()

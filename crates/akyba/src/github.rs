@@ -40,7 +40,8 @@ pub fn set_pr_body(root: &Path, number: u64, body: &str) -> Result<(), String> {
     std::fs::write(&file, body).map_err(|error| error.to_string())?;
     let done = gh(root, &["pr", "edit", &number.to_string(), "--body-file", &file.to_string_lossy()]);
     let _ = std::fs::remove_file(&file);
-    done.map(|_| ()).ok_or_else(|| "gh couldn't save it (signed in, and allowed to edit the pull request?)".to_owned())
+    done.map(|_| ())
+        .ok_or_else(|| "GitHub didn't take it. Check that gh is signed in and may edit this pull request.".to_owned())
 }
 
 /// What reviewers left open on a pull request: its unresolved threads and requests for changes.

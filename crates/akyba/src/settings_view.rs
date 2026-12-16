@@ -135,6 +135,8 @@ struct Row {
     badge: Option<SharedString>,
     /// The control alone, without the slab or words: a button under a list (Add account).
     bare: bool,
+    /// What went wrong with it, under its words.
+    problem: Option<SharedString>,
     /// What the slab holds instead of the words and the control, which search still finds it by: a
     /// line of its own, with what runs in it (a sign-in).
     line: Option<AnyElement>,
@@ -158,8 +160,14 @@ impl Row {
             plain: None,
             badge: None,
             bare: false,
+            problem: None,
             line: None,
         }
+    }
+
+    fn problem(mut self, problem: Option<impl Into<SharedString>>) -> Self {
+        self.problem = problem.map(Into::into);
+        self
     }
 
     /// A plain line that folds what's under it, its chevron showing which.
@@ -636,7 +644,7 @@ impl SettingsView {
             Row::new(
                 Section::Appearance,
                 "Plan usage",
-                "The Claude plan's limits at the foot of the sidebar: the session, the week, and a model's own week.",
+                "Your Claude, Codex and Antigravity plans' limits in the status bar: the session, the week, and a model's own week.",
                 self.switch("show-usage", settings.show_usage, |settings, on| settings.show_usage = on),
             ),
         ];
@@ -1307,13 +1315,11 @@ impl SettingsView {
     /// One tracker's card: connected, who to and Disconnect; or what connects it.
     fn integration(&self, kind: tracker::Kind, connection: Option<&Connection>, cx: &App) -> Row {
         let name = kind.name();
-        let status = connection
-            .and_then(|connection| {
-                connection.problem.clone().or_else(|| connection.busy.then(|| format!("Checking with {name}…")))
-            })
-            .unwrap_or_default();
+        let problem = connection.and_then(|connection| connection.problem.clone());
+        let checking = problem.is_none() && connection.is_some_and(|connection| connection.busy);
+        let status = if checking { format!("Checking with {name}…") } else { String::new() };
         if let Some(connection) = connection.filter(|connection| connection.tracker.is_some()) {
-            return self.connected_card(kind, connection, &status);
+            return self.connected_card(kind, connection, &status).problem(problem);
         }
         let connect = |id: &str| chrome::row_button(SharedString::from(format!("{id}-{name}")), "Connect", true);
         match kind.connect() {
@@ -1343,6 +1349,7 @@ impl SettingsView {
                         .child(connect),
                 )
                 .wide()
+                .problem(problem)
             }
             tracker::Connect::Site { create_at } => {
                 let connect = {
@@ -1378,6 +1385,7 @@ impl SettingsView {
                         .child(connect),
                 )
                 .wide()
+                .problem(problem)
             }
             tracker::Connect::Cli { .. } => {
                 let workspace = self.workspace.clone();
@@ -1576,17 +1584,21 @@ impl SettingsView {
         let state = cx.try_global::<crate::phone::PhoneState>();
         // Working needs no words; only a failure says something.
         let status = match state.map(|state| &state.status) {
-            Some(crate::phone::Status::Unreachable(why)) => format!(" Phones can't connect right now: {why}."),
-            _ => String::new(),
+            Some(crate::phone::Status::Unreachable(why)) => Some(format!("Phones can't connect: {why}.")),
+            _ => None,
         };
-        let mut rows = vec![Row::new(
-            Section::Phone,
-            "Use Akyba from your phone",
-            format!(
-                "See your agents and answer them from your iPhone. Each phone asks once, and you allow it here.{status}"
-            ),
-            self.switch("phone", settings.phone, |settings, on| settings.phone = on),
-        )];
+        let link_shown = state.is_some_and(|state| {
+            matches!(state.status, crate::phone::Status::Listening(_)) && state.add_link().is_some()
+        });
+        let mut rows = vec![
+            Row::new(
+                Section::Phone,
+                "Use Akyba from your phone",
+                "See your agents and answer them from your iPhone. Each phone asks once, and you allow it here.",
+                self.switch("phone", settings.phone, |settings, on| settings.phone = on),
+            )
+            .problem(status),
+        ];
         if let Some(state) = state.filter(|state| matches!(state.status, crate::phone::Status::Listening(_))) {
             rows.extend(state.add_link().map_or_else(
                 || Self::tailnet(&state.tailscale),
@@ -1598,7 +1610,11 @@ impl SettingsView {
             rows.push(Row::new(
                 Section::Phone,
                 "No phones allowed yet",
-                "Scan the code above with your iPhone. A phone that picks this Mac from its list asks here first.",
+                if link_shown {
+                    "Scan the code above with your iPhone. A phone that picks this Mac from its list asks here first."
+                } else {
+                    "Once phones can reach this Mac, its code to scan is here. A phone that picks this Mac from its list asks here first."
+                },
                 div(),
             ));
         }
@@ -1893,7 +1909,10 @@ impl SettingsView {
                         .text_color(theme::color(color::INK_MUTED))
                         .child(chrome::words_with_code(row.detail)),
                 )
-            });
+            })
+            .children(row.problem.map(|problem| {
+                chrome::problem(problem).text_scale(text::META).line_height(px(text::META.line_height))
+            }));
         // Each setting its own slab, a few pixels from the next.
         let line =
             chrome::slab(row.compact).id(("setting", index)).when(index > 0, |line| line.mt(len(space::SPACE_1)));
@@ -2006,14 +2025,7 @@ impl SettingsView {
                         .to_owned(),
                     color::INK_MUTED,
                 ))
-                .children(self.note.clone().map(|note| {
-                    // In dark the note is orange words, as it was; in light ink beside a mark.
-                    if theme::marks_only() {
-                        chrome::problem(note).text_scale(text::META).into_any_element()
-                    } else {
-                        muted(note, color::ORANGE).into_any_element()
-                    }
-                }));
+                .children(self.note.clone().map(|note| chrome::problem(note).text_scale(text::META)));
         }
         let mut group: Option<SharedString> = None;
         let mut index = 0;

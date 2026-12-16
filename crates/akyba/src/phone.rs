@@ -191,6 +191,9 @@ fn serve(cx: &mut App) -> Status {
     let started = Server::start(std::net::SocketAddr::new(ip, port), PAGE);
     let (server, events) = match started {
         Ok(started) => started,
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+            return Status::Unreachable(format!("another app, or another Akyba, already uses port {port}"));
+        }
         Err(error) => return Status::Unreachable(error.to_string()),
     };
     let address = akyba_phone::url(server.address());

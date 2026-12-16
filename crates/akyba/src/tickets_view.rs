@@ -494,6 +494,9 @@ impl Render for TicketsView {
             Some("Connect a tracker in Settings → Integrations to see the issues assigned to you here.")
         } else if state.loading {
             Some("Reading your issues…")
+        } else if tickets.is_empty() && all.is_empty() && state.problem().is_some() {
+            // Whether there are any isn't known.
+            None
         } else if tickets.is_empty() && all.is_empty() {
             Some("No open issues assigned to you.")
         } else if tickets.is_empty() {

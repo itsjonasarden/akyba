@@ -1641,26 +1641,22 @@ pub fn section_header(
 }
 
 /// What went wrong, in words: ink words beside a red mark, as every signal is a mark and words
-/// stay ink.
+/// stay ink. Every error is drawn by this, the same in light and dark.
 pub fn problem(words: impl Into<SharedString>) -> gpui_kit::Div {
-    // In dark the words are red, as they always were; in light they're ink beside a red mark.
-    let marks_only = theme::marks_only();
     div()
         .flex()
         .items_start()
         .gap(len(space::SPACE_2))
-        .text_color(theme::word(color::RED))
-        .when(marks_only, |row| {
-            row.child(
-                // As tall as the first line of its words, whatever their size, with the mark centred in
-                // it: an unseen letter of no width gives it that height.
-                div().flex_none().flex().items_center().child(div().w_0().child("\u{200b}")).child(icon(
-                    "circle-alert",
-                    icon::SM,
-                    theme::color(color::RED),
-                )),
-            )
-        })
+        .text_color(theme::color(color::INK))
+        .child(
+            // As tall as the first line of its words, whatever their size, with the mark centred in
+            // it: an unseen letter of no width gives it that height.
+            div().flex_none().flex().items_center().child(div().w_0().child("\u{200b}")).child(icon(
+                "circle-alert",
+                icon::SM,
+                theme::color(color::RED),
+            )),
+        )
         .child(div().min_w_0().child(words.into()))
 }
 
