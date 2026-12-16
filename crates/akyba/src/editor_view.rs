@@ -216,6 +216,10 @@ enum Front {
 #[derive(Default)]
 pub struct EditorView {
     files: Vec<OpenFile>,
+    /// Where the strip's tabs are scrolled to, when there are more than fit.
+    tabs_scroll: gpui_kit::ScrollHandle,
+    /// The tab brought into view last, how many there were and the room they had.
+    tab_in_view: std::cell::Cell<(Option<usize>, usize, gpui_kit::Pixels)>,
     /// The editor settings the open files were last given; the files follow a change on the next frame.
     applied: Option<crate::settings::EditorSettings>,
     active: usize,
@@ -1319,7 +1323,7 @@ impl EditorView {
         if file.linked.as_ref().is_some_and(|linked| linked.saving.is_some()) {
             Saving::Waiting
         } else if file.dirty(cx) {
-            Saving::Failed(self.problem.clone().unwrap_or_else(|| format!("Could not save {}", file.name())))
+            Saving::Failed(self.problem.clone().unwrap_or_else(|| format!("Couldn't save {}.", file.name())))
         } else {
             Saving::Done
         }
@@ -1414,7 +1418,9 @@ impl EditorView {
                     Self::run_formatter(formatter, cx);
                 }
             }
-            Err(error) => self.problem = Some(format!("Could not save {}: {error}", file.name())),
+            Err(error) => {
+                self.problem = Some(format!("Couldn't save {}: {}.", file.name(), akyba_core::unsaved::reason(&error)));
+            }
         }
         // A save can fix or break the files that use this one.
         let ours = |file: &OpenFile| {
@@ -2352,7 +2358,7 @@ impl EditorView {
                 .justify_center()
                 .tooltip(chrome::tip(tip))
         };
-        chrome::track()
+        let controls = chrome::track()
             .child(step("picture-smaller", "−", "Zoom out").on_click(cx.listener(move |this, _, _, cx| {
                 this.zoom_picture(&smaller, 1. / ZOOM_STEP, None, cx);
             })))
@@ -2371,12 +2377,61 @@ impl EditorView {
                 track.child(chrome::button("picture-fit", "Fit", false).on_click(cx.listener(move |this, _, _, cx| {
                     this.change_picture(&fit, cx, |picture| picture.zoom = Zoom::default());
                 })))
-            })
+            });
+        // On a ground of its own, since the picture under it may be any colour.
+        div().rounded(theme::corner(radius::RADIUS_MD)).bg(theme::color(color::SURFACE)).child(controls)
     }
 }
 
 /// How much each press of Zoom in or Zoom out changes a picture's size.
 const ZOOM_STEP: f32 = 1.5;
+
+impl EditorView {
+    /// The strip's tabs: the tools' and the review's, then the files'. Those that don't fit scroll, the
+    /// one in front in view, and what's at the strip's end stays.
+    fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let tools = [
+            (self.render_preview_tab(cx), Front::Preview),
+            (self.render_schema_tab(cx), Front::Schema),
+            (self.render_lineage_tab(cx), Front::Lineage),
+            (self.render_history_tab(cx), Front::History),
+            (self.render_references_tab(cx), Front::References),
+            (self.render_problems_tab(cx), Front::Problems),
+            (self.render_review_tab(cx), Front::Review),
+        ];
+        let mut tabs = Vec::new();
+        let mut front = None;
+        for (tab, of) in tools {
+            if let Some(tab) = tab {
+                if of == self.front {
+                    front = Some(tabs.len());
+                }
+                tabs.push(tab);
+            }
+        }
+        if self.front == Front::File && self.active < self.files.len() {
+            front = Some(tabs.len() + self.active);
+        }
+        tabs.extend((0..self.files.len()).map(|index| self.render_tab(index, cx)));
+        // Once for each change of tab, or of how many there are or their room: never against a scroll.
+        let now = (front, tabs.len(), self.tabs_scroll.bounds().size.width);
+        if self.tab_in_view.replace(now) != now
+            && let Some(front) = front
+        {
+            self.tabs_scroll.scroll_to_item(front);
+        }
+        div()
+            .id("editor-tabs")
+            .flex()
+            .items_center()
+            .gap(len(space::SPACE_0))
+            .flex_shrink(1.)
+            .min_w(px(120.)) // off-scale: the tab in front, whatever the strip's end says
+            .overflow_x_scroll()
+            .track_scroll(&self.tabs_scroll)
+            .children(tabs)
+    }
+}
 
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2423,18 +2478,19 @@ impl Render for EditorView {
                     .items_center()
                     .gap(len(space::SPACE_0))
                     .h(len(chrome::CONTROL_HEIGHT))
-                    .children(self.render_preview_tab(cx))
-                    .children(self.render_schema_tab(cx))
-                    .children(self.render_lineage_tab(cx))
-                    .children(self.render_history_tab(cx))
-                    .children(self.render_references_tab(cx))
-                    .children(self.render_problems_tab(cx))
-                    .children(self.render_review_tab(cx))
-                    .children((0..self.files.len()).map(|index| self.render_tab(index, cx)))
+                    .child(self.render_tabs(cx))
                     .child(div().flex_1())
                     .children(self.render_disk_notice(cx))
                     .children(self.render_rename())
                     .children(self.render_language_notice(cx))
+                    .children(self.problem.clone().map(|problem| {
+                        div()
+                            .id("editor-problem")
+                            .min_w_0()
+                            .px(len(space::SPACE_3))
+                            .tooltip(chrome::tip_saying(problem.clone()))
+                            .child(chrome::problem_line(problem).text_scale(text::META))
+                    }))
                     .children(self.render_problems_button(cx))
                     .child(
                         chrome::corner_button(
@@ -2447,11 +2503,6 @@ impl Render for EditorView {
                             this.maximized = !this.maximized;
                             cx.notify();
                         })),
-                    )
-                    .children(
-                        self.problem
-                            .clone()
-                            .map(|problem| chrome::problem(problem).px(len(space::SPACE_3)).text_scale(text::META)),
                     ),
             )
             .child(chrome::well().child(body))
