@@ -118,7 +118,7 @@ fn release_notes(version: &str) -> Vec<String> {
 }
 
 impl Render for WhatsNew {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let line = |words: String| {
             div()
                 .flex()
@@ -137,6 +137,7 @@ impl Render for WhatsNew {
             Some(lines) if lines.is_empty() => div()
                 .flex()
                 .flex_col()
+                .items_start()
                 .gap(len(space::SPACE_3))
                 .child(quiet("The release notes couldn't be read here."))
                 .child(chrome::button("whats-new-github", "Read them on GitHub", false).on_click(|_, _, _| {
@@ -148,7 +149,7 @@ impl Render for WhatsNew {
                 .flex()
                 .flex_col()
                 .gap(len(space::SPACE_2))
-                .max_h(px(420.))
+                .max_h(chrome::dialog_room(window, px(420.)))
                 .overflow_y_scroll()
                 .children(lines.iter().cloned().map(line))
                 .into_any_element(),

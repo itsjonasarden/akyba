@@ -2069,18 +2069,12 @@ impl Render for SettingsView {
         div()
             .flex()
             .w_full()
-            .h(px(540.))
+            .h(chrome::dialog_room(window, px(540.)))
             .gap(len(space::SPACE_5))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(196.))
-                    .flex()
-                    .flex_col()
-                    .gap(len(space::SPACE_3))
-                    .child(search)
-                    .child(self.render_nav(searching, cx)),
-            )
+            .child(div().flex_none().w(px(196.)).flex().flex_col().gap(len(space::SPACE_3)).child(search).child(
+                // In a small window the sections scroll, as what's beside them does.
+                div().id("settings-nav").flex_1().min_h_0().overflow_y_scroll().child(self.render_nav(searching, cx)),
+            ))
             .child(div().w(px(1.)).h_full().bg(crate::chrome::line::inside()))
             .child(content)
     }

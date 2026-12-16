@@ -1441,6 +1441,14 @@ pub fn dialog(
     dialog_frame(dialog, title, width, Some(close), content)
 }
 
+/// How tall a dialog's content is: as `wanted`, or what a small window has room for, so it scrolls
+/// inside the dialog and the title and its ✕ stay.
+pub fn dialog_room(window: &Window, wanted: Pixels) -> Pixels {
+    // The dialog's distance from the window's top and foot, and its title.
+    let around = window.viewport_size().height * 0.1 + px(96.);
+    wanted.min(window.viewport_size().height - around).max(px(160.))
+}
+
 /// A dialog that asks something, its answers at its foot: no close button, since one of them (and
 /// Escape) already says no.
 pub fn question(
