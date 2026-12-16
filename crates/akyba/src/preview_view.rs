@@ -1,4 +1,4 @@
-//! The Preview tab of the editor panel (⌘⇧P, "Preview the app"): a pane's running page, drawn by a
+//! The Preview tab of the editor panel (⇧⌘P, "Preview the app"): a pane's running page, drawn by a
 //! browser already on the Mac (`akyba_core::pictures`) and drawn again every few seconds while the
 //! tab is open, at a desktop's size or a phone's. Akyba can't hold a browser engine, so it's a
 //! picture, not a page to click in; "Open in browser" is for that.
@@ -162,7 +162,7 @@ impl Render for PreviewView {
             div()
                 .text_scale(text::LABEL)
                 .text_color(theme::color(color::INK_MUTED))
-                .child("The focused pane runs no server. Start the app (⌘⇧P), then open the preview again.")
+                .child("The focused pane runs no server. Start the app (⇧⌘P), then open the preview again.")
                 .into_any_element()
         } else if let Some(shot) = &self.shot {
             img(shot.clone()).size_full().object_fit(ObjectFit::Contain).into_any_element()

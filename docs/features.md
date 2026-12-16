@@ -3,7 +3,7 @@
 The [README](../README.md) has the short version. Here is all of it, by where you meet it.
 Every feature has a button: the arrow beside **New agent** holds the other ways to start agents,
 each pane's **⋯** what applies to it, a right click on the repository's tab (or on Files) its worktrees and history, and
-the menu bar lists them all. ⌘⇧P finds any of them by name.
+the menu bar lists them all. ⇧⌘P finds any of them by name.
 
 ## First run
 
@@ -51,14 +51,14 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   is in, and only while it's there.
 - When the grid is scrolled and such a pane is out of sight, the grid's edge on its side lights up
   in its colour, orange before green. Click the edge to go to it.
-- The title bar counts them, and ⌘⇧A jumps to the next one that needs you. Click a count for what
+- The title bar counts them, and ⇧⌘A jumps to the next one that needs you. Click a count for what
   each waits for: a permission with the command or file it's for, a question, a finished turn with
   the start of its last words, a failure. Answer right there with the agent's own answers, in its
   words and order ("1. Yes", "2. Yes, and don't ask again for …", "3. No, and tell Claude what to do
   differently"); Akyba types the answer's key in the pane, and an answer that says no takes you to the
   pane to say why. When no answers can be read off its screen, a permission has Deny and Allow. Or go
   to the pane.
-- **New agent** (⌘⇧N): press Return to start your agent right away, in a new pane with no task
+- **New agent** (⇧⌘N): press Return to start your agent right away, in a new pane with no task
   (Open a terminal, under the arrow beside New agent, opens a plain one). Or name the work (`fix-login`) and Akyba makes a worktree for it on a branch of
   that name, sets it up with the [worktree recipe](worktree-recipe.md), and starts your agent there.
   It starts the agent Settings → Agents says new agents start; with both on your Mac, ⌥Return starts the other one.
@@ -140,9 +140,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   words, the preview, review comments, files other worktrees also change, its team, its attempt, the
   same work in other repositories, its servers and the checks run there, each opening what it names. Then
   it opens a new terminal or agent and holds what else applies to the pane, with ✕ beside it to
-  close it; ⌘D and ⌘⇧D split right and down. Drag a
+  close it; ⌘D and ⇧⌘D split right and down. Drag a
   pane by its name onto another's edge to move it there, or onto its middle to swap the two.
-  Maximise a pane over everything from its ⋯, or ⌘⇧↩. Panes share the space
+  Maximise a pane over everything from its ⋯, or ⇧⌘↩. Panes share the space
   evenly whenever one opens or closes; drag a divider to change that, or double-click it to even
   out its two panes. Terminal → Even Out Panes evens out them all. The sidebar, the editor and the
   side panel keep the size you drag them to; double-click their divider to put it back where it
@@ -165,7 +165,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   a new one, or takes it out. Panes in no group are under Ungrouped, first in the list. Pick a group
   and the grid shows only its panes, in the layout you left them in; each row shows each state
   its panes are in (an error, needs you, your turn, working, idle) as a mark and how many, and under the pointer, Rename and Delete (its panes go to
-  Ungrouped, never closed). ⌘⌃↓ and ⌘⌃↑ (or Terminal → Next Group) go through them. New agent
+  Ungrouped, never closed). ⌃⌘↓ and ⌃⌘↑ (or Terminal → Next Group) go through them. New agent
   starts in the group showing, or in a new group named after the work.
 - **Pull requests**, under the files when `gh` is signed in (folded until you open it) (also New agent's arrow →
   From a pull request, and Repository → Pull Requests): the repository's open pull requests. Each
@@ -180,7 +180,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - Several repositories in one window, as tabs in the title bar (the + after them, or ⌘O, adds one). Each
   repository has its own groups and open files, as a browser tab has its own page: click a repository and its terminals and files show,
   while the others' keep running out of sight. A repository whose agent waits for you shows a dot on its
-  tab, and ⌘⇧A goes to it. The branch it's on is at the bottom right, with what waits to be pushed
+  tab, and ⇧⌘A goes to it. The branch it's on is at the bottom right, with what waits to be pushed
   and pulled.
 - The sidebar's header names the repository and, under it, its branch; the name's tooltip says
   where it is and its dev server ports. Its ⋯ copies the path or shows it in Finder (also in the
@@ -209,7 +209,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 
 ## Files and editor
 
-- ⌘P finds any file by a few letters of its name or path; ⌘⇧P finds any command.
+- ⌘P finds any file by a few letters of its name or path; ⇧⌘P finds any command.
 - A file tree with an icon for each kind of file and git badges; what git ignores is shown faint.
   Right-click to make a file or folder there, rename one, or move it to the Trash (New file and
   New folder are in the repository's right-click menu too), or Show in Finder, which opens Finder with
@@ -371,7 +371,7 @@ after this Mac's, behind a divider and the Mac's name; the same repository on tw
 in each group. Its panes are live terminals here, sized for this Mac while they show, each marked
 with the Mac's name, and they ring orange and green like this Mac's. The title bar counts every
 Mac's agents. A pane's ⋯ answers its agent's permission, maximises it or closes it on that Mac; ×
-closes it after asking. Its sidebar is this Mac's, with the Mac's name faint after the repository's: its groups (new, renamed, deleted there, a click shows a group's panes), its files in the same tree and editor (saved there, with its formatter, and never over a change made there since you opened the file), its changes with the same review (staging, reverting, one change at a time, what was asked, review comments to its agent, and the conflicts card), and its pull requests, started there. Your issues shows that Mac's issues for it, from its own tracker, and starts them there. Automations lists each linked Mac's automations under its name: picked, they're edited, paused, run, duplicated or deleted there, and New automation on that Mac adds one there. While its repository shows, the status bar shows that Mac's plans and their usage, and its chip's card has them under its readings. Best of N on its repository starts the attempts there, and Compare attempts compares them there. Its simulators come after this Mac's in a pane's Simulator menu, with its name; chosen, one shows in the Simulator tab tagged with that Mac, and a click, drag or key reaches it there. Only that Mac's agents can use it. Waiting for you, ⌘⇧A and Send to several agents take in its agents too, after this Mac's: an answer goes to its pane there, and Go to pane shows it. New agent there offers that Mac's accounts ("as Work"), and its automations its accounts. The repository's ⋯ makes a file, folder, terminal or group there; its worktrees, history and diagrams stay that Mac's to open. New agent (⌘⇧N) on that Mac's repository starts the agent there ("New agent on Studio"), in a worktree of its own made by that Mac. The status bar has a chip for each linked Mac: its CPU, and Hot in orange once it slows itself down; pointing at it shows its CPU, GPU, memory and its pressure, disk and its activity, network, battery and heat. An agent there that needs you posts a notification naming the Mac, and while this window isn't in front its panes are that Mac's size again. Macs reach each other only through Akyba's own Tailscale,
+closes it after asking. Its sidebar is this Mac's, with the Mac's name faint after the repository's: its groups (new, renamed, deleted there, a click shows a group's panes), its files in the same tree and editor (saved there, with its formatter, and never over a change made there since you opened the file), its changes with the same review (staging, reverting, one change at a time, what was asked, review comments to its agent, and the conflicts card), and its pull requests, started there. Your issues shows that Mac's issues for it, from its own tracker, and starts them there. Automations lists each linked Mac's automations under its name: picked, they're edited, paused, run, duplicated or deleted there, and New automation on that Mac adds one there. While its repository shows, the status bar shows that Mac's plans and their usage, and its chip's card has them under its readings. Best of N on its repository starts the attempts there, and Compare attempts compares them there. Its simulators come after this Mac's in a pane's Simulator menu, with its name; chosen, one shows in the Simulator tab tagged with that Mac, and a click, drag or key reaches it there. Only that Mac's agents can use it. Waiting for you, ⇧⌘A and Send to several agents take in its agents too, after this Mac's: an answer goes to its pane there, and Go to pane shows it. New agent there offers that Mac's accounts ("as Work"), and its automations its accounts. The repository's ⋯ makes a file, folder, terminal or group there; its worktrees, history and diagrams stay that Mac's to open. New agent (⇧⌘N) on that Mac's repository starts the agent there ("New agent on Studio"), in a worktree of its own made by that Mac. The status bar has a chip for each linked Mac: its CPU, and Hot in orange once it slows itself down; pointing at it shows its CPU, GPU, memory and its pressure, disk and its activity, network, battery and heat. An agent there that needs you posts a notification naming the Mac, and while this window isn't in front its panes are that Mac's size again. Macs reach each other only through Akyba's own Tailscale,
 signed in to your account on both, never through a Tailscale the Mac already runs, and each Mac
 allows another once, as it allows a phone.
 
@@ -391,7 +391,7 @@ behind it. What can't be done there yet is off, and its shortcut says so.
 
 ## Issues (optional)
 
-Connect a tracker in Settings → Integrations, or several at once, and New agent (⌘⇧N) also searches the
+Connect a tracker in Settings → Integrations, or several at once, and New agent (⇧⌘N) also searches the
 issues assigned to you; they're listed in the side panel on the right (⌘I, Your issues), with filters for what the tracker
 has: status, priority, due date, its grouping (ClickUp's spaces, GitHub's repositories), list and
 tag. ClickUp and Linear take a personal API key, and Jira your site, email and an API token; Create a

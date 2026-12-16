@@ -1,4 +1,4 @@
-//! Waiting for you (the title bar's counts, or ⌘⇧P): every agent that waits, and for what, in one
+//! Waiting for you (the title bar's counts, or ⇧⌘P): every agent that waits, and for what, in one
 //! list: a permission with the command or file it's for, a question, a finished turn with the start
 //! of its last words, a failure. An agent that offers answers can be answered from here, with its own
 //! answers in its own words and order (as on the iPhone): Akyba types the answer's key in the pane,

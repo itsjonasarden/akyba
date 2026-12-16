@@ -1,4 +1,4 @@
-//! The pull request's description (⌘⇧P, "Edit the pull request's description"): as it is on GitHub,
+//! The pull request's description (⇧⌘P, "Edit the pull request's description"): as it is on GitHub,
 //! or the repository's template when it's empty, in an editor, with the template's sections it
 //! leaves empty or out named before it's saved. "Save to GitHub" puts it there; "Ask the agent to
 //! write it" hands the job to the pane's agent, with the template to follow.

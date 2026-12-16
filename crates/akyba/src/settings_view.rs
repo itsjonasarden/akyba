@@ -1495,7 +1495,7 @@ impl SettingsView {
             Row::new(
                 Section::Repos,
                 "Starting Claude Code on an issue",
-                "Runs in the new pane. {issue} becomes the issue's id (ABC-123), {title} its title. To have the agent start straight away, give it a first message: claude -n {issue} \"/start {issue}\". The older {ticket} works too. ⌘⇧I starts an agent on one of your issues.",
+                "Runs in the new pane. {issue} becomes the issue's id (ABC-123), {title} its title. To have the agent start straight away, give it a first message: claude -n {issue} \"/start {issue}\". The older {ticket} works too. ⇧⌘I starts an agent on one of your issues.",
                 crate::chrome::input(&repo.command),
             )
             .wide(),

@@ -1,6 +1,6 @@
-//! New agent (⌘⇧N): name the work and Akyba starts an agent on it in a worktree of its own; with
+//! New agent (⇧⌘N): name the work and Akyba starts an agent on it in a worktree of its own; with
 //! a tracker connected, the same field searches your open issues, grouped by status, and picking one
-//! starts an agent on it the way the project's issue settings say. ⌘⇧I opens it for your issues
+//! starts an agent on it the way the project's issue settings say. ⇧⌘I opens it for your issues
 //! alone. Return with nothing typed
 //! starts the agent here, with no task. The agent is the one Settings says new agents start;
 //! ⌥Return starts the other one instead.
@@ -59,7 +59,7 @@ pub fn open(workspace: WeakEntity<Workspace>, connected: bool, window: &mut Wind
     open_dialog(workspace, connected, "What should the agent work on?", window, cx);
 }
 
-/// Opens it for your issues alone (⌘⇧I): the field finds one of them, and typed words don't start
+/// Opens it for your issues alone (⇧⌘I): the field finds one of them, and typed words don't start
 /// work of their own.
 pub fn open_issues(workspace: WeakEntity<Workspace>, connected: bool, window: &mut Window, cx: &mut App) {
     ISSUES_ONLY.set(true);
@@ -159,7 +159,7 @@ fn open_dialog(
 }
 
 thread_local! {
-    /// Whether it's open for your issues alone (⌘⇧I).
+    /// Whether it's open for your issues alone (⇧⌘I).
     static ISSUES_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Whether the group chip's list is open.
     static CHOOSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };

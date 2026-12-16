@@ -1,4 +1,4 @@
-//! Send to several agents (⌘⇧P): one message, typed into every pane you pick. A pane running an
+//! Send to several agents (⇧⌘P): one message, typed into every pane you pick. A pane running an
 //! agent gets it as if you'd typed it there; a pane that's only a shell starts the agent with it; a
 //! pane busy with something else (a server, a build) can't be picked. Panes with an agent are
 //! picked to begin with.

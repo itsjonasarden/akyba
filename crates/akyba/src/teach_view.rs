@@ -1,4 +1,4 @@
-//! Teach the repo (⌘⇧P): a correction you gave an agent, kept for every session after it. The pane's
+//! Teach the repo (⇧⌘P): a correction you gave an agent, kept for every session after it. The pane's
 //! recent prompts, corrections marked first; pick one and say it as a lesson, then add it under the
 //! instruction file's `## Lessons` (`akyba_core::instructions::add_lesson`), where it shows in
 //! Changes to review like any edit, or ask the agent to word it and add it itself. Each line of a

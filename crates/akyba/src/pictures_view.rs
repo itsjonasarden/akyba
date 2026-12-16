@@ -1,4 +1,4 @@
-//! Pictures of the app (⌘⇧P, "Pictures of the app"): the pages of a pane's running server, drawn at
+//! Pictures of the app (⇧⌘P, "Pictures of the app"): the pages of a pane's running server, drawn at
 //! a desktop's size and a phone's by a browser already on the Mac (`akyba_core::pictures`), kept
 //! per repository with their branch and time. Two sets side by side show what a branch changed:
 //! take one where the default branch runs and one where the agent's does, or one before a turn and
@@ -220,7 +220,7 @@ impl Render for PicturesView {
             div()
                 .text_scale(text::LABEL)
                 .text_color(theme::color(color::INK_MUTED))
-                .child("This pane runs no server to take pictures of. Start the app (⌘⇧P) and open this again.")
+                .child("This pane runs no server to take pictures of. Start the app (⇧⌘P) and open this again.")
                 .into_any_element()
         } else {
             div()

@@ -1,4 +1,4 @@
-//! Best of N (⌘⇧P): one task, given to two to four agents at once, each in a worktree of its own
+//! Best of N (⇧⌘P): one task, given to two to four agents at once, each in a worktree of its own
 //! (`akyba_core::best_of`). Compare attempts lays what each one changed side by side: its files,
 //! lines and commits, and whether its agent is still at it. Keeping one archives the others, so
 //! none is lost: Worktrees can restore any of them.
@@ -429,7 +429,7 @@ impl Render for CompareView {
         };
         let Some(groups) = &self.groups else { return quiet("Reading the attempts…").into_any_element() };
         let Some(read) = groups.get(self.picked) else {
-            return quiet("No attempts in this repository. Best of N (⌘⇧P) starts some.").into_any_element();
+            return quiet("No attempts in this repository. Best of N (⇧⌘P) starts some.").into_any_element();
         };
         let stems: Vec<chrome::Choice> =
             groups.iter().map(|other| chrome::Choice::new(other.group.stem.clone())).collect();

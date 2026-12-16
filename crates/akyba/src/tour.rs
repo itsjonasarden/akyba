@@ -45,7 +45,7 @@ const STOPS: [Stop; 11] = [
     Stop {
         target: Some("new-agent"),
         title: "New agent",
-        body: "Starts an agent on a task (⌘⇧N). The arrow beside it starts one on an issue, Best of N and more.",
+        body: "Starts an agent on a task (⇧⌘N), one of your issues or one you type. The arrow beside it holds Best of N and more.",
     },
     Stop {
         target: Some("pane"),
@@ -55,7 +55,7 @@ const STOPS: [Stop; 11] = [
     Stop {
         target: Some("counts"),
         title: "Who needs you",
-        body: "How many agents need you, wait for your turn or work, on every Mac. Click one to go there; ⌘⇧A jumps to the next.",
+        body: "How many agents need you, wait for your turn or work, on every Mac. Click one to go there; ⇧⌘A jumps to the next.",
     },
     Stop {
         target: Some("automations"),
@@ -80,7 +80,7 @@ const STOPS: [Stop; 11] = [
     Stop {
         target: None,
         title: "Everything else",
-        body: "⌘P finds any file, ⌘⇧P any command, and ⌘, opens Settings. {Help > Take the tour} shows this again.",
+        body: "⌘P finds any file, ⇧⌘P any command, and ⌘, opens Settings. {Help > Take the tour} shows this again.",
     },
 ];
 
@@ -241,7 +241,7 @@ const HINTS: [(&str, &str, &str); 2] = [
     (
         "needs-you",
         "An agent needs you",
-        "It's waiting for your answer, in its pane. ⌘⇧A jumps to the next agent that needs you, wherever it is.",
+        "It's waiting for your answer, in its pane. ⇧⌘A jumps to the next agent that needs you, wherever it is.",
     ),
     (
         "pull-request",
@@ -561,7 +561,7 @@ fn arrow(side: Side, at: gpui_kit::Point<Pixels>) -> impl IntoElement {
 
 /// Text that wraps only between words. GPUI may break a line before any symbol, which splits a
 /// shortcut (⌃ at a line's end, ⌘↑ on the next): each word here is whole, a shortcut included.
-/// A shortcut in it ("⌘⇧N", "(⌘,)") is drawn as a key cap; a part of Akyba in braces, a button by
+/// A shortcut in it ("⇧⌘N", "(⌘,)") is drawn as a key cap; a part of Akyba in braces, a button by
 /// its symbol or a path to a menu item ("{⋯ > Add to group}", "{+}"), as `chrome::ui_path` draws it.
 pub fn words(body: &str) -> gpui_kit::Div {
     div().flex().flex_wrap().items_center().children(pieces(body).into_iter().map(|piece| {
@@ -717,7 +717,7 @@ mod tests {
 
     #[test]
     fn a_shortcut_is_found_in_its_word() {
-        assert_eq!(shortcut_in("(⌘⇧N)."), Some(("(", "⌘⇧N", ").")));
+        assert_eq!(shortcut_in("(⇧⌘N)."), Some(("(", "⇧⌘N", ").")));
         assert_eq!(shortcut_in("⌘,"), Some(("", "⌘,", "")));
         assert_eq!(shortcut_in("⌃⌘↑"), Some(("", "⌃⌘↑", "")));
         assert_eq!(shortcut_in("⌘I"), Some(("", "⌘I", "")));

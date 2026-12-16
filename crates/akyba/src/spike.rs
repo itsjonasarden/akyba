@@ -858,7 +858,7 @@ fn press_keys(keys: String, window: &mut Window, cx: &mut Context<Workspace>) {
 /// Opens a palette (`files` or `commands`) once the window is up, and reports whether its search
 /// has the keyboard.
 fn open_palette(which: String, window: &mut Window, cx: &mut Context<Workspace>) {
-    // After the window and its dialog layer exist: `files` (⌘P) or `commands` (⌘⇧P).
+    // After the window and its dialog layer exist: `files` (⌘P) or `commands` (⇧⌘P).
     cx.spawn_in(window, async move |workspace, cx| {
         cx.background_executor().timer(Duration::from_millis(800)).await;
         let _ = workspace.update_in(cx, |workspace, window, cx| {

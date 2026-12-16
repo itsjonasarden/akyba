@@ -11,7 +11,7 @@ Everyday:
 | ⌘W           | Close the pane, or the file you're typing in         |
 | ⌘O           | Add a repository                                     |
 | ⌘,           | Settings                                             |
-| ⌘D / ⌘⇧D     | Split right / down                                   |
+| ⌘D / ⇧⌘D     | Split right / down                                   |
 | ⌘1 … ⌘9      | Focus pane 1 to 9                                    |
 | ⌘+ / ⌘− / ⌘0 | Text in terminals and files bigger / smaller / usual |
 | ↩ / Esc      | In a question before closing or undoing: yes / no    |
@@ -31,24 +31,24 @@ Agents:
 
 | Keys | Does                                   |
 | ---- | -------------------------------------- |
-| ⌘⇧N  | New agent, in a worktree of its own    |
-| ⌘⇧I  | New agent on one of your issues        |
+| ⇧⌘N  | New agent, in a worktree of its own    |
+| ⇧⌘I  | New agent on one of your issues        |
 | ⌥↩   | In New agent: start the other agent    |
-| ⌘⇧A  | Jump to the next agent that needs you  |
-| ⌘⇧R  | Search sessions and resume one         |
-| ⌘⇧B  | Best of N: one task, several agents    |
-| ⌘⇧M  | Send to several agents                 |
-| ⌘⇧C  | Compare attempts                       |
-| ⌘⇧P  | Command palette: every command by name |
+| ⇧⌘A  | Jump to the next agent that needs you  |
+| ⇧⌘R  | Search sessions and resume one         |
+| ⇧⌘B  | Best of N: one task, several agents    |
+| ⇧⌘M  | Send to several agents                 |
+| ⇧⌘C  | Compare attempts                       |
+| ⇧⌘P  | Command palette: every command by name |
 
 Moving around:
 
 | Keys        | Does                      |
 | ----------- | ------------------------- |
-| ⌘⌥ + arrows | Move focus between panes  |
-| ⌘⇧[ / ⌘⇧]   | Previous / next pane      |
-| ⌘⌃↑ / ⌘⌃↓   | Previous / next group     |
-| ⌘⇧↩         | Maximise the focused pane |
+| ⌥⌘ + arrows | Move focus between panes  |
+| ⇧⌘[ / ⇧⌘]   | Previous / next pane      |
+| ⌃⌘↑ / ⌃⌘↓   | Previous / next group     |
+| ⇧⌘↩         | Maximise the focused pane |
 
 History, Worktrees, Automations, Create worktree recipe, Even out panes and Scroll panes sideways
 have no keys of their own: they're in the menu bar, the command palette and their buttons, and

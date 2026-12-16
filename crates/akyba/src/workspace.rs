@@ -1633,7 +1633,7 @@ fn no_recipe() -> String {
 
 /// What a pane says before steps Akyba guessed.
 fn guessed() -> String {
-    "Akyba guessed these steps from the repository's files. \"Create worktree recipe\" (⌘⇧P) saves them to adjust and commit."
+    "Akyba guessed these steps from the repository's files. \"Create worktree recipe\" (⇧⌘P) saves them to adjust and commit."
         .to_owned()
 }
 

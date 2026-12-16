@@ -1,4 +1,4 @@
-//! The palettes: Go to file (⌘P) and the command palette (⌘⇧P). One search field over a list,
+//! The palettes: Go to file (⌘P) and the command palette (⇧⌘P). One search field over a list,
 //! fuzzy-matched as you type; ↑↓ move, Enter picks, Esc closes. With nothing typed, a palette
 //! shows what was picked in it lately, so it opens at once and at a steady size.
 

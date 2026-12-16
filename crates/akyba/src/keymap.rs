@@ -141,7 +141,7 @@ pub fn taken_by(keys: &str, except: &str, chosen: &BTreeMap<String, String>) -> 
     SHORTCUTS.iter().find(|shortcut| shortcut.id != except && keys_of(shortcut, chosen).iter().any(|k| k == keys))
 }
 
-/// `cmd-shift-n` as macOS writes it: ⌘⇧N.
+/// `cmd-shift-n` as macOS writes it: ⇧⌘N.
 pub fn symbols(keys: &str) -> String {
     let mut text = String::new();
     let mut parts: Vec<&str> = keys.split('-').collect();
@@ -151,8 +151,17 @@ pub fn symbols(keys: &str) -> String {
         parts.push("-");
     }
     let Some((key, modifiers)) = parts.split_last() else { return text };
+    // In macOS's own order, as its menus write them: ⌃⌥⇧⌘.
+    let mut modifiers = modifiers.to_vec();
+    modifiers.sort_by_key(|modifier| match *modifier {
+        "ctrl" | "control" => 1,
+        "alt" | "option" => 2,
+        "shift" => 3,
+        "cmd" | "platform" => 4,
+        _ => 0,
+    });
     for modifier in modifiers {
-        text.push_str(match *modifier {
+        text.push_str(match modifier {
             "ctrl" | "control" => "⌃",
             "alt" | "option" => "⌥",
             "shift" => "⇧",
@@ -183,10 +192,10 @@ mod tests {
 
     #[test]
     fn writes_keys_as_macos_does() {
-        assert_eq!(symbols("cmd-shift-n"), "⌘⇧N");
+        assert_eq!(symbols("cmd-shift-n"), "⇧⌘N");
         assert_eq!(symbols("cmd--"), "⌘-");
-        assert_eq!(symbols("cmd-alt-left"), "⌘⌥←");
-        assert_eq!(symbols("cmd-shift-enter"), "⌘⇧↩");
+        assert_eq!(symbols("cmd-alt-left"), "⌥⌘←");
+        assert_eq!(symbols("cmd-shift-enter"), "⇧⌘↩");
     }
 
     #[test]
