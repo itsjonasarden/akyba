@@ -155,7 +155,7 @@ impl FilesView {
             _watcher: watcher,
             linked: None,
         };
-        view.refresh_git(cx);
+        view.refresh_git(Vec::new(), cx);
         view
     }
 
@@ -246,11 +246,13 @@ impl FilesView {
             let order = self.order();
             self.picked.retain_in(&order);
         }
-        self.refresh_git(cx);
+        self.refresh_git(changed.to_vec(), cx);
         cx.notify();
     }
 
-    fn refresh_git(&mut self, cx: &mut Context<Self>) {
+    /// Reads which files are changed; `touched` are the ones just written, so an open review of one
+    /// follows though it was changed already.
+    fn refresh_git(&mut self, touched: Vec<PathBuf>, cx: &mut Context<Self>) {
         // A linked tree hears git's word with its listings.
         if self.linked.is_some() {
             return;
@@ -259,8 +261,9 @@ impl FilesView {
         cx.spawn(async move |this, cx| {
             let changes = cx.background_spawn(async move { git::status(&root) }).await;
             let _ = this.update(cx, |this, cx| {
-                if this.changes != changes {
-                    this.changes = changes;
+                let moved = git::changes_moved(&this.changes, &changes, &touched);
+                this.changes = changes;
+                if moved {
                     cx.emit(FilesEvent::GitChanged);
                 }
                 cx.notify();

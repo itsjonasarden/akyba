@@ -46,6 +46,16 @@ pub fn status(repo: &Path) -> HashMap<PathBuf, FileState> {
     parse_porcelain(&output.stdout).into_iter().map(|(path, state)| (top.join(path), state)).collect()
 }
 
+/// Whether the changes have to be read again: another file is changed than before, or `touched` holds
+/// one that already was, whose lines may be others now.
+pub fn changes_moved<S: std::hash::BuildHasher>(
+    before: &HashMap<PathBuf, FileState, S>,
+    now: &HashMap<PathBuf, FileState, S>,
+    touched: &[PathBuf],
+) -> bool {
+    before != now || touched.iter().any(|path| now.contains_key(path))
+}
+
 /// The repository's top folder, which `git status` paths are relative to.
 pub fn toplevel(dir: &Path) -> Option<PathBuf> {
     let output = command(dir).args(["rev-parse", "--show-toplevel"]).output().ok()?;
@@ -365,6 +375,16 @@ pub fn has_changes_under<S: std::hash::BuildHasher>(changes: &HashMap<PathBuf, F
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_changed_file_written_again_moves_the_changes() {
+        let tour = PathBuf::from("/acme-web/src/tour.rs");
+        let quiet = PathBuf::from("/acme-web/notes.txt");
+        let changed = HashMap::from([(tour.clone(), FileState::Modified)]);
+        assert!(changes_moved(&HashMap::new(), &changed, &[]));
+        assert!(changes_moved(&changed, &changed, &[quiet.clone(), tour]));
+        assert!(!changes_moved(&changed, &changed, &[quiet]));
+    }
 
     #[test]
     fn gits_reasons_are_one_short_line() {
