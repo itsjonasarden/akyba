@@ -392,6 +392,31 @@ fn titlebar_control() -> f32 {
 /// The room macOS's buttons take, from the window's gutter: the toolbar starts 12px after the
 /// green one, as the buttons are 14px from the window's edge.
 const TRAFFIC_LIGHTS_WIDTH: f32 = 66.0;
+/// What the title bar needs beside the tabs and the counts: the window's buttons, the +, Automations,
+/// New agent with its arrow, and the gaps between them.
+const TITLEBAR_REST: f32 = 280.;
+/// About how wide one count is with its words ("1 needs you").
+const COUNT_WIDTH: f32 = 110.;
+
+/// The title bar's tabs as they're made: this Mac's repos, then each linked Mac's.
+#[derive(Default)]
+struct RepoTabs {
+    elements: Vec<AnyElement>,
+    /// Which of them is the repo showing.
+    selected: Option<usize>,
+    /// About how wide they are together.
+    width: f32,
+}
+
+impl RepoTabs {
+    fn add(&mut self, width: f32, selected: bool, tab: impl IntoElement) {
+        if selected {
+            self.selected = Some(self.elements.len());
+        }
+        self.width += width;
+        self.elements.push(tab.into_any_element());
+    }
+}
 const TAB_HEIGHT: f32 = chrome::CONTROL_HEIGHT;
 /// A tab's narrowest: its status, the start of its name and its ✕.
 const TAB_MIN_WIDTH: f32 = 64.0;
@@ -503,6 +528,10 @@ pub struct Workspace {
     keyboard_in: Option<TabId>,
     /// How far the grid has scrolled sideways, when its panes are wider together than the window.
     grid_scroll: ScrollHandle,
+    /// Where the title bar's tabs are scrolled to, when there are more than fit.
+    tabs_scroll: ScrollHandle,
+    /// The tab brought into view last, how many there were and the room they had.
+    tab_in_view: std::cell::Cell<(usize, usize, Pixels)>,
     /// `caffeinate`, keeping the Mac awake while agents work, when asked to.
     awake: Option<std::process::Child>,
     /// The sizes of the window's panels (the sidebar, the editor over the grid, the side panel),
@@ -1913,6 +1942,8 @@ impl Workspace {
             unseen: HashSet::new(),
             keyboard_in: None,
             grid_scroll: ScrollHandle::new(),
+            tabs_scroll: ScrollHandle::new(),
+            tab_in_view: std::cell::Cell::default(),
             awake: None,
             panel_sizes: PanelSizes::new(cx),
             grid_motion: None,
@@ -8244,7 +8275,7 @@ impl Workspace {
         (panels.sidebar, panels.editor, right.then_some(panels.tickets))
     }
 
-    fn render_titlebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_titlebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut states: Vec<AgentState> = self.terminals.values().map(|view| view.read(cx).state).collect();
         // Linked Macs' agents count too: one place says who needs you, wherever they run.
         states.extend(crate::machines::states(cx));
@@ -8266,6 +8297,15 @@ impl Workspace {
         // Controls live in tracks, as everywhere: the panel toggles on the left, what the agents
         // are doing on the right, then the one primary action.
         let live: Vec<(usize, AgentState, &str)> = summary.into_iter().filter(|(n, _, _)| *n > 0).collect();
+        let (tabs, tabs_width) = self.render_repo_tabs(cx);
+        // In a window too narrow for everything the counts are a square and a number.
+        let words = akyba_core::titlebar::counts_in_words(
+            window.viewport_size().width.into(),
+            TITLEBAR_REST,
+            tabs_width,
+            live.len(),
+            COUNT_WIDTH,
+        );
         let activity = (!live.is_empty()).then(|| {
             let mut track = chrome::track();
             for (index, (n, state, label)) in live.into_iter().enumerate() {
@@ -8282,7 +8322,7 @@ impl Workspace {
                         // In light the words are ink and the square says the state; in dark they're its colour.
                         .text_color(theme::word(chrome::state_token(state)))
                         .child(status_dot(state))
-                        .child(format!("{n} {label}"))
+                        .child(if words { format!("{n} {label}") } else { n.to_string() })
                         .when(state == AgentState::Working, |item| {
                             item.tooltip(chrome::tip_for("Go to the next agent that needs you", NextAttention))
                                 .on_click(cx.listener(|this, _, window, cx| this.next_attention(window, cx)))
@@ -8310,17 +8350,37 @@ impl Workspace {
             // The repos, as a browser's tabs, then where the one showing works. The panels'
             // toggles and Settings are in the status bar, at the window's foot.
             // The tabs stand bare, each over its own bar, a little way from the window's buttons.
+            // They alone shrink: those that don't fit scroll, and what's after them stays.
             .child(
-                self.render_repo_tabs(chrome::tab_row().ml(len(space::SPACE_3)).gap(len(space::SPACE_2)), cx)
+                div()
                     .relative()
+                    .flex()
+                    .min_w_0()
+                    .items_center()
+                    .ml(len(space::SPACE_3))
+                    .gap(len(space::SPACE_2))
+                    .child(tabs)
+                    .child(Self::render_add_repo(cx))
                     .child(crate::tour::target("tabs")),
             )
             .child(empty("titlebar-middle").flex_1())
-            .children(activity.map(|counts| div().relative().child(counts).child(crate::tour::target("counts"))))
-            .child(
-                div().relative().child(Self::render_automations_button(cx)).child(crate::tour::target("automations")),
+            .children(
+                activity.map(|counts| div().relative().flex_none().child(counts).child(crate::tour::target("counts"))),
             )
-            .child(div().relative().child(self.render_new_agent(cx)).child(crate::tour::on_control("new-agent")))
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(Self::render_automations_button(cx))
+                    .child(crate::tour::target("automations")),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(self.render_new_agent(cx))
+                    .child(crate::tour::on_control("new-agent")),
+            )
     }
 
     /// Automations, beside New agent: their way in from the window, with an orange dot while one
@@ -8486,8 +8546,8 @@ impl Workspace {
 
     /// Each linked Mac's repos after this Mac's, as a group of their own: a divider, the Mac's
     /// name under its mark, then its repos as tabs like these (Machines).
-    fn render_machine_tabs(&self, mut track: gpui_kit::Div, cx: &mut Context<Self>) -> gpui_kit::Div {
-        let Some(machines) = cx.try_global::<crate::machines::Machines>() else { return track };
+    fn render_machine_tabs(&self, tabs: &mut RepoTabs, cx: &mut Context<Self>) {
+        let Some(machines) = cx.try_global::<crate::machines::Machines>() else { return };
         let groups: Vec<(u64, String, Vec<RemoteTab>)> = machines
             .list
             .iter()
@@ -8516,7 +8576,10 @@ impl Workspace {
                 continue;
             }
             // The Mac's name is a label, not a control: nothing happens on it, so no hover.
-            track = track.child(div().ml(len(space::SPACE_2)).child(chrome::track_separator())).child(
+            tabs.add(20., false, div().flex_none().ml(len(space::SPACE_2)).child(chrome::track_separator()));
+            tabs.add(
+                akyba_core::titlebar::tab_width(&name, true),
+                false,
                 div()
                     .flex()
                     .flex_none()
@@ -8533,7 +8596,9 @@ impl Workspace {
             for (index, RemoteTab { id, name: repo_name, waiting }) in repos.into_iter().enumerate() {
                 let selected = self.remote.as_ref().is_some_and(|(machine, repo)| *machine == key && *repo == id);
                 let tip = format!("{repo_name} on {name}");
-                track = track.child(
+                tabs.add(
+                    akyba_core::titlebar::tab_width(&repo_name, waiting.is_some()),
+                    selected,
                     chrome::tab(("machine-repo", key * 1000 + index as u64), selected)
                         .h(len(titlebar_control()))
                         .px(len(space::SPACE_3))
@@ -8547,7 +8612,6 @@ impl Workspace {
                 );
             }
         }
-        track
     }
 
     /// A linked Mac's repo where this Mac's grid would be: its panes in rows of up to three, each
@@ -9230,9 +9294,10 @@ impl Workspace {
 
     /// The window's repos, after the panel toggles in the title bar's one toolbar: the selected
     /// one raised, ✕ on hover to take one out (its panes join the one showing). The ＋ after them
-    /// adds one.
-    fn render_repo_tabs(&self, mut track: gpui_kit::Div, cx: &mut Context<Self>) -> gpui_kit::Div {
+    /// (`render_add_repo`) adds one. With them, about how wide they are.
+    fn render_repo_tabs(&self, cx: &mut Context<Self>) -> (AnyElement, f32) {
         let removable = self.projects.len() > 1;
+        let mut tabs = RepoTabs::default();
         for (index, project) in self.projects.iter().enumerate() {
             let current = *project == self.project;
             let selected = current && self.remote.is_none();
@@ -9255,7 +9320,9 @@ impl Workspace {
             let menu_for = project.clone();
             // Each tab its own hover group, so only the one under the mouse shows its ✕.
             let group = gpui_kit::SharedString::from(format!("repo-{index}"));
-            track = track.child(
+            tabs.add(
+                akyba_core::titlebar::tab_width(&name, waiting.is_some()),
+                selected,
                 chrome::tab(("repo", index), selected)
                     .h(len(titlebar_control()))
                     .relative()
@@ -9294,17 +9361,35 @@ impl Workspace {
                     ),
             );
         }
-        track = self.render_machine_tabs(track, cx);
-        // Adding a repo belongs with the repos, set apart so it doesn't read as one. Square: a
-        // track item is otherwise at least a full control wide.
-        track.child(
-            chrome::track_item("add-repo", false)
-                .size(len(titlebar_control()))
-                .min_w(len(titlebar_control()))
-                .child(chrome::icon("plus", icon::SM, theme::color(color::INK_MUTED)))
-                .tooltip(chrome::tip_for("Add repository", OpenProject))
-                .on_click(cx.listener(|_, _, window, cx| Self::open_project(window, cx))),
-        )
+        self.render_machine_tabs(&mut tabs, cx);
+        // The tab showing comes into view when it's picked, and when the room or the tabs change.
+        let room = self.tabs_scroll.bounds().size.width;
+        if let Some(selected) = tabs.selected
+            && self.tab_in_view.replace((selected, tabs.elements.len(), room)) != (selected, tabs.elements.len(), room)
+        {
+            self.tabs_scroll.scroll_to_item(selected);
+        }
+        let row = chrome::tab_row()
+            .id("repo-tabs")
+            .flex_shrink(1.)
+            .min_w_0()
+            .gap(len(space::SPACE_2))
+            .overflow_x_scroll()
+            .track_scroll(&self.tabs_scroll)
+            .children(tabs.elements);
+        (row.into_any_element(), tabs.width)
+    }
+
+    /// Adding a repo belongs with the repos, set apart so it doesn't read as one. Square: a track
+    /// item is otherwise at least a full control wide.
+    fn render_add_repo(cx: &mut Context<Self>) -> impl IntoElement {
+        chrome::track_item("add-repo", false)
+            .flex_none()
+            .size(len(titlebar_control()))
+            .min_w(len(titlebar_control()))
+            .child(chrome::icon("plus", icon::SM, theme::color(color::INK_MUTED)))
+            .tooltip(chrome::tip_for("Add repository", OpenProject))
+            .on_click(cx.listener(|_, _, window, cx| Self::open_project(window, cx)))
     }
 
     /// Sidebar | (editor / grid) | tickets, with draggable dividers. The panels stay in the same
@@ -9938,7 +10023,7 @@ impl Render for Workspace {
             .offer(linked, cx.listener(|this, _: &FocusPane9, window, cx| this.go_to_nth(9, window, cx)))
             // What can't be done on a linked Mac has no handler above: its shortcut ends up here.
             .when(linked, |root| root.on_key_down(cx.listener(Self::say_whats_off)))
-            .child(self.render_titlebar(cx))
+            .child(self.render_titlebar(window, cx))
             .child(self.render_workbench(cx))
             .child(self.status_bar.clone())
             .children(self.render_repo_menu_at(cx))

@@ -70,6 +70,7 @@ pub mod snapshot;
 pub mod status_hue;
 pub mod status_line;
 pub mod teams;
+pub mod titlebar;
 pub mod tracker;
 pub mod transfer;
 pub mod unsaved;
