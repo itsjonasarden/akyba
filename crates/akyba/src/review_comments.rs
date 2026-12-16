@@ -84,7 +84,7 @@ pub struct ReviewComments {
     /// The change last reverted, to put back.
     reverted: Option<Hunk>,
     /// What the last stage or revert said.
-    said: Option<String>,
+    said: Option<Result<String, String>>,
     /// The prompts that changed each file, relative to `repo`, oldest first.
     asked: std::collections::HashMap<String, Vec<Asked>>,
     /// When they were last read, so a busy agent doesn't have its transcripts read every second.
@@ -139,7 +139,7 @@ impl ReviewComments {
     /// That Mac couldn't do what was asked: says why, when it was this.
     pub fn linked_failed(&mut self, message: &str, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.linked_pending) {
-            self.said = Some(message.to_owned());
+            self.said = Some(Err(message.to_owned()));
             self.reverted = None;
             cx.notify();
         }
@@ -263,11 +263,7 @@ impl ReviewComments {
             let message = akyba_core::phone::protocol::FromPhone::Hunk { root, op, patch: hunk.patch() };
             crate::machines::tell(machine, &message, cx);
             self.linked_pending = true;
-            self.said = Some(match action {
-                Action::Stage => format!("Staged the change in {}.", hunk.path),
-                Action::Revert => format!("Reverted the change in {}.", hunk.path),
-                Action::Undo => format!("Put the change in {} back.", hunk.path),
-            });
+            self.said = Some(Ok(done_words(action, &hunk.path)));
             if action == Action::Revert {
                 self.reverted = Some(hunk);
             }
@@ -287,11 +283,13 @@ impl ReviewComments {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.said = Some(match (&done, action) {
-                    (Ok(()), Action::Stage) => format!("Staged the change in {}.", hunk.path),
-                    (Ok(()), Action::Revert) => format!("Reverted the change in {}.", hunk.path),
-                    (Ok(()), Action::Undo) => format!("Put the change in {} back.", hunk.path),
-                    (Err(problem), _) => format!("Couldn't: {problem}"),
+                this.said = Some(match &done {
+                    Ok(()) => Ok(done_words(action, &hunk.path)),
+                    Err(problem) => Err(match action {
+                        Action::Stage => format!("Couldn't stage the change: {problem}."),
+                        Action::Revert => format!("Couldn't revert the change: {problem}."),
+                        Action::Undo => format!("Couldn't put the change back: {problem}."),
+                    }),
                 });
                 if done.is_ok() && action == Action::Revert {
                     this.reverted = Some(hunk);
@@ -593,7 +591,20 @@ impl ReviewComments {
 
     /// What the last revert or stage did, and Undo after a revert: for the review's header.
     pub fn render_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let said = self.said.clone()?;
+        let said = match self.said.clone()? {
+            Ok(said) => said,
+            // On the header's one line, as every error: the mark and words, whole under the pointer.
+            Err(problem) => {
+                return Some(
+                    div()
+                        .id("review-problem")
+                        .min_w_0()
+                        .tooltip(chrome::tip_saying(problem.clone()))
+                        .child(chrome::problem_line(problem).text_scale(text::META))
+                        .into_any_element(),
+                );
+            }
+        };
         Some(
             div()
                 .flex()
@@ -621,7 +632,7 @@ impl ReviewComments {
         if let Some((machine, root)) = self.linked.clone() {
             let stage = akyba_core::phone::protocol::FromPhone::Stage { root, paths: vec![path.to_owned()], on: true };
             crate::machines::tell(machine, &stage, cx);
-            self.said = Some(format!("Staged {path}."));
+            self.said = Some(Ok(format!("Staged {path}.")));
             cx.notify();
             return;
         }
@@ -631,8 +642,11 @@ impl ReviewComments {
             let done = cx.background_spawn(async move { git::stage(&repo, &[staged]) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.said = Some(match done {
-                    Ok(()) => format!("Staged {path}."),
-                    Err(problem) => format!("Couldn't: {problem}"),
+                    Ok(()) => Ok(format!("Staged {path}.")),
+                    Err(problem) => {
+                        let name = path.rsplit('/').next().unwrap_or(&path);
+                        Err(format!("Couldn't stage {name}: {problem}."))
+                    }
                 });
                 this.reverted = None;
                 cx.emit(Touched { repo: this.repo.clone() });
@@ -645,6 +659,15 @@ impl ReviewComments {
     /// Whether staging makes sense: for work not committed yet.
     pub fn stages(&self) -> bool {
         self.scope == Scope::Uncommitted
+    }
+}
+
+/// What's said once `action` is done to a change in `path`.
+fn done_words(action: Action, path: &str) -> String {
+    match action {
+        Action::Stage => format!("Staged the change in {path}."),
+        Action::Revert => format!("Reverted the change in {path}."),
+        Action::Undo => format!("Put the change in {path} back."),
     }
 }
 

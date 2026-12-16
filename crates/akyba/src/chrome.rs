@@ -1664,6 +1664,11 @@ pub fn problem(words: impl Into<SharedString>) -> gpui_kit::Div {
         .child(div().min_w_0().child(words.into()))
 }
 
+/// `problem` on one line, cut with an ellipsis where there's no room: in a strip or a header.
+pub fn problem_line(words: impl Into<SharedString>) -> gpui_kit::Div {
+    problem(words).min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis()
+}
+
 /// The chevron of a section that folds.
 pub fn fold_chevron(open: bool) -> impl IntoElement {
     icon(if open { "chevron-down" } else { "chevron-right" }, icon::SM, theme::color(color::INK_FAINT))

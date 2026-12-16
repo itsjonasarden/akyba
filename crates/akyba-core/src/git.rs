@@ -152,7 +152,19 @@ fn change_index(repo: &Path, command: &[&str], paths: &[String]) -> Result<(), S
         .args(paths)
         .output()
         .map_err(|error| format!("git could not run: {error}"))?;
-    if output.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()) }
+    if output.status.success() { Ok(()) } else { Err(reason(&String::from_utf8_lossy(&output.stderr))) }
+}
+
+/// Why git refused, in a few words to put after "Couldn't stage tour.rs:". Git says it in up to eight
+/// lines; the first names the trouble, the rest is advice for a terminal.
+pub fn reason(said: &str) -> String {
+    if said.contains("index.lock") {
+        return "another git command is using this repository (.git/index.lock)".to_owned();
+    }
+    let lines = || said.lines().map(str::trim).filter(|line| !line.is_empty());
+    let first = lines().find_map(|line| line.strip_prefix("fatal: ").or_else(|| line.strip_prefix("error: ")));
+    let first = first.or_else(|| lines().next()).unwrap_or("git gave no reason");
+    first.trim_end_matches('.').to_owned()
 }
 
 /// What a review covers.
@@ -353,6 +365,19 @@ pub fn has_changes_under<S: std::hash::BuildHasher>(changes: &HashMap<PathBuf, F
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gits_reasons_are_one_short_line() {
+        let locked = "fatal: Unable to create '/Users/sam/acme-web/.git/index.lock': File exists.\n\nAnother git process seems to be running in this repository, e.g.\nan editor opened by 'git commit'.";
+        assert_eq!(reason(locked), "another git command is using this repository (.git/index.lock)");
+        let gone = "warning: CRLF will be replaced\nfatal: pathspec 'a.rs' did not match any files.\nhint: try again";
+        assert_eq!(reason(gone), "pathspec 'a.rs' did not match any files");
+        assert_eq!(
+            reason("error: patch failed: src/cart.ts:1\nerror: src/cart.ts: patch does not apply"),
+            "patch failed: src/cart.ts:1"
+        );
+        assert_eq!(reason(" \n"), "git gave no reason");
+    }
 
     #[test]
     fn reads_ahead_and_behind() {

@@ -133,12 +133,7 @@ fn apply(repo: &Path, hunk: &Hunk, args: &[&str]) -> Result<(), String> {
         input.write_all(hunk.patch().as_bytes()).map_err(|error| error.to_string())?;
     }
     let output = child.wait_with_output().map_err(|error| error.to_string())?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        let said = String::from_utf8_lossy(&output.stderr);
-        Err(said.lines().next().unwrap_or("git couldn't apply the change").trim_start_matches("error: ").to_owned())
-    }
+    if output.status.success() { Ok(()) } else { Err(crate::git::reason(&String::from_utf8_lossy(&output.stderr))) }
 }
 
 #[cfg(test)]

@@ -462,7 +462,7 @@ impl ChangesView {
                         })
                         .await;
                     let _ = view.update(cx, |this, cx| {
-                        this.problem = outcome.err();
+                        this.problem = outcome.err().map(|problem| format!("Couldn't put the files back: {problem}."));
                         this.picked.clear();
                         this.reload(cx);
                     });
@@ -545,7 +545,8 @@ impl ChangesView {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.problem = outcome.err();
+                let what = if all_staged { "unstage" } else { "stage" };
+                this.problem = outcome.err().map(|problem| format!("Couldn't {what}: {problem}."));
                 this.reload(cx);
             });
         })
