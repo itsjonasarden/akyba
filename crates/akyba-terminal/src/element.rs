@@ -270,6 +270,8 @@ impl TerminalElement {
             let (mut fg, mut bg) = (palette::resolve(cell.fg, colors), palette::resolve(cell.bg, colors));
             if flags.contains(Flags::INVERSE) {
                 std::mem::swap(&mut fg, &mut bg);
+            } else {
+                fg = palette::on_ground(cell.fg, fg, bg);
             }
 
             let selected = selection.is_some_and(|range| range.contains(indexed.point));

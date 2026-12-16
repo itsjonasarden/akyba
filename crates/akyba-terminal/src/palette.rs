@@ -69,6 +69,33 @@ fn indexed(index: u8) -> Rgb {
     }
 }
 
+/// Text a program calls white, on a ground it coloured itself: in light mode the palette's white is
+/// ink, which reads on the window's ground and not on a blue bar, so on a dark enough ground it's as
+/// light as the window is. `color` is the text's as the program named it, `ink` what that is here.
+pub fn on_ground(color: Color, ink: Rgb, ground: Rgb) -> Rgb {
+    let white = matches!(
+        color,
+        Color::Named(
+            NamedColor::White | NamedColor::BrightWhite | NamedColor::Foreground | NamedColor::BrightForeground
+        ) | Color::Indexed(7 | 15)
+    );
+    let paper = background();
+    if white && ground != paper && contrast(paper, ground) > contrast(ink, ground) { paper } else { ink }
+}
+
+/// How well one colour reads on another: the contrast ratio of WCAG, 1 to 21.
+fn contrast(one: Rgb, other: Rgb) -> f32 {
+    let luminance = |color: Rgb| {
+        let channel = |value: u8| {
+            let value = f32::from(value) / 255.;
+            if value <= 0.04045 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+    };
+    let (one, other) = (luminance(one), luminance(other));
+    (one.max(other) + 0.05) / (one.min(other) + 0.05)
+}
+
 fn dim(color: Rgb) -> Rgb {
     let scale = |channel: u8| u8::try_from(u16::from(channel) * 2 / 3).unwrap_or(channel);
     Rgb { r: scale(color.r), g: scale(color.g), b: scale(color.b) }
@@ -141,6 +168,22 @@ mod tests {
     fn ansi_colours_are_the_design_tokens() {
         assert_eq!(indexed(1), rgb(color::TERM_RED));
         assert_eq!(indexed(15), rgb(color::INK));
+    }
+
+    #[test]
+    fn white_words_on_a_coloured_ground_read_on_it() {
+        let (white, red) = (Color::Named(NamedColor::White), Color::Named(NamedColor::Red));
+        let (ink, navy, cream) =
+            (Rgb { r: 20, g: 20, b: 20 }, Rgb { r: 10, g: 40, b: 160 }, Rgb { r: 250, g: 240, b: 200 });
+        // Whichever reads better there, the ink or the window's own ground.
+        for ground in [navy, cream] {
+            let shown = on_ground(white, ink, ground);
+            let best = contrast(ink, ground).max(contrast(background(), ground));
+            assert!((contrast(shown, ground) - best).abs() < 0.01);
+        }
+        // Other colours, and the window's own ground, stay as they are.
+        assert_eq!(on_ground(red, ink, navy), ink);
+        assert_eq!(on_ground(white, ink, background()), ink);
     }
 
     #[test]
