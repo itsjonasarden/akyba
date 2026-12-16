@@ -42,6 +42,9 @@ pub(super) fn render_markdown(
                         .text_size(px(11.)),
                 ),
         )
+        // Akyba's patch: a card's code says its language by itself; the small label lay over the
+        // end of its first line. An action of nothing takes the label's place.
+        .code_block_actions(|_, _, _| gpui::Empty)
         .selectable(true)
 }
 

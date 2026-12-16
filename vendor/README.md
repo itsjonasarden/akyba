@@ -64,5 +64,8 @@ widgets are built on, copied here so its diff can take the review Akyba draws. T
   `DiffFile::line_in` and `range_in` say where a line is in it, so comments follow theirs.
 - `src/diff/mod.rs`: a picked line is outlined in the focus colour, its text keeping its colours,
   instead of filled like a text selection.
+- `src/input/overlay.rs`, `src/input/popovers/`: an error under the pointer and its symbol's type are
+  one card, the error first, instead of two over each other; and a card's code has no language label
+  over the end of its first line.
 
 To move to a newer GPUI or gpui-component: copy the new crates here, then re-apply the changes above.

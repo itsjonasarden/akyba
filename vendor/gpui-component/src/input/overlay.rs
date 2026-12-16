@@ -246,7 +246,8 @@ impl OverlayMode for crate::input::EditorMode {
 
         // A hover popover is anchored to one symbol, so a new range means new
         // content and the same range means the same content.
-        if snapshot.hover != lsp.hover_signature {
+        let hover_changed = snapshot.hover != lsp.hover_signature;
+        if hover_changed {
             lsp.hover_signature = snapshot.hover.clone();
             let popover = state
                 .read(cx)
@@ -264,12 +265,17 @@ impl OverlayMode for crate::input::EditorMode {
             (None, None) => false,
             _ => true,
         };
-        if diagnostic_changed {
+        // Akyba's patch: an error and its symbol's type are one card, the error first.
+        if diagnostic_changed || hover_changed {
             lsp.diagnostic_signature = snapshot.diagnostic.clone();
+            let hover = state
+                .read(cx)
+                .hover_popover()
+                .map(|popover| popover.hover.clone());
             lsp.diagnostic = snapshot
                 .diagnostic
                 .as_deref()
-                .map(|entry| DiagnosticPopover::new(entry, state.clone(), cx));
+                .map(|entry| DiagnosticPopover::new(entry, hover.as_ref(), state.clone(), cx));
         }
     }
 }
@@ -377,7 +383,8 @@ impl<M: OverlayMode> InputOverlayHost<M> {
             if snapshot.code_action.open {
                 floating.push(lsp.code_actions.clone().into_any_element());
             }
-            if let Some(hover) = lsp.hover.as_ref() {
+            // Akyba's patch: with an error its card says the type too.
+            if let Some(hover) = lsp.hover.as_ref().filter(|_| lsp.diagnostic.is_none()) {
                 floating.push(hover.clone().into_any_element());
             }
             if let Some(diagnostic) = lsp.diagnostic.as_ref() {

@@ -36,9 +36,10 @@ impl HoverPopover {
     }
 }
 
-impl Render for HoverPopover {
-    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        let contents = match self.hover.contents.clone() {
+// Akyba's patch: the words on their own, so an error's card can hold them too.
+pub(super) fn hover_markdown(hover: &lsp_types::Hover) -> String {
+    {
+        match hover.contents.clone() {
             lsp_types::HoverContents::Scalar(scalar) => match scalar {
                 lsp_types::MarkedString::String(s) => s,
                 lsp_types::MarkedString::LanguageString(ls) => ls.value,
@@ -52,7 +53,13 @@ impl Render for HoverPopover {
                 .collect::<Vec<_>>()
                 .join("\n\n"),
             lsp_types::HoverContents::Markup(markup) => markup.value,
-        };
+        }
+    }
+}
+
+impl Render for HoverPopover {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        let contents = hover_markdown(&self.hover);
 
         Popover::new(
             "hover-popover",
