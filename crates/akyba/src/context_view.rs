@@ -101,7 +101,8 @@ fn open_at(
 
 fn source_row(workspace: &WeakEntity<Workspace>, id: (Kind, usize), source: &Source) -> impl IntoElement {
     let long = source.kind == Kind::Instructions && source.lines > instructions::LONG;
-    let size = (source.lines > 0).then(|| format!("{} lines", source.lines));
+    let size = (source.lines > 0)
+        .then(|| if source.lines == 1 { "1 line".to_owned() } else { format!("{} lines", source.lines) });
     div()
         .id(gpui_kit::SharedString::from(format!("source-{:?}-{}", id.0, id.1)))
         .flex()

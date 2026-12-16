@@ -171,7 +171,7 @@ impl TicketsView {
     fn render_ticket(
         ticket: &Ticket,
         running: bool,
-        tracker: gpui_kit::SharedString,
+        tracker: &gpui_kit::SharedString,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (picked, url) = (ticket.clone(), ticket.url.clone());
@@ -278,8 +278,9 @@ impl TicketsView {
                 button.child(
                     div()
                         .absolute()
-                        .top(px(1.))
-                        .right(px(1.))
+                        // On the button's corner, clear of the funnel it counts for.
+                        .top(px(-3.))
+                        .right(px(-3.))
                         .min_w(px(14.))
                         .h(px(14.))
                         .px(px(3.)) // off-scale: a count badge, 14px, round
@@ -357,7 +358,7 @@ impl TicketsView {
                     .child(div().text_color(theme::color(color::INK_FAINT)).child(group.len().to_string())),
             );
             for ticket in group {
-                list = list.child(Self::render_ticket(ticket, running.contains(ticket.key()), state_name.clone(), cx));
+                list = list.child(Self::render_ticket(ticket, running.contains(ticket.key()), state_name, cx));
             }
         }
         list
@@ -540,6 +541,7 @@ impl Render for TicketsView {
                 div()
                     .flex()
                     .flex_col()
+                    .items_start()
                     .gap(len(space::SPACE_3))
                     .p(len(space::SPACE_2))
                     .text_scale(text::LABEL)

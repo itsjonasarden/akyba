@@ -625,7 +625,7 @@ impl Phones {
         }
         let name = pairing::clean_name(name);
         let phones = Rc::clone(self);
-        if ask(&name, move |allowed, cx| phones.answered(client, allowed, cx), cx) {
+        if ask(&name, kind, move |allowed, cx| phones.answered(client, allowed, cx), cx) {
             *self.asking.borrow_mut() = Some((client, name, kind));
             spike_answer(self, client, cx);
         } else {
@@ -2040,8 +2040,9 @@ fn asking_window(cx: &App) -> Option<AnyWindowHandle> {
 
 /// Asks the person at the Mac whether a phone may use Akyba; `answered` hears their answer once.
 /// False when there's no window to ask in.
-fn ask(name: &str, answered: impl Fn(bool, &mut App) + 'static, cx: &mut App) -> bool {
+fn ask(name: &str, kind: pairing::DeviceKind, answered: impl Fn(bool, &mut App) + 'static, cx: &mut App) -> bool {
     let Some(window) = asking_window(cx) else { return false };
+    let device = if kind == pairing::DeviceKind::Mac { "Mac" } else { "phone" };
     // Akyba in the background: the dialog alone would go unseen.
     if cx.active_window().is_none() && !crate::spike::is_automated() {
         crate::notify::post("phone-pairing", &format!("{name} wants to connect"), "Allow it in Akyba.", true);
@@ -2057,7 +2058,7 @@ fn ask(name: &str, answered: impl Fn(bool, &mut App) + 'static, cx: &mut App) ->
                             .text_scale(akyba_design::text::BODY)
                             .text_color(theme::color(akyba_design::color::INK_MUTED))
                             .child(format!(
-                                "{name} wants to connect. It will see every terminal open in Akyba and can type in them. Allow only a phone that's yours."
+                                "{name} wants to connect. It will see every terminal open in Akyba and can type in them. Allow only a {device} that's yours."
                             )),
                     chrome::Above::Words,
                     div().flex().justify_end().child(chrome::button_group(
@@ -2079,7 +2080,7 @@ fn ask(name: &str, answered: impl Fn(bool, &mut App) + 'static, cx: &mut App) ->
                             }),
                         ],
                     )));
-                chrome::question(dialog, "Allow this phone?", akyba_design::size::DIALOG_MEDIUM, body)
+                chrome::question(dialog, format!("Allow this {device}?"), akyba_design::size::DIALOG_MEDIUM, body)
                     .on_close({
                         let answered = Rc::clone(&answered);
                         move |_, _, cx| {

@@ -169,7 +169,7 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("New Folder…", akyba_files::NewFolder),
             MenuItem::separator(),
             MenuItem::action("Go to File…", GoToFile),
-            MenuItem::action("Open Project…", OpenProject),
+            MenuItem::action("Add Repository…", OpenProject),
             MenuItem::action("Save", SaveFile),
         ]),
         Menu::new("Terminal").items([

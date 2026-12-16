@@ -90,6 +90,8 @@ fn open_dialog(
             workspace.choose_destination(crate::workspace::Destination::GroupShowing, cx);
             // And on the agent's default account, until another is picked.
             workspace.pick_account(None, cx);
+            // In this repository alone, until others are picked too.
+            workspace.clear_also_in(cx);
             workspace.pick_remote_account(None, cx);
             workspace.refresh_tickets(cx);
         });

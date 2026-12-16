@@ -433,6 +433,8 @@ impl FilesView {
         };
         let cost = if folders > 0 {
             "Folders go with everything in them. You can put it all back from the Trash."
+        } else if paths.len() == 1 {
+            "You can put it back from the Trash."
         } else {
             "You can put them back from the Trash."
         };

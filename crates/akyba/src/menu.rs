@@ -25,6 +25,9 @@ pub type Open = Box<dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)>;
 /// Closes the menu, shared by a click outside it and every fact.
 type Close = std::rc::Rc<dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)>;
 
+/// The same, held by the menu alone.
+type WeakClose = std::rc::Weak<dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)>;
+
 /// A line about the work, above a menu's actions (the pane's ⋯ menu starts with them, under
 /// "This work", as on the iPhone): its mark, what it is in a few words, a second line when there's
 /// more to say, and what a click opens. Without `open` it is only read.
@@ -140,8 +143,7 @@ thread_local! {
     /// How tall the window being drawn is, for menus that open where nothing was measured.
     static WINDOW_HEIGHT: std::cell::Cell<Pixels> = const { std::cell::Cell::new(px(0.)) };
     /// What closes each window's menu. Only the menu itself holds it, so it's gone once the menu is.
-    static OPEN: std::cell::RefCell<std::collections::HashMap<gpui_kit::WindowId, std::rc::Weak<dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)>>> =
-        std::cell::RefCell::default();
+    static OPEN: std::cell::RefCell<std::collections::HashMap<gpui_kit::WindowId, WeakClose>> = std::cell::RefCell::default();
 }
 
 /// Notes the window being drawn, so its menus keep within it.

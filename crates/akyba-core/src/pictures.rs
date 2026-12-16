@@ -31,8 +31,12 @@ pub fn browser() -> Option<PathBuf> {
 }
 
 /// The narrowest window a browser on the Mac makes. Asked for a phone's width it lays the page out for
-/// this and cuts the picture, so a narrower page is given its size through DevTools instead.
+/// this and cuts the picture, so a narrower page is given its size through the developer tools instead.
 const NARROWEST_WINDOW: u32 = 500;
+
+/// How many pictures were begun. Each has a profile of its own: two browsers can't share one, and the
+/// second would draw nothing.
+static TAKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// How long a page has to draw.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -43,8 +47,6 @@ pub fn capture(browser: &Path, url: &str, (width, height): (u32, u32), out: &Pat
     if let Some(folder) = out.parent() {
         std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
     }
-    // One for each picture: two browsers can't share a profile, and the second would draw nothing.
-    static TAKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let taken = TAKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let folder = std::env::temp_dir().join(format!("akyba-pictures-{}-{taken}", std::process::id()));
     let profile = format!("--user-data-dir={}", folder.display());
@@ -100,7 +102,7 @@ const QUIETLY: [&str; 7] = [
     "--password-store=basic",
 ];
 
-/// Draws a page narrower than any window, through DevTools: the page is told it's that wide, as a
+/// Draws a page narrower than any window, through the developer tools: the page is told it's that wide, as a
 /// phone's is, and its picture taken. The browser reads its commands from a pipe (file descriptor 3)
 /// and answers on another (4), which the shell makes of its own input and output.
 fn capture_narrow(browser: &Path, profile: &str, url: &str, size: (u32, u32), out: &Path) -> Result<(), String> {
@@ -138,13 +140,13 @@ fn capture_narrow(browser: &Path, profile: &str, url: &str, size: (u32, u32), ou
     std::fs::write(out, picture).map_err(|error| error.to_string())
 }
 
-/// Why DevTools has no answer: none came in time, or none will.
+/// Why the developer tools have no answer: none came in time, or none will.
 enum Silence {
     Late,
     Gone,
 }
 
-/// A browser's DevTools at the other end of a pipe.
+/// A browser's developer tools at the other end of a pipe.
 struct DevTools {
     input: std::process::ChildStdin,
     heard: std::sync::mpsc::Receiver<Value>,

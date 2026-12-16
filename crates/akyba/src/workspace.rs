@@ -873,7 +873,7 @@ fn repo_menu(schema: bool, lineage: bool) -> Vec<menu::Item> {
         Some(("file-plus", "New file", Box::new(crate::files_view::NewFile))),
         Some(("folder-plus", "New folder", Box::new(crate::files_view::NewFolder))),
         None,
-        Some(("copy", "Copy the path", Box::new(CopyRepoPath))),
+        Some(("copy", "Copy path", Box::new(CopyRepoPath))),
         Some(("folder-open", "Show in Finder", Box::new(ShowRepoInFinder))),
         None,
         Some(("folder-git", "Worktrees", Box::new(ShowWorktrees))),
@@ -1374,6 +1374,7 @@ fn ticket_chip(cell: CellId, ticket: &Ticket) -> impl IntoElement {
         .hover(|s| s.bg(theme::fill_hover()))
         .child(ticket_picker::status_dot(ticket))
         .child(ticket.status.clone())
+        .tooltip(chrome::tip_saying(format!("{}: {}. Click to open it in the browser", ticket.key, ticket.title)))
         .on_click(move |_, _, _| {
             let _ = std::process::Command::new("open").arg(&url).spawn();
         })
@@ -3750,6 +3751,11 @@ impl Workspace {
         &self.also_in
     }
 
+    pub fn clear_also_in(&mut self, cx: &mut Context<Self>) {
+        self.also_in.clear();
+        cx.notify();
+    }
+
     pub fn toggle_also_in(&mut self, repo: &Path, cx: &mut Context<Self>) {
         if let Some(index) = self.also_in.iter().position(|picked| picked == repo) {
             self.also_in.remove(index);
@@ -4462,10 +4468,10 @@ impl Workspace {
                 turn.busy = false;
                 turn.said = Some(match &done {
                     Ok(count) if undoing => {
-                        format!("Undid the last turn: {count} file{} as before", if *count == 1 { "" } else { "s" })
+                        Ok(format!("Undid the last turn: {count} file{} as before", if *count == 1 { "" } else { "s" }))
                     }
-                    Ok(_) => "Redid the last turn".to_owned(),
-                    Err(problem) => problem.clone(),
+                    Ok(_) => Ok("Redid the last turn".to_owned()),
+                    Err(problem) => Err(problem.clone()),
                 });
                 if done.is_ok() {
                     turn.undone = undoing;
@@ -8334,7 +8340,11 @@ impl Workspace {
                         // In light the words are ink and the square says the state; in dark they're its colour.
                         .text_color(theme::word(chrome::state_token(state)))
                         .child(status_dot(state))
-                        .child(if words { format!("{n} {label}") } else { n.to_string() })
+                        .child(match (words, label) {
+                            (false, _) => n.to_string(),
+                            (true, "need you") if n == 1 => "1 needs you".to_owned(),
+                            (true, _) => format!("{n} {label}"),
+                        })
                         .when(state == AgentState::Working, |item| {
                             item.tooltip(chrome::tip_for("Go to the next agent that needs you", NextAttention))
                                 .on_click(cx.listener(|this, _, window, cx| this.next_attention(window, cx)))

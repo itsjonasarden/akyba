@@ -425,7 +425,13 @@ impl ChangesView {
         };
         let (untracked, tracked): (Vec<String>, Vec<String>) =
             paths.into_iter().partition(|path| self.changes.get(path.as_str()).is_some_and(|change| change.untracked));
-        let cost = if untracked.is_empty() {
+        let cost = if tracked.len() + untracked.len() == 1 {
+            if untracked.is_empty() {
+                "Its changes are lost: it goes back to the last commit."
+            } else {
+                "It's new, so it moves to the Trash."
+            }
+        } else if untracked.is_empty() {
             "Their changes are lost: they go back to the last commit."
         } else {
             "Their changes are lost: tracked files go back to the last commit, new ones move to the Trash."

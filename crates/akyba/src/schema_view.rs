@@ -397,6 +397,7 @@ impl SchemaView {
 
     /// What the diagram was read from, bottom left.
     fn render_caption(&self) -> impl IntoElement {
+        let many = |count: usize| if count == 1 { "" } else { "s" };
         let sources = match self.schema.sources.as_slice() {
             [one] => one.display().to_string(),
             many => format!("{} schema files", many.len()),
@@ -408,9 +409,11 @@ impl SchemaView {
             .text_scale(text::MICRO)
             .text_color(theme::color(color::INK_FAINT))
             .child(format!(
-                "{sources} · {} tables · {} relations · click a table to focus it, double-click to zoom to it",
+                "{sources} · {} table{} · {} relation{} · click a table to focus it, double-click to zoom to it",
                 self.schema.tables.len(),
-                self.schema.relations.len()
+                many(self.schema.tables.len()),
+                self.schema.relations.len(),
+                many(self.schema.relations.len())
             ))
     }
 }

@@ -217,6 +217,16 @@ impl Row {
     }
 }
 
+/// Which Akyba this is, and whether it looks for a newer one by itself.
+fn version_words(looks: bool) -> String {
+    let when = if looks {
+        "It looks for a new version once a day and offers it."
+    } else {
+        "It looks for a new version only when you ask."
+    };
+    format!("Akyba {}. {when}", env!("CARGO_PKG_VERSION"))
+}
+
 /// What a click on a row that folds does.
 type Toggle = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -478,8 +488,7 @@ impl SettingsView {
     }
 
     fn general(&self, settings: &Settings) -> Vec<Row> {
-        let version =
-            format!("Akyba {}. It looks for a new version once a day and offers it.", env!("CARGO_PKG_VERSION"));
+        let version = version_words(settings.check_for_updates);
         let sound = SOUNDS.iter().position(|(_, name)| *name == settings.needs_you_sound.as_deref()).unwrap_or(0);
         vec![
             Row::new(
@@ -547,7 +556,7 @@ impl SettingsView {
             Row::new(
                 Section::General,
                 "Menu bar icon",
-                "Akyba in the menu bar, with how many agents are waiting for you, so you see it while Akyba is hidden. Clicking it takes you to the next one.",
+                "Akyba in the menu bar, with how many agents are waiting for you, so you see it while Akyba is hidden. Its menu takes you to the next one.",
                 self.switch("menu-bar", settings.menu_bar, |settings, on| settings.menu_bar = on),
             ),
             Row::new(
@@ -628,7 +637,7 @@ impl SettingsView {
             Row::new(
                 Section::Appearance,
                 "Text size",
-                "Of terminals and files, in points; the rest of Akyba stays as it is. ⌘+ and ⌘− change it too, ⌘0 goes back to 13.",
+                "Of terminals and files, in points. ⌘+ and ⌘− change it, ⌘0 goes back to 13.",
                 {
                     // A dropdown of the sizes; ⌘+ and ⌘− step through them too.
                     let sizes: Vec<SharedString> = TEXT_SIZES.map(|size| size.to_string().into()).collect();
@@ -1237,7 +1246,8 @@ impl SettingsView {
         if connected.keeps_to_repo() {
             rows.push(Row::new(
                 Section::Repos,
-                format!("Only this repository's {name} issues"),
+                // A tracker called "GitHub Issues" says issues already.
+                format!("Only this repository's {} issues", name.trim_end_matches(" Issues")),
                 "An issue from another repository can't start work here, so the repository shows its own. Off shows every issue assigned to you.",
                 chrome::switch("scope-this-repo", !scope.everywhere, {
                     let (workspace, project, scope) = (self.workspace.clone(), project.to_path_buf(), scope.clone());

@@ -286,12 +286,11 @@ impl Render for SessionsView {
                 .child(text)
         };
         match &self.sessions {
-            None => list = list.child(quiet("Reading Claude's sessions…".to_owned())),
+            None => list = list.child(quiet("Reading the sessions…".to_owned())),
             Some(sessions) => {
                 let found: Vec<&Session> = sessions.iter().filter(|session| session.matches(&query)).collect();
                 if found.is_empty() {
-                    let said =
-                        if sessions.is_empty() { "No Claude sessions on this Mac yet." } else { "No session matches." };
+                    let said = if sessions.is_empty() { "No sessions on this Mac yet." } else { "No session matches." };
                     list = list.child(quiet(said.to_owned()));
                 }
                 for (index, session) in found.iter().take(SHOWN).enumerate() {

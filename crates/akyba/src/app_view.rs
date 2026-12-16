@@ -143,7 +143,7 @@ impl AppView {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Open Project".into()),
+            prompt: Some("Add Repository".into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let paths = match paths.await {

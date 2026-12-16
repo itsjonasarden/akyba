@@ -386,7 +386,8 @@ impl Render for SimulatorView {
             (simulator.width, simulator.height),
             Rc::clone(&self.screen),
         ));
-        if self.frame.is_none() {
+        // Why none comes is said under the panel's head.
+        if self.frame.is_none() && self.said.is_none() {
             body = body.child(
                 div()
                     .absolute()
