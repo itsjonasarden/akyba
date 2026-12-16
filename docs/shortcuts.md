@@ -15,6 +15,7 @@ Everyday:
 | ⌘1 … ⌘9      | Focus pane 1 to 9                                    |
 | ⌘+ / ⌘− / ⌘0 | Text in terminals and files bigger / smaller / usual |
 | ↩ / Esc      | In a question before closing or undoing: yes / no    |
+| Esc          | Close an open menu                                   |
 | ⌘-click      | Go to definition; open a link in a terminal          |
 | ⌘.           | Quick fixes, Find references, Rename                 |
 

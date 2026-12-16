@@ -180,7 +180,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - Several repositories in one window, as tabs in the title bar (the + after them, or ⌘O, adds one). Each
   repository has its own groups and open files, as a browser tab has its own page: click a repository and its terminals and files show,
   while the others' keep running out of sight. A repository whose agent waits for you shows a dot on its
-  tab, and ⇧⌘A goes to it. The branch it's on is at the bottom right, with what waits to be pushed
+  tab, and ⇧⌘A goes to it. More tabs than fit scroll, the one showing in view; in a narrow window
+  the counts beside New agent shorten to their numbers. The branch it's on is at the bottom right, with what waits to be pushed
   and pulled.
 - The sidebar's header names the repository and, under it, its branch; the name's tooltip says
   where it is and its dev server ports. Its ⋯ copies the path or shows it in Finder (also in the
@@ -226,7 +227,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   double-clicking (actual size, and back) or the − and + in the corner; drag or scroll to move
   around, and Fit puts it back whole.
 - Language servers for TypeScript and JavaScript, Rust, Python and Go: completions, hover, go to
-  definition (⌘-click), quick fixes, Find references and Rename (⌘.), and errors as you type. For
+  definition (⌘-click), quick fixes, Find references and Rename (⌘.), and errors as you type, an error under the pointer in one card with the symbol's type. For
   TypeScript, Akyba installs one with a click when there's none.
 
 ## Review
@@ -261,7 +262,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   back exactly the files that turn changed, however it changed them, after asking (it says which
   files go back); ↷ redoes it.
 - **Pictures of the app** (the pane's ⋯): the pages of a pane's running server, drawn at a desktop's
-  size and a phone's by a Chromium browser already on your Mac. Each set is kept with its branch and
+  size and a phone's (390 points wide) by a Chromium browser already on your Mac. Each set is kept with its branch and
   time, so two lie side by side. "Preview the app" shows a pane's running page in the editor panel,
   drawn again every few seconds.
 - **Simulator** (the pane's ⋯, or Pane → Simulator…): gives the pane's agent an iOS simulator to try
