@@ -438,10 +438,10 @@ pub fn lines_with(
     let dismiss: Close = std::rc::Rc::new(dismiss);
     let outside = dismiss.clone();
     let open = std::rc::Rc::downgrade(&dismiss);
-    let mut list = chrome::floating(div())
+    // The card stays as its lines scroll inside it.
+    let card = chrome::floating(div())
         .id(id)
         .max_h(room(id))
-        .overflow_y_scroll()
         .child(
             canvas(
                 move |_, window, _| {
@@ -456,10 +456,10 @@ pub fn lines_with(
         .flex_col()
         .min_w(px(240.))
         .max_w(px(akyba_design::size::DIALOG_SMALL))
-        .p(len(space::SPACE_1))
         .rounded(theme::corner(radius::RADIUS_MD))
         .occlude()
         .on_mouse_down_out(move |_, window, cx| outside(window, cx));
+    let mut list = div().flex().flex_col().flex_none().p(len(space::SPACE_1));
     if !facts.is_empty() {
         list = list.children(label.map(section_label));
         for (index, fact) in facts.into_iter().enumerate() {
@@ -517,7 +517,7 @@ pub fn lines_with(
                 .on_click(move |_, window, cx| pick(action.boxed_clone(), window, cx)),
         );
     }
-    list
+    card.child(div().id("menu-scroll").flex().flex_col().min_h_0().overflow_y_scroll().child(list))
 }
 
 /// The keys that do `action` now (the person's own, when they changed them), written as macOS
