@@ -8709,7 +8709,8 @@ impl Workspace {
         let name = machine
             .as_ref()
             .and_then(|machine| machine.repos.iter().find(|known| known.id == repo).map(|known| known.name.clone()))
-            .unwrap_or_default();
+            // That Mac is away: its folder's name.
+            .unwrap_or_else(|| repo.rsplit('/').next().unwrap_or(repo).to_owned());
         let more = self.with_menu(
             OpenMenu::Repo,
             chrome::corner_button("repo-menu", "ellipsis", self.open_menu == Some(OpenMenu::Repo))

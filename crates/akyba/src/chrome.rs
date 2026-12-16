@@ -1539,7 +1539,14 @@ pub fn sidebar_header_tagged(
     action: impl IntoElement,
 ) -> impl IntoElement {
     let name = match tag_words {
-        Some(words) => name_with_tag(name.to_owned(), Some(SharedString::from(words.to_owned()))).into_any_element(),
+        // The repo's name stays whole while it can; the Mac's gives way.
+        Some(words) => div()
+            .flex()
+            .items_baseline()
+            .gap(len(space::SPACE_2))
+            .child(div().flex_none().max_w_full().truncate().child(name.to_owned()))
+            .child(tag(words.to_owned()).flex_shrink(1.).min_w_0().truncate())
+            .into_any_element(),
         None => div().truncate().child(name.to_owned()).into_any_element(),
     };
     div()
