@@ -8646,7 +8646,7 @@ impl Workspace {
                 return remote_note(&words);
             }
             return remote_note(&match &machine.standing {
-                akyba_core::machines::Standing::Linked => format!("No terminals open here on {name}."),
+                akyba_core::machines::Standing::Linked => format!("No terminals open in this group on {name}."),
                 standing => crate::machines::standing_words(&name, standing),
             });
         }
@@ -9123,8 +9123,12 @@ impl Workspace {
             Some(index) => self.linked_aside.swap_remove(index),
             None => Self::linked_root(machine, &repo, window, cx),
         });
+        // Ungrouped, unless all its terminals are in groups: then the first one's.
+        self.remote_group = crate::machines::get(machine, cx).and_then(|known| {
+            let panes = || known.panes.iter().filter(|pane| pane.repo == repo);
+            if panes().any(|pane| pane.group.is_none()) { None } else { panes().next()?.group.clone() }
+        });
         self.remote = Some((machine, repo));
-        self.remote_group = None;
         // The pane clicked last was another repo's.
         self.remote_pane = None;
         self.remote_maximized = None;
@@ -9895,6 +9899,10 @@ impl Render for Workspace {
     #[expect(clippy::too_many_lines, reason = "the window's actions, one to a line")]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::menu::note_window(window);
+        // Its Mac was removed in Settings: back to this Mac's, rather than a sidebar with no name.
+        if self.remote.as_ref().is_some_and(|(machine, _)| crate::machines::get(*machine, cx).is_none()) {
+            self.leave_remote(cx);
+        }
         self.report_attention(window, cx);
         self.follow_simulator(cx);
         if crate::tour::wants_pane(window)
