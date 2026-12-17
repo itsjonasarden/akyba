@@ -30,7 +30,7 @@
 //! - `AKYBA_DROP=path` drops that file on the middle of the window, as Finder would (with
 //!   `AKYBA_DROP_HOLD=1`, holds it there without letting go, to see what lights up);
 //!   `AKYBA_DRAG=270,600:390,600` drags the mouse from one point to the other, a few pixels a frame
-//!   (after `AKYBA_DRAG_AFTER` seconds, else 2);
+//!   (after `AKYBA_DRAG_AFTER` seconds, else 2; `AKYBA_DRAG_HOLD=1` holds it at the end);
 //!   `AKYBA_DOUBLE_CLICK=390,600` double-clicks there four seconds in (a divider goes back), and
 //!   `AKYBA_CLICK=390,600` clicks once; `AKYBA_HOVER=390,600` only rests the pointer there.
 //! - `AKYBA_RUN_COMMAND="Start the app"` runs that command from the palette's list, by its name
@@ -807,6 +807,10 @@ fn drag_mouse(drag: &str, window: &mut Window, cx: &mut Context<Workspace>) {
                 };
                 window.dispatch_event(gpui_kit::PlatformInput::MouseMove(event), cx);
             });
+        }
+        // Held there, to see what a drag shows on its way (`AKYBA_DRAG_HOLD=1`).
+        if std::env::var_os("AKYBA_DRAG_HOLD").is_some() {
+            return;
         }
         let _ = cx.update(|window, cx| {
             let up = gpui_kit::MouseUpEvent {
