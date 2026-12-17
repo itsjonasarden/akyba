@@ -81,9 +81,11 @@ pub fn spike_step() -> Option<usize> {
 /// How tall the view step's cards are: room for a few lines of each picture and their words.
 const VIEW_CARD_HEIGHT: f32 = 300.; // off-scale: a picture's height, not a control's
 
-/// What the view step's terminal shows: a made-up agent at work, as a terminal draws it. It stays
-/// open (`cat`) without echoing anything, and nothing reaches it: its card takes the clicks.
-const SAMPLE_TERMINAL: &str = "stty -echo; printf '\\033[?25l'; printf '%b\\n' '\\033[2m>\\033[0m Fix the failing login test' '' '\\033[32m⏺\\033[0m Read(src/login.test.ts)' '  \\033[2m⎿  Read 42 lines\\033[0m' '' '\\033[32m⏺\\033[0m Update(src/login.ts)' '  \\033[2m⎿  4 additions, 2 removals\\033[0m' '' '⏺ Fixed: login trims the email now.' '' '\\033[2m╭──────────────────────────────╮\\033[0m' '\\033[2m│\\033[0m > \\033[2m                           │\\033[0m' '\\033[2m╰──────────────────────────────╯\\033[0m' '  \\033[2m⏵⏵ accept edits on · ? for shortcuts\\033[0m'; cat >/dev/null";
+/// What the view step's terminal shows: a made-up agent at work, as a terminal draws it, its
+/// conversation at the top and its input box, as wide as the card, with the status line under it at
+/// the foot. Drawn again whenever the card's size changes, so the box stays at the bottom. It stays
+/// open without echoing anything, and nothing reaches it: its card takes the clicks.
+const SAMPLE_TERMINAL: &str = r#"stty -echo; printf '\033[?25l'; draw() { set -- $(stty size); r=$1; c=$2; bar=$(printf "%$((c-2))s" '' | sed 's/ /─/g'); printf '\033[2J\033[H'; printf '%b\n' '\033[2m>\033[0m Fix the failing login test' '' '\033[32m⏺\033[0m Read(src/login.test.ts)' '  \033[2m⎿  Read 42 lines\033[0m' '' '\033[32m⏺\033[0m Update(src/login.ts)' '  \033[2m⎿  4 additions, 2 removals\033[0m' '' '⏺ Fixed: login trims the email now.'; printf '\033[%d;1H\033[2m╭%s╮\033[0m' $((r-3)) "$bar"; printf '\033[%d;1H\033[2m│\033[0m > %*s\033[2m│\033[0m' $((r-2)) $((c-5)) ''; printf '\033[%d;1H\033[2m╰%s╯\033[0m' $((r-1)) "$bar"; printf '\033[%d;3H\033[2m⏵⏵ accept edits on · ? for shortcuts\033[0m' "$r"; }; trap draw WINCH; draw; while :; do sleep 0.2; done"#;
 
 /// How wide every step is, centred in the window.
 const COLUMN: f32 = 640.; // off-scale: a reading column, narrower than the window's grid of panes
@@ -407,12 +409,14 @@ impl Setup {
             .gap(len(space::SPACE_2))
             .child(card(
                 PaneView::Terminal,
-                div().size_full().p(len(space::SPACE_2)).children(terminal).into_any_element(),
+                // The panel has no padding at its foot: the picture's is deeper there, so its box sits as far
+                // from the bottom edge as from the sides.
+                div().size_full().p(len(space::SPACE_2)).pb(len(space::SPACE_3)).children(terminal).into_any_element(),
                 cx,
             ))
             .child(card(
                 PaneView::Conversation,
-                div().size_full().p(len(space::SPACE_2)).child(conversation).into_any_element(),
+                div().size_full().p(len(space::SPACE_2)).pb(len(space::SPACE_3)).child(conversation).into_any_element(),
                 cx,
             ))
             .into_any_element()
