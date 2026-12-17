@@ -307,6 +307,82 @@ struct IconButton: View {
     }
 }
 
+// MARK: Tracks
+
+/// Controls that belong together, side by side on a sunk strip, as the Mac's `chrome::track`: the
+/// track's tone round them, 4 points of it on every side.
+struct Track<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        SharedRoom { content }
+            .padding(Spacing.chip)
+            .background(Color.tone(Tone.track), in: Rectangle())
+    }
+}
+
+/// Its views side by side, each as wide as it needs plus an equal share of the room left, so the
+/// gaps between their faces are even however long their words.
+private struct SharedRoom: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let needed = sizes.map(\.width).reduce(0, +)
+        return CGSize(width: max(proposal.width ?? needed, needed), height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let widths = subviews.map { $0.sizeThatFits(.unspecified).width }
+        let share = max(bounds.width - widths.reduce(0, +), 0) / CGFloat(max(subviews.count, 1))
+        var x = bounds.minX
+        for (subview, width) in zip(subviews, widths) {
+            subview.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width + share, height: bounds.height))
+            x += width + share
+        }
+    }
+}
+
+/// An item in a `Track`, as the Mac's `chrome::track_item`: its icon and words muted until pressed,
+/// held down or on (`selected`, outlined in ink round a faint fill, as every selection is). Each
+/// keeps its clear 1 point edge, so turning one on moves nothing.
+struct TrackItemStyle: ButtonStyle {
+    @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+    var selected = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let lit = selected || configuration.isPressed
+        let shape = Rectangle()
+        return configuration.label
+            .textStyle(.secondary, strong: true)
+            .foregroundStyle(lit ? theme.palette.ink.color : theme.palette.inkMuted.color)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, minHeight: Size.target)
+            .background(Color.tone(selected ? Tone.control : 0), in: shape)
+            .overlay(shape.strokeBorder(selected ? theme.palette.ink.color : .clear, lineWidth: 1))
+            .overlay(shape.fill(Color.tone(configuration.isPressed ? Tone.pressed : 0)))
+            .opacity(isEnabled ? 1 : 0.4)
+            .contentShape(shape)
+            .sensoryFeedback(.selection, trigger: configuration.isPressed) { _, pressed in pressed }
+    }
+}
+
+/// A track item's face: its icon, and its words when `words` (when the track has the room).
+struct TrackLabel: View {
+    let icon: String
+    let title: String
+    var words = true
+
+    var body: some View {
+        HStack(spacing: Spacing.between) {
+            AkybaIcon(name: icon, size: IconSize.control)
+            if words { Text(title).fixedSize() }
+        }
+        .padding(.horizontal, Spacing.between)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(title))
+    }
+}
+
 // MARK: Text
 
 /// A group's label, in capitals, at the card's edge.
