@@ -2799,9 +2799,10 @@ impl Workspace {
         if index > 0 {
             items.push(Some(("pencil", "Rename group", Box::new(RenameGroup))));
         }
-        // The setting, for every group alike, ticked while it's on; this Mac's panes only.
+        // The setting, for every group alike, a box ticked while it's on and empty while it's off, so
+        // it reads as a switch; this Mac's panes only.
         if self.remote.is_none() {
-            let tick = if self.settings.sort_panes_by_state { "square-check" } else { "" };
+            let tick = if self.settings.sort_panes_by_state { "square-check" } else { "square" };
             items.push(Some((tick, "Sort panes by state", Box::new(ToggleSortByState))));
         }
         if index == 0 {
