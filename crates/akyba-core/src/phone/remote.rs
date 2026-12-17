@@ -12,6 +12,29 @@ use crate::agent_state::AgentState;
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FromMac {
+    /// A followed pane's conversation, newest page: its turns as [`super::conversation::Turn`]
+    /// writes them (`Turn::from_json` reads each back).
+    Chat {
+        pane: String,
+        #[serde(default)]
+        turns: Vec<serde_json::Value>,
+    },
+    /// Turns new or changed in a followed conversation: each replaces the one with its id, or
+    /// comes after the rest.
+    ChatUpdate {
+        pane: String,
+        #[serde(default)]
+        turns: Vec<serde_json::Value>,
+    },
+    /// A picture from a conversation, asked for by its id: its kind and base64, or none.
+    Image {
+        pane: String,
+        id: String,
+        #[serde(default)]
+        mime: Option<String>,
+        #[serde(default)]
+        data: Option<String>,
+    },
     /// The token was good, or this Mac was just allowed: `mac` is the other Mac's name.
     Welcome {
         mac: String,
@@ -576,7 +599,11 @@ mod tests {
         let report = Report::new(super::super::stats::Stats { cpu: Some(23), ..Default::default() });
         let stats = serde_json::to_string(&ToPhone::Stats(report.clone())).expect("serialises");
         assert_eq!(read(&stats), Some(FromMac::Stats(report)));
-        assert_eq!(read(r#"{"type":"chat_update","pane":"1-2","turns":[]}"#), Some(FromMac::Other));
+        // A followed conversation's turns now come to this Mac too, for conversation mode.
+        assert_eq!(
+            read(r#"{"type":"chat_update","pane":"1-2","turns":[]}"#),
+            Some(FromMac::ChatUpdate { pane: "1-2".into(), turns: Vec::new() })
+        );
         let changes = r#"{"type":"changes","pane":"1-2","scope":"uncommitted","branch":"b","files":[{"path":"src/a.ts","state":"modified","added":12,"removed":3}],"truncated":false}"#;
         let Some(FromMac::Changes { files, .. }) = read(changes) else { panic!("reads changes") };
         assert_eq!((files[0].path.as_str(), files[0].added, files[0].binary), ("src/a.ts", 12, false));

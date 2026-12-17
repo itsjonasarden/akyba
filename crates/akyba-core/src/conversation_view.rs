@@ -163,6 +163,33 @@ pub fn ask_for(waiting: Option<&crate::waiting::Waiting>, needs_you: bool, faile
     })
 }
 
+/// What a linked Mac's pane asks of you, from what that Mac says it waits for (it reads its own
+/// screen, pickers included) and its state.
+#[must_use]
+pub fn ask_there(waiting: Option<&crate::phone::remote::Waiting>, needs_you: bool, failed: bool) -> Ask {
+    let waiting = waiting.map(|waiting| protocol::Waiting {
+        kind: match waiting.kind.as_str() {
+            "permission" => "permission",
+            "question" => "question",
+            "failed" => "failed",
+            _ => "done",
+        },
+        text: waiting.text.clone(),
+        choices: waiting
+            .choices
+            .iter()
+            .map(|choice| protocol::Choice { key: choice.key.clone(), label: choice.label.clone() })
+            .collect(),
+    });
+    match waiting {
+        // A picker it draws while waiting for a message is answered the same way.
+        Some(waiting) if !needs_you && !failed && waiting.kind == "question" && !waiting.choices.is_empty() => {
+            Ask::Question { text: waiting.text, choices: waiting.choices }
+        }
+        waiting => ask(waiting, needs_you, failed),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,6 +378,21 @@ mod tests {
         fn a_failed_turn_says_why() {
             let failed = Waiting::Failed("API Error: 529 overloaded".into());
             assert_eq!(ask_for(Some(&failed), false, true, &[]), Ask::Failed("API Error: 529 overloaded".into()));
+        }
+
+        #[test]
+        fn a_linked_macs_picker_and_permission_read_the_same() {
+            use crate::phone::remote;
+            let choice = |key: &str, label: &str| remote::Choice { key: key.into(), label: label.into() };
+            let picker = remote::Waiting {
+                kind: "question".into(),
+                text: String::new(),
+                choices: vec![choice("1", "Opus 5.5"), choice("2", "Sonnet 5.5")],
+            };
+            assert_eq!(labels(&super::super::ask_there(Some(&picker), false, false)), ["Opus 5.5", "Sonnet 5.5"]);
+            let done = remote::Waiting { kind: "done".into(), text: "Fixed.".into(), choices: Vec::new() };
+            assert_eq!(super::super::ask_there(Some(&done), false, false), Ask::Nothing);
+            assert_eq!(super::super::ask_there(None, true, false), Ask::Terminal);
         }
 
         #[test]
