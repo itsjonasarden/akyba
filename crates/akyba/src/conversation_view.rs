@@ -480,8 +480,6 @@ enum Shown {
 
 /// How tall a picture shows in a turn, as the phone's are.
 const PICTURE_HEIGHT: f32 = 96.; // off-scale: a thumbnail, not a control
-/// A list row's own edge before its padding, which the question's words line up past.
-const ROW_EDGE: f32 = 1.; // off-scale: measured at 2x
 /// How far the message box's words sit in from the box beside the paperclip: the text field's own
 /// inset at its smallest size.
 const TEXT_INSET: f32 = 4.; // off-scale: gpui-component's XSmall input padding
@@ -622,7 +620,10 @@ impl ConversationView {
                 chrome::ringed_panel(chrome::glow_color(shadow::GLOW_NEEDS_YOU))
                     .h(self.screen_px)
                     .flex_none()
+                    // The first line's letters sit below its cell's top while the cursor fills its
+                    // own, so the foot has one step more: they look one inset from the edges.
                     .p(len(space::SPACE_2))
+                    .pb(len(space::SPACE_3))
                     .child(terminal.clone()),
             );
         }
@@ -854,7 +855,7 @@ impl ConversationView {
             .flex()
             .flex_col()
             // The question's words start where the answers' do.
-            .when(!text.is_empty(), |column| column.child(asked(text.to_owned()).px(px(space::SPACE_2 + ROW_EDGE))))
+            .when(!text.is_empty(), |column| column.child(asked(text.to_owned()).px(len(space::SPACE_2))))
             .child(rows)
             .into_any_element()
     }
@@ -1010,7 +1011,7 @@ fn answer(turn: &Turn) -> AnyElement {
 fn screen_height(terminal: &Entity<TerminalView>, lines: usize, cx: &gpui_kit::App) -> gpui_kit::Pixels {
     let Some(line) = terminal.read(cx).line_height() else { return px(SCREEN_HEIGHT) };
     let lines = u16::try_from(lines).unwrap_or(u16::MAX);
-    (line * f32::from(lines) + len(space::SPACE_2) * 2.).min(px(SCREEN_HEIGHT))
+    (line * f32::from(lines) + len(space::SPACE_2) + len(space::SPACE_3)).min(px(SCREEN_HEIGHT))
 }
 
 /// A step's line as the phone shows it: the tool, then what it worked on, without a colon between.
@@ -1047,10 +1048,11 @@ fn folded_screen(first: &str) -> AnyElement {
 /// What's asked, in the ink and weight of a name, on a row as tall as an answer's, so its words sit
 /// as theirs do.
 fn asked(words: String) -> gpui_kit::Div {
-    div()
+    chrome::raised(div(), false)
         .flex()
         .items_center()
         .min_h(len(chrome::CONTROL_HEIGHT))
+        .py(len(space::SPACE_1))
         .text_scale(text::LABEL)
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::color(color::INK))
