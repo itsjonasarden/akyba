@@ -9245,7 +9245,8 @@ impl Workspace {
         }
         let row = row
             .drag_over::<DraggedGroup>(move |style, dragged, _, _| {
-                let line = theme::color(color::BLUE);
+                // Ink, as the keyboard's ring: blue means an agent at work.
+                let line = theme::color(color::INK);
                 // Down the list it lands under this line; up the list, over it.
                 if index == 0 || dragged.index < index {
                     style.border_b_2().border_color(line)
