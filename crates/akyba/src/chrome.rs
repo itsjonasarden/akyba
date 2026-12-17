@@ -361,11 +361,11 @@ pub fn glow_color(glow: akyba_design::Shadows) -> Option<gpui_kit::Hsla> {
     glow.get().first().map(|layer| theme::layers(&[*layer])[0].color)
 }
 
-/// The ring of the pane with the keyboard: the strongest ink, white in dark and black in light.
-/// Blue means an agent works and nothing else, so where you type is neutral. This is the one place
-/// that decides it; text fields keep their own focus look.
+/// The ring of the pane with the keyboard: ink at the focus tone, white in dark and black in light,
+/// softer than full ink. Blue means an agent works and nothing else, so where you type is neutral.
+/// This is the one place that decides it; text fields keep their own focus look.
 pub fn keyboard_ring() -> gpui_kit::Hsla {
-    theme::color(color::INK)
+    theme::tone(akyba_design::tone::FOCUS)
 }
 
 /// A panel whose edge is `ring`, or a card's own edge without one.

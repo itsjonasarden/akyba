@@ -52,7 +52,7 @@ Every line has a stated reason for its grey: three greys, lighter the further a 
 | Card    | A card's own edge, where it meets the ground: panes, panels, the sidebar, settings groups                      | `chrome::line::card`    |
 | Control | The edge of what you press or what floats above the rest: buttons, fields, switches, dropdowns, menus, dialogs | `chrome::line::control` |
 
-A state's colour (blue working, orange needs you, green your turn) replaces a card's edge. The pane with the keyboard is ringed in the strongest ink instead, white in dark and black in light (`chrome::keyboard_ring`, the one place that decides it): blue never means focus. Orange and green win over it; it wins over blue. Text fields keep their own focus look. Nothing else picks its own grey; `design_rules.rs` checks that no view strokes with a tone of its own. The iPhone follows the same rule.
+A state's colour (blue working, orange needs you, green your turn) replaces a card's edge. The pane with the keyboard is ringed in ink at the `focus` tone instead (55%, the same in dark and light: white in dark, black in light, softer than full ink; `chrome::keyboard_ring`, the one place that decides it): blue never means focus. Orange and green win over it; it wins over blue. Text fields keep their own focus look. Nothing else picks its own grey; `design_rules.rs` checks that no view strokes with a tone of its own. The iPhone follows the same rule.
 
 ## What colour means
 
