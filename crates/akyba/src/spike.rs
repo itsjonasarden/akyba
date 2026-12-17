@@ -114,6 +114,7 @@
 //! - `AKYBA_MENU=new-agent|pane|repo|pr|comments|simulator` opens that button's menu (`pr` and `comments` on the
 //!   first pane with a pull request, or with review comments) after 2 seconds (`AKYBA_MENU_PICK=2`
 //!   picks its third line instead).
+//! - `AKYBA_IN_FRONT=1` draws the window as the one in front, so the pane with the keyboard rings.
 //! - `AKYBA_STEPS="click 390,600 ;; wait 1 ;; shot /tmp/a.png"` does those one after the other, as many
 //!   pictures as asked for (see `run_steps`).
 //! - `AKYBA_SCREENSHOT=path.png` saves what the window draws after `AKYBA_SCREENSHOT_AFTER`
@@ -141,6 +142,12 @@ pub fn is_automated() -> bool {
 /// sharing that screen; without it, its window opens behind the others, there to be watched.
 pub fn is_hidden() -> bool {
     is_automated() && std::env::var_os("AKYBA_HIDDEN").is_some()
+}
+
+/// Whether an automated run draws its window as the one in front (`AKYBA_IN_FRONT=1`), though it
+/// stays behind the others: the pane with the keyboard rings as it would for a person typing.
+pub fn in_front() -> bool {
+    is_automated() && std::env::var_os("AKYBA_IN_FRONT").is_some()
 }
 
 /// Opens a page in the person's browser; an automated run only says which, as nobody asked to see it.

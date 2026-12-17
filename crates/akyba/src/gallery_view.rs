@@ -475,9 +475,9 @@ fn menu(cx: &gpui_kit::App) -> AnyElement {
 }
 
 fn panels() -> impl IntoElement {
-    let sample = |name: &'static str, glow: Option<akyba_design::Shadows>| {
+    let sample = |name: &'static str, ring: Option<gpui_kit::Hsla>| {
         div().w(px(120.)).h(px(64.)).child(
-            chrome::lit_panel(glow)
+            chrome::ringed_panel(ring)
                 .p(len(space::SPACE_3))
                 .text_scale(text::META)
                 .text_color(theme::color(color::INK_MUTED))
@@ -486,9 +486,10 @@ fn panels() -> impl IntoElement {
     };
     row()
         .child(sample("Panel", None))
-        .child(sample("Focused", Some(shadow::GLOW_FOCUS)))
-        .child(sample("Needs you", Some(shadow::GLOW_NEEDS_YOU)))
-        .child(sample("Your turn", Some(shadow::GLOW_YOUR_TURN)))
+        .child(sample("Keyboard", Some(chrome::keyboard_ring())))
+        .child(sample("Working", chrome::glow_color(shadow::GLOW_WORKING)))
+        .child(sample("Needs you", chrome::glow_color(shadow::GLOW_NEEDS_YOU)))
+        .child(sample("Your turn", chrome::glow_color(shadow::GLOW_YOUR_TURN)))
         .child(
             chrome::floating(div())
                 .p(len(space::SPACE_3))

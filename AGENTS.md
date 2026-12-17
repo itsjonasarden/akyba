@@ -56,8 +56,8 @@ Akyba has a design system, and the code follows it. Full rules in
 - **Colours come from tokens** (`akyba_design::color`, through `theme::color`), never hex in code.
   Strokes and control fills are relative (`theme::overlay`, `separator`, `fill_*`): black in light
   mode, white in dark, at a low alpha.
-- **Colour has a job or it isn't there.** Blue: working, focus, the primary action. Orange: needs
-  you. Green: your turn. Red: errors, always with words. Everything else is neutral.
+- **Colour has a job or it isn't there.** Blue: working, and the primary action; a pane's blue ring
+  means its agent works, never where the keyboard is (that ring is ink). Orange: needs you. Green: your turn. Red: errors, always with words. Everything else is neutral.
 - **One theme, Cyberdeck, and the setup for more.** Square panels, opaque, true greys. The sidebar,
   panes and editor are cards (`chrome::panel`, `chrome::card`); controls that belong together sit
   in a `chrome::track`. A component draws the version its theme asks for, so a new theme is one

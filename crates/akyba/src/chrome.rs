@@ -350,10 +350,26 @@ pub fn panel() -> gpui_kit::Div {
     lit_panel(None)
 }
 
-/// A panel with a status ring (`glow`): focused, your turn, or needs you. The panel's own edge
+/// A panel with a status ring (`glow`): working, your turn, or needs you. The panel's own edge
 /// takes the ring's colour.
 pub fn lit_panel(glow: Option<akyba_design::Shadows>) -> gpui_kit::Div {
-    let ring = glow.and_then(|glow| glow.get().first()).map(|layer| theme::layers(&[*layer])[0].color);
+    ringed_panel(glow.and_then(glow_color))
+}
+
+/// The colour of a status ring: its first layer's.
+pub fn glow_color(glow: akyba_design::Shadows) -> Option<gpui_kit::Hsla> {
+    glow.get().first().map(|layer| theme::layers(&[*layer])[0].color)
+}
+
+/// The ring of the pane with the keyboard: the strongest ink, white in dark and black in light.
+/// Blue means an agent works and nothing else, so where you type is neutral. This is the one place
+/// that decides it; text fields keep their own focus look.
+pub fn keyboard_ring() -> gpui_kit::Hsla {
+    theme::color(color::INK)
+}
+
+/// A panel whose edge is `ring`, or a card's own edge without one.
+pub fn ringed_panel(ring: Option<gpui_kit::Hsla>) -> gpui_kit::Div {
     let edge = ring.unwrap_or_else(line::card);
     div()
         .relative()

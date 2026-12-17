@@ -47,8 +47,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   front, is seen at once); then a finished turn turns grey everywhere (the pane,
   its group, the title bar's counts, Waiting for you, the menu bar and the iPhone) and no longer
   counts as your turn. It's blue again when the agent works, and green the next time it finishes
-  while you're elsewhere. Orange stays until you answer. The blue ring marks the pane your keyboard
-  is in, and only while it's there.
+  while you're elsewhere. Orange stays until you answer. A ring in plain ink (white in dark, black in
+  light) marks the pane your keyboard is in, and only while it's there; blue rings a pane whose
+  agent works.
 - When the grid is scrolled and such a pane is out of sight, the grid's edge on its side lights up
   in its colour, orange before green. Click the edge to go to it.
 - The title bar counts them, and ⇧⌘A jumps to the next one that needs you. Click a count for what

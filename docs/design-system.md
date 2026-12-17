@@ -52,16 +52,16 @@ Every line has a stated reason for its grey: three greys, lighter the further a 
 | Card    | A card's own edge, where it meets the ground: panes, panels, the sidebar, settings groups                      | `chrome::line::card`    |
 | Control | The edge of what you press or what floats above the rest: buttons, fields, switches, dropdowns, menus, dialogs | `chrome::line::control` |
 
-A state's colour (blue working or focused, orange needs you, green your turn) replaces a card's edge. Nothing else picks its own grey; `design_rules.rs` checks that no view strokes with a tone of its own. The iPhone follows the same rule.
+A state's colour (blue working, orange needs you, green your turn) replaces a card's edge. The pane with the keyboard is ringed in the strongest ink instead, white in dark and black in light (`chrome::keyboard_ring`, the one place that decides it): blue never means focus. Orange and green win over it; it wins over blue. Text fields keep their own focus look. Nothing else picks its own grey; `design_rules.rs` checks that no view strokes with a tone of its own. The iPhone follows the same rule.
 
 ## What colour means
 
-| Colour | Means                                                  | Where                                              |
-| ------ | ------------------------------------------------------ | -------------------------------------------------- |
-| Blue   | Alive: an agent working, focus, the action             | Working dots, the focused pane, the primary button |
-| Orange | **Needs you**: a question, a permission prompt, a stop | Pane ring, the tab's dot, the title-bar count      |
-| Green  | **Your turn**: the turn finished with nothing pending  | Pane ring, the tab's dot, the title-bar count      |
-| Red    | An error, in its own words                             | The tab's dot; the pane counts as needing you      |
+| Colour | Means                                                  | Where                                            |
+| ------ | ------------------------------------------------------ | ------------------------------------------------ |
+| Blue   | Alive: an agent working, the action                    | Working dots, a working pane, the primary button |
+| Orange | **Needs you**: a question, a permission prompt, a stop | Pane ring, the tab's dot, the title-bar count    |
+| Green  | **Your turn**: the turn finished with nothing pending  | Pane ring, the tab's dot, the title-bar count    |
+| Red    | An error, in its own words                             | The tab's dot; the pane counts as needing you    |
 
 Orange and green split "come back" in two: orange is waiting on you, green is done and safe to read.
 

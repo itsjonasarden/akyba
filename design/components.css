@@ -524,8 +524,11 @@
   overflow: hidden;
   transition: box-shadow var(--dur-base) var(--ease-out);
 }
+.sat-pane[data-attention='working'] {
+  box-shadow: var(--glow-working);
+}
 .sat-pane.is-focused {
-  box-shadow: var(--glow-focus);
+  box-shadow: 0 0 0 1px var(--ink);
 }
 .sat-pane[data-attention='your-turn'] {
   box-shadow: var(--glow-your-turn);

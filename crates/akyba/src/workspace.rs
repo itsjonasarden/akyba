@@ -523,7 +523,7 @@ pub struct Workspace {
     names: HashMap<TabId, String>,
     /// Tabs that changed into a state asking for the user while they looked elsewhere.
     unseen: HashSet<TabId>,
-    /// The pane whose terminal has the keyboard, as of the last frame: the blue ring goes there,
+    /// The pane whose terminal has the keyboard, as of the last frame: the keyboard's ring goes there,
     /// not where the keyboard was last, so reading a file leaves no pane looking focused.
     keyboard_in: Option<TabId>,
     /// How far the grid has scrolled sideways, when its panes are wider together than the window.
@@ -6579,7 +6579,7 @@ impl Workspace {
     /// Whether the keyboard is in `tab`'s terminal, in the window in front: the pane in front of a
     /// repo out of sight, or one left while you read a file, isn't looked at.
     fn is_looking_at(&self, tab: TabId, window: &Window, cx: &gpui_kit::App) -> bool {
-        window.is_window_active()
+        (window.is_window_active() || crate::spike::in_front())
             && self.layout.focused_tab() == Some(tab)
             && self.terminals.get(&tab).is_some_and(|view| view.focus_handle(cx).contains_focused(window, cx))
     }
@@ -7794,24 +7794,24 @@ impl Workspace {
         let focused = self.layout.focused == Some(cell.id);
         let unseen_states: Vec<AgentState> =
             cell.tabs.iter().filter(|tab| self.unseen.contains(tab)).map(|tab| self.tab_state(*tab, cx)).collect();
-        // Orange for anything waiting on you, a stopped turn included; green for a finished one; blue
-        // while its agent works, as the iPhone shows it.
+        // Orange for anything waiting on you, a stopped turn included; green for a finished one; then
+        // ink for the pane with the keyboard; blue while its agent works, as the iPhone shows it.
         let needs_you = unseen_states.iter().any(|state| matches!(state, AgentState::NeedsYou | AgentState::Error));
-        let glow = if needs_you {
-            Some(shadow::GLOW_NEEDS_YOU)
+        let ring = if needs_you {
+            chrome::glow_color(shadow::GLOW_NEEDS_YOU)
         } else if !unseen_states.is_empty() {
-            Some(shadow::GLOW_YOUR_TURN)
-        } else if self.tab_state(cell.active, cx) == AgentState::Working
-            || (focused && self.keyboard_in == Some(cell.active))
-        {
-            Some(shadow::GLOW_FOCUS)
+            chrome::glow_color(shadow::GLOW_YOUR_TURN)
+        } else if focused && self.keyboard_in == Some(cell.active) {
+            Some(chrome::keyboard_ring())
+        } else if self.tab_state(cell.active, cx) == AgentState::Working {
+            chrome::glow_color(shadow::GLOW_WORKING)
         } else {
             None
         };
         let terminal = self.terminals.get(&cell.active).cloned();
         let cell_id: CellId = cell.id;
         // A panel like every other: the tabs in its strip, the terminal in its well.
-        let pane = chrome::lit_panel(glow)
+        let pane = chrome::ringed_panel(ring)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
@@ -8695,11 +8695,11 @@ impl Workspace {
     ) -> AnyElement {
         let state = pane.state();
         let keyboard = self.remote_keyboard.as_ref() == Some(&pane.id);
-        let glow = match state {
-            AgentState::NeedsYou | AgentState::Error => Some(shadow::GLOW_NEEDS_YOU),
-            AgentState::YourTurn => Some(shadow::GLOW_YOUR_TURN),
-            AgentState::Working => Some(shadow::GLOW_FOCUS),
-            _ if keyboard => Some(shadow::GLOW_FOCUS),
+        let ring = match state {
+            AgentState::NeedsYou | AgentState::Error => chrome::glow_color(shadow::GLOW_NEEDS_YOU),
+            AgentState::YourTurn => chrome::glow_color(shadow::GLOW_YOUR_TURN),
+            _ if keyboard => Some(chrome::keyboard_ring()),
+            AgentState::Working => chrome::glow_color(shadow::GLOW_WORKING),
             _ => None,
         };
         let which = OpenMenu::RemotePane(remote_menu_id(&pane.id));
@@ -8758,7 +8758,7 @@ impl Workspace {
                         this.close_remote(&for_close, window, cx);
                     })),
             );
-        chrome::lit_panel(glow)
+        chrome::ringed_panel(ring)
             .flex_1()
             .on_mouse_down(
                 MouseButton::Left,
