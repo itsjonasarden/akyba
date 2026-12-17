@@ -972,6 +972,28 @@ impl Waiting {
         }
         self
     }
+
+    /// What a pane waits for, as phones and conversation mode show it: what its hooks said, with
+    /// the answers on its `screen`; else, when a selector is on the screen without a hook having
+    /// said so (a question, a plan to approve, an older plugin, a subagent asking after the turn
+    /// ended), that question and its answers.
+    #[must_use]
+    pub fn for_pane(waiting: Option<&waiting::Waiting>, needs_you: bool, screen: &[String]) -> Option<Self> {
+        // A pane that needs you while its last word was a turn's end has been asked something since
+        // (a subagent's permission, after the main agent's turn ended): the screen says what.
+        let stale = needs_you
+            && matches!(waiting, Some(waiting::Waiting::Done(_) | waiting::Waiting::Failed(_)))
+            && crate::choices::selector(screen).is_some();
+        if let Some(waiting) = waiting.filter(|_| !stale) {
+            return Some(Self::of(waiting).with_choices(screen));
+        }
+        let (question, choices) = crate::choices::selector(screen)?;
+        Some(Self {
+            kind: "question",
+            text: question,
+            choices: choices.into_iter().map(|choice| Choice { key: choice.key, label: choice.label }).collect(),
+        })
+    }
 }
 
 /// An agent as the phone names it, and back.

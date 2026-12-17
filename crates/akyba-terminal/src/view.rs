@@ -156,6 +156,11 @@ impl Focusable for TerminalView {
 }
 
 impl TerminalView {
+    /// How tall a line of this terminal was when it was last drawn: none before it has been.
+    pub fn line_height(&self) -> Option<Pixels> {
+        self.geometry.get().map(|geometry| geometry.line_height)
+    }
+
     /// Starts a shell in `cwd` (with `extra_env` added to its environment) for a new view.
     pub fn spawn(
         cwd: &Path,

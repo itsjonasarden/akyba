@@ -85,6 +85,9 @@ pub struct Settings {
     pub panels: Panels,
     /// The agent picked last (Claude Code or Codex), which new panes start while it's ready.
     pub agent: Option<Agent>,
+    /// How panes with an agent show it: its terminal, or its conversation formatted. Missing in
+    /// settings from before there was a choice: the terminal, so nothing changes for anyone.
+    pub pane_view: akyba_core::conversation_view::PaneView,
     /// Codex shows its status line (model, folder, branch, context, limits) in the sessions Akyba
     /// starts.
     pub codex_status_line: bool,
@@ -353,6 +356,7 @@ impl Default for Settings {
             phone: false,
             panels: Panels::default(),
             agent: None,
+            pane_view: akyba_core::conversation_view::PaneView::Terminal,
             codex_status_line: false,
             switch_at_limit: true,
             antigravity_simulator_tools: true,

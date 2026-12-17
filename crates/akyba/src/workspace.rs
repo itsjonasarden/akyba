@@ -10,6 +10,7 @@ use akyba_core::agent_state::{AgentState, tab_title};
 use akyba_core::agents::Agent;
 use akyba_core::best_of;
 use akyba_core::checks;
+use akyba_core::conversation_view::PaneView;
 use akyba_core::git;
 use akyba_core::grid_scroll::{self, Side, Span};
 use akyba_core::identity::Identity;
@@ -88,6 +89,9 @@ actions!(
         FocusUp,
         FocusDown,
         ToggleMaximize,
+        SwitchPaneView,
+        UseConversations,
+        UseTerminals,
         EvenOutPanes,
         ToggleGridScroll,
         NextAttention,
@@ -317,6 +321,9 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Next pane", "square-arrow-right", Box::new(NextTab)),
         ("Previous pane", "arrow-left", Box::new(PreviousTab)),
         ("Maximise the pane", "maximize-2", Box::new(ToggleMaximize)),
+        ("Show the agent's terminal or its conversation", "message-square", Box::new(SwitchPaneView)),
+        ("Agents show their conversation", "message-square", Box::new(UseConversations)),
+        ("Agents show their terminal", "square-terminal", Box::new(UseTerminals)),
         ("Even out the panes", "columns-2", Box::new(EvenOutPanes)),
         ("Scroll panes sideways, on or off", "gallery-horizontal-end", Box::new(ToggleGridScroll)),
         ("Go to the next agent that needs you", "bot", Box::new(NextAttention)),
@@ -561,6 +568,13 @@ pub struct Workspace {
     /// The pane whose terminal has the keyboard, as of the last frame: the keyboard's ring goes there,
     /// not where the keyboard was last, so reading a file leaves no pane looking focused.
     keyboard_in: Option<TabId>,
+    /// Panes in conversation mode, as they show: the conversation of each pane in front whose
+    /// agent shows it, followed while it shows.
+    conversations: HashMap<TabId, Entity<crate::conversation_view::ConversationView>>,
+    /// Panes switched by hand (their ⋯, ⌥⌘T) to the other view than the setting's.
+    switched: HashSet<TabId>,
+    /// A linked Mac's panes showing their conversation, by the Mac's key and the pane's id there.
+    remote_conversations: HashMap<(u64, String), Entity<crate::conversation_view::ConversationView>>,
     /// How far the grid has scrolled sideways, when its panes are wider together than the window.
     grid_scroll: ScrollHandle,
     /// Where the title bar's tabs are scrolled to, when there are more than fit.
@@ -889,12 +903,22 @@ fn new_agent_menu(github: bool) -> Vec<menu::Item> {
 /// What applies to one pane: its app, its checks, its pull request, what its agent is told.
 /// `maximized`: the pane is maximised, so its line restores it; `pull_request`: it works on one,
 /// so its description can be edited.
-fn pane_menu(maximized: bool, pull_request: bool) -> Vec<menu::Item> {
+/// `view`: what a pane with an agent shows, so its line switches to the other.
+fn pane_menu(maximized: bool, pull_request: bool, view: Option<PaneView>) -> Vec<menu::Item> {
     let maximize = if maximized { ("minimize-2", "Restore the pane") } else { ("maximize-2", "Maximise the pane") };
     let mut items: Vec<menu::Item> = vec![
         Some(("square-terminal", "New terminal", Box::new(NewTab))),
         Some(("square-plus", "New agent", Box::new(OpenTicketPicker))),
         Some((maximize.0, maximize.1, Box::new(ToggleMaximize))),
+    ];
+    if let Some(view) = view {
+        let (icon, words) = match view {
+            PaneView::Conversation => ("square-terminal", "Show the terminal"),
+            PaneView::Terminal => ("message-square", "Show the conversation"),
+        };
+        items.push(Some((icon, words, Box::new(SwitchPaneView))));
+    }
+    items.extend::<Vec<menu::Item>>(vec![
         None,
         Some(("play", "Start the app", Box::new(StartApp))),
         Some(("globe", "Preview the app", Box::new(ShowPreview))),
@@ -902,7 +926,7 @@ fn pane_menu(maximized: bool, pull_request: bool) -> Vec<menu::Item> {
         Some(("smartphone", "Simulator", Box::new(ChooseSimulator))),
         Some(("list-checks", "Run a check", Box::new(RunCheck))),
         None,
-    ];
+    ]);
     // Only a pane working on a pull request has a description to edit.
     if pull_request {
         items.push(Some(("git-pull-request", "Edit the pull request's description", Box::new(EditPrBody))));
@@ -2020,6 +2044,9 @@ impl Workspace {
             names: HashMap::new(),
             unseen: HashSet::new(),
             keyboard_in: None,
+            conversations: HashMap::new(),
+            switched: HashSet::new(),
+            remote_conversations: HashMap::new(),
             grid_scroll: ScrollHandle::new(),
             tabs_scroll: ScrollHandle::new(),
             tab_in_view: std::cell::Cell::default(),
@@ -4992,6 +5019,117 @@ impl Workspace {
         true
     }
 
+    /// Whether a tab shows its agent's conversation: in conversation mode, or switched to it by hand,
+    /// while an agent runs there. A shell, or a pane whose agent has ended, shows its terminal.
+    pub fn shows_conversation(&self, tab: TabId, cx: &gpui_kit::App) -> bool {
+        let agent = self.agent_in(tab).is_some()
+            && self.terminals.get(&tab).is_some_and(|view| view.read(cx).state != AgentState::Shell);
+        self.settings.pane_view.shown(self.switched.contains(&tab), agent) == PaneView::Conversation
+    }
+
+    /// What a pane in conversation mode asks of you under its conversation, as phones see it.
+    pub fn conversation_ask(&self, tab: TabId, cx: &gpui_kit::App) -> akyba_core::conversation_view::Ask {
+        use akyba_core::conversation_view::Ask;
+        let Some(view) = self.terminals.get(&tab) else { return Ask::Nothing };
+        let view = view.read(cx);
+        let (needs_you, failed) = (view.state == AgentState::NeedsYou, view.state == AgentState::Error);
+        akyba_core::conversation_view::ask_for(self.waits.get(&tab), needs_you, failed, &view.terminal().screen_text())
+    }
+
+    /// Switches a pane with an agent between its terminal and its conversation (its ⋯, ⌥⌘T), and
+    /// gives the keyboard to what shows.
+    pub fn switch_view(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.agent_in(tab).is_none() {
+            return;
+        }
+        if !self.switched.remove(&tab) {
+            self.switched.insert(tab);
+        }
+        self.sync_conversations(window, cx);
+        self.focus_pane_view(tab, window, cx);
+        cx.notify();
+    }
+
+    /// Gives a pane's keyboard to what it shows: its conversation's message box, or its terminal.
+    fn focus_pane_view(&self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(conversation) = self.conversations.get(&tab).filter(|_| self.shows_conversation(tab, cx)) {
+            window.focus(&conversation.read(cx).composer_focus(cx), cx);
+        } else if let Some(view) = self.terminals.get(&tab) {
+            window.focus(&view.focus_handle(cx), cx);
+        }
+    }
+
+    /// Makes a conversation view for each pane in front that shows one, and lets go of the rest.
+    /// The keyboard follows: a terminal that had it while its conversation shows hands it to the
+    /// message box, and a message box that had it hands it back to the terminal.
+    fn sync_conversations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let showing: HashSet<TabId> = self
+            .layout
+            .rows
+            .iter()
+            .flat_map(|row| row.cells.iter().map(|cell| cell.active))
+            .filter(|tab| self.shows_conversation(*tab, cx))
+            .collect();
+        let mut focus = None;
+        for (tab, view) in &self.conversations {
+            if !showing.contains(tab)
+                && view.read(cx).composer_focus(cx).contains_focused(window, cx)
+                && let Some(terminal) = self.terminals.get(tab)
+            {
+                focus = Some(terminal.focus_handle(cx));
+            }
+        }
+        self.conversations.retain(|tab, _| showing.contains(tab));
+        for tab in showing {
+            let Some(terminal) = self.terminals.get(&tab).cloned() else { continue };
+            let view = if let Some(view) = self.conversations.get(&tab) {
+                view.clone()
+            } else {
+                let workspace = cx.weak_entity();
+                let view = cx.new(|cx| {
+                    crate::conversation_view::ConversationView::new(tab, terminal.clone(), workspace, window, cx)
+                });
+                self.conversations.insert(tab, view.clone());
+                view
+            };
+            // A screen shown in place in the conversation keeps the keys it was given.
+            if terminal.focus_handle(cx).contains_focused(window, cx) && !view.read(cx).shows_screen() {
+                focus = Some(view.read(cx).composer_focus(cx));
+            }
+        }
+        if let Some(focus) = focus {
+            cx.defer_in(window, move |_, window, cx| window.focus(&focus, cx));
+        }
+    }
+
+    /// Makes a conversation view for each of the showing linked Mac's panes whose agent runs, in
+    /// conversation mode, and lets go of the rest (which stops following them).
+    fn sync_remote_conversations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let showing: Vec<(u64, String)> = match &self.remote {
+            Some((key, repo)) if self.settings.pane_view == PaneView::Conversation => crate::machines::get(*key, cx)
+                .map_or_else(Vec::new, |machine| {
+                    machine
+                        .panes
+                        .iter()
+                        .filter(|pane| pane.repo == *repo && pane.group == self.remote_group)
+                        .filter(|pane| pane.agent.is_some() && pane.state() != AgentState::Shell)
+                        .map(|pane| (*key, pane.id.clone()))
+                        .collect()
+                }),
+            _ => Vec::new(),
+        };
+        self.remote_conversations.retain(|shown, _| showing.contains(shown));
+        for (key, pane) in showing {
+            if !self.remote_conversations.contains_key(&(key, pane.clone())) {
+                let workspace = cx.weak_entity();
+                let id = pane.clone();
+                let view =
+                    cx.new(|cx| crate::conversation_view::ConversationView::linked(key, id, workspace, window, cx));
+                self.remote_conversations.insert((key, pane), view);
+            }
+        }
+    }
+
     /// Brings a tab to the front and gives it the keyboard, showing its repo's grid if another shows.
     pub fn go_to_tab(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_remote(cx);
@@ -5376,9 +5514,12 @@ impl Workspace {
     }
 
     /// The menu of a pane, as it stands: maximised or not, with a pull request or not.
-    fn menu_for_pane(&self, cell: CellId) -> Vec<menu::Item> {
+    fn menu_for_pane(&self, cell: CellId, cx: &gpui_kit::App) -> Vec<menu::Item> {
         let tab = self.layout.cell(cell).map(|cell| cell.active);
-        pane_menu(self.layout.maximized == Some(cell), tab.and_then(|tab| self.pull_request_of(tab)).is_some())
+        let view = tab
+            .filter(|tab| self.agent_in(*tab).is_some())
+            .map(|tab| if self.shows_conversation(tab, cx) { PaneView::Conversation } else { PaneView::Terminal });
+        pane_menu(self.layout.maximized == Some(cell), tab.and_then(|tab| self.pull_request_of(tab)).is_some(), view)
     }
 
     /// The ticket a tab works on: a ticket whose key is the tab's name, its Claude session's name
@@ -5721,12 +5862,38 @@ impl Workspace {
                     view.message = Some(message.to_owned());
                 });
             }
+            self.fake_conversation(tab, index, state, cx);
             // Not looked at yet, so the panes ring as they would.
             if matches!(state, AgentState::NeedsYou | AgentState::YourTurn) {
                 self.unseen.insert(tab);
             }
         }
         cx.notify();
+    }
+
+    /// A spike's made-up Claude session for a pane (`AKYBA_FAKE_CONVERSATION`), and what it asks.
+    fn fake_conversation(&mut self, tab: TabId, index: usize, state: AgentState, cx: &mut Context<Self>) {
+        // `AKYBA_FAKE_CONVERSATION=<transcript.jsonl>` gives each a made-up Claude session, for
+        // conversation mode's pictures; one that needs you asks to run the tests.
+        // Several, comma-separated, go to the panes in turn. `AKYBA_FAKE_PROMPT` is typed into
+        // those that need you, to draw what they ask (an agent's menu, say).
+        if let Ok(transcripts) = std::env::var("AKYBA_FAKE_CONVERSATION") {
+            let transcripts: Vec<&str> = transcripts.split(',').collect();
+            let transcript = transcripts[index % transcripts.len()];
+            self.sessions.insert(tab, (Agent::Claude, format!("fake-{index}")));
+            self.transcripts.insert(tab, PathBuf::from(transcript));
+            if state == AgentState::NeedsYou
+                && let Ok(prompt) = std::env::var("AKYBA_FAKE_PROMPT")
+                && let Some(view) = self.terminals.get(&tab)
+            {
+                view.update(cx, |view, _| view.write(format!("{prompt}\r").into_bytes()));
+            }
+            // `AKYBA_FAKE_ASKS=terminal`: it waits on something only its terminal shows.
+            if state == AgentState::NeedsYou && std::env::var("AKYBA_FAKE_ASKS").as_deref() != Ok("terminal") {
+                let detail = "pnpm test src/login".to_owned();
+                self.waits.insert(tab, Waiting::Permission { tool: "Bash".to_owned(), detail });
+            }
+        }
     }
 
     /// The editor panel, for spikes.
@@ -5870,7 +6037,7 @@ impl Workspace {
     /// worktrees, attempts and history, and its database diagram and dbt lineage when it has them.
     fn render_repo_menu_at(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let position = self.repo_menu_at?;
-        let items = self.menu_items(OpenMenu::Repo);
+        let items = self.menu_items(OpenMenu::Repo, cx);
         let this = cx.weak_entity();
         Some(menu::render_at(
             "repo-menu-at",
@@ -5897,8 +6064,24 @@ impl Workspace {
         let codex_status_line = self.settings.codex_status_line;
         let antigravity_tools = self.settings.antigravity_simulator_tools;
         let phone = self.settings.phone;
+        let pane_view = self.settings.pane_view;
         change(&mut self.settings);
         settings::save(&self.settings);
+        // Every window shows its agents the same way, and a pane switched by hand goes back to it.
+        if self.settings.pane_view != pane_view {
+            let view = self.settings.pane_view;
+            self.switched.clear();
+            let me = cx.entity_id();
+            for (_, other) in all() {
+                if other.entity_id() != me {
+                    other.update(cx, |other, cx| {
+                        other.settings.pane_view = view;
+                        other.switched.clear();
+                        cx.notify();
+                    });
+                }
+            }
+        }
         if self.settings.phone != phone {
             crate::phone::set_enabled(self.settings.phone, cx);
         }
@@ -6877,7 +7060,11 @@ impl Workspace {
     fn is_looking_at(&self, tab: TabId, window: &Window, cx: &gpui_kit::App) -> bool {
         (window.is_window_active() || crate::spike::in_front())
             && self.layout.focused_tab() == Some(tab)
-            && self.terminals.get(&tab).is_some_and(|view| view.focus_handle(cx).contains_focused(window, cx))
+            && (self.terminals.get(&tab).is_some_and(|view| view.focus_handle(cx).contains_focused(window, cx))
+                || self
+                    .conversations
+                    .get(&tab)
+                    .is_some_and(|view| view.read(cx).composer_focus(cx).contains_focused(window, cx)))
     }
 
     fn terminal_event(&mut self, tab: TabId, event: &TerminalViewEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -7170,10 +7357,8 @@ impl Workspace {
             return;
         }
         if let Some(front) = self.layout.focused_tab() {
-            if self.renaming.is_none()
-                && let Some(view) = self.terminals.get(&front)
-            {
-                window.focus(&view.focus_handle(cx), cx);
+            if self.renaming.is_none() {
+                self.focus_pane_view(front, window, cx);
             }
         } else {
             window.focus(&self.focus, cx);
@@ -8053,7 +8238,7 @@ impl Workspace {
         };
         self.open_menu = Some(which);
         cx.notify();
-        let items = self.menu_items(which);
+        let items = self.menu_items(which, cx);
         if let Some(action) = pick.and_then(|index| items.into_iter().flatten().nth(index)).map(|(_, _, action)| action)
         {
             self.pick_from_menu(which, action, window, cx);
@@ -8061,11 +8246,11 @@ impl Workspace {
     }
 
     /// A menu's actions.
-    fn menu_items(&self, which: OpenMenu) -> Vec<menu::Item> {
+    fn menu_items(&self, which: OpenMenu, cx: &gpui_kit::App) -> Vec<menu::Item> {
         let tab = |cell: CellId| self.layout.cell(cell).map(|cell| cell.active);
         match which {
             OpenMenu::NewAgent => new_agent_menu(crate::github::known_ready()),
-            OpenMenu::Pane(cell) => self.menu_for_pane(cell),
+            OpenMenu::Pane(cell) => self.menu_for_pane(cell, cx),
             OpenMenu::RemotePane(_) => self.menu_for_remote_pane(),
             // Another Mac's repo: what can be done there; its worktrees, history and diagrams are
             // that Mac's own to open.
@@ -8184,7 +8369,7 @@ impl Workspace {
     /// A button with its menu hanging under it while it's open.
     fn with_menu(&self, which: OpenMenu, button: impl IntoElement, cx: &mut Context<Self>) -> impl IntoElement {
         let menu = (self.open_menu == Some(which)).then(|| {
-            let items = self.menu_items(which);
+            let items = self.menu_items(which, cx);
             let (label, facts) = self.menu_facts(which, cx);
             let workspace = cx.weak_entity();
             let pick = move |action: Box<dyn Action>, window: &mut Window, cx: &mut gpui_kit::App| {
@@ -8230,7 +8415,13 @@ impl Workspace {
         } else {
             None
         };
-        let terminal = self.terminals.get(&cell.active).cloned();
+        // Conversation mode draws the agent's conversation where its terminal would be.
+        let shown = self.conversations.get(&cell.active).filter(|_| self.shows_conversation(cell.active, cx));
+        let conversation = shown.is_some();
+        let body: Option<AnyElement> = match shown {
+            Some(conversation) => Some(conversation.clone().into_any_element()),
+            None => self.terminals.get(&cell.active).cloned().map(IntoElement::into_any_element),
+        };
         let cell_id: CellId = cell.id;
         // A panel like every other: the tabs in its strip, the terminal in its well.
         let pane = chrome::ringed_panel(ring)
@@ -8266,19 +8457,27 @@ impl Workspace {
             .child(
                 chrome::well()
                     .id(("body", cell_id.key()))
-                    .pt(len(space::SPACE_3))
-                    .pl(len(space::SPACE_4))
-                    // Clear of the right border too: a terminal sized for a phone, wider than the
-                    // pane, fills its area to the last pixel, and its colours would touch the line.
-                    .pr(len(space::SPACE_2))
-                    .pb(len(space::SPACE_1))
+                    .map(|well| {
+                        // A conversation sits one inset from every wall, its message box too.
+                        if conversation {
+                            well.p(len(space::SPACE_3))
+                        } else {
+                            well.pt(len(space::SPACE_3))
+                                .pl(len(space::SPACE_4))
+                                // Clear of the right border too: a terminal sized for a phone, wider
+                                // than the pane, fills its area to the last pixel, and its colours
+                                // would touch the line.
+                                .pr(len(space::SPACE_2))
+                                .pb(len(space::SPACE_1))
+                        }
+                    })
                     .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<DraggedTab>, _, cx| {
                         this.track_drop(cell_id, event, cx);
                     }))
                     .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
                         this.drop_on_pane(dragged.tab, cell_id, window, cx);
                     }))
-                    .children(terminal)
+                    .children(body)
                     .children(
                         self.drop_target
                             .filter(|(cell, _)| *cell == cell_id && cx.has_active_drag())
@@ -9126,6 +9325,9 @@ impl Workspace {
             AgentState::Working => chrome::glow_color(shadow::GLOW_WORKING),
             _ => None,
         };
+        // Its conversation, unless that Mac's Akyba sends none: then its terminal, as before.
+        let conversation =
+            self.remote_conversations.get(&(key, pane.id.clone())).filter(|view| !view.read(cx).unsupported()).cloned();
         let which = OpenMenu::RemotePane(remote_menu_id(&pane.id));
         let permission = pane.waiting.as_ref().is_some_and(|waiting| waiting.kind == "permission");
         let id = pane.id.clone();
@@ -9192,14 +9394,16 @@ impl Workspace {
                 }),
             )
             .child(header)
-            .child(
-                chrome::well()
+            .child(match conversation {
+                // Conversation mode, from what that Mac sends: one inset from every wall.
+                Some(conversation) => chrome::well().p(len(space::SPACE_3)).child(conversation),
+                None => chrome::well()
                     .pt(len(space::SPACE_3))
                     .pl(len(space::SPACE_4))
                     .pr(len(space::SPACE_2))
                     .pb(len(space::SPACE_1))
                     .children(terminal),
-            )
+            })
             .children(render_transfer(key, &pane.id, cx))
             .children(words.map(|words| {
                 let put_away = cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -10366,6 +10570,8 @@ impl Render for Workspace {
         // Pull requests is made once gh is known to be signed in, which is found after the window
         // opens; a window that opens on a repo without switching makes it here.
         self.refresh_pull_requests_view(window, cx);
+        self.sync_conversations(window, cx);
+        self.sync_remote_conversations(window, cx);
         self.keyboard_in = self.layout.focused_tab().filter(|tab| self.is_looking_at(*tab, window, cx));
         self.remote_keyboard = self.remote_with_keyboard(window, cx);
         // With nothing holding the keyboard (Akyba just came forward, a dialog just closed),
@@ -10462,6 +10668,26 @@ impl Render for Workspace {
                     }
                     Some(Meant::Here(_)) => this.update_layout(window, cx, Layout::toggle_maximize),
                     None => {}
+                }),
+            )
+            .offer(
+                linked,
+                cx.listener(|this, _: &SwitchPaneView, window, cx| {
+                    if let Some(Meant::Here(tab)) = this.pane_meant(window, cx) {
+                        this.switch_view(tab, window, cx);
+                    }
+                }),
+            )
+            .offer(
+                linked,
+                cx.listener(|this, _: &UseConversations, _, cx| {
+                    this.change_settings(|settings| settings.pane_view = PaneView::Conversation, cx);
+                }),
+            )
+            .offer(
+                linked,
+                cx.listener(|this, _: &UseTerminals, _, cx| {
+                    this.change_settings(|settings| settings.pane_view = PaneView::Terminal, cx);
                 }),
             )
             .offer(

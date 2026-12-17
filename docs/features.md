@@ -11,7 +11,10 @@ the menu bar lists them all. ⇧⌘P finds any of them by name.
   Codex and Antigravity, each Ready, or Install or Log in, which runs the agent's own installer or
   login out of sight; the row says Installing… or Finish in your browser, and turns green when it's
   done. If it didn't work the row says why, with Try again, and Show log has what it printed, to
-  read and copy. A terminal shows there only while the command asks for something you have to type. A repository: Open
+  read and copy. A terminal shows there only while the command asks for something you have to type. How agents
+  show: two cards side by side, a live terminal and a live conversation of the same made-up task;
+  neither is picked for you, and Continue waits until you pick one (someone who used Akyba before
+  isn't asked and keeps the terminal). A repository: Open
   folder…, or Clone from GitHub, which searches your own repositories, your organisations' and the
   ones you collaborate on as you type, the latest pushed first, and takes any owner/repository or
   GitHub link too; it clones into `~/Developer`, showing how far it is, and the repository picked
@@ -40,6 +43,23 @@ Akyba runs [Claude Code](https://claude.com/claude-code) and
 [Claude Code, Codex and Antigravity](agents.md) for how it works with each.
 
 Each pane shows whether its agent is working, waiting for you, done or failed.
+
+- **Terminal or conversation**: a pane with an agent shows its terminal, as the agent draws it, or
+  its conversation, formatted from the agent's own record, as the iPhone shows it: what you said,
+  the agent's answers in Markdown (selectable), the pictures in a turn (a click opens one), and its steps as one quiet line each (a file read,
+  an edit with the lines it adds and removes, a command), the first of a long run folded behind
+  "N earlier steps"; a click on a step with output or a diff opens it. A long session opens at its
+  end, with Show earlier. Under it, what the agent asks: a permission, a question or a picker it draws (/model, trust this
+  folder, a selection list) as its own answers, one per row, which ↑, ↓ and Return pick too (Yes and
+  No when none can be read), or a failed turn with Try again. A screen nothing can read (a login
+  page, a menu of its own) shows in place in the conversation, live: click into it to type, and it
+  folds into a one-line step once the agent moves on. The message box types into the terminal: Return sends, Shift-Return starts a new
+  line, the paperclip attaches files (a picture is attached as the agent attaches a pasted one), and
+  while the agent works an empty box has Stop. Files dropped on the pane go with the next message. The terminal keeps running underneath, and the pane's
+  rings, states and counts are the same in both. One setting for every pane and every agent
+  (Settings → Agents, View → Agents as Conversations or as Terminals); ⌥⌘T, the pane's ⋯ (Show the
+  terminal, Show the conversation) and Pane → Show Terminal or Conversation switch one pane. Claude
+  Code, Codex and Antigravity alike; a shell always shows its terminal.
 
 - A pane's square says where its agent is: **blue** working, **orange** needs you, **green** done
   and not looked at yet, **grey** done and seen. A pane that needs you rings orange, one that's done
@@ -433,6 +453,10 @@ removed when the pane closes, or after a week. Folders, empty files and files ov
 
 Shortcuts, menus and the command palette act on the linked repository while it shows, never on this Mac's
 behind it. What can't be done there yet is off, and its shortcut says so.
+
+- A linked Mac's panes follow Terminal or Conversation as this Mac's do: in conversation mode they
+  show what that Mac sends of each agent's conversation, pictures included, with its questions answered
+  here and files dropped on a pane sent there. A Mac whose Akyba is older shows its terminal.
 
 ## Issues (optional)
 

@@ -275,7 +275,9 @@ mod tests {
         let says = Step::Send(FromPhone::Machine { id, host });
         assert!(!greeting.opening().contains(&says));
         assert!(
-            greeting.heard(&FromMac::Welcome { mac: "Studio".into(), machine: None, exact: false, move_group: false }).contains(&says)
+            greeting
+                .heard(&FromMac::Welcome { mac: "Studio".into(), machine: None, exact: false, move_group: false })
+                .contains(&says)
         );
     }
 

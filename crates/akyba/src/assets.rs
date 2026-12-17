@@ -13,6 +13,10 @@ const ICONS: &[(&str, &[u8])] = &[
     ("icons/circle-arrow-down.svg", include_bytes!("../assets/icons/circle-arrow-down.svg")),
     ("icons/rows-2.svg", include_bytes!("../assets/icons/rows-2.svg")),
     ("icons/x.svg", include_bytes!("../assets/icons/x.svg")),
+    // Akyba's own, the phone's too: stop a turn, and send a message.
+    ("icons/stop.svg", include_bytes!("../assets/icons/stop.svg")),
+    ("icons/paperclip.svg", include_bytes!("../assets/icons/paperclip.svg")),
+    ("icons/return.svg", include_bytes!("../assets/icons/return.svg")),
     ("icons/house.svg", include_bytes!("../assets/icons/house.svg")),
     ("icons/pin.svg", include_bytes!("../assets/icons/pin.svg")),
     ("icons/trash.svg", include_bytes!("../assets/icons/trash.svg")),

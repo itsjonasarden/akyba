@@ -15,6 +15,7 @@ mod cleanup_view;
 mod clickup;
 mod clone_view;
 mod context_view;
+mod conversation_view;
 mod dock;
 mod editor_view;
 mod files_view;
@@ -97,9 +98,9 @@ use crate::workspace::{
     OpenProject, OpenSettings, OpenTicketPicker, Paste, PreviousGroup, PreviousTab, RenameGroup, RunCheck, SaveFile,
     SearchSessions, SendToSeveral, SetUpWorktree, ShowContext, ShowDevices, ShowHistory, ShowLineage, ShowPictures,
     ShowPreview, ShowProblems, ShowPullRequests, ShowRepoInFinder, ShowRoutines, ShowSchema, ShowSimulator,
-    ShowWaiting, ShowWorktrees, SplitDown, SplitRight, StartApp, StartOnIssue, TeachRepo, TextBigger, TextReset,
-    TextSmaller, ToggleEditor, ToggleGridScroll, ToggleMaximize, TogglePullRequests, ToggleSidebar, ToggleSortByState,
-    ToggleTickets,
+    ShowWaiting, ShowWorktrees, SplitDown, SplitRight, StartApp, StartOnIssue, SwitchPaneView, TeachRepo, TextBigger,
+    TextReset, TextSmaller, ToggleEditor, ToggleGridScroll, ToggleMaximize, TogglePullRequests, ToggleSidebar,
+    ToggleSortByState, ToggleTickets, UseConversations, UseTerminals,
 };
 
 actions!(akyba, [Quit, CheckForUpdates]);
@@ -167,6 +168,7 @@ fn terminal_menu() -> Menu {
         MenuItem::action("Next Pane", NextTab),
         MenuItem::action("Previous Pane", PreviousTab),
         MenuItem::action("Maximise Pane", ToggleMaximize),
+        MenuItem::action("Show Terminal or Conversation", SwitchPaneView),
         MenuItem::action("Even Out Panes", EvenOutPanes),
         MenuItem::action("Scroll Panes Sideways", ToggleGridScroll),
         MenuItem::action("Next Agent Needing You", NextAttention),
@@ -179,6 +181,8 @@ fn terminal_menu() -> Menu {
 }
 
 /// The menu bar's menus. A line is off while nothing in the window in front takes its action.
+// One list, read top to bottom as the menu bar shows it: split, it would be harder to follow.
+#[allow(clippy::too_many_lines)]
 pub fn menus() -> Vec<Menu> {
     vec![
         Menu::new("Akyba").items([
@@ -249,6 +253,9 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::separator(),
             MenuItem::action("Sort Panes by State", ToggleSortByState)
                 .checked(workspace::SORT_PANES_BY_STATE.load(std::sync::atomic::Ordering::Relaxed)),
+            MenuItem::separator(),
+            MenuItem::action("Agents as Conversations", UseConversations),
+            MenuItem::action("Agents as Terminals", UseTerminals),
             MenuItem::separator(),
             MenuItem::action("Bigger Text", TextBigger),
             MenuItem::action("Smaller Text", TextSmaller),

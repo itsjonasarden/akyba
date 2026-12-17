@@ -45,6 +45,72 @@ pub struct Turn {
 }
 
 impl Turn {
+    /// A turn as another Mac sent it over the phone's protocol: what [`Turn`]'s `Serialize` writes,
+    /// read back. None for one without an id. Words it doesn't know (a kind of turn, a call's status)
+    /// read as the nearest it does, so a newer Mac's turns still show.
+    #[must_use]
+    pub fn from_json(value: &Value) -> Option<Self> {
+        let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
+        let count = |key: &str| value.get(key).and_then(Value::as_u64).and_then(|count| usize::try_from(count).ok());
+        let who = match value.get("who").and_then(Value::as_str) {
+            Some("you") => "you",
+            Some("tool") => "tool",
+            _ => "agent",
+        };
+        let images = value
+            .get("images")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|image| {
+                let field = |key: &str| image.get(key).and_then(Value::as_str).map(str::to_owned);
+                Some(Image {
+                    id: field("id")?,
+                    name: field("name").unwrap_or_default(),
+                    mime: field("mime").unwrap_or_default(),
+                })
+            })
+            .collect();
+        let call = text("tool").map(|tool| Call {
+            tool,
+            title: text("title").unwrap_or_default(),
+            path: text("path"),
+            command: text("command"),
+            added: count("added"),
+            removed: count("removed"),
+            status: match value.get("status").and_then(Value::as_str) {
+                Some("running") => "running",
+                Some("error") => "error",
+                _ => "ok",
+            },
+            output: text("output"),
+            diff: value
+                .get("diff")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|line| DiffLine {
+                    kind: match line.get("kind").and_then(Value::as_str) {
+                        Some("added") => "added",
+                        Some("removed") => "removed",
+                        _ => "context",
+                    },
+                    text: line.get("text").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                })
+                .collect(),
+            use_id: None,
+        });
+        Some(Self {
+            id: text("id")?,
+            who,
+            text: text("text").unwrap_or_default(),
+            at: value.get("at").and_then(Value::as_i64),
+            images,
+            call,
+            agent: text("agent"),
+        })
+    }
+
     fn said(id: String, who: &'static str, text: String, at: Option<i64>) -> Self {
         Self { id, who, text, at, images: Vec::new(), call: None, agent: None }
     }
@@ -73,6 +139,30 @@ pub enum Picture {
     Inline { mime: String, data: String },
     /// A file on the Mac (Codex's `local_image`).
     File(std::path::PathBuf),
+}
+
+impl Picture {
+    /// Where the picture can be shown from: a file already on the Mac as it is, an inline one
+    /// written once into `folder` as `<name>.<kind>` (written again only when missing). None when
+    /// its bytes can't be read. Blocks.
+    pub fn saved_in(&self, folder: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
+        use base64::Engine as _;
+        match self {
+            Self::File(path) => path.exists().then(|| path.clone()),
+            Self::Inline { mime, data } => {
+                let kind = mime.rsplit('/').next().filter(|kind| kind.chars().all(char::is_alphanumeric));
+                let name: String =
+                    name.chars().map(|letter| if letter.is_alphanumeric() { letter } else { '-' }).collect();
+                let path = folder.join(format!("{name}.{}", kind.unwrap_or("png")));
+                if !path.exists() {
+                    let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim()).ok()?;
+                    std::fs::create_dir_all(folder).ok()?;
+                    std::fs::write(&path, bytes).ok()?;
+                }
+                Some(path)
+            }
+        }
+    }
 }
 
 /// What a read keeps besides the turns: the picture wanted, if one is (reading for the chat keeps
@@ -951,6 +1041,31 @@ pub fn page(turns: Vec<Turn>, before: Option<&str>) -> Page {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_turn_sent_to_another_mac_reads_back_the_same() {
+        let turns = claude(CLAUDE_TOOLS.lines().map(str::to_owned));
+        assert_ne!(turns.len(), 0);
+        for mut turn in turns {
+            let sent = serde_json::to_value(&turn).expect("a turn serializes");
+            // The transcript's own id for a call stays on the Mac that read it.
+            if let Some(call) = turn.call.as_mut() {
+                call.use_id = None;
+            }
+            assert_eq!(Turn::from_json(&sent), Some(turn));
+        }
+    }
+
+    #[test]
+    fn an_inline_picture_is_saved_once_under_its_name() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let picture = Picture::Inline { mime: "image/png".into(), data: "aGVsbG8=".into() };
+        let path = picture.saved_in(folder.path(), "u1/0").expect("it's saved");
+        assert_eq!(path.file_name().and_then(|name| name.to_str()), Some("u1-0.png"));
+        assert_eq!(std::fs::read(&path).ok().as_deref(), Some(&b"hello"[..]));
+        let broken = Picture::Inline { mime: "image/png".into(), data: "not base64!".into() };
+        assert_eq!(broken.saved_in(folder.path(), "u2/0"), None);
+    }
 
     const CLAUDE: &str = r#"{"type":"user","uuid":"u1","timestamp":"2026-12-12T10:00:00Z","message":{"role":"user","content":"Fix the failing filter test"}}
 {"type":"assistant","uuid":"a1","timestamp":"2026-12-12T10:00:02Z","message":{"content":[{"type":"thinking","thinking":"hmm"},{"type":"tool_use","name":"Read","input":{"file_path":"src/lists/filter.ts"}}]}}
