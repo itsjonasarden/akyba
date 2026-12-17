@@ -755,6 +755,8 @@ struct RemoteTab {
     id: String,
     name: String,
     waiting: Option<AgentState>,
+    /// Its Mac is away: the tab stays while its repo shows, so where you are keeps its place.
+    away: bool,
 }
 
 /// A check run in a checkout, and how it went (`None` while it runs).
@@ -8724,9 +8726,18 @@ impl Workspace {
                         let waiting = [AgentState::NeedsYou, AgentState::YourTurn]
                             .into_iter()
                             .find(|state| states.contains(state));
-                        RemoteTab { id: repo.id.clone(), name: repo.name.clone(), waiting }
+                        RemoteTab { id: repo.id.clone(), name: repo.name.clone(), waiting, away: false }
                     })
-                    .collect();
+                    .collect::<Vec<_>>();
+                // The repo showing, while its Mac is away and lists nothing: kept, marked as away,
+                // until that Mac is back or you leave it.
+                let mut repos = repos;
+                if let Some((_, id)) = self.remote.as_ref().filter(|(key, _)| *key == machine.key)
+                    && !repos.iter().any(|repo| repo.id == *id)
+                {
+                    let name = id.trim_end_matches('/').rsplit('/').next().unwrap_or(id).to_owned();
+                    repos.push(RemoteTab { id: id.clone(), name, waiting: None, away: true });
+                }
                 (machine.key, machine.saved.name.clone(), repos)
             })
             .collect();
@@ -8752,17 +8763,34 @@ impl Workspace {
                     .child(chrome::icon("monitor", icon::XS, theme::color(color::INK_FAINT)))
                     .child(name.clone()),
             );
-            for (index, RemoteTab { id, name: repo_name, waiting }) in repos.into_iter().enumerate() {
+            for (index, RemoteTab { id, name: repo_name, waiting, away }) in repos.into_iter().enumerate() {
                 let selected = self.remote.as_ref().is_some_and(|(machine, repo)| *machine == key && *repo == id);
-                let tip = format!("{repo_name} on {name}");
+                let tip = if away {
+                    format!("{repo_name} on {name}, which is away")
+                } else {
+                    format!("{repo_name} on {name}")
+                };
                 tabs.add(
-                    akyba_core::titlebar::tab_width(&repo_name, waiting.is_some()),
+                    akyba_core::titlebar::tab_width(&repo_name, waiting.is_some() || away),
                     selected,
                     chrome::tab(("machine-repo", key * 1000 + index as u64), selected)
                         .h(len(titlebar_control()))
                         .px(len(space::SPACE_3))
-                        .text_color(theme::color(if selected { color::INK } else { color::INK_MUTED }))
+                        .text_color(theme::color(if away {
+                            color::INK_FAINT
+                        } else if selected {
+                            color::INK
+                        } else {
+                            color::INK_MUTED
+                        }))
                         .when_some(waiting, |item, state| item.child(status_dot(state)))
+                        .when(away, |item| {
+                            item.gap(len(space::SPACE_1)).child(chrome::icon(
+                                "moon",
+                                icon::XS,
+                                theme::color(color::INK_FAINT),
+                            ))
+                        })
                         .child(repo_name)
                         .tooltip(crate::chrome::tip_saying(tip))
                         .on_click(
