@@ -12,7 +12,7 @@ from anywhere.
 
 <a href="https://github.com/itsjonasarden/akyba/releases/latest/download/Akyba-apple-silicon.dmg"><b>Download for Mac</b></a>
 ·
-<a href="https://testflight.apple.com/join/bH7W8Xdz">iPhone beta</a>
+<a href="https://apps.apple.com/app/akyba/id6847043844">iPhone app</a>
 ·
 <a href="https://akyba.dev">akyba.dev</a>
 ·
@@ -53,8 +53,7 @@ It isn't an IDE; it's where the agents live.
    it and drag Akyba to Applications. macOS 12 or newer.
 2. The first run installs and signs in your agents, adds a repository and, if you like, your
    tracker.
-3. On your iPhone, join the [beta on TestFlight](https://testflight.apple.com/join/bH7W8Xdz) and add
-   your Mac.
+3. On your iPhone, get [Akyba from the App Store](https://apps.apple.com/app/akyba/id6847043844) and add your Mac.
 
 <p align="center">
   <img src="docs/images/iphone.png" width="300" alt="The iPhone app: a Mac and its agents, one needing you" />
