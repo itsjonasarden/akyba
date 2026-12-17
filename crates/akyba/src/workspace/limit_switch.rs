@@ -205,6 +205,10 @@ impl Workspace {
         };
         self.limit_moves.held_back.remove(&tab);
         self.limit_moves.worked.remove(&tab);
+        // It stopped again, on the account it moved to: the line about the last move is old news,
+        // and the limit on its screen now is this account's, not one left behind.
+        self.limit_moves.moved.remove(&tab);
+        self.limit_offers.left_behind.remove(&tab);
         self.limit_moves.stopped.insert(tab, (stop, None));
         self.look_at_stopped(cx);
         if !std::mem::replace(&mut self.limit_moves.looking, true) {
