@@ -204,7 +204,7 @@ struct PaneScreen: View {
         .onDrop(of: [.data], isTargeted: $dropping) { dropped($0, agent: pane?.agent != nil) }
         .overlay {
             if dropping {
-                Rectangle().strokeBorder(theme.palette.blue.color, lineWidth: 2).ignoresSafeArea().allowsHitTesting(false)
+                Rectangle().strokeBorder(theme.palette.ink.color, lineWidth: 2).ignoresSafeArea().allowsHitTesting(false)
             }
         }
         .akybaSheet(isPresented: $listsAgents, tall: listedAgent != nil) {
@@ -418,10 +418,12 @@ struct PaneScreen: View {
         return [repo, pane.agent == nil ? String(localized: "Terminal") : ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
+    /// The pane in focus has a ring: orange or green (or red) when it wants you, as on the Mac, else
+    /// the neutral ink one. Blue means only working, and the mark says that.
     private func ring(_ state: AgentState?) -> Color? {
         switch state {
-        case .needsYou, .yourTurn, .working, .error: state?.color(theme.palette)
-        default: nil
+        case .needsYou, .yourTurn, .error: state?.color(theme.palette)
+        default: theme.palette.ink.color
         }
     }
 
