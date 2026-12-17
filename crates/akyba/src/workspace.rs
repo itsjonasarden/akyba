@@ -540,6 +540,8 @@ pub struct Workspace {
     conversations: HashMap<TabId, Entity<crate::conversation_view::ConversationView>>,
     /// Panes switched by hand (their ⋯, ⌥⌘T) to the other view than the setting's.
     switched: HashSet<TabId>,
+    /// A linked Mac's panes showing their conversation, by the Mac's key and the pane's id there.
+    remote_conversations: HashMap<(u64, String), Entity<crate::conversation_view::ConversationView>>,
     /// How far the grid has scrolled sideways, when its panes are wider together than the window.
     grid_scroll: ScrollHandle,
     /// Where the title bar's tabs are scrolled to, when there are more than fit.
@@ -1975,6 +1977,7 @@ impl Workspace {
             keyboard_in: None,
             conversations: HashMap::new(),
             switched: HashSet::new(),
+            remote_conversations: HashMap::new(),
             grid_scroll: ScrollHandle::new(),
             tabs_scroll: ScrollHandle::new(),
             tab_in_view: std::cell::Cell::default(),
@@ -4842,6 +4845,34 @@ impl Workspace {
         }
         if let Some(focus) = focus {
             cx.defer_in(window, move |_, window, cx| window.focus(&focus, cx));
+        }
+    }
+
+    /// Makes a conversation view for each of the showing linked Mac's panes whose agent runs, in
+    /// conversation mode, and lets go of the rest (which stops following them).
+    fn sync_remote_conversations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let showing: Vec<(u64, String)> = match &self.remote {
+            Some((key, repo)) if self.settings.pane_view == PaneView::Conversation => crate::machines::get(*key, cx)
+                .map_or_else(Vec::new, |machine| {
+                    machine
+                        .panes
+                        .iter()
+                        .filter(|pane| pane.repo == *repo && pane.group == self.remote_group)
+                        .filter(|pane| pane.agent.is_some() && pane.state() != AgentState::Shell)
+                        .map(|pane| (*key, pane.id.clone()))
+                        .collect()
+                }),
+            _ => Vec::new(),
+        };
+        self.remote_conversations.retain(|shown, _| showing.contains(shown));
+        for (key, pane) in showing {
+            if !self.remote_conversations.contains_key(&(key, pane.clone())) {
+                let workspace = cx.weak_entity();
+                let id = pane.clone();
+                let view =
+                    cx.new(|cx| crate::conversation_view::ConversationView::linked(key, id, workspace, window, cx));
+                self.remote_conversations.insert((key, pane), view);
+            }
         }
     }
 
@@ -9034,6 +9065,9 @@ impl Workspace {
             AgentState::Working => chrome::glow_color(shadow::GLOW_WORKING),
             _ => None,
         };
+        // Its conversation, unless that Mac's Akyba sends none: then its terminal, as before.
+        let conversation =
+            self.remote_conversations.get(&(key, pane.id.clone())).filter(|view| !view.read(cx).unsupported()).cloned();
         let which = OpenMenu::RemotePane(remote_menu_id(&pane.id));
         let permission = pane.waiting.as_ref().is_some_and(|waiting| waiting.kind == "permission");
         let id = pane.id.clone();
@@ -9100,14 +9134,16 @@ impl Workspace {
                 }),
             )
             .child(header)
-            .child(
-                chrome::well()
+            .child(match conversation {
+                // Conversation mode, from what that Mac sends: one inset from every wall.
+                Some(conversation) => chrome::well().p(len(space::SPACE_3)).child(conversation),
+                None => chrome::well()
                     .pt(len(space::SPACE_3))
                     .pl(len(space::SPACE_4))
                     .pr(len(space::SPACE_2))
                     .pb(len(space::SPACE_1))
                     .children(terminal),
-            )
+            })
             .children(render_transfer(key, &pane.id, cx))
             .children(words.map(|words| {
                 let put_away = cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -10259,6 +10295,7 @@ impl Render for Workspace {
         // opens; a window that opens on a repo without switching makes it here.
         self.refresh_pull_requests_view(window, cx);
         self.sync_conversations(window, cx);
+        self.sync_remote_conversations(window, cx);
         self.keyboard_in = self.layout.focused_tab().filter(|tab| self.is_looking_at(*tab, window, cx));
         self.remote_keyboard = self.remote_with_keyboard(window, cx);
         // With nothing holding the keyboard (Akyba just came forward, a dialog just closed),

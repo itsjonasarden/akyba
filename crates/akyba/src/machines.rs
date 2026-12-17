@@ -66,6 +66,8 @@ pub struct Machine {
     pub model: Option<String>,
     /// The views listening to each of its roots; the root is watched while any listens.
     listeners: Vec<(String, async_channel::Sender<RootNews>)>,
+    /// The conversation views following each of its panes, by pane: followed while any does.
+    chats: Vec<(String, async_channel::Sender<ChatNews>)>,
     /// The pairing code it was added with, used once.
     code: Option<String>,
     link: Option<Rc<Link>>,
@@ -74,6 +76,17 @@ pub struct Machine {
     terminals: HashMap<String, RemotePane>,
     /// The link's own loop; dropping it stops it.
     _run: Task<()>,
+}
+
+/// What a linked Mac says about a followed pane's conversation.
+#[derive(Clone, Debug)]
+pub enum ChatNews {
+    /// Its newest turns, in place of what was shown.
+    Turns(Vec<akyba_core::phone::conversation::Turn>),
+    /// Turns new or changed: each replaces the one with its id, or comes after the rest.
+    Update(Vec<akyba_core::phone::conversation::Turn>),
+    /// A picture asked for: its kind and base64, or none when it can't be had.
+    Picture { id: String, mime: Option<String>, data: Option<String> },
 }
 
 /// A linked Mac's repo's issues, as its tracker gave them.
@@ -270,6 +283,7 @@ pub fn add(linked: Linked, code: Option<String>, cx: &mut App) {
             stats: None,
             model: None,
             listeners: Vec::new(),
+            chats: Vec::new(),
             automations: None,
             exact: false,
             transfers: HashMap::new(),
@@ -456,6 +470,17 @@ fn apply(key: u64, steps: Vec<Step>, cx: &mut App) {
                     std::mem::take(&mut machine.leftovers)
                 });
                 take_back(key, leftovers.unwrap_or_default(), cx);
+                // Conversations followed before the link dropped are followed again.
+                let followed: Vec<String> = with(key, cx, |machine, _| {
+                    machine.chats.retain(|(_, listener)| !listener.is_closed());
+                    let mut panes: Vec<String> = machine.chats.iter().map(|(pane, _)| pane.clone()).collect();
+                    panes.dedup();
+                    panes
+                })
+                .unwrap_or_default();
+                for pane in followed {
+                    send(key, &FromPhone::Chat { pane, follow: true }, cx);
+                }
                 // The same Mac saved before at another address (added again by its name on the
                 // network, say) is this one now: one chip, one set of tabs.
                 if let Some(id) = id {
@@ -520,6 +545,17 @@ fn heard(key: u64, message: FromMac, cx: &mut App) {
         }
         FromMac::Usage { plans } => {
             with(key, cx, |machine, _| machine.usage = Some(plans));
+        }
+        FromMac::Chat { pane, turns } => {
+            let turns = turns.iter().filter_map(akyba_core::phone::conversation::Turn::from_json).collect();
+            tell_chats(key, &pane, &ChatNews::Turns(turns), cx);
+        }
+        FromMac::ChatUpdate { pane, turns } => {
+            let turns = turns.iter().filter_map(akyba_core::phone::conversation::Turn::from_json).collect();
+            tell_chats(key, &pane, &ChatNews::Update(turns), cx);
+        }
+        FromMac::Image { pane, id, mime, data } => {
+            tell_chats(key, &pane, &ChatNews::Picture { id, mime, data }, cx);
         }
         FromMac::Failed { message } => {
             // Not tagged with what it answers: whoever listens shows it if it was waiting.
@@ -751,7 +787,7 @@ pub fn tell(key: u64, message: &FromPhone, cx: &App) {
 /// who has it open or follows its conversation, so one that isn't open here is followed as long as
 /// that takes.
 pub fn message(key: u64, pane: &str, text: String, cx: &App) {
-    let open = machine(key, cx).is_some_and(|machine| machine.terminals.contains_key(pane));
+    let open = machine(key, cx).is_some_and(|machine| machine.terminals.contains_key(pane)) || followed(key, pane, cx);
     let follow = |follow| send(key, &FromPhone::Chat { pane: pane.to_owned(), follow }, cx);
     if !open {
         follow(true);
@@ -760,6 +796,46 @@ pub fn message(key: u64, pane: &str, text: String, cx: &App) {
     if !open {
         follow(false);
     }
+}
+
+/// Follows one of a linked Mac's panes' conversation: what it says comes to the receiver. It's
+/// followed while anyone listens, and followed again when the link comes back.
+pub fn follow_chat(key: u64, pane: &str, cx: &mut App) -> async_channel::Receiver<ChatNews> {
+    let (tell, heard) = async_channel::unbounded();
+    let first = with(key, cx, |machine, _| {
+        machine.chats.retain(|(_, listener)| !listener.is_closed());
+        let first = !machine.chats.iter().any(|(followed, _)| followed == pane);
+        machine.chats.push((pane.to_owned(), tell));
+        first
+    });
+    if first == Some(true) {
+        send(key, &FromPhone::Chat { pane: pane.to_owned(), follow: true }, cx);
+    }
+    heard
+}
+
+/// Asks a linked Mac for a picture from a pane's conversation; it comes as `ChatNews::Picture`.
+pub fn ask_picture(key: u64, pane: &str, id: &str, cx: &App) {
+    send(key, &FromPhone::Image { pane: pane.to_owned(), id: id.to_owned() }, cx);
+}
+
+/// Hands what a linked Mac said about a pane's conversation to whoever follows it; with nobody
+/// left, it's no longer followed.
+fn tell_chats(key: u64, pane: &str, news: &ChatNews, cx: &mut App) {
+    let nobody = with(key, cx, |machine, _| {
+        machine.chats.retain(|(followed, listener)| followed != pane || listener.try_send(news.clone()).is_ok());
+        !machine.chats.iter().any(|(followed, _)| followed == pane)
+    });
+    if nobody == Some(true) {
+        send(key, &FromPhone::Chat { pane: pane.to_owned(), follow: false }, cx);
+    }
+}
+
+/// Whether some view here follows a linked Mac's pane's conversation.
+fn followed(key: u64, pane: &str, cx: &App) -> bool {
+    machine(key, cx).is_some_and(|machine| {
+        machine.chats.iter().any(|(followed, listener)| followed == pane && !listener.is_closed())
+    })
 }
 
 /// Listens to what a linked Mac says about one of its roots; it's watched (changes come by

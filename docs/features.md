@@ -417,6 +417,10 @@ removed when the pane closes, or after a week. Folders, empty files and files ov
 Shortcuts, menus and the command palette act on the linked repository while it shows, never on this Mac's
 behind it. What can't be done there yet is off, and its shortcut says so.
 
+- A linked Mac's panes follow Terminal or Conversation as this Mac's do: in conversation mode they
+  show what that Mac sends of each agent's conversation, pictures included, with its questions answered
+  here and files dropped on a pane sent there. A Mac whose Akyba is older shows its terminal.
+
 ## Issues (optional)
 
 Connect a tracker in Settings → Integrations, or several at once, and New agent (⇧⌘N) also searches the

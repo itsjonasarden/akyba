@@ -32,6 +32,8 @@ use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 use crate::workspace::{SessionFile, Workspace};
 
+/// How long a linked Mac has to send a pane's conversation before its pane shows the terminal.
+const LINKED_ANSWERS_WITHIN: Duration = Duration::from_secs(6);
 /// How often a followed conversation's file is looked at, as the phone follows one.
 const FOLLOW_EVERY: Duration = Duration::from_millis(500);
 /// How many runs of turns show at first, and how many more each "Show earlier" adds: a long
@@ -48,6 +50,13 @@ const PASTE_SETTLES: Duration = Duration::from_millis(200);
 pub struct ConversationView {
     /// The pane, its terminal and its window; none for a sample.
     pane: Option<(TabId, Entity<TerminalView>, WeakEntity<Workspace>)>,
+    /// A linked Mac's pane instead (by the Mac's key and the pane's id there), and the window it
+    /// shows in, told when that Mac turns out not to send conversations.
+    there: Option<(u64, String, WeakEntity<Workspace>)>,
+    /// That Mac didn't send the conversation: an older Akyba, whose pane shows its terminal.
+    unsupported: bool,
+    /// Waits a while for that Mac's first answer.
+    checking: Option<Task<()>>,
     turns: Vec<Turn>,
     /// The conversation's file has been looked at once: until then it's being read.
     read: bool,
@@ -97,6 +106,72 @@ impl ConversationView {
         view
     }
 
+    /// The conversation of a linked Mac's pane, as that Mac sends it over the link (the phone's
+    /// protocol). A Mac that sends none within a few seconds is an older Akyba: its pane shows its
+    /// terminal, with nothing said.
+    pub fn linked(
+        key: u64,
+        pane: String,
+        workspace: WeakEntity<Workspace>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let heard = crate::machines::follow_chat(key, &pane, cx);
+        let mut view = Self::with(Vec::new(), window, cx);
+        view.there = Some((key, pane, workspace.clone()));
+        view.following = Some(cx.spawn(async move |this, cx| {
+            while let Ok(news) = heard.recv().await {
+                let alive = if let crate::machines::ChatNews::Picture { id, mime, data } = news {
+                    let named = id.clone();
+                    let saved = cx
+                        .background_spawn(async move {
+                            let picture =
+                                mime.zip(data).map(|(mime, data)| conversation::Picture::Inline { mime, data });
+                            picture.and_then(|picture| picture.saved_in(&pictures_folder(), &named))
+                        })
+                        .await;
+                    this.update(cx, |this, cx| {
+                        this.pictures.insert(id, saved.map_or(Shown::Missing, Shown::Ready));
+                        cx.notify();
+                    })
+                } else {
+                    this.update(cx, |this, cx| this.heard_there(news, cx))
+                };
+                if alive.is_err() {
+                    break;
+                }
+            }
+        }));
+        view.checking = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LINKED_ANSWERS_WITHIN).await;
+            let _ = this.update(cx, |this, cx| {
+                if !this.read {
+                    this.unsupported = true;
+                    let _ = workspace.update(cx, |_, cx| cx.notify());
+                }
+            });
+        }));
+        view
+    }
+
+    /// What a linked Mac said about its pane's conversation: its newest turns, or ones new or changed.
+    fn heard_there(&mut self, news: crate::machines::ChatNews, cx: &mut Context<Self>) {
+        match news {
+            crate::machines::ChatNews::Turns(turns) => self.took(turns, cx),
+            crate::machines::ChatNews::Update(changed) => {
+                let mut turns = self.turns.clone();
+                for turn in changed {
+                    match turns.iter_mut().find(|kept| kept.id == turn.id) {
+                        Some(kept) => *kept = turn,
+                        None => turns.push(turn),
+                    }
+                }
+                self.took(turns, cx);
+            }
+            crate::machines::ChatNews::Picture { .. } => {}
+        }
+    }
+
     /// A conversation that's only shown, with made-up `turns`: onboarding's picture of the mode.
     pub fn sample(turns: Vec<Turn>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut view = Self::with(turns, window, cx);
@@ -125,6 +200,9 @@ impl ConversationView {
         let attached = std::env::var_os("AKYBA_CONVERSATION_ATTACH").map(PathBuf::from).into_iter().collect();
         Self {
             pane: None,
+            there: None,
+            unsupported: false,
+            checking: None,
             turns,
             read: false,
             open_runs: HashSet::new(),
@@ -213,7 +291,7 @@ impl ConversationView {
             self.offered = offered;
             self.highlight = 0;
         }
-        let Some(terminal) = self.terminal().cloned() else { return };
+        let Some(terminal) = self.terminal(cx) else { return };
         if *ask == Ask::Terminal {
             let first = terminal
                 .read(cx)
@@ -253,12 +331,39 @@ impl ConversationView {
         }
     }
 
-    fn terminal(&self) -> Option<&Entity<TerminalView>> {
-        self.pane.as_ref().map(|(_, terminal, _)| terminal)
+    /// The agent's terminal: this Mac's, or a linked Mac's pane as opened here.
+    fn terminal(&self, cx: &gpui_kit::App) -> Option<Entity<TerminalView>> {
+        if let Some((key, pane, _)) = &self.there {
+            return crate::machines::get(*key, cx).and_then(|machine| machine.terminal(pane));
+        }
+        self.pane.as_ref().map(|(_, terminal, _)| terminal.clone())
+    }
+
+    /// A linked Mac's pane, as that Mac last listed it.
+    fn pane_there(&self, cx: &gpui_kit::App) -> Option<akyba_core::phone::remote::Pane> {
+        let (key, pane, _) = self.there.as_ref()?;
+        crate::machines::get(*key, cx)?.panes.iter().find(|listed| listed.id == *pane).cloned()
+    }
+
+    /// Whether this is a linked Mac's pane whose Akyba sends no conversations: it shows its terminal.
+    pub fn unsupported(&self) -> bool {
+        self.unsupported
+    }
+
+    /// Keys for the agent, as typed in its terminal: here, or over the link to a linked Mac.
+    fn type_keys(&self, bytes: &[u8], cx: &mut Context<Self>) {
+        if let Some((key, pane, _)) = &self.there {
+            crate::machines::say_bytes(*key, akyba_core::phone::protocol::frame(pane, bytes), cx);
+        } else if let Some(terminal) = self.terminal(cx) {
+            terminal.update(cx, |terminal, _| terminal.write(bytes.to_vec()));
+        }
     }
 
     fn state(&self, cx: &gpui_kit::App) -> AgentState {
-        self.terminal().map_or(AgentState::Idle, |terminal| terminal.read(cx).state)
+        if self.there.is_some() {
+            return self.pane_there(cx).map_or(AgentState::Idle, |pane| pane.state());
+        }
+        self.terminal(cx).map_or(AgentState::Idle, |terminal| terminal.read(cx).state)
     }
 
     /// Sends what's written, with the files attached first, into the agent's terminal as typed
@@ -269,7 +374,24 @@ impl ConversationView {
         if words.is_empty() && self.attached.is_empty() {
             return;
         }
-        let Some(terminal) = self.terminal().cloned() else { return };
+        // A linked Mac's pane: its files went over as they were attached; the words are typed there.
+        if let Some((key, pane, _)) = &self.there {
+            let (key, pane) = (*key, pane.clone());
+            if !words.is_empty() {
+                let paste = akyba_core::phone::protocol::FromPhone::Paste {
+                    pane,
+                    text: words,
+                    submit: true,
+                    uploads: Vec::new(),
+                };
+                crate::machines::tell(key, &paste, cx);
+            }
+            self.composer.update(cx, |composer, cx| composer.set_value("", window, cx));
+            self.scroll.scroll_to_bottom();
+            cx.notify();
+            return;
+        }
+        let Some(terminal) = self.terminal(cx) else { return };
         let mut pastes: Vec<(String, Duration)> = self
             .attached
             .drain(..)
@@ -304,16 +426,16 @@ impl ConversationView {
 
     /// Says the pane was used, as its terminal does when it's typed or clicked in.
     fn used(&self, cx: &mut Context<Self>) {
-        if let Some(terminal) = self.terminal() {
+        if self.there.is_none()
+            && let Some(terminal) = self.terminal(cx)
+        {
             terminal.update(cx, |_, cx| cx.emit(TerminalViewEvent::Used));
         }
     }
 
     /// Stops the agent's turn, as Escape does in its terminal.
     fn stop(&mut self, cx: &mut Context<Self>) {
-        if let Some(terminal) = self.terminal() {
-            terminal.update(cx, |terminal, _| terminal.write(vec![0x1b]));
-        }
+        self.type_keys(&[0x1b], cx);
     }
 
     /// Asks for files to send with the next message.
@@ -326,10 +448,7 @@ impl ConversationView {
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = paths.await else { return };
-            let _ = this.update(cx, |this, cx| {
-                this.attached.extend(paths);
-                cx.notify();
-            });
+            let _ = this.update(cx, |this, cx| this.take_files(paths, cx));
         })
         .detach();
     }
@@ -337,6 +456,18 @@ impl ConversationView {
     /// Answers what the agent asks with one of its answers, by key, or Yes or No when none could
     /// be read: what pressing it in the terminal would do.
     fn answer(&self, key: Option<&str>, allow: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((mac, pane, _)) = &self.there {
+            use akyba_core::phone::protocol::FromPhone;
+            let message = match key {
+                Some(key) => FromPhone::Choose { pane: pane.clone(), key: key.to_owned() },
+                None => FromPhone::Answer { pane: pane.clone(), allow },
+            };
+            crate::machines::tell(*mac, &message, cx);
+            if !allow {
+                self.composer.update(cx, |composer, cx| composer.focus(window, cx));
+            }
+            return;
+        }
         let Some((tab, _, workspace)) = &self.pane else { return };
         let tab = *tab;
         let saying_no = !allow;
@@ -351,6 +482,15 @@ impl ConversationView {
     }
 
     fn ask(&self, cx: &gpui_kit::App) -> Ask {
+        if self.there.is_some() {
+            let Some(pane) = self.pane_there(cx) else { return Ask::Nothing };
+            let state = pane.state();
+            return akyba_core::conversation_view::ask_there(
+                pane.waiting.as_ref(),
+                state == AgentState::NeedsYou,
+                state == AgentState::Error,
+            );
+        }
         let Some((tab, _, workspace)) = &self.pane else { return Ask::Nothing };
         workspace.upgrade().map_or(Ask::Nothing, |workspace| workspace.read(cx).conversation_ask(*tab, cx))
     }
@@ -360,6 +500,12 @@ impl Focusable for ConversationView {
     fn focus_handle(&self, cx: &gpui_kit::App) -> FocusHandle {
         self.composer_focus(cx)
     }
+}
+
+/// Where a conversation's pictures are saved to be drawn: Akyba's own, among the Mac's temporary
+/// files, as they're only a cache of what the transcript holds.
+fn pictures_folder() -> PathBuf {
+    std::env::temp_dir().join("akyba-pictures")
 }
 
 /// Whether a file is a picture an agent attaches when its path is pasted.
@@ -433,9 +579,8 @@ impl Render for ConversationView {
                 if event.keystroke.key == "tab"
                     && event.keystroke.modifiers.shift
                     && this.composer.read(cx).value().is_empty()
-                    && let Some(terminal) = this.terminal()
                 {
-                    terminal.update(cx, |terminal, _| terminal.write(b"\x1b[Z".to_vec()));
+                    this.type_keys(b"\x1b[Z", cx);
                     cx.stop_propagation();
                     return;
                 }
@@ -457,7 +602,7 @@ impl Render for ConversationView {
                 cx.notify();
             }))
             .on_drop(cx.listener(|this, dropped: &gpui_kit::ExternalPaths, window, cx| {
-                this.attached.extend(dropped.paths().iter().cloned());
+                this.take_files(dropped.paths().to_vec(), cx);
                 this.composer.update(cx, |composer, cx| composer.focus(window, cx));
                 this.used(cx);
                 cx.notify();
@@ -495,7 +640,34 @@ const PICTURE_WIDEST: f32 = 1.6;
 impl ConversationView {
     /// Reads the pictures of the turns showing that haven't been read yet, off the main thread:
     /// each from the conversation's file, an inline one saved once where it can be drawn from.
+    /// Files for the agent: kept to go with the next message here; to a linked Mac's pane they go
+    /// at once, the way a drop on its terminal sends them.
+    fn take_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if let Some((key, pane, _)) = &self.there {
+            let handed = paths.into_iter().map(akyba_core::transfer::Handed::Path).collect();
+            crate::machine_transfer::send(*key, &pane.clone(), handed, cx);
+        } else {
+            self.attached.extend(paths);
+        }
+        cx.notify();
+    }
+
     fn read_pictures(&mut self, cx: &mut Context<Self>) {
+        if let Some((key, pane, _)) = &self.there {
+            let wanted: Vec<String> = self
+                .turns
+                .iter()
+                .rev()
+                .take(PAGE * 4)
+                .flat_map(|turn| turn.images.iter().map(|image| image.id.clone()))
+                .filter(|id| !self.pictures.contains_key(id))
+                .collect();
+            for id in wanted {
+                crate::machines::ask_picture(*key, pane, &id, cx);
+                self.pictures.insert(id, Shown::Reading);
+            }
+            return;
+        }
         let Some((path, agent)) = self.file.clone() else { return };
         let wanted: Vec<String> = self
             .turns
@@ -515,7 +687,7 @@ impl ConversationView {
             let lines: Vec<String> = std::fs::File::open(&path)
                 .map(|file| std::io::BufRead::lines(std::io::BufReader::new(file)).map_while(Result::ok).collect())
                 .unwrap_or_default();
-            let folder = std::env::temp_dir().join("akyba-pictures");
+            let folder = pictures_folder();
             wanted
                 .into_iter()
                 .map(|id| {
@@ -615,7 +787,7 @@ impl ConversationView {
             column = column.child(folded_screen(first));
         }
         // The agent's screen, live and in place: it takes keys and clicks once clicked into.
-        if let (Some(_), Some(terminal)) = (&self.screen, self.terminal()) {
+        if let (Some(_), Some(terminal)) = (&self.screen, self.terminal(cx)) {
             column = column.child(
                 chrome::ringed_panel(chrome::glow_color(shadow::GLOW_NEEDS_YOU))
                     .h(self.screen_px)
