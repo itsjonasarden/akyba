@@ -462,6 +462,11 @@ private struct RepoCard: View {
     let new: (Agent?, String?) -> Void
     @Binding var folded: Set<String>
     @Environment(Menus.self) private var menus
+    /// The group a finger has lifted to put elsewhere, how far it has moved it, and where each
+    /// group stands in the card.
+    @State private var lifted: String?
+    @State private var lift: CGFloat = 0
+    @State private var frames: [String: CGRect] = [:]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -483,14 +488,78 @@ private struct RepoCard: View {
             let ungrouped = panes.filter { pane in pane.group == nil || !repo.groups.contains { $0.id == pane.group } }
             section(id: nil, name: String(localized: "Ungrouped"), icon: "inbox", panes: ungrouped)
             ForEach(repo.groups) { group in
-                section(id: group.id, name: group.name, icon: "layers", panes: panes.filter { $0.group == group.id })
+                // A group moves with what it holds, lifted above the others while a finger carries it.
+                VStack(spacing: 0) {
+                    section(id: group.id, name: group.name, icon: "layers", panes: panes.filter { $0.group == group.id })
+                }
+                .background(lifted == group.id ? theme.palette.surfaceRaised.color : .clear)
+                .overlay { if lifted == group.id { Rectangle().strokeBorder(Color.tone(Line.control), lineWidth: 1).allowsHitTesting(false) } }
+                .shadow(color: .black.opacity(lifted == group.id ? 0.3 : 0), radius: 12, y: 4)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(cardSpace)) } action: { frames[group.id] = $0 }
+                .offset(y: lifted == group.id ? lift : 0)
+                .zIndex(lifted == group.id ? 1 : 0)
             }
             if repo.pullRequests {
                 Hairline()
                 PullRequestsSection(repo: repo, session: session, folded: foldBinding(Self.pullRequestsKey(repo)), open: open, otherAgents: otherAgents)
             }
         }
+        .coordinateSpace(.named(cardSpace))
+        #if DEBUG
+        .onChange(of: frames.count) { _, count in
+            guard let distance = Scripted.liftsGroup, lifted == nil, count == repo.groups.count, count > 1, session.movesGroups else { return }
+            lifted = repo.groups.last?.id
+            lift = -distance
+        }
+        #endif
+        // Where a lifted group would land: a line in the gap.
+        .overlay(alignment: .topLeading) {
+            if let landing = landingLine {
+                Rectangle()
+                    .fill(theme.palette.ink.color)
+                    .frame(height: 2)
+                    .offset(y: landing - 1)
+                    .allowsHitTesting(false)
+            }
+        }
         .panel()
+    }
+
+    private var cardSpace: String { "repo-" + repo.id }
+
+    /// Where the lifted group would go, among the others, from 0.
+    private var landing: Int? {
+        guard let lifted, let frame = frames[lifted] else { return nil }
+        let others = repo.groups.map(\.id).filter { $0 != lifted }
+        return GroupOrder.landing(centre: frame.midY + lift, others: others.compactMap { frames[$0]?.midY })
+    }
+
+    /// The line's height in the card: the top of the group it would go before, or the bottom of the last.
+    private var landingLine: CGFloat? {
+        guard let lifted, let landing else { return nil }
+        let others = repo.groups.map(\.id).filter { $0 != lifted }
+        if landing < others.count { return frames[others[landing]]?.minY }
+        return others.last.flatMap { frames[$0]?.maxY }
+    }
+
+    /// A long press lifts a group, and the finger carries it; let go, it goes where the line is.
+    private func carry(_ group: String) -> GroupLine.Carry? {
+        guard session.movesGroups, repo.groups.count > 1 else { return nil }
+        return GroupLine.Carry(
+            lifted: {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                lifted = group
+                lift = 0
+            },
+            moved: { lift = $0 },
+            dropped: {
+                let from = repo.groups.firstIndex { $0.id == group }
+                if let to = landing, to != from { session.moveGroup(group, to: to) }
+                withAnimation(SoftMotion.animation(reduced: reduceMotion)) {
+                    lifted = nil
+                    lift = 0
+                }
+            })
     }
 
     /// The digits of the longest count among the card's group lines: each count gets that many digit
@@ -520,6 +589,7 @@ private struct RepoCard: View {
         GroupLine(name: name, icon: icon, panes: panes, digits: countDigits, folded: isFolded, defaultAgent: defaultAgent, otherAgents: otherAgents,
                   toggle: { withAnimation(SoftMotion.animation(reduced: reduceMotion)) { foldBinding(key).wrappedValue.toggle() } },
                   hold: id.map { id in { menus.showSheet(groupMenu(id: id, name: name)) } },
+                  carry: id.flatMap(carry),
                   new: { new($0, id) })
             .tourStop("groups")
         if !isFolded { rows(panes, in: id) }
@@ -615,7 +685,15 @@ private struct GroupLine: View {
     let toggle: () -> Void
     /// A long press, for a group that can be renamed or deleted (not Ungrouped).
     var hold: (() -> Void)?
+    /// A long press and a move carry the group elsewhere, when the Mac puts groups in another order.
+    var carry: Carry?
     let new: (Agent?) -> Void
+
+    struct Carry {
+        let lifted: () -> Void
+        let moved: (CGFloat) -> Void
+        let dropped: () -> Void
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -648,7 +726,7 @@ private struct GroupLine: View {
                 .padding(.leading, Spacing.edge)
                 .frame(minHeight: Size.row)
             }
-            .tapAndHold(tap: toggle, hold: hold)
+            .modifier(GroupPress(toggle: toggle, hold: hold, carry: carry))
             .accessibilityLabel(Text(folded ? String(localized: "\(name), \(panes.count) panes, folded") : String(localized: "\(name), \(panes.count) panes")))
             NewButton(label: String(localized: "New in \(name)"), defaultAgent: defaultAgent, otherAgents: otherAgents, new: new)
                 .padding(.trailing, Spacing.edge - (Size.target - IconSize.control) / 2 - 2)
@@ -875,5 +953,67 @@ private struct StatsCard: View {
             .animation(SoftMotion.animation(reduced: reduceMotion), value: shown)
         }
         .ignoresSafeArea(.keyboard)
+    }
+}
+
+/// Where a group lifted out of its repo's list lands: before the first of the others whose middle is
+/// below the finger's, else last.
+nonisolated enum GroupOrder {
+    static func landing(centre: CGFloat, others middles: [CGFloat]) -> Int {
+        middles.firstIndex { $0 > centre } ?? middles.count
+    }
+}
+
+/// A long press that, once it holds, follows the finger: a move carries the group, no move is the
+/// press's own menu.
+private struct CarryGesture: ViewModifier {
+    let carry: GroupLine.Carry
+    let hold: (() -> Void)?
+    @State private var holding = false
+    @State private var moved = false
+
+    func body(content: Content) -> some View {
+        content.gesture(
+            LongPressGesture(minimumDuration: 0.45)
+                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+                .onChanged { value in
+                    guard case .second(true, let drag) = value else { return }
+                    if !holding {
+                        holding = true
+                        moved = false
+                        carry.lifted()
+                    }
+                    let distance = drag?.translation.height ?? 0
+                    if abs(distance) > 4 { moved = true }
+                    carry.moved(distance)
+                }
+                .onEnded { _ in
+                    let wasMoved = moved
+                    holding = false
+                    moved = false
+                    carry.dropped()
+                    if !wasMoved { hold?() }
+                }
+        )
+    }
+}
+
+/// A group line's tap folds it; its long press is its menu, or with `carry` lifts it to move.
+private struct GroupPress: ViewModifier {
+    let toggle: () -> Void
+    let hold: (() -> Void)?
+    let carry: GroupLine.Carry?
+
+    func body(content: Content) -> some View {
+        if let carry {
+            content
+                .contentShape(Rectangle())
+                .onTapGesture(perform: toggle)
+                .modifier(CarryGesture(carry: carry, hold: hold))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(named: Text("More")) { hold?() }
+        } else {
+            content.tapAndHold(tap: toggle, hold: hold)
+        }
     }
 }

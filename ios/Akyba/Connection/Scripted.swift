@@ -50,6 +50,8 @@ nonisolated enum Scripted {
     static var link: URL? { word("akybaOpenLink").flatMap(URL.init(string:)) }
     /// How many seconds the demo Mac takes to send a conversation, as a long session's can.
     static var slowChat: Int? { word("akybaSlowChat").flatMap(Int.init) }
+    /// How far a repo's last group is lifted towards the top, as a finger carrying it would.
+    static var liftsGroup: CGFloat? { word("akybaLiftGroup").flatMap(Double.init).map { CGFloat($0) } }
     static var tickets: Bool { word("akybaFakeTickets") != nil }
     /// How reading the issues and the pull requests goes, instead of well.
     static var ticketsRead: Reading? { word("akybaFakeTickets").flatMap(Reading.init(rawValue:)) }

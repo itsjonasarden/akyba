@@ -64,7 +64,7 @@ actor DemoMac: MacLink {
         switch message {
         case .hello, .pair:
             emit(["type": "paired", "token": "demo"])
-            emit(["type": "welcome", "mac": String(localized: "Demo Mac"), "machine": ["id": "demo", "model": "MacBook Pro", "os": "macOS 26.2"]])
+            emit(["type": "welcome", "mac": String(localized: "Demo Mac"), "machine": ["id": "demo", "model": "MacBook Pro", "os": "macOS 26.2"], "move_group": true])
             sendPanes()
         case .list:
             sendPanes()
@@ -143,6 +143,11 @@ actor DemoMac: MacLink {
             sendPanes()
         case .deleteGroup(let group):
             groups.removeAll { $0.id == group }
+            sendPanes()
+        case .moveGroup(let group, let to):
+            guard let from = groups.firstIndex(where: { $0.id == group }) else { break }
+            let moving = groups.remove(at: from)
+            groups.insert(moving, at: min(max(to, 0), groups.count))
             sendPanes()
         case .movePane(let pane, let group):
             move(pane, to: group)

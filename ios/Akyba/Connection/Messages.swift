@@ -28,6 +28,8 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     case renameGroup(group: String, name: String)
     /// Deletes a group; its panes go back to Ungrouped, as on the Mac.
     case deleteGroup(group: String)
+    /// Moves a group to be its repo's `to`th, from 0, Ungrouped not counted.
+    case moveGroup(group: String, to: Int)
     /// Moves a pane to a group; nil is Ungrouped.
     case movePane(pane: String, group: String?)
     /// A repo's open pull requests, read with the Mac's gh.
@@ -89,7 +91,7 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
 nonisolated extension PhoneMessage: Encodable {
     private enum Keys: String, CodingKey {
         case type, token, name, pane, cols, rows, text, allow, check, repo, agent
-        case submit, group, number, on, account
+        case submit, group, number, on, account, to
         case device, activity, key, scope, path, before, code, follow, udid, watch, width, id, upload, uploads, mime, size, insert, sha256, offset, length
         case activityStart = "activity_start"
     }
@@ -164,6 +166,10 @@ nonisolated extension PhoneMessage: Encodable {
         case .deleteGroup(let group):
             try container.encode("delete_group", forKey: .type)
             try container.encode(group, forKey: .group)
+        case .moveGroup(let group, let to):
+            try container.encode("move_group", forKey: .type)
+            try container.encode(group, forKey: .group)
+            try container.encode(to, forKey: .to)
         case .movePane(let pane, let group):
             try container.encode("move_pane", forKey: .type)
             try container.encode(pane, forKey: .pane)
@@ -290,7 +296,8 @@ nonisolated extension PhoneMessage: Encodable {
 /// What the Mac tells the phone.
 nonisolated enum MacMessage: Equatable, Sendable {
     /// The Mac's name, and which machine it is when it says.
-    case welcome(mac: String, machine: Machine? = nil)
+    /// `movesGroups`: the Mac takes `move_group`; older ones don't say, and their groups stay put.
+    case welcome(mac: String, machine: Machine? = nil, movesGroups: Bool = false)
     case paired(token: String)
     case refused
     case unpaired
@@ -332,13 +339,15 @@ nonisolated extension MacMessage: Decodable {
     private enum Keys: String, CodingKey {
         case type, mac, token, repos, panes, pane, cols, rows, yours, message, agents, machine, accounts
         case defaultAgent = "default_agent"
+        case moveGroup = "move_group"
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: Keys.self)
         switch try container.decode(String.self, forKey: .type) {
         case "welcome":
-            self = .welcome(mac: try container.decode(String.self, forKey: .mac), machine: try? container.decodeIfPresent(Machine.self, forKey: .machine))
+            self = .welcome(mac: try container.decode(String.self, forKey: .mac), machine: try? container.decodeIfPresent(Machine.self, forKey: .machine),
+                            movesGroups: (try? container.decodeIfPresent(Bool.self, forKey: .moveGroup)) ?? false)
         case "paired":
             self = .paired(token: try container.decode(String.self, forKey: .token))
         case "refused":

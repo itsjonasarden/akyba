@@ -38,6 +38,8 @@ final class MacSession {
     /// Whether the Mac has sent its panes since this session connected, so a pane missing from them
     /// is gone rather than not heard of yet.
     private(set) var listed = false
+    /// Whether this Mac puts groups in another order (`move_group`).
+    private(set) var movesGroups = false
     private(set) var sizes: [String: PaneSize] = [:]
     /// Each pane's changed files, as last asked for.
     private(set) var changes: [String: Changes] = [:]
@@ -235,8 +237,9 @@ final class MacSession {
 
     private func handle(_ message: MacMessage) {
         switch message {
-        case .welcome(let name, let machine):
+        case .welcome(let name, let machine, let movesGroups):
             macName = name
+            self.movesGroups = movesGroups
             named?(name)
             self.machine = machine
             status = .connected
@@ -631,6 +634,10 @@ final class MacSession {
 
     func deleteGroup(_ group: String) {
         send(.deleteGroup(group: group))
+    }
+
+    func moveGroup(_ group: String, to index: Int) {
+        send(.moveGroup(group: group, to: index))
     }
 
     /// Moves a pane to a group; nil is Ungrouped.
