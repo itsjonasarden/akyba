@@ -431,6 +431,25 @@ pub fn fit(room: (f32, f32), screen: (f64, f64), margin: f32) -> Option<(f32, f3
     Some(((room_width - width) / 2., (room_height - height) / 2., width, height))
 }
 
+/// Where a screenshot of the simulator `name` goes in `folder`, taken at `stamp` (as macOS names its
+/// own: "2026-12-17 at 20.04.08"): "iPhone 17 Pro 2026-12-17 at 20.04.08.png", with " 2", " 3" and on
+/// after it when that name is taken. A name that couldn't be a file's loses its slashes and colons.
+pub fn screenshot_file(
+    folder: &std::path::Path,
+    name: &str,
+    stamp: &str,
+    taken: impl Fn(&std::path::Path) -> bool,
+) -> std::path::PathBuf {
+    let base: String = format!("{name} {stamp}").chars().map(|c| if c == '/' || c == ':' { '-' } else { c }).collect();
+    let mut path = folder.join(format!("{base}.png"));
+    let mut number = 2;
+    while taken(&path) {
+        path = folder.join(format!("{base} {number}.png"));
+        number += 1;
+    }
+    path
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -566,5 +585,18 @@ mod tests {
         let shot = screen(b"jpeg", 402.0, 874.0, None, Some("not yet"));
         assert_eq!(shot["content"][0]["data"], "anBlZw==");
         assert!(shot["content"][1]["text"].as_str().is_some_and(|text| text.contains("couldn't be read: not yet")));
+    }
+
+    #[test]
+    fn a_screenshot_is_named_as_macos_names_its_own_and_never_overwrites() {
+        let folder = std::path::Path::new("/Users/someone/Downloads");
+        let first = screenshot_file(folder, "iPhone 17 Pro", "2026-12-17 at 20.04.08", |_| false);
+        assert_eq!(first, folder.join("iPhone 17 Pro 2026-12-17 at 20.04.08.png"));
+        let taken = [first.clone(), folder.join("iPhone 17 Pro 2026-12-17 at 20.04.08 2.png")];
+        let third =
+            screenshot_file(folder, "iPhone 17 Pro", "2026-12-17 at 20.04.08", |path| taken.iter().any(|t| t == path));
+        assert_eq!(third, folder.join("iPhone 17 Pro 2026-12-17 at 20.04.08 3.png"));
+        let odd = screenshot_file(folder, "iPad: A/B", "now", |_| false);
+        assert_eq!(odd, folder.join("iPad- A-B now.png"));
     }
 }
