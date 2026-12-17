@@ -45,7 +45,9 @@ with `unpaired`. Binary frames are ignored.
 - `paired` carries `token` (64 hex characters). Keep it in the Keychain and send it in `hello`
   every time. The Mac keeps only its hash.
 - `welcome` carries `mac`, the Mac's name, and `machine`, which Mac it is (see
-  [Machines](#machines)); older Akybas leave `machine` out.
+  [Machines](#machines)); older Akybas leave `machine` out. `move_group` is `true` when the Mac
+  takes `move_group` (see [Groups](#groups)); older Akybas leave it out, and then groups can't be
+  put in another order.
 - One phone asks at a time; another asking meanwhile gets `failed`.
 - Removing the phone on the Mac closes its connection; its token then gets `unpaired`.
 
@@ -510,6 +512,9 @@ or `failed` ("That group or pane isn't there any more.").
   with `pane`, moves that pane into it (a pane's "New group…").
 - `{"type":"rename_group","group":"<id>","name":"Payments"}` renames one.
 - `{"type":"delete_group","group":"<id>"}` deletes one: its panes go to Ungrouped, still running.
+- `{"type":"move_group","group":"<id>","to":0}` moves one to be its repo's `to`th group, from 0,
+  Ungrouped not counted; the others keep their order around it. Only when `welcome` said
+  `move_group`.
 - `{"type":"move_pane","pane":"1-2","group":"<id>"}` moves a pane into a group of its repo;
   `"group": null` moves it to Ungrouped.
 - `new_pane` takes an optional `group` too, to open the pane in it.

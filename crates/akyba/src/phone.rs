@@ -483,7 +483,7 @@ impl Phones {
             Some(mac) => Machine { model: mac.model.clone(), os: mac.os.clone(), ..machine },
             None => machine,
         });
-        self.send(client, &ToPhone::Welcome { mac: self.mac.clone(), machine, exact: true });
+        self.send(client, &ToPhone::Welcome { mac: self.mac.clone(), machine, exact: true, move_group: true });
         if let Some(json) = list_json(cx) {
             self.server.send_text(client, json);
         }
@@ -822,6 +822,12 @@ impl Phones {
                             workspace.update(cx, |workspace, cx| workspace.delete_group(&group, window, cx));
                         })
                         .is_ok()
+                })
+            }
+            FromPhone::MoveGroup { group, to } => {
+                let group = PathBuf::from(group);
+                holding_group(&group, cx).is_some_and(|(_, workspace)| {
+                    workspace.update(cx, |workspace, cx| workspace.move_group(&group, to, cx))
                 })
             }
             FromPhone::MovePane { pane, group } => move_pane(&pane, group.map(PathBuf::from), cx),

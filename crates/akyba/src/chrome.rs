@@ -642,11 +642,11 @@ pub fn tab_close(group: SharedString, close: impl IntoElement) -> gpui_kit::Div 
     over_end(group, akyba_design::size::CONTROL_SMALL, theme::color(color::GROUND), 2.).child(close)
 }
 
-/// The end of a group's row while the pointer is on it, for its Rename and Delete, over its marks.
+/// The end of a group's row while the pointer is on it, for its ⋯, over its marks.
 pub fn group_row_end(group: SharedString, selected: bool) -> gpui_kit::Div {
     let fill = if selected { theme::fill_pressed() } else { theme::fill_hover() };
     let ground = theme::color(color::SURFACE).blend(fill);
-    over_end(group, 2. * CONTROL_HEIGHT + space::SPACE_1, ground, 0.).pr(len(space::SPACE_1))
+    over_end(group, CONTROL_HEIGHT, ground, 0.).pr(len(space::SPACE_1))
 }
 
 /// A place for buttons over the end of a tab or row, `width` wide, there only while the pointer is

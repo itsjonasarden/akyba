@@ -147,6 +147,8 @@ actions!(
         ShowPullRequests,
         NextGroup,
         PreviousGroup,
+        RenameGroup,
+        DeleteGroup,
     ]
 );
 
@@ -318,6 +320,8 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Go to the next agent that needs you", "bot", Box::new(NextAttention)),
         ("Next group", "arrow-down", Box::new(NextGroup)),
         ("Previous group", "arrow-up", Box::new(PreviousGroup)),
+        ("Rename the group", "pencil", Box::new(RenameGroup)),
+        ("Delete the group", "trash", Box::new(DeleteGroup)),
         ("Pull requests: start an agent on one", "git-pull-request", Box::new(ShowPullRequests)),
         ("New agent", "square-plus", Box::new(OpenTicketPicker)),
         ("Send to several agents", "send", Box::new(SendToSeveral)),
@@ -452,6 +456,33 @@ impl Render for DraggedTab {
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme::color(color::INK))
             .font_family(akyba_design::look().sans)
+            .child(self.name.clone())
+    }
+}
+
+/// A group being dragged to another place in the sidebar's list, by its line there.
+#[derive(Clone)]
+struct DraggedGroup {
+    index: usize,
+    name: String,
+}
+
+impl Render for DraggedGroup {
+    /// The row lifted off the list, on the surface of what floats, under the pointer.
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        chrome::floating(div())
+            .px(len(space::SPACE_2))
+            .h(px(akyba_design::size::ROW))
+            .min_w(px(akyba_design::size::CONTROL_LARGE_WIDTH))
+            .flex()
+            .items_center()
+            .gap(len(space::SPACE_2))
+            .rounded(theme::corner(radius::RADIUS_SM))
+            .text_scale(text::LABEL)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme::color(color::INK))
+            .font_family(akyba_design::look().sans)
+            .child(chrome::icon("layers", icon::SM, theme::color(color::INK_MUTED)))
             .child(self.name.clone())
     }
 }
@@ -657,6 +688,9 @@ pub struct Workspace {
     /// The menu a click outside just closed, and when: the click that closes a menu by landing on
     /// its own button must not open it again.
     menu_dismissed: Option<(OpenMenu, Instant)>,
+    /// The group whose ⋯ a group's action was picked from, by its place in the sidebar's list;
+    /// without one, the action is for the group showing.
+    menu_group: Option<usize>,
     /// The checks run in each checkout, newest last: running ones have no outcome yet.
     check_runs: HashMap<PathBuf, Vec<CheckRun>>,
     /// What reviewers left open on each tab's pull request.
@@ -825,6 +859,9 @@ enum OpenMenu {
     Simulator(CellId),
     /// The checks run in a pane's checkout, from their chip in its header.
     Checks(CellId),
+    /// A group's ⋯ in the sidebar, by its place in the list (its repo's Ungrouped first), this
+    /// Mac's or a linked Mac's, whichever repo shows.
+    Group(usize),
 }
 
 /// More ways to start agents, under New agent's arrow; from a pull request when `gh` is signed in.
@@ -1914,6 +1951,7 @@ impl Workspace {
             waits: HashMap::new(),
             open_menu: None,
             menu_dismissed: None,
+            menu_group: None,
             review_notes: HashMap::new(),
             simulators: HashMap::new(),
             booted_simulators: None,
@@ -2319,6 +2357,8 @@ impl Workspace {
         )
         .offer(linked, cx.listener(|this, _: &NextGroup, window, cx| this.cycle_group(true, window, cx)))
         .offer(linked, cx.listener(|this, _: &PreviousGroup, window, cx| this.cycle_group(false, window, cx)))
+        .offer(linked, cx.listener(|this, _: &RenameGroup, window, cx| this.rename_listed_group(window, cx)))
+        .offer(linked, cx.listener(|this, _: &DeleteGroup, window, cx| this.delete_listed_group(window, cx)))
         .offer(linked, cx.listener(|this, _: &ShowPullRequests, window, cx| this.show_pull_requests(window, cx)))
     }
 
@@ -2681,6 +2721,115 @@ impl Workspace {
         let groups = self.groups_of(&self.project);
         if let Some(group) = akyba_core::groups::next(&groups, &self.page, forward) {
             self.go_to_group(group, window, cx);
+        }
+    }
+
+    /// Whether the groups of the repo showing can be put in another order: always this Mac's, a
+    /// linked Mac's when its Akyba knows how.
+    fn groups_reorder(&self, cx: &gpui_kit::App) -> bool {
+        self.remote
+            .as_ref()
+            .is_none_or(|(key, _)| crate::machines::get(*key, cx).is_some_and(|machine| machine.move_group))
+    }
+
+    /// What a group's ⋯ holds, the `index`th line of the sidebar's list: renaming and deleting.
+    /// Groups are put in another order by dragging them.
+    fn group_menu(index: usize) -> Vec<menu::Item> {
+        let mut items: Vec<menu::Item> = Vec::new();
+        if index == 0 {
+            return items;
+        }
+        items.push(Some(("pencil", "Rename group", Box::new(RenameGroup))));
+        items.push(None);
+        items.push(Some(("trash", "Delete group", Box::new(DeleteGroup))));
+        items
+    }
+
+    /// The group a group's action is for, by its line in the sidebar's list: the one whose ⋯ it
+    /// came from, else the one showing.
+    fn acted_group(&mut self, cx: &gpui_kit::App) -> usize {
+        if let Some(index) = self.menu_group.take() {
+            return index;
+        }
+        match &self.remote {
+            Some((key, repo)) => Self::remote_groups(*key, repo, cx)
+                .iter()
+                .position(|(id, _)| self.remote_group.as_ref() == Some(id))
+                .map_or(0, |at| at + 1),
+            None => self.groups_of(&self.project).iter().position(|group| *group == self.page).unwrap_or(0),
+        }
+    }
+
+    /// Asks for a new name for the group a group's action is for.
+    fn rename_listed_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let index = self.acted_group(cx);
+        let Some(at) = index.checked_sub(1) else { return };
+        if let Some((key, repo)) = self.remote.clone() {
+            if let Some((id, name)) = Self::remote_groups(key, &repo, cx).get(at).cloned() {
+                Self::ask_rename_remote_group(key, id, name, window, cx);
+            }
+            return;
+        }
+        if let Some(group) = self.groups_of(&self.project).get(index).cloned() {
+            let name = self.group_name(&group);
+            Self::ask_rename_group(group, name, window, cx);
+        }
+    }
+
+    /// Moves the repo showing's `from`th group to be its `to`th, counted among its groups alone
+    /// (Ungrouped isn't one): what a drag in the list does. A linked Mac's are moved there.
+    fn move_listed_group_to(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        if let Some((key, repo)) = self.remote.clone() {
+            let groups = Self::remote_groups(key, &repo, cx);
+            if let (Some((id, _)), true, true) = (groups.get(from), to < groups.len(), self.groups_reorder(cx)) {
+                let to_mac = akyba_core::phone::protocol::FromPhone::MoveGroup { group: id.clone(), to };
+                crate::machines::tell(key, &to_mac, cx);
+            }
+            return;
+        }
+        if let Some(group) = self.groups_of(&self.project).get(from + 1).cloned() {
+            self.move_group(&group, to, cx);
+        }
+    }
+
+    /// Moves `group` to be its repo's `to`th group, its Ungrouped not counted: Next and Previous
+    /// group, the sidebar and phones follow. False when there's no such group or place.
+    pub fn move_group(&mut self, group: &Path, to: usize, cx: &mut Context<Self>) -> bool {
+        let Some(repo) = self.groups.iter().find(|known| known.key == group).map(|known| known.repo.clone()) else {
+            return false;
+        };
+        let mine = |known: &Group| known.repo == repo;
+        let Some(from) = self.groups.iter().filter(|known| mine(known)).position(|known| known.key == group) else {
+            return false;
+        };
+        if !akyba_core::groups::reorder(&mut self.groups, mine, from, to) {
+            return false;
+        }
+        self.save_session(cx);
+        cx.notify();
+        true
+    }
+
+    /// Deletes the group a group's action is for: its panes go to Ungrouped, still running.
+    fn delete_listed_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let index = self.acted_group(cx);
+        let Some(at) = index.checked_sub(1) else { return };
+        if let Some((key, repo)) = self.remote.clone() {
+            if let Some((id, _)) = Self::remote_groups(key, &repo, cx).get(at).cloned() {
+                crate::machines::tell(
+                    key,
+                    &akyba_core::phone::protocol::FromPhone::DeleteGroup { group: id.clone() },
+                    cx,
+                );
+                if self.remote_group.as_ref() == Some(&id) {
+                    self.remote_group = None;
+                }
+                cx.notify();
+            }
+            return;
+        }
+        if let Some(group) = self.groups_of(&self.project).get(index).cloned() {
+            self.delete_group(&group, window, cx);
         }
     }
 
@@ -7733,6 +7882,9 @@ impl Workspace {
         {
             self.update_layout(window, cx, |layout| layout.focus_cell(cell));
         }
+        if let OpenMenu::Group(index) = which {
+            self.menu_group = Some(index);
+        }
         cx.notify();
         window.dispatch_action(action, cx);
     }
@@ -7744,6 +7896,8 @@ impl Workspace {
         let which = match name {
             "new-agent" => OpenMenu::NewAgent,
             "repo" => OpenMenu::Repo,
+            // The first group's ⋯, under Ungrouped.
+            "group" => OpenMenu::Group(1),
             "pr" => match first(&|tab| self.pull_request_of(tab).is_some()) {
                 Some(cell) => OpenMenu::PullRequest(cell),
                 None => return,
@@ -7818,6 +7972,7 @@ impl Workspace {
             OpenMenu::Simulator(_) => vec![Some(("smartphone", "Show the simulator", Box::new(ShowSimulator)))],
             // Its lines are its facts: each check's log, and sending a failed one to the agent.
             OpenMenu::Checks(_) => Vec::new(),
+            OpenMenu::Group(index) => Self::group_menu(index),
         }
     }
 
@@ -7884,7 +8039,7 @@ impl Workspace {
                 }
                 None => (None, Vec::new()),
             },
-            OpenMenu::NewAgent | OpenMenu::Repo | OpenMenu::RemotePane(_) => (None, Vec::new()),
+            OpenMenu::NewAgent | OpenMenu::Repo | OpenMenu::RemotePane(_) | OpenMenu::Group(_) => (None, Vec::new()),
         }
     }
 
@@ -8613,7 +8768,8 @@ impl Workspace {
 
     /// The selected repo's groups, atop the sidebar: its Ungrouped first, then the groups made, each
     /// with its agents' states and how many panes it has. Picking one shows its panes alone; under
-    /// the pointer, a group's pencil renames it and its bin deletes it (its panes go to Ungrouped).
+    /// the pointer, a group's ⋯ renames or deletes it (its panes go to Ungrouped), and a group
+    /// is dragged to another place in the list.
     fn render_groups(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut rows = Vec::new();
         let groups: Vec<(PathBuf, Vec<AgentState>)> = self
@@ -8633,30 +8789,14 @@ impl Workspace {
             let name = self.group_name(&group);
             let marks = state_summary(&states, digits, cx);
             let hover = gpui_kit::SharedString::from(format!("group-{index}"));
-            let actions = (!ungrouped).then(|| {
-                let (renamed, deleted, old) = (group.clone(), group.clone(), name.clone());
-                // Over the marks, under the pointer: no room kept for them otherwise.
-                chrome::group_row_end(hover.clone(), selected)
-                    .child(
-                        chrome::icon_button(("rename-group", index), "pencil", true)
-                            .tooltip(chrome::tip("Rename group"))
-                            .on_click(cx.listener(move |_, _, window, cx| {
-                                cx.stop_propagation();
-                                Self::ask_rename_group(renamed.clone(), old.clone(), window, cx);
-                            })),
-                    )
-                    .child(
-                        chrome::icon_button(("delete-group", index), "trash", true)
-                            .tooltip(chrome::tip("Delete group: its panes go to Ungrouped"))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.delete_group(&deleted, window, cx);
-                            })),
-                    )
-            });
+            let open = self.open_menu == Some(OpenMenu::Group(index));
+            let actions = (!ungrouped).then(|| self.group_more(index, (&hover, selected), cx));
             let picked = group.clone();
+            let row = chrome::group_row(("group", index), selected);
             rows.push(
-                chrome::group_row(("group", index), selected)
+                self.draggable_group(row, index, &name, cx)
+                    // Its menu open, it stays lit as under the pointer.
+                    .when(open && !selected, |row| row.bg(theme::fill_hover()))
                     .group(hover.clone())
                     .child(chrome::icon(
                         if ungrouped { "inbox" } else { "layers" },
@@ -8666,13 +8806,14 @@ impl Workspace {
                     .relative()
                     .child(div().flex_1().min_w_0().truncate().child(name))
                     // The agents' states, each with its count, at the right of every row; a group's
-                    // Rename and Delete take their place under the pointer.
+                    // ⋯ takes their place under the pointer, and while its menu is open.
                     .child(
                         div()
                             .flex()
                             .flex_none()
                             .items_center()
                             .when(!ungrouped, |column| column.group_hover(hover.clone(), gpui_kit::Styled::invisible))
+                            .when(open, gpui_kit::Styled::invisible)
                             .child(marks),
                     )
                     .children(actions)
@@ -8975,58 +9116,76 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// A linked Mac's group's Rename and Delete, over its marks under the pointer, as this Mac's.
-    fn remote_group_actions(
-        key: u64,
+    /// Asks for a new name for a linked Mac's group, and has that Mac rename it.
+    fn ask_rename_remote_group(key: u64, group: String, old: String, window: &mut Window, cx: &mut Context<Self>) {
+        crate::files_view::ask_name("Rename group", String::new(), old, "Rename", window, cx, move |typed, _, cx| {
+            let name = akyba_core::groups::name(&typed).ok_or("Give the group a name.")?;
+            crate::machines::tell(
+                key,
+                &akyba_core::phone::protocol::FromPhone::RenameGroup { group: group.clone(), name },
+                cx,
+            );
+            Ok(())
+        });
+    }
+
+    /// A group's ⋯, the `index`th line of the list, over its marks under the pointer and while its
+    /// menu is open: Rename and Delete. This Mac's groups and a linked Mac's alike.
+    fn group_more(
+        &self,
         index: usize,
-        id: String,
-        name: String,
         (hover, selected): (&gpui_kit::SharedString, bool),
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
-        let (renamed, deleted, old) = (id.clone(), id, name);
+        let which = OpenMenu::Group(index);
+        let open = self.open_menu == Some(which);
+        let button = chrome::icon_button(("group-menu", index), "ellipsis", true)
+            .tooltip(chrome::tip("This group: rename or delete"))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.toggle_menu(which, cx);
+            }));
         chrome::group_row_end(hover.clone(), selected)
-            .child(
-                chrome::icon_button(("rename-remote-group", index), "pencil", true)
-                    .tooltip(chrome::tip("Rename group"))
-                    .on_click(cx.listener(move |_, _, window, cx| {
-                        cx.stop_propagation();
-                        let group = renamed.clone();
-                        crate::files_view::ask_name(
-                            "Rename group",
-                            String::new(),
-                            old.clone(),
-                            "Rename",
-                            window,
-                            cx,
-                            move |typed, _, cx| {
-                                let name = akyba_core::groups::name(&typed).ok_or("Give the group a name.")?;
-                                crate::machines::tell(
-                                    key,
-                                    &akyba_core::phone::protocol::FromPhone::RenameGroup { group: group.clone(), name },
-                                    cx,
-                                );
-                                Ok(())
-                            },
-                        );
-                    })),
-            )
-            .child(
-                chrome::icon_button(("delete-remote-group", index), "trash", true)
-                    .tooltip(chrome::tip("Delete group: its panes go to Ungrouped"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        crate::machines::tell(
-                            key,
-                            &akyba_core::phone::protocol::FromPhone::DeleteGroup { group: deleted.clone() },
-                            cx,
-                        );
-                        if this.remote_group.as_ref() == Some(&deleted) {
-                            this.remote_group = None;
-                        }
-                        cx.notify();
-                    })),
-            )
+            .when(open, gpui_kit::Styled::visible)
+            .child(self.with_menu(which, button, cx))
+    }
+
+    /// A line of the Groups list, the `index`th, taking groups dragged onto it: a group dragged
+    /// there takes its place, a line showing on the side it goes. A group's own line can be dragged
+    /// (Ungrouped's can't: it stays first); a group dropped on Ungrouped goes first after it.
+    fn draggable_group(
+        &self,
+        row: gpui_kit::Stateful<gpui_kit::Div>,
+        index: usize,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        if !self.groups_reorder(cx) {
+            return row;
+        }
+        let row = row
+            .drag_over::<DraggedGroup>(move |style, dragged, _, _| {
+                let line = theme::color(color::BLUE);
+                // Down the list it lands under this line; up the list, over it.
+                if index == 0 || dragged.index < index {
+                    style.border_b_2().border_color(line)
+                } else if dragged.index > index {
+                    style.border_t_2().border_color(line)
+                } else {
+                    style
+                }
+            })
+            .on_drop(cx.listener(move |this, dragged: &DraggedGroup, _, cx| {
+                let to = index.saturating_sub(1);
+                if let Some(from) = dragged.index.checked_sub(1) {
+                    this.move_listed_group_to(from, to, cx);
+                }
+            }));
+        if index == 0 {
+            return row;
+        }
+        let dragged = DraggedGroup { index, name: name.to_owned() };
+        row.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
     }
 
     /// A linked Mac's repo's groups, as this Mac's are drawn: Ungrouped and each group, the agents'
@@ -9058,12 +9217,14 @@ impl Workspace {
             let ungrouped = group.is_none();
             let selected = self.remote_group == group;
             let hover = gpui_kit::SharedString::from(format!("remote-group-{index}"));
-            let actions = group
-                .clone()
-                .map(|id| Self::remote_group_actions(key, index, id, name.clone(), (&hover, selected), cx));
+            let open = self.open_menu == Some(OpenMenu::Group(index));
+            let actions = group.as_ref().map(|_| self.group_more(index, (&hover, selected), cx));
             let picked = group.clone();
+            let row = chrome::group_row(("remote-group", index), selected);
             rows.push(
-                chrome::group_row(("remote-group", index), selected)
+                self.draggable_group(row, index, &name, cx)
+                    // Its menu open, it stays lit as under the pointer.
+                    .when(open && !selected, |row| row.bg(theme::fill_hover()))
                     .group(hover.clone())
                     .child(chrome::icon(
                         if ungrouped { "inbox" } else { "layers" },
@@ -9078,6 +9239,7 @@ impl Workspace {
                             .flex_none()
                             .items_center()
                             .when(!ungrouped, |column| column.group_hover(hover.clone(), gpui_kit::Styled::invisible))
+                            .when(open, gpui_kit::Styled::invisible)
                             .child(state_summary(&states, digits, cx)),
                     )
                     .children(actions)

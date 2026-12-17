@@ -92,12 +92,13 @@ use crate::app_view::AppView;
 use crate::files_view as akyba_files;
 use crate::workspace::{
     BestOfN, ChooseSimulator, CleanUpWorktrees, CloseTab, CommandPalette, CompareAttempts, ConnectPhone, Copy,
-    CopyRepoPath, CreateRecipe, EditPrBody, EvenOutPanes, GoToFile, LinkMac, NewTab, NextAttention, NextGroup, NextTab,
-    OpenProject, OpenSettings, OpenTicketPicker, Paste, PreviousGroup, PreviousTab, RunCheck, SaveFile, SearchSessions,
-    SendToSeveral, SetUpWorktree, ShowContext, ShowHistory, ShowLineage, ShowPictures, ShowPreview, ShowProblems,
-    ShowPullRequests, ShowRepoInFinder, ShowRoutines, ShowSchema, ShowSimulator, ShowWaiting, ShowWorktrees, SplitDown,
-    SplitRight, StartApp, StartOnIssue, TeachRepo, TextBigger, TextReset, TextSmaller, ToggleEditor, ToggleGridScroll,
-    ToggleMaximize, TogglePullRequests, ToggleSidebar, ToggleTickets,
+    CopyRepoPath, CreateRecipe, DeleteGroup, EditPrBody, EvenOutPanes, GoToFile, LinkMac, NewTab, NextAttention,
+    NextGroup, NextTab, OpenProject, OpenSettings, OpenTicketPicker, Paste, PreviousGroup, PreviousTab, RenameGroup,
+    RunCheck, SaveFile, SearchSessions, SendToSeveral, SetUpWorktree, ShowContext, ShowHistory, ShowLineage,
+    ShowPictures, ShowPreview, ShowProblems, ShowPullRequests, ShowRepoInFinder, ShowRoutines, ShowSchema,
+    ShowSimulator, ShowWaiting, ShowWorktrees, SplitDown, SplitRight, StartApp, StartOnIssue, TeachRepo, TextBigger,
+    TextReset, TextSmaller, ToggleEditor, ToggleGridScroll, ToggleMaximize, TogglePullRequests, ToggleSidebar,
+    ToggleTickets,
 };
 
 actions!(akyba, [Quit, CheckForUpdates]);
@@ -153,6 +154,29 @@ pub fn set_menus(cx: &mut App) {
     cx.set_menus(menus());
 }
 
+/// The Terminal menu: panes, and the groups they're in.
+fn terminal_menu() -> Menu {
+    Menu::new("Terminal").items([
+        MenuItem::action("New Terminal", NewTab),
+        MenuItem::action("New Agent…", OpenTicketPicker),
+        MenuItem::action("Split Right", SplitRight),
+        MenuItem::action("Split Down", SplitDown),
+        MenuItem::action("Close Terminal", CloseTab),
+        MenuItem::separator(),
+        MenuItem::action("Next Pane", NextTab),
+        MenuItem::action("Previous Pane", PreviousTab),
+        MenuItem::action("Maximise Pane", ToggleMaximize),
+        MenuItem::action("Even Out Panes", EvenOutPanes),
+        MenuItem::action("Scroll Panes Sideways", ToggleGridScroll),
+        MenuItem::action("Next Agent Needing You", NextAttention),
+        MenuItem::separator(),
+        MenuItem::action("Next Group", NextGroup),
+        MenuItem::action("Previous Group", PreviousGroup),
+        MenuItem::action("Rename Group…", RenameGroup),
+        MenuItem::action("Delete Group", DeleteGroup),
+    ])
+}
+
 /// The menu bar's menus. A line is off while nothing in the window in front takes its action.
 pub fn menus() -> Vec<Menu> {
     vec![
@@ -172,23 +196,7 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("Add Repository…", OpenProject),
             MenuItem::action("Save", SaveFile),
         ]),
-        Menu::new("Terminal").items([
-            MenuItem::action("New Terminal", NewTab),
-            MenuItem::action("New Agent…", OpenTicketPicker),
-            MenuItem::action("Split Right", SplitRight),
-            MenuItem::action("Split Down", SplitDown),
-            MenuItem::action("Close Terminal", CloseTab),
-            MenuItem::separator(),
-            MenuItem::action("Next Pane", NextTab),
-            MenuItem::action("Previous Pane", PreviousTab),
-            MenuItem::action("Maximise Pane", ToggleMaximize),
-            MenuItem::action("Even Out Panes", EvenOutPanes),
-            MenuItem::action("Scroll Panes Sideways", ToggleGridScroll),
-            MenuItem::action("Next Agent Needing You", NextAttention),
-            MenuItem::separator(),
-            MenuItem::action("Next Group", NextGroup),
-            MenuItem::action("Previous Group", PreviousGroup),
-        ]),
+        terminal_menu(),
         // Every feature has a place here, so none is found only by typing in the command palette.
         Menu::new("Agents").items([
             MenuItem::action("New Agent…", OpenTicketPicker),
