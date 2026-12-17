@@ -5584,7 +5584,8 @@ impl Workspace {
             if let Some(transcript) = std::env::var_os("AKYBA_FAKE_CONVERSATION") {
                 self.sessions.insert(tab, (Agent::Claude, format!("fake-{index}")));
                 self.transcripts.insert(tab, PathBuf::from(transcript));
-                if state == AgentState::NeedsYou {
+                // `AKYBA_FAKE_ASKS=terminal`: it waits on something only its terminal shows.
+                if state == AgentState::NeedsYou && std::env::var("AKYBA_FAKE_ASKS").as_deref() != Ok("terminal") {
                     let detail = "pnpm test src/login".to_owned();
                     self.waits.insert(tab, Waiting::Permission { tool: "Bash".to_owned(), detail });
                 }
