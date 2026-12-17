@@ -85,7 +85,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   moves when it's next used. Settings → Agents → Switch accounts at a limit turns it off.
   It waits while the agent asks you something or you have words in its prompt that aren't sent, and up
   to two minutes for what it runs in the background, which stops when it moves. Akyba reads the plan
-  first, so a rate limit that passes, an outage, an API key or a spending cap moves nothing.
+  first, so a rate limit that passes, an outage, an API key or a spending cap moves nothing, and it never
+  turns on paid extra usage.
 - **Carry on elsewhere yourself**: at 90% of a limit and again at 95%, between turns and never in the
   middle of one, a pane offers to continue in a new pane in the same folder, the old one staying as it
   was. The same is offered at the limit when there's no account to move to by itself, with when it
