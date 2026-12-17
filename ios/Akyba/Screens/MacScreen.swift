@@ -494,7 +494,7 @@ private struct RepoCard: View {
     @ViewBuilder private func rows(_ panes: [Pane], in group: String? = nil) -> some View {
         ForEach(panes) { pane in
             Hairline()
-            PaneRow(pane: pane, selected: pane.id == shownPaneID)
+            PaneRow(pane: pane, selected: pane.id == shownPaneID, nested: true)
                 .tapAndHold(tap: { open(pane.id) }, hold: { menus.showSheet(moveMenu(pane)) })
                 // Which pane shows beside the list, on an iPad: a plain fill, square like the row.
                 .background { if pane.id == shownPaneID { Rectangle().fill(Color.tone(Tone.pressed)).padding(.horizontal, 1) } }
@@ -664,6 +664,8 @@ struct PaneRow: View {
     let pane: Pane
     /// The one showing, beside the list or in the switcher.
     var selected = false
+    /// In an open group: a small step in from the group's own row.
+    var nested = false
 
     var body: some View {
         let waiting = pane.waiting.map(\.text).flatMap { $0.isEmpty ? nil : $0 }
@@ -702,6 +704,7 @@ struct PaneRow: View {
             .frame(minHeight: 22)
             .framesScreen()
         }
+        .padding(.leading, nested ? Spacing.nested : 0)
         // Rajdhani's line box holds more room above its capitals than its plain words need below,
         // so equal padding looks taller on top: give the bottom the difference.
         .padding(.horizontal, Spacing.edge)

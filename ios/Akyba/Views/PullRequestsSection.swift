@@ -75,6 +75,7 @@ struct PullRequestsSection: View {
             .textStyle(.secondary)
             .foregroundStyle(tint)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, Spacing.nested)
             .padding(.horizontal, Spacing.edge)
             // Room above and below when the words take two lines.
             .padding(.vertical, Spacing.between)
@@ -124,6 +125,7 @@ struct PullRequestRow: View {
                 WorkingMark(pane: working)
             }
         }
+        .padding(.leading, Spacing.nested)
         .padding(.horizontal, Spacing.edge)
         .padding(.top, 11)
         .padding(.bottom, 13)
