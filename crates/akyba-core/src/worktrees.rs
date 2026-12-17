@@ -175,7 +175,7 @@ pub fn remove(main: &Path, worktree: &Worktree, cleanup: Option<&str>) -> Result
             .output()
             .map_err(|error| format!("git could not run: {error}"))?;
         if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+            return Err(crate::git::reason(&String::from_utf8_lossy(&output.stderr)));
         }
     }
     removed.branch_deleted =

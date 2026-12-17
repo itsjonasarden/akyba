@@ -423,6 +423,8 @@ impl TicketsView {
                 Some(format!("Connect a tracker in Settings → Integrations on {mac} to see its issues here."))
             }
             Some(said) if said.loading => Some("Reading your issues…".to_owned()),
+            // Why they couldn't be read says it all; nothing is known about them then.
+            Some(said) if said.error.is_some() => None,
             Some(_) if all.is_empty() => Some("No open issues assigned to you.".to_owned()),
             Some(_) if tickets.is_empty() => Some("No issue matches.".to_owned()),
             Some(_) => None,

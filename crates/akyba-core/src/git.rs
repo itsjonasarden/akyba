@@ -171,6 +171,9 @@ pub fn reason(said: &str) -> String {
     if said.contains("index.lock") {
         return "another git command is using this repository (.git/index.lock)".to_owned();
     }
+    if said.contains("locked working tree") {
+        return "it's locked; `git worktree unlock` in a terminal frees it".to_owned();
+    }
     let lines = || said.lines().map(str::trim).filter(|line| !line.is_empty());
     let first = lines().find_map(|line| line.strip_prefix("fatal: ").or_else(|| line.strip_prefix("error: ")));
     let first = first.or_else(|| lines().next()).unwrap_or("git gave no reason");
@@ -390,6 +393,8 @@ mod tests {
     fn gits_reasons_are_one_short_line() {
         let locked = "fatal: Unable to create '/Users/sam/acme-web/.git/index.lock': File exists.\n\nAnother git process seems to be running in this repository, e.g.\nan editor opened by 'git commit'.";
         assert_eq!(reason(locked), "another git command is using this repository (.git/index.lock)");
+        let kept = "fatal: cannot remove a locked working tree, lock reason: none\nuse 'remove -f -f' to override or unlock first";
+        assert_eq!(reason(kept), "it's locked; `git worktree unlock` in a terminal frees it");
         let gone = "warning: CRLF will be replaced\nfatal: pathspec 'a.rs' did not match any files.\nhint: try again";
         assert_eq!(reason(gone), "pathspec 'a.rs' did not match any files");
         assert_eq!(
