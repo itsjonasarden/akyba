@@ -5,7 +5,7 @@
 //! terminal, which keeps running underneath. Whatever can't be answered here says so and shows
 //! the terminal.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -23,6 +23,8 @@ use gpui_kit::{
     IntoElement, ParentElement as _, PathPromptOptions, Render, ScrollHandle, StatefulInteractiveElement as _,
     Styled as _, Subscription, Task, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
+
+use gpui_kit::StyledImage as _;
 
 use crate::chrome;
 use crate::theme::TypeScale as _;
@@ -57,6 +59,10 @@ pub struct ConversationView {
     composer: Entity<TextareaState>,
     /// Files to send with the next message, in the order they were added.
     attached: Vec<PathBuf>,
+    /// The conversation's file, as last found, which its pictures are read from.
+    file: Option<(PathBuf, Agent)>,
+    /// The pictures in its turns, by id, as far as they've been read.
+    pictures: HashMap<String, Shown>,
     following: Option<Task<()>>,
     _composer: Subscription,
 }
@@ -107,6 +113,8 @@ impl ConversationView {
             scroll: ScrollHandle::new(),
             composer,
             attached: Vec::new(),
+            file: None,
+            pictures: HashMap::new(),
             following: None,
             _composer: subscription,
         }
@@ -128,7 +136,9 @@ impl ConversationView {
                     })
                     .await;
                 reader = back;
+                let file = reader.file.clone();
                 let alive = this.update(cx, |this, cx| {
+                    this.file = file;
                     if let Some(turns) = found {
                         this.took(turns, cx);
                     } else if !this.read {
@@ -328,6 +338,7 @@ impl Reader {
 
 impl Render for ConversationView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.read_pictures(cx);
         let ask = self.ask(cx);
         let working = self.state(cx) == AgentState::Working;
         div()
@@ -336,13 +347,131 @@ impl Render for ConversationView {
             .flex()
             .flex_col()
             .gap(len(space::SPACE_2))
+            // Files dropped from Finder or a screenshot tool go with the next message, as a
+            // terminal pane types them in; the pane lights up while they're over it.
+            .drag_over::<gpui_kit::ExternalPaths>(|style, _, _, _| style.bg(theme::tone(tone::HOVER)))
+            .on_drop(cx.listener(|this, dropped: &gpui_kit::ExternalPaths, window, cx| {
+                this.attached.extend(dropped.paths().iter().cloned());
+                this.composer.update(cx, |composer, cx| composer.focus(window, cx));
+                this.used(cx);
+                cx.notify();
+            }))
             .child(self.render_turns(cx))
             .children(Self::render_ask(ask, cx))
             .child(self.render_composer(working, cx))
     }
 }
 
+/// A picture in a turn, as far as it's been read.
+#[derive(Clone)]
+enum Shown {
+    Reading,
+    /// On the Mac, where it can be drawn from and opened.
+    Ready(PathBuf),
+    /// Its bytes couldn't be read.
+    Missing,
+}
+
+/// How tall a picture shows in a turn, as the phone's are.
+const PICTURE_HEIGHT: f32 = 96.; // off-scale: a thumbnail, not a control
+/// How much wider than tall a picture's box is; the picture fits inside it, whatever its shape.
+const PICTURE_WIDEST: f32 = 1.6;
+
 impl ConversationView {
+    /// Reads the pictures of the turns showing that haven't been read yet, off the main thread:
+    /// each from the conversation's file, an inline one saved once where it can be drawn from.
+    fn read_pictures(&mut self, cx: &mut Context<Self>) {
+        let Some((path, agent)) = self.file.clone() else { return };
+        let wanted: Vec<String> = self
+            .turns
+            .iter()
+            .rev()
+            .take(PAGE * 4)
+            .flat_map(|turn| turn.images.iter().map(|image| image.id.clone()))
+            .filter(|id| !self.pictures.contains_key(id))
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        for id in &wanted {
+            self.pictures.insert(id.clone(), Shown::Reading);
+        }
+        let read = cx.background_spawn(async move {
+            let lines: Vec<String> = std::fs::File::open(&path)
+                .map(|file| std::io::BufRead::lines(std::io::BufReader::new(file)).map_while(Result::ok).collect())
+                .unwrap_or_default();
+            let folder = std::env::temp_dir().join("akyba-pictures");
+            wanted
+                .into_iter()
+                .map(|id| {
+                    let picture = conversation::picture(lines.iter().cloned(), agent == Agent::Codex, &id);
+                    let saved = picture.and_then(|picture| picture.saved_in(&folder, &id));
+                    (id, saved.map_or(Shown::Missing, Shown::Ready))
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let read = read.await;
+            let _ = this.update(cx, |this, cx| {
+                this.pictures.extend(read);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// A turn's pictures in a row, each opening in the editor on a click; one still being read, or
+    /// that couldn't be, a quiet square with its name.
+    fn render_pictures(&self, images: &[conversation::Image], cx: &mut Context<Self>) -> Option<AnyElement> {
+        if images.is_empty() {
+            return None;
+        }
+        let mut row = div().flex().flex_wrap().gap(len(space::SPACE_1));
+        for image in images {
+            let id = gpui_kit::ElementId::Name(format!("picture-{}", image.id).into());
+            let tile = match self.pictures.get(&image.id) {
+                Some(Shown::Ready(path)) => {
+                    let opened = path.clone();
+                    div()
+                        .id(id)
+                        .flex_none()
+                        .overflow_hidden()
+                        .cursor_pointer()
+                        .child(
+                            gpui_kit::img(path.clone())
+                                .w(px(PICTURE_HEIGHT * PICTURE_WIDEST))
+                                .h(px(PICTURE_HEIGHT))
+                                .object_fit(gpui_kit::ObjectFit::Contain),
+                        )
+                        .tooltip(chrome::tip("Open the picture"))
+                        .on_click(cx.listener(move |this, _, window, cx| this.open_picture(&opened, window, cx)))
+                        .into_any_element()
+                }
+                _ => div()
+                    .id(id)
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(len(space::SPACE_1))
+                    .size(px(PICTURE_HEIGHT))
+                    .bg(theme::tone(tone::PRESSED))
+                    .text_scale(text::META)
+                    .text_color(theme::color(color::INK_MUTED))
+                    .child(chrome::icon("image", icon::MD, theme::color(color::INK_FAINT)))
+                    .child(image.name.clone())
+                    .into_any_element(),
+            };
+            row = row.child(tile);
+        }
+        Some(row.into_any_element())
+    }
+
+    fn open_picture(&self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, _, workspace)) = &self.pane else { return };
+        let _ = workspace.update(cx, |workspace, cx| workspace.open_file(path, window, cx));
+    }
+
     fn render_turns(&self, cx: &mut Context<Self>) -> AnyElement {
         let groups = shape::groups(&self.turns);
         let from = groups.len().saturating_sub(self.shown_groups);
@@ -359,7 +488,7 @@ impl ConversationView {
         for group in &groups[from..] {
             let turns = &self.turns[group.turns.clone()];
             column = column.child(match group.kind {
-                GroupKind::You => you_turn(&turns[0]),
+                GroupKind::You => you_turn(&turns[0], self.render_pictures(&turns[0].images, cx)),
                 GroupKind::Agent => answer(&turns[0]),
                 GroupKind::Steps => self.render_steps(turns, cx),
             });
@@ -464,7 +593,9 @@ impl ConversationView {
                     .child(mono(format!("+{added}"), color::TERM_GREEN))
                     .child(mono(format!("−{removed}"), color::TERM_RED))
             }));
-        let mut step = div().flex().flex_col().gap(len(space::SPACE_1)).child(line);
+        let mut step = div().flex().flex_col().gap(len(space::SPACE_1)).child(line).children(
+            self.render_pictures(&turn.images, cx).map(|row| div().pl(px(icon::SM + space::SPACE_2)).child(row)),
+        );
         if expanded && let Some(call) = call {
             if !call.diff.is_empty() {
                 let mut lines = div().flex().flex_col().py(len(space::SPACE_1)).bg(theme::tone(tone::PRESSED));
@@ -556,7 +687,7 @@ impl ConversationView {
                         .items_center()
                         .justify_between()
                         .gap(len(space::SPACE_3))
-                        .child(asked("It's waiting on something only its terminal shows.".to_owned()))
+                        .child(asked("This needs the terminal.".to_owned()))
                         .child(show)
                         .into_any_element(),
                 )
@@ -664,8 +795,8 @@ impl ConversationView {
     }
 }
 
-/// What you wrote, on the pressed tone, to the right; the pictures you gave, as a word each.
-fn you_turn(turn: &Turn) -> AnyElement {
+/// What you wrote, on the pressed tone, to the right, with the pictures you gave under it.
+fn you_turn(turn: &Turn, pictures: Option<AnyElement>) -> AnyElement {
     div()
         .flex()
         .justify_end()
@@ -674,25 +805,14 @@ fn you_turn(turn: &Turn) -> AnyElement {
             div()
                 .flex()
                 .flex_col()
-                .gap(len(space::SPACE_1))
+                .gap(len(space::SPACE_2))
                 .px(len(space::SPACE_3))
                 .py(len(space::SPACE_2))
                 .bg(theme::tone(tone::PRESSED))
                 .text_scale(text::BODY)
                 .text_color(theme::color(color::INK))
-                .child(turn.text.clone())
-                .children((!turn.images.is_empty()).then(|| {
-                    let count = turn.images.len();
-                    let words = if count == 1 { "1 picture".to_owned() } else { format!("{count} pictures") };
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(len(space::SPACE_1))
-                        .text_scale(text::META)
-                        .text_color(theme::color(color::INK_MUTED))
-                        .child(chrome::icon("image", icon::SM, theme::color(color::INK_MUTED)))
-                        .child(words)
-                })),
+                .when(!turn.text.is_empty(), |bubble| bubble.child(turn.text.clone()))
+                .children(pictures),
         )
         .into_any_element()
 }
