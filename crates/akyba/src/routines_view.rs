@@ -646,7 +646,7 @@ impl RoutinesView {
         let missed = last_run(Some(book), &routine.id).is_some_and(|run| run.ran.is_none());
         let (word, ink) = match (routine.on, missed) {
             (false, _) => (Some("paused"), color::INK_FAINT),
-            (true, true) => (Some("missed"), if theme::marks_only() { color::INK } else { color::ORANGE }),
+            (true, true) => (Some("missed"), color::ORANGE),
             _ => (None, color::INK_FAINT),
         };
         let id = routine.id.clone();
@@ -825,7 +825,12 @@ impl RoutinesView {
                         return;
                     }
                     window.close_dialog(cx);
-                    let _ = run_routine(run.clone(), crate::worktrees_view::now(), cx);
+                    // After this click: the run opens its pane through this very window, which is
+                    // busy with the click until it's done.
+                    let run = run.clone();
+                    cx.defer(move |cx| {
+                        let _ = run_routine(run, crate::worktrees_view::now(), cx);
+                    });
                 }))
                 .child(self.render_menu(routine, cx));
         }
@@ -1246,7 +1251,7 @@ impl RoutinesView {
             let pane = workspace.as_ref().and_then(|workspace| workspace.read(cx).pane_of_run(&routine.id, run.due));
             let (what, ink) = match run.ran {
                 Some(_) => ("Ran", color::INK_BODY),
-                None => ("Missed: Akyba wasn't open", if theme::marks_only() { color::INK } else { color::ORANGE }),
+                None => ("Missed: Akyba wasn't open", color::ORANGE),
             };
             let action = match (pane, &run.session) {
                 (Some(tab), _) => {
@@ -1283,7 +1288,7 @@ impl RoutinesView {
                             .text_color(theme::color(color::INK_MUTED))
                             .child(routines::local_label(run.due)),
                     )
-                    .child(div().flex_1().text_color(theme::color(ink)).child(what))
+                    .child(signal_words(what, ink).flex_1())
                     .children(action),
             );
         }
@@ -1354,6 +1359,19 @@ fn last_run<'a>(book: Option<&'a Book>, id: &str) -> Option<&'a Run> {
 
 /// A line of the list on the left: its name, and a faint line under it, with a word after that
 /// in its own ink; picked, outlined as Settings' sections are.
+/// Words in their colour. A missed run's orange is taken by the words in dark; in light they stay ink
+/// with an orange mark before them, as the machine card's levels have.
+fn signal_words(words: &'static str, ink: akyba_design::Token) -> gpui_kit::Div {
+    let marked = ink == color::ORANGE && theme::marks_only();
+    div()
+        .flex()
+        .items_center()
+        .gap(len(space::SPACE_1))
+        .text_color(theme::color(if marked { color::INK } else { ink }))
+        .when(marked, |line| line.child(div().flex_none().size(px(6.)).bg(theme::color(ink))))
+        .child(words)
+}
+
 fn list_line(
     id: impl Into<gpui_kit::ElementId>,
     selected: bool,
@@ -1391,7 +1409,7 @@ fn list_line(
                 .gap(len(space::SPACE_2))
                 .text_scale(text::META)
                 .child(div().min_w_0().truncate().text_color(theme::color(color::INK_FAINT)).child(detail))
-                .children(word.map(|(word, ink)| div().flex_none().text_color(theme::color(ink)).child(word))),
+                .children(word.map(|(word, ink)| signal_words(word, ink).flex_none())),
         )
 }
 
