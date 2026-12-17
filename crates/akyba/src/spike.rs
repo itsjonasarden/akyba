@@ -111,7 +111,7 @@
 //!   as their Simulator menus would; `AKYBA_SIMULATOR_PINNED=1` pins the sidebar's,
 //!   `AKYBA_SIMULATOR_HIDDEN=1` closes its view; `AKYBA_RIGHT_TAB=tickets` puts the right panel back on
 //!   the tickets once a simulator is given.
-//! - `AKYBA_MENU=new-agent|pane|repo|pr|comments|simulator` opens that button's menu (`pr` and `comments` on the
+//! - `AKYBA_MENU=new-agent|pane|repo|pr|comments|simulator|group|ungrouped` opens that button's menu (`pr` and `comments` on the
 //!   first pane with a pull request, or with review comments) after 2 seconds (`AKYBA_MENU_PICK=2`
 //!   picks its third line instead).
 //! - `AKYBA_IN_FRONT=1` draws the window as the one in front, so the pane with the keyboard rings.

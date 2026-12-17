@@ -13,7 +13,7 @@ use crate::workspace::{
     FocusUp, GoToFile, NewTab, NextAttention, NextGroup, NextTab, OpenProject, OpenSettings, OpenTicketPicker,
     PreviousGroup, PreviousTab, SaveFile, SearchSessions, SendToSeveral, ShowHistory, ShowRoutines, ShowWorktrees,
     SplitDown, SplitRight, StartOnIssue, TextBigger, TextReset, TextSmaller, ToggleEditor, ToggleGridScroll,
-    ToggleMaximize, TogglePullRequests, ToggleSidebar, ToggleTickets,
+    ToggleMaximize, TogglePullRequests, ToggleSidebar, ToggleSortByState, ToggleTickets,
 };
 
 /// One shortcut a user can change.
@@ -82,6 +82,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!("previous-tab", "Previous pane", "Moving around", ["cmd-shift-["], PreviousTab),
     shortcut!("next-group", "Next group", "Moving around", ["cmd-ctrl-down"], NextGroup),
     shortcut!("previous-group", "Previous group", "Moving around", ["cmd-ctrl-up"], PreviousGroup),
+    shortcut!("sort-by-state", "Sort panes by state, on or off", "Moving around", ["cmd-ctrl-s"], ToggleSortByState),
     shortcut!("maximize", "Maximise the pane", "Moving around", ["cmd-shift-enter"], ToggleMaximize),
     shortcut!("history", "History", "No keys by default", [], ShowHistory),
     shortcut!("worktrees", "Worktrees", "No keys by default", [], ShowWorktrees),

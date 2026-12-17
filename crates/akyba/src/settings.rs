@@ -33,6 +33,9 @@ pub struct Settings {
     pub ask_before_quitting: bool,
     /// The Mac doesn't sleep while an agent works.
     pub keep_awake: bool,
+    /// Each group's panes stay in order of their agents' states: what needs you first, then
+    /// finished turns, then work going on, then the rest. Off, nothing moves by itself.
+    pub sort_panes_by_state: bool,
     /// The macOS sound played when an agent needs you (`Tink`); none when missing.
     pub needs_you_sound: Option<String>,
     /// Akyba's Dock icon says how many agents need you.
@@ -325,6 +328,7 @@ impl Default for Settings {
             reopen_panes: true,
             ask_before_quitting: true,
             keep_awake: false,
+            sort_panes_by_state: false,
             needs_you_sound: None,
             dock_badge: true,
             show_hints: true,

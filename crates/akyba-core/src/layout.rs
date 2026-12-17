@@ -346,6 +346,42 @@ impl Layout {
         self.focused = Some(to);
     }
 
+    /// Puts the panes in order of `rank`, lowest first, row by row as ⌘1…⌘9 count them, equals
+    /// keeping their order. The focused pane stays where it is, so the keyboard never moves under
+    /// you, and the others flow round it; each place keeps its size. A maximised grid is left
+    /// alone: the pane on show would change. Says whether anything moved.
+    pub fn sort_by(&mut self, rank: impl Fn(TabId) -> u8) -> bool {
+        if self.maximized.is_some() {
+            return false;
+        }
+        let kept = self.focused.and_then(|id| self.position(id));
+        let places: Vec<Position> = self
+            .rows
+            .iter()
+            .enumerate()
+            .flat_map(|(row, cells)| (0..cells.cells.len()).map(move |cell| Position { row, cell }))
+            .filter(|at| Some(*at) != kept)
+            .collect();
+        let mut panes: Vec<(Vec<TabId>, TabId)> = places
+            .iter()
+            .map(|at| {
+                let cell = &self.rows[at.row].cells[at.cell];
+                (cell.tabs.clone(), cell.active)
+            })
+            .collect();
+        let before: Vec<TabId> = panes.iter().map(|(_, active)| *active).collect();
+        panes.sort_by_key(|(_, active)| rank(*active));
+        if panes.iter().map(|(_, active)| *active).eq(before) {
+            return false;
+        }
+        for (at, (tabs, active)) in places.into_iter().zip(panes) {
+            let cell = self.cell_at(at);
+            cell.tabs = tabs;
+            cell.active = active;
+        }
+        true
+    }
+
     pub fn activate_tab(&mut self, tab: TabId) {
         if let Some(at) = self.position_of_tab(tab) {
             let cell = self.cell_at(at);
@@ -485,6 +521,41 @@ mod tests {
 
     fn cell_of(layout: &Layout, tab: TabId) -> CellId {
         layout.cell_of_tab(tab).map(|c| c.id).expect("tab is in the grid")
+    }
+
+    #[test]
+    fn sorting_keeps_the_focused_pane_and_flows_the_others_round_it() {
+        let mut layout = Layout::default();
+        for tab in [A, B, C, D, E] {
+            layout.add_tab(tab, None);
+        }
+        let order = layout.tabs().collect::<Vec<_>>();
+        layout.focus_cell(cell_of(&layout, order[1]));
+        let focused = layout.focused;
+        // E needs you, C finished, the rest are idle.
+        let rank = |tab: TabId| match tab {
+            E => 0,
+            C => 1,
+            _ => 3,
+        };
+        assert!(layout.sort_by(rank));
+        let sorted = layout.tabs().collect::<Vec<_>>();
+        assert_eq!(sorted[1], order[1], "the focused pane stays in its place");
+        assert_eq!(layout.focused, focused, "and keeps the keyboard");
+        let others: Vec<TabId> = sorted.iter().copied().filter(|tab| *tab != order[1]).collect();
+        let mut expected: Vec<TabId> = order.iter().copied().filter(|tab| *tab != order[1]).collect();
+        expected.sort_by_key(|tab| rank(*tab));
+        assert_eq!(others, expected);
+        assert!(!layout.sort_by(rank), "sorted already: nothing moves");
+    }
+
+    #[test]
+    fn a_maximised_grid_is_not_sorted() {
+        let mut layout = Layout::default();
+        layout.add_tab(A, None);
+        layout.add_tab(B, None);
+        layout.toggle_maximize();
+        assert!(!layout.sort_by(|tab| u8::from(tab == A)));
     }
 
     #[test]

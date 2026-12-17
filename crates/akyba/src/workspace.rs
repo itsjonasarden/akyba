@@ -149,6 +149,7 @@ actions!(
         PreviousGroup,
         RenameGroup,
         DeleteGroup,
+        ToggleSortByState,
     ]
 );
 
@@ -322,6 +323,7 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Previous group", "arrow-up", Box::new(PreviousGroup)),
         ("Rename the group", "pencil", Box::new(RenameGroup)),
         ("Delete the group", "trash", Box::new(DeleteGroup)),
+        ("Sort panes by state, on or off", "list-filter", Box::new(ToggleSortByState)),
         ("Pull requests: start an agent on one", "git-pull-request", Box::new(ShowPullRequests)),
         ("New agent", "square-plus", Box::new(OpenTicketPicker)),
         ("Send to several agents", "send", Box::new(SendToSeveral)),
@@ -572,6 +574,8 @@ pub struct Workspace {
     panel_sizes: PanelSizes,
     /// The grid gliding to a pane being shown.
     grid_motion: Option<Task<()>>,
+    /// The panes' sort by state, waiting for the states to settle (Sort panes by state).
+    sort_due: Option<Task<()>>,
     renaming: Option<(TabId, Entity<InputState>)>,
     next_tab: u64,
     focus: FocusHandle,
@@ -1282,8 +1286,15 @@ enum SidebarTab {
 
 /// The settings every window shares: the editor's (read by each editor as it draws) and the
 /// terminals'.
+/// Whether Settings → General keeps panes sorted by state, for the View menu's tick, which is drawn
+/// without a window to ask.
+pub static SORT_PANES_BY_STATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn apply_app_settings(settings: &Settings, cx: &mut gpui_kit::App) {
     use std::sync::atomic::Ordering;
+    if SORT_PANES_BY_STATE.swap(settings.sort_panes_by_state, Ordering::Relaxed) != settings.sort_panes_by_state {
+        crate::set_menus(cx);
+    }
     crate::login::apply(settings.open_at_login);
     crate::updates::set_automatic(settings.check_for_updates);
     cx.set_global(settings.editor.clone());
@@ -1995,6 +2006,7 @@ impl Workspace {
             awake: None,
             panel_sizes: PanelSizes::new(cx),
             grid_motion: None,
+            sort_due: None,
             renaming: None,
             next_tab: 0,
             focus: cx.focus_handle(),
@@ -2359,6 +2371,7 @@ impl Workspace {
         .offer(linked, cx.listener(|this, _: &PreviousGroup, window, cx| this.cycle_group(false, window, cx)))
         .offer(linked, cx.listener(|this, _: &RenameGroup, window, cx| this.rename_listed_group(window, cx)))
         .offer(linked, cx.listener(|this, _: &DeleteGroup, window, cx| this.delete_listed_group(window, cx)))
+        .offer(linked, cx.listener(|this, _: &ToggleSortByState, _, cx| this.toggle_sort_by_state(cx)))
         .offer(linked, cx.listener(|this, _: &ShowPullRequests, window, cx| this.show_pull_requests(window, cx)))
     }
 
@@ -2734,12 +2747,19 @@ impl Workspace {
 
     /// What a group's ⋯ holds, the `index`th line of the sidebar's list: renaming and deleting.
     /// Groups are put in another order by dragging them.
-    fn group_menu(index: usize) -> Vec<menu::Item> {
+    fn group_menu(&self, index: usize) -> Vec<menu::Item> {
         let mut items: Vec<menu::Item> = Vec::new();
+        if index > 0 {
+            items.push(Some(("pencil", "Rename group", Box::new(RenameGroup))));
+        }
+        // The setting, for every group alike, ticked while it's on; this Mac's panes only.
+        if self.remote.is_none() {
+            let tick = if self.settings.sort_panes_by_state { "square-check" } else { "" };
+            items.push(Some((tick, "Sort panes by state", Box::new(ToggleSortByState))));
+        }
         if index == 0 {
             return items;
         }
-        items.push(Some(("pencil", "Rename group", Box::new(RenameGroup))));
         items.push(None);
         items.push(Some(("trash", "Delete group", Box::new(DeleteGroup))));
         items
@@ -2830,6 +2850,61 @@ impl Workspace {
         }
         if let Some(group) = self.groups_of(&self.project).get(index).cloned() {
             self.delete_group(&group, window, cx);
+        }
+    }
+
+    /// Turns Sort panes by state on or off, in every window; on, the panes are sorted at once.
+    fn toggle_sort_by_state(&mut self, cx: &mut Context<Self>) {
+        let on = !self.settings.sort_panes_by_state;
+        self.change_settings(|settings| settings.sort_panes_by_state = on, cx);
+        let me = cx.entity_id();
+        for (_, other) in all().into_iter().filter(|(_, other)| other.entity_id() != me) {
+            other.update(cx, |other, cx| {
+                other.settings.sort_panes_by_state = on;
+                other.sort_by_state(cx);
+            });
+        }
+        self.sort_by_state(cx);
+    }
+
+    /// Sorts the panes by state once the states have been still for two seconds, when Sort panes
+    /// by state is on: a pane that needs you rises without the grid jumping at every report.
+    fn sort_soon(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.sort_panes_by_state {
+            return;
+        }
+        self.sort_due = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            let _ = this.update(cx, Workspace::sort_by_state);
+        }));
+    }
+
+    /// Puts each group's panes in order of their states, the pane with the keyboard staying in its
+    /// place. Never while something is being dragged or a menu is open, which a moving grid would
+    /// pull out from under the pointer: then it tries again shortly.
+    fn sort_by_state(&mut self, cx: &mut Context<Self>) {
+        self.sort_due = None;
+        if !self.settings.sort_panes_by_state {
+            return;
+        }
+        if cx.has_active_drag() || self.open_menu.is_some() || self.repo_menu_at.is_some() {
+            self.sort_soon(cx);
+            return;
+        }
+        let ranks: HashMap<TabId, u8> = self
+            .layout
+            .tabs()
+            .chain(self.pages.values().flat_map(Layout::tabs))
+            .map(|tab| (tab, self.tab_state(tab, cx).sort_rank()))
+            .collect();
+        let rank = |tab: TabId| ranks.get(&tab).copied().unwrap_or(u8::MAX);
+        let mut moved = self.layout.sort_by(rank);
+        for grid in self.pages.values_mut() {
+            moved |= grid.sort_by(rank);
+        }
+        if moved {
+            self.save_session(cx);
+            cx.notify();
         }
     }
 
@@ -5522,6 +5597,8 @@ impl Workspace {
 
     /// Gives the panes made-up agents, so screenshots show agents in every state without running Claude.
     pub fn fake_agents(&mut self, cx: &mut Context<Self>) {
+        // As agents reporting their states would, made-up ones sort the panes when that's on.
+        self.sort_soon(cx);
         let samples = [
             (AgentState::Working, Some(40), "Running cargo test", None),
             (AgentState::NeedsYou, None, "Which notes go in 0.7?", Some((214, PrState::Open))),
@@ -6801,6 +6878,7 @@ impl Workspace {
                 }
                 self.follow_turn(tab, cx);
                 self.report_attention(window, cx);
+                self.sort_soon(cx);
                 cx.notify();
             }
             TerminalViewEvent::Bell => {
@@ -7898,6 +7976,7 @@ impl Workspace {
             "repo" => OpenMenu::Repo,
             // The first group's ⋯, under Ungrouped.
             "group" => OpenMenu::Group(1),
+            "ungrouped" => OpenMenu::Group(0),
             "pr" => match first(&|tab| self.pull_request_of(tab).is_some()) {
                 Some(cell) => OpenMenu::PullRequest(cell),
                 None => return,
@@ -7972,7 +8051,7 @@ impl Workspace {
             OpenMenu::Simulator(_) => vec![Some(("smartphone", "Show the simulator", Box::new(ShowSimulator)))],
             // Its lines are its facts: each check's log, and sending a failed one to the agent.
             OpenMenu::Checks(_) => Vec::new(),
-            OpenMenu::Group(index) => Self::group_menu(index),
+            OpenMenu::Group(index) => self.group_menu(index),
         }
     }
 
@@ -8790,7 +8869,8 @@ impl Workspace {
             let marks = state_summary(&states, digits, cx);
             let hover = gpui_kit::SharedString::from(format!("group-{index}"));
             let open = self.open_menu == Some(OpenMenu::Group(index));
-            let actions = (!ungrouped).then(|| self.group_more(index, (&hover, selected), cx));
+            // Ungrouped's ⋯ holds only Sort panes by state.
+            let actions = Some(self.group_more(index, (&hover, selected), cx));
             let picked = group.clone();
             let row = chrome::group_row(("group", index), selected);
             rows.push(
@@ -8812,7 +8892,7 @@ impl Workspace {
                             .flex()
                             .flex_none()
                             .items_center()
-                            .when(!ungrouped, |column| column.group_hover(hover.clone(), gpui_kit::Styled::invisible))
+                            .group_hover(hover.clone(), gpui_kit::Styled::invisible)
                             .when(open, gpui_kit::Styled::invisible)
                             .child(marks),
                     )
@@ -9130,7 +9210,7 @@ impl Workspace {
     }
 
     /// A group's ⋯, the `index`th line of the list, over its marks under the pointer and while its
-    /// menu is open: Rename and Delete. This Mac's groups and a linked Mac's alike.
+    /// menu is open: Rename and Delete, and on this Mac Sort panes by state (Ungrouped's has only that).
     fn group_more(
         &self,
         index: usize,
@@ -9140,7 +9220,7 @@ impl Workspace {
         let which = OpenMenu::Group(index);
         let open = self.open_menu == Some(which);
         let button = chrome::icon_button(("group-menu", index), "ellipsis", true)
-            .tooltip(chrome::tip("This group: rename or delete"))
+            .tooltip(chrome::tip(if index == 0 { "Sort panes by state" } else { "This group: rename, sort or delete" }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.toggle_menu(which, cx);

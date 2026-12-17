@@ -44,12 +44,13 @@ Agents:
 
 Moving around:
 
-| Keys        | Does                      |
-| ----------- | ------------------------- |
-| ⌥⌘ + arrows | Move focus between panes  |
-| ⇧⌘[ / ⇧⌘]   | Previous / next pane      |
-| ⌃⌘↑ / ⌃⌘↓   | Previous / next group     |
-| ⇧⌘↩         | Maximise the focused pane |
+| Keys        | Does                           |
+| ----------- | ------------------------------ |
+| ⌥⌘ + arrows | Move focus between panes       |
+| ⇧⌘[ / ⇧⌘]   | Previous / next pane           |
+| ⌃⌘↑ / ⌃⌘↓   | Previous / next group          |
+| ⌃⌘S         | Sort panes by state, on or off |
+| ⇧⌘↩         | Maximise the focused pane      |
 
 History, Worktrees, Automations, Create worktree recipe, Even out panes and Scroll panes sideways
 have no keys of their own: they're in the menu bar, the command palette and their buttons, and

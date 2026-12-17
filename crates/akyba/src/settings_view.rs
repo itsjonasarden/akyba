@@ -490,6 +490,18 @@ impl SettingsView {
         })
     }
 
+    /// Sort panes by state: also in a group's ⋯, the View menu and ⌃⌘S.
+    fn sort_row(&self, settings: &Settings) -> Row {
+        Row::new(
+            Section::General,
+            "Sort panes by state",
+            "Each group's panes keep in order: needs you first, then your turn, working and idle. The pane you're typing in stays where it is.",
+            self.switch("sort-panes-by-state", settings.sort_panes_by_state, |settings, on| {
+                settings.sort_panes_by_state = on;
+            }),
+        )
+    }
+
     fn general(&self, settings: &Settings) -> Vec<Row> {
         let version = version_words(settings.check_for_updates);
         let sound = SOUNDS.iter().position(|(_, name)| *name == settings.needs_you_sound.as_deref()).unwrap_or(0);
@@ -506,6 +518,7 @@ impl SettingsView {
                 "A new window opens with the panes it had when Akyba last quit, each agent resumed.",
                 self.switch("reopen-panes", settings.reopen_panes, |settings, on| settings.reopen_panes = on),
             ),
+            self.sort_row(settings),
             Row::new(
                 Section::General,
                 "Ask before quitting",

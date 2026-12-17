@@ -38,7 +38,7 @@ pub fn decided(action: &str) -> Option<OnLinked> {
         "ToggleSidebar" | "ToggleEditor" | "ToggleTickets" | "TogglePullRequests" | "ToggleGridScroll" | "TextBigger"
         | "TextSmaller" | "TextReset" | "CommandPalette"
         // Every agent, on every Mac.
-        | "NextAttention" | "ShowWaiting" | "SendToSeveral" | "ShowRoutines" | "SearchSessions" | "ShowSimulator"
+        | "NextAttention" | "ShowWaiting" | "ToggleSortByState" | "SendToSeveral" | "ShowRoutines" | "SearchSessions" | "ShowSimulator"
         // Akyba itself.
         | "OpenProject" | "OpenSettings" | "ConnectPhone" | "LinkMac" | "Quit" | "CheckForUpdates" | "ShowShortcuts"
         | "ShowWhatsNew" | "TakeTour" | "GettingStarted" | "OpenDocs" | "ReportProblem" => OnLinked::App,

@@ -168,7 +168,11 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   its panes are in (an error, needs you, your turn, working, idle) as a mark and how many, and under the pointer its ⋯: Rename and Delete (its panes go to
   Ungrouped, never closed). Drag a group up or down the list to put it elsewhere: it lifts under
   the pointer and a line shows where it lands; Ungrouped stays first. The order is kept for each repository, and ⌃⌘↓ and ⌃⌘↑ (or Terminal →
-  Next Group) go through the groups in it, as the iPhone lists them. New agent
+  Next Group) go through the groups in it, as the iPhone lists them. Sort panes by state (in a
+  group's ⋯, Ungrouped's too, View → Sort Panes by State, ⌃⌘S or Settings → General) keeps each
+  group's panes in order: needs you first, then your turn, working, idle. It waits until the states
+  have been still for two seconds and never moves anything while you drag or a menu is open; the
+  pane you're typing in stays where it is, and the iPhone lists the panes in the same order. New agent
   starts in the group showing, or in a new group named after the work.
 - **Pull requests**, under the files when `gh` is signed in (folded until you open it) (also New agent's arrow →
   From a pull request, and Repository → Pull Requests): the repository's open pull requests. Each

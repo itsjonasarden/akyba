@@ -98,7 +98,7 @@ use crate::workspace::{
     ShowPictures, ShowPreview, ShowProblems, ShowPullRequests, ShowRepoInFinder, ShowRoutines, ShowSchema,
     ShowSimulator, ShowWaiting, ShowWorktrees, SplitDown, SplitRight, StartApp, StartOnIssue, TeachRepo, TextBigger,
     TextReset, TextSmaller, ToggleEditor, ToggleGridScroll, ToggleMaximize, TogglePullRequests, ToggleSidebar,
-    ToggleTickets,
+    ToggleSortByState, ToggleTickets,
 };
 
 actions!(akyba, [Quit, CheckForUpdates]);
@@ -246,6 +246,9 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("Toggle Editor", ToggleEditor),
             MenuItem::action("Toggle Side Panel", ToggleTickets),
             MenuItem::action("Pull Requests", TogglePullRequests),
+            MenuItem::separator(),
+            MenuItem::action("Sort Panes by State", ToggleSortByState)
+                .checked(workspace::SORT_PANES_BY_STATE.load(std::sync::atomic::Ordering::Relaxed)),
             MenuItem::separator(),
             MenuItem::action("Bigger Text", TextBigger),
             MenuItem::action("Smaller Text", TextSmaller),
