@@ -151,7 +151,10 @@ fn line(
     set: Set,
 ) -> impl IntoElement {
     // Words are ink in light mode, a mark beside them carrying the colour; in dark they take it.
-    let value_ink = if crate::theme::marks_only() { ink(1.) } else { tint.unwrap_or_else(|| ink(1.)) };
+    // A low battery is marked the same in both: ink words, the orange mark beside them.
+    let battery = label == "Battery";
+    let marked = crate::theme::marks_only() || battery;
+    let value_ink = if marked { ink(1.) } else { tint.unwrap_or_else(|| ink(1.)) };
     let height = px(text::LABEL.line_height);
     // Each part in a box one line tall, tops together: the detail moved down to the label's
     // baseline, as its smaller type sets its own higher in the box.
@@ -183,7 +186,7 @@ fn line(
                 .text_color(value_ink)
                 // A level's colour as a mark before the words, in light mode, for a reading with no
                 // icon to carry it; centred on the capitals, hanging beside the value.
-                .children(tint.filter(|_| crate::theme::marks_only() && icon.is_none()).map(|tint| {
+                .children(tint.filter(|_| marked && icon.is_none()).map(|tint| {
                     div()
                         .absolute()
                         .top(set.caps_centre - px(3.))
