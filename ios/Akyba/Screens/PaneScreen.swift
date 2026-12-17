@@ -67,11 +67,17 @@ struct PaneScreen: View {
                         // links and buttons in it still get their own taps.
                         .simultaneousGesture(TapGesture().onEnded { if writing { writing = false } })
                 } else {
-                    TerminalSurface(pane: model.paneID, session: session, palette: theme.palette) { typed in
-                        explained { session.type(typed, into: model.paneID) }
-                    }
+                    VStack(spacing: 0) {
+                        // Says why it's the terminal, so it doesn't look broken.
+                        if chatUnavailable {
+                            BannerLine(banner: .init(icon: "square-terminal", words: String(localized: "The conversation hasn't come from \(session.macName ?? session.mac.name) yet, so this is the agent's terminal."), tint: .quiet))
+                        }
+                        TerminalSurface(pane: model.paneID, session: session, palette: theme.palette) { typed in
+                            explained { session.type(typed, into: model.paneID) }
+                        }
                         .padding(Spacing.iconGap)
-                        .panel(ring: ring(pane?.state))
+                    }
+                    .panel(ring: ring(pane?.state))
                 }
             }
             .id(model.paneID)
@@ -169,9 +175,9 @@ struct PaneScreen: View {
             if draft == "/", pane?.agent != nil { session.askCommands(model.paneID) }
         }
         .task(id: model.paneID) {
-            chatUnavailable = false
-            try? await Task.sleep(for: .seconds(6))
-            if session.conversations[model.paneID] == nil, session.status == .connected { chatUnavailable = true }
+            chatWaitedOut = false
+            try? await Task.sleep(for: ChatFallback.wait)
+            if session.status == .connected { chatWaitedOut = true }
         }
         .onChange(of: session.openedURL) { _, url in
             guard let url else { return }
@@ -266,8 +272,13 @@ struct PaneScreen: View {
     @State private var dropping = false
     @State private var notice = SendingNotice()
     @State private var agentsShown: Subagent?
-    /// The Mac didn't answer for the conversation (an older Akyba): the terminal instead.
-    @State private var chatUnavailable = false
+    /// The conversation hadn't come by `ChatFallback.wait` after the pane opened.
+    @State private var chatWaitedOut = false
+    /// The Mac didn't send the conversation in time (an older Akyba never does): the terminal
+    /// meanwhile, until it comes.
+    private var chatUnavailable: Bool {
+        ChatFallback.showsTerminal(agent: session.pane(model.paneID)?.agent != nil, arrived: session.conversations[model.paneID] != nil, waitedOut: chatWaitedOut)
+    }
     @State private var picking = false
     @State private var importing = false
     @State private var shooting = false

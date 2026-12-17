@@ -46,6 +46,10 @@ nonisolated enum Scripted {
     static var asksNothing: Bool { word("akybaAskNothing") == "YES" }
     static var notice: Bool { word("akybaShowNotice") == "YES" }
     static var draft: String? { word("akybaDraft") }
+    /// A pane link to follow a few seconds after launch, as a notification's tap does.
+    static var link: URL? { word("akybaOpenLink").flatMap(URL.init(string:)) }
+    /// How many seconds the demo Mac takes to send a conversation, as a long session's can.
+    static var slowChat: Int? { word("akybaSlowChat").flatMap(Int.init) }
     static var tickets: Bool { word("akybaFakeTickets") != nil }
     /// How reading the issues and the pull requests goes, instead of well.
     static var ticketsRead: Reading? { word("akybaFakeTickets").flatMap(Reading.init(rawValue:)) }

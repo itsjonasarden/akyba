@@ -223,6 +223,19 @@ actor DemoMac: MacLink {
     // MARK: Making things up
 
     private func sendConversation(_ pane: String) {
+        #if DEBUG
+        if let seconds = Scripted.slowChat {
+            Task {
+                try? await Task.sleep(for: .seconds(seconds))
+                self.sendConversationNow(pane)
+            }
+            return
+        }
+        #endif
+        sendConversationNow(pane)
+    }
+
+    private func sendConversationNow(_ pane: String) {
         // The first pane asks whether it may run its tests.
         let made = DemoWork.of(pane).conversation(in: pane, asking: pane == "demo-1")
         var chat = Conversation(pane: pane, agent: agent(of: pane) ?? .claude, turns: made.turns + (said[pane] ?? []), earlier: nil, truncatedTurns: [])
