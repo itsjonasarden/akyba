@@ -30,17 +30,18 @@ Show or hide:
 
 Agents:
 
-| Keys | Does                                   |
-| ---- | -------------------------------------- |
-| ⇧⌘N  | New agent, in a worktree of its own    |
-| ⇧⌘I  | New agent on one of your issues        |
-| ⌥↩   | In New agent: start the other agent    |
-| ⇧⌘A  | Jump to the next agent that needs you  |
-| ⇧⌘R  | Search sessions and resume one         |
-| ⇧⌘B  | Best of N: one task, several agents    |
-| ⇧⌘M  | Send to several agents                 |
-| ⇧⌘C  | Compare attempts                       |
-| ⇧⌘P  | Command palette: every command by name |
+| Keys | Does                                    |
+| ---- | --------------------------------------- |
+| ⇧⌘N  | New agent, in a worktree of its own     |
+| ⇧⌘I  | New agent on one of your issues         |
+| ⌥↩   | In New agent: start the other agent     |
+| ⇧⌘A  | Jump to the next agent that needs you   |
+| ⇧⌘R  | Search sessions and resume one          |
+| ⇧⌘B  | Best of N: one task, several agents     |
+| ⇧⌘M  | Send to several agents                  |
+| ⇧⌘C  | Compare attempts                        |
+| ⌥⌘T  | The pane's terminal or its conversation |
+| ⇧⌘P  | Command palette: every command by name  |
 
 Moving around:
 

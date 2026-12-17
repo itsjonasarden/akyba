@@ -41,11 +41,15 @@ pub fn decided(action: &str) -> Option<OnLinked> {
         | "NextAttention" | "ShowWaiting" | "SendToSeveral" | "ShowRoutines" | "SearchSessions" | "ShowSimulator"
         // Akyba itself.
         | "OpenProject" | "OpenSettings" | "ConnectPhone" | "LinkMac" | "Quit" | "CheckForUpdates" | "ShowShortcuts"
-        | "ShowWhatsNew" | "TakeTour" | "GettingStarted" | "OpenDocs" | "ReportProblem" => OnLinked::App,
+        | "ShowWhatsNew" | "TakeTour" | "GettingStarted" | "OpenDocs" | "ReportProblem"
+        // How every pane with an agent shows it.
+        | "UseConversations" | "UseTerminals" => OnLinked::App,
         "SplitRight" | "SplitDown" | "EvenOutPanes" | "GoToFile" | "ShowHistory" | "ShowSchema" | "ShowLineage"
         | "ShowProblems" | "SetUpWorktree" | "StartApp" | "CreateRecipe" | "ShowWorktrees" | "CleanUpWorktrees"
         | "ShowRepoInFinder" | "RunCheck" | "EditPrBody" | "SendFailedChecks" | "SendReviewComments"
-        | "OpenPullRequest" | "ShowPictures" | "ChooseSimulator" | "ShowPreview" | "ShowContext" | "TeachRepo" => {
+        | "OpenPullRequest" | "ShowPictures" | "ChooseSimulator" | "ShowPreview" | "ShowContext" | "TeachRepo"
+        // A linked Mac's panes show their terminals.
+        | "SwitchPaneView" => {
             OnLinked::Off
         }
         _ => return None,

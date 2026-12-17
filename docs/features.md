@@ -41,6 +41,22 @@ Akyba runs [Claude Code](https://claude.com/claude-code) and
 
 Each pane shows whether its agent is working, waiting for you, done or failed.
 
+- **Terminal or conversation**: a pane with an agent shows its terminal, as the agent draws it, or
+  its conversation, formatted from the agent's own record, as the iPhone shows it: what you said,
+  the agent's answers in Markdown (selectable), and its steps as one quiet line each (a file read,
+  an edit with the lines it adds and removes, a command), the first of a long run folded behind
+  "N earlier steps"; a click on a step with output or a diff opens it. A long session opens at its
+  end, with Show earlier. Under it, what the agent asks: a permission or a question with its own
+  answers as buttons (Yes and No when none can be read), a failed turn with Try again, or, when it
+  waits on something only its terminal shows (a login, a menu of its own), a line that says so with
+  Show terminal. The message box types into the terminal: Return sends, Shift-Return starts a new
+  line, the paperclip attaches files (a picture is attached as the agent attaches a pasted one), and
+  while the agent works an empty box has Stop. The terminal keeps running underneath, and the pane's
+  rings, states and counts are the same in both. One setting for every pane and every agent
+  (Settings → Agents, View → Agents as Conversations or as Terminals); ⌥⌘T, the pane's ⋯ (Show the
+  terminal, Show the conversation) and Pane → Show Terminal or Conversation switch one pane. Claude
+  Code, Codex and Antigravity alike; a shell always shows its terminal.
+
 - A pane's square says where its agent is: **blue** working, **orange** needs you, **green** done
   and not looked at yet, **grey** done and seen. A pane that needs you rings orange, one that's done
   rings green, until you type or click in it (a turn that ends in the pane you're in, with Akyba in

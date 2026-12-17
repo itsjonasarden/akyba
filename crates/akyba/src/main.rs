@@ -15,6 +15,7 @@ mod cleanup_view;
 mod clickup;
 mod clone_view;
 mod context_view;
+mod conversation_view;
 mod dock;
 mod editor_view;
 mod files_view;
@@ -96,8 +97,8 @@ use crate::workspace::{
     OpenProject, OpenSettings, OpenTicketPicker, Paste, PreviousGroup, PreviousTab, RunCheck, SaveFile, SearchSessions,
     SendToSeveral, SetUpWorktree, ShowContext, ShowHistory, ShowLineage, ShowPictures, ShowPreview, ShowProblems,
     ShowPullRequests, ShowRepoInFinder, ShowRoutines, ShowSchema, ShowSimulator, ShowWaiting, ShowWorktrees, SplitDown,
-    SplitRight, StartApp, StartOnIssue, TeachRepo, TextBigger, TextReset, TextSmaller, ToggleEditor, ToggleGridScroll,
-    ToggleMaximize, TogglePullRequests, ToggleSidebar, ToggleTickets,
+    SplitRight, StartApp, StartOnIssue, SwitchPaneView, TeachRepo, TextBigger, TextReset, TextSmaller, ToggleEditor,
+    ToggleGridScroll, ToggleMaximize, TogglePullRequests, ToggleSidebar, ToggleTickets, UseConversations, UseTerminals,
 };
 
 actions!(akyba, [Quit, CheckForUpdates]);
@@ -154,6 +155,8 @@ pub fn set_menus(cx: &mut App) {
 }
 
 /// The menu bar's menus. A line is off while nothing in the window in front takes its action.
+// One list, read top to bottom as the menu bar shows it: split, it would be harder to follow.
+#[allow(clippy::too_many_lines)]
 pub fn menus() -> Vec<Menu> {
     vec![
         Menu::new("Akyba").items([
@@ -182,6 +185,7 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("Next Pane", NextTab),
             MenuItem::action("Previous Pane", PreviousTab),
             MenuItem::action("Maximise Pane", ToggleMaximize),
+            MenuItem::action("Show Terminal or Conversation", SwitchPaneView),
             MenuItem::action("Even Out Panes", EvenOutPanes),
             MenuItem::action("Scroll Panes Sideways", ToggleGridScroll),
             MenuItem::action("Next Agent Needing You", NextAttention),
@@ -238,6 +242,9 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("Toggle Editor", ToggleEditor),
             MenuItem::action("Toggle Side Panel", ToggleTickets),
             MenuItem::action("Pull Requests", TogglePullRequests),
+            MenuItem::separator(),
+            MenuItem::action("Agents as Conversations", UseConversations),
+            MenuItem::action("Agents as Terminals", UseTerminals),
             MenuItem::separator(),
             MenuItem::action("Bigger Text", TextBigger),
             MenuItem::action("Smaller Text", TextSmaller),

@@ -12,8 +12,8 @@ use crate::workspace::{
     FocusPane2, FocusPane3, FocusPane4, FocusPane5, FocusPane6, FocusPane7, FocusPane8, FocusPane9, FocusRight,
     FocusUp, GoToFile, NewTab, NextAttention, NextGroup, NextTab, OpenProject, OpenSettings, OpenTicketPicker,
     PreviousGroup, PreviousTab, SaveFile, SearchSessions, SendToSeveral, ShowHistory, ShowRoutines, ShowWorktrees,
-    SplitDown, SplitRight, StartOnIssue, TextBigger, TextReset, TextSmaller, ToggleEditor, ToggleGridScroll,
-    ToggleMaximize, TogglePullRequests, ToggleSidebar, ToggleTickets,
+    SplitDown, SplitRight, StartOnIssue, SwitchPaneView, TextBigger, TextReset, TextSmaller, ToggleEditor,
+    ToggleGridScroll, ToggleMaximize, TogglePullRequests, ToggleSidebar, ToggleTickets,
 };
 
 /// One shortcut a user can change.
@@ -83,6 +83,8 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!("next-group", "Next group", "Moving around", ["cmd-ctrl-down"], NextGroup),
     shortcut!("previous-group", "Previous group", "Moving around", ["cmd-ctrl-up"], PreviousGroup),
     shortcut!("maximize", "Maximise the pane", "Moving around", ["cmd-shift-enter"], ToggleMaximize),
+    // ⌥⌘T: the pane's Terminal, or its conversation; ⇧⌘T reads as reopening a closed tab on a Mac.
+    shortcut!("switch-pane-view", "The agent's terminal or conversation", "Agents", ["cmd-alt-t"], SwitchPaneView),
     shortcut!("history", "History", "No keys by default", [], ShowHistory),
     shortcut!("worktrees", "Worktrees", "No keys by default", [], ShowWorktrees),
     shortcut!("routines", "Automations: agents on a schedule", "No keys by default", [], ShowRoutines),

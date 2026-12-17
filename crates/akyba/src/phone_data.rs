@@ -90,7 +90,7 @@ pub fn diff(
 
 /// Where a session's conversation is: Claude Code's transcript, or the Codex rollout with that id.
 /// Finding a rollout looks through Codex's folders: off the main thread.
-fn conversation_file(session: &SessionFile) -> Option<(PathBuf, Agent)> {
+pub(crate) fn conversation_file(session: &SessionFile) -> Option<(PathBuf, Agent)> {
     match session {
         SessionFile::Claude(path) => Some((path.clone(), Agent::Claude)),
         SessionFile::Antigravity(path) => Some((path.clone(), Agent::Antigravity)),
@@ -159,7 +159,7 @@ pub fn read_ahead(sessions: &[SessionFile], cx: &App) {
 
 /// A conversation's turns, read from its file, and the model that answered last.
 /// Blocks.
-fn read_turns(path: &std::path::Path, agent: Agent) -> (Vec<conversation::Turn>, Option<String>) {
+pub(crate) fn read_turns(path: &std::path::Path, agent: Agent) -> (Vec<conversation::Turn>, Option<String>) {
     if agent == Agent::Claude {
         return claude_turns(path);
     }

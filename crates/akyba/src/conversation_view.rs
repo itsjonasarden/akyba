@@ -1,0 +1,710 @@
+//! Conversation mode's pane: the agent's conversation drawn from its own record (Claude Code's
+//! transcript, a Codex rollout, an Antigravity conversation) rather than its terminal, as the phone
+//! draws it: what you said, the agent's answers in Markdown, its steps as quiet one-line rows. Under
+//! it, what the agent asks of you, answered with buttons, and a message box that types into the
+//! terminal, which keeps running underneath. Whatever can't be answered here says so and shows
+//! the terminal.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use akyba_core::agent_state::AgentState;
+use akyba_core::agents::Agent;
+use akyba_core::conversation_view::{self as shape, Ask, GroupKind};
+use akyba_core::layout::TabId;
+use akyba_core::phone::conversation::{self, Turn};
+use akyba_core::phone::protocol;
+use akyba_design::{color, icon, radius, shadow, space, text, tone};
+use akyba_terminal::view::{TerminalView, TerminalViewEvent};
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::{
+    AnyElement, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, PathPromptOptions, Render, ScrollHandle, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+};
+
+use crate::chrome;
+use crate::theme::TypeScale as _;
+use crate::theme::{self, len};
+use crate::workspace::{SessionFile, Workspace};
+
+/// How often a followed conversation's file is looked at, as the phone follows one.
+const FOLLOW_EVERY: Duration = Duration::from_millis(500);
+/// How many runs of turns show at first, and how many more each "Show earlier" adds: a long
+/// session opens at its end without laying out all of it.
+const PAGE: usize = 60;
+/// How close to the end the conversation must be scrolled to keep following new turns.
+const FOLLOWING_SLACK: f32 = 48.; // off-scale: about two lines of text
+/// How long a picture's paste takes to settle before the next, as the phone waits: an agent still
+/// attaching a picture drops what's typed meanwhile.
+const PICTURE_SETTLES: Duration = Duration::from_millis(1200);
+const PASTE_SETTLES: Duration = Duration::from_millis(200);
+
+/// What a pane in conversation mode shows, or onboarding's sample of it.
+pub struct ConversationView {
+    /// The pane, its terminal and its window; none for a sample.
+    pane: Option<(TabId, Entity<TerminalView>, WeakEntity<Workspace>)>,
+    turns: Vec<Turn>,
+    /// The conversation's file has been looked at once: until then it's being read.
+    read: bool,
+    /// Runs of steps opened past their first few, by their first turn's id.
+    open_runs: HashSet<String>,
+    /// Steps showing their output or diff, by id.
+    expanded: HashSet<String>,
+    shown_groups: usize,
+    scroll: ScrollHandle,
+    composer: Entity<TextareaState>,
+    /// Files to send with the next message, in the order they were added.
+    attached: Vec<PathBuf>,
+    following: Option<Task<()>>,
+    _composer: Subscription,
+}
+
+impl ConversationView {
+    /// The conversation of `tab`'s agent, followed while the view lives.
+    pub fn new(
+        tab: TabId,
+        terminal: Entity<TerminalView>,
+        workspace: WeakEntity<Workspace>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let follow = Self::follow(tab, workspace.clone(), cx);
+        let mut view = Self::with(Vec::new(), window, cx);
+        view.pane = Some((tab, terminal, workspace));
+        view.following = Some(follow);
+        view
+    }
+
+    fn with(turns: Vec<Turn>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let composer = cx.new(|cx| {
+            TextareaState::new(window, cx).placeholder("Write to the agent").auto_grow(1, 6).submit_on_enter(true)
+        });
+        // Return sends; Shift-Return starts a new line. Writing here is using the pane, as typing in
+        // its terminal is: a finished turn is seen, and its ring goes.
+        let subscription = cx.subscribe_in(&composer, window, |this, _, event: &InputEvent, window, cx| match event {
+            InputEvent::PressEnter { shift: false, .. } => this.send(window, cx),
+            InputEvent::Focus => this.used(cx),
+            _ => {}
+        });
+        Self {
+            pane: None,
+            turns,
+            read: false,
+            open_runs: HashSet::new(),
+            expanded: HashSet::new(),
+            shown_groups: PAGE,
+            scroll: ScrollHandle::new(),
+            composer,
+            attached: Vec::new(),
+            following: None,
+            _composer: subscription,
+        }
+    }
+
+    /// Reads the conversation's file whenever it changes, off the main thread: a Claude session
+    /// only from where it was last read, so a long one isn't read whole again on every turn.
+    fn follow(tab: TabId, workspace: WeakEntity<Workspace>, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            let mut reader = Reader::default();
+            loop {
+                let Ok(session) = workspace.read_with(cx, |workspace, cx| workspace.phone_reading(tab, cx).1) else {
+                    break;
+                };
+                let (found, back) = cx
+                    .background_spawn(async move {
+                        let found = reader.look(session.as_ref());
+                        (found, reader)
+                    })
+                    .await;
+                reader = back;
+                let alive = this.update(cx, |this, cx| {
+                    if let Some(turns) = found {
+                        this.took(turns, cx);
+                    } else if !this.read {
+                        this.read = true;
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+                cx.background_executor().timer(FOLLOW_EVERY).await;
+            }
+        })
+    }
+
+    /// New turns: shown, and followed when the conversation was scrolled to its end.
+    fn took(&mut self, turns: Vec<Turn>, cx: &mut Context<Self>) {
+        let (offset, end) = (self.scroll.offset().y, self.scroll.max_offset().y);
+        let at_end = -offset >= end - px(FOLLOWING_SLACK);
+        if at_end || !self.read {
+            self.scroll.scroll_to_bottom();
+        }
+        self.turns = turns;
+        self.read = true;
+        cx.notify();
+    }
+
+    /// The message box, for focusing: conversation mode gives it the keys when the pane has focus.
+    pub fn composer_focus(&self, cx: &gpui_kit::App) -> FocusHandle {
+        self.composer.read(cx).focus_handle(cx)
+    }
+
+    fn terminal(&self) -> Option<&Entity<TerminalView>> {
+        self.pane.as_ref().map(|(_, terminal, _)| terminal)
+    }
+
+    fn state(&self, cx: &gpui_kit::App) -> AgentState {
+        self.terminal().map_or(AgentState::Idle, |terminal| terminal.read(cx).state)
+    }
+
+    /// Sends what's written, with the files attached first, into the agent's terminal as typed
+    /// there: each file's path pasted (an agent attaches a pasted picture), then the words, then
+    /// Return once the pastes have settled.
+    fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let words = self.composer.read(cx).value().trim().to_owned();
+        if words.is_empty() && self.attached.is_empty() {
+            return;
+        }
+        let Some(terminal) = self.terminal().cloned() else { return };
+        let mut pastes: Vec<(String, Duration)> = self
+            .attached
+            .drain(..)
+            .map(|path| {
+                let picture = is_picture(&path);
+                let shown = akyba_core::phone::upload::pasted_path(&path.to_string_lossy());
+                (
+                    if picture { shown } else { format!("{shown} ") },
+                    if picture { PICTURE_SETTLES } else { PASTE_SETTLES },
+                )
+            })
+            .collect();
+        if !words.is_empty() {
+            pastes.push((words, PASTE_SETTLES));
+        }
+        self.composer.update(cx, |composer, cx| composer.set_value("", window, cx));
+        self.scroll.scroll_to_bottom();
+        self.used(cx);
+        let terminal = terminal.downgrade();
+        cx.spawn(async move |_, cx| {
+            for (text, settle) in pastes {
+                if terminal.update(cx, |terminal, _| terminal.paste(&text)).is_err() {
+                    return;
+                }
+                cx.background_executor().timer(settle).await;
+            }
+            let _ = terminal.update(cx, |terminal, _| terminal.write(b"\r".to_vec()));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Says the pane was used, as its terminal does when it's typed or clicked in.
+    fn used(&self, cx: &mut Context<Self>) {
+        if let Some(terminal) = self.terminal() {
+            terminal.update(cx, |_, cx| cx.emit(TerminalViewEvent::Used));
+        }
+    }
+
+    /// Stops the agent's turn, as Escape does in its terminal.
+    fn stop(&mut self, cx: &mut Context<Self>) {
+        if let Some(terminal) = self.terminal() {
+            terminal.update(cx, |terminal, _| terminal.write(vec![0x1b]));
+        }
+    }
+
+    /// Asks for files to send with the next message.
+    fn attach(window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Attach".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.attached.extend(paths);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Answers what the agent asks with one of its answers, by key, or Yes or No when none could
+    /// be read: what pressing it in the terminal would do.
+    fn answer(&self, key: Option<&str>, allow: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((tab, _, workspace)) = &self.pane else { return };
+        let tab = *tab;
+        let saying_no = !allow;
+        let _ = workspace.update(cx, |workspace, cx| match key {
+            Some(key) => workspace.choose(tab, key, cx),
+            None => workspace.answer_permission(tab, allow, cx),
+        });
+        // An answer that says no is usually followed by why: the message box has the keys.
+        if saying_no {
+            self.composer.update(cx, |composer, cx| composer.focus(window, cx));
+        }
+    }
+
+    /// Shows the pane's terminal instead (its ⋯, ⌥⌘T).
+    fn show_terminal(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((tab, _, workspace)) = &self.pane else { return };
+        let tab = *tab;
+        let _ = workspace.update(cx, |workspace, cx| workspace.switch_view(tab, window, cx));
+    }
+
+    fn ask(&self, cx: &gpui_kit::App) -> Ask {
+        let Some((tab, _, workspace)) = &self.pane else { return Ask::Nothing };
+        workspace.upgrade().map_or(Ask::Nothing, |workspace| workspace.read(cx).conversation_ask(*tab, cx))
+    }
+}
+
+impl Focusable for ConversationView {
+    fn focus_handle(&self, cx: &gpui_kit::App) -> FocusHandle {
+        self.composer_focus(cx)
+    }
+}
+
+/// Whether a file is a picture an agent attaches when its path is pasted.
+fn is_picture(path: &Path) -> bool {
+    path.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| {
+        matches!(extension.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic")
+    })
+}
+
+/// Where a pane's conversation is, and its turns as last read.
+#[derive(Default)]
+struct Reader {
+    /// Which session was read: a new one (after /clear, a resume) is read from its start.
+    session: Option<String>,
+    file: Option<(PathBuf, Agent)>,
+    seen: Option<SystemTime>,
+    claude: conversation::ClaudeFile,
+}
+
+impl Reader {
+    /// The conversation's turns when its file changed since the last look; none when it didn't.
+    /// Blocks.
+    fn look(&mut self, session: Option<&SessionFile>) -> Option<Vec<Turn>> {
+        let key = session.map(|session| match session {
+            SessionFile::Claude(path) | SessionFile::Antigravity(path) => path.display().to_string(),
+            SessionFile::Codex(id) => id.clone(),
+        });
+        if key != self.session {
+            *self = Self { session: key, ..Self::default() };
+        }
+        // A Codex rollout appears once its first turn is written: looked for until then.
+        if self.file.is_none() {
+            self.file = session.and_then(crate::phone_data::conversation_file);
+        }
+        let (path, agent) = self.file.as_ref()?;
+        let modified = std::fs::metadata(path).and_then(|meta| meta.modified()).ok();
+        if modified.is_some() && modified == self.seen {
+            return None;
+        }
+        self.seen = modified;
+        if *agent == Agent::Claude {
+            if self.claude.read(path).is_err() {
+                self.claude = conversation::ClaudeFile::default();
+                return Some(Vec::new());
+            }
+            return Some(self.claude.turns().to_vec());
+        }
+        Some(crate::phone_data::read_turns(path, *agent).0)
+    }
+}
+
+impl Render for ConversationView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let ask = self.ask(cx);
+        let working = self.state(cx) == AgentState::Working;
+        div()
+            .id("conversation")
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(len(space::SPACE_2))
+            .child(self.render_turns(cx))
+            .children(Self::render_ask(ask, cx))
+            .child(self.render_composer(working, cx))
+    }
+}
+
+impl ConversationView {
+    fn render_turns(&self, cx: &mut Context<Self>) -> AnyElement {
+        let groups = shape::groups(&self.turns);
+        let from = groups.len().saturating_sub(self.shown_groups);
+        let mut column =
+            div().flex().flex_col().gap(len(space::SPACE_4)).pr(len(space::SPACE_2)).pb(len(space::SPACE_2));
+        if from > 0 {
+            column = column.child(div().flex().justify_center().child(
+                chrome::button("earlier", "Show earlier", false).on_click(cx.listener(|this, _, _, cx| {
+                    this.shown_groups += PAGE;
+                    cx.notify();
+                })),
+            ));
+        }
+        for group in &groups[from..] {
+            let turns = &self.turns[group.turns.clone()];
+            column = column.child(match group.kind {
+                GroupKind::You => you_turn(&turns[0]),
+                GroupKind::Agent => answer(&turns[0]),
+                GroupKind::Steps => self.render_steps(turns, cx),
+            });
+        }
+        if groups.is_empty() {
+            let words =
+                if self.read { "Nothing said yet. Write to the agent below." } else { "Reading the conversation…" };
+            column =
+                column.child(div().text_scale(text::LABEL).text_color(theme::color(color::INK_FAINT)).child(words));
+        }
+        div()
+            .id("conversation-turns")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(column)
+            .into_any_element()
+    }
+
+    /// A run of steps: an icon and a line each, the first ones folded behind "N earlier steps".
+    fn render_steps(&self, turns: &[Turn], cx: &mut Context<Self>) -> AnyElement {
+        let first = turns[0].id.clone();
+        let folded = shape::folded_steps(turns.len(), self.open_runs.contains(&first));
+        let mut rows = div().flex().flex_col().gap(len(space::SPACE_1));
+        if folded > 0 {
+            let words = if folded == 1 { "1 earlier step".to_owned() } else { format!("{folded} earlier steps") };
+            rows = rows.child(
+                div()
+                    .id(gpui_kit::ElementId::Name(format!("open-{first}").into()))
+                    .flex()
+                    .cursor_pointer()
+                    .text_scale(text::META)
+                    .text_color(theme::color(color::INK_FAINT))
+                    .hover(|style| style.text_color(theme::color(color::INK_MUTED)))
+                    .child(words)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_runs.insert(first.clone());
+                        cx.notify();
+                    })),
+            );
+        }
+        for turn in &turns[folded..] {
+            rows = rows.child(self.render_step(turn, cx));
+        }
+        rows.into_any_element()
+    }
+
+    fn render_step(&self, turn: &Turn, cx: &mut Context<Self>) -> AnyElement {
+        let call = turn.call.as_ref();
+        let status = call.map_or("ok", |call| call.status);
+        let tint = match status {
+            "running" => color::BLUE,
+            "error" => color::RED,
+            _ => color::INK_FAINT,
+        };
+        let expanded = self.expanded.contains(&turn.id);
+        let has_more = call
+            .is_some_and(|call| !call.diff.is_empty() || call.output.as_ref().is_some_and(|output| !output.is_empty()));
+        let mono = |words: String, ink| {
+            div()
+                .font_family(akyba_design::font::MONO)
+                .text_scale(text::META)
+                .text_color(theme::color(ink))
+                .child(words)
+        };
+        let id = turn.id.clone();
+        let line = div()
+            .id(gpui_kit::ElementId::Name(format!("step-{}", turn.id).into()))
+            .flex()
+            .items_center()
+            .gap(len(space::SPACE_2))
+            .min_w_0()
+            .when(has_more, |line| {
+                line.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.expanded.remove(&id) {
+                        this.expanded.insert(id.clone());
+                    }
+                    cx.notify();
+                }))
+            })
+            .child(chrome::icon(
+                shape::step_icon(call.map_or("", |call| call.tool.as_str())),
+                icon::SM,
+                theme::color(tint),
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .when(!expanded, gpui_kit::Styled::truncate)
+                    .font_family(akyba_design::font::MONO)
+                    .text_scale(text::META)
+                    .text_color(theme::color(if status == "error" { color::RED } else { color::INK_MUTED }))
+                    .child(turn.text.clone()),
+            )
+            .children(call.and_then(|call| Some((call.added?, call.removed?))).map(|(added, removed)| {
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap(len(space::SPACE_1))
+                    .child(mono(format!("+{added}"), color::TERM_GREEN))
+                    .child(mono(format!("−{removed}"), color::TERM_RED))
+            }));
+        let mut step = div().flex().flex_col().gap(len(space::SPACE_1)).child(line);
+        if expanded && let Some(call) = call {
+            if !call.diff.is_empty() {
+                let mut lines = div().flex().flex_col().py(len(space::SPACE_1)).bg(theme::tone(tone::PRESSED));
+                for line in &call.diff {
+                    let (ink, mark) = match line.kind {
+                        "added" => (color::TERM_GREEN, "+"),
+                        "removed" => (color::TERM_RED, "−"),
+                        _ => (color::INK_MUTED, " "),
+                    };
+                    lines =
+                        lines.child(div().px(len(space::SPACE_2)).child(mono(format!("{mark} {}", line.text), ink)));
+                }
+                step = step.child(lines);
+            }
+            if let Some(output) = call.output.as_ref().filter(|output| !output.is_empty()) {
+                step = step.child(
+                    div()
+                        .p(len(space::SPACE_2))
+                        .bg(theme::tone(tone::PRESSED))
+                        .child(mono(output.clone(), color::INK_BODY)),
+                );
+            }
+        }
+        step.into_any_element()
+    }
+
+    /// What the agent asks of you, in an orange ring as a pane that needs you has: its answers in
+    /// its words, Yes and No for a permission whose answers couldn't be read, a question answered
+    /// in the message box, a failed turn with Try again, or what only the terminal can show.
+    fn render_ask(ask: Ask, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (ring, body): (_, AnyElement) = match ask {
+            Ask::Nothing => return None,
+            Ask::Permission { text, choices } | Ask::Question { text, choices } if !choices.is_empty() => {
+                (shadow::GLOW_NEEDS_YOU, Self::render_answers(&text, &choices, cx))
+            }
+            Ask::Permission { text, .. } => {
+                let yes = chrome::button("answer-yes", "Yes", false)
+                    .on_click(cx.listener(|this, _, window, cx| this.answer(None, true, window, cx)));
+                let no = chrome::button("answer-no", "No", false)
+                    .on_click(cx.listener(|this, _, window, cx| this.answer(None, false, window, cx)));
+                (
+                    shadow::GLOW_NEEDS_YOU,
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(len(space::SPACE_3))
+                        .child(asked(text))
+                        .child(chrome::button_group(space::SPACE_2, [yes, no]))
+                        .into_any_element(),
+                )
+            }
+            Ask::Question { text, .. } => (
+                shadow::GLOW_NEEDS_YOU,
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(len(space::SPACE_1))
+                    .child(asked(text))
+                    .child(said("Answer in the message box below."))
+                    .into_any_element(),
+            ),
+            Ask::Failed(words) => {
+                let words = if words.is_empty() { "The turn failed.".to_owned() } else { words };
+                let again =
+                    chrome::button("try-again", "Try again", true).on_click(cx.listener(|this, _, window, cx| {
+                        this.composer.update(cx, |composer, cx| composer.set_value("Try again.", window, cx));
+                        this.send(window, cx);
+                    }));
+                (
+                    shadow::GLOW_NEEDS_YOU,
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(len(space::SPACE_3))
+                        .child(asked(words))
+                        .child(again)
+                        .into_any_element(),
+                )
+            }
+            Ask::Terminal => {
+                let show = chrome::button("show-terminal", "Show terminal", true)
+                    .tooltip(chrome::tip_for("Show the terminal", crate::workspace::SwitchPaneView))
+                    .on_click(cx.listener(|this, _, window, cx| this.show_terminal(window, cx)));
+                (
+                    shadow::GLOW_NEEDS_YOU,
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(len(space::SPACE_3))
+                        .child(asked("It's waiting on something only its terminal shows.".to_owned()))
+                        .child(show)
+                        .into_any_element(),
+                )
+            }
+        };
+        // As tall as what it asks, under the conversation.
+        Some(
+            chrome::ringed_panel(chrome::glow_color(ring))
+                .h_auto()
+                .flex_none()
+                .p(len(space::SPACE_3))
+                .child(body)
+                .into_any_element(),
+        )
+    }
+
+    /// The question, then one answer a row in the agent's words.
+    fn render_answers(text: &str, choices: &[protocol::Choice], cx: &mut Context<Self>) -> AnyElement {
+        let mut rows = div().flex().flex_col().gap(len(space::SPACE_1));
+        for (index, choice) in choices.iter().enumerate() {
+            let key = choice.key.clone();
+            let saying_no = choice.label.to_lowercase().starts_with("no");
+            rows = rows.child(
+                chrome::button(("answer", index as u64), choice.label.clone(), false)
+                    .w_full()
+                    .on_click(cx.listener(move |this, _, window, cx| this.answer(Some(&key), !saying_no, window, cx))),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(len(space::SPACE_3))
+            .when(!text.is_empty(), |column| column.child(asked(text.to_owned())))
+            .child(rows)
+            .into_any_element()
+    }
+
+    /// The message box: the files to send above it, the paperclip, the words, and send (faint until
+    /// there's something to send), or stop while the agent works.
+    fn render_composer(&self, working: bool, cx: &mut Context<Self>) -> AnyElement {
+        let written = !self.composer.read(cx).value().trim().is_empty() || !self.attached.is_empty();
+        let attached = (!self.attached.is_empty()).then(|| {
+            let mut chips =
+                div().flex().flex_wrap().gap(len(space::SPACE_1)).px(len(space::SPACE_2)).pt(len(space::SPACE_2));
+            for (index, path) in self.attached.iter().enumerate() {
+                let name = path
+                    .file_name()
+                    .map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+                chips = chips.child(
+                    chrome::tag(name).flex().items_center().gap(len(space::SPACE_1)).child(
+                        div()
+                            .id(("unattach", index as u64))
+                            .cursor_pointer()
+                            .child(chrome::icon("x", icon::XS, theme::color(color::INK_MUTED)))
+                            .tooltip(chrome::tip("Take the file off"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if index < this.attached.len() {
+                                    this.attached.remove(index);
+                                }
+                                cx.notify();
+                            })),
+                    ),
+                );
+            }
+            chips
+        });
+        let action = if working && !written {
+            chrome::icon_button("stop", "stop", true)
+                .tooltip(chrome::tip("Stop the agent"))
+                .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
+        } else {
+            div()
+                .id("send")
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(len(chrome::CONTROL_HEIGHT))
+                .rounded(theme::corner(radius::RADIUS_SM))
+                .when(written, |button| button.cursor_pointer().hover(|style| style.bg(theme::fill_hover())))
+                .child(chrome::icon(
+                    "return",
+                    icon::MD,
+                    theme::color(if written { color::BLUE } else { color::INK_FAINT }),
+                ))
+                .tooltip(chrome::tip("Send"))
+                .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
+        };
+        let row =
+            div()
+                .flex()
+                .items_center()
+                .gap(len(space::SPACE_1))
+                .p(len(space::SPACE_1))
+                .child(
+                    chrome::icon_button("attach", "paperclip", true)
+                        .tooltip(chrome::tip("Attach files"))
+                        .on_click(cx.listener(|_, _, window, cx| Self::attach(window, cx))),
+                )
+                .child(div().flex_1().min_w_0().child(
+                    Textarea::new(&self.composer).appearance(false).bordered(false).p_0().text_scale(text::BODY),
+                ))
+                .child(action);
+        chrome::panel().h_auto().flex_none().flex().flex_col().children(attached).child(row).into_any_element()
+    }
+}
+
+/// What you wrote, on the pressed tone, to the right; the pictures you gave, as a word each.
+fn you_turn(turn: &Turn) -> AnyElement {
+    div()
+        .flex()
+        .justify_end()
+        .pl(px(space::SPACE_7 * 2.)) // off-scale: the phone's inset for what you said
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(len(space::SPACE_1))
+                .px(len(space::SPACE_3))
+                .py(len(space::SPACE_2))
+                .bg(theme::tone(tone::PRESSED))
+                .text_scale(text::BODY)
+                .text_color(theme::color(color::INK))
+                .child(turn.text.clone())
+                .children((!turn.images.is_empty()).then(|| {
+                    let count = turn.images.len();
+                    let words = if count == 1 { "1 picture".to_owned() } else { format!("{count} pictures") };
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(len(space::SPACE_1))
+                        .text_scale(text::META)
+                        .text_color(theme::color(color::INK_MUTED))
+                        .child(chrome::icon("image", icon::SM, theme::color(color::INK_MUTED)))
+                        .child(words)
+                })),
+        )
+        .into_any_element()
+}
+
+/// The agent's answer, in Markdown, selectable.
+fn answer(turn: &Turn) -> AnyElement {
+    gpui_kit::component::text::TextView::markdown(
+        gpui_kit::ElementId::Name(format!("answer-{}", turn.id).into()),
+        turn.text.clone(),
+    )
+    .selectable(true)
+    .text_scale(text::BODY)
+    .text_color(theme::color(color::INK_BODY))
+    .into_any_element()
+}
+
+/// What's asked, in the ink and weight of a name.
+fn asked(words: String) -> gpui_kit::Div {
+    div().text_scale(text::LABEL).font_weight(FontWeight::MEDIUM).text_color(theme::color(color::INK)).child(words)
+}
+
+fn said(words: &'static str) -> gpui_kit::Div {
+    div().text_scale(text::META).text_color(theme::color(color::INK_MUTED)).child(words)
+}
