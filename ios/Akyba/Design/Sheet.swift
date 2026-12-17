@@ -165,7 +165,7 @@ private struct SheetFrame<Content: View>: View {
                     } else if grabber {
                         Grabber()
                     }
-                    holding(room: room)
+                    holding(room: room, card: card)
                 }
                 .modifier(SheetSurface(card: card))
                 .frame(maxWidth: card ? min(Size.sheetCardWidth, root.size.width - Spacing.edge * 2) : nil)
@@ -201,8 +201,10 @@ private struct SheetFrame<Content: View>: View {
 
     /// What it holds: at its own height from the first frame, up to the room there is; another height
     /// later is moved to.
-    private func holding(room: CGFloat) -> some View {
-        let shown = tall ? room : height.map { min($0, room) }
+    private func holding(room: CGFloat, card: Bool) -> some View {
+        // A tall one fills its room at the bottom of a phone; as a card it's as tall as its list, up
+        // to the room, and the list scrolls past that.
+        let shown = tall ? (card ? nil : room) : height.map { min($0, room) }
         return UpTo(most: room, fixed: shown != nil) {
             if tall {
                 content

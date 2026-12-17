@@ -17,6 +17,8 @@ struct MacScreen: View {
     @State private var naming: Naming?
     /// Every reading of this Mac, from its ⋯.
     @State private var statsShown = false
+    /// Where the stats row is, for the card an iPad opens under it.
+    @State private var statsRow = CGRect.zero
     /// Once, the first time a Mac's panes show: what each part of this screen is. Settings can show it again.
     @AppStorage("tourDone") private var tourDone = false
     @State private var touring = false
@@ -34,6 +36,7 @@ struct MacScreen: View {
         Group {
             if sizeClass == .regular { split } else { column }
         }
+        .overlay { if sizeClass == .regular { StatsCard(shown: $statsShown, row: statsRow, session: session) } }
         .akybaScreen()
         .tour(Self.tourSteps, showing: $touring) { listAt.scrollTo(y: min(max(listOffset + $0, 0), listEnd)) }
         .onChange(of: touring) { _, now in if !now { tourDone = true } }
@@ -375,14 +378,8 @@ extension MacScreen {
                             .panel()
                             .accessibilityLabel(Text("Stats"))
                             .accessibilityHint(String(localized: "Shows every reading"))
-                            // On an iPad, every reading in a popover from the row, as iPad apps do.
-                            .popover(isPresented: Binding { statsShown && sizeClass == .regular } set: { statsShown = $0 }, arrowEdge: .top) {
-                                MacStatsSheet(session: session)
-                                    .frame(width: 440)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .presentationCompactAdaptation(.popover)
-                                    .presentationBackground(theme.palette.surfaceRaised.color)
-                            }
+                            // On an iPad every reading opens in a card under the row (`StatsCard`).
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { statsRow = $0 }
                         }
                         SectionLabel(text: String(localized: "Repositories"))
                             .padding(.top, session.stats == nil ? 0 : Spacing.group - Spacing.between)
@@ -841,5 +838,42 @@ extension EnvironmentValues {
     var shownPaneID: String? {
         get { self[ShownPaneKey.self] }
         set { self[ShownPaneKey.self] = newValue }
+    }
+}
+
+/// Every reading of the Mac, on an iPad: a square card just under the stats row it opened from, as a
+/// popover would stand, in the app's own look. A tap anywhere else closes it.
+private struct StatsCard: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Binding var shown: Bool
+    let row: CGRect
+    let session: MacSession
+
+    var body: some View {
+        GeometryReader { room in
+            let here = room.frame(in: .global)
+            ZStack(alignment: .topLeading) {
+                if shown {
+                    Color.black.opacity(0.001)
+                        .ignoresSafeArea()
+                        .onTapGesture { shown = false }
+                        .accessibilityLabel(Text("Close"))
+                        .accessibilityAddTraits(.isButton)
+                    MacStatsSheet(session: session)
+                        .frame(width: max(row.width, 420))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .background(theme.palette.surfaceRaised.color)
+                        .overlay { Rectangle().strokeBorder(Color.tone(Line.control), lineWidth: 1).allowsHitTesting(false) }
+                        .shadow(color: .black.opacity(0.25), radius: 16, y: 6)
+                        .offset(x: row.minX - here.minX, y: row.maxY - here.minY + Spacing.chip)
+                        .transition(.opacity.combined(with: .offset(y: reduceMotion ? 0 : -6)))
+                        .accessibilityAddTraits(.isModal)
+                        .accessibilityAction(.escape) { shown = false }
+                }
+            }
+            .animation(SoftMotion.animation(reduced: reduceMotion), value: shown)
+        }
+        .ignoresSafeArea(.keyboard)
     }
 }
