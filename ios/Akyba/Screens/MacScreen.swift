@@ -342,7 +342,7 @@ extension MacScreen {
         default:
             // A repo with nothing running still shows, with its +, so an agent can start there.
             if nothingKnown, case .offline(let reason) = session.status {
-                Message(icon: "monitor", tint: theme.palette.inkFaint.color, title: String(localized: "Can't reach \(session.mac.name)"), words: session.unanswered ? String(localized: "Check that it's awake and Akyba is open, with Settings → Phone on. Akyba keeps trying.") : reason) {
+                Message(icon: "monitor", tint: theme.palette.inkFaint.color, title: String(localized: "Can't reach \(session.mac.name)"), words: session.unanswered ? String(localized: "Check that it's awake and Akyba is open, connected in Settings → Devices. Akyba keeps trying.") : reason) {
                     if !session.unanswered, case .needsLogin(let url) = Tailnet.shared.state {
                         Button(String(localized: "Sign in to Tailscale")) { openURL(url) }.buttonStyle(.akybaPrimary)
                     } else {

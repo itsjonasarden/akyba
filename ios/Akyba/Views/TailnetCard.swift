@@ -60,7 +60,7 @@ struct TailnetCard: View {
         case .failed(let reason):
             String(localized: "Tailscale couldn't start: \(reason)")
         default:
-            String(localized: "Akyba reaches your Mac through Tailscale, built in. Sign in once with the account you used in Akyba on your Mac (Settings → Phone).")
+            String(localized: "Akyba reaches your Mac through Tailscale, built in. Sign in once with the account you used in Akyba on your Mac (Settings → Devices).")
         }
     }
 }
