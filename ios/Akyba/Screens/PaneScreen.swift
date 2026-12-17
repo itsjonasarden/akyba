@@ -503,6 +503,14 @@ struct PaneScreen: View {
             entries += work
             entries.append(.separator())
         }
+        // A Mac that runs checks lists them in the pane; one by name, or all of them.
+        if !details.checks.isEmpty {
+            entries.append(.item(.init(icon: "list-checks", title: String(localized: "Run a check")) {
+                menus.showSheet([.header(String(localized: "Run a check"))]
+                    + details.checks.map { check in .item(.init(icon: "square-arrow-right", title: check.name) { session.runCheck(pane.id, check: check.name) }) }
+                    + [.item(.init(icon: "list-checks", title: String(localized: "Run all checks")) { session.runCheck(pane.id, check: nil) })])
+            }))
+        }
         // Closing stops what runs in it, on the Mac: it asks first, with what it costs.
         entries.append(.item(.init(icon: "x", title: String(localized: "Close the pane"), role: .destructive) {
             menus.confirm(String(localized: "Close \(pane.name)?"), words: String(localized: "What runs in it stops on the Mac. Its files stay as they are."), action: String(localized: "Close")) {
@@ -524,7 +532,7 @@ private struct DetailsRow: View {
 
     var body: some View {
         let details = pane.details
-        if details.ticket != nil || details.pullRequest != nil || details.reviewComments > 0 {
+        if details.ticket != nil || details.pullRequest != nil || details.reviewComments > 0 || !details.checks.isEmpty {
             HStack(spacing: Spacing.chip) {
                 if let ticket = details.ticket {
                     Button { openURL(ticket.url) } label: {
@@ -538,6 +546,12 @@ private struct DetailsRow: View {
                     .accessibilityLabel(Text("\(ticket.key), \(ticket.status)"))
                 }
                 Spacer(minLength: 0)
+                // The checks run on the Mac, together in one chip as on the Mac; a tap lists them.
+                if let together = CheckState.together(details.checks) {
+                    MenuButton(accessibilityLabel: CheckChip.label(together)) { checkEntries(details.checks) } label: {
+                        CheckChip(state: together).chip()
+                    }
+                }
                 if let pullRequest = details.pullRequest {
                     // One tap opens it, whatever its checks say: sending failed checks to the agent is in ⋯.
                     Button { openURL(pullRequest.url) } label: { PullRequestMark(pullRequest: pullRequest).chip() }
@@ -1072,5 +1086,53 @@ private struct ConflictsStrip: View {
         .padding(.horizontal, Spacing.edge)
         .padding(.vertical, Spacing.between)
         .panel(ring: theme.palette.orange.color)
+    }
+}
+
+extension DetailsRow {
+    /// Each check and how it went; a failed one goes to the agent from here.
+    fileprivate func checkEntries(_ checks: [CheckRun]) -> [Menus.Entry] {
+        [.header(String(localized: "Checks"))] + checks.map { check in
+            let look = CheckChip.look(check.state, palette: theme.palette)
+            if check.state == .failed {
+                return .item(.init(icon: look.icon, iconTint: look.tint, title: check.name, detail: String(localized: "Send to the agent")) { session.sendCheckFailure(pane.id, check: check.name) })
+            }
+            return .info(title: check.name, words: check.state == .running ? String(localized: "Running") : String(localized: "Passed"))
+        }
+    }
+}
+
+/// A pane's checks together: a red cross when one failed, the working mark while one runs, else a
+/// green tick.
+private struct CheckChip: View {
+    @Environment(\.theme) private var theme
+    let state: CheckState
+
+    static func look(_ state: CheckState, palette: Palette) -> (icon: String, tint: Color) {
+        switch state {
+        case .failed: ("square-x", palette.red.color)
+        case .running: ("square-dot", palette.blue.color)
+        case .passed: ("square-check", palette.green.color)
+        }
+    }
+
+    static func label(_ state: CheckState) -> String {
+        switch state {
+        case .failed: String(localized: "Checks, one failed")
+        case .running: String(localized: "Checks, running")
+        case .passed: String(localized: "Checks passed")
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: Spacing.between) {
+            if state == .running {
+                StateMark(state: .working)
+            } else {
+                let look = Self.look(state, palette: theme.palette)
+                AkybaIcon(name: look.icon, size: IconSize.inline).foregroundStyle(look.tint)
+            }
+            Text("Checks").foregroundStyle(theme.palette.inkMuted.color).lineLimit(1)
+        }
     }
 }

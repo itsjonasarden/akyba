@@ -612,6 +612,10 @@ final class MacSession {
         send(.sendCheckFailure(pane: pane, check: check))
     }
 
+    func runCheck(_ pane: String, check: String?) {
+        send(.runCheck(pane: pane, check: check))
+    }
+
     func newPane(in repo: String, agent: Agent?, group: String? = nil, account: String? = nil) {
         send(.newPane(repo: repo, agent: agent, group: group, account: account))
     }

@@ -19,6 +19,8 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     case fixCI(pane: String)
     case sendReviewComments(pane: String)
     case sendCheckFailure(pane: String, check: String)
+    /// Runs a check in the pane's checkout on the Mac, by its name, or all of them without one.
+    case runCheck(pane: String, check: String?)
     /// A new pane in a repo, in one of its groups when `group` says which (none is Ungrouped).
     case newPane(repo: String, agent: Agent?, group: String? = nil, account: String? = nil)
     /// Makes a group in a repo, and moves `pane` into it when one is given.
@@ -140,6 +142,10 @@ nonisolated extension PhoneMessage: Encodable {
             try container.encode("send_check_failure", forKey: .type)
             try container.encode(pane, forKey: .pane)
             try container.encode(check, forKey: .check)
+        case .runCheck(let pane, let check):
+            try container.encode("run_check", forKey: .type)
+            try container.encode(pane, forKey: .pane)
+            try container.encodeIfPresent(check, forKey: .check)
         case .newPane(let repo, let agent, let group, let account):
             try container.encode("new_pane", forKey: .type)
             try container.encode(repo, forKey: .repo)
@@ -808,6 +814,15 @@ nonisolated enum CheckState: String, Decodable, Equatable, Sendable {
     case passed
     case running
     case failed
+
+    /// What a pane's checks say together, as the Mac's chip does: a failed one wins over one still
+    /// running, which wins over passed; nil without checks.
+    static func together(_ checks: [CheckRun]) -> CheckState? {
+        let states = Set(checks.map(\.state))
+        if states.contains(.failed) { return .failed }
+        if states.contains(.running) { return .running }
+        return states.isEmpty ? nil : .passed
+    }
 }
 
 /// Uncommitted changes, or everything since the branch left its base: the Changes tab's two views.

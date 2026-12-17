@@ -343,6 +343,7 @@ actor DemoMac: MacLink {
              "details": [
                  "ticket": ["key": "ABC-123", "title": "Retry failed uploads", "status": "In progress", "status_color": "#4194f6", "url": link],
                  "pull_request": ["number": 166, "title": "Retry failed uploads", "url": link, "state": "open", "checks": "failed", "failed": ["test"]],
+                 "checks": [["name": "test", "state": "failed"], ["name": "lint", "state": "passed"]],
              ].merging(madeUpLimit) { $1 }],
             ["id": "demo-2", "repo": "/demo/acme-web", "name": "Flaky login test", "state": "working", "agent": "claude", "group": "/demo/acme-web/sign-in", "details": [String: Any]()],
             ["id": "demo-3", "repo": "/demo/acme-api", "name": "Upgrade to React 19", "state": "your_turn", "agent": "codex",
