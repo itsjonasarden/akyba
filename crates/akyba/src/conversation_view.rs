@@ -476,6 +476,8 @@ enum Shown {
 
 /// How tall a picture shows in a turn, as the phone's are.
 const PICTURE_HEIGHT: f32 = 96.; // off-scale: a thumbnail, not a control
+/// A list row's own edge before its padding, which the question's words line up past.
+const ROW_EDGE: f32 = 1.; // off-scale: measured at 2x
 /// How far a label's capitals sit below the top of its line box.
 const ASKED_LEADING: f32 = 4.; // off-scale: measured at 2x
 /// How far the message box's words sit in from the box beside the paperclip: the text field's own
@@ -852,7 +854,7 @@ impl ConversationView {
             .flex_col()
             .gap(len(space::SPACE_3))
             // The question's words start where the answers' do.
-            .when(!text.is_empty(), |column| column.child(asked(text.to_owned()).px(len(space::SPACE_2))))
+            .when(!text.is_empty(), |column| column.child(asked(text.to_owned()).px(px(space::SPACE_2 + ROW_EDGE))))
             .child(rows)
             .into_any_element()
     }
