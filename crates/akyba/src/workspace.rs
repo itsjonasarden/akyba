@@ -260,6 +260,8 @@ pub enum PhoneAction {
     FixCi,
     SendReviewComments,
     SendCheckFailure(String),
+    /// Runs a check in the pane's checkout by its name, or all of them.
+    RunCheck(Option<String>),
     /// Asks the agent in the pane's checkout (or a new one) to resolve its conflicts, with this.
     ResolveConflicts(String),
     /// Carries on on another account of the same agent, by its id.
@@ -761,6 +763,9 @@ struct CheckRun {
     command: String,
     log: PathBuf,
     outcome: Option<checks::Outcome>,
+    /// Still news, so its pane's header shows it: until the agent changes files or the next check
+    /// starts, and a passed one until you type in the pane.
+    shown: bool,
 }
 
 /// An agent's turn, saved before and after (`akyba_core::snapshot`), so its files can go back.
@@ -816,6 +821,8 @@ enum OpenMenu {
     RemotePane(u64),
     /// Which simulator a pane's agent may use, from its ⋯ or its simulator chip.
     Simulator(CellId),
+    /// The checks run in a pane's checkout, from their chip in its header.
+    Checks(CellId),
 }
 
 /// More ways to start agents, under New agent's arrow; from a pull request when `gh` is signed in.
@@ -4426,6 +4433,13 @@ impl Workspace {
                     };
                     // A turn that ends without its start saved has nothing to go back to.
                     turn.after = saved.or_else(|| Some(Snapshot { commit: String::new(), tree: String::new() }));
+                    // The agent changed files: the checks run before say nothing about them now.
+                    let changed = (!turn.files.is_empty()).then(|| turn.checkout.clone());
+                    if let Some(runs) = changed.and_then(|checkout| this.check_runs.get_mut(&checkout)) {
+                        for run in runs.iter_mut() {
+                            run.shown = false;
+                        }
+                    }
                 }
                 cx.notify();
             });
@@ -5058,7 +5072,20 @@ impl Workspace {
             );
         }
         let runs = checkout.and_then(|checkout| self.check_runs.get(&checkout.root));
-        for run in runs.into_iter().flatten().rev().take(3) {
+        facts.extend(self.check_facts(tab, runs.into_iter().flatten().rev().take(3), cx));
+        facts
+    }
+
+    /// Checks run, a line each: how it went, opening its log, and for a failed one a line that
+    /// sends what it failed on to the agent in `tab`.
+    fn check_facts<'a>(
+        &self,
+        tab: TabId,
+        runs: impl Iterator<Item = &'a CheckRun>,
+        cx: &mut Context<Self>,
+    ) -> Vec<menu::Fact> {
+        let mut facts = Vec::new();
+        for run in runs {
             let (name, tint, words) = match &run.outcome {
                 None => ("circle-dot", color::BLUE, "running".to_owned()),
                 Some(outcome) if outcome.passed() => {
@@ -6659,6 +6686,14 @@ impl Workspace {
                     self.report_attention(window, cx);
                     cx.notify();
                 }
+                // A check that passed has been seen once you carry on in its pane.
+                let runs = self.checkouts.get(&tab).and_then(|checkout| self.check_runs.get_mut(&checkout.root));
+                for run in runs.into_iter().flatten() {
+                    if run.shown && run.outcome.as_ref().is_some_and(checks::Outcome::passed) {
+                        run.shown = false;
+                        cx.notify();
+                    }
+                }
             }
             TerminalViewEvent::PullRequestLinked => self.refresh_checkouts(cx),
             // Only a linked Mac's terminal hands them over; `machines` sends them.
@@ -6999,8 +7034,10 @@ impl Workspace {
             .get(&tab)
             .and_then(|checkout| self.check_runs.get(&checkout.root))
             .map(|runs| {
+                // As the pane's header shows them: while they're news.
                 runs.iter()
                     .rev()
+                    .filter(|run| run.shown)
                     .map(|run| protocol::CheckRun {
                         name: run.name.clone(),
                         state: match &run.outcome {
@@ -7072,6 +7109,21 @@ impl Workspace {
                     self.send_check_failure(tab, &name, window, cx);
                 }
                 failed
+            }
+            PhoneAction::RunCheck(name) => {
+                let Some(checkout) = self.checkouts.get(&tab).map(|checkout| checkout.root.clone()) else {
+                    return false;
+                };
+                let Ok((recipe, _)) = recipe::for_checkout(&checkout) else { return false };
+                let picked: Vec<(String, String)> = recipe
+                    .checks
+                    .into_iter()
+                    .filter(|(check, _)| name.as_ref().is_none_or(|name| name == check))
+                    .collect();
+                for (check, command) in &picked {
+                    self.run_check(&checkout, check.clone(), command.clone(), cx);
+                }
+                !picked.is_empty()
             }
         }
     }
@@ -7267,8 +7319,21 @@ impl Workspace {
             return;
         };
         let runs = self.check_runs.entry(checkout.to_owned()).or_default();
+        // The next check, once those shown have ended: theirs is old news. Started together, they
+        // show together.
+        if runs.iter().filter(|run| run.shown).all(|run| run.outcome.is_some()) {
+            for run in runs.iter_mut() {
+                run.shown = false;
+            }
+        }
         runs.retain(|run| run.name != name);
-        runs.push(CheckRun { name: name.clone(), command: command.clone(), log: log.clone(), outcome: None });
+        runs.push(CheckRun {
+            name: name.clone(),
+            command: command.clone(),
+            log: log.clone(),
+            outcome: None,
+            shown: true,
+        });
         cx.notify();
         let checkout = checkout.to_owned();
         cx.spawn(async move |this, cx| {
@@ -7365,6 +7430,60 @@ impl Workspace {
         let Some(outcome) = &run.outcome else { return };
         let message = checks::failure_message(&run.name, &run.command, outcome, &run.log);
         self.send_to_agent(&checkout, &message, window, cx);
+    }
+
+    /// The checks a pane's header shows: those run in its checkout that are still news, oldest first.
+    fn shown_checks(&self, tab: TabId) -> Vec<&CheckRun> {
+        let runs = self.checkouts.get(&tab).and_then(|checkout| self.check_runs.get(&checkout.root));
+        runs.into_iter().flatten().filter(|run| run.shown).collect()
+    }
+
+    /// The checks run in the pane's checkout, while they're news: one mark for all of them, a red
+    /// cross when one failed, else the blue working mark while one runs, else a green tick. Its
+    /// tooltip names each; a click opens them, with their logs and, for a failed one, sending it to
+    /// the agent.
+    fn render_check_chip(&self, cell: &Cell, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let runs = self.shown_checks(cell.active);
+        if runs.is_empty() {
+            return None;
+        }
+        let failed = |run: &&CheckRun| run.outcome.as_ref().is_some_and(|outcome| !outcome.passed());
+        let mark = if runs.iter().any(failed) {
+            chrome::icon("circle-x", icon::SM, theme::color(color::RED)).into_any_element()
+        } else if runs.iter().any(|run| run.outcome.is_none()) {
+            chrome::state_mark(AgentState::Working).into_any_element()
+        } else {
+            chrome::icon("circle-check", icon::SM, theme::color(color::STATUS_YOUR_TURN)).into_any_element()
+        };
+        let tip = runs
+            .iter()
+            .map(|run| {
+                let how = match &run.outcome {
+                    None => "running",
+                    Some(outcome) if outcome.passed() => "passed",
+                    Some(_) => "failed",
+                };
+                format!("{} {how}", run.name)
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let which = OpenMenu::Checks(cell.id);
+        let chip = div()
+            .id(("check-chip", cell.id.key()))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .h(len(TAB_HEIGHT))
+            .px(len(space::SPACE_2))
+            .rounded(theme::corner(radius::RADIUS_SM))
+            .cursor_pointer()
+            .hover(|s| s.bg(theme::fill_hover()))
+            .when(self.open_menu == Some(which), |chip| chip.bg(theme::fill_pressed()))
+            .child(mark)
+            .tooltip(crate::chrome::tip_saying(tip))
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(which, cx)));
+        Some(self.with_menu(which, chip, cx).into_any_element())
     }
 
     /// When reviewers left things open on the pane's pull request: how many. A click opens its menu:
@@ -7512,7 +7631,11 @@ impl Workspace {
         let chips = if working { self.work_chips(chips, cell, cx) } else { chips };
         // Whatever runs in it: a phone can size a plain shell too, and an agent started later uses
         // the simulator chosen before.
-        let chips = chips.children(self.render_simulator_chip(cell, cx)).children(self.render_phone_size(cell, cx));
+        // Checks run in its checkout whatever runs in it, an agent or a shell.
+        let chips = chips
+            .children(self.render_check_chip(cell, cx))
+            .children(self.render_simulator_chip(cell, cx))
+            .children(self.render_phone_size(cell, cx));
         // The Simulator menu hangs from the ⋯ too, where Simulator is chosen.
         let pane_button = self.with_menu(
             OpenMenu::Pane(cell_id),
@@ -7604,7 +7727,8 @@ impl Workspace {
         if let OpenMenu::Pane(cell)
         | OpenMenu::PullRequest(cell)
         | OpenMenu::Comments(cell)
-        | OpenMenu::Simulator(cell) = which
+        | OpenMenu::Simulator(cell)
+        | OpenMenu::Checks(cell) = which
         {
             self.update_layout(window, cx, |layout| layout.focus_cell(cell));
         }
@@ -7625,6 +7749,10 @@ impl Workspace {
             },
             "comments" => match first(&|tab| self.review_notes.get(&tab).is_some_and(|notes| notes.count() > 0)) {
                 Some(cell) => OpenMenu::Comments(cell),
+                None => return,
+            },
+            "checks" => match first(&|tab| !self.shown_checks(tab).is_empty()) {
+                Some(cell) => OpenMenu::Checks(cell),
                 None => return,
             },
             "simulator" => match self.layout.focused {
@@ -7687,6 +7815,8 @@ impl Workspace {
                 Some(("external-link", "Open on GitHub", Box::new(OpenPullRequest))),
             ],
             OpenMenu::Simulator(_) => vec![Some(("smartphone", "Show the simulator", Box::new(ShowSimulator)))],
+            // Its lines are its facts: each check's log, and sending a failed one to the agent.
+            OpenMenu::Checks(_) => Vec::new(),
         }
     }
 
@@ -7746,6 +7876,13 @@ impl Workspace {
                 (None, facts.into_iter().collect())
             }
             OpenMenu::Simulator(cell) => (Some("Simulator for this pane's agent"), self.simulator_facts(cell, cx)),
+            OpenMenu::Checks(cell) => match tab(cell) {
+                Some(tab) => {
+                    let runs = self.shown_checks(tab);
+                    (Some("Checks"), self.check_facts(tab, runs.into_iter().rev(), cx))
+                }
+                None => (None, Vec::new()),
+            },
             OpenMenu::NewAgent | OpenMenu::Repo | OpenMenu::RemotePane(_) => (None, Vec::new()),
         }
     }

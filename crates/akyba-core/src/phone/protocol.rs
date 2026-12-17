@@ -82,6 +82,13 @@ pub enum FromPhone {
     SendReviewComments { pane: String },
     /// Sends a check that failed in the pane's checkout (by its name) to its agent.
     SendCheckFailure { pane: String, check: String },
+    /// Runs a check in the pane's checkout on the Mac, by its name, or all of them without one. It
+    /// shows in the pane's `checks` as it runs and once it's done, as on the Mac.
+    RunCheck {
+        pane: String,
+        #[serde(default)]
+        check: Option<String>,
+    },
     /// Carries on what stopped at its account's limit in the pane, in a new pane on another account
     /// of the same agent (by its id from the pane's `limit`).
     ContinueOn { pane: String, account: String },
@@ -1747,6 +1754,14 @@ mod tests {
         assert_eq!(
             read(r#"{"type":"send_check_failure","pane":"1-2","check":"lint"}"#),
             Some(FromPhone::SendCheckFailure { pane: "1-2".into(), check: "lint".into() })
+        );
+        assert_eq!(
+            read(r#"{"type":"run_check","pane":"1-2","check":"lint"}"#),
+            Some(FromPhone::RunCheck { pane: "1-2".into(), check: Some("lint".into()) })
+        );
+        assert_eq!(
+            read(r#"{"type":"run_check","pane":"1-2"}"#),
+            Some(FromPhone::RunCheck { pane: "1-2".into(), check: None })
         );
     }
 

@@ -320,6 +320,7 @@ pub fn checks(workspace: WeakEntity<Workspace>, checkout: PathBuf, window: &mut 
         Ok((recipe, _)) => recipe.checks,
         Err(_) => Vec::new(),
     };
+    let none_found = found.is_empty();
     let mut entries: Vec<Entry> = found
         .iter()
         .map(|(name, command)| Entry {
@@ -350,11 +351,9 @@ pub fn checks(workspace: WeakEntity<Workspace>, checkout: PathBuf, window: &mut 
             }
         });
     });
-    let words = Words {
-        hint: "Pick a check to run.",
-        loading: "",
-        none: "No checks here. Add \"checks\" to .akyba/worktree.json, or a lint or test script.",
-    };
+    let none = "No checks here. Add \"checks\" to .akyba/worktree.json, or a lint or test script.";
+    // Without any, that's said at once rather than asking to pick one.
+    let words = Words { hint: if none_found { none } else { "Pick a check to run." }, loading: "", none };
     let palette = cx.new(|cx| Palette::new("checks", "Run a check", words, Some(entries), pick, window, cx));
     open("Run a check", palette, window, cx);
 }

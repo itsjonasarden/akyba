@@ -302,7 +302,12 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   fail; the number stays grey, and the tooltip and the pane's ⋯ say the checks in words. Click it
   to open the pull request on GitHub; right-click it for a menu: which checks failed, "Send them to
   the agent" and "Open on GitHub". While checks fail, a wrench beside it sends them to the agent in
-  one click. Open review
+  one click. A check you run (Run a check, in the menu bar or the pane's ⋯, or from the phone)
+  shows beside it: the blue working mark while it runs, a green tick once it passed, a red cross
+  when it failed. Several show as one, a failure first, then one running; the tooltip names each.
+  Click it for their logs and, for a failed one, "Send what it failed on to the agent". It goes when
+  the agent changes files or the next check starts, and a passed one once you type in the pane. A
+  repository without checks says so at once, and how to add one. Open review
   threads count beside it (💬 2); click for who left them, "Send them to the agent" and "Open on
   GitHub". When the repository deploys pull requests, ↗ opens this one's preview
   (faint while it deploys). "Edit the pull request's description" (the pane's ⋯) edits it

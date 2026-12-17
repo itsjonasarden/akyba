@@ -748,6 +748,9 @@ impl Phones {
             FromPhone::SendCheckFailure { pane, check } => {
                 self.act(client, &pane, PhoneAction::SendCheckFailure(check), "That check didn't fail.", cx);
             }
+            FromPhone::RunCheck { pane, check } => {
+                self.act(client, &pane, PhoneAction::RunCheck(check), "No such check here.", cx);
+            }
             FromPhone::NewPane { repo, agent, group, account } => {
                 let agent = agent.as_deref().and_then(protocol::agent_named);
                 if let Some(agent) = agent {

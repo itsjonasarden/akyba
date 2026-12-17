@@ -113,7 +113,9 @@ with `unpaired`. Binary frames are ignored.
   `permission`, `question`, `done` or `failed`.
 - In `details`, each part is left out when there's none. `pull_request.state` is `open`, `draft`,
   `merged` or `closed`; `checks` (on the pull request and each run) is `passed`, `running` or
-  `failed`; a preview has a `url` once it deployed.
+  `failed`; a preview has a `url` once it deployed. The check runs are those the Mac's pane header
+  shows: they go when the agent changes files or the next check starts, a passed one also once
+  someone types in the pane.
 
 ## A pane, live
 
@@ -143,6 +145,7 @@ with `unpaired`. Binary frames are ignored.
 | `fix_ci` `{pane}`                    | sends the pull request's failed checks to the pane's agent                                                                   |
 | `send_review_comments` `{pane}`      | sends the open review comments to the pane's agent                                                                           |
 | `send_check_failure` `{pane, check}` | sends a failed check run to the pane's agent                                                                                 |
+| `run_check` `{pane, check?}`         | runs a check in the pane's checkout by its name, or all of them without one; it shows in `checks`                            |
 | `new_pane` `{repo, agent}`           | opens a pane in that repo (`agent`: `claude`, `codex` or `null` for a shell); `opened` `{pane}`                              |
 | `close_pane` `{pane}`                | closes the pane, its program stopped; ask the person first. `closed` `{pane}` follows                                        |
 | `start_named` `{repo, name, agent?}` | starts work named by hand, as New agent does with a typed name: its own worktree, set up, the agent in it; `opened` `{pane}` |
@@ -189,7 +192,12 @@ Changes tab's two views. Both are read from the pane's own folder.
   "scope": "uncommitted",
   "branch": "abc-123-fix-login",
   "files": [
-    { "path": "src/lists/filter.ts", "state": "modified", "added": 12, "removed": 3 },
+    {
+      "path": "src/lists/filter.ts",
+      "state": "modified",
+      "added": 12,
+      "removed": 3
+    },
     {
       "path": "src/new-name.ts",
       "state": "renamed",
@@ -197,7 +205,13 @@ Changes tab's two views. Both are read from the pane's own folder.
       "added": 1,
       "removed": 1
     },
-    { "path": "assets/logo.png", "state": "modified", "added": 0, "removed": 0, "binary": true }
+    {
+      "path": "assets/logo.png",
+      "state": "modified",
+      "added": 0,
+      "removed": 0,
+      "binary": true
+    }
   ],
   "truncated": false
 }
@@ -223,9 +237,19 @@ aborts the operation itself.
     {
       "header": "@@ -10,6 +10,9 @@ export function filter(",
       "lines": [
-        { "kind": "context", "old": 10, "new": 10, "text": "  const rows = load();" },
+        {
+          "kind": "context",
+          "old": 10,
+          "new": 10,
+          "text": "  const rows = load();"
+        },
         { "kind": "removed", "old": 11, "new": null, "text": "  return rows;" },
-        { "kind": "added", "old": null, "new": 11, "text": "  return rows.filter(keep);" }
+        {
+          "kind": "added",
+          "old": null,
+          "new": 11,
+          "text": "  return rows.filter(keep);"
+        }
       ]
     }
   ],
@@ -248,9 +272,24 @@ the `earlier` of the last page to go back.
   "pane": "4294967297-2",
   "agent": "claude",
   "turns": [
-    { "id": "u1", "who": "you", "text": "Fix the failing filter test", "at": 1797724700 },
-    { "id": "a1-1", "who": "tool", "text": "Read: src/lists/filter.ts", "at": 1797724702 },
-    { "id": "a4-0", "who": "agent", "text": "The test expected the old order.", "at": 1797724720 }
+    {
+      "id": "u1",
+      "who": "you",
+      "text": "Fix the failing filter test",
+      "at": 1797724700
+    },
+    {
+      "id": "a1-1",
+      "who": "tool",
+      "text": "Read: src/lists/filter.ts",
+      "at": 1797724702
+    },
+    {
+      "id": "a4-0",
+      "who": "agent",
+      "text": "The test expected the old order.",
+      "at": 1797724720
+    }
   ],
   "earlier": "u1",
   "truncated_turns": []
@@ -402,7 +441,11 @@ into the pane:
       "description": "Free up context by summarizing the conversation so far",
       "source": "builtin"
     },
-    { "name": "/start", "description": "Start work on a ticket", "source": "project" }
+    {
+      "name": "/start",
+      "description": "Start work on a ticket",
+      "source": "project"
+    }
   ]
 }
 ```
@@ -659,7 +702,11 @@ linked Mac apart from phones; nothing else changes. A linked Mac never sends `re
 {
   "type": "welcome",
   "mac": "Studio",
-  "machine": { "id": "a1b2c3d4e5f60718", "model": "Mac mini", "os": "macOS 26.1" }
+  "machine": {
+    "id": "a1b2c3d4e5f60718",
+    "model": "Mac mini",
+    "os": "macOS 26.1"
+  }
 }
 ```
 
@@ -685,16 +732,35 @@ they move and every 10 while they don't. `watch:false`, or the connection closin
   "disk": { "free": 210000000000, "total": 1000000000000 },
   "disk_io": { "read": 2400000, "write": 512000 },
   "thermal": "nominal",
-  "battery": { "percent": 84, "charging": true, "on_power": true, "minutes": 90 },
+  "battery": {
+    "percent": 84,
+    "charging": true,
+    "on_power": true,
+    "minutes": 90
+  },
   "uptime": 864000,
   "readings": [
     { "label": "CPU", "detail": "10 cores", "value": "23%", "meter": 23.0 },
     { "label": "GPU", "value": "31%", "meter": 31.0 },
-    { "label": "Memory", "detail": "1.4 GB swap", "value": "12.4 GB of 32 GB", "meter": 38.8 },
-    { "label": "Disk", "detail": "210 GB free", "value": "1 TB", "meter": 79.0 },
+    {
+      "label": "Memory",
+      "detail": "1.4 GB swap",
+      "value": "12.4 GB of 32 GB",
+      "meter": 38.8
+    },
+    {
+      "label": "Disk",
+      "detail": "210 GB free",
+      "value": "1 TB",
+      "meter": 79.0
+    },
     { "label": "Disk activity", "value": "Read 2.4 MB/s   Write 512 KB/s" },
     { "label": "Network", "value": "↓ 182 KB/s   ↑ 40 KB/s" },
-    { "label": "Battery", "detail": "Charging, 1 h 30 min to full", "value": "84%" },
+    {
+      "label": "Battery",
+      "detail": "Charging, 1 h 30 min to full",
+      "value": "84%"
+    },
     { "label": "Heat", "value": "Normal" }
   ]
 }
