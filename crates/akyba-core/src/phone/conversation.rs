@@ -343,6 +343,58 @@ pub fn claude_with_model(lines: impl Iterator<Item = String>) -> (Vec<Turn>, Opt
     (turns, reading.model)
 }
 
+/// A Claude transcript read as it grows: each read takes only what was appended since the last,
+/// on top of the turns already read, and starts over when the file was replaced or got shorter.
+/// A long session (compacted, with background agents) is tens of megabytes, too slow to read whole
+/// each time a phone opens it.
+#[derive(Default)]
+pub struct ClaudeFile {
+    turns: Vec<Turn>,
+    calls: std::collections::HashMap<String, usize>,
+    reading: Reading,
+    /// Which file was read (its inode), and how far: to the end of its last whole line.
+    read: Option<(u64, u64)>,
+}
+
+impl ClaudeFile {
+    /// Reads what was appended to `path` since the last read. A line still being written is left
+    /// for the next. Blocks.
+    pub fn read(&mut self, path: &std::path::Path) -> std::io::Result<()> {
+        use std::io::{Read as _, Seek as _};
+        use std::os::unix::fs::MetadataExt as _;
+        let mut file = std::fs::File::open(path)?;
+        let meta = file.metadata()?;
+        let from = match self.read {
+            Some((inode, offset)) if inode == meta.ino() && offset <= meta.len() => offset,
+            _ => {
+                *self = Self::default();
+                0
+            }
+        };
+        file.seek(std::io::SeekFrom::Start(from))?;
+        let mut added = Vec::new();
+        file.read_to_end(&mut added)?;
+        let whole = added.iter().rposition(|byte| *byte == b'\n').map_or(0, |last| last + 1);
+        let lines = added[..whole]
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .map(|line| String::from_utf8_lossy(line).into_owned());
+        claude_more(lines, &mut self.turns, &mut self.calls, &mut self.reading);
+        self.read = Some((meta.ino(), from + whole as u64));
+        Ok(())
+    }
+
+    /// The turns read so far.
+    pub fn turns(&self) -> &[Turn] {
+        &self.turns
+    }
+
+    /// The model that answered last.
+    pub fn model(&self) -> Option<&str> {
+        self.reading.model.as_deref()
+    }
+}
+
 /// A subagent's own transcript (`subagents/agent-<id>.jsonl`), whose lines are all its side chain.
 pub fn subagent(lines: impl Iterator<Item = String>) -> Vec<Turn> {
     claude_reading(lines, &mut Reading { sidechain: true, ..Reading::default() })
@@ -386,8 +438,18 @@ fn queued_prompt(entry: &Value) -> Option<Value> {
 
 fn claude_reading(lines: impl Iterator<Item = String>, pictures: &mut Reading) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
-    // Where each tool call is, by its id, for its result to find.
-    let mut calls: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    claude_more(lines, &mut turns, &mut std::collections::HashMap::new(), pictures);
+    turns
+}
+
+/// Reads more of a Claude transcript on top of `turns`: `calls` says where each tool call is, by its
+/// id, for its result to find, even one read before.
+fn claude_more(
+    lines: impl Iterator<Item = String>,
+    turns: &mut Vec<Turn>,
+    calls: &mut std::collections::HashMap<String, usize>,
+    pictures: &mut Reading,
+) {
     for line in lines {
         let Ok(mut entry) = serde_json::from_str::<Value>(&line) else { continue };
         if entry.get("type").and_then(Value::as_str) == Some("attachment") {
@@ -484,7 +546,6 @@ fn claude_reading(lines: impl Iterator<Item = String>, pictures: &mut Reading) -
             _ => {}
         }
     }
-    turns
 }
 
 /// What a Codex shell call runs: the script `bash -lc` is given, or the words joined.
@@ -893,6 +954,34 @@ mod tests {
 {"type":"assistant","uuid":"a3","isSidechain":true,"message":{"content":[{"type":"text","text":"a subagent's words"}]}}
 {"type":"user","uuid":"m1","isMeta":true,"message":{"role":"user","content":"<system-reminder>note</system-reminder>"}}
 {"type":"assistant","uuid":"a4","timestamp":"2026-12-12T10:00:20Z","message":{"content":[{"type":"text","text":"The test expected the old order."}]}}"#;
+
+    #[test]
+    fn a_growing_transcript_reads_only_what_was_appended() {
+        use std::io::Write as _;
+        let call = r#"{"type":"assistant","uuid":"a1","message":{"model":"claude-opus","content":[{"type":"text","text":"Running the tests."},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cargo test"}}]}}"#;
+        let prompt = r#"{"type":"user","uuid":"u1","message":{"role":"user","content":"Fix the retry"}}"#;
+        let result = r#"{"type":"user","uuid":"r1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}"#;
+        let side = r#"{"type":"assistant","uuid":"s1","isSidechain":true,"message":{"content":[{"type":"text","text":"in the background"}]}}"#;
+        let all = [prompt, call, side, result];
+        let whole = claude(all.iter().map(|line| (*line).to_owned()));
+        let folder = tempfile::tempdir().expect("a temp folder");
+        let path = folder.path().join("session.jsonl");
+        let mut file = std::fs::File::create(&path).expect("the transcript");
+        // The tool call first, and its result half written: the half line waits.
+        write!(file, "{prompt}\n{call}\n{side}\n{}", &result[..20]).expect("written");
+        let mut growing = ClaudeFile::default();
+        growing.read(&path).expect("read");
+        // You, the agent's words and its tool call, the call still running.
+        assert_eq!(growing.turns().len(), 3);
+        assert_eq!(growing.model(), Some("claude-opus"));
+        write!(file, "{}\n", &result[20..]).expect("written");
+        growing.read(&path).expect("read again");
+        assert_eq!(growing.turns(), whole.as_slice());
+        // Replaced by a shorter one: read from the start.
+        std::fs::write(&path, format!("{prompt}\n")).expect("replaced");
+        growing.read(&path).expect("read the new one");
+        assert_eq!(growing.turns().len(), 1);
+    }
 
     #[test]
     fn claude_turns_are_you_the_agent_and_one_line_tools() {

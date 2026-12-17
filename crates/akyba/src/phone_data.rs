@@ -101,9 +101,41 @@ fn conversation_file(session: &SessionFile) -> Option<(PathBuf, Agent)> {
     }
 }
 
+/// How many Claude sessions keep their turns read, for the phone to open again quickly.
+const KEPT_SESSIONS: usize = 8;
+
+/// Claude sessions as last read, by file, with when each was last asked for: a long session is read
+/// whole once, then only what's appended to it.
+static CLAUDE_READ: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, (conversation::ClaudeFile, std::time::Instant)>>,
+> = std::sync::LazyLock::new(std::sync::Mutex::default);
+
+/// A Claude session's turns and its last model, reading only what was appended since it was last
+/// read. Blocks.
+fn claude_turns(path: &std::path::Path) -> (Vec<conversation::Turn>, Option<String>) {
+    let mut kept = CLAUDE_READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !kept.contains_key(path) && kept.len() >= KEPT_SESSIONS {
+        let oldest = kept.iter().min_by_key(|(_, (_, asked))| *asked).map(|(oldest, _)| oldest.clone());
+        if let Some(oldest) = oldest {
+            kept.remove(&oldest);
+        }
+    }
+    let (session, asked) =
+        kept.entry(path.to_owned()).or_insert_with(|| (conversation::ClaudeFile::default(), std::time::Instant::now()));
+    *asked = std::time::Instant::now();
+    if session.read(path).is_err() {
+        kept.remove(path);
+        return (Vec::new(), None);
+    }
+    (session.turns().to_vec(), session.model().map(str::to_owned))
+}
+
 /// A conversation's turns, read from its file, and the model that answered last.
 /// Blocks.
 fn read_turns(path: &std::path::Path, agent: Agent) -> (Vec<conversation::Turn>, Option<String>) {
+    if agent == Agent::Claude {
+        return claude_turns(path);
+    }
     let lines: Vec<String> = std::fs::File::open(path)
         .map(|file| std::io::BufRead::lines(std::io::BufReader::new(file)).map_while(Result::ok).collect())
         .unwrap_or_default();
