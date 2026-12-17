@@ -2038,7 +2038,9 @@ impl SettingsView {
                         .to_owned(),
                     color::INK_MUTED,
                 ))
-                .children(self.note.clone().map(|note| chrome::problem(note).text_scale(text::META)));
+                // What a change did besides itself ("Taken from Close tab") is news, not a fault:
+                // the same plain words in light and dark.
+                .children(self.note.clone().map(|note| muted(note, color::INK)));
         }
         let mut group: Option<SharedString> = None;
         let mut index = 0;
