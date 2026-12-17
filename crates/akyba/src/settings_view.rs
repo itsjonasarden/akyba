@@ -755,6 +755,22 @@ impl SettingsView {
         ]
     }
 
+    /// How panes with an agent show it, for every agent: its terminal or its conversation.
+    fn pane_view(&self, settings: &Settings) -> Row {
+        use akyba_core::conversation_view::PaneView;
+        Row::new(
+            Section::Agents,
+            "Agents show",
+            "Their terminal, as the agent draws it, or their conversation, formatted, with a message box. ⌥⌘T switches one pane.",
+            self.choice(
+                "pane-view",
+                &[("Terminal", PaneView::Terminal), ("Conversation", PaneView::Conversation)],
+                settings.pane_view,
+                |settings, value| settings.pane_view = value,
+            ),
+        )
+    }
+
     /// Which agent new panes start, when there are two to pick from.
     fn new_agents_start(cx: &mut Context<Self>) -> Option<Row> {
         crate::agent_choice::switch("settings-agent", cx).map(|switch| {
@@ -1572,6 +1588,7 @@ impl SettingsView {
         rows.extend(self.appearance(&settings));
         // Agents: which one new panes start, then each agent under its own name.
         rows.extend(Self::new_agents_start(cx));
+        rows.push(self.pane_view(&settings));
         rows.push(self.found(Agent::Claude, cx));
         rows.extend(self.accounts(Agent::Claude, &settings, cx));
         rows.extend(self.claude(&settings, cx).into_iter().map(|row| row.under(Agent::Claude.name())));
