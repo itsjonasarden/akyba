@@ -17,7 +17,7 @@ use akyba_core::phone::conversation::{self, Turn};
 use akyba_core::phone::protocol;
 use akyba_design::{color, icon, radius, shadow, space, text, tone};
 use akyba_terminal::view::{TerminalView, TerminalViewEvent};
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::input::{Enter, InputEvent, MoveDown, MoveUp, Textarea, TextareaState};
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, PathPromptOptions, Render, ScrollHandle, StatefulInteractiveElement as _,
@@ -86,6 +86,8 @@ pub struct ConversationView {
     /// The answers offered now, and the one the arrow keys are on.
     offered: Vec<protocol::Choice>,
     highlight: usize,
+    /// The whole view's: a click anywhere in it, or the keyboard anywhere in it, is the pane's.
+    focus: FocusHandle,
     following: Option<Task<()>>,
     _composer: Subscription,
 }
@@ -219,6 +221,7 @@ impl ConversationView {
             folded: Vec::new(),
             offered: Vec::new(),
             highlight: 0,
+            focus: cx.focus_handle(),
             following: None,
             _composer: subscription,
         }
@@ -271,6 +274,33 @@ impl ConversationView {
     }
 
     /// The message box, for focusing: conversation mode gives it the keys when the pane has focus.
+    /// Moves between the answers offered, or picks the one the keys are on: while answers are
+    /// offered and the message box is empty, wherever the keyboard is in the view. False when it
+    /// isn't for the answers, so the key goes on to what it was for.
+    fn pick(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.offered.is_empty() || !self.composer.read(cx).value().is_empty() {
+            return false;
+        }
+        let last = self.offered.len() - 1;
+        match pick {
+            Pick::Up => self.highlight = self.highlight.saturating_sub(1),
+            Pick::Down => self.highlight = (self.highlight + 1).min(last),
+            Pick::This => {
+                let choice = self.offered[self.highlight.min(last)].clone();
+                let saying_no = choice.label.to_lowercase().starts_with("no");
+                self.answer(Some(&choice.key), !saying_no, window, cx);
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    /// Whether the keyboard is anywhere in the view: its message box, a selection in its turns, or
+    /// the view itself.
+    pub fn holds_focus(&self, window: &Window, cx: &gpui_kit::App) -> bool {
+        self.focus.contains_focused(window, cx)
+    }
+
     pub fn composer_focus(&self, cx: &gpui_kit::App) -> FocusHandle {
         self.composer.read(cx).focus_handle(cx)
     }
@@ -565,6 +595,7 @@ impl Render for ConversationView {
         let working = self.state(cx) == AgentState::Working;
         div()
             .id("conversation")
+            .track_focus(&self.focus)
             .size_full()
             .flex()
             .flex_col()
@@ -584,22 +615,32 @@ impl Render for ConversationView {
                     cx.stop_propagation();
                     return;
                 }
-                if this.offered.is_empty() || !this.composer.read(cx).value().is_empty() {
-                    return;
-                }
-                let last = this.offered.len() - 1;
-                match event.keystroke.key.as_str() {
-                    "up" => this.highlight = this.highlight.saturating_sub(1),
-                    "down" => this.highlight = (this.highlight + 1).min(last),
-                    "enter" => {
-                        let choice = this.offered[this.highlight.min(last)].clone();
-                        let saying_no = choice.label.to_lowercase().starts_with("no");
-                        this.answer(Some(&choice.key), !saying_no, window, cx);
-                    }
+                let pick = match event.keystroke.key.as_str() {
+                    "up" => Pick::Up,
+                    "down" => Pick::Down,
+                    "enter" => Pick::This,
                     _ => return,
+                };
+                if this.pick(pick, window, cx) {
+                    cx.stop_propagation();
                 }
-                cx.stop_propagation();
-                cx.notify();
+            }))
+            // The message box binds the same keys to its own actions, which come before the keys
+            // themselves: they're caught on their way down to it.
+            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
+                if this.pick(Pick::Up, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
+                if this.pick(Pick::Down, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &Enter, window, cx| {
+                if this.pick(Pick::This, window, cx) {
+                    cx.stop_propagation();
+                }
             }))
             .on_drop(cx.listener(|this, dropped: &gpui_kit::ExternalPaths, window, cx| {
                 this.take_files(dropped.paths().to_vec(), cx);
@@ -625,6 +666,14 @@ enum Shown {
 
 /// How tall a picture shows in a turn, as the phone's are.
 const PICTURE_HEIGHT: f32 = 96.; // off-scale: a thumbnail, not a control
+/// What a key does to the answers offered.
+#[derive(Clone, Copy)]
+enum Pick {
+    Up,
+    Down,
+    This,
+}
+
 /// How tall a file's chip is, as the chips elsewhere (`chrome::chip`).
 const CHIP_HEIGHT: f32 = 24.; // off-scale: chrome::chip's height
 /// How tall the agent's screen shows in place: room for a login page or a menu of its own.

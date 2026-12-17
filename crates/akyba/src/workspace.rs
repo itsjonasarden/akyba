@@ -7062,10 +7062,7 @@ impl Workspace {
         (window.is_window_active() || crate::spike::in_front())
             && self.layout.focused_tab() == Some(tab)
             && (self.terminals.get(&tab).is_some_and(|view| view.focus_handle(cx).contains_focused(window, cx))
-                || self
-                    .conversations
-                    .get(&tab)
-                    .is_some_and(|view| view.read(cx).composer_focus(cx).contains_focused(window, cx)))
+                || self.conversations.get(&tab).is_some_and(|view| view.read(cx).holds_focus(window, cx)))
     }
 
     fn terminal_event(&mut self, tab: TabId, event: &TerminalViewEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -8425,11 +8422,21 @@ impl Workspace {
         };
         let cell_id: CellId = cell.id;
         // A panel like every other: the tabs in its strip, the terminal in its well.
+        let active = cell.active;
         let pane = chrome::ringed_panel(ring)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
                     this.update_layout(window, cx, |layout| layout.focus_cell(cell_id));
+                    // A click anywhere in a conversation (its turns, its header) gives the pane the
+                    // keyboard, as a terminal takes it: its message box, unless what was clicked took
+                    // it itself (a selection in a turn).
+                    if let Some(conversation) =
+                        this.conversations.get(&active).filter(|_| this.shows_conversation(active, cx)).cloned()
+                        && !conversation.read(cx).holds_focus(window, cx)
+                    {
+                        window.focus(&conversation.read(cx).composer_focus(cx), cx);
+                    }
                 }),
             )
             .child(
