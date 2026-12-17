@@ -138,7 +138,7 @@ fn claude_turns(path: &std::path::Path) -> (Vec<conversation::Turn>, Option<Stri
 
 /// Reads Claude sessions' transcripts into what's kept, off the main thread, one after another, so a
 /// phone that opens one finds it read.
-pub fn read_ahead(sessions: Vec<SessionFile>, cx: &App) {
+pub fn read_ahead(sessions: &[SessionFile], cx: &App) {
     let paths: Vec<PathBuf> = sessions
         .iter()
         .filter_map(conversation_file)

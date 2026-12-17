@@ -500,7 +500,7 @@ impl Phones {
                     .collect::<Vec<_>>()
             })
             .collect();
-        crate::phone_data::read_ahead(sessions, cx);
+        crate::phone_data::read_ahead(&sessions, cx);
     }
 
     /// Another Mac using this Mac's repos: their files, and staging or reverting their changes.
