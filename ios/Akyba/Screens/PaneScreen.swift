@@ -108,7 +108,7 @@ struct PaneScreen: View {
                     .padding(.bottom, Spacing.between)
                     .accessibilityLabel(Text("Opening \(receiving.name)"))
             }
-            if let banner = model.banner ?? session.notice.map({ Model.Banner(icon: "circle-x", words: $0, tint: .red) }) {
+            if let banner = model.banner ?? session.notice.map({ Model.Banner(icon: "circle-alert", words: $0, tint: .red) }) {
                 BannerLine(banner: banner)
                     .framesScreen()
                     .padding(.horizontal, Spacing.edge)
@@ -744,20 +744,27 @@ struct BannerLine: View {
     let banner: PaneScreen.Model.Banner
 
     var body: some View {
-        HStack(spacing: Spacing.iconGap) {
-            AkybaIcon(name: banner.icon, size: IconSize.inline)
-                .foregroundStyle(banner.tint == .red ? theme.palette.red.color : theme.palette.inkMuted.color)
-            // A sentence a line, so a notice of two reads as two short lines, not one that wraps.
-            Text(banner.words.replacingOccurrences(of: ". ", with: ".\n"))
-                .textStyle(.secondary)
-                .foregroundStyle(banner.tint == .red ? theme.palette.ink.color : theme.palette.inkMuted.color)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        Group {
+            if banner.tint == .red {
+                Problem(words: banner.words)
+            } else {
+                HStack(spacing: Spacing.iconGap) {
+                    AkybaIcon(name: banner.icon, size: IconSize.inline)
+                        .foregroundStyle(theme.palette.inkMuted.color)
+                    // A sentence a line, so a notice of two reads as two short lines, not one that wraps.
+                    Text(banner.words.replacingOccurrences(of: ". ", with: ".\n"))
+                        .textStyle(.secondary)
+                        .foregroundStyle(theme.palette.inkMuted.color)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .fixedSize(horizontal: false, vertical: true)
         // The same insets as the message box under it, so the icon lines up with its text.
         .padding(.horizontal, Spacing.edge)
         .padding(.vertical, Spacing.between + 2)
-        .background(Color.tone(Tone.faint))
+        // A notice on a faint band; an error is its mark and words alone, as on the Mac.
+        .background(banner.tint == .red ? Color.clear : Color.tone(Tone.faint))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.updatesFrequently)
     }
@@ -895,7 +902,7 @@ private struct AttachmentRow: View {
                 .padding(.horizontal, Spacing.edge)
             }
             if let words = items.lazy.compactMap(\.failure).first {
-                BannerLine(banner: .init(icon: "circle-x", words: words, tint: .red))
+                BannerLine(banner: .init(icon: "circle-alert", words: words, tint: .red))
                     .padding(.horizontal, Spacing.edge)
             }
         }
@@ -915,7 +922,7 @@ private struct AttachmentChip: View {
                     .frame(width: IconSize.control, height: IconSize.control)
                     .clipped()
             } else {
-                AkybaIcon(name: failed ? "circle-x" : item.icon, size: IconSize.inline)
+                AkybaIcon(name: failed ? "circle-alert" : item.icon, size: IconSize.inline)
                     .foregroundStyle(failed ? theme.palette.red.color : theme.palette.inkMuted.color)
             }
             Text(item.name)

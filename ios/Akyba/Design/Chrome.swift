@@ -63,6 +63,29 @@ struct AkybaIcon: View {
     }
 }
 
+/// What went wrong, as the Mac says it: plain words beside a red mark. Every error the app shows is
+/// one of these, under a pane, on a Mac's page, in a list or a sheet.
+struct Problem: View {
+    @Environment(\.theme) private var theme
+    let words: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.iconGap) {
+            AkybaIcon(name: "circle-alert", size: IconSize.inline)
+                .foregroundStyle(theme.palette.red.color)
+                // Centred on the first line's capitals, however many lines the words take.
+                .alignmentGuide(.firstTextBaseline) { $0.height / 2 + 5 }
+            // A sentence a line, so two short sentences read as two lines, not one that wraps.
+            Text(words.replacingOccurrences(of: ". ", with: ".\n"))
+                .textStyle(.secondary)
+                .foregroundStyle(theme.palette.ink.color)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// Akyba's mark, the two slanted strokes.
 struct AkybaMark: View {
     var size: CGFloat = 22

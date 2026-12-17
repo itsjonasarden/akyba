@@ -45,7 +45,11 @@ struct PullRequestsSection: View {
             if !folded {
                 if let error = list?.error {
                     Hairline()
-                    note(error, tint: theme.palette.red.color)
+                    Problem(words: error)
+                        .padding(.leading, Spacing.nested)
+                        .padding(.horizontal, Spacing.edge)
+                        .padding(.vertical, Spacing.between)
+                        .frame(minHeight: Size.row)
                 } else if let list, list.items.isEmpty {
                     Hairline()
                     note(String(localized: "No open pull requests."), tint: theme.palette.inkFaint.color)

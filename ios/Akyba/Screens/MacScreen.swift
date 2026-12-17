@@ -112,7 +112,7 @@ struct MacScreen: View {
             content
             // What the Mac couldn't do, at the foot, as under a pane; beside an open one, it's said there.
             if shownPane == nil, let notice = session.notice {
-                BannerLine(banner: .init(icon: "circle-x", words: notice, tint: .red))
+                BannerLine(banner: .init(icon: "circle-alert", words: notice, tint: .red))
                     .padding(.horizontal, Spacing.edge)
                     .padding(.top, Spacing.between)
                     .padding(.bottom, Spacing.between)
@@ -305,7 +305,7 @@ extension MacScreen {
                 Button(String(localized: "Cancel")) { dismiss() }.buttonStyle(.akyba)
             }
         case .refused:
-            Message(icon: "square-x", tint: theme.palette.red.color, title: String(localized: "\(session.mac.name) didn't allow \(ThisDevice.name)"), words: String(localized: "Ask again, and choose Allow on your Mac.")) {
+            Message(icon: "circle-alert", tint: theme.palette.red.color, title: String(localized: "\(session.mac.name) didn't allow \(ThisDevice.name)"), words: String(localized: "Ask again, and choose Allow on your Mac.")) {
                 Button(String(localized: "Ask again"), action: session.askAgain).buttonStyle(.akybaPrimary)
             }
         default:

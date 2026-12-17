@@ -25,9 +25,7 @@ struct TicketsSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Spacing.between) {
                     if let error = list?.error {
-                        Text(error)
-                            .textStyle(.secondary)
-                            .foregroundStyle(theme.palette.red.color)
+                        Problem(words: error)
                     }
                     // Grouped by status, in the order the statuses come, as the Mac's panel shows them.
                     ForEach(Self.statuses(found), id: \.self) { status in
