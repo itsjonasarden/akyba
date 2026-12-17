@@ -5074,14 +5074,13 @@ impl Workspace {
             );
         }
         let runs = checkout.and_then(|checkout| self.check_runs.get(&checkout.root));
-        facts.extend(self.check_facts(tab, runs.into_iter().flatten().rev().take(3), cx));
+        facts.extend(Self::check_facts(tab, runs.into_iter().flatten().rev().take(3), cx));
         facts
     }
 
     /// Checks run, a line each: how it went, opening its log, and for a failed one a line that
     /// sends what it failed on to the agent in `tab`.
     fn check_facts<'a>(
-        &self,
         tab: TabId,
         runs: impl Iterator<Item = &'a CheckRun>,
         cx: &mut Context<Self>,
@@ -7881,7 +7880,7 @@ impl Workspace {
             OpenMenu::Checks(cell) => match tab(cell) {
                 Some(tab) => {
                     let runs = self.shown_checks(tab);
-                    (Some("Checks"), self.check_facts(tab, runs.into_iter().rev(), cx))
+                    (Some("Checks"), Self::check_facts(tab, runs.into_iter().rev(), cx))
                 }
                 None => (None, Vec::new()),
             },

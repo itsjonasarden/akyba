@@ -974,7 +974,7 @@ mod tests {
         // You, the agent's words and its tool call, the call still running.
         assert_eq!(growing.turns().len(), 3);
         assert_eq!(growing.model(), Some("claude-opus"));
-        write!(file, "{}\n", &result[20..]).expect("written");
+        writeln!(file, "{}", &result[20..]).expect("written");
         growing.read(&path).expect("read again");
         assert_eq!(growing.turns(), whole.as_slice());
         // Replaced by a shorter one: read from the start.
