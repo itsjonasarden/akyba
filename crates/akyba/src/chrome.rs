@@ -755,6 +755,8 @@ pub fn dropdown_list_sized(
     width: Pixels,
     dismiss: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    // Esc closes the list alone, not the dialog it's drawn over.
+    let dismiss: crate::menu::Close = std::rc::Rc::new(dismiss);
     let list = floating(div())
         .id(id)
         .flex()
@@ -764,6 +766,7 @@ pub fn dropdown_list_sized(
         .mt(len(space::SPACE_1))
         .p(len(space::SPACE_1))
         .occlude()
+        .child(crate::menu::mark_open(&dismiss))
         .on_mouse_down_out(move |_, window, cx| dismiss(window, cx))
         .children(search)
         .child(
@@ -800,8 +803,10 @@ pub fn field_list(
     dismiss: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let up = crate::menu::opens_up(id);
+    let dismiss: crate::menu::Close = std::rc::Rc::new(dismiss);
     let list = floating(div())
         .id(id)
+        .child(crate::menu::mark_open(&dismiss))
         .w(crate::menu::width_over(id))
         // Its rows keep off its edge, and with their own SPACE_1 have their words under the field's.
         .p(len(space::SPACE_0))

@@ -23,7 +23,7 @@ pub type Item = Option<(&'static str, &'static str, Box<dyn Action>)>;
 pub type Open = Box<dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)>;
 
 /// Closes the menu, shared by a click outside it and every fact.
-type Close = std::rc::Rc<dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)>;
+pub type Close = std::rc::Rc<dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)>;
 
 /// The same, held by the menu alone.
 type WeakClose = std::rc::Weak<dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)>;
@@ -173,6 +173,20 @@ pub fn close_on_escape(cx: &mut gpui_kit::App) {
         }
     })
     .detach();
+}
+
+/// An element that marks `dismiss` as what closes the window's open menu, for Esc, while it's
+/// drawn. Held weakly: once the menu that owns `dismiss` is gone, so is the mark.
+pub fn mark_open(dismiss: &Close) -> impl gpui_kit::IntoElement {
+    let open = std::rc::Rc::downgrade(dismiss);
+    canvas(
+        move |_, window, _| {
+            OPEN.with_borrow_mut(|menus| menus.insert(window.window_handle().window_id(), open));
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_0()
 }
 
 /// How tall a menu from the button `id` may be: the room over or under it, whichever is more. One
@@ -437,21 +451,11 @@ pub fn lines_with(
     let pick = std::rc::Rc::new(pick);
     let dismiss: Close = std::rc::Rc::new(dismiss);
     let outside = dismiss.clone();
-    let open = std::rc::Rc::downgrade(&dismiss);
     // The card stays as its lines scroll inside it.
     let card = chrome::floating(div())
         .id(id)
         .max_h(room(id))
-        .child(
-            canvas(
-                move |_, window, _| {
-                    OPEN.with_borrow_mut(|menus| menus.insert(window.window_handle().window_id(), open));
-                },
-                |_, (), _, _| {},
-            )
-            .absolute()
-            .size_0(),
-        )
+        .child(mark_open(&dismiss))
         .flex()
         .flex_col()
         .min_w(px(240.))
