@@ -70,6 +70,8 @@ pub struct ConversationView {
     /// How many of the screen's lines it shows: the most it has used since it appeared, so the card
     /// never shrinks under the lines it shows (a shorter terminal would push them out of sight).
     screen_lines: usize,
+    /// How tall that is, as last laid out: a change keeps the conversation's end in sight.
+    screen_px: gpui_kit::Pixels,
     /// Screens shown in place before, folded into one line each after the turns they came after.
     folded: Vec<(usize, String)>,
     /// The answers offered now, and the one the arrow keys are on.
@@ -135,6 +137,7 @@ impl ConversationView {
             pictures: HashMap::new(),
             screen: None,
             screen_lines: 0,
+            screen_px: px(0.),
             folded: Vec::new(),
             offered: Vec::new(),
             highlight: 0,
@@ -232,12 +235,13 @@ impl ConversationView {
             // Its lines and one for the cursor. An agent's screen is drawn by the time it waits on
             // it, so the first look has it all; one that adds lines below grows the card.
             let used = last.map_or(1, |last| last + 2);
-            let lines = self.screen_lines.max(used).max(SCREEN_LINES_LEAST);
+            self.screen_lines = self.screen_lines.max(used).max(SCREEN_LINES_LEAST);
             // A card that changes height keeps the conversation's end in sight.
-            if lines != self.screen_lines {
+            let height = screen_height(&terminal, self.screen_lines, cx);
+            if height != self.screen_px {
                 self.scroll.scroll_to_bottom();
+                self.screen_px = height;
             }
-            self.screen_lines = lines;
             self.screen = Some(first);
         } else if let Some(first) = self.screen.take() {
             self.screen_lines = 0;
@@ -478,8 +482,6 @@ enum Shown {
 const PICTURE_HEIGHT: f32 = 96.; // off-scale: a thumbnail, not a control
 /// A list row's own edge before its padding, which the question's words line up past.
 const ROW_EDGE: f32 = 1.; // off-scale: measured at 2x
-/// How far a label's capitals sit below the top of its line box.
-const ASKED_LEADING: f32 = 4.; // off-scale: measured at 2x
 /// How far the message box's words sit in from the box beside the paperclip: the text field's own
 /// inset at its smallest size.
 const TEXT_INSET: f32 = 4.; // off-scale: gpui-component's XSmall input padding
@@ -618,7 +620,7 @@ impl ConversationView {
         if let (Some(_), Some(terminal)) = (&self.screen, self.terminal()) {
             column = column.child(
                 chrome::ringed_panel(chrome::glow_color(shadow::GLOW_NEEDS_YOU))
-                    .h(screen_height(terminal, self.screen_lines, cx))
+                    .h(self.screen_px)
                     .flex_none()
                     .p(len(space::SPACE_2))
                     .child(terminal.clone()),
@@ -813,14 +815,13 @@ impl ConversationView {
                 )
             }
         };
-        // As tall as what it asks, under the conversation. The first line's capitals as far from the
-        // top as its words are from the sides: its line box has room above them.
+        // As tall as what it asks, under the conversation.
         Some(
             chrome::ringed_panel(chrome::glow_color(ring))
                 .h_auto()
                 .flex_none()
+                // One inset all round; the first row's words sit like the answers' below.
                 .p(len(space::SPACE_3))
-                .pt(px(space::SPACE_3 - ASKED_LEADING)) // off-scale: measured at 2x
                 .child(body)
                 .into_any_element(),
         )
@@ -852,7 +853,6 @@ impl ConversationView {
         div()
             .flex()
             .flex_col()
-            .gap(len(space::SPACE_3))
             // The question's words start where the answers' do.
             .when(!text.is_empty(), |column| column.child(asked(text.to_owned()).px(px(space::SPACE_2 + ROW_EDGE))))
             .child(rows)
@@ -973,8 +973,8 @@ fn you_turn(turn: &Turn, pictures: Option<AnyElement>) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap(len(space::SPACE_2))
-                .px(len(space::SPACE_3))
-                .py(len(space::SPACE_2))
+                // One inset all round, as the cards have.
+                .p(len(space::SPACE_3))
                 .bg(theme::tone(tone::PRESSED))
                 .text_scale(text::BODY)
                 .text_color(theme::color(color::INK))
@@ -1044,9 +1044,17 @@ fn folded_screen(first: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// What's asked, in the ink and weight of a name.
+/// What's asked, in the ink and weight of a name, on a row as tall as an answer's, so its words sit
+/// as theirs do.
 fn asked(words: String) -> gpui_kit::Div {
-    div().text_scale(text::LABEL).font_weight(FontWeight::MEDIUM).text_color(theme::color(color::INK)).child(words)
+    div()
+        .flex()
+        .items_center()
+        .min_h(len(chrome::CONTROL_HEIGHT))
+        .text_scale(text::LABEL)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme::color(color::INK))
+        .child(words)
 }
 
 fn said(words: &'static str) -> gpui_kit::Div {
