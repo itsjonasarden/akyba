@@ -75,6 +75,30 @@ pub enum Picture {
     File(std::path::PathBuf),
 }
 
+impl Picture {
+    /// Where the picture can be shown from: a file already on the Mac as it is, an inline one
+    /// written once into `folder` as `<name>.<kind>` (written again only when missing). None when
+    /// its bytes can't be read. Blocks.
+    pub fn saved_in(&self, folder: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
+        use base64::Engine as _;
+        match self {
+            Self::File(path) => path.exists().then(|| path.clone()),
+            Self::Inline { mime, data } => {
+                let kind = mime.rsplit('/').next().filter(|kind| kind.chars().all(char::is_alphanumeric));
+                let name: String =
+                    name.chars().map(|letter| if letter.is_alphanumeric() { letter } else { '-' }).collect();
+                let path = folder.join(format!("{name}.{}", kind.unwrap_or("png")));
+                if !path.exists() {
+                    let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim()).ok()?;
+                    std::fs::create_dir_all(folder).ok()?;
+                    std::fs::write(&path, bytes).ok()?;
+                }
+                Some(path)
+            }
+        }
+    }
+}
+
 /// What a read keeps besides the turns: the picture wanted, if one is (reading for the chat keeps
 /// none, so the transcript's base64 isn't held), and the model that answered last. A subagent's
 /// own transcript is all side chain, which the main conversation skips.
@@ -951,6 +975,17 @@ pub fn page(turns: Vec<Turn>, before: Option<&str>) -> Page {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_inline_picture_is_saved_once_under_its_name() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let picture = Picture::Inline { mime: "image/png".into(), data: "aGVsbG8=".into() };
+        let path = picture.saved_in(folder.path(), "u1/0").expect("it's saved");
+        assert_eq!(path.file_name().and_then(|name| name.to_str()), Some("u1-0.png"));
+        assert_eq!(std::fs::read(&path).ok().as_deref(), Some(&b"hello"[..]));
+        let broken = Picture::Inline { mime: "image/png".into(), data: "not base64!".into() };
+        assert_eq!(broken.saved_in(folder.path(), "u2/0"), None);
+    }
 
     const CLAUDE: &str = r#"{"type":"user","uuid":"u1","timestamp":"2026-12-12T10:00:00Z","message":{"role":"user","content":"Fix the failing filter test"}}
 {"type":"assistant","uuid":"a1","timestamp":"2026-12-12T10:00:02Z","message":{"content":[{"type":"thinking","thinking":"hmm"},{"type":"tool_use","name":"Read","input":{"file_path":"src/lists/filter.ts"}}]}}
