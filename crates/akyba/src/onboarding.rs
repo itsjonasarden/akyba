@@ -702,8 +702,8 @@ pub fn status(done: bool, words: impl Into<gpui_kit::SharedString>) -> AnyElemen
         .items_center()
         .gap(len(space::SPACE_2))
         .text_scale(text::LABEL)
-        // The check is green; the words are ink.
-        .text_color(if done { theme::word(color::STATUS_YOUR_TURN) } else { theme::color(color::INK_MUTED) })
+        // The check is green; the words are ink, in dark too: green is a mark, never words.
+        .text_color(theme::color(if done { color::INK } else { color::INK_MUTED }))
         .children(done.then(|| chrome::icon("check", icon::SM, ink)))
         .child(words.into())
         .into_any_element()
