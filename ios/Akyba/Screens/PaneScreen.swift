@@ -644,6 +644,11 @@ private struct AnswerCard: View {
         }
     }
 
+    /// Whether the answers are the agent's words as rows, which bring their own room all round.
+    private var rows: Bool {
+        kind != .error && labelled && !(pane.waiting?.choices.isEmpty ?? true)
+    }
+
     var body: some View {
         let tint = kind == .error ? theme.palette.red.color : theme.palette.orange.color
         VStack(alignment: .leading, spacing: Spacing.iconGap) {
@@ -671,8 +676,9 @@ private struct AnswerCard: View {
         }
         // One inset all round, so the title and the answers share an edge; a line's own room above its
         // capitals would make the top look deeper than the sides, so words on top give it back.
-        .padding(Spacing.edge)
-        .padding(.top, startsWithWords ? -5 : 0)
+        // Rows reach the card's edges and bring their own room, the same all round.
+        .padding(rows ? Spacing.chip : Spacing.edge)
+        .padding(.top, startsWithWords && !rows ? -5 : 0)
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(ScrollsPast(height: most))
         .panel(ring: tint)
@@ -691,16 +697,17 @@ private struct AnswerCard: View {
         }
     }
 
-    /// The question, then one answer a row in the agent's words.
+    /// The question on a row of its own, then one answer a row in the agent's words: plain rows that
+    /// stack flush, as the Mac's choice card and the group list draw them, a grey fill under a finger.
     @ViewBuilder private func labelledChoices(_ choices: [Waiting.Choice]) -> some View {
-        if let text = pane.waiting?.text, !text.isEmpty {
-            Text(text)
-                .textStyle(.body, strong: true)
-                .foregroundStyle(theme.palette.ink.color)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        VStack(spacing: Spacing.between) {
+        VStack(spacing: 0) {
+            if let text = pane.waiting?.text, !text.isEmpty {
+                Text(text)
+                    .textStyle(.body, strong: true)
+                    .foregroundStyle(theme.palette.ink.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .modifier(ChoiceRowLayout())
+            }
             ForEach(Array(choices.enumerated()), id: \.element) { index, choice in
                 Button {
                     session.choose(pane.id, key: choice.key)
@@ -710,11 +717,8 @@ private struct AnswerCard: View {
                         .multilineTextAlignment(.leading)
                         // Never cut, however little room the pane has left: it's what gets chosen.
                         .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        // A long answer wraps; it keeps the room a one-line answer has around it.
-                        .padding(.vertical, Spacing.between)
                 }
-                .buttonStyle(.akyba)
+                .buttonStyle(ChoiceRowStyle())
                 .accessibilityIdentifier("answer-\(index + 1)")
             }
         }
@@ -1134,5 +1138,30 @@ private struct CheckChip: View {
             }
             Text("Checks").foregroundStyle(theme.palette.inkMuted.color).lineLimit(1)
         }
+    }
+}
+
+/// A row of the choice card, as tall as an answer: the room around the words is the group list's.
+private struct ChoiceRowLayout: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Spacing.edge - Spacing.chip)
+            .padding(.vertical, Spacing.between)
+            .frame(minHeight: Size.row)
+    }
+}
+
+/// An answer on the choice card: a plain row, its words ink, a grey fill while pressed.
+private struct ChoiceRowStyle: ButtonStyle {
+    @Environment(\.theme) private var theme
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .textStyle(.body)
+            .foregroundStyle(theme.palette.ink.color)
+            .modifier(ChoiceRowLayout())
+            .background(configuration.isPressed ? Color.tone(Tone.pressed) : .clear)
+            .contentShape(Rectangle())
     }
 }
