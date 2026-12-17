@@ -315,7 +315,7 @@ actor DemoMac: MacLink {
         ["name": "/compact", "description": String(localized: "Clear the conversation but keep a summary in context"), "source": "builtin"],
         ["name": "/model", "description": String(localized: "Set the model"), "source": "builtin"],
         ["name": "/review", "description": String(localized: "Review a pull request"), "source": "builtin"],
-        ["name": "/start", "description": String(localized: "Start work on a ticket"), "source": "project"],
+        ["name": "/start", "description": String(localized: "Start work on an issue"), "source": "project"],
     ] }
 
     private static func madeUpPanes() -> [[String: Any]] {

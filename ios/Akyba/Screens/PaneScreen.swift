@@ -188,7 +188,7 @@ struct PaneScreen: View {
                 case "too_big": String(localized: "That file is too big to open here.")
                 case "not_found": String(localized: "That file isn't on your Mac anymore.")
                 case "not_allowed": String(localized: "Only files in this project or named in the conversation open here.")
-                default: String(localized: "That file couldn't be opened.")
+                default: String(localized: "Akyba couldn't open \((file.path as NSString).lastPathComponent).")
                 }
             }
         }
@@ -363,7 +363,7 @@ struct PaneScreen: View {
     private func attach(_ items: [PhotosPickerItem]) async {
         for item in items {
             guard let ready = await MediaPick.load(item) else {
-                session.notice = String(localized: "That couldn't be read.")
+                session.notice = String(localized: "Akyba couldn't read that photo.")
                 continue
             }
             await add(ready)
@@ -380,7 +380,7 @@ struct PaneScreen: View {
                 continue
             }
             guard var ready = await Task.detached(operation: { MediaPick.copy(url, scoped: scoped) }).value else {
-                session.notice = String(localized: "That couldn't be read.")
+                session.notice = String(localized: "Akyba couldn't read \(url.lastPathComponent).")
                 continue
             }
             if ready.mime.hasPrefix("image/") { ready.thumbnail = Attachments.thumbnail(of: ready.url) }

@@ -102,7 +102,7 @@ final class Attachments {
     /// A file too big to send, shown as its chip with why, without copying it first.
     func refuse(name: String, size: Int, mime: String, in pane: String) {
         let id = UUID().uuidString.prefix(8).lowercased()
-        let words = Self.refusal(size: size, mime: mime) ?? String(localized: "That couldn't be read.")
+        let words = Self.refusal(size: size, mime: mime) ?? String(localized: "Akyba couldn't read \(name).")
         byPane[pane, default: []].append(Item(id: id, name: name, size: size, type: Self.type(mime: mime, name: name), thumbnail: nil, stage: .failed(words)))
     }
 
@@ -145,7 +145,8 @@ final class Attachments {
         let size = max(items(in: file.pane).first { $0.id == id }?.size ?? 1, 1)
         Task {
             guard let handle = try? FileHandle(forReadingFrom: file.url) else {
-                failed(id, message: String(localized: "That couldn't be read."))
+                let name = items(in: file.pane).first { $0.id == id }?.name ?? ""
+                failed(id, message: String(localized: "Akyba couldn't read \(name)."))
                 return
             }
             defer { try? handle.close() }
@@ -180,7 +181,8 @@ final class Attachments {
 
     func failed(_ id: String, message: String) {
         guard let pane = files[id]?.pane else { return }
-        set(id, in: pane, to: .failed(message.isEmpty ? String(localized: "That couldn't be sent.") : message))
+        let name = items(in: pane).first { $0.id == id }?.name ?? ""
+        set(id, in: pane, to: .failed(message.isEmpty ? String(localized: "Akyba couldn't send \(name).") : message))
         forget(id)
         queue.removeAll { $0 == id }
         if current == id { current = nil }

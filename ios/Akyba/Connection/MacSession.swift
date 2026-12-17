@@ -392,7 +392,7 @@ final class MacSession {
         guard let data = file.data, file.error == nil, let handle = try? FileHandle(forWritingTo: target) else {
             downloads[key] = nil
             receiving = nil
-            notice = String(localized: "That file couldn't be opened.")
+            notice = String(localized: "Akyba couldn't open \((file.path as NSString).lastPathComponent).")
             return
         }
         handle.seekToEndOfFile()
