@@ -111,7 +111,7 @@ AKYBA_SCREENSHOT=/tmp/shot.png AKYBA_SCREENSHOT_AFTER=5 AKYBA_QUIT_AFTER=7
 
 `pnpm agents-test [claude|codex|all]` checks every feature against the real agents, driven the way
 the phone drives them: it starts a spike Akyba (its own settings, a port of its own on `::1`) over
-a made-up repo in a temp folder, and runs each scenario (start, idle, reply, permission, message,
+a made-up repo in a temp folder, and runs each scenario (start, idle, reply, permission, picker, message,
 conversation, subagent, picture, file, changes, name, scroll, ticket) with small prompts. It prints a
 table of pass, fail and not supported, keeps its logs in the temp folder, and exits non-zero on a
 failure. It spends real tokens, so it isn't part of `pnpm health`; run it after changing how

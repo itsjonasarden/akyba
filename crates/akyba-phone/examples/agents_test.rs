@@ -21,11 +21,12 @@ use tungstenite::{Message, WebSocket};
 const AGENTS: [&str; 3] = ["claude", "codex", "antigravity"];
 
 /// The scenarios, in the order they run; their names are the table's columns, the same on the phone.
-const SCENARIOS: [&str; 15] = [
+const SCENARIOS: [&str; 16] = [
     "start",
     "idle",
     "reply",
     "permission",
+    "picker",
     "message",
     "conversation",
     "subagent",
@@ -517,6 +518,7 @@ impl Run<'_> {
             "idle" => self.idle(),
             "reply" => self.reply(),
             "permission" => self.permission(),
+            "picker" => self.picker(),
             "message" => self.message(),
             "conversation" => self.conversation(),
             "subagent" => self.subagent(),
@@ -622,6 +624,33 @@ impl Run<'_> {
             return Err(Outcome::Fail(format!("{file} holds {written:?}")));
         }
         if asked { Ok(()) } else { Err(Outcome::NotSupported("wrote the file without asking".into())) }
+    }
+
+    /// A picker the agent draws (`/model`) reaches the phone as a question in the agent's own words,
+    /// as conversation mode shows it, and is closed on the model already in use, so nothing changes.
+    fn picker(&mut self) -> Result<(), Outcome> {
+        let pane = self.pane()?;
+        self.phone.say(&pane, "/model");
+        let choices = self.phone.wait_for(Duration::from_secs(30), |phone| {
+            let waiting = phone.pane(&pane)?["waiting"].clone();
+            let choices = waiting["choices"].as_array()?.clone();
+            (waiting["kind"] == "question" && choices.len() >= 2).then_some(choices)
+        });
+        let choices = choices.ok_or_else(|| Outcome::Fail("no picker with answers after /model".into()))?;
+        // The model in use is marked (✔, or "current"): picking it again changes nothing.
+        let current = choices.iter().find(|choice| {
+            let label = choice["label"].as_str().unwrap_or_default();
+            label.contains('✔') || label.to_lowercase().contains("current")
+        });
+        let key = current
+            .and_then(|choice| choice["key"].as_str())
+            .ok_or_else(|| Outcome::Fail("the picker marks no model as the one in use".into()))?
+            .to_owned();
+        self.phone.send(&json!({"type": "choose", "pane": pane, "key": key}));
+        let closed = self.phone.wait_for(Duration::from_secs(20), |phone| {
+            (phone.pane(&pane)?["waiting"]["kind"] != "question").then_some(())
+        });
+        closed.ok_or_else(|| Outcome::Fail("the picker stayed open".into()))
     }
 
     fn message(&mut self) -> Result<(), Outcome> {
