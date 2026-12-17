@@ -39,7 +39,7 @@ final class PushRegistrar {
     /// Asks for permission to notify, then registers with Apple; the token arrives in
     /// `registered(token:)`.
     func start() {
-        guard relay != nil else { return }
+        guard relay != nil, !Scripted.asksNothing else { return }
         Task {
             let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
             if granted {
@@ -112,15 +112,25 @@ final class PushRegistrar {
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     /// Set by the app once it has made its registrar.
     @MainActor static var registrar: PushRegistrar?
+    /// Opens a pane, set by the app once its list of Macs is there; until then a tap waits here.
+    @MainActor static var opener: ((PaneRequest) -> Void)? {
+        didSet { if let opener, let waiting { self.waiting = nil; opener(waiting) } }
+    }
+    @MainActor private static var waiting: PaneRequest?
+
+    @MainActor static func open(_ request: PaneRequest) {
+        if let opener { opener(request) } else { waiting = request }
+    }
 
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = self
-        // An agent that needs you can be answered from the notification: Yes or No, after unlocking.
+        // An agent that needs you can be answered from the notification: Yes or No, after unlocking;
+        // No opens its pane too, to say what instead.
         let yes = UNNotificationAction(identifier: Constants.yes, title: String(localized: "Yes"), options: [.authenticationRequired])
-        let no = UNNotificationAction(identifier: Constants.no, title: String(localized: "No"), options: [.authenticationRequired, .destructive])
+        let no = UNNotificationAction(identifier: Constants.no, title: String(localized: "No"), options: [.authenticationRequired, .destructive, .foreground])
         UNUserNotificationCenter.current().setNotificationCategories([
             UNNotificationCategory(identifier: "akyba.needs-you", actions: [yes, no], intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: String(localized: "An agent needs you")),
             UNNotificationCategory(identifier: "akyba.agent", actions: [], intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: String(localized: "An agent is done")),
@@ -139,13 +149,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     ) async {
         let info = response.notification.request.content.userInfo
         guard let pane = info["pane"] as? String else { return }
+        let mac = info["mac"] as? String
+        let request = PaneRequest(pane: pane, mac: mac)
         switch response.actionIdentifier {
-        case Constants.yes, Constants.no:
-            let mac = info["mac"] as? String ?? ""
-            await Answering.answer(mac: mac, pane: pane, allow: response.actionIdentifier == Constants.yes)
+        case Constants.yes:
+            await Answering.answer(mac: mac ?? "", pane: pane, allow: true)
+        case Constants.no:
+            // No goes on in the app, in the pane, where the agent asks what to do instead.
+            await Answering.answer(mac: mac ?? "", pane: pane, allow: false)
+            await MainActor.run { Self.open(request) }
         default:
-            guard let url = URL(string: "akyba://pane/\(pane)") else { return }
-            await MainActor.run { UIApplication.shared.open(url) }
+            await MainActor.run { Self.open(request) }
         }
     }
 

@@ -10,6 +10,8 @@ struct Header<Trailing: View>: View {
     @Environment(\.listToggle) private var listToggle
     @Environment(Menus.self) private var menus
     var back = true
+    /// Over the whole screen rather than after another one: an × closes it.
+    var closes = false
     let title: String
     var subtitle: String?
     /// Tapping the name raises this list from the bottom (a pane's name lists the other panes).
@@ -18,12 +20,17 @@ struct Header<Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: Spacing.chip) {
-            if inSplit, let listToggle {
+            if closes {
+                IconButton(icon: "x", label: String(localized: "Close")) { dismiss() }
+                    .offset(x: -1.7)
+            } else if inSplit, let listToggle {
                 // Beside the list on an iPad: hides it for the whole width, and brings it back.
                 IconButton(icon: "panel-right", label: listToggle.hidden ? String(localized: "Show the list") : String(localized: "Hide the list")) { listToggle.toggle() }
                     .scaleEffect(x: -1)
             } else if back, !inSplit {
                 IconButton(icon: "chevron-left", label: String(localized: "Back")) { dismiss() }
+                    // Its arrow has more room at its left than the others' icons: it ends on the edge too.
+                    .offset(x: -3.8)
             }
             Group {
                 if let titleMenu {
@@ -41,13 +48,15 @@ struct Header<Trailing: View>: View {
                     titleText()
                 }
             }
-            .padding(.leading, (back && !inSplit) || (inSplit && listToggle != nil) ? 2 : Spacing.edge)
+            // On the line the app's name starts on, on the first screen.
+            .padding(.leading, closes || (back && !inSplit) || (inSplit && listToggle != nil) ? 0.5 : Spacing.edge - Spacing.header)
             .frame(maxWidth: .infinity, alignment: .leading)
             trailing
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, Spacing.header)
         .frame(minHeight: Size.header)
         .padding(.bottom, Spacing.between)
+        .framesScreen()
     }
 
     private func titleText() -> some View {
@@ -68,8 +77,8 @@ struct Header<Trailing: View>: View {
 }
 
 extension Header where Trailing == EmptyView {
-    init(back: Bool = true, title: String, subtitle: String? = nil) {
-        self.init(back: back, title: title, subtitle: subtitle, titleMenu: nil) { EmptyView() }
+    init(back: Bool = true, closes: Bool = false, title: String, subtitle: String? = nil) {
+        self.init(back: back, closes: closes, title: title, subtitle: subtitle, titleMenu: nil) { EmptyView() }
     }
 }
 

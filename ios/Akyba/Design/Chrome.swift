@@ -33,10 +33,14 @@ extension View {
     }
 }
 
-/// A hairline between rows.
+/// A hairline between rows. It stops where its card's edge begins: both are see-through, and one over
+/// the other left a darker dot at each end.
 struct Hairline: View {
+    /// The card's edge at its sides; none across an iPhone's whole width.
+    var inset: CGFloat = 1
+
     var body: some View {
-        Rectangle().fill(Color.tone(Line.inside)).frame(height: 1)
+        Rectangle().fill(Color.tone(Line.inside)).frame(height: 1).padding(.horizontal, inset)
     }
 }
 
@@ -56,6 +60,29 @@ struct AkybaIcon: View {
             .scaledToFit()
             .frame(width: size, height: size)
             .accessibilityHidden(true)
+    }
+}
+
+/// What went wrong, as the Mac says it: plain words beside a red mark. Every error the app shows is
+/// one of these, under a pane, on a Mac's page, in a list or a sheet.
+struct Problem: View {
+    @Environment(\.theme) private var theme
+    let words: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.iconGap) {
+            AkybaIcon(name: "circle-alert", size: IconSize.inline)
+                .foregroundStyle(theme.palette.red.color)
+                // Centred on the first line's capitals, however many lines the words take.
+                .alignmentGuide(.firstTextBaseline) { $0.height / 2 + 5 }
+            // A sentence a line, so two short sentences read as two lines, not one that wraps.
+            Text(words.replacingOccurrences(of: ". ", with: ".\n"))
+                .textStyle(.secondary)
+                .foregroundStyle(theme.palette.ink.color)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -174,6 +201,14 @@ struct ChromeButtonStyle: ButtonStyle {
     }
 }
 
+extension View {
+    /// For what frames a screen (its header, strips, the tour, a card of readings): its words stop growing
+    /// at the first accessibility size, as iOS's own bars do, so what's read keeps the room.
+    func framesScreen() -> some View {
+        dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+}
+
 extension EnvironmentValues {
     /// Whether a button fills the width it's given (in a `ButtonGroup`) rather than its words'.
     @Entry var fillsWidth = false
@@ -272,6 +307,82 @@ struct IconButton: View {
     }
 }
 
+// MARK: Tracks
+
+/// Controls that belong together, side by side on a sunk strip, as the Mac's `chrome::track`: the
+/// track's tone round them, 4 points of it on every side.
+struct Track<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        SharedRoom { content }
+            .padding(Spacing.chip)
+            .background(Color.tone(Tone.track), in: Rectangle())
+    }
+}
+
+/// Its views side by side, each as wide as it needs plus an equal share of the room left, so the
+/// gaps between their faces are even however long their words.
+private struct SharedRoom: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let needed = sizes.map(\.width).reduce(0, +)
+        return CGSize(width: max(proposal.width ?? needed, needed), height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let widths = subviews.map { $0.sizeThatFits(.unspecified).width }
+        let share = max(bounds.width - widths.reduce(0, +), 0) / CGFloat(max(subviews.count, 1))
+        var x = bounds.minX
+        for (subview, width) in zip(subviews, widths) {
+            subview.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width + share, height: bounds.height))
+            x += width + share
+        }
+    }
+}
+
+/// An item in a `Track`, as the Mac's `chrome::track_item`: its icon and words muted until pressed,
+/// held down or on (`selected`, outlined in ink round a faint fill, as every selection is). Each
+/// keeps its clear 1 point edge, so turning one on moves nothing.
+struct TrackItemStyle: ButtonStyle {
+    @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+    var selected = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let lit = selected || configuration.isPressed
+        let shape = Rectangle()
+        return configuration.label
+            .textStyle(.secondary, strong: true)
+            .foregroundStyle(lit ? theme.palette.ink.color : theme.palette.inkMuted.color)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, minHeight: Size.target)
+            .background(Color.tone(selected ? Tone.control : 0), in: shape)
+            .overlay(shape.strokeBorder(selected ? theme.palette.ink.color : .clear, lineWidth: 1))
+            .overlay(shape.fill(Color.tone(configuration.isPressed ? Tone.pressed : 0)))
+            .opacity(isEnabled ? 1 : 0.4)
+            .contentShape(shape)
+            .sensoryFeedback(.selection, trigger: configuration.isPressed) { _, pressed in pressed }
+    }
+}
+
+/// A track item's face: its icon, and its words when `words` (when the track has the room).
+struct TrackLabel: View {
+    let icon: String
+    let title: String
+    var words = true
+
+    var body: some View {
+        HStack(spacing: Spacing.between) {
+            AkybaIcon(name: icon, size: IconSize.control)
+            if words { Text(title).fixedSize() }
+        }
+        .padding(.horizontal, Spacing.between)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(title))
+    }
+}
+
 // MARK: Text
 
 /// A group's label, in capitals, at the card's edge.
@@ -299,8 +410,17 @@ struct Message<Actions: View>: View {
     @ViewBuilder var actions: Actions
 
     var body: some View {
+        // In the middle of the screen, and scrolling when large text makes it taller than that.
+        GeometryReader { room in
+            ScrollView {
+                message.frame(maxWidth: .infinity, minHeight: room.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private var message: some View {
         VStack(spacing: Spacing.iconGap) {
-            Spacer()
             Group {
                 if mark {
                     AkybaMark(size: IconSize.picture)
@@ -326,11 +446,9 @@ struct Message<Actions: View>: View {
                 .frame(minWidth: 220)
                 .fixedSize()
                 .padding(.top, Spacing.edge)
-            Spacer()
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, Spacing.message)
-        .frame(maxWidth: .infinity)
     }
 }
 
@@ -372,6 +490,7 @@ struct Switch: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .framesScreen()
         .sensoryFeedback(.selection, trigger: isOn)
         .accessibilityLabel(Text(label))
         .accessibilityValue(Text(isOn ? "On" : "Off"))
@@ -404,11 +523,13 @@ struct Dropdown<Value: Hashable>: View {
                     .foregroundStyle(theme.palette.inkMuted.color)
             }
             .padding(.horizontal, Spacing.iconGap)
-            .frame(width: ControlColumn.width, height: Size.compactButton)
+            .frame(width: ControlColumn.width)
+            .frame(minHeight: Size.compactButton)
             .background(Rectangle().fill(Color.tone(Tone.wash)))
             .overlay(Rectangle().strokeBorder(Color.tone(Line.control), lineWidth: 1))
             .contentShape(Rectangle())
         }
+        .framesScreen()
         .sensoryFeedback(.selection, trigger: selection)
         .accessibilityValue(Text(name(selection)))
     }
@@ -426,6 +547,6 @@ struct Field: View {
             .foregroundStyle(theme.palette.ink.color)
             .padding(.horizontal, Spacing.edge)
             .frame(minHeight: Size.button)
-            .panel()
+            .panel(ring: .tone(Line.control))
     }
 }

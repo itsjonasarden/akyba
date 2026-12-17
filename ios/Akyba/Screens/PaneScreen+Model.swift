@@ -27,6 +27,14 @@ extension PaneScreen {
             self.paneID = paneID
         }
 
+        /// Whether `after` is `before` with one line break typed into it: the keyboard's Send key, in a
+        /// field that grows.
+        static func isReturn(typedInto before: String, making after: String) -> Bool {
+            guard after.count == before.count + 1 else { return false }
+            let index = zip(after, before).prefix { $0 == $1 }.count
+            return after[after.index(after.startIndex, offsetBy: index)].isNewline
+        }
+
         /// Says the message went, for a moment.
         func sent() {
             sentAt = .now

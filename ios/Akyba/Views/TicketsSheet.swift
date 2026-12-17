@@ -25,9 +25,7 @@ struct TicketsSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Spacing.between) {
                     if let error = list?.error {
-                        Text(error)
-                            .textStyle(.secondary)
-                            .foregroundStyle(theme.palette.red.color)
+                        Problem(words: error)
                     }
                     // Grouped by status, in the order the statuses come, as the Mac's panel shows them.
                     ForEach(Self.statuses(found), id: \.self) { status in
@@ -52,15 +50,16 @@ struct TicketsSheet: View {
                         .panel()
                     }
                     if found.isEmpty, list == nil || list?.loading == true {
-                        Text("Reading tickets…")
+                        Text("Reading issues…")
                             .textStyle(.secondary)
                             .foregroundStyle(theme.palette.inkFaint.color)
                     } else if found.isEmpty, list?.error == nil {
-                        Text(search.isEmpty ? "No open tickets assigned to you." : "No ticket matches.")
+                        Text(search.isEmpty ? "No open issues assigned to you." : "No issue matches.")
                             .textStyle(.secondary)
                             .foregroundStyle(theme.palette.inkFaint.color)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, Spacing.edge)
                 .padding(.bottom, Spacing.group)
             }
@@ -94,6 +93,7 @@ struct TicketsSheet: View {
 /// A ticket: its status's colour, its key and title, and the pane working on it if one does.
 private struct TicketRow: View {
     @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
     let ticket: TicketList.Item
     let working: Pane?
 
@@ -107,10 +107,13 @@ private struct TicketRow: View {
                 Text(ticket.title)
                     .textStyle(.name)
                     .foregroundStyle(theme.palette.rowName())
-                    .lineLimit(2)
-                HStack(spacing: Spacing.chip) {
+                    .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                // A line each, without the dot, at the sizes where they don't fit on one.
+                let stacked = typeSize.isAccessibilitySize
+                let line = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: Spacing.chip))
+                line {
                     Text(ticket.key).foregroundStyle(theme.palette.rowQuiet)
-                    Text(verbatim: "·")
+                    if !stacked { Text(verbatim: "·") }
                     Text(ticket.status)
                 }
                 .textStyle(.secondary)

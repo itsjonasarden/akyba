@@ -18,7 +18,7 @@ settings:
     STRING_CATALOG_GENERATE_SYMBOLS: 'YES'
     ENABLE_USER_SCRIPT_SANDBOXING: 'YES'
     MARKETING_VERSION: '1.0.1'
-    CURRENT_PROJECT_VERSION: '1'
+    CURRENT_PROJECT_VERSION: '5'
     DEVELOPMENT_TEAM: ''
 packages:
   SwiftTerm:
@@ -37,9 +37,6 @@ targets:
         includes:
           - 'Rajdhani-*.ttf'
           - 'JetBrainsMono-*.ttf'
-        # Light is the Mac's, for its largest headline.
-        excludes:
-          - 'Rajdhani-Light.ttf'
     dependencies:
       - package: SwiftTerm
       # Tailscale inside the app (scripts/tailscalekit.sh builds it; not in git).
@@ -71,6 +68,7 @@ targets:
         UIAppFonts:
           - JetBrainsMono-Regular.ttf
           - JetBrainsMono-Bold.ttf
+          - Rajdhani-Light.ttf
           - Rajdhani-Medium.ttf
           - Rajdhani-SemiBold.ttf
           - Rajdhani-Bold.ttf

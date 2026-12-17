@@ -18,13 +18,14 @@ struct AgentsActivityWidget: Widget {
             LockScreenCard(mac: context.attributes.mac, state: context.state)
                 .activityBackgroundTint(Color(red: 0.07, green: 0.07, blue: 0.08).opacity(0.85))
                 .activitySystemActionForegroundColor(Ink.primary)
-                .widgetURL(context.state.url)
+                .widgetURL(context.state.url(mac: context.attributes.mac))
         } dynamicIsland: { context in
             let state = context.state
             return DynamicIsland {
                 // The camera sits in the top middle: the mark and the Mac beside it, the rest below.
                 DynamicIslandExpandedRegion(.bottom) {
-                    Row(mac: context.attributes.mac, state: state).padding(.horizontal, 6)
+                    // In and up from the island's round corners, which would cut a square button.
+                    Row(mac: context.attributes.mac, state: state).padding(.horizontal, 12).padding(.bottom, 6)
                 }
             } compactLeading: {
                 Mark(size: 14)
@@ -33,12 +34,12 @@ struct AgentsActivityWidget: Widget {
             } minimal: {
                 StateSquare(state: state.needsYou > 0 ? .needsYou : .working)
             }
-            .widgetURL(state.url)
+            .widgetURL(state.url(mac: context.attributes.mac))
         }
     }
 }
 
-/// One row, everywhere: the mark, one sentence, and No and Yes when an agent needs you.
+/// One row, everywhere: the mark, one sentence, and No and Yes when an agent asks for a permission.
 private struct LockScreenCard: View {
     let mac: String
     let state: AgentsActivity.ContentState
@@ -53,19 +54,20 @@ private struct Row: View {
     let state: AgentsActivity.ContentState
 
     var body: some View {
-        let needing = state.focus.flatMap { $0.needsYou ? $0 : nil }
+        let needing = state.focus?.needsYou == true
         HStack(spacing: 10) {
             Mark(size: 16)
-            StateSquare(state: needing != nil ? .needsYou : state.working > 0 ? .working : .yourTurn)
-            Text(state.sentence)
+            StateSquare(state: needing ? .needsYou : state.working > 0 ? .working : .yourTurn)
+            Text(state.asking == nil ? state.sentence : state.short)
                 .font(Font.akyba(16, strong: true))
-                .foregroundStyle(needing != nil ? Ink.orange : Ink.primary)
+                .foregroundStyle(needing ? Ink.orange : Ink.primary)
                 .lineLimit(1)
+                .accessibilityLabel(state.sentence)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if let needing {
-                Button(intent: AnswerIntent(mac: mac, pane: needing.paneID, allow: false)) { Text("No") }
+            if let asking = state.asking {
+                Button(intent: AnswerIntent(mac: mac, pane: asking.paneID, allow: false)) { Text("No") }
                     .buttonStyle(Outline(primary: false))
-                Button(intent: AnswerIntent(mac: mac, pane: needing.paneID, allow: true)) { Text("Yes") }
+                Button(intent: AnswerIntent(mac: mac, pane: asking.paneID, allow: true)) { Text("Yes") }
                     .buttonStyle(Outline(primary: true))
             }
         }

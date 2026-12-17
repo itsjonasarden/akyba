@@ -6,6 +6,7 @@ struct MacScreen: View {
     @Environment(\.theme) private var theme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(MacList.self) private var macs
     @Environment(Menus.self) private var menus
@@ -14,12 +15,17 @@ struct MacScreen: View {
     @State private var simulator: Simulator?
     @State private var ticketsOf: Repo?
     @State private var naming: Naming?
-    @State private var automationsShown = false
     /// Every reading of this Mac, from its ⋯.
     @State private var statsShown = false
+    /// Where the stats row is, for the card an iPad opens under it.
+    @State private var statsRow = CGRect.zero
     /// Once, the first time a Mac's panes show: what each part of this screen is. Settings can show it again.
     @AppStorage("tourDone") private var tourDone = false
     @State private var touring = false
+    /// Where the list is and how far it goes, for the tour to bring a part of it into view.
+    @State private var listAt = ScrollPosition()
+    @State private var listOffset: CGFloat = 0
+    @State private var listEnd: CGFloat = 0
     /// On an iPad, the list folded away so the open pane has the whole width.
     @State private var listHidden = false
     /// Which groups are folded, and which pull request lists open, by repo: kept on this phone.
@@ -30,34 +36,61 @@ struct MacScreen: View {
         Group {
             if sizeClass == .regular { split } else { column }
         }
+        .overlay { if sizeClass == .regular { StatsCard(shown: $statsShown, row: statsRow, session: session) } }
         .akybaScreen()
-        .tour(Self.tourSteps, showing: $touring)
+        .tour(Self.tourSteps, showing: $touring) { listAt.scrollTo(y: min(max(listOffset + $0, 0), listEnd)) }
         .onChange(of: touring) { _, now in if !now { tourDone = true } }
         .onChange(of: session.panes.isEmpty) { _, empty in if !empty { startTour() } }
         .onAppear { if !session.panes.isEmpty { startTour() } }
-        // On an iPad the opened pane shows beside the list instead of over it.
-        .navigationDestination(item: sizeClass == .regular ? .constant(nil) : $model.opened) { link in
-            PaneScreen(session: session, paneID: link.id)
+        .navigationDestination(item: shown) { destination in
+            Opened(model: model, session: session, first: destination) { open($0) }
         }
         .modifier(MacScreenEvents(screen: self))
+    }
+
+    /// What shows over this screen: one at a time, so a pane an automation opens takes its place. On an
+    /// iPad the opened pane shows beside the list instead.
+    fileprivate enum Destination: Hashable {
+        case automations
+        case pane(PaneLink)
+    }
+
+    private var shown: Binding<Destination?> {
+        Binding {
+            if model.automationsShown { return .automations }
+            return sizeClass == .regular ? nil : model.opened.map(Destination.pane)
+        } set: { destination in
+            guard destination == nil else { return }
+            if model.automationsShown { model.automationsShown = false } else { model.opened = nil }
+        }
+    }
+
+    /// Goes to a pane, from the automations too.
+    fileprivate func open(_ pane: String) {
+        model.automationsShown = false
+        model.opened = PaneLink(id: pane)
     }
 
     /// An iPad's width: the panes stay listed on the left, the opened one fills the rest; until one
     /// is opened, the first agent waiting for you (or the first pane) shows there.
     private var split: some View {
         HStack(spacing: 0) {
-            if !listHidden {
+            if shownPane == nil, session.repos.isEmpty {
+                column
+            } else if !listHidden {
                 column.frame(width: 380).environment(\.shownPaneID, shownPane)
                 Rectangle().fill(Color.tone(Line.inside)).frame(width: 1).ignoresSafeArea()
             }
+            // With no pane and no repository there's nothing to list either: one message, the whole width.
             if let shown = shownPane {
                 PaneScreen(session: session, paneID: shown)
                     .environment(\.inSplit, true)
                     .environment(\.listToggle, ListToggle(hidden: listHidden) { listHidden.toggle() })
                     .id(shown)
                     .frame(maxWidth: .infinity)
-            } else {
-                Spacer()
+            } else if !session.repos.isEmpty {
+                Message(icon: "square-terminal", tint: theme.palette.inkFaint.color, title: String(localized: "No panes open"), words: String(localized: "Start an agent or a terminal with + beside a repository.")) {}
+                    .frame(maxWidth: .infinity)
             }
         }
     }
@@ -80,6 +113,82 @@ struct MacScreen: View {
                 .tourStop("more")
             }
             content
+            // What the Mac couldn't do, at the foot, as under a pane; beside an open one, it's said there.
+            if shownPane == nil, let notice = session.notice {
+                BannerLine(banner: .init(icon: "circle-alert", words: notice, tint: .red))
+                    .padding(.horizontal, Spacing.edge)
+                    .padding(.top, Spacing.between)
+                    .padding(.bottom, Spacing.between)
+            }
+        }
+    }
+}
+
+/// What's open over the Mac screen now. SwiftUI keeps showing what a destination opened with, so this
+/// looks by itself: a pane an automation starts takes the automations' place. On the way out nothing is
+/// open anymore, and what's leaving stays as it was.
+private struct Opened: View {
+    let model: MacScreen.Model
+    let session: MacSession
+    let first: MacScreen.Destination
+    let open: (String) -> Void
+
+    var body: some View {
+        switch model.automationsShown ? .automations : model.opened.map(MacScreen.Destination.pane) ?? first {
+        case .automations:
+            AutomationsScreen(session: session, open: open)
+                .modifier(OpensNewPane(session: session, open: open))
+                .modifier(OpensWantedPane(session: session, open: open))
+        case .pane(let link):
+            PaneScreen(session: session, paneID: link.id).id(link.id)
+                .modifier(OpensNewPane(session: session, open: open))
+                .modifier(OpensWantedPane(session: session, open: open))
+        }
+    }
+}
+
+/// Opens the pane a notification or the Live Activity asked for, when it's on this Mac and the Mac
+/// has said which panes it has: after connecting again, if it must. On whatever shows, as
+/// `OpensNewPane`.
+private struct OpensWantedPane: ViewModifier {
+    @Environment(MacList.self) private var macs
+    let session: MacSession
+    let open: (String) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: macs.wanted, initial: true) { _, _ in openWanted() }
+            .onChange(of: session.listed) { _, _ in openWanted() }
+            .onChange(of: session.panes) { _, _ in openWanted() }
+    }
+
+    private func openWanted() {
+        guard let wanted = macs.wanted, macs.mac(named: wanted.mac)?.id == session.mac.id else { return }
+        switch wanted.outcome(listed: session.listed && session.status == .connected, panes: session.panes.map(\.id)) {
+        case .wait:
+            return
+        case .open:
+            macs.wanted = nil
+            open(wanted.pane)
+        case .gone:
+            macs.wanted = nil
+            session.notice = String(localized: "That pane is closed on \(session.macName ?? session.mac.name).")
+        }
+    }
+}
+
+/// Goes to a pane this phone asked for (a new agent, an automation run now, another account carrying
+/// on) when the Mac says it's there. On whatever shows: a screen that's covered hears of it too late.
+private struct OpensNewPane: ViewModifier {
+    let session: MacSession
+    let open: (String) -> Void
+
+    func body(content: Content) -> some View {
+        content.onChange(of: session.openedPane) { _, pane in
+            if let pane {
+                session.openedPane = nil
+                open(pane)
+            }
         }
     }
 }
@@ -95,27 +204,20 @@ private struct MacScreenEvents: ViewModifier {
 extension MacScreen {
     @ViewBuilder fileprivate func events(_ content: some View) -> some View {
         content
-        .akybaSheet(isPresented: $statsShown) { MacStatsSheet(session: session) }
-        .navigationDestination(isPresented: $automationsShown) {
-            AutomationsScreen(session: session) { pane in
-                automationsShown = false
-                model.opened = PaneLink(id: pane)
-            }
-        }
+        // On an iPad the stats open as a popover from their row instead (`statsPopover`).
+        .akybaSheet(isPresented: Binding { statsShown && sizeClass != .regular } set: { statsShown = $0 }) { MacStatsSheet(session: session) }
         .onChange(of: session.panes) { _, panes in model.openForTesting(panes) }
-        // A tap on the Live Activity or a notification opens the pane it's about.
-        .onOpenURL { url in
-            if url.scheme == "akyba", url.host == "pane", let pane = url.pathComponents.last, session.pane(pane) != nil {
-                model.opened = PaneLink(id: pane)
-            }
+        .modifier(OpensWantedPane(session: session) { open($0) })
+        .modifier(OpensNewPane(session: session) { open($0) })
+        .onAppear {
+            session.start()
+            // The list it was opened from stops asking once it's covered.
+            session.watchStats(true)
         }
-        .onChange(of: session.openedPane) { _, pane in
-            if let pane {
-                model.opened = PaneLink(id: pane)
-                session.openedPane = nil
-            }
+        .onDisappear { session.watchStats(false) }
+        .onChange(of: session.notice) { _, notice in
+            if notice != nil { Task { try? await Task.sleep(for: .seconds(4)); session.notice = nil } }
         }
-        .onAppear { session.start() }
         // One simulator opens at once; with several, they're listed; with none, it says so.
         .onChange(of: session.simulators) { _, list in
             guard simulatorWanted, let list else { return }
@@ -137,19 +239,20 @@ extension MacScreen {
             TicketsSheet(repo: repo, session: session) { model.opened = PaneLink(id: $0) }
         }
         .task {
-            // For screenshots driven by a script: `-akybaShowMenu new|more|name|stats|tickets|automations|remove`.
+            #if DEBUG
+            // For screenshots driven by a script.
             try? await Task.sleep(for: .seconds(3))
-            if UserDefaults.standard.bool(forKey: "akybaOpenSimulator") {
+            if Scripted.opensSimulator {
                 simulatorWanted = true
                 session.askSimulators()
             }
-            switch UserDefaults.standard.string(forKey: "akybaShowMenu") {
+            switch Scripted.menu {
             case "new", "more":
-                menus.openOnAppear = UserDefaults.standard.string(forKey: "akybaShowMenu")
+                menus.openOnAppear = Scripted.menu
             case "name":
                 naming = session.repos.first.map { Naming(repo: $0.id) }
             case "automations":
-                automationsShown = true
+                model.automationsShown = true
             case "stats":
                 statsShown = true
             case "tickets":
@@ -158,6 +261,7 @@ extension MacScreen {
                 for case .item(let item) in macMenu where item.role == .destructive { item.action() }
             default: break
             }
+            #endif
         }
         .onChange(of: scenePhase) { _, phase in
             // In the background the panes are the Mac's again; back in front, this phone's.
@@ -211,6 +315,7 @@ extension MacScreen {
         case .connected:
             let repos = Set(session.panes.map(\.repo)).count
             let panes = session.panes.count
+            if panes == 0 { return session.repos.isEmpty ? nil : String(localized: "No panes open") }
             return panes == 1 && repos == 1 ? String(localized: "1 pane in 1 repository")
                 : repos == 1 ? String(localized: "\(panes) panes in 1 repository")
                 : String(localized: "\(panes) panes in \(repos) repositories")
@@ -227,16 +332,26 @@ extension MacScreen {
     @ViewBuilder private var content: some View {
         switch session.status {
         case .waitingForAllow:
-            Message(icon: "smartphone", tint: theme.palette.orange.color, title: String(localized: "Allow this phone on \(session.mac.name)"), words: String(localized: "Akyba on \(session.mac.name) is asking, in front of its other windows. You only do this once.")) {
+            Message(icon: "smartphone", tint: theme.palette.orange.color, title: String(localized: "Allow \(ThisDevice.name) on \(session.mac.name)"), words: String(localized: "Akyba on \(session.mac.name) is asking, in front of its other windows. You only do this once.")) {
                 Button(String(localized: "Cancel")) { dismiss() }.buttonStyle(.akyba)
             }
         case .refused:
-            Message(icon: "square-x", tint: theme.palette.red.color, title: String(localized: "\(session.mac.name) didn't allow this phone"), words: String(localized: "Ask again, and choose Allow on your Mac.")) {
+            Message(icon: "circle-alert", tint: theme.palette.red.color, title: String(localized: "\(session.mac.name) didn't allow \(ThisDevice.name)"), words: String(localized: "Ask again, and choose Allow on your Mac.")) {
                 Button(String(localized: "Ask again"), action: session.askAgain).buttonStyle(.akybaPrimary)
             }
         default:
             // A repo with nothing running still shows, with its +, so an agent can start there.
-            if session.panes.isEmpty, session.repos.isEmpty, session.status == .connected {
+            if nothingKnown, case .offline(let reason) = session.status {
+                Message(icon: "monitor", tint: theme.palette.inkFaint.color, title: String(localized: "Can't reach \(session.mac.name)"), words: session.unanswered ? String(localized: "Check that it's awake and Akyba is open, connected in Settings → Devices. Akyba keeps trying.") : reason) {
+                    if !session.unanswered, case .needsLogin(let url) = Tailnet.shared.state {
+                        Button(String(localized: "Sign in to Tailscale")) { openURL(url) }.buttonStyle(.akybaPrimary)
+                    } else {
+                        Button(String(localized: "Try now"), action: session.retryNow).buttonStyle(.akyba)
+                    }
+                }
+            } else if nothingKnown, session.status == .connecting {
+                Spacer()
+            } else if session.panes.isEmpty, session.repos.isEmpty, session.status == .connected {
                 Message(icon: "square-terminal", tint: theme.palette.inkFaint.color, title: String(localized: "No repository open on \(session.macName ?? session.mac.name)"), words: String(localized: "Open one in Akyba on your Mac to start agents in it from here.")) {
                     EmptyView()
                 }
@@ -255,6 +370,7 @@ extension MacScreen {
                                     RowChevron()
                                 }
                                 .padding(.horizontal, Spacing.edge)
+                                .padding(.vertical, Spacing.between)
                                 .frame(minHeight: Size.row)
                                 .contentShape(Rectangle())
                             }
@@ -262,6 +378,8 @@ extension MacScreen {
                             .panel()
                             .accessibilityLabel(Text("Stats"))
                             .accessibilityHint(String(localized: "Shows every reading"))
+                            // On an iPad every reading opens in a card under the row (`StatsCard`).
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { statsRow = $0 }
                         }
                         SectionLabel(text: String(localized: "Repositories"))
                             .padding(.top, session.stats == nil ? 0 : Spacing.group - Spacing.between)
@@ -274,9 +392,20 @@ extension MacScreen {
                     }
                     .padding(.horizontal, Spacing.edge)
                     .padding(.top, Spacing.between)
+                    .padding(.bottom, Spacing.group)
                 }
+                .scrollPosition($listAt)
+                .onScrollGeometryChange(for: [CGFloat].self) { list in
+                    [list.contentOffset.y + list.contentInsets.top,
+                     max(0, list.contentSize.height + list.contentInsets.top + list.contentInsets.bottom - list.containerSize.height)]
+                } action: { _, now in (listOffset, listEnd) = (now[0], now[1]) }
             }
         }
+    }
+
+    /// Nothing of this Mac to show yet: it hasn't answered since it was added or the app opened.
+    private var nothingKnown: Bool {
+        session.panes.isEmpty && session.repos.isEmpty && session.macName == nil
     }
 
     private var foldedBinding: Binding<Set<String>> {
@@ -290,14 +419,14 @@ extension MacScreen {
     private var macMenu: [Menus.Entry] {
         [
             .item(.init(icon: "monitor", title: String(localized: "Stats")) { statsShown = true }),
-            .item(.init(icon: "calendar-clock", title: String(localized: "Automations")) { automationsShown = true }),
+            .item(.init(icon: "calendar-clock", title: String(localized: "Automations")) { model.automationsShown = true }),
             .item(.init(icon: "smartphone", title: String(localized: "Simulator")) {
                 simulatorWanted = true
                 session.askSimulators()
             }),
             .item(.init(icon: "square-minus", title: String(localized: "Remove this Mac"), role: .destructive) {
                 let name = session.macName ?? session.mac.name
-                menus.confirm(String(localized: "Remove \(name)?"), words: String(localized: "This phone forgets it. To come back, \(name) has to allow it again."), action: String(localized: "Remove")) {
+                menus.confirm(String(localized: "Remove \(name)?"), words: String(localized: "\(ThisDevice.capitalized) forgets it. To come back, \(name) has to allow \(ThisDevice.name) again."), action: String(localized: "Remove")) {
                     macs.remove(session.mac)
                     dismiss()
                 }
@@ -316,6 +445,7 @@ struct PaneLink: Hashable {
 /// sidebar lists them; its pull requests fold at the bottom.
 private struct RepoCard: View {
     @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.shownPaneID) private var shownPaneID
     let repo: Repo
     let panes: [Pane]
@@ -332,6 +462,11 @@ private struct RepoCard: View {
     let new: (Agent?, String?) -> Void
     @Binding var folded: Set<String>
     @Environment(Menus.self) private var menus
+    /// The group a finger has lifted to put elsewhere, how far it has moved it, and where each
+    /// group stands in the card.
+    @State private var lifted: String?
+    @State private var lift: CGFloat = 0
+    @State private var frames: [String: CGRect] = [:]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -339,6 +474,7 @@ private struct RepoCard: View {
                 Text(repo.name)
                     .textStyle(.name)
                     .foregroundStyle(theme.palette.ink.color)
+                    .padding(.vertical, Spacing.between)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
                 NewButton(label: String(localized: "New in \(repo.name)"), testName: "new", defaultAgent: defaultAgent, otherAgents: otherAgents,
@@ -352,14 +488,78 @@ private struct RepoCard: View {
             let ungrouped = panes.filter { pane in pane.group == nil || !repo.groups.contains { $0.id == pane.group } }
             section(id: nil, name: String(localized: "Ungrouped"), icon: "inbox", panes: ungrouped)
             ForEach(repo.groups) { group in
-                section(id: group.id, name: group.name, icon: "layers", panes: panes.filter { $0.group == group.id })
+                // A group moves with what it holds, lifted above the others while a finger carries it.
+                VStack(spacing: 0) {
+                    section(id: group.id, name: group.name, icon: "layers", panes: panes.filter { $0.group == group.id })
+                }
+                .background(lifted == group.id ? theme.palette.surfaceRaised.color : .clear)
+                .overlay { if lifted == group.id { Rectangle().strokeBorder(Color.tone(Line.control), lineWidth: 1).allowsHitTesting(false) } }
+                .shadow(color: .black.opacity(lifted == group.id ? 0.3 : 0), radius: 12, y: 4)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(cardSpace)) } action: { frames[group.id] = $0 }
+                .offset(y: lifted == group.id ? lift : 0)
+                .zIndex(lifted == group.id ? 1 : 0)
             }
             if repo.pullRequests {
                 Hairline()
                 PullRequestsSection(repo: repo, session: session, folded: foldBinding(Self.pullRequestsKey(repo)), open: open, otherAgents: otherAgents)
             }
         }
+        .coordinateSpace(.named(cardSpace))
+        #if DEBUG
+        .onChange(of: frames.count) { _, count in
+            guard let distance = Scripted.liftsGroup, lifted == nil, count == repo.groups.count, count > 1, session.movesGroups else { return }
+            lifted = repo.groups.last?.id
+            lift = -distance
+        }
+        #endif
+        // Where a lifted group would land: a line in the gap.
+        .overlay(alignment: .topLeading) {
+            if let landing = landingLine {
+                Rectangle()
+                    .fill(theme.palette.ink.color)
+                    .frame(height: 2)
+                    .offset(y: landing - 1)
+                    .allowsHitTesting(false)
+            }
+        }
         .panel()
+    }
+
+    private var cardSpace: String { "repo-" + repo.id }
+
+    /// Where the lifted group would go, among the others, from 0.
+    private var landing: Int? {
+        guard let lifted, let frame = frames[lifted] else { return nil }
+        let others = repo.groups.map(\.id).filter { $0 != lifted }
+        return GroupOrder.landing(centre: frame.midY + lift, others: others.compactMap { frames[$0]?.midY })
+    }
+
+    /// The line's height in the card: the top of the group it would go before, or the bottom of the last.
+    private var landingLine: CGFloat? {
+        guard let lifted, let landing else { return nil }
+        let others = repo.groups.map(\.id).filter { $0 != lifted }
+        if landing < others.count { return frames[others[landing]]?.minY }
+        return others.last.flatMap { frames[$0]?.maxY }
+    }
+
+    /// A long press lifts a group, and the finger carries it; let go, it goes where the line is.
+    private func carry(_ group: String) -> GroupLine.Carry? {
+        guard session.movesGroups, repo.groups.count > 1 else { return nil }
+        return GroupLine.Carry(
+            lifted: {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                lifted = group
+                lift = 0
+            },
+            moved: { lift = $0 },
+            dropped: {
+                let from = repo.groups.firstIndex { $0.id == group }
+                if let to = landing, to != from { session.moveGroup(group, to: to) }
+                withAnimation(SoftMotion.animation(reduced: reduceMotion)) {
+                    lifted = nil
+                    lift = 0
+                }
+            })
     }
 
     /// The digits of the longest count among the card's group lines: each count gets that many digit
@@ -376,7 +576,7 @@ private struct RepoCard: View {
     private func foldBinding(_ key: String) -> Binding<Bool> {
         let isPullRequests = key == Self.pullRequestsKey(repo)
         return Binding {
-            isPullRequests ? !folded.contains(key) : folded.contains(key)
+            isPullRequests ? !(folded.contains(key) || Scripted.unfoldsPullRequests) : folded.contains(key)
         } set: { fold in
             if fold != isPullRequests { folded.insert(key) } else { folded.remove(key) }
         }
@@ -387,8 +587,9 @@ private struct RepoCard: View {
         let isFolded = folded.contains(key)
         Hairline()
         GroupLine(name: name, icon: icon, panes: panes, digits: countDigits, folded: isFolded, defaultAgent: defaultAgent, otherAgents: otherAgents,
-                  toggle: { foldBinding(key).wrappedValue.toggle() },
+                  toggle: { withAnimation(SoftMotion.animation(reduced: reduceMotion)) { foldBinding(key).wrappedValue.toggle() } },
                   hold: id.map { id in { menus.showSheet(groupMenu(id: id, name: name)) } },
+                  carry: id.flatMap(carry),
                   new: { new($0, id) })
             .tourStop("groups")
         if !isFolded { rows(panes, in: id) }
@@ -397,10 +598,10 @@ private struct RepoCard: View {
     @ViewBuilder private func rows(_ panes: [Pane], in group: String? = nil) -> some View {
         ForEach(panes) { pane in
             Hairline()
-            PaneRow(pane: pane, selected: pane.id == shownPaneID)
+            PaneRow(pane: pane, selected: pane.id == shownPaneID, nested: true)
                 .tapAndHold(tap: { open(pane.id) }, hold: { menus.showSheet(moveMenu(pane)) })
                 // Which pane shows beside the list, on an iPad: a plain fill, square like the row.
-                .background { if pane.id == shownPaneID { Rectangle().fill(Color.tone(Tone.pressed)) } }
+                .background { if pane.id == shownPaneID { Rectangle().fill(Color.tone(Tone.pressed)).padding(.horizontal, 1) } }
                 .modifier(PaneStops(pane: pane))
         }
     }
@@ -472,6 +673,7 @@ private struct NewButton: View {
 /// A tap folds or unfolds it.
 private struct GroupLine: View {
     @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
     let name: String
     let icon: String
     let panes: [Pane]
@@ -483,7 +685,15 @@ private struct GroupLine: View {
     let toggle: () -> Void
     /// A long press, for a group that can be renamed or deleted (not Ungrouped).
     var hold: (() -> Void)?
+    /// A long press and a move carry the group elsewhere, when the Mac puts groups in another order.
+    var carry: Carry?
     let new: (Agent?) -> Void
+
+    struct Carry {
+        let lifted: () -> Void
+        let moved: (CGFloat) -> Void
+        let dropped: () -> Void
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -493,17 +703,30 @@ private struct GroupLine: View {
                         .foregroundStyle(theme.palette.inkFaint.color)
                     AkybaIcon(name: icon, size: IconSize.inline)
                         .foregroundStyle(theme.palette.inkMuted.color)
-                    Text(name)
+                    // At the largest sizes the counts go under the name, which then has the line to
+                    // itself: beside them a word like Ungrouped broke in the middle.
+                    let named = Text(name)
                         .textStyle(.name)
                         .foregroundStyle(theme.palette.rowName())
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                        .framesScreen()
+                    if typeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: Spacing.chip) {
+                            named
+                            GroupMarks(panes: panes, digits: digits).framesScreen()
+                        }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    GroupMarks(panes: panes, digits: digits)
+                        .padding(.vertical, Spacing.between)
+                    } else {
+                        named.frame(maxWidth: .infinity, alignment: .leading)
+                        GroupMarks(panes: panes, digits: digits)
+                            .framesScreen()
+                    }
                 }
                 .padding(.leading, Spacing.edge)
                 .frame(minHeight: Size.row)
             }
-            .tapAndHold(tap: toggle, hold: hold)
+            .modifier(GroupPress(toggle: toggle, hold: hold, carry: carry))
             .accessibilityLabel(Text(folded ? String(localized: "\(name), \(panes.count) panes, folded") : String(localized: "\(name), \(panes.count) panes")))
             NewButton(label: String(localized: "New in \(name)"), defaultAgent: defaultAgent, otherAgents: otherAgents, new: new)
                 .padding(.trailing, Spacing.edge - (Size.target - IconSize.control) / 2 - 2)
@@ -560,9 +783,12 @@ private struct GroupMarks: View {
 /// request and comments.
 struct PaneRow: View {
     @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
     let pane: Pane
     /// The one showing, beside the list or in the switcher.
     var selected = false
+    /// In an open group: a small step in from the group's own row.
+    var nested = false
 
     var body: some View {
         let waiting = pane.waiting.map(\.text).flatMap { $0.isEmpty ? nil : $0 }
@@ -575,13 +801,13 @@ struct PaneRow: View {
                 Text(pane.name)
                     .textStyle(.name)
                     .foregroundStyle(theme.palette.rowName(selected: selected))
-                    .lineLimit(1)
+                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 // What it waits for; the agent itself isn't named: its pane shows which it is.
                 if let line = waiting ?? (pane.agent == nil ? String(localized: "Terminal") : nil) {
                     Text(line)
                         .textStyle(.secondary)
                         .foregroundStyle(pane.state == .needsYou && waiting != nil ? theme.palette.orange.color : theme.palette.inkMuted.color)
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -599,7 +825,9 @@ struct PaneRow: View {
             .textStyle(.secondary)
             .foregroundStyle(theme.palette.inkMuted.color)
             .frame(minHeight: 22)
+            .framesScreen()
         }
+        .padding(.leading, nested ? Spacing.nested : 0)
         // Rajdhani's line box holds more room above its capitals than its plain words need below,
         // so equal padding looks taller on top: give the bottom the difference.
         .padding(.horizontal, Spacing.edge)
@@ -688,5 +916,104 @@ extension EnvironmentValues {
     var shownPaneID: String? {
         get { self[ShownPaneKey.self] }
         set { self[ShownPaneKey.self] = newValue }
+    }
+}
+
+/// Every reading of the Mac, on an iPad: a square card just under the stats row it opened from, as a
+/// popover would stand, in the app's own look. A tap anywhere else closes it.
+private struct StatsCard: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Binding var shown: Bool
+    let row: CGRect
+    let session: MacSession
+
+    var body: some View {
+        GeometryReader { room in
+            let here = room.frame(in: .global)
+            ZStack(alignment: .topLeading) {
+                if shown {
+                    Color.black.opacity(0.001)
+                        .ignoresSafeArea()
+                        .onTapGesture { shown = false }
+                        .accessibilityLabel(Text("Close"))
+                        .accessibilityAddTraits(.isButton)
+                    MacStatsSheet(session: session)
+                        .frame(width: max(row.width, 420))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .background(theme.palette.surfaceRaised.color)
+                        .overlay { Rectangle().strokeBorder(Color.tone(Line.control), lineWidth: 1).allowsHitTesting(false) }
+                        .shadow(color: .black.opacity(0.25), radius: 16, y: 6)
+                        .offset(x: row.minX - here.minX, y: row.maxY - here.minY + Spacing.chip)
+                        .transition(.opacity.combined(with: .offset(y: reduceMotion ? 0 : -6)))
+                        .accessibilityAddTraits(.isModal)
+                        .accessibilityAction(.escape) { shown = false }
+                }
+            }
+            .animation(SoftMotion.animation(reduced: reduceMotion), value: shown)
+        }
+        .ignoresSafeArea(.keyboard)
+    }
+}
+
+/// Where a group lifted out of its repo's list lands: before the first of the others whose middle is
+/// below the finger's, else last.
+nonisolated enum GroupOrder {
+    static func landing(centre: CGFloat, others middles: [CGFloat]) -> Int {
+        middles.firstIndex { $0 > centre } ?? middles.count
+    }
+}
+
+/// A long press that, once it holds, follows the finger: a move carries the group, no move is the
+/// press's own menu.
+private struct CarryGesture: ViewModifier {
+    let carry: GroupLine.Carry
+    let hold: (() -> Void)?
+    @State private var holding = false
+    @State private var moved = false
+
+    func body(content: Content) -> some View {
+        content.gesture(
+            LongPressGesture(minimumDuration: 0.45)
+                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+                .onChanged { value in
+                    guard case .second(true, let drag) = value else { return }
+                    if !holding {
+                        holding = true
+                        moved = false
+                        carry.lifted()
+                    }
+                    let distance = drag?.translation.height ?? 0
+                    if abs(distance) > 4 { moved = true }
+                    carry.moved(distance)
+                }
+                .onEnded { _ in
+                    let wasMoved = moved
+                    holding = false
+                    moved = false
+                    carry.dropped()
+                    if !wasMoved { hold?() }
+                }
+        )
+    }
+}
+
+/// A group line's tap folds it; its long press is its menu, or with `carry` lifts it to move.
+private struct GroupPress: ViewModifier {
+    let toggle: () -> Void
+    let hold: (() -> Void)?
+    let carry: GroupLine.Carry?
+
+    func body(content: Content) -> some View {
+        if let carry {
+            content
+                .contentShape(Rectangle())
+                .onTapGesture(perform: toggle)
+                .modifier(CarryGesture(carry: carry, hold: hold))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(named: Text("More")) { hold?() }
+        } else {
+            content.tapAndHold(tap: toggle, hold: hold)
+        }
     }
 }

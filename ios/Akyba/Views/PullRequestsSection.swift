@@ -11,12 +11,13 @@ struct PullRequestsSection: View {
     let open: (String) -> Void
     let otherAgents: [Agent]
     @Environment(Menus.self) private var menus
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let list = session.pullRequests[repo.id]
         VStack(spacing: 0) {
             Button {
-                folded.toggle()
+                withAnimation(SoftMotion.animation(reduced: reduceMotion)) { folded.toggle() }
                 if !folded { session.askPullRequests(repo.id) }
             } label: {
                 HStack(spacing: Spacing.iconGap) {
@@ -28,7 +29,8 @@ struct PullRequestsSection: View {
                         .textStyle(.name)
                         .foregroundStyle(theme.palette.rowName())
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if let list {
+                    // None to count when it couldn't be read.
+                    if let list, list.error == nil {
                         Text(verbatim: "\(list.items.count)")
                             .textStyle(.secondary)
                             .foregroundStyle(theme.palette.inkFaint.color)
@@ -44,7 +46,11 @@ struct PullRequestsSection: View {
             if !folded {
                 if let error = list?.error {
                     Hairline()
-                    note(error, tint: theme.palette.red.color)
+                    Problem(words: error)
+                        .padding(.leading, Spacing.nested)
+                        .padding(.horizontal, Spacing.edge)
+                        .padding(.vertical, Spacing.between)
+                        .frame(minHeight: Size.row)
                 } else if let list, list.items.isEmpty {
                     Hairline()
                     note(String(localized: "No open pull requests."), tint: theme.palette.inkFaint.color)
@@ -74,7 +80,10 @@ struct PullRequestsSection: View {
             .textStyle(.secondary)
             .foregroundStyle(tint)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, Spacing.nested)
             .padding(.horizontal, Spacing.edge)
+            // Room above and below when the words take two lines.
+            .padding(.vertical, Spacing.between)
             .frame(minHeight: Size.row)
     }
 
@@ -95,7 +104,8 @@ struct PullRequestRow: View {
     let working: Pane?
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Spacing.iconGap) {
+        // Who works on it in the middle of the whole row, as a pane's mark is.
+        HStack(spacing: Spacing.iconGap) {
             VStack(alignment: .leading, spacing: 2) {
                 (Text(verbatim: "#\(item.number)  ").foregroundStyle(theme.palette.inkMuted.color)
                     + Text(item.title).foregroundStyle(theme.palette.rowName()))
@@ -120,6 +130,7 @@ struct PullRequestRow: View {
                 WorkingMark(pane: working)
             }
         }
+        .padding(.leading, Spacing.nested)
         .padding(.horizontal, Spacing.edge)
         .padding(.top, 11)
         .padding(.bottom, 13)
@@ -155,23 +166,31 @@ struct GroupNameSheet: View {
     @Environment(\.closeSheet) private var dismiss
     @State private var text = ""
     @FocusState private var focused: Bool
+    @Environment(\.verticalSizeClass) private var heightClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     let naming: Naming
     let session: MacSession
 
     var body: some View {
         let renaming = naming.group != nil
+        // Beside the name on a sideways phone, where the keyboard leaves no room for it below.
+        let beside = heightClass == .compact && !typeSize.isAccessibilitySize
+        let line = beside ? AnyLayout(HStackLayout(spacing: Spacing.between)) : AnyLayout(VStackLayout(spacing: Spacing.between))
         VStack(alignment: .leading, spacing: Spacing.between) {
             Text(renaming ? "Rename the group" : "New group")
                 .textStyle(.name)
                 .foregroundStyle(theme.palette.ink.color)
-            Field(text: $text, prompt: String(localized: "Name"))
-                .focused($focused)
-                .submitLabel(.done)
-                .onSubmit(save)
-            Button(renaming ? String(localized: "Rename") : String(localized: "Make group"), action: save)
-                .buttonStyle(.akybaPrimary)
-                .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
-                .padding(.top, Spacing.between)
+            line {
+                Field(text: $text, prompt: String(localized: "Name"))
+                    .focused($focused)
+                    .submitLabel(.done)
+                    .onSubmit(save)
+                Button(renaming ? String(localized: "Rename") : String(localized: "Make group"), action: save)
+                    .buttonStyle(.akybaPrimary)
+                    .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .fixedSize(horizontal: beside, vertical: false)
+                    .padding(.top, beside ? 0 : Spacing.between)
+            }
         }
         .padding(Spacing.edge)
         .onAppear {

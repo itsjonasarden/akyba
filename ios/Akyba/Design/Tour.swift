@@ -24,16 +24,19 @@ extension View {
     }
 
     /// Runs `steps` over this screen while `showing` is true; finishing or skipping sets it false.
-    func tour(_ steps: [TourStep], showing: Binding<Bool>) -> some View {
+    /// A stop with no room for its card beside it asks `scroll` to move the list up by that much.
+    func tour(_ steps: [TourStep], showing: Binding<Bool>, scroll: @escaping (CGFloat) -> Void) -> some View {
         overlayPreferenceValue(TourAnchors.self) { anchors in
             if showing.wrappedValue {
-                GeometryReader { proxy in
-                    let present = steps.compactMap { step in anchors[step.id].map { (step, proxy[$0]) } }
-                    if !present.isEmpty {
-                        TourOverlay(stops: present, size: proxy.size) { showing.wrappedValue = false }
+                GeometryReader { safe in
+                    GeometryReader { proxy in
+                        let present = steps.compactMap { step in anchors[step.id].map { (step, proxy[$0]) } }
+                        if !present.isEmpty {
+                            TourOverlay(stops: present, size: proxy.size, safe: safe.safeAreaInsets, scroll: scroll) { showing.wrappedValue = false }
+                        }
                     }
+                    .ignoresSafeArea()
                 }
-                .ignoresSafeArea()
             }
         }
     }
@@ -42,20 +45,28 @@ extension View {
 private struct TourOverlay: View {
     @Environment(\.theme) private var theme
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.verticalSizeClass) private var heightClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let stops: [(TourStep, CGRect)]
     let size: CGSize
+    let safe: EdgeInsets
+    let scroll: (CGFloat) -> Void
     let done: () -> Void
     @State private var index = Scripted.tourStop
+
+    /// About as tall as a card gets, with the gap to what it's about.
+    private static var room: CGFloat { 200 }
 
     var body: some View {
         let at = min(index, stops.count - 1)
         let (step, area) = stops[at]
         // Exactly on the part's own edge: rows and buttons here have square corners.
         let lit = area
-        let below = lit.maxY + 200 < size.height
-        // Centred on the lit part, within the screen's edges.
-        let width = sizeClass == .regular ? Size.tourCard : size.width - Spacing.edge * 2
-        let left = min(max(lit.midX - width / 2, Spacing.edge), size.width - Spacing.edge - width)
+        let below = lit.maxY + Self.room < size.height
+        // Centred on the lit part, within the screen's edges and clear of the Dynamic Island.
+        let first = safe.leading + Spacing.edge, last = size.width - safe.trailing - Spacing.edge
+        let width = sizeClass == .regular || heightClass == .compact ? Size.tourCard : last - first
+        let left = min(max(lit.midX - width / 2, first), last - width)
         ZStack(alignment: .topLeading) {
             // Everything but the lit part dims.
             Path { path in
@@ -71,6 +82,7 @@ private struct TourOverlay: View {
                 .offset(x: lit.minX, y: lit.minY)
                 .allowsHitTesting(false)
             card(step, number: at + 1, pointsAt: lit.midX - left, width: width, below: below)
+                .framesScreen()
                 .frame(width: width)
                 .offset(x: left)
                 // Under the lit part, or standing on it, however tall its words make the card.
@@ -78,8 +90,19 @@ private struct TourOverlay: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
-        // Each stop shows at once, without sliding there (no animations in Akyba's own surfaces).
-        .transaction { $0.animation = nil; $0.disablesAnimations = true }
+        .onChange(of: at, initial: true) { _, _ in makeRoom(for: lit) }
+        .onChange(of: size) { _, _ in makeRoom(for: lit) }
+        // From stop to stop the light and the card move softly, as a sheet does.
+        .animation(SoftMotion.animation(reduced: reduceMotion), value: at)
+    }
+
+    /// Moves a part that's off the screen, or has no room for its card above or below it (a sideways
+    /// phone), up under the header.
+    private func makeRoom(for lit: CGRect) {
+        let top = safe.top + Size.header + Spacing.between
+        let shows = lit.minY >= top - Spacing.between && lit.maxY <= size.height - safe.bottom
+        let fits = lit.maxY + Self.room < size.height || lit.minY - Self.room > safe.top
+        if !shows || !fits, lit.minY != top { scroll(lit.minY - top) }
     }
 
     private func card(_ step: TourStep, number: Int, pointsAt x: CGFloat, width: CGFloat, below: Bool) -> some View {
@@ -124,7 +147,7 @@ private struct TourOverlay: View {
                 .fill(theme.palette.surfaceRaised.color)
                 .overlay(Triangle(up: below).stroke(Color.tone(Line.control), lineWidth: 1))
                 .frame(width: 14, height: 7)
-                .offset(x: min(max(x - 7, Spacing.chip), width - 14 - Spacing.chip), y: below ? -7 : 7)
+                .offset(x: min(max(x - 7, 0), width - 14), y: below ? -7 : 7)
         }
     }
 }

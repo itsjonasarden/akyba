@@ -10,7 +10,8 @@ final class ActivityController {
     weak var pushes: PushRegistrar?
 
     func update(mac: String, panes: [Pane]) {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        // A scripted run asks nothing: a Live Activity with a push token has iOS ask about notifications.
+        guard ActivityAuthorizationInfo().areActivitiesEnabled, !Scripted.asksNothing else { return }
         let state = Self.state(for: panes)
         let active = state.needsYou + state.working + state.yourTurn > 0
         let content = ActivityContent(state: state, staleDate: nil)
@@ -48,7 +49,8 @@ final class ActivityController {
                 paneID: pane.id,
                 name: pane.name,
                 text: pane.waiting?.text ?? pane.state.words,
-                needsYou: pane.state == .needsYou || pane.state == .error
+                needsYou: pane.state == .needsYou || pane.state == .error,
+                permission: pane.waiting?.kind == .permission
             )
         }
         return AgentsActivity.ContentState(

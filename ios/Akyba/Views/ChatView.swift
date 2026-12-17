@@ -1,5 +1,6 @@
 import QuickLook
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A pane's conversation, drawn here from the agent's own record rather than mirrored from its
 /// terminal: your messages, the agent's answers in markdown, and its steps as quiet one-line rows.
@@ -15,11 +16,14 @@ struct ChatView: View {
     let openImage: (Data, String) -> Void
     /// A subagent's own conversation.
     let openAgent: (Subagent) -> Void
+    @State private var position = ScrollPosition(edge: .bottom)
 
     var body: some View {
         let conversation = session.conversations[pane]
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: Spacing.edge) {
+            // Not lazy: asked to stay at its end before it had laid that out, a lazy one showed nothing. The
+            // Mac sends 40 turns at a time, so there's little to lay out.
+            VStack(alignment: .leading, spacing: Spacing.edge) {
                 if conversation?.earlier != nil {
                     Button(String(localized: "Earlier")) { session.askConversation(pane, earlier: true) }
                         .buttonStyle(.akyba)
@@ -30,15 +34,25 @@ struct ChatView: View {
                     agents: Dictionary((conversation?.agents ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
                     pane: pane, session: session, openFile: openFile, openImage: openImage, openAgent: openAgent
                 )
-                if conversation == nil {
-                    Text("Reading the conversation…")
+                if conversation?.turns.isEmpty ?? true {
+                    Text(conversation == nil ? String(localized: "Reading the conversation…") : String(localized: "No messages yet"))
                         .textStyle(.secondary)
                         .foregroundStyle(theme.palette.inkFaint.color)
                 }
             }
+            // As wide as the pane however little it says, so the card around it is too.
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(Spacing.edge)
         }
         .defaultScrollAnchor(.bottom)
+        .scrollPosition($position)
+        // What opens around it (the keyboard, a question, attachments, conflicts) takes room from its
+        // foot: read to the end before, it's still at the end after.
+        .onScrollGeometryChange(for: Reading.self) { scroll in
+            Reading(room: scroll.containerSize.height, left: scroll.contentSize.height + scroll.contentInsets.bottom - scroll.visibleRect.maxY)
+        } action: { before, after in
+            if before.room != after.room, before.left < 24 { position.scrollTo(edge: .bottom) }
+        }
         // A file named in the agent's words opens like a step's file; web links open as links.
         .environment(\.openURL, OpenURLAction { url in
             if let path = MarkdownText.filePath(url) {
@@ -53,6 +67,12 @@ struct ChatView: View {
         })
         .onAppear { session.follow(pane) }
         .onDisappear { session.unfollow(pane) }
+    }
+
+    /// How much of the conversation shows, and how much is below it.
+    private struct Reading: Equatable {
+        let room: CGFloat
+        let left: CGFloat
     }
 
     struct Group: Identifiable {
@@ -142,7 +162,8 @@ private struct ToolSteps: View {
     let pictures: Pictures
 
     var body: some View {
-        let hidden = open ? 0 : max(0, turns.count - 5)
+        let scripted = turns.contains { $0.id == Scripted.expandedStep }
+        let hidden = open || scripted ? 0 : max(0, turns.count - 5)
         VStack(alignment: .leading, spacing: 6) {
             if hidden > 0 {
                 Button { open = true } label: {
@@ -176,9 +197,15 @@ private struct ToolRow: View {
     @Environment(\.theme) private var theme
     /// The step's words as Dynamic Type sets them, for where their capitals' middle is.
     @ScaledMetric(relativeTo: .footnote) private var wordSize: CGFloat = 13
-    @State private var expanded = false
+    @State private var expanded: Bool
     let turn: Conversation.Turn
     let openFile: (String) -> Void
+
+    init(turn: Conversation.Turn, openFile: @escaping (String) -> Void) {
+        self.turn = turn
+        self.openFile = openFile
+        _expanded = State(initialValue: Scripted.expandedStep == turn.id)
+    }
 
     var body: some View {
         let tint: Color = switch turn.status {
@@ -255,14 +282,16 @@ private struct ToolRow: View {
 /// italics and links within lines.
 struct MarkdownText: View {
     @Environment(\.theme) private var theme
+    @Environment(\.legibilityWeight) private var legibility
     let text: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.iconGap) {
             ForEach(Array(Self.runs(Self.blocks(text)).enumerated()), id: \.offset) { _, run in
                 // A list's items sit closer to each other than paragraphs do.
+                let widest = Self.widestMarker(run)
                 VStack(alignment: .leading, spacing: Spacing.chip) {
-                    ForEach(Array(run.enumerated()), id: \.offset) { _, block in view(block) }
+                    ForEach(Array(run.enumerated()), id: \.offset) { _, block in view(block, widest: widest) }
                 }
             }
         }
@@ -279,15 +308,24 @@ struct MarkdownText: View {
         case rule
     }
 
-    @ViewBuilder private func view(_ block: Block) -> some View {
+    /// The room a list's markers get, so its words share an edge whatever its numbers: the longest
+    /// one, in the widest digit.
+    static func widestMarker(_ run: [Block]) -> String {
+        let markers = run.compactMap { if case .bullet(_, let marker, _) = $0 { marker } else { nil } }
+        let longest = markers.max { $0.count < $1.count } ?? ""
+        return String(longest.map { $0.isNumber ? "0" : $0 })
+    }
+
+    @ViewBuilder private func view(_ block: Block, widest: String) -> some View {
         switch block {
         case .heading(let words):
-            inline(words).textStyle(.name).foregroundStyle(theme.palette.ink.color).padding(.top, Spacing.chip)
+            inline(words, in: .name).textStyle(.name).foregroundStyle(theme.palette.ink.color).padding(.top, Spacing.chip)
         case .paragraph(let words):
             inline(words).textStyle(.body).foregroundStyle(theme.palette.inkBody.color)
         case .bullet(let words, let marker, let depth):
             HStack(alignment: .firstTextBaseline, spacing: Spacing.between) {
-                Text(marker).foregroundStyle(theme.palette.inkFaint.color)
+                Text(widest).hidden()
+                    .overlay(alignment: .leading) { Text(marker).foregroundStyle(theme.palette.inkFaint.color).fixedSize() }
                 inline(words).foregroundStyle(theme.palette.inkBody.color)
             }
             .textStyle(.body)
@@ -309,7 +347,7 @@ struct MarkdownText: View {
         }
     }
 
-    private func inline(_ words: String) -> Text {
+    private func inline(_ words: String, in style: TextStyle = .body) -> Text {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         guard var attributed = try? AttributedString(markdown: words, options: options) else { return Text(words) }
         for run in attributed.runs where run.inlinePresentationIntent?.contains(.code) == true {
@@ -320,6 +358,13 @@ struct MarkdownText: View {
             if run.link == nil, Self.looksLikePath(words) {
                 attributed[run.range].link = Self.fileURL(words)
                 attributed[run.range].underlineStyle = .single
+            }
+        }
+        // With Bold Text the words around are as heavy as iOS makes bold ones: these go a step further.
+        if legibility == .bold {
+            for run in attributed.runs where run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true && run.inlinePresentationIntent?.contains(.code) != true {
+                attributed[run.range].inlinePresentationIntent = nil
+                attributed[run.range].font = .custom(theme.boldFontName, size: style.size, relativeTo: style.relativeTo)
             }
         }
         for run in attributed.runs where run.link != nil {
@@ -441,11 +486,20 @@ enum OpenedFiles {
     }
 
     /// The name with an extension Quick Look can go by: a picture pasted into Claude Code is named
-    /// "Image #1", without one, and Quick Look shows such a file as unknown data.
+    /// "Image #1", without one, and Quick Look shows such a file as unknown data. Code it doesn't know
+    /// (`.rs`, `.vue`), or takes for something else (`.ts` is also a video), is shown as the text it is.
     static func fileName(_ name: String, for data: Data) -> String {
         let name = name.isEmpty ? "File" : name.replacingOccurrences(of: "/", with: "-")
+        if kind(of: data) == nil, isText(data), UTType(filenameExtension: (name as NSString).pathExtension)?.conforms(to: .text) != true {
+            return name + ".txt"
+        }
         guard (name as NSString).pathExtension.isEmpty, let kind = kind(of: data) else { return name }
         return name + "." + kind
+    }
+
+    /// Whether these bytes read as text: valid UTF-8 without a zero byte.
+    private static func isText(_ data: Data) -> Bool {
+        !data.isEmpty && !data.contains(0) && String(data: data, encoding: .utf8) != nil
     }
 
     /// What the first bytes say the file is.
@@ -472,10 +526,13 @@ enum OpenedFiles {
 private struct DiffLines: View {
     @Environment(\.theme) private var theme
     let lines: [Conversation.Turn.DiffLine]
+    @State private var width: CGFloat = 0
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
+                // At least as wide as the box, so a short edit's colours reach its right edge too.
+                Color.clear.frame(width: width, height: 0)
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     let (mark, tint, fill): (String, Color, Color) = switch line.kind {
                     case .added: ("+", theme.palette.termGreen.color, theme.palette.termGreen.color.opacity(0.14))
@@ -495,6 +552,7 @@ private struct DiffLines: View {
             }
             .padding(.vertical, Spacing.chip)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .background(Color.tone(Tone.track))
     }
 }

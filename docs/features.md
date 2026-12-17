@@ -415,10 +415,16 @@ issue and status, pull request and checks, preview link, check runs); opens a pa
 size; types and pastes into it; allows or refuses an agent's permission; sends failed GitHub checks, review comments or a failed
 check to the agent with one tap; and opens new terminals and agents. When the app isn't open, the phone hears when an agent needs you, finishes or fails, with the
 words sealed so only the phone reads them, and a Live Activity on the Lock Screen and in the Dynamic
-Island counts the agents that need you, work and have their turn. While a phone has a pane open,
+Island counts the agents that need you, work and have their turn, with No and Yes there when one asks
+for a permission. While a phone has a pane open,
 the agent draws for the phone's width, and the pane shows a
 phone mark here; when the phone goes to the background or closes it, the pane is the Mac's size again.
-Removing a phone (Settings → Devices) asks first, as the phone does when it removes a Mac.
+Removing a phone (Settings → Devices) asks first, as the phone does when it removes a Mac. The app's
+own Settings → About opens Support (akyba.dev/support) and the privacy policy.
+
+Before the first message or file you send a Mac, the app says once where they go: to your own Mac,
+where your agent may send them to its provider under your account. Cancel sends nothing and keeps what
+you typed; the demo Mac never asks.
 
 The phone's paperclip, beside a pane's message box, attaches anything: Photos (several at once),
 Camera, or Files (a PDF, a spreadsheet, a zip, several at once); a file dragged onto the pane from

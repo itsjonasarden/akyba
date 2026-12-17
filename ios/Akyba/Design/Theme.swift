@@ -90,6 +90,8 @@ enum Tone {
     static let edge = 0.16
     static let strong = 0.24
     static let outline = 0.3
+    /// The ring of the pane in focus: ink at this strength, light and dark alike (the token "focus").
+    static let focus = 0.55
 }
 
 private struct ThemeKey: EnvironmentKey {

@@ -15,6 +15,7 @@ struct MacStatsSheet: View {
         .padding(.top, Spacing.between)
         .padding(.horizontal, Spacing.edge)
         .padding(.bottom, Spacing.group)
+        .framesScreen()
         .onAppear { session.watchStats(true) }
         .onDisappear { session.watchStats(false) }
     }
@@ -50,6 +51,8 @@ private struct ReadingRow: View {
             HStack(alignment: .firstTextBaseline, spacing: Spacing.chip * 2) {
                 Text(reading.label)
                     .foregroundStyle(theme.palette.ink.color)
+                    .lineLimit(1)
+                    .fixedSize()
 
                 Text(reading.detail)
                     .textStyle(.secondary)
@@ -187,7 +190,8 @@ struct StatsMeter: View {
         Canvas { context, size in
             // A lean of about 30 degrees, as the Mac's.
             let lean = Self.height * 0.58
-            let step = (size.width - lean) / CGFloat(Self.segments)
+            // The last segment ends on the row's edge, under its value, with no gap after it.
+            let step = (size.width - lean + Self.gap) / CGFloat(Self.segments)
             for index in 0..<Self.segments {
                 let left = CGFloat(index) * step
                 var path = Path()

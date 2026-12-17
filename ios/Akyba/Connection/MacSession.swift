@@ -28,10 +28,18 @@ final class MacSession {
 
     let mac: SavedMac
     private(set) var status: Status = .connecting
+    /// Whether it's offline because the Mac itself didn't answer, rather than for something to set
+    /// right here (a sign-in, an address), which the reason already says.
+    private(set) var unanswered = false
     /// The Mac's own name, once it said.
     private(set) var macName: String?
     private(set) var repos: [Repo] = []
     private(set) var panes: [Pane] = []
+    /// Whether the Mac has sent its panes since this session connected, so a pane missing from them
+    /// is gone rather than not heard of yet.
+    private(set) var listed = false
+    /// Whether this Mac puts groups in another order (`move_group`).
+    private(set) var movesGroups = false
     private(set) var sizes: [String: PaneSize] = [:]
     /// Each pane's changed files, as last asked for.
     private(set) var changes: [String: Changes] = [:]
@@ -104,15 +112,20 @@ final class MacSession {
     @ObservationIgnored private let activity = ActivityController()
     /// Registers this phone for pushes; told when the Mac welcomes it.
     @ObservationIgnored weak var pushes: PushRegistrar?
+    /// Told the Mac's own name when it says it.
+    @ObservationIgnored var named: ((String) -> Void)?
     @ObservationIgnored private var socket: (any MacLink)?
+    /// What to connect through instead of the network, for tests.
+    @ObservationIgnored private let link: (any MacLink)?
     @ObservationIgnored private var loop: Task<Void, Never>?
     /// Who draws each open pane's bytes.
     @ObservationIgnored private var outputs: [String: (Data) -> Void] = [:]
     /// The panes open and the size asked for, to open again after a reconnect.
     @ObservationIgnored private var open: [String: (cols: Int, rows: Int)] = [:]
 
-    init(mac: SavedMac, tokens: TokenStoring) {
+    init(mac: SavedMac, tokens: TokenStoring, link: (any MacLink)? = nil) {
         self.mac = mac
+        self.link = link
         self.tokens = tokens
         pairingCode = mac.code
         attachments.send = { [weak self] message in self?.send(message) }
@@ -147,6 +160,7 @@ final class MacSession {
     func askAgain() {
         stop()
         status = .connecting
+        listed = false
         start()
     }
 
@@ -157,10 +171,13 @@ final class MacSession {
         var backoff = Backoff()
         while !Task.isCancelled {
             let socket: any MacLink
-            if mac.isDemo {
+            if let link {
+                socket = link
+            } else if mac.isDemo {
                 socket = DemoMac()
             } else {
                 guard let url = mac.socketURL else {
+                    unanswered = false
                     status = .offline(reason: String(localized: "That address isn't one Akyba can reach."))
                     return
                 }
@@ -168,8 +185,9 @@ final class MacSession {
                     // Only Akyba's own Tailscale reaches a tailnet name. A node that isn't up yet
                     // (signing in, or failed while the phone slept) is tried again with the Mac.
                     guard let session = await Tailnet.shared.urlSession() else {
+                        unanswered = false
                         if case .needsLogin = Tailnet.shared.state {
-                            status = .offline(reason: String(localized: "Sign in to Tailscale in Add a Mac to reach this Mac."))
+                            status = .offline(reason: String(localized: "Sign in to Tailscale to reach this Mac."))
                         } else {
                             status = .offline(reason: String(localized: "Tailscale isn't running yet."))
                         }
@@ -182,6 +200,7 @@ final class MacSession {
                 }
             }
             status = .connecting
+            listed = false
             self.socket = socket
             await socket.open()
             var welcomed = false
@@ -196,6 +215,7 @@ final class MacSession {
                 case .bytes(let pane, let bytes):
                     outputs[pane]?(bytes)
                 case .closed(let reason):
+                    unanswered = true
                     status = .offline(reason: reason)
                     attachments.connectionLost()
                 }
@@ -217,11 +237,13 @@ final class MacSession {
 
     private func handle(_ message: MacMessage) {
         switch message {
-        case .welcome(let name, let machine):
+        case .welcome(let name, let machine, let movesGroups):
             macName = name
+            self.movesGroups = movesGroups
+            named?(name)
             self.machine = machine
-            if statsWatchers > 0 { send(.stats(watch: true)) }
             status = .connected
+            if statsWatchers > 0 { send(.stats(watch: true)) }
             pushes?.connected(self)
             activity.pushes = pushes
             // Open again what was open before the connection dropped.
@@ -238,16 +260,19 @@ final class MacSession {
         case .unpaired:
             tokens.delete(for: mac.id)
             status = .waitingForAllow
-            send(.pair(name: UIDevice.current.name, code: pairingCode))
+            if let socket { Task { await greet(socket) } }
         case .panes(let repos, let panes, let agents, let defaultAgent, let accounts):
             self.repos = repos
             self.accounts = accounts
             // An older Mac doesn't say: both are offered, Claude Code first.
             self.agents = agents ?? Agent.allCases
             self.defaultAgent = defaultAgent ?? self.agents.first ?? .claude
-            // For the agents test: `-akybaDefaultAgent codex` starts that one from New agent.
-            if let forced = UserDefaults.standard.string(forKey: "akybaDefaultAgent").flatMap(Agent.init(rawValue:)) { self.defaultAgent = forced }
+            self.panes = panes
+            listed = true
+            #if DEBUG
+            if let forced = Scripted.defaultAgent { self.defaultAgent = forced }
             self.panes = MacSession.dressedForTesting(panes)
+            #endif
             activity.update(mac: macName ?? mac.name, panes: panes)
         case .attached(let pane, let cols, let rows, let yours), .resized(let pane, let cols, let rows, let yours):
             sizes[pane] = PaneSize(cols: cols, rows: rows, yours: yours)
@@ -339,10 +364,12 @@ final class MacSession {
 
     /// Follows a pane's conversation: its newest turns now, then each new one as it comes.
     func follow(_ pane: String) {
-        if UserDefaults.standard.bool(forKey: "akybaFakeChat") {
-            conversations[pane] = MacSession.madeUpChat(pane)
+        #if DEBUG
+        if Scripted.chat {
+            conversations[pane] = DemoWork.of(pane).conversation(in: pane, asking: false)
             return
         }
+        #endif
         following.insert(pane)
         send(.chat(pane: pane, follow: true))
     }
@@ -374,7 +401,7 @@ final class MacSession {
         guard let data = file.data, file.error == nil, let handle = try? FileHandle(forWritingTo: target) else {
             downloads[key] = nil
             receiving = nil
-            notice = String(localized: "That file couldn't be opened.")
+            notice = String(localized: "Akyba couldn't open \((file.path as NSString).lastPathComponent).")
             return
         }
         handle.seekToEndOfFile()
@@ -393,11 +420,12 @@ final class MacSession {
     }
 
     func askCommands(_ pane: String) {
-        if UserDefaults.standard.bool(forKey: "akybaFakeChat") {
-            let json = #"{"pane":"\#(pane)","commands":[{"name":"/compact","description":"Clear the conversation but keep a summary in context","source":"builtin"},{"name":"/plan","description":"Plan before making changes","source":"builtin"},{"name":"/review","description":"Review a pull request","source":"builtin"},{"name":"/model","description":"Set the model","source":"builtin"},{"name":"/start","description":"Start work on a ticket","source":"project"},{"name":"/ship","description":"Commit, push and open a pull request","source":"user"},{"name":"/standup","description":"(team-notes) Write a standup update","source":"plugin"}]}"#
-            commands[pane] = try? JSONDecoder().decode(SlashCommands.self, from: Data(json.utf8))
+        #if DEBUG
+        if Scripted.chat {
+            commands[pane] = ScriptedMac.commands(in: pane)
             return
         }
+        #endif
         send(.commands(pane: pane))
     }
 
@@ -447,10 +475,12 @@ final class MacSession {
 
     /// A subagent's newest turns, or with `earlier` the page before what's here.
     func askSubagent(_ id: String, in pane: String, earlier: Bool = false) {
-        if UserDefaults.standard.bool(forKey: "akybaFakeChat") {
-            subagentPages[id] = MacSession.madeUpSubagent(id, pane: pane)
+        #if DEBUG
+        if Scripted.chat {
+            subagentPages[id] = DemoWork.of(pane).subagent(id, in: pane)
             return
         }
+        #endif
         let before = earlier ? subagentPages[id]?.earlier : nil
         if before != nil { askedEarlier.insert(pane + "\u{0}" + id) }
         send(.conversation(pane: pane, before: before, agent: id))
@@ -463,8 +493,10 @@ final class MacSession {
         send(.conversation(pane: pane, before: before))
     }
 
+    /// Only a Mac that has welcomed this phone hears it: said before the token is, anything else is
+    /// answered as from a stranger, and the token would be thrown away for nothing.
     private func send(_ message: PhoneMessage) {
-        guard let socket else { return }
+        guard let socket, status == .connected else { return }
         Task { await socket.send(message) }
     }
 
@@ -583,6 +615,10 @@ final class MacSession {
         send(.sendCheckFailure(pane: pane, check: check))
     }
 
+    func runCheck(_ pane: String, check: String?) {
+        send(.runCheck(pane: pane, check: check))
+    }
+
     func newPane(in repo: String, agent: Agent?, group: String? = nil, account: String? = nil) {
         send(.newPane(repo: repo, agent: agent, group: group, account: account))
     }
@@ -598,6 +634,10 @@ final class MacSession {
 
     func deleteGroup(_ group: String) {
         send(.deleteGroup(group: group))
+    }
+
+    func moveGroup(_ group: String, to index: Int) {
+        send(.moveGroup(group: group, to: index))
     }
 
     /// Moves a pane to a group; nil is Ungrouped.
@@ -667,35 +707,31 @@ extension MacSession {
         session.macName = "Studio"
         return session
     }
-}
-#endif
 
-extension MacSession {
-    /// For scripted screenshots (`-akybaFakeWaiting YES`): the first pane asks a permission with
+    /// For scripted screenshots (`Scripted.waiting`): the first pane asks a permission with
     /// Claude Code's own answers, and the first two carry tickets, so every part of a pane shows.
     static func dressedForTesting(_ panes: [Pane]) -> [Pane] {
         var panes = panes
-        // `-akybaFakeChat YES` alone: the first pane is Claude, with its model and context.
-        if UserDefaults.standard.bool(forKey: "akybaFakeChat"), !panes.isEmpty {
+        // `Scripted.chat` alone: the first pane is Claude, with its model and context.
+        if Scripted.chat, !panes.isEmpty {
             panes[0] = Pane(id: panes[0].id, repo: panes[0].repo, name: panes[0].name, state: panes[0].state, agent: .claude, waiting: panes[0].waiting, details: panes[0].details, servers: panes[0].servers)
             panes[0].model = "Opus 5.5"
             panes[0].context = 34
         }
-        guard UserDefaults.standard.bool(forKey: "akybaFakeWaiting"),
-              let link = URL(string: "https://example.com/ABC-123") else { return panes }
+        guard Scripted.waiting, let link = URL(string: "https://example.com/ABC-123") else { return panes }
         return panes.enumerated().map { index, pane in
             var details = pane.details
             var waiting = pane.waiting
             switch index {
             case 0:
-                waiting = Waiting(kind: .permission, text: "Bash: pnpm db:migrate", choices: [
+                waiting = Waiting(kind: .permission, text: "Bash: pnpm test uploads", choices: [
                     .init(key: "1", label: "Yes"),
-                    .init(key: "2", label: "Yes, and don't ask again for pnpm db:* commands"),
+                    .init(key: "2", label: "Yes, and don't ask again for pnpm test:* commands"),
                     .init(key: "esc", label: "No, and tell Claude what to do differently"),
                 ])
-                details.ticket = Ticket(key: "ABC-123", title: "Round VAT half up", status: "In progress", statusColor: "#3b82f6", url: link)
+                details.ticket = Ticket(key: "ABC-123", title: "Retry failed uploads", status: "In progress", statusColor: "#3b82f6", url: link)
             case 1:
-                details.ticket = Ticket(key: "ABC-124", title: "Invoice totals", status: "In review", statusColor: "#a855f7", url: link)
+                details.ticket = Ticket(key: "ABC-124", title: "Flaky login test", status: "In review", statusColor: "#a855f7", url: link)
             default:
                 break
             }
@@ -706,62 +742,7 @@ extension MacSession {
         }
     }
 }
-
-extension MacSession {
-    /// For scripted screenshots (`-akybaFakeChat YES`): a conversation as an agent writes one.
-    nonisolated static func madeUpChat(_ pane: String) -> Conversation {
-        func turn(_ id: String, _ who: Conversation.Turn.Who, _ text: String, tool: String? = nil, path: String? = nil, added: Int? = nil, removed: Int? = nil, status: Conversation.Turn.Status? = .ok, output: String? = nil) -> Conversation.Turn {
-            var turn = Conversation.Turn(id: id, who: who, text: text)
-            turn.tool = tool
-            turn.title = who == .tool ? text : nil
-            turn.path = path
-            turn.added = added
-            turn.removed = removed
-            turn.status = who == .tool ? status : nil
-            turn.output = output
-            return turn
-        }
-        let turns = [
-            turn("u1", .you, "The filter on the invoices page drops archived rows. Can you fix it and add a test?"),
-            turn("t1", .tool, "Read src/invoices/filter.ts", tool: "Read", path: "src/invoices/filter.ts"),
-            turn("t2", .tool, "Grep \"archived\" in src", tool: "Grep"),
-            turn("t3", .tool, "Read src/invoices/filter.test.ts", tool: "Read", path: "src/invoices/filter.test.ts"),
-            turn("a1", .agent, "Found it. `keep()` treats **archived** as hidden even when the toggle is on:\n\n```ts\nreturn rows.filter((row) => !row.archived)\n```\n\nThe plan:\n\n1. Respect `showArchived` in `keep()`.\n2. Add a test for both states.\n3. Run the suite."),
-            turn("t4", .tool, "Edit src/invoices/filter.ts", tool: "Edit", path: "src/invoices/filter.ts", added: 4, removed: 1),
-            turn("t5", .tool, "Edit src/invoices/filter.test.ts", tool: "Edit", path: "src/invoices/filter.test.ts", added: 18, removed: 0),
-            turn("t6", .tool, "pnpm test invoices", tool: "Bash", status: .error, output: "FAIL src/invoices/filter.test.ts\n  ✕ keeps archived rows when shown (4 ms)\n    Expected: 3\n    Received: 2"),
-            turn("t7", .tool, "Edit src/invoices/filter.ts", tool: "Edit", path: "src/invoices/filter.ts", added: 1, removed: 1),
-            turn("t8", .tool, "pnpm test invoices", tool: "Bash", status: .running),
-            turn("a2", .agent, "## Done\n\nArchived rows now stay when **Show archived** is on. The test covers both states, and the suite passes. See [the preview](http://localhost:5173/invoices)."),
-        ]
-        var subagent = turn("t9", .tool, "Task: Check other filters for the same bug", tool: "Task", status: .running)
-        subagent.subagent = "sa1"
-        var chat = Conversation(pane: pane, agent: .claude, turns: turns.dropLast() + [subagent, turns[turns.count - 1]], earlier: nil, truncatedTurns: [])
-        chat.agents = [
-            Subagent(id: "sa1", type: "Explore", description: "Check other filters for the same bug", status: .running, steps: 7, last: "Grep \"archived\" in src/reports"),
-        ]
-        return chat
-    }
-
-    /// For scripted screenshots: what a subagent did.
-    nonisolated static func madeUpSubagent(_ id: String, pane: String) -> Conversation {
-        func tool(_ id: String, _ text: String, _ name: String, status: Conversation.Turn.Status = .ok) -> Conversation.Turn {
-            var turn = Conversation.Turn(id: id, who: .tool, text: text)
-            turn.tool = name
-            turn.title = text
-            turn.status = status
-            return turn
-        }
-        var page = Conversation(pane: pane, agent: .claude, turns: [
-            Conversation.Turn(id: "s0", who: .you, text: "Look through src for other filters that hide archived rows the same way. Report file and line; don't edit."),
-            tool("s1", "Glob src/**/filter*.ts", "Glob"),
-            tool("s2", "Read src/reports/filter.ts", "Read"),
-            tool("s3", "Grep \"archived\" in src/reports", "Grep", status: .running),
-        ], earlier: nil, truncatedTurns: [])
-        page.agentID = id
-        return page
-    }
-}
+#endif
 
 /// An agent's touch on a simulator, and when it arrived.
 struct TimedTouch: Equatable, Identifiable {

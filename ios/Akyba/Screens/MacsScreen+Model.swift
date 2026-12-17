@@ -5,19 +5,17 @@ extension MacsScreen {
     final class Model {
         var path = NavigationPath()
 
-        /// For runs driven by a script: `-akybaAddMac host:port` adds that Mac when there is none,
-        /// `-akybaOpenMac YES` opens the first one, `-akybaOpen settings|addMac` opens a screen.
+        /// For runs driven by a script: the Mac it adds and the screen it opens (`Scripted`).
         func openForTesting(_ macs: MacList) {
-            let defaults = UserDefaults.standard
-            if macs.macs.isEmpty, let address = defaults.string(forKey: "akybaAddMac") {
+            if macs.macs.isEmpty, let address = Scripted.addedMac {
                 macs.add(name: String(localized: "Studio"), address: address)
             }
             if macs.macs.isEmpty, Scripted.demoMac { macs.addDemo() }
             guard path.isEmpty else { return }
-            if defaults.bool(forKey: "akybaOpenMac"), let first = macs.macs.first {
+            if Scripted.opensMac, let first = macs.macs.first {
                 path.append(Route.mac(first))
             }
-            switch defaults.string(forKey: "akybaOpen") {
+            switch Scripted.screen {
             case "settings": path.append(Route.settings)
             case "addMac": path.append(Route.addMac)
             default: break

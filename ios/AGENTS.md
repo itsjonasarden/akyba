@@ -30,6 +30,8 @@ xcodebuild -project Akyba.xcodeproj -scheme Akyba -skipPackagePluginValidation \
 - Against a real Akyba on this Mac: run Akyba with `AKYBA_PHONE=1` (it listens on 127.0.0.1 only;
   `AKYBA_PHONE_ANSWER=allow` allows the phone by itself), then launch the app in the simulator
   with `-akybaAddMac 127.0.0.1:7377 -akybaOpenMac YES` (and `-akybaOpenPane 0` to open a pane).
+  Launch arguments work in debug builds only, and are all read in `Akyba/Connection/Scripted.swift`;
+  `pnpm health` fails on one read anywhere else.
   Use `AKYBA_FAKE_AGENTS=1` and a made-up project for screenshots, never a real one.
 - Look at it with `xcrun simctl io <device> screenshot`: the simulator's screen only. Boot the
   simulator with `simctl`, not Simulator.app, so no window takes the keyboard.

@@ -42,22 +42,14 @@ struct PaneScreen: View {
                     }
                 }
             }
-            if let pane {
+            if let pane, !tight {
                 DetailsRow(pane: pane, session: session)
+                    .framesScreen()
                     .padding(.horizontal, Spacing.edge - 6)
                     // The header already leaves room under the name; its chips' own padding is enough.
                     .padding(.top, -Spacing.chip)
                     .padding(.bottom, Spacing.between)
-                if let limit = pane.details.limit ?? pane.details.nearLimit {
-                    LimitStrip(limit: limit, notNow: { session.limitNotNow(pane.id) }) { session.continueOn(pane.id, account: $0) }
-                        .padding(.horizontal, Spacing.edge)
-                        .padding(.bottom, Spacing.between)
-                }
-                if let conflicts = session.changes[pane.id]?.conflicts, !conflicts.files.isEmpty {
-                    ConflictsStrip(conflicts: conflicts, agent: pane.agent) { session.resolveConflicts(pane.id) }
-                        .padding(.horizontal, Spacing.edge)
-                        .padding(.bottom, Spacing.between)
-                }
+                if !short { strips(pane) }
             }
             Group {
                 if pane?.agent != nil && !chatUnavailable {
@@ -75,9 +67,17 @@ struct PaneScreen: View {
                         // links and buttons in it still get their own taps.
                         .simultaneousGesture(TapGesture().onEnded { if writing { writing = false } })
                 } else {
-                    TerminalSurface(pane: model.paneID, session: session, palette: theme.palette)
+                    VStack(spacing: 0) {
+                        // Says why it's the terminal, so it doesn't look broken.
+                        if chatUnavailable {
+                            BannerLine(banner: .init(icon: "square-terminal", words: String(localized: "The conversation hasn't come from \(session.macName ?? session.mac.name) yet, so this is the agent's terminal."), tint: .quiet))
+                        }
+                        TerminalSurface(pane: model.paneID, session: session, palette: theme.palette) { typed in
+                            explained { session.type(typed, into: model.paneID) }
+                        }
                         .padding(Spacing.iconGap)
-                        .panel(ring: ring(pane?.state))
+                    }
+                    .panel(ring: ring(pane?.state))
                 }
             }
             .id(model.paneID)
@@ -95,11 +95,17 @@ struct PaneScreen: View {
             .layoutPriority(-1)
             // Under the terminal, where a thumb reaches, the answers just above the message box.
             // They come first for VoiceOver: they're what the pane wants.
-            if let pane, let card = AnswerCard.kind(for: pane) {
-                AnswerCard(pane: pane, kind: card, session: session, labelled: pane.agent != nil && !chatUnavailable) { writing = true }
-                    .padding(.horizontal, Spacing.edge)
-                    .padding(.bottom, Spacing.between)
-                    .accessibilitySortPriority(2)
+            if let pane, !short {
+                answers(pane, most: height * (typeSize.isAccessibilitySize ? 0.36 : 0.5))
+            } else if let pane, !tight {
+                // A sideways phone has no room for all of these at once: they share what the message
+                // box leaves, the answers first, and scroll.
+                VStack(spacing: 0) {
+                    answers(pane, most: .infinity)
+                    strips(pane)
+                }
+                .modifier(ScrollsPast(height: .infinity, gives: true))
+                .accessibilitySortPriority(2)
             }
             if let receiving = session.receiving {
                 ProgressView(value: receiving.progress)
@@ -108,14 +114,16 @@ struct PaneScreen: View {
                     .padding(.bottom, Spacing.between)
                     .accessibilityLabel(Text("Opening \(receiving.name)"))
             }
-            if let banner = model.banner ?? session.notice.map({ Model.Banner(icon: "circle-x", words: $0, tint: .red) }) {
+            if let banner = model.banner ?? session.notice.map({ Model.Banner(icon: "circle-alert", words: $0, tint: .red) }) {
                 BannerLine(banner: banner)
+                    .framesScreen()
                     .padding(.horizontal, Spacing.edge)
                     .padding(.bottom, Spacing.between)
             }
-            if let pane, pane.agent != nil, !chatUnavailable {
+            if let pane, pane.agent != nil, !chatUnavailable, !tight {
                 AgentStatusLine(pane: pane, conversation: session.conversations[pane.id]) { agentsShown = nil; listsAgents = true }
-                    .padding(.horizontal, Spacing.edge + 2)
+                    .framesScreen()
+                    .padding(.horizontal, Spacing.edge)
                     .padding(.bottom, Spacing.chip)
             }
             attachmentRow
@@ -134,24 +142,30 @@ struct PaneScreen: View {
             .padding(.bottom, Spacing.between)
         }
         .akybaScreen()
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .contentShape(Rectangle())
         .gesture(swipe)
         .sensoryFeedback(.selection, trigger: model.paneID)
         // Dragging the conversation down puts the keyboard away, as Messages does.
         .scrollDismissesKeyboard(.interactively)
         .task {
-            // For screenshots driven by a script: `-akybaShowMenu pane|switch|limit` opens that menu,
-            // `agents` the subagents.
+            #if DEBUG
+            // For screenshots driven by a script.
             try? await Task.sleep(for: .seconds(2))
-            menus.openOnAppear = UserDefaults.standard.string(forKey: "akybaShowMenu")
+            menus.openOnAppear = Scripted.menu
             if menus.openOnAppear == "agents" { listsAgents = true }
-            if UserDefaults.standard.bool(forKey: "akybaShowCommands") { model.draft = "/" }
-            // `-akybaShowAttachments`: a row of attachments in each kind and stage.
-            if UserDefaults.standard.bool(forKey: "akybaShowAttachments") { session.attachments.showcase(in: model.paneID) }
-            // `-akybaShowAgent <id>` opens that subagent's conversation.
-            if let id = UserDefaults.standard.string(forKey: "akybaShowAgent") {
+            if let draft = Scripted.draft { model.draft = draft }
+            if Scripted.notice { askAboutSending() }
+            if let url = Scripted.page { page = PageLink(url: url) }
+            if Scripted.picture, let data = ScriptedMac.simulatorFrame(), let file = OpenedFiles.write(data, name: "Uploads.jpg") {
+                picture = OpenedPicture(data: data, name: "Uploads.jpg", file: file)
+            }
+            if Scripted.showsCommands { model.draft = "/" }
+            if Scripted.showsAttachments { session.attachments.showcase(in: model.paneID) }
+            if let id = Scripted.subagent {
                 agentsShown = session.conversations[model.paneID]?.agents.first { $0.id == id }
             }
+            #endif
         }
         .quickLookPreview($preview)
         .modifier(attachPickers)
@@ -161,9 +175,9 @@ struct PaneScreen: View {
             if draft == "/", pane?.agent != nil { session.askCommands(model.paneID) }
         }
         .task(id: model.paneID) {
-            chatUnavailable = false
-            try? await Task.sleep(for: .seconds(6))
-            if session.conversations[model.paneID] == nil, session.status == .connected { chatUnavailable = true }
+            chatWaitedOut = false
+            try? await Task.sleep(for: ChatFallback.wait)
+            if session.status == .connected { chatWaitedOut = true }
         }
         .onChange(of: session.openedURL) { _, url in
             guard let url else { return }
@@ -180,7 +194,7 @@ struct PaneScreen: View {
                 case "too_big": String(localized: "That file is too big to open here.")
                 case "not_found": String(localized: "That file isn't on your Mac anymore.")
                 case "not_allowed": String(localized: "Only files in this project or named in the conversation open here.")
-                default: String(localized: "That file couldn't be opened.")
+                default: String(localized: "Akyba couldn't open \((file.path as NSString).lastPathComponent).")
                 }
             }
         }
@@ -190,15 +204,16 @@ struct PaneScreen: View {
         .onDrop(of: [.data], isTargeted: $dropping) { dropped($0, agent: pane?.agent != nil) }
         .overlay {
             if dropping {
-                Rectangle().strokeBorder(theme.palette.blue.color, lineWidth: 2).ignoresSafeArea().allowsHitTesting(false)
+                Rectangle().strokeBorder(Color.tone(Tone.focus), lineWidth: 2).ignoresSafeArea().allowsHitTesting(false)
             }
         }
-        .akybaSheet(isPresented: $listsAgents, tall: true) {
-            SubagentsSheet(pane: model.paneID, agents: session.conversations[model.paneID]?.agents ?? [], session: session) { path in
+        .akybaSheet(isPresented: $listsAgents, tall: listedAgent != nil) {
+            SubagentsSheet(pane: model.paneID, agents: session.conversations[model.paneID]?.agents ?? [], session: session, openFile: { path in
                 listsAgents = false
                 session.openFile(path, in: model.paneID)
-            }
+            }, opened: $listedAgent)
         }
+        .onChange(of: listsAgents) { _, shown in if shown { listedAgent = nil } }
         .akybaSheet(item: $agentsShown, tall: true) { agent in
             SubagentScreen(pane: model.paneID, agent: agent, session: session, openFile: { path in
                 agentsShown = nil
@@ -210,19 +225,82 @@ struct PaneScreen: View {
         }
     }
 
+    /// What the agent asks, with its answers.
+    @ViewBuilder private func answers(_ pane: Pane, most: CGFloat) -> some View {
+        if let card = AnswerCard.kind(for: pane) {
+            AnswerCard(pane: pane, kind: card, session: session, labelled: pane.agent != nil && !chatUnavailable, most: most, tryAgain: {
+                explained { session.message(String(localized: "Try again."), to: pane.id) }
+            }) { writing = true }
+                .padding(.horizontal, Spacing.edge)
+                .padding(.bottom, Spacing.between)
+                .accessibilitySortPriority(2)
+        }
+    }
+
+    /// The account's limit and the checkout's conflicts, when there are any.
+    @ViewBuilder private func strips(_ pane: Pane) -> some View {
+        if let limit = pane.details.limit ?? pane.details.nearLimit {
+            LimitStrip(limit: limit, notNow: { session.limitNotNow(pane.id) }) { session.continueOn(pane.id, account: $0) }
+                .framesScreen()
+                .padding(.horizontal, Spacing.edge)
+                .padding(.bottom, Spacing.between)
+        }
+        if let conflicts = session.changes[pane.id]?.conflicts, !conflicts.files.isEmpty {
+            ConflictsStrip(conflicts: conflicts, agent: pane.agent) { session.resolveConflicts(pane.id) }
+                .framesScreen()
+                .padding(.horizontal, Spacing.edge)
+                .padding(.bottom, Spacing.between)
+        }
+    }
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var heightClass
+
+    /// A phone on its side.
+    private var short: Bool { heightClass == .compact }
+    /// On its side with the keyboard up: the name, the conversation and the message box, no more.
+    private var tight: Bool { short && height < 260 }
+
+    /// The screen's height, less the keyboard's when it's up.
+    @State private var height: CGFloat = 800
+
     /// The subagents listed, or one opened from the conversation.
     @State private var listsAgents = false
+    /// The one opened from that list.
+    @State private var listedAgent: Subagent?
     @State private var picture: OpenedPicture?
     @State private var dropping = false
+    @State private var notice = SendingNotice()
     @State private var agentsShown: Subagent?
-    /// The Mac didn't answer for the conversation (an older Akyba): the terminal instead.
-    @State private var chatUnavailable = false
+    /// The conversation hadn't come by `ChatFallback.wait` after the pane opened.
+    @State private var chatWaitedOut = false
+    /// The Mac didn't send the conversation in time (an older Akyba never does): the terminal
+    /// meanwhile, until it comes.
+    private var chatUnavailable: Bool {
+        ChatFallback.showsTerminal(agent: session.pane(model.paneID)?.agent != nil, arrived: session.conversations[model.paneID] != nil, waitedOut: chatWaitedOut)
+    }
     @State private var picking = false
     @State private var importing = false
     @State private var shooting = false
 
     /// The agent's slash commands, from the bottom; one goes into the message box. Known ones show
     /// at once while the Mac reads them again.
+    /// Sends something to the Mac, after saying once where it goes (`SendingNotice`). What was typed
+    /// stays in the box when the answer is Cancel.
+    private func explained(_ send: @escaping () -> Void) {
+        notice.before(sendingTo: session.mac, ask: askAboutSending, send: send)
+    }
+
+    private func askAboutSending() {
+        writing = false
+        menus.confirm(
+            String(localized: "Where your messages go"),
+            words: String(localized: "Messages and files go to your own Mac. Your agent there may send them to its provider (Anthropic, OpenAI or Google), under your own account with them."),
+            action: String(localized: "Continue"), destructive: false,
+            cancelled: notice.cancel, run: notice.accept
+        )
+    }
+
     /// Anything dragged in (a screenshot's thumbnail, a photo or a file from another app) goes with
     /// the next message, as one picked does.
     private func dropped(_ providers: [NSItemProvider], agent: Bool) -> Bool {
@@ -238,7 +316,7 @@ struct PaneScreen: View {
                     guard let url, let ready = MediaPick.copy(url, scoped: false, as: type) else { return }
                     Task { @MainActor in
                         let thumbnail = ready.mime.hasPrefix("image/") ? Attachments.thumbnail(of: ready.url) : nil
-                        attachments.add(ready.url, name: ready.name, mime: ready.mime, thumbnail: thumbnail, to: pane)
+                        explained { attachments.add(ready.url, name: ready.name, mime: ready.mime, thumbnail: thumbnail, to: pane) }
                     }
                 }
             } else if provider.canLoadObject(ofClass: UIImage.self) {
@@ -246,7 +324,7 @@ struct PaneScreen: View {
                     guard let png = (image as? UIImage)?.pngData() else { return }
                     Task { @MainActor in
                         guard let ready = MediaPick.photo(png, type: .png) else { return }
-                        attachments.add(ready.url, name: ready.name, mime: ready.mime, thumbnail: ready.thumbnail, to: pane)
+                        explained { attachments.add(ready.url, name: ready.name, mime: ready.mime, thumbnail: ready.thumbnail, to: pane) }
                     }
                 }
             }
@@ -271,6 +349,7 @@ struct PaneScreen: View {
         let attached = session.attachments.items(in: model.paneID)
         if !attached.isEmpty {
             AttachmentRow(items: attached) { session.attachments.remove($0, from: model.paneID) }
+                .framesScreen()
                 .padding(.bottom, Spacing.between)
         }
     }
@@ -283,11 +362,11 @@ struct PaneScreen: View {
 
     /// What the paperclip offers: the photo library, the camera when there is one, and Files.
     private func attachMenu() -> [Menus.Entry] {
-        var entries: [Menus.Entry] = [.item(.init(icon: "image", title: String(localized: "Photos")) { picking = true })]
+        var entries: [Menus.Entry] = [.item(.init(icon: "image", title: String(localized: "Photos")) { explained { picking = true } })]
         if CameraPick.available {
-            entries.append(.item(.init(icon: "camera", title: String(localized: "Camera")) { shooting = true }))
+            entries.append(.item(.init(icon: "camera", title: String(localized: "Camera")) { explained { shooting = true } }))
         }
-        entries.append(.item(.init(icon: "files", title: String(localized: "Files")) { importing = true }))
+        entries.append(.item(.init(icon: "files", title: String(localized: "Files")) { explained { importing = true } }))
         return entries
     }
 
@@ -295,7 +374,7 @@ struct PaneScreen: View {
     private func attach(_ items: [PhotosPickerItem]) async {
         for item in items {
             guard let ready = await MediaPick.load(item) else {
-                session.notice = String(localized: "That couldn't be read.")
+                session.notice = String(localized: "Akyba couldn't read that photo.")
                 continue
             }
             await add(ready)
@@ -312,7 +391,7 @@ struct PaneScreen: View {
                 continue
             }
             guard var ready = await Task.detached(operation: { MediaPick.copy(url, scoped: scoped) }).value else {
-                session.notice = String(localized: "That couldn't be read.")
+                session.notice = String(localized: "Akyba couldn't read \(url.lastPathComponent).")
                 continue
             }
             if ready.mime.hasPrefix("image/") { ready.thumbnail = Attachments.thumbnail(of: ready.url) }
@@ -326,7 +405,7 @@ struct PaneScreen: View {
         let size = (try? ready.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         if size > 50_000_000, await MediaPick.onCellular() {
             let words = ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
-            menus.confirm(String(localized: "Send \(words) over mobile data?"), words: String(localized: "It's a big file. On Wi-Fi it goes faster and costs nothing."), action: String(localized: "Send")) {
+            menus.confirm(String(localized: "Send \(words) over mobile data?"), words: String(localized: "It's a big file. On Wi-Fi it goes faster and costs nothing."), action: String(localized: "Send"), destructive: false) {
                 session.attachments.add(ready.url, name: ready.name, mime: ready.mime, thumbnail: ready.thumbnail, to: pane)
             }
         } else {
@@ -339,20 +418,25 @@ struct PaneScreen: View {
         return [repo, pane.agent == nil ? String(localized: "Terminal") : ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
+    /// The pane in focus has a ring: orange or green (or red) when it wants you, as on the Mac, else
+    /// the neutral ink one at the focus strength. Blue means only working, and the mark says that.
     private func ring(_ state: AgentState?) -> Color? {
         switch state {
-        case .needsYou, .yourTurn, .working, .error: state?.color(theme.palette)
-        default: nil
+        case .needsYou, .yourTurn, .error: state?.color(theme.palette)
+        default: Color.tone(Tone.focus)
         }
     }
 
     private func send() {
         let text = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachments = session.attachments
-        guard !attachments.sending(in: model.paneID), !text.isEmpty || attachments.ready(in: model.paneID) else { return }
-        session.message(text, to: model.paneID)
-        model.draft = ""
-        model.sent()
+        let pane = model.paneID
+        guard !attachments.sending(in: pane), !text.isEmpty || attachments.ready(in: pane) else { return }
+        explained {
+            session.message(text, to: pane)
+            model.draft = ""
+            model.sent()
+        }
     }
 
     /// A swipe left goes to the next pane, right to the previous one, in the Mac's order: the same
@@ -419,6 +503,14 @@ struct PaneScreen: View {
             entries += work
             entries.append(.separator())
         }
+        // A Mac that runs checks lists them in the pane; one by name, or all of them.
+        if !details.checks.isEmpty {
+            entries.append(.item(.init(icon: "list-checks", title: String(localized: "Run a check")) {
+                menus.showSheet([.header(String(localized: "Run a check"))]
+                    + details.checks.map { check in .item(.init(icon: "square-arrow-right", title: check.name) { session.runCheck(pane.id, check: check.name) }) }
+                    + [.item(.init(icon: "list-checks", title: String(localized: "Run all checks")) { session.runCheck(pane.id, check: nil) })])
+            }))
+        }
         // Closing stops what runs in it, on the Mac: it asks first, with what it costs.
         entries.append(.item(.init(icon: "x", title: String(localized: "Close the pane"), role: .destructive) {
             menus.confirm(String(localized: "Close \(pane.name)?"), words: String(localized: "What runs in it stops on the Mac. Its files stay as they are."), action: String(localized: "Close")) {
@@ -440,13 +532,13 @@ private struct DetailsRow: View {
 
     var body: some View {
         let details = pane.details
-        if details.ticket != nil || details.pullRequest != nil || details.reviewComments > 0 {
+        if details.ticket != nil || details.pullRequest != nil || details.reviewComments > 0 || !details.checks.isEmpty {
             HStack(spacing: Spacing.chip) {
                 if let ticket = details.ticket {
                     Button { openURL(ticket.url) } label: {
                         HStack(spacing: Spacing.between) {
                             Rectangle().fill(Color(hex: ticket.statusColor) ?? theme.palette.inkMuted.color).frame(width: Size.stateMark, height: Size.stateMark)
-                            Text(ticket.status).foregroundStyle(theme.palette.inkMuted.color)
+                            Text(ticket.status).foregroundStyle(theme.palette.inkMuted.color).lineLimit(1)
                         }
                         .chip()
                     }
@@ -454,6 +546,12 @@ private struct DetailsRow: View {
                     .accessibilityLabel(Text("\(ticket.key), \(ticket.status)"))
                 }
                 Spacer(minLength: 0)
+                // The checks run on the Mac, together in one chip as on the Mac; a tap lists them.
+                if let together = CheckState.together(details.checks) {
+                    MenuButton(accessibilityLabel: CheckChip.label(together)) { checkEntries(details.checks) } label: {
+                        CheckChip(state: together).chip()
+                    }
+                }
                 if let pullRequest = details.pullRequest {
                     // One tap opens it, whatever its checks say: sending failed checks to the agent is in ⋯.
                     Button { openURL(pullRequest.url) } label: { PullRequestMark(pullRequest: pullRequest).chip() }
@@ -527,7 +625,15 @@ private struct AnswerCard: View {
     /// In the conversation the terminal isn't above to say what the numbers mean, so the card says
     /// the question and each answer in words.
     var labelled = false
+    /// The tallest it may be, with large text or long answers: past it, it scrolls.
+    var most: CGFloat = .infinity
+    let tryAgain: () -> Void
     let write: () -> Void
+
+    /// Whether a line of text is on top, rather than the numbered answers.
+    private var startsWithWords: Bool {
+        kind == .error || pane.waiting?.choices.isEmpty ?? true && kind == .question || labelled && pane.waiting?.choices.isEmpty == false
+    }
 
     static func kind(for pane: Pane) -> Kind? {
         if pane.state == .error { return .error }
@@ -536,6 +642,11 @@ private struct AnswerCard: View {
         case .question: return .question
         default: return nil
         }
+    }
+
+    /// Whether the answers are the agent's words as rows, which bring their own room all round.
+    private var rows: Bool {
+        kind != .error && labelled && !(pane.waiting?.choices.isEmpty ?? true)
     }
 
     var body: some View {
@@ -559,13 +670,17 @@ private struct AnswerCard: View {
                 Text(pane.waiting?.text.isEmpty == false ? pane.waiting?.text ?? "" : String(localized: "The turn failed."))
                     .textStyle(.body, strong: true)
                     .foregroundStyle(theme.palette.ink.color)
-                Button(String(localized: "Try again")) { session.message(String(localized: "Try again."), to: pane.id) }
+                Button(String(localized: "Try again"), action: tryAgain)
                     .buttonStyle(.akybaPrimary)
-            }
+                    .padding(.top, Spacing.overButtons - Spacing.iconGap)            }
         }
-        // One inset all round, so the title and the answers share an edge.
-        .padding(Spacing.edge)
+        // One inset all round, so the title and the answers share an edge; a line's own room above its
+        // capitals would make the top look deeper than the sides, so words on top give it back.
+        // Rows reach the card's edges and bring their own room, the same all round.
+        .padding(rows ? Spacing.chip : Spacing.edge)
+        .padding(.top, startsWithWords && !rows ? -5 : 0)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(ScrollsPast(height: most))
         .panel(ring: tint)
     }
 
@@ -582,18 +697,17 @@ private struct AnswerCard: View {
         }
     }
 
-    /// The question, then one answer a row in the agent's words.
+    /// The question on a row of its own, then one answer a row in the agent's words: plain rows that
+    /// stack flush, as the Mac's choice card and the group list draw them, a grey fill under a finger.
     @ViewBuilder private func labelledChoices(_ choices: [Waiting.Choice]) -> some View {
-        if let text = pane.waiting?.text, !text.isEmpty {
-            Text(text)
-                .textStyle(.body, strong: true)
-                .foregroundStyle(theme.palette.ink.color)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // In line with the answers' edges below it.
-                // The line's own room above its capitals would make the top look deeper than the sides.
-                .padding(.top, -5)
-        }
-        VStack(spacing: Spacing.between) {
+        VStack(spacing: 0) {
+            if let text = pane.waiting?.text, !text.isEmpty {
+                Text(text)
+                    .textStyle(.body, strong: true)
+                    .foregroundStyle(theme.palette.ink.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .modifier(ChoiceRowLayout())
+            }
             ForEach(Array(choices.enumerated()), id: \.element) { index, choice in
                 Button {
                     session.choose(pane.id, key: choice.key)
@@ -601,11 +715,10 @@ private struct AnswerCard: View {
                 } label: {
                     Text(choice.label)
                         .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        // A long answer wraps; it keeps the room a one-line answer has around it.
-                        .padding(.vertical, Spacing.between)
+                        // Never cut, however little room the pane has left: it's what gets chosen.
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.akyba)
+                .buttonStyle(ChoiceRowStyle())
                 .accessibilityIdentifier("answer-\(index + 1)")
             }
         }
@@ -640,26 +753,49 @@ private struct AnswerCard: View {
     }
 }
 
+/// As tall as what it holds up to `height`, and scrolling past it.
+private struct ScrollsPast: ViewModifier {
+    let height: CGFloat
+    /// Whether it gets shorter still when there's less room than that.
+    var gives = false
+    @State private var natural: CGFloat?
+
+    func body(content: Content) -> some View {
+        ScrollView {
+            content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { natural = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(minHeight: gives ? 0 : natural.map { min($0, height) }, maxHeight: natural.map { min($0, height) })
+    }
+}
+
 /// A line above the message box for what just happened: sent, couldn't send, reconnecting.
-private struct BannerLine: View {
+struct BannerLine: View {
     @Environment(\.theme) private var theme
     let banner: PaneScreen.Model.Banner
 
     var body: some View {
-        HStack(spacing: Spacing.iconGap) {
-            AkybaIcon(name: banner.icon, size: IconSize.inline)
-                .foregroundStyle(banner.tint == .red ? theme.palette.red.color : theme.palette.inkMuted.color)
-            // A sentence a line, so a notice of two reads as two short lines, not one that wraps.
-            Text(banner.words.replacingOccurrences(of: ". ", with: ".\n"))
-                .textStyle(.secondary)
-                .foregroundStyle(banner.tint == .red ? theme.palette.ink.color : theme.palette.inkMuted.color)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        Group {
+            if banner.tint == .red {
+                Problem(words: banner.words)
+            } else {
+                HStack(spacing: Spacing.iconGap) {
+                    AkybaIcon(name: banner.icon, size: IconSize.inline)
+                        .foregroundStyle(theme.palette.inkMuted.color)
+                    // A sentence a line, so a notice of two reads as two short lines, not one that wraps.
+                    Text(banner.words.replacingOccurrences(of: ". ", with: ".\n"))
+                        .textStyle(.secondary)
+                        .foregroundStyle(theme.palette.inkMuted.color)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .fixedSize(horizontal: false, vertical: true)
         // The same insets as the message box under it, so the icon lines up with its text.
         .padding(.horizontal, Spacing.edge)
         .padding(.vertical, Spacing.between + 2)
-        .background(Color.tone(Tone.faint))
+        // A notice on a faint band; an error is its mark and words alone, as on the Mac.
+        .background(banner.tint == .red ? Color.clear : Color.tone(Tone.faint))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.updatesFrequently)
     }
@@ -700,6 +836,13 @@ private struct Composer: View {
                 .accessibilityIdentifier("composer")
                 .submitLabel(.send)
                 .onSubmit(send)
+                // A field that grows takes the keyboard's Send as a new line: it sends, as it says. Lines
+                // that came with a paste stay.
+                .onChange(of: text) { before, after in
+                    guard PaneScreen.Model.isReturn(typedInto: before, making: after) else { return }
+                    text = before
+                    send()
+                }
                 // Next to the picture button the button's own touch area is the gap.
                 .padding(.leading, attach == nil ? Spacing.edge : 0)
                 .padding(.vertical, 11)
@@ -724,7 +867,7 @@ private struct Composer: View {
             }
         }
         .frame(minHeight: Size.button)
-        .panel()
+        .panel(ring: .tone(Line.control))
     }
 }
 
@@ -790,7 +933,7 @@ private struct AttachmentRow: View {
                 .padding(.horizontal, Spacing.edge)
             }
             if let words = items.lazy.compactMap(\.failure).first {
-                BannerLine(banner: .init(icon: "circle-x", words: words, tint: .red))
+                BannerLine(banner: .init(icon: "circle-alert", words: words, tint: .red))
                     .padding(.horizontal, Spacing.edge)
             }
         }
@@ -810,7 +953,7 @@ private struct AttachmentChip: View {
                     .frame(width: IconSize.control, height: IconSize.control)
                     .clipped()
             } else {
-                AkybaIcon(name: failed ? "circle-x" : item.icon, size: IconSize.inline)
+                AkybaIcon(name: failed ? "circle-alert" : item.icon, size: IconSize.inline)
                     .foregroundStyle(failed ? theme.palette.red.color : theme.palette.inkMuted.color)
             }
             Text(item.name)
@@ -947,5 +1090,78 @@ private struct ConflictsStrip: View {
         .padding(.horizontal, Spacing.edge)
         .padding(.vertical, Spacing.between)
         .panel(ring: theme.palette.orange.color)
+    }
+}
+
+extension DetailsRow {
+    /// Each check and how it went; a failed one goes to the agent from here.
+    fileprivate func checkEntries(_ checks: [CheckRun]) -> [Menus.Entry] {
+        [.header(String(localized: "Checks"))] + checks.map { check in
+            let look = CheckChip.look(check.state, palette: theme.palette)
+            if check.state == .failed {
+                return .item(.init(icon: look.icon, iconTint: look.tint, title: check.name, detail: String(localized: "Send to the agent")) { session.sendCheckFailure(pane.id, check: check.name) })
+            }
+            return .info(title: check.name, words: check.state == .running ? String(localized: "Running") : String(localized: "Passed"))
+        }
+    }
+}
+
+/// A pane's checks together: a red cross when one failed, the working mark while one runs, else a
+/// green tick.
+private struct CheckChip: View {
+    @Environment(\.theme) private var theme
+    let state: CheckState
+
+    static func look(_ state: CheckState, palette: Palette) -> (icon: String, tint: Color) {
+        switch state {
+        case .failed: ("square-x", palette.red.color)
+        case .running: ("square-dot", palette.blue.color)
+        case .passed: ("square-check", palette.green.color)
+        }
+    }
+
+    static func label(_ state: CheckState) -> String {
+        switch state {
+        case .failed: String(localized: "Checks, one failed")
+        case .running: String(localized: "Checks, running")
+        case .passed: String(localized: "Checks passed")
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: Spacing.between) {
+            if state == .running {
+                StateMark(state: .working)
+            } else {
+                let look = Self.look(state, palette: theme.palette)
+                AkybaIcon(name: look.icon, size: IconSize.inline).foregroundStyle(look.tint)
+            }
+            Text("Checks").foregroundStyle(theme.palette.inkMuted.color).lineLimit(1)
+        }
+    }
+}
+
+/// A row of the choice card, as tall as an answer: the room around the words is the group list's.
+private struct ChoiceRowLayout: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Spacing.edge - Spacing.chip)
+            .padding(.vertical, Spacing.between)
+            .frame(minHeight: Size.row)
+    }
+}
+
+/// An answer on the choice card: a plain row, its words ink, a grey fill while pressed.
+private struct ChoiceRowStyle: ButtonStyle {
+    @Environment(\.theme) private var theme
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .textStyle(.body)
+            .foregroundStyle(theme.palette.ink.color)
+            .modifier(ChoiceRowLayout())
+            .background(configuration.isPressed ? Color.tone(Tone.pressed) : .clear)
+            .contentShape(Rectangle())
     }
 }

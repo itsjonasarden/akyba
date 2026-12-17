@@ -14,14 +14,17 @@ struct TailnetCard: View {
                 Spacer()
                 status
             }
+            .framesScreen()
             Text(words).textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
             switch tailnet.state {
             case .needsLogin(let url):
                 Button(String(localized: "Sign in to Tailscale")) { openURL(url) }
                     .buttonStyle(.akybaPrimary)
+                    .padding(.top, Spacing.overButtons - Spacing.iconGap)
             case .failed:
                 Button(String(localized: "Try again")) { tailnet.start() }
                     .buttonStyle(.akyba)
+                    .padding(.top, Spacing.overButtons - Spacing.iconGap)
             default:
                 EmptyView()
             }
@@ -51,13 +54,13 @@ struct TailnetCard: View {
     private var words: String {
         switch tailnet.state {
         case .running:
-            String(localized: "This phone is on your tailnet. Add your Mac below.")
+            String(localized: "\(ThisDevice.capitalized) is on your tailnet. Add your Mac below.")
         case .needsApproval:
-            String(localized: "Signed in. Your tailnet asks an admin to approve this phone first, in Tailscale's admin console.")
+            String(localized: "Signed in. Your tailnet asks an admin to approve \(ThisDevice.name) first, in Tailscale's admin console.")
         case .failed(let reason):
             String(localized: "Tailscale couldn't start: \(reason)")
         default:
-            String(localized: "Akyba reaches your Mac through Tailscale, built in. Sign in once with the account you used in Akyba on your Mac (Settings → Phone).")
+            String(localized: "Akyba reaches your Mac through Tailscale, built in. Sign in once with the account you used in Akyba on your Mac (Settings → Devices).")
         }
     }
 }

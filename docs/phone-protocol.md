@@ -63,7 +63,7 @@ with `unpaired`. Binary frames are ignored.
     {
       "id": "/code/acme-web",
       "name": "acme-web",
-      "groups": [{ "id": "/code/acme-web/.akyba-group-1", "name": "Billing" }],
+      "groups": [{ "id": "/code/acme-web/.akyba-group-1", "name": "Sign-in" }],
       "pull_requests": true
     }
   ],
@@ -369,7 +369,7 @@ the file a Codex prompt attached), or `{"type":"image","pane","id","error"}` wit
   "type": "upload",
   "pane": "1-2",
   "upload": "u1",
-  "name": "Q3 plan.pdf",
+  "name": "design notes.pdf",
   "mime": "application/pdf",
   "size": 1234567,
   "insert": "none"
@@ -509,9 +509,9 @@ in the list any more.").
 Panes sit in groups, as in the Mac's sidebar. Each change is answered by the pane list sent again,
 or `failed` ("That group or pane isn't there any more.").
 
-- `{"type":"new_group","repo":"/code/acme-web","name":"Billing","pane":"1-2"}` makes a group;
+- `{"type":"new_group","repo":"/code/acme-web","name":"Sign-in","pane":"1-2"}` makes a group;
   with `pane`, moves that pane into it (a pane's "New group…").
-- `{"type":"rename_group","group":"<id>","name":"Payments"}` renames one.
+- `{"type":"rename_group","group":"<id>","name":"Accounts"}` renames one.
 - `{"type":"delete_group","group":"<id>"}` deletes one: its panes go to Ungrouped, still running.
 - `{"type":"move_group","group":"<id>","to":0}` moves one to be its repo's `to`th group, from 0,
   Ungrouped not counted; the others keep their order around it. Only when `welcome` said
@@ -534,9 +534,9 @@ first, as the Mac's Pull requests does:
   "items": [
     {
       "number": 168,
-      "title": "Filter on every list page",
+      "title": "Flaky login test",
       "author": "riley-acme",
-      "branch": "abc-244-list-filters",
+      "branch": "abc-124-flaky-login",
       "draft": false,
       "checks": "passing",
       "updated": 1797000000,

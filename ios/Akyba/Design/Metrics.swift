@@ -10,6 +10,11 @@ enum Spacing {
     static let iconGap: CGFloat = 12
     /// The screen's edge; inside cards.
     static let edge: CGFloat = 16
+    /// Around a header's buttons, so their icons end on the screen's edge, above the cards': an icon is
+    /// 20 of the 44 points there are to touch, and about 2.5 of those are empty at its sides.
+    static let header: CGFloat = edge - (Size.target - IconSize.control) / 2 - 2.5
+    /// How far in a row stands in what it belongs to: a group's panes, the pull requests under their heading.
+    static let nested: CGFloat = 10
     /// Between groups.
     static let group: CGFloat = 24
     /// From a card's or sheet's last words to the buttons at its foot: 24 of clear space under the
@@ -31,6 +36,8 @@ enum Size {
     static let readableWidth: CGFloat = 720
     /// The widest a sheet grows on an iPad, centred and flush with the bottom of the screen.
     static let sheetWidth: CGFloat = 560
+    /// A sheet as a card in the middle of an iPad.
+    static let sheetCardWidth: CGFloat = 600
     /// The widest a screen's one message runs on an iPad before it wraps.
     static let messageWidth: CGFloat = 440
     /// The tour's card on an iPad: as wide as the cards in its list, which it's mostly about.
