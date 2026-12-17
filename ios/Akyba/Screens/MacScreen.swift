@@ -591,14 +591,25 @@ private struct GroupLine: View {
                         .foregroundStyle(theme.palette.inkFaint.color)
                     AkybaIcon(name: icon, size: IconSize.inline)
                         .foregroundStyle(theme.palette.inkMuted.color)
-                    Text(name)
+                    // At the largest sizes the counts go under the name, which then has the line to
+                    // itself: beside them a word like Ungrouped broke in the middle.
+                    let named = Text(name)
                         .textStyle(.name)
                         .foregroundStyle(theme.palette.rowName())
                         .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                         .framesScreen()
+                    if typeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: Spacing.chip) {
+                            named
+                            GroupMarks(panes: panes, digits: digits).framesScreen()
+                        }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    GroupMarks(panes: panes, digits: digits)
-                        .framesScreen()
+                        .padding(.vertical, Spacing.between)
+                    } else {
+                        named.frame(maxWidth: .infinity, alignment: .leading)
+                        GroupMarks(panes: panes, digits: digits)
+                            .framesScreen()
+                    }
                 }
                 .padding(.leading, Spacing.edge)
                 .frame(minHeight: Size.row)
