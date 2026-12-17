@@ -124,6 +124,9 @@ pub enum FromPhone {
     RenameGroup { group: String, name: String },
     /// Deletes a group: its panes go to its repo's Ungrouped, still running.
     DeleteGroup { group: String },
+    /// Moves a group to be its repo's `to`th (from 0, its Ungrouped not counted): the others keep
+    /// their order around it. Only for a Mac whose `welcome` says `move_group`.
+    MoveGroup { group: String, to: usize },
     /// Moves a pane into a group of its repo, or to its Ungrouped with no `group`.
     MovePane {
         pane: String,
@@ -341,6 +344,10 @@ pub enum ToPhone {
         /// Whether it takes `exact` uploads, for a linked Mac; left out by older Akybas.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         exact: bool,
+        /// Whether it takes `move_group`, so groups can be put in another order; left out by
+        /// older Akybas, which can't.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        move_group: bool,
     },
     /// The person at the Mac allowed the phone: its token, to keep and show every time.
     Paired { token: String },
@@ -1328,8 +1335,13 @@ mod tests {
             r#"{"type":"stats","cpu":23,"thermal":"serious"}"#
         );
         assert_eq!(
-            serde_json::to_string(&ToPhone::Welcome { mac: "Studio".into(), machine: None, exact: false })
-                .expect("serialises"),
+            serde_json::to_string(&ToPhone::Welcome {
+                mac: "Studio".into(),
+                machine: None,
+                exact: false,
+                move_group: false
+            })
+            .expect("serialises"),
             r#"{"type":"welcome","mac":"Studio"}"#
         );
         let machine = super::super::stats::Machine {
@@ -1338,8 +1350,13 @@ mod tests {
             os: Some("macOS 26.1".into()),
         };
         assert_eq!(
-            serde_json::to_string(&ToPhone::Welcome { mac: "Studio".into(), machine: Some(machine), exact: false })
-                .expect("serialises"),
+            serde_json::to_string(&ToPhone::Welcome {
+                mac: "Studio".into(),
+                machine: Some(machine),
+                exact: false,
+                move_group: false
+            })
+            .expect("serialises"),
             r#"{"type":"welcome","mac":"Studio","machine":{"id":"a1b2c3d4e5f60718","model":"Mac mini","os":"macOS 26.1"}}"#
         );
         let attached = ToPhone::Attached { pane: "1-2".into(), cols: 44, rows: 30, yours: true };
@@ -1426,6 +1443,10 @@ mod tests {
         assert_eq!(
             read(r#"{"type":"delete_group","group":"g1"}"#),
             Some(FromPhone::DeleteGroup { group: "g1".into() })
+        );
+        assert_eq!(
+            read(r#"{"type":"move_group","group":"g1","to":0}"#),
+            Some(FromPhone::MoveGroup { group: "g1".into(), to: 0 })
         );
         assert_eq!(
             read(r#"{"type":"move_pane","pane":"1-2","group":null}"#),

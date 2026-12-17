@@ -121,6 +121,8 @@ pub enum Step {
         machine: Option<Machine>,
         /// Whether it takes files and folders exactly as they are.
         exact: bool,
+        /// Whether it can put groups in another order.
+        move_group: bool,
     },
 }
 
@@ -163,9 +165,14 @@ impl Greeting {
                 self.code = None;
                 vec![Step::Keep(token.clone())]
             }
-            FromMac::Welcome { mac, machine, exact } => {
+            FromMac::Welcome { mac, machine, exact, move_group } => {
                 let mut steps = vec![
-                    Step::Welcomed { name: mac.clone(), machine: machine.clone(), exact: *exact },
+                    Step::Welcomed {
+                        name: mac.clone(),
+                        machine: machine.clone(),
+                        exact: *exact,
+                        move_group: *move_group,
+                    },
                     Step::Stand(Standing::Linked),
                 ];
                 let host = self.this_host.clone();
@@ -257,7 +264,8 @@ mod tests {
         );
         assert_eq!(greeting.heard(&FromMac::Paired { token: "t1".into() }), [Step::Keep("t1".into())]);
         assert_eq!(greeting.opening(), [Step::Send(FromPhone::Hello { token: "t1".into() })]);
-        let welcomed = greeting.heard(&FromMac::Welcome { mac: "Studio".into(), machine: None, exact: false });
+        let welcomed =
+            greeting.heard(&FromMac::Welcome { mac: "Studio".into(), machine: None, exact: false, move_group: false });
         assert!(welcomed.contains(&Step::Stand(Standing::Linked)));
         assert!(welcomed.contains(&Step::Send(FromPhone::Stats { watch: true })));
         assert!(welcomed.contains(&Step::Send(FromPhone::Usage { watch: true })));
@@ -267,7 +275,7 @@ mod tests {
         let says = Step::Send(FromPhone::Machine { id, host });
         assert!(!greeting.opening().contains(&says));
         assert!(
-            greeting.heard(&FromMac::Welcome { mac: "Studio".into(), machine: None, exact: false }).contains(&says)
+            greeting.heard(&FromMac::Welcome { mac: "Studio".into(), machine: None, exact: false, move_group: false }).contains(&says)
         );
     }
 

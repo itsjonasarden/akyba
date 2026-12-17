@@ -21,6 +21,18 @@ impl AgentState {
         matches!(self, Self::NeedsYou | Self::YourTurn | Self::Error)
     }
 
+    /// Where its pane goes when panes are sorted by state, lowest first: what needs you, then a
+    /// finished turn, then work going on, then nothing at all.
+    #[must_use]
+    pub fn sort_rank(self) -> u8 {
+        match self {
+            Self::NeedsYou | Self::Error => 0,
+            Self::YourTurn => 1,
+            Self::Working => 2,
+            Self::Idle | Self::Shell => 3,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Shell => "Shell",
@@ -250,6 +262,14 @@ impl Called {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sorting_puts_what_needs_you_first_and_nothing_last() {
+        use AgentState::{Error, Idle, NeedsYou, Shell, Working, YourTurn};
+        let mut states = [Idle, Working, YourTurn, Shell, Error, NeedsYou];
+        states.sort_by_key(|state| state.sort_rank());
+        assert_eq!(states, [Error, NeedsYou, YourTurn, Working, Idle, Shell], "equals keep their order");
+    }
 
     #[test]
     fn a_finished_turn_is_green_until_looked_at_then_grey() {

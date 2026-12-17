@@ -25,7 +25,7 @@ pub fn decided(action: &str) -> Option<OnLinked> {
         | "FocusPane1" | "FocusPane2" | "FocusPane3" | "FocusPane4" | "FocusPane5" | "FocusPane6" | "FocusPane7"
         | "FocusPane8" | "FocusPane9" | "ToggleMaximize" | "Copy" | "Paste"
         // Its groups.
-        | "NextGroup" | "PreviousGroup"
+        | "NextGroup" | "PreviousGroup" | "RenameGroup" | "DeleteGroup"
         // Its agents: new ones, and several on one task.
         | "OpenTicketPicker" | "StartOnIssue" | "BestOfN" | "CompareAttempts"
         // Its files, pull requests and path.
@@ -38,7 +38,7 @@ pub fn decided(action: &str) -> Option<OnLinked> {
         "ToggleSidebar" | "ToggleEditor" | "ToggleTickets" | "TogglePullRequests" | "ToggleGridScroll" | "TextBigger"
         | "TextSmaller" | "TextReset" | "CommandPalette"
         // Every agent, on every Mac.
-        | "NextAttention" | "ShowWaiting" | "SendToSeveral" | "ShowRoutines" | "SearchSessions" | "ShowSimulator"
+        | "NextAttention" | "ShowWaiting" | "ToggleSortByState" | "SendToSeveral" | "ShowRoutines" | "SearchSessions" | "ShowSimulator"
         // Akyba itself.
         | "OpenProject" | "OpenSettings" | "ShowDevices" | "Quit" | "CheckForUpdates" | "ShowShortcuts"
         | "ShowWhatsNew" | "TakeTour" | "GettingStarted" | "OpenDocs" | "ReportProblem" => OnLinked::App,

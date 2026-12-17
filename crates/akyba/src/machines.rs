@@ -57,6 +57,9 @@ pub struct Machine {
     sim_watchers: HashMap<String, async_channel::Sender<Vec<u8>>>,
     /// Whether its Akyba takes files and folders exactly as they are, as it said on linking.
     pub exact: bool,
+    /// Whether its Akyba can put groups in another order, as it said on linking: older ones
+    /// can't, so their groups aren't offered for moving.
+    pub move_group: bool,
     /// Files on their way to its panes, by pane, and what's said about them.
     pub transfers: HashMap<String, Transfer>,
     /// Uploads to take back there once it's linked again: the link dropped half way.
@@ -329,6 +332,7 @@ pub fn add(linked: Linked, code: Option<String>, cx: &mut App) {
             listeners: Vec::new(),
             automations: None,
             exact: false,
+            move_group: false,
             transfers: HashMap::new(),
             leftovers: Vec::new(),
             usage: None,
@@ -508,11 +512,12 @@ fn apply(key: u64, steps: Vec<Step>, cx: &mut App) {
                 }
                 set_standing_now(key, standing, cx);
             }
-            Step::Welcomed { name, machine: which, exact } => {
+            Step::Welcomed { name, machine: which, exact, move_group } => {
                 let id = which.as_ref().map(|which| which.id.clone());
                 let leftovers = with(key, cx, |machine, _| {
                     machine.saved.name = name;
                     machine.exact = exact;
+                    machine.move_group = move_group;
                     machine.model = which.as_ref().and_then(|which| which.model.clone());
                     if let Some(which) = which {
                         machine.saved.id = Some(which.id);

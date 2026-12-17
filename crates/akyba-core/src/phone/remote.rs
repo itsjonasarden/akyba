@@ -20,6 +20,9 @@ pub enum FromMac {
         /// Whether it takes files and folders exactly as they are.
         #[serde(default)]
         exact: bool,
+        /// Whether it can put groups in another order (`move_group`).
+        #[serde(default)]
+        move_group: bool,
     },
     /// The other Mac is ready for a file this one declared.
     UploadReady {
@@ -570,9 +573,17 @@ mod tests {
             Some("Work")
         );
 
-        let welcome = serde_json::to_string(&ToPhone::Welcome { mac: "Studio".into(), machine: None, exact: false })
-            .expect("json");
-        assert_eq!(read(&welcome), Some(FromMac::Welcome { mac: "Studio".into(), machine: None, exact: false }));
+        let welcome = serde_json::to_string(&ToPhone::Welcome {
+            mac: "Studio".into(),
+            machine: None,
+            exact: false,
+            move_group: true,
+        })
+        .expect("json");
+        assert_eq!(
+            read(&welcome),
+            Some(FromMac::Welcome { mac: "Studio".into(), machine: None, exact: false, move_group: true })
+        );
         let report = Report::new(super::super::stats::Stats { cpu: Some(23), ..Default::default() });
         let stats = serde_json::to_string(&ToPhone::Stats(report.clone())).expect("serialises");
         assert_eq!(read(&stats), Some(FromMac::Stats(report)));

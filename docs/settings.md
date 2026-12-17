@@ -5,7 +5,10 @@ Open them with ⌘, or the gear in the title bar: sections on the left, in group
 Devices; Keyboard shortcuts), with a search across all of them. They're stored in `~/Library/Application Support/Akyba/settings.json`, along with which
 panels (sidebar, editor, issues) were showing, so Akyba opens with the same ones.
 
-- **General**: open at login; reopening last session's panes (on); asking before quitting while an
+- **General**: open at login; reopening last session's panes (on); sorting panes by state (off:
+  each group's panes keep in order, needs you first, then your turn, working and idle, the pane
+  you're typing in staying where it is; also in a group's ⋯, View → Sort Panes by State and ⌃⌘S);
+  asking before quitting while an
   agent works (on); keeping the Mac awake while one works (off); notifications when an agent needs
   you while Akyba is in the background; a sound when an agent starts waiting for you (one of macOS's
   own, off by default, with a button to hear it); the Dock badge with how many agents need you (on);
