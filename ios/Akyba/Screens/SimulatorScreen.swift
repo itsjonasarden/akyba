@@ -1,13 +1,19 @@
 import SwiftUI
 
 /// A simulator running on the Mac, live, to use with a finger: taps and swipes go back to it, with
-/// Home, Lock and a keyboard below. Frames come only while this screen is open.
+/// its buttons in a track below, as on the Mac: Home, Lock, a screenshot to share, and typing. Frames
+/// come only while this screen is open.
 struct SimulatorScreen: View {
     @Environment(\.theme) private var theme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var frame: UIImage?
-    @State private var typing = ""
+    /// How wide the simulator's screen is drawn.
+    @State private var screenWidth: CGFloat = 0
+    /// Whether the field for typing into the app is open, and what's in it.
+    @State private var typing = Scripted.typesIntoSimulator
+    @State private var text = ""
     @FocusState private var writing: Bool
     let session: MacSession
     let simulator: Simulator
@@ -29,6 +35,7 @@ struct SimulatorScreen: View {
                     }
                 }
                 .frame(width: size.width, height: size.height)
+                .onChange(of: size.width, initial: true) { _, width in screenWidth = width }
                 // Its own edge, or a light app in light mode has none.
                 .overlay { Rectangle().strokeBorder(Color.tone(Line.card), lineWidth: 1).allowsHitTesting(false) }
                 .contentShape(Rectangle())
@@ -55,32 +62,80 @@ struct SimulatorScreen: View {
                     .padding(.horizontal, Spacing.edge)
                     .padding(.top, Spacing.between)
             }
-            if session.simulatorsControl {
-            HStack(spacing: Spacing.between) {
-                Button(String(localized: "Home")) { press("home") }.buttonStyle(.akyba)
-                Button(String(localized: "Lock")) { press("lock") }.buttonStyle(.akyba)
-                Field(text: $typing, prompt: String(localized: "Type"))
-                    .focused($writing)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.send)
-                    .onSubmit {
-                        guard !typing.isEmpty else { return }
-                        session.input(SimInput(udid: simulator.udid, action: .type, text: typing))
-                        typing = ""
-                    }
+            VStack(spacing: Spacing.between) {
+                if typing {
+                    Field(text: $text, prompt: String(localized: "Type into the app"))
+                        .focused($writing)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.send)
+                        .onSubmit(send)
+                }
+                controls
             }
+            // On an iPad as wide as the screen above, so the two line up; on an iPhone, the screen's.
+            .frame(width: sizeClass == .regular && screenWidth > 0 ? screenWidth : nil)
             .padding(Spacing.edge)
-            } else {
-                Spacer().frame(height: Spacing.edge)
-            }
         }
         .background(theme.palette.ground.color)
-        .onAppear(perform: watch)
+        .onAppear {
+            watch()
+            if typing { writing = true }
+        }
         .onDisappear { session.unwatch(simulator) }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { watch() } else if phase == .background { session.unwatch(simulator) }
         }
+    }
+
+    /// Home, Lock, a screenshot and typing, in one track, as the Mac's simulator card has them; with
+    /// their words where they fit, else their icons alone. They wait for the screen; Home, Lock and
+    /// typing also for a Mac that can touch simulators.
+    private var controls: some View {
+        ViewThatFits(in: .horizontal) {
+            track(words: true)
+            track(words: false)
+        }
+    }
+
+    private func track(words: Bool) -> some View {
+        let touches = frame != nil && session.simulatorsControl
+        return Track {
+            Button { press("home") } label: { TrackLabel(icon: "house", title: String(localized: "Home"), words: words) }
+                .buttonStyle(TrackItemStyle())
+                .disabled(!touches)
+            Button { press("lock") } label: { TrackLabel(icon: "lock", title: String(localized: "Lock"), words: words) }
+                .buttonStyle(TrackItemStyle())
+                .disabled(!touches)
+            screenshot(words: words)
+            Button {
+                typing.toggle()
+                writing = typing
+            } label: { TrackLabel(icon: "keyboard", title: String(localized: "Type"), words: words) }
+                .buttonStyle(TrackItemStyle(selected: typing))
+                .disabled(!touches)
+        }
+    }
+
+    /// The screen as it is now, to save or send from the share sheet.
+    @ViewBuilder private func screenshot(words: Bool) -> some View {
+        let label = TrackLabel(icon: "camera", title: String(localized: "Screenshot"), words: words)
+        if let frame {
+            let picture = Image(uiImage: frame)
+            ShareLink(item: picture, preview: SharePreview(simulator.name, image: picture)) { label }
+                .buttonStyle(TrackItemStyle())
+        } else {
+            Button {} label: { label }
+                .buttonStyle(TrackItemStyle())
+                .disabled(true)
+        }
+    }
+
+    private func send() {
+        guard !text.isEmpty else { return }
+        session.input(SimInput(udid: simulator.udid, action: .type, text: text))
+        text = ""
+        writing = true
     }
 
     private func watch() {

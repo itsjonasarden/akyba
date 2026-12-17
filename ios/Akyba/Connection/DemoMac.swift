@@ -217,7 +217,7 @@ actor DemoMac: MacLink {
             emit(["type": "changes", "pane": pane, "scope": scope.rawValue, "files": [[String: Any]](), "conflicts": ["operation": "merge", "said": "A merge of main into abc-123-retry-uploads stopped on them.", "files": ["src/upload.ts", "tests/upload.test.ts"]]])
         case (.simulators, _) where Scripted.simulator:
             emit(["type": "simulators", "simulators": [ScriptedMac.simulator], "control": true])
-        case (.sim(let udid, true, _), _) where Scripted.simulator:
+        case (.sim(let udid, true, _), _) where Scripted.simulator && !Scripted.simulatorBooting:
             if let frame = ScriptedMac.simulatorFrame() { continuation.yield(.bytes(pane: "sim:" + udid, frame)) }
         default: return false
         }

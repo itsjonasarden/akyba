@@ -6,7 +6,8 @@ import Foundation
 /// `-akybaTourStop 3` starts the tour at its third card. `-akybaFakeMac` has the demo Mac wait to be
 /// allowed, refuse, drop, stay out of reach, or hold nothing, only repositories, or more than fits
 /// (`waiting|refused|offline|unreachable|empty|quiet|many`), `-akybaFakeSimulator YES` runs a
-/// simulator on it, `-akybaExpandStep t4` opens that step of its conversation, and
+/// simulator on it (`booting`: one whose screen hasn't come yet), `-akybaTypeIntoSimulator YES` opens
+/// its screen's field for typing, `-akybaExpandStep t4` opens that step of its conversation, and
 /// `-akybaFakeTailnet starting|login|approval|alone|running|failed` stands in for Tailscale, which
 /// then never starts. `-akybaAskNothing YES` leaves out iOS's question about notifications, which no
 /// script can answer, `-akybaDraft "words"` writes them in a pane's message box,
@@ -59,7 +60,10 @@ nonisolated enum Scripted {
     static var unfoldsPullRequests: Bool { word("akybaFakePullRequests") != nil }
     static var picture: Bool { word("akybaShowPicture") == "YES" }
     static var page: URL? { word("akybaShowPage").flatMap(URL.init(string:)) }
-    static var simulator: Bool { word("akybaFakeSimulator") == "YES" }
+    static var simulator: Bool { word("akybaFakeSimulator") != nil }
+    /// The demo simulator still starting: listed, with no screen yet.
+    static var simulatorBooting: Bool { word("akybaFakeSimulator") == "booting" }
+    static var typesIntoSimulator: Bool { word("akybaTypeIntoSimulator") == "YES" }
     static var limit: String? { word("akybaFakeLimit") }
     static var mac: Mac? { word("akybaFakeMac").flatMap(Mac.init(rawValue:)) }
     static var tailnet: Tailnet? { word("akybaFakeTailnet").flatMap(Tailnet.init(rawValue:)) }
