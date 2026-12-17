@@ -135,9 +135,41 @@ private struct Opened: View {
         case .automations:
             AutomationsScreen(session: session, open: open)
                 .modifier(OpensNewPane(session: session, open: open))
+                .modifier(OpensWantedPane(session: session, open: open))
         case .pane(let link):
             PaneScreen(session: session, paneID: link.id).id(link.id)
                 .modifier(OpensNewPane(session: session, open: open))
+                .modifier(OpensWantedPane(session: session, open: open))
+        }
+    }
+}
+
+/// Opens the pane a notification or the Live Activity asked for, when it's on this Mac and the Mac
+/// has said which panes it has: after connecting again, if it must. On whatever shows, as
+/// `OpensNewPane`.
+private struct OpensWantedPane: ViewModifier {
+    @Environment(MacList.self) private var macs
+    let session: MacSession
+    let open: (String) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: macs.wanted, initial: true) { _, _ in openWanted() }
+            .onChange(of: session.listed) { _, _ in openWanted() }
+            .onChange(of: session.panes) { _, _ in openWanted() }
+    }
+
+    private func openWanted() {
+        guard let wanted = macs.wanted, macs.mac(named: wanted.mac)?.id == session.mac.id else { return }
+        switch wanted.outcome(listed: session.listed && session.status == .connected, panes: session.panes.map(\.id)) {
+        case .wait:
+            return
+        case .open:
+            macs.wanted = nil
+            open(wanted.pane)
+        case .gone:
+            macs.wanted = nil
+            session.notice = String(localized: "That pane is closed on \(session.macName ?? session.mac.name).")
         }
     }
 }
@@ -171,12 +203,7 @@ extension MacScreen {
         content
         .akybaSheet(isPresented: $statsShown) { MacStatsSheet(session: session) }
         .onChange(of: session.panes) { _, panes in model.openForTesting(panes) }
-        // A tap on the Live Activity or a notification opens the pane it's about.
-        .onOpenURL { url in
-            if url.scheme == "akyba", url.host == "pane", let pane = url.pathComponents.last, session.pane(pane) != nil {
-                open(pane)
-            }
-        }
+        .modifier(OpensWantedPane(session: session) { open($0) })
         .modifier(OpensNewPane(session: session) { open($0) })
         .onAppear {
             session.start()

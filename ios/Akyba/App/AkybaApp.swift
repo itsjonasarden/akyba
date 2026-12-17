@@ -18,6 +18,15 @@ struct AkybaApp: App {
                 .onAppear {
                     AppDelegate.registrar = macs.pushes
                     macs.pushes.start()
+                    AppDelegate.opener = { [macs] in macs.wanted = $0 }
+                    #if DEBUG
+                    if let link = Scripted.link.flatMap(PaneRequest.init) {
+                        Task {
+                            try? await Task.sleep(for: .seconds(3))
+                            AppDelegate.open(link)
+                        }
+                    }
+                    #endif
                     Answering.handler = { [macs] mac, pane, allow in await macs.answer(mac: mac, pane: pane, allow: allow) }
                 }
         }

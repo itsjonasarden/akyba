@@ -18,7 +18,7 @@ struct AgentsActivityWidget: Widget {
             LockScreenCard(mac: context.attributes.mac, state: context.state)
                 .activityBackgroundTint(Color(red: 0.07, green: 0.07, blue: 0.08).opacity(0.85))
                 .activitySystemActionForegroundColor(Ink.primary)
-                .widgetURL(context.state.url)
+                .widgetURL(context.state.url(mac: context.attributes.mac))
         } dynamicIsland: { context in
             let state = context.state
             return DynamicIsland {
@@ -34,7 +34,7 @@ struct AgentsActivityWidget: Widget {
             } minimal: {
                 StateSquare(state: state.needsYou > 0 ? .needsYou : .working)
             }
-            .widgetURL(state.url)
+            .widgetURL(state.url(mac: context.attributes.mac))
         }
     }
 }

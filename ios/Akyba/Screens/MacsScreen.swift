@@ -87,8 +87,21 @@ struct MacsScreen: View {
                 model.path.append(Route.mac(first))
             }
         }
+        // A Live Activity's tap names a pane: its Mac's page opens, and that opens the pane.
+        .onChange(of: macs.wanted) { _, wanted in
+            guard let wanted else { return }
+            guard let mac = macs.mac(named: wanted.mac) else { macs.wanted = nil; return }
+            // The Mac's page, when it's showing, opens the pane itself; else it opens first.
+            Task {
+                await Task.yield()
+                guard macs.wanted == wanted else { return }
+                model.path = NavigationPath()
+                model.path.append(Route.mac(mac))
+            }
+        }
         // A Mac's QR code read by the iPhone's own camera opens here.
         .onOpenURL { url in
+            if let wanted = PaneRequest(url) { macs.wanted = wanted; return }
             guard let link = AddLink(url) else { return }
             let mac = macs.add(link)
             model.path = NavigationPath()

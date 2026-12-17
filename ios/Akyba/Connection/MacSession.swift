@@ -35,6 +35,9 @@ final class MacSession {
     private(set) var macName: String?
     private(set) var repos: [Repo] = []
     private(set) var panes: [Pane] = []
+    /// Whether the Mac has sent its panes since this session connected, so a pane missing from them
+    /// is gone rather than not heard of yet.
+    private(set) var listed = false
     private(set) var sizes: [String: PaneSize] = [:]
     /// Each pane's changed files, as last asked for.
     private(set) var changes: [String: Changes] = [:]
@@ -155,6 +158,7 @@ final class MacSession {
     func askAgain() {
         stop()
         status = .connecting
+        listed = false
         start()
     }
 
@@ -194,6 +198,7 @@ final class MacSession {
                 }
             }
             status = .connecting
+            listed = false
             self.socket = socket
             await socket.open()
             var welcomed = false
@@ -260,6 +265,7 @@ final class MacSession {
             self.agents = agents ?? Agent.allCases
             self.defaultAgent = defaultAgent ?? self.agents.first ?? .claude
             self.panes = panes
+            listed = true
             #if DEBUG
             if let forced = Scripted.defaultAgent { self.defaultAgent = forced }
             self.panes = MacSession.dressedForTesting(panes)

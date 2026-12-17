@@ -47,6 +47,8 @@ final class MacList {
     }
 
     private(set) var macs: [SavedMac] = []
+    /// A pane to open from a notification or the Live Activity, until its Mac's page opens it.
+    var wanted: PaneRequest?
     @ObservationIgnored private var sessions: [UUID: MacSession] = [:]
     @ObservationIgnored private let tokens: TokenStoring
     @ObservationIgnored private let defaults: UserDefaults
@@ -94,11 +96,17 @@ final class MacList {
         save()
     }
 
+    /// The Mac a notification or the Live Activity names: by the name it says, or the one it was
+    /// saved under; else the first, as a link from an older Mac doesn't name one.
+    func mac(named name: String?) -> SavedMac? {
+        guard let name, !name.isEmpty else { return macs.first }
+        return macs.first { session(for: $0).macName == name || $0.name == name } ?? macs.first
+    }
+
     /// Answers a pane's agent from outside the app (the Live Activity, a notification): connects to
     /// the Mac it's on, by name, and allows or refuses, waiting a little for the connection.
     func answer(mac name: String, pane: String, allow: Bool) async {
-        let mac = macs.first { session(for: $0).macName == name || $0.name == name } ?? macs.first
-        guard let mac else { return }
+        guard let mac = mac(named: name) else { return }
         let connection = session(for: mac)
         connection.start()
         for _ in 0..<40 where connection.status != MacSession.Status.connected {

@@ -29,9 +29,9 @@ nonisolated struct AgentsActivity: ActivityAttributes {
 }
 
 nonisolated extension AgentsActivity.ContentState {
-    /// Opens the pane the activity is about.
-    var url: URL? {
-        focus.flatMap { URL(string: "akyba://pane/\($0.paneID)") }
+    /// Opens the pane the activity is about, on its Mac.
+    func url(mac: String) -> URL? {
+        focus.flatMap { PaneRequest(pane: $0.paneID, mac: mac).url }
     }
 
     /// The pane No and Yes answer, when one asks for a permission.
