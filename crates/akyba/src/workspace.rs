@@ -9909,8 +9909,11 @@ impl Render for Workspace {
     #[expect(clippy::too_many_lines, reason = "the window's actions, one to a line")]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::menu::note_window(window);
-        // Its Mac was removed in Settings: back to this Mac's, rather than a sidebar with no name.
-        if self.remote.as_ref().is_some_and(|(machine, _)| crate::machines::get(*machine, cx).is_none()) {
+        // Its Mac was removed in Settings: back to this Mac's, rather than a sidebar with no name. Unsaved
+        // edits stay in sight until they're dealt with: put aside, nothing would lead back to them.
+        if self.remote.as_ref().is_some_and(|(machine, _)| crate::machines::get(*machine, cx).is_none())
+            && self.linked.as_ref().is_none_or(|linked| linked.editor.read(cx).unsaved(cx).is_empty())
+        {
             self.leave_remote(cx);
         }
         self.report_attention(window, cx);
