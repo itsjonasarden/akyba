@@ -412,6 +412,7 @@ struct PaneLink: Hashable {
 /// sidebar lists them; its pull requests fold at the bottom.
 private struct RepoCard: View {
     @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.shownPaneID) private var shownPaneID
     let repo: Repo
     let panes: [Pane]
@@ -484,7 +485,7 @@ private struct RepoCard: View {
         let isFolded = folded.contains(key)
         Hairline()
         GroupLine(name: name, icon: icon, panes: panes, digits: countDigits, folded: isFolded, defaultAgent: defaultAgent, otherAgents: otherAgents,
-                  toggle: { foldBinding(key).wrappedValue.toggle() },
+                  toggle: { withAnimation(SoftMotion.animation(reduced: reduceMotion)) { foldBinding(key).wrappedValue.toggle() } },
                   hold: id.map { id in { menus.showSheet(groupMenu(id: id, name: name)) } },
                   new: { new($0, id) })
             .tourStop("groups")

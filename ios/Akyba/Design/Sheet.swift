@@ -24,6 +24,14 @@ extension View {
 }
 
 /// How what rises from the bottom moves, as iOS's own sheets do, a little quicker and without a bounce.
+/// The short, soft move of what folds open and of the tour's steps, like a sheet's; a fade with
+/// Reduce Motion.
+enum SoftMotion {
+    static func animation(reduced: Bool) -> Animation {
+        reduced ? .easeOut(duration: 0.18) : .spring(duration: 0.28, bounce: 0)
+    }
+}
+
 private enum SheetMotion {
     static let rise = Animation.spring(duration: 0.32, bounce: 0)
     /// Back to its place after a pull that wasn't enough, or to another height.

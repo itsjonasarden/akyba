@@ -46,6 +46,7 @@ private struct TourOverlay: View {
     @Environment(\.theme) private var theme
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.verticalSizeClass) private var heightClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let stops: [(TourStep, CGRect)]
     let size: CGSize
     let safe: EdgeInsets
@@ -91,8 +92,8 @@ private struct TourOverlay: View {
         .accessibilityAddTraits(.isModal)
         .onChange(of: at, initial: true) { _, _ in makeRoom(for: lit) }
         .onChange(of: size) { _, _ in makeRoom(for: lit) }
-        // Each stop shows at once, without sliding there (no animations in Akyba's own surfaces).
-        .transaction { $0.animation = nil; $0.disablesAnimations = true }
+        // From stop to stop the light and the card move softly, as a sheet does.
+        .animation(SoftMotion.animation(reduced: reduceMotion), value: at)
     }
 
     /// Moves a part that's off the screen, or has no room for its card above or below it (a sideways

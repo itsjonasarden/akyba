@@ -11,12 +11,13 @@ struct PullRequestsSection: View {
     let open: (String) -> Void
     let otherAgents: [Agent]
     @Environment(Menus.self) private var menus
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let list = session.pullRequests[repo.id]
         VStack(spacing: 0) {
             Button {
-                folded.toggle()
+                withAnimation(SoftMotion.animation(reduced: reduceMotion)) { folded.toggle() }
                 if !folded { session.askPullRequests(repo.id) }
             } label: {
                 HStack(spacing: Spacing.iconGap) {
