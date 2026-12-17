@@ -77,6 +77,15 @@ impl ConversationView {
         view
     }
 
+    /// A conversation that's only shown, with made-up `turns`: onboarding's picture of the mode.
+    pub fn sample(turns: Vec<Turn>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut view = Self::with(turns, window, cx);
+        view.read = true;
+        // Its end shows, as a followed conversation's does.
+        view.scroll.scroll_to_bottom();
+        view
+    }
+
     fn with(turns: Vec<Turn>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx).placeholder("Write to the agent").auto_grow(1, 6).submit_on_enter(true)
@@ -707,4 +716,43 @@ fn asked(words: String) -> gpui_kit::Div {
 
 fn said(words: &'static str) -> gpui_kit::Div {
     div().text_scale(text::META).text_color(theme::color(color::INK_MUTED)).child(words)
+}
+
+/// Made-up turns for onboarding's picture of the mode: a request, two steps, an answer.
+pub fn sample_turns() -> Vec<Turn> {
+    let step = |id: &str, tool: &str, title: &str, added: Option<usize>, removed: Option<usize>| Turn {
+        id: id.to_owned(),
+        who: "tool",
+        text: title.to_owned(),
+        at: None,
+        images: Vec::new(),
+        call: Some(conversation::Call {
+            tool: tool.to_owned(),
+            title: title.to_owned(),
+            path: None,
+            command: None,
+            added,
+            removed,
+            status: "ok",
+            output: None,
+            diff: Vec::new(),
+            use_id: None,
+        }),
+        agent: None,
+    };
+    let said = |id: &str, who: &'static str, text: &str| Turn {
+        id: id.to_owned(),
+        who,
+        text: text.to_owned(),
+        at: None,
+        images: Vec::new(),
+        call: None,
+        agent: None,
+    };
+    vec![
+        said("you", "you", "Fix the failing login test"),
+        step("read", "Read", "Read src/login.test.ts", None, None),
+        step("edit", "Edit", "Edit src/login.ts", Some(4), Some(2)),
+        said("agent", "agent", "Fixed: `login` **trims** the email now."),
+    ]
 }

@@ -1,7 +1,7 @@
 //! First run: setup, in the welcome screen's place, on a Mac where Akyba has never saved its
-//! settings (`akyba_core::onboarding`); Help → Getting started shows it again. Five steps:
-//! welcome, the agents (installed and logged in here, live), a repository, your issue trackers and
-//! the macOS permissions. Done opens the repository and starts the tour of the window.
+//! settings (`akyba_core::onboarding`); Help → Getting started shows it again. Six steps:
+//! welcome, the agents (installed and logged in here, live), how agents show (their terminal or
+//! their conversation), a repository, your issue trackers and the macOS permissions. Done opens the repository and starts the tour of the window.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -18,9 +18,14 @@ use gpui_kit::{
 use akyba_core::github_repos::Gh;
 use akyba_core::onboarding::Plan;
 
+use akyba_core::conversation_view::PaneView;
+use akyba_terminal::view::TerminalView;
+use gpui_kit::prelude::FluentBuilder as _;
+
 use crate::agent_setup::AgentJobs;
 use crate::chrome;
 use crate::clone_view::{CloneView, Cloned};
+use crate::conversation_view::ConversationView;
 use crate::github_sign_in::{GitHubSignIn, SignedIn};
 use crate::quiet_job::Line;
 use crate::theme::TypeScale as _;
@@ -64,13 +69,21 @@ pub fn first_run() -> Plan {
 }
 
 /// The steps, in order.
-const STEPS: [&str; 5] = ["welcome", "agents", "repo", "issues", "permissions"];
+/// Someone who used Akyba before never gets "view": they keep their terminals.
+const STEPS: [&str; 6] = ["welcome", "agents", "view", "repo", "issues", "permissions"];
 
 /// The step a spike starts on.
 pub fn spike_step() -> Option<usize> {
     let wanted = std::env::var("AKYBA_ONBOARDING").ok()?;
     STEPS.iter().position(|step| *step == wanted)
 }
+
+/// How tall the view step's cards are: room for a few lines of each picture and their words.
+const VIEW_CARD_HEIGHT: f32 = 260.; // off-scale: a picture's height, not a control's
+
+/// What the view step's terminal shows: a made-up agent at work, as a terminal draws it. It stays
+/// open (`cat`) without echoing anything, and nothing reaches it: its card takes the clicks.
+const SAMPLE_TERMINAL: &str = "stty -echo; printf '\\033[2m❯\\033[0m Fix the failing login test\\n\\n\\033[32m•\\033[0m Read src/login.test.ts\\n\\033[32m•\\033[0m Edit src/login.ts \\033[32m+4\\033[0m \\033[31m-2\\033[0m\\n\\n\\033[1m•\\033[0m Fixed: login trims the email now.\\n'; cat >/dev/null";
 
 /// How wide every step is, centred in the window.
 const COLUMN: f32 = 640.; // off-scale: a reading column, narrower than the window's grid of panes
@@ -121,6 +134,11 @@ pub struct Setup {
     /// Signing in to GitHub, which cloning and the issues step share.
     github: Entity<GitHubSignIn>,
     cloning: bool,
+    /// How agents will show, once picked on its step: neither is picked for you.
+    view: Option<PaneView>,
+    /// The view step's two live pictures: a real terminal and a real conversation, with made-up
+    /// lines, made when the step first shows.
+    samples: Option<(Option<Entity<TerminalView>>, Entity<ConversationView>)>,
     /// How the welcome's words come in: they rise once, and never when macOS asks for less motion.
     entrance: Entrance,
     focus: FocusHandle,
@@ -174,6 +192,8 @@ impl Setup {
             clone,
             github,
             cloning: false,
+            view: None,
+            samples: None,
             entrance: if objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion() {
                 Entrance::Still
             } else {
@@ -254,6 +274,10 @@ impl Setup {
 
     fn forward(&mut self, cx: &mut Context<Self>) {
         let Some(steps) = &self.steps else { return };
+        // How agents show is picked, not defaulted: Continue waits for it.
+        if self.current() == Some("view") && self.view.is_none() {
+            return;
+        }
         let Some(next) = akyba_core::onboarding::step_from(steps, self.step + 1, self.workspace.is_some()) else {
             cx.emit(SetupEvent::Done);
             return;
@@ -310,6 +334,101 @@ impl Setup {
             let _ = this.update(cx, |this, cx| this.pick(project, cx));
         })
         .detach();
+    }
+
+    /// Picks how agents show: saved at once, so Skip setup keeps it too.
+    fn pick_view(&mut self, view: PaneView, cx: &mut Context<Self>) {
+        self.view = Some(view);
+        let mut settings = crate::settings::load();
+        settings.pane_view = view;
+        crate::settings::save(&settings);
+        if let Some(workspace) = self.workspace.as_ref().and_then(WeakEntity::upgrade) {
+            workspace.update(cx, |workspace, cx| workspace.change_settings(|settings| settings.pane_view = view, cx));
+        }
+        cx.notify();
+    }
+
+    /// Two cards side by side, each a live picture of what a pane shows: a real terminal and a real
+    /// conversation, with the same made-up task. A click on either picks it.
+    fn render_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let (terminal, conversation) = self
+            .samples
+            .get_or_insert_with(|| {
+                let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
+                let terminal = TerminalView::run(&home, SAMPLE_TERMINAL).map_or_else(
+                    |_| None,
+                    |(terminal, output)| Some(cx.new(|cx| TerminalView::new(terminal, output, &home, cx))),
+                );
+                let conversation =
+                    cx.new(|cx| ConversationView::sample(crate::conversation_view::sample_turns(), window, cx));
+                (terminal, conversation)
+            })
+            .clone();
+        let card = |view: PaneView, picture: AnyElement, words: &'static str, cx: &mut Context<Self>| {
+            let picked = self.view == Some(view);
+            let ring = picked.then(chrome::keyboard_ring);
+            div()
+                .id(("view-choice", view as u64))
+                .flex_1()
+                .min_w_0()
+                .h(px(VIEW_CARD_HEIGHT))
+                .cursor_pointer()
+                .group("view-choice")
+                .child(
+                    chrome::ringed_panel(ring)
+                        .child(
+                            div().relative().flex_1().min_h_0().overflow_hidden().child(picture).child(
+                                // The picture shows, it doesn't take clicks or keys: a click on it picks the card.
+                                div()
+                                    .id(("view-picture", view as u64))
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .size_full()
+                                    .occlude()
+                                    .on_click(cx.listener(move |this, _, _, cx| this.pick_view(view, cx))),
+                            ),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .flex_col()
+                                .gap(len(space::SPACE_1))
+                                .p(len(space::SPACE_3))
+                                .child(
+                                    div()
+                                        .text_scale(text::LABEL)
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(theme::color(color::INK))
+                                        .child(view.name()),
+                                )
+                                .child(
+                                    div()
+                                        .text_scale(text::META)
+                                        .text_color(theme::color(color::INK_MUTED))
+                                        .child(words),
+                                ),
+                        ),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.pick_view(view, cx)))
+        };
+        div()
+            .flex()
+            .gap(len(space::SPACE_2))
+            .child(card(
+                PaneView::Terminal,
+                div().size_full().p(len(space::SPACE_2)).children(terminal).into_any_element(),
+                "The agent as it draws itself.",
+                cx,
+            ))
+            .child(card(
+                PaneView::Conversation,
+                div().size_full().p(len(space::SPACE_2)).child(conversation).into_any_element(),
+                "What it did and said, with a message box.",
+                cx,
+            ))
+            .into_any_element()
     }
 
     fn render_agents(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -463,20 +582,7 @@ impl Render for Setup {
             return self.render_welcome(window, cx);
         }
         let (number, shown) = akyba_core::onboarding::step_number(&steps, step, repository);
-        let (title, lead, body): (&str, &str, AnyElement) = match name {
-            "agents" => (
-                "Your agents",
-                "Akyba starts the agents on this Mac. One that's ready is enough to begin.",
-                self.render_agents(cx),
-            ),
-            "repo" => ("A repository", "Pick the folder you want your agents to work in.", self.render_repository(cx)),
-            "issues" => (
-                "Your issues",
-                "Connect where your tasks live, and start an agent on one in a click.",
-                self.render_issues(cx),
-            ),
-            _ => ("Permissions", "Neither is needed to start. Each makes something work better.", permission_rows(cx)),
-        };
+        let (title, lead, body) = self.step_content(name, window, cx);
         let last = akyba_core::onboarding::step_from(&steps, step + 1, repository).is_none();
         let lead = div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(lead);
         // Going on is blue once the step has what it's for; with no agent ready or no repository
@@ -484,8 +590,10 @@ impl Render for Setup {
         let done = match name {
             "agents" => !crate::agent_choice::ready(cx).is_empty(),
             "repo" => self.project.is_some(),
+            "view" => self.view.is_some(),
             _ => true,
         };
+        let waits = name == "view" && self.view.is_none();
         let forward = if last { "Done" } else { "Continue" };
         let content = div()
             .w(px(COLUMN))
@@ -527,7 +635,9 @@ impl Render for Setup {
                     chrome::quiet_button("skip-all", "Skip setup")
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::Skipped)))
                 }),
-                chrome::button("forward", forward, done).on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
+                chrome::button("forward", forward, done)
+                    .when(waits, |button| button.opacity(0.4).cursor_default()) // off-scale: not yet, until a view is picked
+                    .on_click(cx.listener(|this, _, _, cx| this.forward(cx))),
             ));
         // In the middle of the window, and scrolling where it's taller than that (a job's details open
         // in the smallest one).
@@ -544,6 +654,34 @@ impl Render for Setup {
 }
 
 impl Setup {
+    /// A step's title, the line under it, and what it shows.
+    fn step_content(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (&'static str, &'static str, AnyElement) {
+        match name {
+            "agents" => (
+                "Your agents",
+                "Akyba starts the agents on this Mac. One that's ready is enough to begin.",
+                self.render_agents(cx),
+            ),
+            "view" => (
+                "How agents show",
+                "Each pane can show its agent's terminal, or its conversation with a message box. You can switch any time.",
+                self.render_view(window, cx),
+            ),
+            "repo" => ("A repository", "Pick the folder you want your agents to work in.", self.render_repository(cx)),
+            "issues" => (
+                "Your issues",
+                "Connect where your tasks live, and start an agent on one in a click.",
+                self.render_issues(cx),
+            ),
+            _ => ("Permissions", "Neither is needed to start. Each makes something work better.", permission_rows(cx)),
+        }
+    }
+
     /// What every step stands in: the whole window, with setup's keys.
     fn frame(&self, cx: &mut Context<Self>) -> gpui_kit::Stateful<gpui_kit::Div> {
         div()

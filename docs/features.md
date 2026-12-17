@@ -11,7 +11,10 @@ the menu bar lists them all. ⇧⌘P finds any of them by name.
   Codex and Antigravity, each Ready, or Install or Log in, which runs the agent's own installer or
   login out of sight; the row says Installing… or Finish in your browser, and turns green when it's
   done. If it didn't work the row says why, with Try again, and Show log has what it printed, to
-  read and copy. A terminal shows there only while the command asks for something you have to type. A repository: Open
+  read and copy. A terminal shows there only while the command asks for something you have to type. How agents
+  show: two cards side by side, a live terminal and a live conversation of the same made-up task;
+  neither is picked for you, and Continue waits until you pick one (someone who used Akyba before
+  isn't asked and keeps the terminal). A repository: Open
   folder…, or Clone from GitHub, which searches your own repositories, your organisations' and the
   ones you collaborate on as you type, the latest pushed first, and takes any owner/repository or
   GitHub link too; it clones into `~/Developer`, showing how far it is, and the repository picked
