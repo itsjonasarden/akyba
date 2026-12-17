@@ -4772,24 +4772,11 @@ impl Workspace {
 
     /// What a pane in conversation mode asks of you under its conversation, as phones see it.
     pub fn conversation_ask(&self, tab: TabId, cx: &gpui_kit::App) -> akyba_core::conversation_view::Ask {
-        use akyba_core::conversation_view::{Ask, ask};
+        use akyba_core::conversation_view::Ask;
         let Some(view) = self.terminals.get(&tab) else { return Ask::Nothing };
         let view = view.read(cx);
         let (needs_you, failed) = (view.state == AgentState::NeedsYou, view.state == AgentState::Error);
-        let screen = view.terminal().screen_text();
-        // A picker the agent draws while it waits for your next message (/model, a selection list)
-        // is answered the same way, from its own words.
-        if !needs_you && !failed {
-            return akyba_core::choices::selector(&screen).map_or(Ask::Nothing, |(text, choices)| Ask::Question {
-                text,
-                choices: choices
-                    .into_iter()
-                    .map(|choice| akyba_core::phone::protocol::Choice { key: choice.key, label: choice.label })
-                    .collect(),
-            });
-        }
-        let waiting = akyba_core::phone::protocol::Waiting::for_pane(self.waits.get(&tab), needs_you, &screen);
-        ask(waiting, needs_you, failed)
+        akyba_core::conversation_view::ask_for(self.waits.get(&tab), needs_you, failed, &view.terminal().screen_text())
     }
 
     /// Switches a pane with an agent between its terminal and its conversation (its ⋯, ⌥⌘T), and
@@ -5588,23 +5575,38 @@ impl Workspace {
                     view.message = Some(message.to_owned());
                 });
             }
-            // `AKYBA_FAKE_CONVERSATION=<transcript.jsonl>` gives each a made-up Claude session, for
-            // conversation mode's pictures; one that needs you asks to run the tests.
-            if let Some(transcript) = std::env::var_os("AKYBA_FAKE_CONVERSATION") {
-                self.sessions.insert(tab, (Agent::Claude, format!("fake-{index}")));
-                self.transcripts.insert(tab, PathBuf::from(transcript));
-                // `AKYBA_FAKE_ASKS=terminal`: it waits on something only its terminal shows.
-                if state == AgentState::NeedsYou && std::env::var("AKYBA_FAKE_ASKS").as_deref() != Ok("terminal") {
-                    let detail = "pnpm test src/login".to_owned();
-                    self.waits.insert(tab, Waiting::Permission { tool: "Bash".to_owned(), detail });
-                }
-            }
+            self.fake_conversation(tab, index, state, cx);
             // Not looked at yet, so the panes ring as they would.
             if matches!(state, AgentState::NeedsYou | AgentState::YourTurn) {
                 self.unseen.insert(tab);
             }
         }
         cx.notify();
+    }
+
+    /// A spike's made-up Claude session for a pane (`AKYBA_FAKE_CONVERSATION`), and what it asks.
+    fn fake_conversation(&mut self, tab: TabId, index: usize, state: AgentState, cx: &mut Context<Self>) {
+        // `AKYBA_FAKE_CONVERSATION=<transcript.jsonl>` gives each a made-up Claude session, for
+        // conversation mode's pictures; one that needs you asks to run the tests.
+        // Several, comma-separated, go to the panes in turn. `AKYBA_FAKE_PROMPT` is typed into
+        // those that need you, to draw what they ask (an agent's menu, say).
+        if let Ok(transcripts) = std::env::var("AKYBA_FAKE_CONVERSATION") {
+            let transcripts: Vec<&str> = transcripts.split(',').collect();
+            let transcript = transcripts[index % transcripts.len()];
+            self.sessions.insert(tab, (Agent::Claude, format!("fake-{index}")));
+            self.transcripts.insert(tab, PathBuf::from(transcript));
+            if state == AgentState::NeedsYou
+                && let Ok(prompt) = std::env::var("AKYBA_FAKE_PROMPT")
+                && let Some(view) = self.terminals.get(&tab)
+            {
+                view.update(cx, |view, _| view.write(format!("{prompt}\r").into_bytes()));
+            }
+            // `AKYBA_FAKE_ASKS=terminal`: it waits on something only its terminal shows.
+            if state == AgentState::NeedsYou && std::env::var("AKYBA_FAKE_ASKS").as_deref() != Ok("terminal") {
+                let detail = "pnpm test src/login".to_owned();
+                self.waits.insert(tab, Waiting::Permission { tool: "Bash".to_owned(), detail });
+            }
+        }
     }
 
     /// The editor panel, for spikes.
@@ -8099,11 +8101,12 @@ impl Workspace {
             None
         };
         // Conversation mode draws the agent's conversation where its terminal would be.
-        let body: Option<AnyElement> =
-            match self.conversations.get(&cell.active).filter(|_| self.shows_conversation(cell.active, cx)) {
-                Some(conversation) => Some(conversation.clone().into_any_element()),
-                None => self.terminals.get(&cell.active).cloned().map(IntoElement::into_any_element),
-            };
+        let shown = self.conversations.get(&cell.active).filter(|_| self.shows_conversation(cell.active, cx));
+        let conversation = shown.is_some();
+        let body: Option<AnyElement> = match shown {
+            Some(conversation) => Some(conversation.clone().into_any_element()),
+            None => self.terminals.get(&cell.active).cloned().map(IntoElement::into_any_element),
+        };
         let cell_id: CellId = cell.id;
         // A panel like every other: the tabs in its strip, the terminal in its well.
         let pane = chrome::ringed_panel(ring)
@@ -8139,12 +8142,20 @@ impl Workspace {
             .child(
                 chrome::well()
                     .id(("body", cell_id.key()))
-                    .pt(len(space::SPACE_3))
-                    .pl(len(space::SPACE_4))
-                    // Clear of the right border too: a terminal sized for a phone, wider than the
-                    // pane, fills its area to the last pixel, and its colours would touch the line.
-                    .pr(len(space::SPACE_2))
-                    .pb(len(space::SPACE_1))
+                    .map(|well| {
+                        // A conversation sits one inset from every wall, its message box too.
+                        if conversation {
+                            well.p(len(space::SPACE_3))
+                        } else {
+                            well.pt(len(space::SPACE_3))
+                                .pl(len(space::SPACE_4))
+                                // Clear of the right border too: a terminal sized for a phone, wider
+                                // than the pane, fills its area to the last pixel, and its colours
+                                // would touch the line.
+                                .pr(len(space::SPACE_2))
+                                .pb(len(space::SPACE_1))
+                        }
+                    })
                     .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<DraggedTab>, _, cx| {
                         this.track_drop(cell_id, event, cx);
                     }))

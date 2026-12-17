@@ -79,11 +79,11 @@ pub fn spike_step() -> Option<usize> {
 }
 
 /// How tall the view step's cards are: room for a few lines of each picture and their words.
-const VIEW_CARD_HEIGHT: f32 = 260.; // off-scale: a picture's height, not a control's
+const VIEW_CARD_HEIGHT: f32 = 300.; // off-scale: a picture's height, not a control's
 
 /// What the view step's terminal shows: a made-up agent at work, as a terminal draws it. It stays
 /// open (`cat`) without echoing anything, and nothing reaches it: its card takes the clicks.
-const SAMPLE_TERMINAL: &str = "stty -echo; printf '\\033[2m❯\\033[0m Fix the failing login test\\n\\n\\033[32m•\\033[0m Read src/login.test.ts\\n\\033[32m•\\033[0m Edit src/login.ts \\033[32m+4\\033[0m \\033[31m-2\\033[0m\\n\\n\\033[1m•\\033[0m Fixed: login trims the email now.\\n'; cat >/dev/null";
+const SAMPLE_TERMINAL: &str = "stty -echo; printf '\\033[?25l'; printf '%b\\n' '\\033[2m>\\033[0m Fix the failing login test' '' '\\033[32m⏺\\033[0m Read(src/login.test.ts)' '  \\033[2m⎿  Read 42 lines\\033[0m' '' '\\033[32m⏺\\033[0m Update(src/login.ts)' '  \\033[2m⎿  4 additions, 2 removals\\033[0m' '' '⏺ Fixed: login trims the email now.' '' '\\033[2m╭──────────────────────────────╮\\033[0m' '\\033[2m│\\033[0m > \\033[2m                           │\\033[0m' '\\033[2m╰──────────────────────────────╯\\033[0m' '  \\033[2m⏵⏵ accept edits on · ? for shortcuts\\033[0m'; cat >/dev/null";
 
 /// How wide every step is, centred in the window.
 const COLUMN: f32 = 640.; // off-scale: a reading column, narrower than the window's grid of panes
@@ -364,19 +364,28 @@ impl Setup {
                 (terminal, conversation)
             })
             .clone();
-        let card = |view: PaneView, picture: AnyElement, words: &'static str, cx: &mut Context<Self>| {
+        let card = |view: PaneView, picture: AnyElement, cx: &mut Context<Self>| {
             let picked = self.view == Some(view);
             let ring = picked.then(chrome::keyboard_ring);
+            // Its name above it; the card is all picture.
             div()
                 .id(("view-choice", view as u64))
                 .flex_1()
                 .min_w_0()
-                .h(px(VIEW_CARD_HEIGHT))
+                .flex()
+                .flex_col()
+                .gap(len(space::SPACE_2))
                 .cursor_pointer()
-                .group("view-choice")
                 .child(
-                    chrome::ringed_panel(ring)
-                        .child(
+                    div()
+                        .text_scale(text::LABEL)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme::color(color::INK))
+                        .child(view.name()),
+                )
+                .child(
+                    div().h(px(VIEW_CARD_HEIGHT)).child(
+                        chrome::ringed_panel(ring).child(
                             div().relative().flex_1().min_h_0().overflow_hidden().child(picture).child(
                                 // The picture shows, it doesn't take clicks or keys: a click on it picks the card.
                                 div()
@@ -388,28 +397,8 @@ impl Setup {
                                     .occlude()
                                     .on_click(cx.listener(move |this, _, _, cx| this.pick_view(view, cx))),
                             ),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .flex()
-                                .flex_col()
-                                .gap(len(space::SPACE_1))
-                                .p(len(space::SPACE_3))
-                                .child(
-                                    div()
-                                        .text_scale(text::LABEL)
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(theme::color(color::INK))
-                                        .child(view.name()),
-                                )
-                                .child(
-                                    div()
-                                        .text_scale(text::META)
-                                        .text_color(theme::color(color::INK_MUTED))
-                                        .child(words),
-                                ),
                         ),
+                    ),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.pick_view(view, cx)))
         };
@@ -419,13 +408,11 @@ impl Setup {
             .child(card(
                 PaneView::Terminal,
                 div().size_full().p(len(space::SPACE_2)).children(terminal).into_any_element(),
-                "The agent as it draws itself.",
                 cx,
             ))
             .child(card(
                 PaneView::Conversation,
                 div().size_full().p(len(space::SPACE_2)).child(conversation).into_any_element(),
-                "What it did and said, with a message box.",
                 cx,
             ))
             .into_any_element()

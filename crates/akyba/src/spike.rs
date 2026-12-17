@@ -16,7 +16,8 @@
 //! - `AKYBA_MORE_REPOS=a:b` adds more repos to the window, as ⌘O would (`AKYBA_SHOW_REPO=a`
 //!   clicks that repo's tab after 3 seconds); `AKYBA_FAKE_AGENTS=1`
 //!   gives the panes made-up agents and pull requests (`AKYBA_FAKE_AGENTS_AFTER=3` after 3 seconds;
-//!   `AKYBA_FAKE_CONVERSATION=<transcript.jsonl>` a made-up Claude session each, for conversation mode;
+//!   `AKYBA_FAKE_CONVERSATION=<transcript.jsonl>` a made-up Claude session each, for conversation mode, several comma-separated taken in turn;
+//!   `AKYBA_FAKE_PROMPT=<command>` typed into the panes that need you, to draw what they ask;
 //!   `AKYBA_FAKE_ASKS=terminal` has one that needs you wait on what only its terminal shows) (`AKYBA_FAKE_STATES=working,needs-you,your-turn`
 //!   sets their states in order); `AKYBA_HISTORY=1` opens the History tab, `AKYBA_SCHEMA=1`
 //!   the database diagram, `AKYBA_LINEAGE=1` the dbt lineage graph, `AKYBA_CLEANUP=1` Clean up

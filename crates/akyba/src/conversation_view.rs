@@ -25,6 +25,7 @@ use gpui_kit::{
 };
 
 use gpui_kit::StyledImage as _;
+use gpui_kit::component::Sizable as _;
 
 use crate::chrome;
 use crate::theme::TypeScale as _;
@@ -66,6 +67,9 @@ pub struct ConversationView {
     /// The agent's screen shown in place, while it waits on one nothing here can read: its first
     /// line, which names the step once it folds.
     screen: Option<String>,
+    /// How many of the screen's lines it shows: the most it has used since it appeared, so the card
+    /// never shrinks under the lines it shows (a shorter terminal would push them out of sight).
+    screen_lines: usize,
     /// Screens shown in place before, folded into one line each after the turns they came after.
     folded: Vec<(usize, String)>,
     /// The answers offered now, and the one the arrow keys are on.
@@ -111,6 +115,12 @@ impl ConversationView {
             InputEvent::Focus => this.used(cx),
             _ => {}
         });
+        // A spike can fill the message box and attach a file (`AKYBA_CONVERSATION_TEXT`,
+        // `AKYBA_CONVERSATION_ATTACH`), for pictures of it.
+        if let Ok(typed) = std::env::var("AKYBA_CONVERSATION_TEXT") {
+            composer.update(cx, |composer, cx| composer.set_value(typed, window, cx));
+        }
+        let attached = std::env::var_os("AKYBA_CONVERSATION_ATTACH").map(PathBuf::from).into_iter().collect();
         Self {
             pane: None,
             turns,
@@ -120,10 +130,11 @@ impl ConversationView {
             shown_groups: PAGE,
             scroll: ScrollHandle::new(),
             composer,
-            attached: Vec::new(),
+            attached,
             file: None,
             pictures: HashMap::new(),
             screen: None,
+            screen_lines: 0,
             folded: Vec::new(),
             offered: Vec::new(),
             highlight: 0,
@@ -216,8 +227,20 @@ impl ConversationView {
                     cx.defer_in(window, move |_, window, cx| window.focus(&focus, cx));
                 }
             }
+            let screen = terminal.read(cx).terminal().screen_text();
+            let last = screen.iter().rposition(|row| !row.trim().is_empty());
+            // Its lines and one for the cursor. An agent's screen is drawn by the time it waits on
+            // it, so the first look has it all; one that adds lines below grows the card.
+            let used = last.map_or(1, |last| last + 2);
+            let lines = self.screen_lines.max(used).max(SCREEN_LINES_LEAST);
+            // A card that changes height keeps the conversation's end in sight.
+            if lines != self.screen_lines {
+                self.scroll.scroll_to_bottom();
+            }
+            self.screen_lines = lines;
             self.screen = Some(first);
         } else if let Some(first) = self.screen.take() {
+            self.screen_lines = 0;
             self.folded.push((self.turns.len(), first));
             if terminal.focus_handle(cx).contains_focused(window, cx) {
                 let focus = self.composer_focus(cx);
@@ -401,6 +424,17 @@ impl Render for ConversationView {
             .drag_over::<gpui_kit::ExternalPaths>(|style, _, _, _| style.bg(theme::tone(tone::HOVER)))
             // With answers offered and nothing written, ↑ and ↓ move between them and Return picks.
             .capture_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
+                // Shift-Tab in an empty message box cycles the agent's mode (plan, auto-accept), as
+                // it does in its terminal.
+                if event.keystroke.key == "tab"
+                    && event.keystroke.modifiers.shift
+                    && this.composer.read(cx).value().is_empty()
+                    && let Some(terminal) = this.terminal()
+                {
+                    terminal.update(cx, |terminal, _| terminal.write(b"\x1b[Z".to_vec()));
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.offered.is_empty() || !this.composer.read(cx).value().is_empty() {
                     return;
                 }
@@ -442,8 +476,17 @@ enum Shown {
 
 /// How tall a picture shows in a turn, as the phone's are.
 const PICTURE_HEIGHT: f32 = 96.; // off-scale: a thumbnail, not a control
+/// How far a label's capitals sit below the top of its line box.
+const ASKED_LEADING: f32 = 4.; // off-scale: measured at 2x
+/// How far the message box's words sit in from the box beside the paperclip: the text field's own
+/// inset at its smallest size.
+const TEXT_INSET: f32 = 4.; // off-scale: gpui-component's XSmall input padding
+/// How tall a file's chip is, as the chips elsewhere (`chrome::chip`).
+const CHIP_HEIGHT: f32 = 24.; // off-scale: chrome::chip's height
 /// How tall the agent's screen shows in place: room for a login page or a menu of its own.
-const SCREEN_HEIGHT: f32 = 320.; // off-scale: about sixteen terminal lines, not a control
+const SCREEN_HEIGHT: f32 = 480.; // off-scale: most of a pane, then it scrolls
+/// The fewest lines it shows, so a prompt of one line still reads as a screen.
+const SCREEN_LINES_LEAST: usize = 4;
 /// How much wider than tall a picture's box is; the picture fits inside it, whatever its shape.
 const PICTURE_WIDEST: f32 = 1.6;
 
@@ -545,8 +588,7 @@ impl ConversationView {
     fn render_turns(&self, cx: &mut Context<Self>) -> AnyElement {
         let groups = shape::groups(&self.turns);
         let from = groups.len().saturating_sub(self.shown_groups);
-        let mut column =
-            div().flex().flex_col().gap(len(space::SPACE_4)).pr(len(space::SPACE_2)).pb(len(space::SPACE_2));
+        let mut column = div().flex().flex_col().gap(len(space::SPACE_4)).pb(len(space::SPACE_2));
         if from > 0 {
             column = column.child(div().flex().justify_center().child(
                 chrome::button("earlier", "Show earlier", false).on_click(cx.listener(|this, _, _, cx| {
@@ -574,7 +616,7 @@ impl ConversationView {
         if let (Some(_), Some(terminal)) = (&self.screen, self.terminal()) {
             column = column.child(
                 chrome::ringed_panel(chrome::glow_color(shadow::GLOW_NEEDS_YOU))
-                    .h(px(SCREEN_HEIGHT))
+                    .h(screen_height(terminal, self.screen_lines, cx))
                     .flex_none()
                     .p(len(space::SPACE_2))
                     .child(terminal.clone()),
@@ -670,7 +712,7 @@ impl ConversationView {
                     .font_family(akyba_design::font::MONO)
                     .text_scale(text::META)
                     .text_color(theme::color(if status == "error" { color::RED } else { color::INK_MUTED }))
-                    .child(turn.text.clone()),
+                    .child(step_title(turn)),
             )
             .children(call.and_then(|call| Some((call.added?, call.removed?))).map(|(added, removed)| {
                 div()
@@ -720,9 +762,13 @@ impl ConversationView {
                 (shadow::GLOW_NEEDS_YOU, self.render_answers(&text, &choices, cx))
             }
             Ask::Permission { text, .. } => {
-                let yes = chrome::button("answer-yes", "Yes", false)
+                let yes = chrome::list_item("answer-yes", false)
+                    .px(len(space::SPACE_2))
+                    .child("Yes")
                     .on_click(cx.listener(|this, _, window, cx| this.answer(None, true, window, cx)));
-                let no = chrome::button("answer-no", "No", false)
+                let no = chrome::list_item("answer-no", false)
+                    .px(len(space::SPACE_2))
+                    .child("No")
                     .on_click(cx.listener(|this, _, window, cx| this.answer(None, false, window, cx)));
                 (
                     shadow::GLOW_NEEDS_YOU,
@@ -731,7 +777,7 @@ impl ConversationView {
                         .flex_col()
                         .gap(len(space::SPACE_3))
                         .child(asked(text))
-                        .child(chrome::button_group(space::SPACE_2, [yes, no]))
+                        .child(div().flex().flex_col().child(yes).child(no))
                         .into_any_element(),
                 )
             }
@@ -765,12 +811,14 @@ impl ConversationView {
                 )
             }
         };
-        // As tall as what it asks, under the conversation.
+        // As tall as what it asks, under the conversation. The first line's capitals as far from the
+        // top as its words are from the sides: its line box has room above them.
         Some(
             chrome::ringed_panel(chrome::glow_color(ring))
                 .h_auto()
                 .flex_none()
                 .p(len(space::SPACE_3))
+                .pt(px(space::SPACE_3 - ASKED_LEADING)) // off-scale: measured at 2x
                 .child(body)
                 .into_any_element(),
         )
@@ -778,15 +826,24 @@ impl ConversationView {
 
     /// The question, then one answer a row in the agent's words.
     fn render_answers(&self, text: &str, choices: &[protocol::Choice], cx: &mut Context<Self>) -> AnyElement {
-        let mut rows = div().flex().flex_col().gap(len(space::SPACE_1));
+        // Flush, as the sidebar's lists are: the fill alone marks a row.
+        let mut rows = div().flex().flex_col();
         for (index, choice) in choices.iter().enumerate() {
             let key = choice.key.clone();
             let saying_no = choice.label.to_lowercase().starts_with("no");
             rows = rows.child(
-                chrome::button(("answer", index as u64), choice.label.clone(), false)
-                    .w_full()
-                    // The one ↑ and ↓ are on carries the keyboard's ink outline.
-                    .when(index == self.highlight, |row| row.child(chrome::notice_outline(chrome::keyboard_ring())))
+                // Plain rows, as the sidebar's lists are: the hover fill under the pointer, and the
+                // same fill on the one ↑ and ↓ are on. A long answer wraps.
+                chrome::list_item(("answer", index as u64), false)
+                    .text_color(theme::color(color::INK))
+                    .h_auto()
+                    .min_h(len(chrome::CONTROL_HEIGHT))
+                    .px(len(space::SPACE_2))
+                    .py(len(space::SPACE_1))
+                    .when(index == self.highlight, |row| {
+                        row.bg(theme::tone(tone::HOVER)).text_color(theme::color(color::INK))
+                    })
+                    .child(choice.label.clone())
                     .on_click(cx.listener(move |this, _, window, cx| this.answer(Some(&key), !saying_no, window, cx))),
             );
         }
@@ -794,7 +851,8 @@ impl ConversationView {
             .flex()
             .flex_col()
             .gap(len(space::SPACE_3))
-            .when(!text.is_empty(), |column| column.child(asked(text.to_owned())))
+            // The question's words start where the answers' do.
+            .when(!text.is_empty(), |column| column.child(asked(text.to_owned()).px(len(space::SPACE_2))))
             .child(rows)
             .into_any_element()
     }
@@ -803,27 +861,49 @@ impl ConversationView {
     /// there's something to send), or stop while the agent works.
     fn render_composer(&self, working: bool, cx: &mut Context<Self>) -> AnyElement {
         let written = !self.composer.read(cx).value().trim().is_empty() || !self.attached.is_empty();
+        // The files to send, each a chip (a picture's own small thumbnail, its name, ×), their left
+        // edge on the words' column and as far above them as the words are from the box's foot.
         let attached = (!self.attached.is_empty()).then(|| {
-            let mut chips =
-                div().flex().flex_wrap().gap(len(space::SPACE_1)).px(len(space::SPACE_2)).pt(len(space::SPACE_2));
+            let column = space::SPACE_1 + chrome::CONTROL_HEIGHT + space::SPACE_1 + TEXT_INSET;
+            let mut chips = div().flex().flex_wrap().gap(len(space::SPACE_1)).pl(px(column)).pt(len(space::SPACE_2));
             for (index, path) in self.attached.iter().enumerate() {
                 let name = path
                     .file_name()
                     .map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+                let thumbnail = is_picture(path)
+                    .then(|| gpui_kit::img(path.clone()).size(len(icon::MD)).object_fit(gpui_kit::ObjectFit::Cover));
                 chips = chips.child(
-                    chrome::tag(name).flex().items_center().gap(len(space::SPACE_1)).child(
-                        div()
-                            .id(("unattach", index as u64))
-                            .cursor_pointer()
-                            .child(chrome::icon("x", icon::XS, theme::color(color::INK_MUTED)))
-                            .tooltip(chrome::tip("Take the file off"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if index < this.attached.len() {
-                                    this.attached.remove(index);
-                                }
-                                cx.notify();
-                            })),
-                    ),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(len(space::SPACE_1))
+                        .h(px(CHIP_HEIGHT))
+                        .pl(len(space::SPACE_1))
+                        .rounded(theme::corner(radius::RADIUS_SM))
+                        .bg(theme::fill_control())
+                        .text_scale(text::META)
+                        .text_color(theme::color(color::INK))
+                        .children(thumbnail)
+                        .child(name)
+                        .child(
+                            div()
+                                .id(("unattach", index as u64))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size(px(CHIP_HEIGHT))
+                                .rounded(theme::corner(radius::RADIUS_SM))
+                                .cursor_pointer()
+                                .hover(|style| style.bg(theme::fill_hover()))
+                                .child(chrome::icon("x", icon::XS, theme::color(color::INK_MUTED)))
+                                .tooltip(chrome::tip("Take the file off"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if index < this.attached.len() {
+                                        this.attached.remove(index);
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
                 );
             }
             chips
@@ -850,22 +930,33 @@ impl ConversationView {
                 .tooltip(chrome::tip("Send"))
                 .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
         };
-        let row =
-            div()
-                .flex()
-                .items_center()
-                .gap(len(space::SPACE_1))
-                .p(len(space::SPACE_1))
-                .child(
-                    chrome::icon_button("attach", "paperclip", true)
-                        .tooltip(chrome::tip("Attach files"))
-                        .on_click(cx.listener(|_, _, window, cx| Self::attach(window, cx))),
-                )
-                .child(div().flex_1().min_w_0().child(
-                    Textarea::new(&self.composer).appearance(false).bordered(false).p_0().text_scale(text::BODY),
-                ))
-                .child(action);
-        chrome::panel().h_auto().flex_none().flex().flex_col().children(attached).child(row).into_any_element()
+        let row = div()
+            .flex()
+            .items_center()
+            .gap(len(space::SPACE_1))
+            .p(len(space::SPACE_1))
+            .child(
+                chrome::icon_button("attach", "paperclip", true)
+                    .tooltip(chrome::tip("Attach files"))
+                    .on_click(cx.listener(|_, _, window, cx| Self::attach(window, cx))),
+            )
+            // As tall as the buttons beside it, its line in their middle; more lines grow it.
+            .child(
+                div().flex_1().min_w_0().flex().items_center().min_h(len(chrome::CONTROL_HEIGHT)).child(
+                    // The smallest size has no padding of its own: the row's insets place the words.
+                    Textarea::new(&self.composer)
+                        .with_size(gpui_kit::component::Size::XSmall)
+                        .appearance(false)
+                        .bordered(false)
+                        .p_0()
+                        .text_scale(text::BODY)
+                        .line_height(px(text::BODY.line_height)),
+                ),
+            )
+            .child(action);
+        // No padding of the panel's own (it has some only at the top): the row's insets are the same
+        // all round, so the words sit in the middle.
+        chrome::panel().p_0().h_auto().flex_none().flex().flex_col().children(attached).child(row).into_any_element()
     }
 }
 
@@ -898,9 +989,36 @@ fn answer(turn: &Turn) -> AnyElement {
         turn.text.clone(),
     )
     .selectable(true)
+    // A code block's padding is the same all round; its language sits in the corner, inside it,
+    // rather than on a row of its own.
+    .style(
+        gpui_kit::component::text::TextViewStyle::default()
+            .code_block(gpui_kit::StyleRefinement::default().p(len(space::SPACE_3))),
+    )
+    .code_block_actions(|block, _, _| {
+        div().text_scale(text::META).text_color(theme::color(color::INK_FAINT)).children(block.lang())
+    })
     .text_scale(text::BODY)
     .text_color(theme::color(color::INK_BODY))
     .into_any_element()
+}
+
+/// How tall the agent's screen shows in place: its lines down to the last with something on it, and
+/// one for the cursor under it, up to [`SCREEN_HEIGHT`], where it scrolls.
+fn screen_height(terminal: &Entity<TerminalView>, lines: usize, cx: &gpui_kit::App) -> gpui_kit::Pixels {
+    let Some(line) = terminal.read(cx).line_height() else { return px(SCREEN_HEIGHT) };
+    let lines = u16::try_from(lines).unwrap_or(u16::MAX);
+    (line * f32::from(lines) + len(space::SPACE_2) * 2.).min(px(SCREEN_HEIGHT))
+}
+
+/// A step's line as the phone shows it: the tool, then what it worked on, without a colon between.
+fn step_title(turn: &Turn) -> String {
+    turn.call
+        .as_ref()
+        .and_then(|call| {
+            turn.text.strip_prefix(&format!("{}: ", call.tool)).map(|rest| format!("{} {rest}", call.tool))
+        })
+        .unwrap_or_else(|| turn.text.clone())
 }
 
 /// A screen shown in place before, folded into a step: its first line.
