@@ -25,6 +25,8 @@ use akyba_design::text;
 
 /// How often the screen is read again; a frame the same as the last isn't shown again.
 const EVERY: Duration = Duration::from_millis(200);
+/// How long "Saved to Downloads" stays.
+const NOTICE: Duration = Duration::from_secs(8);
 /// How long a mark stays, fading.
 pub const FADES: Duration = Duration::from_millis(1200);
 /// A tap's ring, in the panel's pixels.
@@ -73,6 +75,9 @@ pub struct SimulatorView {
     source: Option<Source>,
     /// Where the screen is drawn in the window, for turning a click into the simulator's points.
     screen: Rc<Cell<Bounds<Pixels>>>,
+    /// How wide the room under the panel's row is, as last painted: whether the controls under the
+    /// screen have room for their words.
+    room: Rc<Cell<Pixels>>,
     /// Where a press went down, in the simulator's points, and when.
     pressed: Option<((f64, f64), Instant)>,
     focus: FocusHandle,
@@ -82,6 +87,12 @@ pub struct SimulatorView {
     failures: Option<Task<()>>,
     /// Draws the marks again while they fade.
     fading: Option<Task<()>>,
+    /// The newest frame as it came (this Mac's PNG, a linked Mac's JPEG), for a screenshot.
+    encoded: Option<(Arc<Vec<u8>>, image::ImageFormat)>,
+    /// The last screenshot saved, while its notice shows.
+    saved: Option<std::path::PathBuf>,
+    /// Takes the notice away after a while.
+    notice: Option<Task<()>>,
 }
 
 impl SimulatorView {
@@ -93,11 +104,15 @@ impl SimulatorView {
             said: None,
             source: None,
             screen: Rc::default(),
+            room: Rc::default(),
             pressed: None,
             focus: cx.focus_handle(),
             reading: None,
             failures: None,
             fading: None,
+            encoded: None,
+            saved: None,
+            notice: None,
         };
         // A linked Mac stops sending screens nobody here shows.
         cx.on_release(|this, cx| {
@@ -121,6 +136,8 @@ impl SimulatorView {
             return;
         }
         self.forget_frames(cx);
+        self.encoded = None;
+        self.saved = None;
         self.marks.clear();
         self.said = None;
         self.simulator = simulator;
@@ -142,7 +159,9 @@ impl SimulatorView {
         }
         let (source, failures) = Source::local(udid.clone());
         self.source = Some(source);
-        self.reading = Some(Self::read_local(udid, cx));
+        if !crate::spike::simulator_waiting() {
+            self.reading = Some(Self::read_local(udid, cx));
+        }
         self.failures = Some(cx.spawn(async move |this, cx| {
             while let Ok(why) = failures.recv().await {
                 if this
@@ -173,14 +192,17 @@ impl SimulatorView {
                     .background_spawn(async move {
                         match crate::simulator::screen_now(&target) {
                             Ok(png) if previous.as_ref() == Some(&png) => (Ok(None), Some(png)),
-                            Ok(png) => (decode(&png, image::ImageFormat::Png).map(Some), Some(png)),
+                            Ok(png) => (
+                                decode(&png, image::ImageFormat::Png).map(|frame| Some((frame, png.clone()))),
+                                Some(png),
+                            ),
                             Err(why) => (Err(why), previous),
                         }
                     })
                     .await;
                 last = kept;
                 let shown = this.update(cx, |this, cx| match taken {
-                    Ok(Some(frame)) => this.new_frame(frame, cx),
+                    Ok(Some((frame, png))) => this.new_frame(frame, (png, image::ImageFormat::Png), cx),
                     Ok(None) => {}
                     Err(why) => {
                         this.said = Some(why);
@@ -202,9 +224,11 @@ impl SimulatorView {
         let frames = crate::machines::watch_simulator(machine, udid, Some(LINKED_WIDTH), cx);
         cx.spawn(async move |this, cx| {
             while let Ok(jpeg) = frames.recv().await {
-                let decoded = cx.background_spawn(async move { decode(&jpeg, image::ImageFormat::Jpeg) }).await;
+                let decoded = cx
+                    .background_spawn(async move { decode(&jpeg, image::ImageFormat::Jpeg).map(|frame| (frame, jpeg)) })
+                    .await;
                 let shown = this.update(cx, |this, cx| match decoded {
-                    Ok(frame) => this.new_frame(frame, cx),
+                    Ok((frame, jpeg)) => this.new_frame(frame, (jpeg, image::ImageFormat::Jpeg), cx),
                     Err(why) => {
                         this.said = Some(why);
                         cx.notify();
@@ -217,7 +241,8 @@ impl SimulatorView {
         })
     }
 
-    fn new_frame(&mut self, frame: Arc<RenderImage>, cx: &mut Context<Self>) {
+    fn new_frame(&mut self, frame: Arc<RenderImage>, encoded: (Vec<u8>, image::ImageFormat), cx: &mut Context<Self>) {
+        self.encoded = Some((Arc::new(encoded.0), encoded.1));
         // The frame it replaces leaves the GPU.
         if let Some(gone) = self.frame.replace(frame) {
             cx.drop_image(gone, None);
@@ -339,6 +364,94 @@ impl SimulatorView {
         self.press(Input::Button { button: akyba_core::phone::simulators::Button::Home }, cx);
         cx.notify();
     }
+
+    /// Presses the simulator's side button: locks it, or wakes it when locked.
+    pub fn lock(&mut self, cx: &mut Context<Self>) {
+        self.press(Input::Button { button: akyba_core::phone::simulators::Button::Lock }, cx);
+        cx.notify();
+    }
+
+    /// Whether a screen has come yet: until then there's nothing to press or picture.
+    pub fn has_screen(&self) -> bool {
+        self.frame.is_some()
+    }
+
+    /// Whether keys go to the simulator now.
+    pub fn is_typing(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
+    }
+
+    /// Has the keys go to the simulator, as a click on its screen does.
+    pub fn type_into(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// How wide the room under the panel's row was last painted; none before it was.
+    pub fn room(&self) -> Option<Pixels> {
+        Some(self.room.get()).filter(|width| *width > px(0.))
+    }
+
+    /// The last screenshot saved, while its notice shows.
+    pub fn saved(&self) -> Option<&std::path::Path> {
+        self.saved.as_deref()
+    }
+
+    /// Saves the screen as it is now to Downloads, as a PNG named as macOS names its screenshots,
+    /// and puts it on the clipboard; the panel says where it went. Written off the main thread.
+    pub fn screenshot(&mut self, cx: &mut Context<Self>) {
+        let (Some(simulator), Some((bytes, format))) = (&self.simulator, self.encoded.clone()) else { return };
+        let name = simulator.name.clone();
+        let task = cx.background_spawn(async move {
+            let png = if format == image::ImageFormat::Png {
+                bytes.as_ref().clone()
+            } else {
+                let picture =
+                    image::load_from_memory_with_format(&bytes, format).map_err(|_| "The screen couldn't be read.")?;
+                let mut png = Vec::new();
+                picture
+                    .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+                    .map_err(|_| "The screenshot couldn't be made.")?;
+                png
+            };
+            let downloads = std::env::var_os("HOME")
+                .map(std::path::PathBuf::from)
+                .ok_or("Downloads couldn't be found.")?
+                .join("Downloads");
+            let stamp = std::process::Command::new("/bin/date")
+                .arg("+%Y-%m-%d at %H.%M.%S")
+                .output()
+                .ok()
+                .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+                .unwrap_or_default();
+            let path = akyba_core::simulator::screenshot_file(&downloads, &name, &stamp, std::path::Path::exists);
+            std::fs::write(&path, &png).map_err(|_| "The screenshot couldn't be saved to Downloads.")?;
+            Ok::<_, &'static str>((path, png))
+        });
+        cx.spawn(async move |this, cx| {
+            let done = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match done {
+                    Ok((path, png)) => {
+                        let picture = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, png);
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(&picture));
+                        this.saved = Some(path);
+                        // The notice stays long enough to reach Show in Finder, then goes.
+                        this.notice = Some(cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(NOTICE).await;
+                            let _ = this.update(cx, |this, cx| {
+                                this.saved = None;
+                                cx.notify();
+                            });
+                        }));
+                    }
+                    Err(why) => this.said = Some(why.to_owned()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }
 
 /// A screen (this Mac's PNG, a linked Mac's JPEG) as GPUI draws it: its pixels in BGRA.
@@ -385,6 +498,7 @@ impl Render for SimulatorView {
             marks,
             (simulator.width, simulator.height),
             Rc::clone(&self.screen),
+            Rc::clone(&self.room),
         ));
         // Why none comes is said under the panel's head.
         if self.frame.is_none() && self.said.is_none() {
@@ -430,12 +544,14 @@ fn screen_layer(
     marks: Vec<(Mark, f32)>,
     simulator: (f64, f64),
     placed: Rc<Cell<Bounds<Pixels>>>,
+    room: Rc<Cell<Pixels>>,
 ) -> impl IntoElement {
     let blue = theme::color(color::BLUE);
     let edge = chrome::line::inside();
     canvas(
         |_, _, _| (),
         move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+            room.set(bounds.size.width);
             let room = (f32::from(bounds.size.width), f32::from(bounds.size.height));
             // Clear of the card's padding, and of the hairline's own point.
             let Some((x, y, width, height)) = akyba_core::simulator::fit(room, simulator, space::SPACE_1 + 1.) else {

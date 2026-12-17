@@ -39,6 +39,8 @@ pub fn decided(action: &str) -> Option<OnLinked> {
         | "TextSmaller" | "TextReset" | "CommandPalette"
         // Every agent, on every Mac.
         | "NextAttention" | "ShowWaiting" | "ToggleSortByState" | "SendToSeveral" | "ShowRoutines" | "SearchSessions" | "ShowSimulator"
+        // The simulator shown, this Mac's or a linked Mac's.
+        | "SimulatorHome" | "SimulatorLock" | "SimulatorScreenshot" | "TypeIntoSimulator"
         // Akyba itself.
         | "OpenProject" | "OpenSettings" | "ShowDevices" | "Quit" | "CheckForUpdates" | "ShowShortcuts"
         | "ShowWhatsNew" | "TakeTour" | "GettingStarted" | "OpenDocs" | "ReportProblem"

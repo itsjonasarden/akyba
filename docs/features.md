@@ -316,8 +316,12 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   It follows focus: the simulator of the last focused pane that has one, so a plain terminal in
   front leaves it showing; the pin keeps it on one simulator whatever has focus. Where the agent's
   finger goes shows as it happens: a tap as a blue ring that fades, a swipe as a short line. You can
-  use it too: click to tap, drag to swipe, and type while it has focus; the house is Home, and ×
-  closes the view (the simulator keeps running), back to Your issues.
+  use it too: click to tap and drag to swipe. Under the screen, its buttons: **Home** (⇧⌘H),
+  **Lock** (⌘L, which wakes it again), **Screenshot** (⇧⌘S: a PNG in Downloads, named as macOS names
+  its own, and on the clipboard, with Show in Finder for a moment) and **Type**, which sends your
+  keys to the simulator until you click elsewhere (a click on the screen does the same). They're in
+  Pane too, and wait until the screen has come. × closes the view (the simulator keeps running),
+  back to Your issues. On the iPhone, a Mac's simulator has the same buttons; Screenshot shares it.
 - **What the agent is told** (the pane's ⋯): everything the pane's agent is given, found as it finds
   it. For Claude Code: instruction files (`CLAUDE.md`, `CLAUDE.local.md`, and `AGENTS.md` where
   there's no `CLAUDE.md`), rules, skills, commands, subagents, hooks and MCP servers. For Codex:

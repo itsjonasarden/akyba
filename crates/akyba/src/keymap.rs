@@ -12,8 +12,9 @@ use crate::workspace::{
     FocusPane2, FocusPane3, FocusPane4, FocusPane5, FocusPane6, FocusPane7, FocusPane8, FocusPane9, FocusRight,
     FocusUp, GoToFile, NewTab, NextAttention, NextGroup, NextTab, OpenProject, OpenSettings, OpenTicketPicker,
     PreviousGroup, PreviousTab, SaveFile, SearchSessions, SendToSeveral, ShowHistory, ShowRoutines, ShowWorktrees,
-    SplitDown, SplitRight, StartOnIssue, SwitchPaneView, TextBigger, TextReset, TextSmaller, ToggleEditor,
-    ToggleGridScroll, ToggleMaximize, TogglePullRequests, ToggleSidebar, ToggleSortByState, ToggleTickets,
+    SimulatorHome, SimulatorLock, SimulatorScreenshot, SplitDown, SplitRight, StartOnIssue, SwitchPaneView, TextBigger,
+    TextReset, TextSmaller, ToggleEditor, ToggleGridScroll, ToggleMaximize, TogglePullRequests, ToggleSidebar,
+    ToggleSortByState, ToggleTickets,
 };
 
 /// One shortcut a user can change.
@@ -85,6 +86,10 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!("sort-by-state", "Sort panes by state, on or off", "Moving around", ["cmd-ctrl-s"], ToggleSortByState),
     shortcut!("maximize", "Maximise the pane", "Moving around", ["cmd-shift-enter"], ToggleMaximize),
     // ⌥⌘T: the pane's Terminal, or its conversation; ⇧⌘T reads as reopening a closed tab on a Mac.
+    // As Simulator.app's Home; its ⌘S for a screenshot is Save here.
+    shortcut!("simulator-home", "Simulator: Home", "Agents", ["cmd-shift-h"], SimulatorHome),
+    shortcut!("simulator-lock", "Simulator: lock or wake", "Agents", ["cmd-l"], SimulatorLock),
+    shortcut!("simulator-screenshot", "Simulator: screenshot", "Agents", ["cmd-shift-s"], SimulatorScreenshot),
     shortcut!("switch-pane-view", "The agent's terminal or conversation", "Agents", ["cmd-alt-t"], SwitchPaneView),
     shortcut!("history", "History", "No keys by default", [], ShowHistory),
     shortcut!("worktrees", "Worktrees", "No keys by default", [], ShowWorktrees),

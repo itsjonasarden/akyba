@@ -489,6 +489,59 @@ pub fn track_item(id: impl Into<ElementId>, pressed: bool) -> gpui_kit::Stateful
         })
 }
 
+/// A track item that does something: its icon and, when `words`, its name, side by side. Muted
+/// until hovered, ink while `pressed` (on, outlined as every selection is), dimmed and still while
+/// it can't be used (`enabled` false): no hover, no pointer. The phone's `TrackItemStyle` draws the same.
+pub fn track_button(
+    id: &'static str,
+    name: &'static str,
+    words: Option<&'static str>,
+    pressed: bool,
+    enabled: bool,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let Icons::Sharp = look().icons;
+    let ink = theme::color(color::INK);
+    let rest = theme::color(if pressed { color::INK } else { color::INK_MUTED });
+    let swapped = look().icon_swaps.iter().find(|(from, _)| *from == name).map_or(name, |(_, to)| *to);
+    // The icon follows the words' colour under the pointer: both are the button's.
+    let glyph = svg()
+        .path(SharedString::from(format!("icons-sharp/{swapped}.svg")))
+        .size(px(icon::SM))
+        .flex_none()
+        .text_color(rest)
+        .when(enabled && !pressed, |glyph| glyph.group_hover(id, |s| s.text_color(ink)));
+    let item = div()
+        .id(id)
+        .group(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(len(space::SPACE_2))
+        .h(len(CONTROL_HEIGHT))
+        .min_w(len(CONTROL_HEIGHT))
+        .px(len(space::SPACE_2))
+        .rounded(theme::corner(radius::RADIUS_SM))
+        .text_scale(text::LABEL)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rest)
+        .map(|item| raised(item, pressed))
+        .when(pressed, |item| item.relative().child(selection()))
+        .when(enabled, gpui_kit::Styled::cursor_pointer)
+        // Dimmed as the phone's buttons are while they can't be used. off-scale: no tone for it
+        .when(!enabled, |item| item.opacity(0.4))
+        .when(enabled && !pressed, |item| item.hover(|s| s.text_color(ink)))
+        .child(glyph);
+    match words {
+        Some(words) => item.child(words),
+        None => item,
+    }
+}
+
+/// How wide a `track_button` with `words` is drawn.
+pub fn track_button_width(words: &'static str, cx: &App) -> Pixels {
+    px(icon::SM + space::SPACE_2 * 3.) + text_width(words, text::LABEL, FontWeight::MEDIUM, cx)
+}
+
 /// A row of a list that picks one (Settings' sections): a track item whose hover also fills, as
 /// hovered rows do elsewhere, since brighter words alone read as disabled. One hover style: GPUI
 /// allows one per element.

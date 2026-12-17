@@ -141,6 +141,10 @@ actions!(
         ShowPictures,
         ChooseSimulator,
         ShowSimulator,
+        SimulatorHome,
+        SimulatorLock,
+        SimulatorScreenshot,
+        TypeIntoSimulator,
         ShowPreview,
         ShowContext,
         TeachRepo,
@@ -359,6 +363,10 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Pictures of the app", "camera", Box::new(ShowPictures)),
         ("Simulator: the one this pane's agent can use", "smartphone", Box::new(ChooseSimulator)),
         ("Show the simulator", "smartphone", Box::new(ShowSimulator)),
+        ("Simulator: Home", "house", Box::new(SimulatorHome)),
+        ("Simulator: lock or wake", "lock", Box::new(SimulatorLock)),
+        ("Simulator: screenshot to Downloads", "camera", Box::new(SimulatorScreenshot)),
+        ("Simulator: type into the app", "keyboard", Box::new(TypeIntoSimulator)),
         ("Preview the app", "globe", Box::new(ShowPreview)),
         ("What the agent is told", "book-open", Box::new(ShowContext)),
         ("Teach the repository: keep a correction for every session", "sprout", Box::new(TeachRepo)),
@@ -6301,6 +6309,25 @@ impl Workspace {
 
     /// Shows the pane in front's simulator in the right panel, or brings back the one put away when
     /// that pane has none.
+    /// The simulator the right panel shows, when it shows one with a screen: what the simulator's
+    /// controls and their shortcuts act on.
+    fn shown_simulator(&self, cx: &gpui_kit::App) -> Option<Entity<crate::simulator_view::SimulatorView>> {
+        let shown = &self.sidebar_simulator;
+        let view = shown.view.clone().filter(|_| !shown.hidden && self.on_simulator_tab())?;
+        view.read(cx).has_screen().then_some(view)
+    }
+
+    /// Does `act` on the simulator shown, when there is one.
+    fn on_simulator(
+        &mut self,
+        cx: &mut Context<Self>,
+        act: fn(&mut crate::simulator_view::SimulatorView, &mut Context<crate::simulator_view::SimulatorView>),
+    ) {
+        if let Some(view) = self.shown_simulator(cx) {
+            view.update(cx, act);
+        }
+    }
+
     fn show_simulator(&mut self, cx: &mut Context<Self>) {
         if let Some(tab) = self.focused_tab().filter(|tab| self.simulators.contains_key(tab)) {
             self.show_simulator_of(tab, cx);
@@ -6444,9 +6471,9 @@ impl Workspace {
 
     /// The right panel: the tickets, or the simulator on its tab, measured as it's drawn for the
     /// simulator's screen.
-    fn render_right_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_right_panel(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let content = if self.on_simulator_tab() {
-            self.render_simulator_card(cx)?
+            self.render_simulator_card(window, cx)?
         } else {
             self.tickets_view.clone()?.into_any_element()
         };
@@ -6489,7 +6516,83 @@ impl Workspace {
         }
     }
 
-    fn render_simulator_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Under the simulator's screen, its buttons in one track, as on the phone: Home, Lock, a
+    /// screenshot and typing, each with its words when the panel has room for all of them, else its
+    /// icon alone (its tooltip says it then). They wait for the screen.
+    fn render_simulator_controls(
+        view: &Entity<crate::simulator_view::SimulatorView>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        const BUTTONS: [(&str, &str, &str); 4] = [
+            ("simulator-home", "house", "Home"),
+            ("simulator-lock", "lock", "Lock"),
+            ("simulator-screenshot", "camera", "Screenshot"),
+            ("simulator-type", "keyboard", "Type"),
+        ];
+        let (enabled, typing, room) = {
+            let read = view.read(cx);
+            (read.has_screen(), read.is_typing(window), read.room())
+        };
+        // The track's own padding and its edge's from the card's.
+        let needed: Pixels = BUTTONS.iter().map(|(_, _, words)| chrome::track_button_width(words, cx)).sum::<Pixels>()
+            + px(space::SPACE_1 * 4.);
+        let words = room.is_none_or(|room| room >= needed);
+        let button = |(id, name, label): (&'static str, &'static str, &'static str), pressed: bool| {
+            chrome::track_button(id, name, words.then_some(label), pressed, enabled).flex_grow(1.)
+        };
+        let (home, lock, shot) = (view.clone(), view.clone(), view.clone());
+        let typed = view.clone();
+        chrome::track()
+            .mx(len(space::SPACE_1))
+            .child(button(BUTTONS[0], false).tooltip(chrome::tip_for("Home", SimulatorHome)).when(enabled, |button| {
+                button.on_click(move |_, _, cx| home.update(cx, crate::simulator_view::SimulatorView::home))
+            }))
+            .child(
+                button(BUTTONS[1], false).tooltip(chrome::tip_for("Lock or wake", SimulatorLock)).when(
+                    enabled,
+                    |button| {
+                        button.on_click(move |_, _, cx| lock.update(cx, crate::simulator_view::SimulatorView::lock))
+                    },
+                ),
+            )
+            .child(
+                button(BUTTONS[2], false)
+                    .tooltip(chrome::tip_for("Screenshot to Downloads and the clipboard", SimulatorScreenshot))
+                    .when(enabled, |button| {
+                        button
+                            .on_click(move |_, _, cx| shot.update(cx, crate::simulator_view::SimulatorView::screenshot))
+                    }),
+            )
+            .child(
+                button(BUTTONS[3], typing)
+                    .tooltip(chrome::tip("Type into the app: your keys go to the simulator"))
+                    .when(enabled, |button| {
+                        button.on_click(move |_, window, cx| typed.update(cx, |view, cx| view.type_into(window, cx)))
+                    }),
+            )
+    }
+
+    /// Where the screenshot went, for a while, and the way to it.
+    fn render_screenshot_notice(path: std::path::PathBuf) -> impl IntoElement + use<> {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(len(space::SPACE_2))
+            .h(len(chrome::CONTROL_HEIGHT))
+            .pl(len(space::SPACE_2))
+            .pr(len(space::SPACE_1))
+            .text_scale(text::LABEL)
+            .text_color(theme::color(color::INK))
+            .child(chrome::icon("check", icon::SM, theme::color(color::GREEN)))
+            .child(div().flex_1().min_w_0().truncate().child("Saved to Downloads"))
+            .child(chrome::quiet_button("simulator-shot-finder", "Show in Finder").on_click(move |_, _, _| {
+                let _ = std::process::Command::new("open").arg("-R").arg(&path).spawn();
+            }))
+    }
+
+    fn render_simulator_card(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let shown = &self.sidebar_simulator;
         let tab = shown.tab?;
         let view = shown.view.clone()?;
@@ -6500,7 +6603,6 @@ impl Workspace {
         };
         let tag = self.simulator_tag(tab, &view, cx);
         let pinned = shown.pinned;
-        let home = view.clone();
         let row = div()
             .flex()
             .flex_none()
@@ -6530,11 +6632,6 @@ impl Workspace {
                     .tooltip(crate::chrome::tip_saying(runtime)),
             )
             .child(
-                chrome::icon_button("simulator-home", "house", true)
-                    .tooltip(chrome::tip("Home"))
-                    .on_click(move |_, _, cx| home.update(cx, crate::simulator_view::SimulatorView::home)),
-            )
-            .child(
                 chrome::icon_button("simulator-pin", "pin", true)
                     .when(pinned, |button| button.bg(theme::fill_pressed()))
                     .tooltip(chrome::tip(if pinned { "Follow the focused agent" } else { "Keep this simulator" }))
@@ -6548,15 +6645,31 @@ impl Workspace {
                     .tooltip(chrome::tip_for("Close the simulator view (it keeps running)", ShowSimulator))
                     .on_click(cx.listener(|this, _, _, cx| this.close_simulator_tab(cx))),
             );
-        // The room under the row is the view's: it places the screen in it as it paints.
-        let body = div().flex_1().min_h_0().child(view);
+        let saved = view.read(cx).saved().map(std::path::Path::to_path_buf);
+        let shape = view.read(cx).simulator().map(|simulator| (simulator.width, simulator.height));
+        let controls = Self::render_simulator_controls(&view, window, cx);
+        // The screen as tall as its width asks, with the room the view keeps round it, shrinking when
+        // the panel is shorter; the screen and its controls stay together, centred in what's left.
+        let around = f64::from(2. * (space::SPACE_1 + 1.));
+        let ratio = shape.map_or(1., |(width, height)| to_f32((width + around) / (height + around).max(1.)));
+        let body = div().w_full().aspect_ratio(ratio).flex_shrink(1.).min_h_0().child(view);
+        let stage = div()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .flex_1()
+            .min_h_0()
+            .gap(len(space::SPACE_1))
+            .child(body)
+            .children(saved.map(Self::render_screenshot_notice))
+            .child(controls);
         let card = chrome::panel()
             .pb(len(space::SPACE_1))
             .gap(len(space::SPACE_1))
             .children(self.render_right_head(None, cx))
             .child(row)
             .children(said.map(|said| chrome::problem(said).px(len(space::SPACE_2)).text_scale(text::META)))
-            .child(body);
+            .child(stage);
         Some(card.into_any_element())
     }
 
@@ -10072,7 +10185,7 @@ impl Workspace {
 
     /// Sidebar | (editor / grid) | tickets, with draggable dividers. The panels stay in the same
     /// place in the tree when toggled, so terminals never restart. A maximised pane covers them all.
-    fn render_workbench(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_workbench(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let panels = self.panels.on_screen(self.covered());
         // Another Mac's repo has an editor of its own, its files read and saved through the link.
         let editor = self.linked.as_ref().map_or_else(|| self.editor.clone(), |linked| linked.editor.clone());
@@ -10134,7 +10247,7 @@ impl Workspace {
         );
         // The tickets panel joins the row only while it's shown: a hidden panel still counts in the
         // row's sizes, and the sidebar's handle then jumped as it was grabbed.
-        let tickets = if panels.tickets { self.render_right_panel(cx) } else { None };
+        let tickets = if panels.tickets { self.render_right_panel(window, cx) } else { None };
         let work = match tickets {
             Some(tickets) => h_resizable("work-and-tickets")
                 .with_state(&self.panel_sizes.side)
@@ -10486,6 +10599,32 @@ impl Workspace {
             .offer(linked, cx.listener(|this, _: &ShowPictures, window, cx| this.show_pictures(window, cx)))
             .offer(linked, cx.listener(|this, _: &ChooseSimulator, _, cx| this.choose_simulator(cx)))
             .offer(linked, cx.listener(|this, _: &ShowSimulator, _, cx| this.show_simulator(cx)))
+            .offer(
+                linked,
+                cx.listener(|this, _: &SimulatorHome, _, cx| {
+                    this.on_simulator(cx, crate::simulator_view::SimulatorView::home);
+                }),
+            )
+            .offer(
+                linked,
+                cx.listener(|this, _: &SimulatorLock, _, cx| {
+                    this.on_simulator(cx, crate::simulator_view::SimulatorView::lock);
+                }),
+            )
+            .offer(
+                linked,
+                cx.listener(|this, _: &SimulatorScreenshot, _, cx| {
+                    this.on_simulator(cx, crate::simulator_view::SimulatorView::screenshot);
+                }),
+            )
+            .offer(
+                linked,
+                cx.listener(|this, _: &TypeIntoSimulator, window, cx| {
+                    if let Some(view) = this.shown_simulator(cx) {
+                        view.update(cx, |view, cx| view.type_into(window, cx));
+                    }
+                }),
+            )
             .offer(linked, cx.listener(|this, _: &ShowPreview, window, cx| this.show_preview(window, cx)))
             .offer(
                 linked,
@@ -10731,10 +10870,15 @@ impl Render for Workspace {
             // What can't be done on a linked Mac has no handler above: its shortcut ends up here.
             .when(linked, |root| root.on_key_down(cx.listener(Self::say_whats_off)))
             .child(self.render_titlebar(window, cx))
-            .child(self.render_workbench(cx))
+            .child(self.render_workbench(window, cx))
             .child(self.status_bar.clone())
             .children(self.render_repo_menu_at(cx))
     }
+}
+
+#[expect(clippy::cast_possible_truncation, reason = "a simulator's shape fits an f32")]
+fn to_f32(value: f64) -> f32 {
+    value as f32
 }
 
 #[cfg(test)]

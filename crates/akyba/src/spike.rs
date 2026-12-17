@@ -120,7 +120,8 @@
 //! - `AKYBA_WINDOW=1600x700` opens the window at that size in points (else 1600×1000).
 //! - `AKYBA_SIMULATOR=<udid>[,<udid>…]` gives panes without a simulator those booted ones, in order,
 //!   as their Simulator menus would; `AKYBA_SIMULATOR_PINNED=1` pins the sidebar's,
-//!   `AKYBA_SIMULATOR_HIDDEN=1` closes its view; `AKYBA_RIGHT_TAB=tickets` puts the right panel back on
+//!   `AKYBA_SIMULATOR_HIDDEN=1` closes its view, `AKYBA_SIMULATOR_WAITING=1` keeps its screen from coming
+//!   (as while it boots); `AKYBA_RIGHT_TAB=tickets` puts the right panel back on
 //!   the tickets once a simulator is given.
 //! - `AKYBA_MENU=new-agent|pane|repo|pr|comments|simulator|group|ungrouped` opens that button's menu (`pr` and `comments` on the
 //!   first pane with a pull request, or with review comments) after 2 seconds (`AKYBA_MENU_PICK=2`
@@ -1243,3 +1244,9 @@ fn step_shot(path: &str, window: &mut Window, cx: &mut gpui_kit::App) {
 
 #[cfg(not(feature = "capture"))]
 fn step_shot(_: &str, _: &mut Window, _: &mut gpui_kit::App) {}
+
+/// For a spike: whether the simulator's screen is held back, as while it boots
+/// (`AKYBA_SIMULATOR_WAITING=1`).
+pub fn simulator_waiting() -> bool {
+    std::env::var_os("AKYBA_SIMULATOR_WAITING").is_some()
+}

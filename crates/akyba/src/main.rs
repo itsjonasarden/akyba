@@ -98,9 +98,10 @@ use crate::workspace::{
     OpenProject, OpenSettings, OpenTicketPicker, Paste, PreviousGroup, PreviousTab, RenameGroup, RunCheck, SaveFile,
     SearchSessions, SendToSeveral, SetUpWorktree, ShowContext, ShowDevices, ShowHistory, ShowLineage, ShowPictures,
     ShowPreview, ShowProblems, ShowPullRequests, ShowRepoInFinder, ShowRoutines, ShowSchema, ShowSimulator,
-    ShowWaiting, ShowWorktrees, SplitDown, SplitRight, StartApp, StartOnIssue, SwitchPaneView, TeachRepo, TextBigger,
-    TextReset, TextSmaller, ToggleEditor, ToggleGridScroll, ToggleMaximize, TogglePullRequests, ToggleSidebar,
-    ToggleSortByState, ToggleTickets, UseConversations, UseTerminals,
+    ShowWaiting, ShowWorktrees, SimulatorHome, SimulatorLock, SimulatorScreenshot, SplitDown, SplitRight, StartApp,
+    StartOnIssue, SwitchPaneView, TeachRepo, TextBigger, TextReset, TextSmaller, ToggleEditor, ToggleGridScroll,
+    ToggleMaximize, TogglePullRequests, ToggleSidebar, ToggleSortByState, ToggleTickets, TypeIntoSimulator,
+    UseConversations, UseTerminals,
 };
 
 actions!(akyba, [Quit, CheckForUpdates]);
@@ -219,6 +220,10 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("Pictures of the App…", ShowPictures),
             MenuItem::action("Simulator…", ChooseSimulator),
             MenuItem::action("Show the Simulator", ShowSimulator),
+            MenuItem::action("Simulator: Home", SimulatorHome),
+            MenuItem::action("Simulator: Lock or Wake", SimulatorLock),
+            MenuItem::action("Simulator: Screenshot", SimulatorScreenshot),
+            MenuItem::action("Simulator: Type into the App", TypeIntoSimulator),
             MenuItem::action("Run a Check…", RunCheck),
             MenuItem::separator(),
             MenuItem::action("Edit the Pull Request's Description…", EditPrBody),
