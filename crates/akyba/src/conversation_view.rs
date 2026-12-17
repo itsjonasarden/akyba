@@ -1082,12 +1082,12 @@ impl ConversationView {
     /// there's something to send), or stop while the agent works.
     fn render_composer(&self, working: bool, cx: &mut Context<Self>) -> AnyElement {
         let written = !self.composer.read(cx).value().trim().is_empty() || !self.attached.is_empty();
-        // The files to send, each a chip (a picture's own small thumbnail, its name, ×), on the box's
-        // inner edge, where the paperclip's button starts, and as far above the words as the words
-        // are from the box's foot.
+        // The files to send, each a chip (a picture's own small thumbnail, its name, ×): its left edge on
+        // the paperclip's (the glyph's, centred in its button, less the room its drawing leaves), and
+        // as far from the box's top as from its side.
         let attached = (!self.attached.is_empty()).then(|| {
-            let mut chips =
-                div().flex().flex_wrap().gap(len(space::SPACE_1)).pl(len(space::SPACE_1)).pt(len(space::SPACE_2));
+            let edge = space::SPACE_1 + (chrome::CONTROL_HEIGHT - icon::MD) / 2. + icon::MD / 12.;
+            let mut chips = div().flex().flex_wrap().gap(len(space::SPACE_1)).pl(px(edge)).pt(px(edge));
             for (index, path) in self.attached.iter().enumerate() {
                 let name = path
                     .file_name()
