@@ -451,6 +451,11 @@ fn claude_more(
     pictures: &mut Reading,
 ) {
     for line in lines {
+        // A background agent's line is left out of the main conversation: not even parsed, as
+        // a long session holds hundreds of megabytes of them.
+        if !pictures.sidechain && line.contains("\"isSidechain\":true") {
+            continue;
+        }
         let Ok(mut entry) = serde_json::from_str::<Value>(&line) else { continue };
         if entry.get("type").and_then(Value::as_str) == Some("attachment") {
             let Some(queued) = queued_prompt(&entry) else { continue };

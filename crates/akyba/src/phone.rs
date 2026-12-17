@@ -487,6 +487,20 @@ impl Phones {
         if let Some(json) = list_json(cx) {
             self.server.send_text(client, json);
         }
+        // Its panes' conversations read ahead, so the first one opened needn't wait for its whole
+        // transcript: a long session is hundreds of megabytes.
+        let sessions: Vec<workspace::SessionFile> = workspace::all()
+            .into_iter()
+            .flat_map(|(_, workspace)| {
+                let workspace = workspace.read(cx);
+                workspace
+                    .phone_panes(cx)
+                    .into_iter()
+                    .filter_map(|pane| workspace.phone_reading(pane.tab, cx).1)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        crate::phone_data::read_ahead(sessions, cx);
     }
 
     /// Another Mac using this Mac's repos: their files, and staging or reverting their changes.

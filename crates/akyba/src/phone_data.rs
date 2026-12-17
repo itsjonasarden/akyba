@@ -105,29 +105,56 @@ fn conversation_file(session: &SessionFile) -> Option<(PathBuf, Agent)> {
 const KEPT_SESSIONS: usize = 8;
 
 /// Claude sessions as last read, by file, with when each was last asked for: a long session is read
-/// whole once, then only what's appended to it.
+/// whole once, then only what's appended to it. Each has a lock of its own, so reading one doesn't
+/// hold up another.
+type Kept = std::sync::Arc<std::sync::Mutex<conversation::ClaudeFile>>;
 static CLAUDE_READ: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<PathBuf, (conversation::ClaudeFile, std::time::Instant)>>,
+    std::sync::Mutex<std::collections::HashMap<PathBuf, (Kept, std::time::Instant)>>,
 > = std::sync::LazyLock::new(std::sync::Mutex::default);
 
 /// A Claude session's turns and its last model, reading only what was appended since it was last
 /// read. Blocks.
 fn claude_turns(path: &std::path::Path) -> (Vec<conversation::Turn>, Option<String>) {
-    let mut kept = CLAUDE_READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !kept.contains_key(path) && kept.len() >= KEPT_SESSIONS {
-        let oldest = kept.iter().min_by_key(|(_, (_, asked))| *asked).map(|(oldest, _)| oldest.clone());
-        if let Some(oldest) = oldest {
-            kept.remove(&oldest);
+    let session = {
+        let mut kept = CLAUDE_READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !kept.contains_key(path) && kept.len() >= KEPT_SESSIONS {
+            let oldest = kept.iter().min_by_key(|(_, (_, asked))| *asked).map(|(oldest, _)| oldest.clone());
+            if let Some(oldest) = oldest {
+                kept.remove(&oldest);
+            }
         }
-    }
-    let (session, asked) =
-        kept.entry(path.to_owned()).or_insert_with(|| (conversation::ClaudeFile::default(), std::time::Instant::now()));
-    *asked = std::time::Instant::now();
+        let (session, asked) =
+            kept.entry(path.to_owned()).or_insert_with(|| (Kept::default(), std::time::Instant::now()));
+        *asked = std::time::Instant::now();
+        session.clone()
+    };
+    let mut session = session.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if session.read(path).is_err() {
-        kept.remove(path);
+        *session = conversation::ClaudeFile::default();
         return (Vec::new(), None);
     }
     (session.turns().to_vec(), session.model().map(str::to_owned))
+}
+
+/// Reads Claude sessions' transcripts into what's kept, off the main thread, one after another, so a
+/// phone that opens one finds it read.
+pub fn read_ahead(sessions: Vec<SessionFile>, cx: &App) {
+    let paths: Vec<PathBuf> = sessions
+        .iter()
+        .filter_map(conversation_file)
+        .filter(|(_, agent)| *agent == Agent::Claude)
+        .map(|(path, _)| path)
+        .take(KEPT_SESSIONS)
+        .collect();
+    if paths.is_empty() {
+        return;
+    }
+    cx.background_spawn(async move {
+        for path in paths {
+            claude_turns(&path);
+        }
+    })
+    .detach();
 }
 
 /// A conversation's turns, read from its file, and the model that answered last.
