@@ -268,6 +268,8 @@ pub struct SettingsView {
     note: Option<String>,
     /// How far the section's rows have scrolled.
     content_scroll: gpui_kit::ScrollHandle,
+    /// The section list's, to show there's more under it in a small window.
+    nav_scroll: gpui_kit::ScrollHandle,
     /// Whether Claude Code shows Akyba's status line, read as Settings opens; and why the last
     /// change to it failed.
     status_line: bool,
@@ -387,6 +389,7 @@ impl SettingsView {
             recording: None,
             note: None,
             content_scroll,
+            nav_scroll: gpui_kit::ScrollHandle::new(),
             status_line: crate::status_line::is_installed(),
             status_line_problem: None,
             account_menu: None,
@@ -2081,12 +2084,35 @@ impl Render for SettingsView {
             .w_full()
             .h(chrome::dialog_room(window, px(540.)))
             .gap(len(space::SPACE_5))
-            .child(div().flex_none().w(px(196.)).flex().flex_col().gap(len(space::SPACE_3)).child(search).child(
-                // In a small window the sections scroll, as what's beside them does.
-                div().id("settings-nav").flex_1().min_h_0().overflow_y_scroll().child(self.render_nav(searching, cx)),
-            ))
+            .child(
+                div().flex_none().w(px(196.)).flex().flex_col().gap(len(space::SPACE_3)).child(search).child(
+                    // In a small window the sections scroll, as what's beside them does.
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .child(
+                            div()
+                                .id("settings-nav")
+                                .size_full()
+                                .overflow_y_scroll()
+                                .track_scroll(&self.nav_scroll)
+                                .child(self.render_nav(searching, cx)),
+                        )
+                        .children(chrome::more_below(&self.nav_scroll)),
+                ),
+            )
             .child(div().w(px(1.)).h_full().bg(crate::chrome::line::inside()))
-            .child(content)
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(content)
+                    .children(chrome::more_below(&self.content_scroll)),
+            )
     }
 }
 
