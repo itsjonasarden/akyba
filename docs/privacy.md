@@ -13,6 +13,13 @@ no ads and no tracking, and its makers collect nothing about you.
 - **Settings** (on the Mac and the phone) are stored on that device.
 - **The pairing between your phone and your Mac** is a token kept in each device's Keychain.
 
+## Tailscale
+
+When you connect your devices (Settings → Devices), you sign in to your own Tailscale account, and
+Tailscale knows which devices are on it, as it does for any other. The Mac app sends Tailscale no logs:
+the part of its library that would isn't built in, and what it notes stays in a file on your Mac that
+only you can read, without the sign-in link.
+
 ## Notifications
 
 When an agent needs you and the iPhone app isn't open, your Mac sends a notification through

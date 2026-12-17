@@ -39,7 +39,8 @@ It isn't an IDE; it's where the agents live.
 - **A worktree per agent.** New agent (`⇧⌘N`) makes a branch and a worktree and starts the agent in it.
 - **Review every change.** Diffs, comments that go straight to the agent, pull requests and their checks.
 - **Your issues.** ClickUp, GitHub, Jira or Linear: click an issue to start an agent on it.
-- **Several accounts.** When an account nears its limit, carry on in another, or in another agent.
+- **Several accounts.** When an account nears its limit, carry on in another, or in another agent. At
+  the limit, agents go on in another account by themselves.
 - **Your other Macs.** Their repositories and agents beside this Mac's, in one window.
 - **Automations.** Agents on a schedule: every weekday morning, every few hours.
 - **From your iPhone.** See every agent, allow a command or answer in one tap, wherever you are.
@@ -53,7 +54,8 @@ It isn't an IDE; it's where the agents live.
    it and drag Akyba to Applications. macOS 12 or newer.
 2. The first run installs and signs in your agents, adds a repository and, if you like, your
    tracker.
-3. On your iPhone, get [Akyba from the App Store](https://apps.apple.com/app/akyba/id6847043844) and add your Mac.
+3. For your other Macs and your iPhone ([Akyba on the App Store](https://apps.apple.com/app/akyba/id6847043844)),
+   press Connect in Settings → Devices.
 
 <p align="center">
   <img src="docs/images/iphone.png" width="300" alt="The iPhone app: a Mac and its agents, one needing you" />

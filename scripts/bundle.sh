@@ -139,7 +139,8 @@ disk_image() {
 # architecture, or Go is here to build it (scripts/libtailscale.sh). Without it Akyba builds the same,
 # and phones reach it only on this Mac.
 tailscale() {
-  if [ -f "target/libtailscale/$1/libtailscale.a" ] || { command -v go >/dev/null 2>&1 && sh scripts/libtailscale.sh "$1" >/dev/null; }; then
+  # One built before Akyba's addition to it would still send its log to Tailscale: built again.
+  if grep -qs AkybaKeepLogsHere "target/libtailscale/$1/libtailscale.h" || { command -v go >/dev/null 2>&1 && sh scripts/libtailscale.sh "$1" >/dev/null; }; then
     echo "--features tailscale"
   fi
 }

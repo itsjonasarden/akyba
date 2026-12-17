@@ -1,4 +1,4 @@
-//! Adding this Mac on a phone without typing: the link Settings → Phone shows as a QR code, which
+//! Adding this Mac on a phone without typing: the link Settings → Devices shows as a QR code, which
 //! the iPhone's camera (or Akyba's own scanner) opens, and the QR code's squares to draw.
 
 use std::fmt::Write as _;

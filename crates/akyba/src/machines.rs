@@ -27,8 +27,11 @@ use crate::settings;
 #[derive(Default)]
 pub struct Machines {
     pub list: Vec<Machine>,
-    /// Macs with Akyba on the local network, by name, to add without a link.
-    pub nearby: Vec<crate::bonjour::Found>,
+    /// Macs with Akyba on the local network, by name, while Settings → Devices looks for them.
+    nearby: Vec<crate::bonjour::Found>,
+    /// Where the person's own Macs on the tailnet are, and which of them answered as Akyba.
+    own: Vec<String>,
+    answered: Vec<String>,
     next: u64,
 }
 
@@ -147,6 +150,9 @@ pub fn init(cx: &mut App) {
     {
         saved.machines.push(Linked { name: "Mac".into(), host: host.to_owned(), port, token: None, id: None });
     }
+    // One that never let this Mac in, or removed it, isn't asked again by itself: Devices finds it.
+    let asks = std::env::var_os("AKYBA_LINK").is_some();
+    saved.machines.retain(|machine| asks || machine.token.is_some());
     cx.set_global(Machines::default());
     for linked in saved.machines {
         add(linked, None, cx);
@@ -154,65 +160,109 @@ pub fn init(cx: &mut App) {
     if let Some(Err(why)) = pasted.map(|link| add_from_link(&link, cx)) {
         eprintln!("akyba: the link wasn't taken: {why}");
     }
-    look_nearby(cx);
 }
 
-/// Keeps the list of Macs with Akyba on the local network. A spike lists made-up ones instead
-/// (`AKYBA_FAKE_NEARBY=Office:akyba-office.acme.ts.net`) and never browses.
-fn look_nearby(cx: &mut App) {
+/// How often the tailnet is looked at while Settings → Devices is open.
+const LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
+/// The longest until a Mac that didn't answer as Akyba is asked again. The first times come sooner:
+/// one that just signed in is on the tailnet a moment before its Akyba answers there.
+const ASK_AGAIN: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Looks for the person's other Macs until the task is dropped, which Settings → Devices does as it
+/// goes: on the tailnet, where Akyba's own port is the only one asked, and on the local network.
+/// A spike lists made-up ones instead (`AKYBA_FAKE_NEARBY=Office:akyba-office.acme.ts.net`).
+pub fn look(cx: &mut App) -> Task<()> {
     if let Ok(fake) = std::env::var("AKYBA_FAKE_NEARBY") {
-        let nearby = fake
+        let nearby: Vec<_> = fake
             .split(',')
             .filter_map(|entry| entry.split_once(':'))
-            .map(|(name, host)| crate::bonjour::Found { name: name.to_owned(), host: host.to_owned(), port: 7377 })
+            .map(|(name, host)| crate::bonjour::Found { name: name.to_owned(), host: host.to_owned() })
             .collect();
-        cx.global_mut::<Machines>().nearby = nearby;
-        return;
-    }
-    if crate::spike::is_automated() {
-        return;
+        let machines = cx.global_mut::<Machines>();
+        machines.own = nearby.iter().map(|found| found.host.clone()).collect();
+        machines.nearby = nearby;
+        return Task::ready(());
     }
     let (tell, heard) = async_channel::unbounded();
-    let Ok(daemon) = crate::bonjour::browse(move |name, found| {
-        let _ = tell.try_send((name, found));
-    }) else {
-        return;
-    };
+    // A test's Macs aren't on the local network, and it says nothing there either.
+    let browsing = (!crate::spike::is_automated())
+        .then(|| {
+            crate::bonjour::browse(move |name, found| {
+                let _ = tell.try_send((name, found));
+            })
+            .ok()
+        })
+        .flatten();
+    let (say, answers) = async_channel::unbounded();
     cx.spawn(async move |cx| {
-        // Browsing goes on for as long as this listens.
-        let _browsing = daemon;
-        while let Ok((name, found)) = heard.recv().await {
-            cx.update(|cx| {
-                // Its own advert is this Mac, not another.
-                let own = crate::phone::mac_name();
-                cx.update_global::<Machines, _>(|machines, _| {
-                    machines.nearby.retain(|known| known.name != name);
-                    if let Some(found) = found.filter(|found| found.name != own) {
-                        machines.nearby.push(found);
-                    }
+        let _browsing = browsing;
+        cx.update(|cx| cx.global_mut::<Machines>().nearby.clear());
+        let started = std::time::Instant::now();
+        let mut asked: HashMap<String, (std::time::Instant, u32)> = HashMap::new();
+        loop {
+            let node = cx.update(|cx| crate::phone::node(cx));
+            let own = match node.clone() {
+                Some(node) => cx.background_spawn(async move { node.own_macs() }).await,
+                None => Vec::new(),
+            };
+            let answered = cx.update(|cx| cx.global::<Machines>().answered.clone());
+            for host in &own {
+                let times = asked.get(host).map_or(0, |(_, times)| *times);
+                let lately = asked.get(host).is_some_and(|(at, times)| {
+                    at.elapsed() < (LOOK_EVERY / 2 * 2_u32.pow((*times).min(5))).min(ASK_AGAIN)
                 });
-                cx.refresh_windows();
+                if let (Some(node), false, false) = (&node, lately, answered.contains(host)) {
+                    asked.insert(host.clone(), (std::time::Instant::now(), times + 1));
+                    ask_whether_akyba(std::sync::Arc::clone(node), host.clone(), say.clone());
+                }
+            }
+            cx.update(|cx| {
+                let machines = cx.global_mut::<Machines>();
+                while let Ok((name, found)) = heard.try_recv() {
+                    machines.nearby.retain(|known| known.name != name);
+                    machines.nearby.extend(found);
+                }
+                while let Ok(host) = answers.try_recv() {
+                    machines.answered.push(host);
+                }
+                machines.answered.retain(|host| own.contains(host));
+                machines.own = own;
+                // Settings draws again: what was found, and how long ago everything on it was.
+                crate::phone::tell_settings(cx);
             });
+            // The first answers come within a moment of opening the page.
+            let pause = if started.elapsed() < LOOK_EVERY { LOOK_EVERY / 6 } else { LOOK_EVERY };
+            cx.background_executor().timer(pause).await;
         }
     })
-    .detach();
 }
 
-/// The Macs found nearby that aren't linked yet.
-pub fn unlinked_nearby(cx: &App) -> Vec<crate::bonjour::Found> {
+/// Asks a Mac on the tailnet, at Akyba's own port, whether Akyba answers; `say` hears where it is
+/// if so. On a thread of its own: a Mac that just went to sleep can take a minute to not answer.
+fn ask_whether_akyba(node: std::sync::Arc<akyba_tailscale::Node>, host: String, say: async_channel::Sender<String>) {
+    let _ = std::thread::Builder::new().name("akyba-look".into()).spawn(move || {
+        let answers = node
+            .dial(&host, akyba_phone::DEFAULT_PORT)
+            .is_ok_and(|stream| akyba_phone::client::is_akyba(stream, &host));
+        if answers {
+            let _ = say.try_send(host);
+        }
+    });
+}
+
+/// The person's other Macs that run Akyba and aren't linked, each by its name and where it is.
+pub fn to_add(cx: &App) -> Vec<(String, String)> {
     let Some(machines) = cx.try_global::<Machines>() else { return Vec::new() };
-    machines
-        .nearby
-        .iter()
-        .filter(|found| !machines.list.iter().any(|machine| machine.saved.host == found.host))
-        .cloned()
-        .collect()
+    let nearby: Vec<_> = machines.nearby.iter().map(|found| (found.name.clone(), found.host.clone())).collect();
+    let linked: Vec<_> = machines.list.iter().map(|machine| machine.saved.host.clone()).collect();
+    let this_mac = crate::phone::host(cx).unwrap_or_default();
+    akyba_core::devices::to_add(&machines.own, &machines.answered, &nearby, &this_mac, &linked)
 }
 
-/// Links to a Mac from its link (Settings → Phone's, `akyba://add?…`); why not, in words.
+/// Links to a Mac from its link (Settings → Devices', `akyba://add?…`); why not, in words.
 pub fn add_from_link(link: &str, cx: &mut App) -> Result<(), String> {
-    let invitation =
-        akyba_core::machines::Invitation::read(link).ok_or("Paste the link from Settings → Phone on the other Mac.")?;
+    let invitation = akyba_core::machines::Invitation::read(link)
+        .ok_or("Paste the link from Settings → Devices on the other Mac.")?;
     let known = cx.try_global::<Machines>().is_some_and(|machines| {
         machines
             .list
@@ -233,6 +283,13 @@ pub fn remove(key: u64, cx: &mut App) {
     cx.update_global::<Machines, _>(|machines, _| machines.list.retain(|machine| machine.key != key));
     save(cx);
     cx.refresh_windows();
+}
+
+/// Asks a Mac that said no, or removed this one, once more.
+pub fn ask_again(key: u64, cx: &mut App) {
+    let Some(linked) = machine(key, cx).map(|machine| machine.saved.clone()) else { return };
+    remove(key, cx);
+    add(Linked { token: None, ..linked }, None, cx);
 }
 
 /// Links to a Mac: kept, and connected to at once; with its pairing code, it lets this Mac in
@@ -335,17 +392,24 @@ pub fn states(cx: &App) -> Vec<AgentState> {
 async fn run(key: u64, cx: &mut AsyncApp) {
     let mut attempt = 0;
     loop {
-        let Some((linked, code, this_mac)) = cx.update(|cx| {
+        let Some((linked, code)) = cx.update(|cx| {
             let code = with(key, cx, |machine, _| machine.code.take()).flatten();
             let machine = machine(key, cx)?;
-            (machine.standing != Standing::Refused).then(|| (machine.saved.clone(), code, crate::phone::mac_name()))
+            (machine.standing != Standing::Refused).then(|| (machine.saved.clone(), code))
         }) else {
             return;
         };
         set_standing(key, Standing::Connecting, cx);
-        let node = cx.update(|cx| crate::phone::node(cx));
+        let (node, this_host) = cx.update(|cx| (crate::phone::node(cx), crate::phone::host(cx)));
         let (host, port) = (linked.host.clone(), linked.port);
-        let opened = cx.background_spawn(async move { open(&host, port, node.as_deref()) }).await;
+        // Its name and id are a process and a file to read: off the main thread, like the dialling.
+        let (this_mac, this_id, opened) = cx
+            .background_spawn(async move {
+                let id =
+                    settings::data_dir().and_then(|dir| akyba_core::phone::stats::machine_id(&dir.join("machine-id")));
+                (crate::phone::mac_name(), id, open(&host, port, node.as_deref()))
+            })
+            .await;
         let (link, incoming) = match opened {
             Ok(opened) => opened,
             Err(error) => {
@@ -358,7 +422,7 @@ async fn run(key: u64, cx: &mut AsyncApp) {
         attempt = 0;
         let link = Rc::new(link);
         cx.update(|cx| with(key, cx, |machine, _| machine.link = Some(Rc::clone(&link))));
-        let mut greeting = Greeting { this_mac, token: linked.token, code };
+        let mut greeting = Greeting { this_mac, this_id, this_host, token: linked.token, code };
         cx.update(|cx| apply(key, greeting.opening(), cx));
         while let Ok(incoming) = incoming.recv().await {
             match incoming {
@@ -402,7 +466,7 @@ fn open(
         let address = std::env::var("AKYBA_LINK_TO").unwrap_or_else(|_| format!("{host}:{port}"));
         std::net::TcpStream::connect(&address).and_then(|stream| Link::open(stream, &address))
     } else {
-        let node = node.ok_or("Turn on Tailscale in Settings → Phone to reach other Macs.")?;
+        let node = node.ok_or("Press Connect in Settings → Devices to reach your other Macs.")?;
         node.dial(host, port).and_then(|stream| Link::open(stream, host))
     };
     opened.map_err(|_| "Can't reach it right now.".to_owned())
@@ -718,18 +782,7 @@ fn save(cx: &App) {
     let Some(machines) = cx.try_global::<Machines>() else { return };
     let saved = Saved { machines: machines.list.iter().map(|machine| machine.saved.clone()).collect() };
     let Ok(json) = serde_json::to_string_pretty(&saved) else { return };
-    cx.background_spawn(async move {
-        use std::io::Write as _;
-        use std::os::unix::fs::OpenOptionsExt as _;
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let opened = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path);
-        if let Ok(mut file) = opened {
-            let _ = file.write_all(json.as_bytes());
-        }
-    })
-    .detach();
+    settings::save_private(path, json, cx);
 }
 
 /// Where a link stands, in a line for an empty grid.

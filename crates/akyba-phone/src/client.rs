@@ -68,6 +68,19 @@ impl Stream for Box<dyn Stream> {
     }
 }
 
+/// Whether Akyba answers at the other end of `stream`: the line it gives anyone at `/`, which says
+/// nothing about the Mac. Blocks until it answers, or for as long as a request may take.
+pub fn is_akyba(stream: impl Stream, host: &str) -> bool {
+    let mut stream: Box<dyn Stream> = Box::new(stream);
+    let request = format!("GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+    if stream.set_timeout(Some(HEAD_TIMEOUT)).is_err() || stream.write_all(request.as_bytes()).is_err() {
+        return false;
+    }
+    let Some((head, mut body)) = read_head(&mut stream) else { return false };
+    let _ = stream.take(super::GREETING.len() as u64).read_to_end(&mut body);
+    head.starts_with(b"HTTP/1.1 200 ") && body.starts_with(super::GREETING.as_bytes())
+}
+
 /// What the other Mac sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Incoming {

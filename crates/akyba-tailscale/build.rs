@@ -17,6 +17,12 @@ fn main() {
         "no libtailscale in {}: run sh scripts/libtailscale.sh {arch}",
         dir.display()
     );
+    // Akyba's addition keeps the library's log on this Mac; one built before it would send it.
+    assert!(
+        std::fs::read_to_string(dir.join("libtailscale.h")).is_ok_and(|header| header.contains("AkybaKeepLogsHere")),
+        "the libtailscale in {} is an old one: run sh scripts/libtailscale.sh {arch}",
+        dir.display()
+    );
     println!("cargo:rerun-if-changed={}", dir.join("libtailscale.a").display());
     println!("cargo:rustc-link-search=native={}", dir.display());
     println!("cargo:rustc-link-lib=static=tailscale");

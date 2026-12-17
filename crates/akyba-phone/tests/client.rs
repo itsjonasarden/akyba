@@ -3,7 +3,7 @@
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
-use akyba_phone::client::{Incoming, Link};
+use akyba_phone::client::{Incoming, Link, is_akyba};
 use akyba_phone::{Event, Server};
 
 fn next<T>(receiver: &async_channel::Receiver<T>) -> T {
@@ -46,6 +46,20 @@ fn dropping_the_link_ends_it_on_the_server() {
     let Event::Connected(client) = next(&events) else { panic!("connected first") };
     drop(link);
     assert_eq!(next(&events), Event::Closed(client));
+}
+
+#[test]
+fn knows_akyba_by_its_greeting() {
+    let asks = |page: &'static str| {
+        let (server, events) = Server::start(SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], 0)), page).expect("listens");
+        let stream = TcpStream::connect(server.address()).expect("connects");
+        let is = is_akyba(stream, "studio");
+        assert!(events.try_recv().is_err(), "asking isn't connecting: the app hears nothing of it");
+        is
+    };
+    assert!(asks("Akyba listens here for Akyba on your iPhone."));
+    assert!(!asks("Something else"));
+    assert!(!asks(""));
 }
 
 #[test]

@@ -27,6 +27,16 @@ pub struct Device {
     /// A phone, or another Mac's Akyba linked to this one.
     #[serde(default)]
     pub kind: DeviceKind,
+    /// When it was last connected, in Unix seconds. Left out by an Akyba before 0.7, which also
+    /// passes over this and the next one when it reads the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_here: Option<i64>,
+    /// Which Mac it is, as it said once it was allowed: the id the same Mac gives in `welcome`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    /// Where that Mac is on the tailnet, as it said with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
 }
 
 /// What kind of device is paired: a phone, or a Mac whose Akyba links to this one (Machines).
@@ -56,6 +66,9 @@ impl Devices {
             token_hash: hash(&token),
             push: crate::phone::push::Targets::default(),
             kind,
+            last_here: None,
+            machine: None,
+            host: None,
         });
         Some(token)
     }
@@ -106,7 +119,7 @@ fn same(left: &str, right: &str) -> bool {
 /// How long a pairing code works, in seconds.
 pub const CODE_LIFETIME: i64 = 10 * 60;
 
-/// The code Settings → Phone shows (in its QR code), so a phone that has it is allowed without
+/// The code Settings → Devices shows (in its QR code), so a phone that has it is allowed without
 /// anyone clicking Allow. Kept in memory only, good for ten minutes and for one phone.
 #[derive(Debug, Default)]
 pub struct PairingCode {
@@ -122,9 +135,10 @@ impl PairingCode {
         self.current.as_ref().map(|(code, _)| code.as_str())
     }
 
-    /// Whether the code made last has expired, so a QR code showing it needs drawing again.
-    pub fn stale(&self, now: i64) -> bool {
-        self.current.as_ref().is_some_and(|(_, made)| now - made >= CODE_LIFETIME)
+    /// Drops the code made last once it has expired; true when it did, so a QR code showing it is
+    /// drawn again, once.
+    pub fn expire(&mut self, now: i64) -> bool {
+        self.current.take_if(|(_, made)| now - *made >= CODE_LIFETIME).is_some()
     }
 
     /// Whether `given` is the code and still works. A match uses it up, so the next phone needs
@@ -184,9 +198,10 @@ mod tests {
         assert!(!codes.redeem(&code, 1_101), "used once");
         let next = codes.current(1_101).expect("a new code").to_owned();
         assert_ne!(next, code);
-        assert!(!codes.stale(1_100 + CODE_LIFETIME));
-        assert!(codes.stale(1_101 + CODE_LIFETIME));
         assert!(!codes.redeem(&next, 1_101 + CODE_LIFETIME), "expired");
+        assert!(!codes.expire(1_100 + CODE_LIFETIME), "still works");
+        assert!(codes.expire(1_101 + CODE_LIFETIME));
+        assert!(!codes.expire(1_102 + CODE_LIFETIME), "said once, however long nobody makes another");
         assert_ne!(codes.current(1_101 + CODE_LIFETIME), Some(next.as_str()), "made again once expired");
     }
 
@@ -202,6 +217,22 @@ mod tests {
         assert!(devices.remove(&device.id));
         assert_eq!(devices.with_token(&token), None);
         assert!(!devices.remove(&device.id));
+    }
+
+    #[test]
+    fn files_go_between_this_akyba_and_an_older_one() {
+        // As 0.6 wrote it, and as it reads what this one writes: unknown fields pass, an unknown
+        // kind wouldn't, so the kinds stay the two it knows.
+        let older = r#"{"devices":[{"id":"1","name":"Sam's iPad","paired_at":5,"token_hash":"ab","kind":"phone"}]}"#;
+        let mut devices: Devices = serde_json::from_str(older).expect("reads an older file");
+        assert_eq!((devices.devices[0].last_here, devices.devices[0].machine.clone()), (None, None));
+        assert_eq!(serde_json::to_value(&devices).expect("writes")["devices"][0].get("last_here"), None);
+        let ipad = devices.device_mut("1").expect("the iPad");
+        (ipad.last_here, ipad.machine) = (Some(9), Some("a1b2c3d4e5f60718".into()));
+        ipad.host = Some("akyba-studio.acme.ts.net".into());
+        let written = serde_json::to_value(&devices).expect("writes");
+        assert_eq!(written["devices"][0]["kind"], "phone");
+        assert_eq!(written["devices"][0]["token_hash"], "ab");
     }
 
     #[test]

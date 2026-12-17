@@ -1,12 +1,12 @@
 //! The Phone feature in the app: the server phones reach Akyba through, and what it answers them.
-//! It runs while Settings → Phone has it on (or `AKYBA_PHONE=1` in spikes).
+//! It runs while Settings → Devices has it on (or `AKYBA_PHONE=1` in spikes).
 //!
 //! A phone is heard only once it shows the token it got when the person at the Mac allowed it
 //! (`akyba_core::phone::pairing`); until then it can only ask. One asks at a time. Once allowed, it sees the repos and panes of every window, kept up to date; opens a pane to get its
 //! screen and then its output; types and pastes into the panes it has open; answers an agent's
 //! permission; and opens new panes (`akyba_core::phone::protocol`).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -31,14 +31,15 @@ use crate::theme::TypeScale as _;
 use crate::workspace::{self, PhoneAction, PhonePane, Workspace};
 use crate::{chrome, settings, theme};
 
-/// What a browser sees at the server's address: the phone talks to it through Akyba for iPhone.
+/// What a browser sees at the server's address, which starts with `akyba_phone::GREETING`: the phone
+/// talks to it through Akyba for iPhone.
 const PAGE: &str = "Akyba listens here for Akyba on your iPhone.";
 
 /// How often the pane list is looked at for changes while a phone is connected: often enough that
 /// an agent asking for you shows on the phone at once, rarely enough to cost nothing.
 const LIST_EVERY: Duration = Duration::from_millis(500);
 
-/// What Settings → Phone shows, and the server while it runs.
+/// What Settings → Devices shows, and the server while it runs.
 pub struct PhoneState {
     /// The phones allowed, shared with the server while it runs.
     devices: Rc<RefCell<Devices>>,
@@ -54,7 +55,43 @@ pub struct PhoneState {
     pub status: Status,
     /// Akyba's own Tailscale node, for Settings: signing in, then the name phones reach.
     pub tailscale: akyba_tailscale::State,
+    pub sign_in: SignIn,
     running: Option<Running>,
+}
+
+/// Signing this Mac in to the person's Tailscale account, and out of it.
+#[derive(Default)]
+pub struct SignIn {
+    pub pressed: Pressed,
+    /// Since when the node starts.
+    since: Option<std::time::Instant>,
+    /// Why the node can't be reached through, in words.
+    pub problem: Option<String>,
+    /// Signed in before: switched off isn't the same as never connected.
+    pub before: bool,
+    pub signing_out: bool,
+    /// Signed out here, but Tailscale couldn't be told: the name it still lists this Mac by.
+    pub left_behind: Option<String>,
+    /// Closes once the node started last is gone, so the next never shares its folder with it.
+    gone: Option<async_channel::Receiver<()>>,
+}
+
+/// Whether someone pressed Connect since Akyba started: only then does a browser open.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Pressed {
+    #[default]
+    No,
+    /// Waiting for the sign-in page's address.
+    Yes,
+    /// The sign-in page was opened.
+    Opened,
+}
+
+impl SignIn {
+    /// Starting takes longer than it does on a Mac that's online.
+    pub fn is_slow(&self) -> bool {
+        self.since.is_some_and(|since| since.elapsed() > Duration::from_secs(20))
+    }
 }
 
 impl Global for PhoneState {}
@@ -73,10 +110,16 @@ pub enum Status {
 struct Running {
     phones: Rc<Phones>,
     /// Akyba's own Tailscale node, while it runs: phones on the person's tailnet come in through it.
-    node: Option<Arc<akyba_tailscale::Node>>,
+    node: Option<OpenNode>,
     _tasks: Vec<Task<()>>,
     /// Says goodbye on Bonjour when Akyba quits.
     _quit: gpui_kit::Subscription,
+}
+
+/// The node, and what closes when it's gone; in this order, as they drop.
+struct OpenNode {
+    node: Arc<akyba_tailscale::Node>,
+    _gone: async_channel::Sender<()>,
 }
 
 /// A phone allowed to connect, for Settings.
@@ -84,6 +127,12 @@ pub struct Allowed {
     pub id: String,
     pub name: String,
     pub paired_at: i64,
+    pub kind: pairing::DeviceKind,
+    /// Connected now.
+    pub here: bool,
+    pub last_here: Option<i64>,
+    pub machine: Option<String>,
+    pub host: Option<String>,
 }
 
 impl PhoneState {
@@ -103,11 +152,25 @@ impl PhoneState {
     }
 
     pub fn allowed(&self) -> Vec<Allowed> {
+        let here: HashSet<String> = self
+            .running
+            .as_ref()
+            .map(|running| running.phones.trusted.borrow().values().cloned().collect())
+            .unwrap_or_default();
         self.devices
             .borrow()
             .devices
             .iter()
-            .map(|device| Allowed { id: device.id.clone(), name: device.name.clone(), paired_at: device.paired_at })
+            .map(|device| Allowed {
+                id: device.id.clone(),
+                name: device.name.clone(),
+                paired_at: device.paired_at,
+                kind: device.kind,
+                here: here.contains(&device.id),
+                last_here: device.last_here,
+                machine: device.machine.clone(),
+                host: device.host.clone(),
+            })
             .collect()
     }
 }
@@ -116,9 +179,16 @@ impl PhoneState {
 /// `AKYBA_PHONE=1`) has it on.
 pub fn start(on: bool, cx: &mut App) {
     // A process and a file: off the main thread.
-    let read = cx.background_spawn(async { (mac_name(), load_devices()) });
+    let read = cx.background_spawn(async {
+        // The log an Akyba before 0.7 left could be read by others, with a sign-in link in it.
+        if let Some(Err(error)) = settings::data_dir().map(|dir| akyba_tailscale::tidy_log(&dir.join("tailscale"))) {
+            eprintln!("Phone: couldn't tidy Tailscale's log: {error}");
+        }
+        let before = signed_in_mark().is_some_and(|mark| mark.exists());
+        (mac_name(), load_devices(), before)
+    });
     cx.spawn(async move |cx| {
-        let (mac, devices) = read.await;
+        let (mac, devices, before) = read.await;
         cx.update(|cx| {
             cx.set_global(PhoneState {
                 devices: Rc::new(RefCell::new(devices)),
@@ -128,6 +198,7 @@ pub fn start(on: bool, cx: &mut App) {
                 mac,
                 status: Status::Off,
                 tailscale: akyba_tailscale::State::Stopped,
+                sign_in: SignIn { before, ..SignIn::default() },
                 running: None,
             });
             set_enabled(on || std::env::var_os("AKYBA_PHONE").is_some(), cx);
@@ -143,11 +214,110 @@ pub fn set_enabled(on: bool, cx: &mut App) {
         return;
     }
     let running = cx.global_mut::<PhoneState>().running.take();
-    if let Some(running) = running {
+    if let Some(mut running) = running {
         running.phones.let_go(cx);
+        // Closing the node says goodbye to Tailscale, which can take a moment.
+        if let Some(open) = running.node.take() {
+            cx.background_spawn(async move {
+                open.node.close();
+                drop(open);
+            })
+            .detach();
+        }
+    }
+    let state = cx.global_mut::<PhoneState>();
+    state.tailscale = akyba_tailscale::State::Stopped;
+    state.sign_in.problem = None;
+    if !on {
+        state.sign_in.pressed = Pressed::No;
     }
     let status = if on { serve(cx) } else { Status::Off };
     cx.update_global::<PhoneState, _>(|state, _| state.status = status);
+}
+
+/// Connect was pressed: the sign-in page opens in the browser as soon as Tailscale gives its
+/// address. The switch itself is the caller's, as a setting.
+pub fn connect(cx: &mut App) {
+    if !cx.has_global::<PhoneState>() {
+        return;
+    }
+    cx.update_global::<PhoneState, _>(|state, _| {
+        state.sign_in.pressed = Pressed::Yes;
+        state.sign_in.left_behind = None;
+    });
+    open_sign_in(cx);
+}
+
+/// Opens the sign-in page if Connect was pressed and its address is known.
+fn open_sign_in(cx: &mut App) {
+    let state = cx.global::<PhoneState>();
+    let akyba_tailscale::State::NeedsLogin { url: Some(url) } = &state.tailscale else { return };
+    if state.sign_in.pressed != Pressed::Yes {
+        return;
+    }
+    let url = url.clone();
+    cx.update_global::<PhoneState, _>(|state, _| state.sign_in.pressed = Pressed::Opened);
+    open_sign_in_page(&url, cx);
+}
+
+/// Opens Tailscale's sign-in page. The address comes over the network, so only a web page is
+/// opened, and an automated run opens nothing.
+pub fn open_sign_in_page(url: &str, cx: &App) {
+    // A test's stand-in for Tailscale: visiting its page is all signing in takes.
+    #[cfg(debug_assertions)]
+    if std::env::var("AKYBA_TAILNET_CONTROL").is_ok_and(|control| url.starts_with(&control)) {
+        let url = url.to_owned();
+        return cx.background_spawn(async move { drop(ureq::get(&url).call()) }).detach();
+    }
+    if url.starts_with("https://") && !crate::spike::is_automated() {
+        cx.open_url(url);
+    }
+}
+
+/// Signs this Mac out of the person's Tailscale account, after which the caller switches the
+/// feature off. The devices allowed and the Macs linked stay listed.
+pub fn sign_out(cx: &mut App) {
+    if !cx.has_global::<PhoneState>() {
+        return;
+    }
+    let state = cx.global_mut::<PhoneState>();
+    let name = match &state.tailscale {
+        akyba_tailscale::State::Running { name, .. } => name.split('.').next().unwrap_or_default().to_owned(),
+        _ => return,
+    };
+    let Some(open) = state.running.as_mut().and_then(|running| running.node.take()) else { return };
+    let Some(folder) = node_folder() else { return };
+    state.sign_in.signing_out = true;
+    let signing_out = cx.background_spawn(async move {
+        let told = akyba_tailscale::sign_out(&open.node, &folder);
+        drop(open);
+        told
+    });
+    cx.spawn(async move |cx| {
+        let told = signing_out.await;
+        cx.update(|cx| {
+            cx.update_global::<PhoneState, _>(|state, _| {
+                state.sign_in.signing_out = false;
+                state.sign_in.before = false;
+                state.sign_in.left_behind = told.is_err().then_some(name);
+            });
+            cx.refresh_windows();
+        });
+        if let Err(error) = told {
+            eprintln!("Phone: signing out: {error}");
+        }
+    })
+    .detach();
+}
+
+/// Where Akyba's own Tailscale node keeps its keys and its log.
+fn node_folder() -> Option<PathBuf> {
+    settings::data_dir().map(|dir| dir.join("tailscale"))
+}
+
+/// The empty file that says the node was signed in once; it goes with the folder.
+fn signed_in_mark() -> Option<PathBuf> {
+    node_folder().map(|dir| dir.join("signed-in"))
 }
 
 /// Forgets an allowed phone; a phone connected with its token is let go at once.
@@ -206,6 +376,7 @@ fn serve(cx: &mut App) -> Status {
         advert: RefCell::default(),
         trusted: RefCell::default(),
         asking: RefCell::default(),
+        question: Cell::default(),
         watching: Rc::default(),
         owners: Rc::default(),
         last_list: RefCell::default(),
@@ -236,7 +407,7 @@ fn serve(cx: &mut App) -> Status {
                 listing.push_tick(cx);
                 listing.advertise(cx);
                 // A QR code showing an expired code is drawn again, with the next one.
-                if listing.code.borrow().stale(crate::worktrees_view::now()) {
+                if listing.code.borrow_mut().expire(crate::worktrees_view::now()) {
                     cx.refresh_windows();
                 }
             });
@@ -254,70 +425,118 @@ fn serve(cx: &mut App) -> Status {
     });
     let mut tasks = vec![listen, list];
     // A spike stands in a running tailnet (`AKYBA_TAILNET=acme`) and starts no node.
-    let node = if let Ok(tailnet) = std::env::var("AKYBA_TAILNET") {
+    if let Ok(tailnet) = std::env::var("AKYBA_TAILNET") {
         let name = format!("{}.{tailnet}.ts.net", akyba_tailscale::host_name(&mac_for_node));
         cx.global_mut::<PhoneState>().tailscale = akyba_tailscale::State::Running {
+            account: Some("sam@example.com".into()),
             tailnet: format!("{tailnet}.ts.net"),
             name,
             ips: vec!["100.64.0.7".into()],
         };
-        None
     } else {
-        tailnet(&mac_for_node, phones.server.address(), &mut tasks, cx)
-    };
-    tasks.push(watch_servers(node.clone(), cx));
+        tasks.push(tailnet(&mac_for_node, phones.server.address(), cx));
+    }
+    tasks.push(watch_servers(cx));
     tasks.push(watch_statuses(cx));
-    cx.global_mut::<PhoneState>().running = Some(Running { phones, node, _tasks: tasks, _quit: quit });
+    cx.global_mut::<PhoneState>().running = Some(Running { phones, node: None, _tasks: tasks, _quit: quit });
     Status::Listening(address)
 }
 
 /// Starts Akyba's own Tailscale node, in its own folder and under its own login, apart from any
 /// Tailscale the Mac runs (which may be an employer's), and keeps Settings told how it stands.
 /// Once it runs, it listens on the phone port on the tailnet and hands each connection to the
-/// server on loopback. None in an Akyba built without Tailscale.
-fn tailnet(
-    mac: &str,
-    server: std::net::SocketAddr,
-    tasks: &mut Vec<Task<()>>,
-    cx: &mut App,
-) -> Option<Arc<akyba_tailscale::Node>> {
-    let folder = settings::data_dir()?.join("tailscale");
-    let node = match akyba_tailscale::Node::start(&folder, &akyba_tailscale::host_name(mac)) {
-        Ok(node) => Arc::new(node),
-        Err(error) => {
-            eprintln!("Phone: no Tailscale node: {error}");
-            return None;
+/// server on loopback. An Akyba built without Tailscale says so in Settings.
+fn tailnet(mac: &str, server: std::net::SocketAddr, cx: &mut App) -> Task<()> {
+    let name = akyba_tailscale::host_name(mac);
+    let (gone, when_gone) = async_channel::bounded(1);
+    let sign_in = &mut cx.global_mut::<PhoneState>().sign_in;
+    let last = sign_in.gone.replace(when_gone);
+    sign_in.since = Some(std::time::Instant::now());
+    cx.spawn(async move |cx| {
+        if let Some(last) = last {
+            let _ = last.recv().await;
         }
-    };
-    let watched = Arc::clone(&node);
-    tasks.push(cx.spawn(async move |cx| {
+        let started = cx
+            .background_spawn(async move {
+                let folder = node_folder().ok_or_else(|| std::io::Error::other("no folder to keep it in"))?;
+                let node = Arc::new(akyba_tailscale::Node::start(&folder, &name)?);
+                std::io::Result::Ok(OpenNode { node, _gone: gone })
+            })
+            .await;
+        let watched = match started {
+            Ok(open) => {
+                let watched = Arc::clone(&open.node);
+                cx.update(|cx| {
+                    if let Some(running) = cx.global_mut::<PhoneState>().running.as_mut() {
+                        running.node = Some(open);
+                    }
+                });
+                watched
+            }
+            Err(error) => {
+                eprintln!("Phone: no Tailscale node: {error}");
+                cx.update(|cx| set_problem(Some(format!("Tailscale didn't start ({error})")), cx));
+                return;
+            }
+        };
         let mut forwarding = false;
         loop {
             let node = Arc::clone(&watched);
             let state = cx.background_spawn(async move { node.state() }).await;
-            if !forwarding && matches!(state, akyba_tailscale::State::Running { .. }) {
+            let runs = matches!(state, akyba_tailscale::State::Running { .. });
+            if !forwarding && runs {
                 let node = Arc::clone(&watched);
                 let listened = cx
                     .background_spawn(async move {
+                        // Told apart from never connected, also while it's switched off.
+                        if let Some(mark) = signed_in_mark() {
+                            let _ = std::fs::write(mark, "");
+                        }
                         node.listen(akyba_phone::DEFAULT_PORT)
                             .and_then(|listener| akyba_tailscale::forward(listener, server))
                     })
                     .await;
-                match listened {
-                    Ok(()) => forwarding = true,
-                    Err(error) => eprintln!("Phone: the Tailscale node couldn't listen: {error}"),
-                }
+                forwarding = listened.is_ok();
+                cx.update(|cx| {
+                    set_problem(
+                        listened.err().map(|error| format!("Tailscale couldn't listen for them ({error})")),
+                        cx,
+                    );
+                });
             }
             cx.update(|cx| {
                 if cx.global::<PhoneState>().tailscale != state {
-                    cx.update_global::<PhoneState, _>(|phone, _| phone.tailscale = state);
+                    cx.update_global::<PhoneState, _>(|phone, _| {
+                        phone.sign_in.before |= runs;
+                        phone.tailscale = state;
+                    });
                     cx.refresh_windows();
                 }
+                open_sign_in(cx);
             });
-            cx.background_executor().timer(Duration::from_secs(2)).await;
+            // Someone may be waiting for it to go on after signing in.
+            let pause = if runs { Duration::from_secs(2) } else { Duration::from_millis(500) };
+            cx.background_executor().timer(pause).await;
         }
-    }));
-    Some(node)
+    })
+}
+
+fn set_problem(problem: Option<String>, cx: &mut App) {
+    if cx.global::<PhoneState>().sign_in.problem != problem {
+        cx.update_global::<PhoneState, _>(|state, _| state.sign_in.problem = problem);
+        cx.refresh_windows();
+    }
+}
+
+/// A device asking to be allowed.
+#[derive(Clone)]
+pub struct Asking {
+    pub client: ClientId,
+    /// The name it gave.
+    pub name: String,
+    pub kind: pairing::DeviceKind,
+    /// When it asked, in Unix seconds.
+    pub at: i64,
 }
 
 /// The server, the phones on it, and who watches what.
@@ -333,8 +552,10 @@ struct Phones {
     advert: RefCell<Option<crate::bonjour::Advert>>,
     /// Connections that showed a good token, with the id of the phone it's theirs.
     trusted: RefCell<HashMap<ClientId, String>>,
-    /// The connection asking to be allowed, and the name it gave, while the Mac asks the person.
-    asking: RefCell<Option<(ClientId, String, pairing::DeviceKind)>>,
+    /// Who asks to be allowed, while the Mac asks the person.
+    asking: RefCell<Option<Asking>>,
+    /// The window the question about it is open in.
+    question: Cell<Option<AnyWindowHandle>>,
     /// Which phone watches which pane. A pane's watcher stops once its pair is gone from here.
     watching: Rc<RefCell<HashSet<(ClientId, String)>>>,
     /// Which phone a pane is sized for, while one is.
@@ -419,12 +640,15 @@ impl Phones {
 
     /// A phone went away: what it watched, sized or asked for goes with it.
     fn handle_closed(&self, client: ClientId, cx: &mut App) {
-        self.trusted.borrow_mut().remove(&client);
-        self.away.borrow_mut().remove(&client);
-        if self.asking.borrow().as_ref().is_some_and(|(asker, ..)| *asker == client) {
-            self.asking.borrow_mut().take();
-            close_question(cx);
+        if let Some(device) = self.trusted.borrow_mut().remove(&client) {
+            self.here_now(&device, cx);
         }
+        self.away.borrow_mut().remove(&client);
+        if self.asking.borrow().as_ref().is_some_and(|asking| asking.client == client) {
+            self.asking.borrow_mut().take();
+            self.close_question(cx);
+        }
+        tell_settings(cx);
         self.watching.borrow_mut().retain(|(phone, _)| *phone != client);
         self.follows.borrow_mut().retain(|(phone, _), _| *phone != client);
         self.simulators.borrow_mut().retain(|(phone, _), _| *phone != client);
@@ -447,9 +671,11 @@ impl Phones {
             self.release(client, &pane, cx);
         }
         self.watching.borrow_mut().clear();
-        self.trusted.borrow_mut().clear();
+        for (_, device) in self.trusted.take() {
+            self.here_now(&device, cx);
+        }
         if self.asking.borrow_mut().take().is_some() {
-            close_question(cx);
+            self.close_question(cx);
         }
         self.server.stop();
     }
@@ -465,8 +691,37 @@ impl Phones {
         }
     }
 
+    /// Keeps when a device was last here: as it comes, and as it goes.
+    fn here_now(&self, device: &str, cx: &App) {
+        {
+            let mut devices = self.devices.borrow_mut();
+            let Some(device) = devices.device_mut(device) else { return };
+            device.last_here = Some(crate::worktrees_view::now());
+        }
+        save_devices(&self.devices.borrow(), cx);
+    }
+
+    /// An allowed Mac says which Mac it is, which Settings needs to show it once.
+    fn is_machine(&self, client: ClientId, id: String, host: Option<String>, cx: &mut App) {
+        // One that says none is an older Akyba, or not on the tailnet now: what it said before stands.
+        let host = host.filter(|host| akyba_core::devices::is_host(host));
+        let Some(device) = self.trusted.borrow().get(&client).cloned() else { return };
+        {
+            let mut devices = self.devices.borrow_mut();
+            let Some(device) = devices.device_mut(&device) else { return };
+            let news = device.machine.as_ref() != Some(&id) || (host.is_some() && device.host != host);
+            if device.kind != pairing::DeviceKind::Mac || !news || !stats::is_machine_id(&id) {
+                return;
+            }
+            device.machine = Some(id);
+            device.host = host.or_else(|| device.host.take());
+        }
+        save_devices(&self.devices.borrow(), cx);
+        tell_settings(cx);
+    }
+
     /// A phone shows its token: welcomed, with the list, or told it isn't allowed.
-    fn hello(&self, client: ClientId, token: &str, cx: &App) {
+    fn hello(&self, client: ClientId, token: &str, cx: &mut App) {
         let device = self.devices.borrow().with_token(token).map(|device| device.id.clone());
         match device {
             Some(id) => self.welcome(client, id, cx),
@@ -476,8 +731,10 @@ impl Phones {
         }
     }
 
-    fn welcome(&self, client: ClientId, device: String, cx: &App) {
+    fn welcome(&self, client: ClientId, device: String, cx: &mut App) {
+        self.here_now(&device, cx);
         self.trusted.borrow_mut().insert(client, device);
+        tell_settings(cx);
         // What the Mac is comes from its own look, read once at start.
         let machine = self.machine.borrow().clone().map(|machine| match cx.try_global::<crate::this_mac::ThisMac>() {
             Some(mac) => Machine { model: mac.model.clone(), os: mac.os.clone(), ..machine },
@@ -639,12 +896,13 @@ impl Phones {
         }
         let name = pairing::clean_name(name);
         let phones = Rc::clone(self);
-        if ask(&name, kind, move |allowed, cx| phones.answered(client, allowed, cx), cx) {
-            *self.asking.borrow_mut() = Some((client, name, kind));
-            spike_answer(self, client, cx);
-        } else {
-            self.send(client, &ToPhone::Failed { message: "Akyba has no window open to ask in.".into() });
-        }
+        let Some(question) = ask(&name, kind, move |allowed, cx| phones.answered(client, allowed, cx), cx) else {
+            return self.send(client, &ToPhone::Failed { message: "Akyba has no window open to ask in.".into() });
+        };
+        self.question.set(Some(question));
+        *self.asking.borrow_mut() = Some(Asking { client, name, kind, at: crate::worktrees_view::now() });
+        tell_settings(cx);
+        spike_answer(client, cx);
     }
 
     /// Advertises this Mac on Bonjour while the tailnet runs, and stops when it doesn't. The server
@@ -671,14 +929,24 @@ impl Phones {
 
     /// The person at the Mac answered a phone's request.
     fn answered(&self, client: ClientId, allowed: bool, cx: &mut App) {
-        let Some((asker, name, kind)) = self.asking.borrow_mut().take() else { return };
-        if asker != client {
-            return;
+        let Some(asking) = self.asking.borrow_mut().take_if(|asking| asking.client == client) else { return };
+        self.question.set(None);
+        if allowed {
+            self.allow(client, &asking.name, asking.kind, cx);
+        } else {
+            self.send(client, &ToPhone::Refused);
         }
-        if !allowed {
-            return self.send(client, &ToPhone::Refused);
-        }
-        self.allow(client, &name, kind, cx);
+        tell_settings(cx);
+    }
+
+    /// Closes the question, in whichever window it's open: it was answered in Settings, or whoever
+    /// asked went away. It's the dialog on top there, as nothing opens over a question.
+    fn close_question(&self, cx: &mut App) {
+        let Some(window) = self.question.take() else { return };
+        // Deferred: the answer may come from a click in that very window, which is busy until then.
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| window.close_dialog(cx));
+        });
     }
 
     /// Allows a phone: its token, kept as a hash; Settings lists it; it's welcomed.
@@ -691,10 +959,7 @@ impl Phones {
         };
         let id = self.devices.borrow().with_token(&token).map(|device| device.id.clone()).unwrap_or_default();
         save_devices(&self.devices.borrow(), cx);
-        // Settings → Phone lists it.
-        if cx.has_global::<PhoneState>() {
-            cx.update_global::<PhoneState, _>(|_, _| {});
-        }
+        tell_settings(cx);
         self.send(client, &ToPhone::Paired { token });
         self.welcome(client, id, cx);
     }
@@ -703,6 +968,7 @@ impl Phones {
         match message {
             // Handled before a phone is trusted.
             FromPhone::Hello { .. } | FromPhone::Pair { .. } => {}
+            FromPhone::Machine { id, host } => self.is_machine(client, id, host, cx),
             FromPhone::RegisterPush { device, activity, activity_start, key } => {
                 self.register_push(client, device, activity, activity_start, key, cx);
             }
@@ -1236,6 +1502,18 @@ impl Phones {
         }
     }
 
+    /// Pushes one notification to the phones that aren't here.
+    fn push_alert(self: &Rc<Self>, alert: &push::Alert, cx: &mut App) {
+        let Some(relay) = relay_url() else { return };
+        for phone in self.absent_phones() {
+            if let Some(handle) = &phone.push.device
+                && let Some(payload) = push::alert_payload(&phone.push.key, alert, &self.mac)
+            {
+                self.send_push(&relay, &phone.id, handle.clone(), &payload, cx);
+            }
+        }
+    }
+
     /// Sends one push through the relay, off the main thread; forgets the handle when the relay
     /// says the phone is gone.
     fn send_push(
@@ -1511,7 +1789,7 @@ const SERVERS_EVERY: Duration = Duration::from_secs(3);
 /// reachable on the tailnet at the same port: a listener per port, for as long as the node runs,
 /// that passes connections on only while a pane still serves on it. Nothing while the tailnet
 /// doesn't run.
-fn watch_servers(node: Option<Arc<akyba_tailscale::Node>>, cx: &mut App) -> Task<()> {
+fn watch_servers(cx: &mut App) -> Task<()> {
     let live: Arc<std::sync::Mutex<HashSet<u16>>> = Arc::default();
     let mut forwarded: HashSet<u16> = HashSet::new();
     cx.spawn(async move |cx| {
@@ -1541,9 +1819,10 @@ fn watch_servers(node: Option<Arc<akyba_tailscale::Node>>, cx: &mut App) -> Task
             };
             let ports: HashSet<u16> = found.values().flatten().copied().collect();
             live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone_from(&ports);
+            let node = cx.update(|cx| node(cx));
             for &port in ports.difference(&forwarded.clone()) {
-                forwarded.insert(port);
                 let (Some(node), live) = (node.clone(), Arc::clone(&live)) else { continue };
+                forwarded.insert(port);
                 cx.background_spawn(async move {
                     let open = move || live.lock().is_ok_and(|live| live.contains(&port));
                     let local = std::net::SocketAddr::from(([127, 0, 0, 1], port));
@@ -1999,7 +2278,15 @@ fn machine() -> Rc<RefCell<Option<Machine>>> {
 
 /// Akyba's own Tailscale node while it runs, which links to other Macs go through (Machines).
 pub fn node(cx: &App) -> Option<Arc<akyba_tailscale::Node>> {
-    cx.try_global::<PhoneState>()?.running.as_ref()?.node.clone()
+    cx.try_global::<PhoneState>()?.running.as_ref()?.node.as_ref().map(|open| Arc::clone(&open.node))
+}
+
+/// The name devices reach this Mac by, while the tailnet runs.
+pub fn host(cx: &App) -> Option<String> {
+    match &cx.try_global::<PhoneState>()?.tailscale {
+        akyba_tailscale::State::Running { name, .. } => Some(name.clone()),
+        _ => None,
+    }
 }
 
 /// The Mac's name as people know it (Settings → General → About), else its host name.
@@ -2032,19 +2319,7 @@ fn load_devices() -> Devices {
 fn save_devices(devices: &Devices, cx: &App) {
     let Some(path) = devices_file() else { return };
     let Ok(json) = serde_json::to_string_pretty(devices) else { return };
-    cx.background_spawn(async move {
-        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path);
-        if let Ok(mut file) = file {
-            use std::io::Write as _;
-            let _ = file.write_all(json.as_bytes());
-            let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
-        }
-    })
-    .detach();
+    settings::save_private(path, json, cx);
 }
 
 /// The window to ask in: the one in front, else the first open.
@@ -2056,39 +2331,39 @@ fn asking_window(cx: &App) -> Option<AnyWindowHandle> {
 }
 
 /// Asks the person at the Mac whether a phone may use Akyba; `answered` hears their answer once.
-/// False when there's no window to ask in.
-fn ask(name: &str, kind: pairing::DeviceKind, answered: impl Fn(bool, &mut App) + 'static, cx: &mut App) -> bool {
-    let Some(window) = asking_window(cx) else { return false };
-    let device = if kind == pairing::DeviceKind::Mac { "Mac" } else { "phone" };
+/// Returns the window the question is open in; none when there's no window to ask in.
+fn ask(
+    name: &str,
+    kind: pairing::DeviceKind,
+    answered: impl Fn(bool, &mut App) + 'static,
+    cx: &mut App,
+) -> Option<AnyWindowHandle> {
+    let window = asking_window(cx)?;
+    let question = akyba_core::devices::Question::about(name, kind);
     // Akyba in the background: the dialog alone would go unseen.
     if cx.active_window().is_none() && !crate::spike::is_automated() {
-        crate::notify::post("phone-pairing", &format!("{name} wants to connect"), "Allow it in Akyba.", true);
+        crate::notify::post("phone-pairing", &question.notice, "Allow it in Akyba.", true);
     }
     let answered = Rc::new(RefCell::new(Some(answered)));
-    let name = name.to_owned();
     window
         .update(cx, |_, window, cx| {
             window.open_dialog(cx, move |dialog, _, _| {
                 let (allow, refuse) = (Rc::clone(&answered), Rc::clone(&answered));
                 let body = chrome::over_buttons(
-                        div()
-                            .text_scale(akyba_design::text::BODY)
-                            .text_color(theme::color(akyba_design::color::INK_MUTED))
-                            .child(format!(
-                                "{name} wants to connect. It will see every terminal open in Akyba and can type in them. Allow only a {device} that's yours."
-                            )),
+                    div()
+                        .text_scale(akyba_design::text::BODY)
+                        .text_color(theme::color(akyba_design::color::INK_MUTED))
+                        .child(question.words.clone()),
                     chrome::Above::Words,
                     div().flex().justify_end().child(chrome::button_group(
                         akyba_design::space::SPACE_2,
                         [
-                            chrome::button("phone-refuse", "Don't allow", false).on_click(
-                                move |_, window, cx| {
-                                    if let Some(answered) = refuse.borrow_mut().take() {
-                                        answered(false, cx);
-                                    }
-                                    window.close_dialog(cx);
-                                },
-                            ),
+                            chrome::button("phone-refuse", "Don't allow", false).on_click(move |_, window, cx| {
+                                if let Some(answered) = refuse.borrow_mut().take() {
+                                    answered(false, cx);
+                                }
+                                window.close_dialog(cx);
+                            }),
                             chrome::button("phone-allow", "Allow", true).on_click(move |_, window, cx| {
                                 if let Some(answered) = allow.borrow_mut().take() {
                                     answered(true, cx);
@@ -2096,41 +2371,62 @@ fn ask(name: &str, kind: pairing::DeviceKind, answered: impl Fn(bool, &mut App) 
                                 window.close_dialog(cx);
                             }),
                         ],
-                    )));
-                chrome::question(dialog, format!("Allow this {device}?"), akyba_design::size::DIALOG_MEDIUM, body)
-                    .on_close({
-                        let answered = Rc::clone(&answered);
-                        move |_, _, cx| {
-                            // Closed without an answer: a no.
-                            if let Some(answered) = answered.borrow_mut().take() {
-                                answered(false, cx);
-                            }
+                    )),
+                );
+                chrome::question(dialog, question.title, akyba_design::size::DIALOG_MEDIUM, body).on_close({
+                    let answered = Rc::clone(&answered);
+                    move |_, _, cx| {
+                        // Closed without an answer: a no.
+                        if let Some(answered) = answered.borrow_mut().take() {
+                            answered(false, cx);
                         }
-                    })
+                    }
+                })
             });
+            window.window_handle()
         })
-        .is_ok()
+        .ok()
 }
 
-/// Closes the question when the phone that asked went away.
-fn close_question(cx: &mut App) {
-    if let Some(window) = asking_window(cx) {
-        let _ = window.update(cx, |_, window, cx| window.close_dialog(cx));
+/// Pushes that panes went on in another account, `pane` the first of them. Its kind, all that the relay
+/// and Apple see, is one phones know: a turn that failed, which is what began it.
+pub fn tell_of_move(pane: String, title: String, body: String, cx: &mut App) {
+    let running = cx.try_global::<PhoneState>().and_then(|state| state.running.as_ref());
+    let Some(phones) = running.map(|running| Rc::clone(&running.phones)) else { return };
+    phones.push_alert(&push::Alert { pane, kind: "failed", title, body, answerable: false }, cx);
+}
+
+/// Tells Settings → Devices that something on it changed.
+pub fn tell_settings(cx: &mut App) {
+    if cx.has_global::<PhoneState>() {
+        cx.update_global::<PhoneState, _>(|_, _| {});
+    }
+}
+
+/// The device asking to be allowed, if one is.
+pub fn asking(cx: &App) -> Option<Asking> {
+    cx.try_global::<PhoneState>()?.running.as_ref()?.phones.asking.borrow().clone()
+}
+
+/// Answers a device's request from Settings, and closes the question asked about it. Nothing when
+/// it isn't the one asking any more: an Allow is only ever for the device whose row it was on.
+pub fn answer(client: ClientId, allowed: bool, cx: &mut App) {
+    let running = cx.try_global::<PhoneState>().and_then(|state| state.running.as_ref());
+    let Some(phones) = running.map(|running| Rc::clone(&running.phones)) else { return };
+    if phones.asking.borrow().as_ref().is_some_and(|asking| asking.client == client) {
+        phones.close_question(cx);
+        phones.answered(client, allowed, cx);
     }
 }
 
 /// `AKYBA_PHONE_ANSWER=allow|deny` answers a phone's request after `AKYBA_PHONE_ANSWER_AFTER` seconds
 /// (else 4), as the person would, for spikes.
-fn spike_answer(phones: &Rc<Phones>, client: ClientId, cx: &mut App) {
+fn spike_answer(client: ClientId, cx: &mut App) {
     let Ok(answer) = std::env::var("AKYBA_PHONE_ANSWER") else { return };
     let after = std::env::var("AKYBA_PHONE_ANSWER_AFTER").ok().and_then(|seconds| seconds.parse().ok()).unwrap_or(4);
-    let phones = Rc::clone(phones);
     cx.spawn(async move |cx| {
         cx.background_executor().timer(Duration::from_secs(after)).await;
-        cx.update(|cx| {
-            close_question(cx);
-            phones.answered(client, answer == "allow", cx);
-        });
+        cx.update(|cx| self::answer(client, answer == "allow", cx));
     })
     .detach();
 }
@@ -2324,4 +2620,12 @@ fn watch_usage(server: Rc<Server>, client: ClientId, cx: &mut App) -> Task<()> {
             cx.background_executor().timer(std::time::Duration::from_secs(15)).await;
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn other_macs_know_akyba_by_its_page() {
+        assert!(super::PAGE.starts_with(akyba_phone::GREETING));
+    }
 }

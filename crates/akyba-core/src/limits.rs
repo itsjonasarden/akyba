@@ -1,7 +1,7 @@
 //! An account's plan limits, as the panes speak of them: reading off an agent's screen that it
 //! stopped at one, saying which and when it starts again, when one is close enough to mention, and
 //! who can carry on instead: the same agent's other accounts first, then the Mac's other agents.
-//! Nothing here acts: a pane offers, and the person picks.
+//! Nothing here acts: a pane offers, and the person picks. `limit_switch` is for what goes on by itself.
 
 use chrono::{DateTime, TimeZone};
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,9 @@ pub struct Hit {
     pub limit: String,
     /// When it starts again, in the agent's words after "It resets" ("Dec 18 at 2am").
     pub resets: Option<String>,
+    /// It's the plan's own. A spending cap or a budget somebody set (an "org's monthly" one) isn't,
+    /// and other work on another account would get around it.
+    pub plan: bool,
 }
 
 /// How far up the limit's line is looked for, in lines with something on them: Claude Code's menu
@@ -89,7 +92,11 @@ fn sentence(said: &str) -> Option<Hit> {
         (words, rest)
     };
     let ending = ends_there(rest)?;
-    Some(Hit { limit: named(&words, &ending)?, resets: resets_said(rest) })
+    let plan = !words
+        .iter()
+        .map(|word| word.to_lowercase())
+        .any(|word| matches!(word.as_str(), "spend" | "monthly" | "individual") || word.ends_with("'s"));
+    Some(Hit { limit: named(&words, &ending)?, resets: resets_said(rest), plan })
 }
 
 /// What "… limit reached" says is an account's: "Context limit reached" isn't.
@@ -297,7 +304,7 @@ pub fn used_up(limits: &[Limit], now: i64) -> Option<&Limit> {
 }
 
 /// How much of its fullest limit an account has used, 0–100.
-fn most_used(limits: &[Limit], now: i64) -> f64 {
+pub(crate) fn most_used(limits: &[Limit], now: i64) -> f64 {
     running(limits, now).map(|limit| limit.percent).fold(0., f64::max)
 }
 
@@ -406,6 +413,8 @@ pub struct Standing {
     pub limits: Option<Vec<Limit>>,
     /// Who it's logged in as, when that's known.
     pub login: Option<Identity>,
+    /// When its limits were read, in Unix seconds.
+    pub read_at: Option<i64>,
 }
 
 /// Why a pane looks for somewhere else to carry on.
@@ -719,6 +728,7 @@ mod tests {
             shares_sessions: true,
             limits: Some(vec![limit("Session", 10.), limit("Week", week)]),
             login: None,
+            read_at: None,
         }
     }
 

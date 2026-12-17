@@ -60,7 +60,6 @@ impl Drop for Advert {
 pub struct Found {
     pub name: String,
     pub host: String,
-    pub port: u16,
 }
 
 /// Looks for other Macs' Akyba on the local network, as the phone's Add a Mac does, and hands
@@ -87,7 +86,7 @@ pub fn browse(seen: impl Fn(String, Option<Found>) + Send + 'static) -> Result<S
                         let Some(host) = info.get_property_val_str("host").filter(|host| !host.is_empty()) else {
                             continue;
                         };
-                        let found = Found { name: name.clone(), host: host.to_owned(), port: info.get_port() };
+                        let found = Found { name: name.clone(), host: host.to_owned() };
                         seen(name, Some(found));
                     }
                     mdns_sd::ServiceEvent::ServiceRemoved(_, fullname) => seen(instance_name(&fullname), None),

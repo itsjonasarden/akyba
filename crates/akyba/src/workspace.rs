@@ -66,10 +66,11 @@ use akyba_design::text;
 use akyba_design::tone;
 use std::sync::Arc;
 
+mod limit_switch;
+
 actions!(
     akyba,
     [
-        LinkMac,
         RemoteAllow,
         RemoteDeny,
         RemoteMaximize,
@@ -96,7 +97,7 @@ actions!(
         ToggleEditor,
         OpenProject,
         OpenSettings,
-        ConnectPhone,
+        ShowDevices,
         SaveFile,
         OpenTicketPicker,
         FocusPane1,
@@ -354,8 +355,7 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Save the file", "file-code", Box::new(SaveFile)),
         ("Add a repository", "folder", Box::new(OpenProject)),
         ("Settings", "settings", Box::new(OpenSettings)),
-        ("Connect a phone", "smartphone", Box::new(ConnectPhone)),
-        ("Link another Mac", "monitor", Box::new(LinkMac)),
+        ("Devices: connect a phone, iPad or another Mac", "monitor-smartphone", Box::new(ShowDevices)),
         ("Check for updates", "square-arrow-right", Box::new(crate::CheckForUpdates)),
         ("Keyboard shortcuts", "keyboard", Box::new(crate::help::ShowShortcuts)),
         ("What's new in this version", "sparkles", Box::new(crate::help::ShowWhatsNew)),
@@ -595,6 +595,7 @@ pub struct Workspace {
     /// The agent and account each pane's shell was opened for.
     pane_accounts: HashMap<TabId, (Agent, String)>,
     limit_offers: LimitOffers,
+    limit_moves: limit_switch::LimitMoves,
     /// What each pane last called you about, so it notifies once per change.
     called: HashMap<TabId, akyba_core::agent_state::Called>,
     /// Accounts being logged in, each in its own pane, by agent and account id.
@@ -1734,6 +1735,24 @@ fn process_name(pid: i32) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+/// The strip under a pane's header that speaks of its account's limit: its own, under a hairline as the
+/// editor's is, and as tall with a button as without.
+fn limit_strip() -> gpui_kit::Div {
+    div()
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(len(space::SPACE_2))
+        .border_t_1()
+        .border_color(chrome::line::inside())
+        .pl(len(space::SPACE_2))
+        // Below it, the panel's own gap before the terminal is as much.
+        .pt(len(space::SPACE_1))
+        .text_scale(text::LABEL)
+        .text_color(theme::color(color::INK_MUTED))
+}
+
 impl Workspace {
     /// What changes outside Akyba without telling it, read again on timers: the tracker's tickets,
     /// branches and pull requests, and the servers panes run.
@@ -1888,6 +1907,7 @@ impl Workspace {
             opening_for: None,
             pane_accounts: HashMap::new(),
             limit_offers: LimitOffers::default(),
+            limit_moves: limit_switch::LimitMoves::default(),
             called: HashMap::new(),
             logging_in: HashMap::new(),
             just_logged_in: None,
@@ -2125,8 +2145,8 @@ impl Workspace {
         self.open_settings_on(None, window, cx);
     }
 
-    fn connect_phone(&mut self, _: &ConnectPhone, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_settings_on(Some(settings_view::Section::Phone), window, cx);
+    fn show_devices(&mut self, _: &ShowDevices, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings_on(Some(settings_view::Section::Devices), window, cx);
     }
 
     /// Help's shortcuts and what's new, from the keyboard, the Help menu and the menu bar.
@@ -3606,6 +3626,10 @@ impl Workspace {
     /// for the first pane (`AKYBA_FAKE_LIMIT=Work`, the account that ran out, `agy/Main`, another
     /// agent's, or `Main=90`, how much it used).
     pub fn limit_offer(&self, tab: TabId, cx: &gpui_kit::App) -> Option<LimitOffer> {
+        // It goes on by itself, or has: its strip says that.
+        if self.speaks_of_move(tab) {
+            return None;
+        }
         let now = crate::usage::unix_now();
         if self.limit_offers.dismissed.get(&tab).is_some_and(|until| until.is_none_or(|until| until > now)) {
             return None;
@@ -3694,6 +3718,9 @@ impl Workspace {
     /// limit starts again or the pane's agent does; one for a limit that's near in every pane on
     /// the account, until 95% and then until the limit starts again.
     pub fn put_off_limit(&mut self, tab: TabId, cx: &mut Context<Self>) -> bool {
+        if self.put_move_away(tab, cx) {
+            return true;
+        }
         let Some(offer) = self.limit_offer(tab, cx) else { return false };
         match offer.near {
             Some((whose, limit, mark)) => crate::usage::put_away_at(&whose, &limit, mark, cx),
@@ -3712,6 +3739,7 @@ impl Workspace {
                 continue;
             }
             self.limit_offers.dismissed.remove(tab);
+            self.limit_moves.login_changed(*tab);
             match limits::on_screen(&view.read(cx).terminal().screen_text()) {
                 Some(hit) => self.limit_offers.left_behind.insert(*tab, hit),
                 None => self.limit_offers.left_behind.remove(tab),
@@ -3723,6 +3751,8 @@ impl Workspace {
     fn dismiss_limit_offer(&mut self, tab: TabId, until: Option<i64>, cx: &mut Context<Self>) {
         self.limit_offers.dismissed.insert(tab, until);
         self.limit_offers.choosing = None;
+        // Not now, or in another pane: it doesn't go on by itself after that.
+        self.limit_is_over(tab, cx);
         cx.notify();
     }
 
@@ -5662,6 +5692,17 @@ impl Workspace {
         }
         apply_app_settings(&self.settings, cx);
         cx.notify();
+        // Every window keeps the settings: one with older ones would show them, and write them back
+        // over these with its own next change.
+        let (settings, this) = (self.settings.clone(), cx.weak_entity());
+        cx.defer(move |cx| {
+            for (_, workspace) in all().into_iter().filter(|(_, workspace)| this != *workspace) {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.settings = settings.clone();
+                    cx.notify();
+                });
+            }
+        });
     }
 
     /// Takes the bridge's calls as they come: agents' hooks, and their simulator tools' calls.
@@ -6361,6 +6402,7 @@ impl Workspace {
         if let Some(state) = state {
             view.update(cx, |view, cx| view.hook_state(state, cx));
         }
+        self.hook_of_limit(tab, &call, cx);
         if call.event() == "CwdChanged"
             && let Some(cwd) = call.field("new_cwd").map(PathBuf::from)
         {
@@ -6616,6 +6658,9 @@ impl Workspace {
         match event {
             TerminalViewEvent::Exited => self.forget(tab, window, cx),
             TerminalViewEvent::StateChanged => {
+                if self.heard_of_limit(tab, cx) {
+                    return cx.notify();
+                }
                 // A turn that ends in the pane you're looking at (Akyba in front, the pane focused)
                 // is seen as it ends: grey at once. Seeing it says so again, as idle.
                 if self.tab_state(tab, cx) == AgentState::YourTurn
@@ -6673,12 +6718,14 @@ impl Workspace {
                 }
             }
             TerminalViewEvent::PromptShown => {
+                self.limit_is_over(tab, cx);
                 self.started.remove(&tab);
                 self.program_checked.remove(&tab);
             }
             // Coming back to the window isn't looking at the pane in front (your eyes may go to
             // another one); typing or clicking in it is.
             TerminalViewEvent::Used => {
+                self.saw_move(tab, cx);
                 // A finished turn is seen now: it turns grey, as the ring goes.
                 if let Some(view) = self.terminals.get(&tab) {
                     view.update(cx, akyba_terminal::view::TerminalView::look);
@@ -6839,6 +6886,7 @@ impl Workspace {
         let pane = crate::phone::pane_id(window.window_handle(), tab);
         cx.background_spawn(async move { crate::phone_upload::remove_pane(&pane) }).detach();
         self.called.remove(&tab);
+        self.forget_limit(tab);
         self.terminals.remove(&tab);
         self.accounts.remove(&tab);
         self.pane_accounts.remove(&tab);
@@ -7056,7 +7104,9 @@ impl Workspace {
             pull_request: self.pull_request_of(tab).map(protocol::PullRequest::of),
             checks,
             review_comments: self.review_notes.get(&tab).map_or(0, ReviewNotes::count),
-            limit: offer.take_if(|offer| offer.used.is_none()).map(LimitOffer::for_phone),
+            limit: self
+                .move_for_phone(tab)
+                .or_else(|| offer.take_if(|offer| offer.used.is_none()).map(LimitOffer::for_phone)),
             near_limit: offer.map(LimitOffer::for_phone),
         }
     }
@@ -7978,7 +8028,7 @@ impl Workspace {
                     )
                     .child(self.render_pane_actions(cell, cx)),
             )
-            .children(self.render_limit_offer(cell, cx))
+            .children(self.render_limit_move(cell, cx).or_else(|| self.render_limit_offer(cell, cx)))
             .child(
                 chrome::well()
                     .id(("body", cell_id.key()))
@@ -8078,21 +8128,10 @@ impl Workspace {
         .left_0()
         .size_full();
         Some(
-            div()
-                .relative()
+            limit_strip()
+                // Words end with the header's ✕; an icon stands under it, with no inset.
+                .when(wide, |strip| strip.pr(len(space::SPACE_1)))
                 .child(measure)
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(len(space::SPACE_2))
-                // A strip of its own, under a hairline as the editor's is.
-                .border_t_1()
-                .border_color(chrome::line::inside())
-                .pl(len(space::SPACE_2))
-                .pr(len(space::SPACE_1))
-                .py(len(space::SPACE_1))
-                .text_scale(text::LABEL)
-                .text_color(theme::color(color::INK_MUTED))
                 .child(div().flex_1().min_w_0().flex().flex_col().child(said).children(anew))
                 .children(carry_on)
                 .children(more)
@@ -9192,27 +9231,21 @@ impl Workspace {
         items
     }
 
-    /// Link a Mac…, and what a linked Mac's pane's ⋯ does.
+    /// What a linked Mac's pane's ⋯ does.
     fn remote_actions(root: gpui_kit::Div, linked: bool, cx: &mut Context<Self>) -> gpui_kit::Div {
-        root.offer(
-            linked,
-            cx.listener(|this, _: &LinkMac, window, cx| {
-                this.open_settings_on(Some(settings_view::Section::Machines), window, cx);
-            }),
-        )
-        .offer(linked, cx.listener(|this, _: &RemoteAllow, _, cx| this.answer_remote(true, cx)))
-        .offer(linked, cx.listener(|this, _: &RemoteDeny, _, cx| this.answer_remote(false, cx)))
-        .offer(linked, cx.listener(|this, _: &RemoteMaximize, _, cx| this.toggle_remote_maximized(cx)))
-        .offer(
-            linked,
-            cx.listener(|this, _: &RemoteClose, window, cx| {
-                if let Some((pane, _)) = this.remote_pane.clone() {
-                    this.close_remote(&pane, window, cx);
-                }
-            }),
-        )
-        .offer(linked, cx.listener(|this, _: &RemoteNewGroup, window, cx| this.ask_remote_group(window, cx)))
-        .offer(linked, cx.listener(|this, _: &RemoteNewTerminal, _, cx| this.new_remote_terminal(cx)))
+        root.offer(linked, cx.listener(|this, _: &RemoteAllow, _, cx| this.answer_remote(true, cx)))
+            .offer(linked, cx.listener(|this, _: &RemoteDeny, _, cx| this.answer_remote(false, cx)))
+            .offer(linked, cx.listener(|this, _: &RemoteMaximize, _, cx| this.toggle_remote_maximized(cx)))
+            .offer(
+                linked,
+                cx.listener(|this, _: &RemoteClose, window, cx| {
+                    if let Some((pane, _)) = this.remote_pane.clone() {
+                        this.close_remote(&pane, window, cx);
+                    }
+                }),
+            )
+            .offer(linked, cx.listener(|this, _: &RemoteNewGroup, window, cx| this.ask_remote_group(window, cx)))
+            .offer(linked, cx.listener(|this, _: &RemoteNewTerminal, _, cx| this.new_remote_terminal(cx)))
     }
 
     /// A new terminal in the linked Mac's repo, in the group showing.
@@ -10201,7 +10234,7 @@ impl Render for Workspace {
             .offer(linked, cx.listener(|this, _: &ToggleEditor, _, cx| this.toggle_editor(cx)))
             .offer(linked, cx.listener(|_, _: &OpenProject, window, cx| Self::open_project(window, cx)))
             .offer(linked, cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
-            .offer(linked, cx.listener(Self::connect_phone))
+            .offer(linked, cx.listener(Self::show_devices))
             .offer(linked, cx.listener(|this, _: &SaveFile, _, cx| this.save_file(cx)))
             .offer(
                 linked,

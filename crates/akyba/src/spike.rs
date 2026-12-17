@@ -32,7 +32,7 @@
 //!   `AKYBA_DRAG=270,600:390,600` drags the mouse from one point to the other, a few pixels a frame
 //!   (after `AKYBA_DRAG_AFTER` seconds, else 2);
 //!   `AKYBA_DOUBLE_CLICK=390,600` double-clicks there four seconds in (a divider goes back), and
-//!   `AKYBA_CLICK=390,600` clicks once; `AKYBA_HOVER=390,600` only rests the pointer there.
+//!   `AKYBA_CLICK=390,600` clicks once (`390,600@6;400,300@9` at several places, at those seconds; `390,600@6#2` in the second window alone); `AKYBA_HOVER=390,600` only rests the pointer there.
 //! - `AKYBA_RUN_COMMAND="Start the app"` runs that command from the palette's list, by its name
 //!   (after `AKYBA_RUN_COMMAND_AFTER` seconds, else 1.5); `AKYBA_THEN_COMMAND` runs a second one
 //!   later (`AKYBA_THEN_AFTER`, else 8).
@@ -52,9 +52,7 @@
 //!   first automation there, and pauses it), with "Run in a fresh worktree" on when
 //!   `AKYBA_AUTOMATIONS_FRESH=1`.
 //! - `AKYBA_HELP=1` opens the Help menu; `AKYBA_TAKE_TOUR=1` sends Help → Take the tour.
-//! - `AKYBA_COPY_LINK=1` presses Copy link in Settings → Phone (`AKYBA_TAILNET=acme` stands in a
-//!   tailnet) and prints the link, leaving the clipboard alone; `AKYBA_LINK=akyba://add?…` with
-//!   `AKYBA_LINK_TO=[::1]:7392` pastes it in another spike.
+//! - `AKYBA_LINK=akyba://add?…` with `AKYBA_LINK_TO=[::1]:7392` pastes another spike's link.
 //! - `AKYBA_GH=stand-in` uses the `gh` on the shell's `PATH`, which the run brings itself, and
 //!   `AKYBA_SETUP_RUN=gh` presses its Sign in or Install.
 //! - `AKYBA_GH=ready|signed-out|missing|loading|offline|empty` is what `gh` says in setup's
@@ -83,6 +81,9 @@
 //!   would. `AKYBA_SETTINGS_SECTION=keyboard` opens Settings on that section,
 //!   and `AKYBA_SETTINGS_SEARCH=text` searches it; `AKYBA_ADD_ACCOUNT=claude`
 //!   opens its Add account over it (`AKYBA_FAKE_ACCOUNTS=1` makes up who accounts are logged in as, `=same` one login for all);
+//!   `AKYBA_PLANS=plans.json` reads every account's limits from that file, again whenever Akyba would read
+//!   them (`{"claude/main": [{"label": "Week", "percent": 100}]}`), so a stand-in agent can run out;
+//!   `AKYBA_FAKE_MOVE=looking|background|moving|moved` shows the first pane going on in another account;
 //!   `AKYBA_ACCOUNT_MENU=Work` opens that account's ⋯, `AKYBA_ACCOUNT_CHIP=1` New agent's account chip.
 //!   `AKYBA_CHOICE_OPEN=<id>` opens the dropdown with that id (`appearance`, `automation-agent`);
 //!   `AKYBA_AUTOMATION_MENU=1` opens the selected automation's ⋯.
@@ -100,6 +101,13 @@
 //!   (`AKYBA_REMOTE_PANE=focus|menu|close|open:src/a.ts|changes|repo-menu|issues|waiting|new-agent|start:fix-login` then
 //!   focuses its first pane, opens its ⋯, asks to close it, opens that file in the editor, reviews its first change, opens the repo's ⋯, opens Your issues, opens Waiting for you, opens New agent, or starts named work there); `AKYBA_MACHINE_CARD=1` opens the first linked Mac's card;
 //!   `AKYBA_FAKE_NEARBY=Office:akyba-office.acme.ts.net` lists made-up Macs on the network.
+//! - `AKYBA_FAKE_DEVICES=new|connecting|slow|failed|signed-out|off|left-behind|wants-logs|found|adding|refused|allowed|
+//!   allowed-adding|connected` draws Settings → Devices at that moment with made-up devices (`AKYBA_DEVICES_CODE=1` opens the QR code in its row).
+//! - `AKYBA_CLIPBOARD=file` is what Copy link fills instead of the Mac's clipboard; `AKYBA_PASTE_AFTER=9` types
+//!   what's in it into the field with the keyboard, then Return, at that second.
+//! - `AKYBA_TAILNET_CONTROL=http://127.0.0.1:9000` signs Akyba's Tailscale node in to a stand-in for
+//!   Tailscale's servers on this Mac instead (a debug build with the `tailscale` feature), and visits
+//!   its sign-in page as the person would; `AKYBA_TAILNET=acme` only pretends a tailnet runs.
 //! - `AKYBA_MAXIMIZE_PANE=1` maximises the focused pane, over the grid and the panels.
 //! - `AKYBA_CONFIRM=close|undo` asks, after 2 seconds, what closing the focused pane or undoing its
 //!   agent's last turn would (`undo` only once the agent changed files).
@@ -121,6 +129,7 @@
 //!   seconds (needs the `capture` feature); `AKYBA_QUIT_AFTER` quits after that many seconds. With
 //!   either, `AKYBA_HIDDEN=1` makes the run invisible and silent.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use akyba_core::layout::TabId;
@@ -135,6 +144,35 @@ fn var<T: std::str::FromStr>(name: &str) -> Option<T> {
 /// Whether this run is driven by a script (screenshot or timed quit) rather than a person.
 pub fn is_automated() -> bool {
     std::env::var_os("AKYBA_SCREENSHOT").is_some() || std::env::var_os("AKYBA_QUIT_AFTER").is_some()
+}
+
+/// The windows a spike opened so far, so a click can be for one of them.
+static WINDOWS: AtomicUsize = AtomicUsize::new(0);
+
+/// Takes what was copied, for a spike with a clipboard of its own (`AKYBA_CLIPBOARD=<file>`): the
+/// Mac's is the person's.
+pub fn copied(text: &str) -> bool {
+    let Some(file) = std::env::var_os("AKYBA_CLIPBOARD").filter(|_| is_automated()) else { return false };
+    std::fs::write(file, text).is_ok()
+}
+
+/// Types what that clipboard holds into the field with the keyboard, then Return.
+fn paste(window: &mut Window, cx: &mut Context<Workspace>) {
+    let (Some(file), Some(after)) = (std::env::var_os("AKYBA_CLIPBOARD"), var::<u64>("AKYBA_PASTE_AFTER")) else {
+        return;
+    };
+    cx.spawn_in(window, async move |_, cx| {
+        cx.background_executor().timer(Duration::from_secs(after)).await;
+        let Ok(text) = std::fs::read_to_string(file) else { return };
+        for typed in text.chars().map(String::from).chain(["enter".to_owned()]) {
+            let _ = cx.update(|window, cx| {
+                let key_char = (typed != "enter").then(|| typed.clone());
+                let keystroke = gpui_kit::Keystroke { key: typed, key_char, ..gpui_kit::Keystroke::default() };
+                window.dispatch_keystroke(keystroke, cx);
+            });
+        }
+    })
+    .detach();
 }
 
 /// Whether this run shows nothing at the Mac it runs on: no window, Dock icon or menu bar item, no
@@ -726,23 +764,31 @@ fn input_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
     if let Ok(at) = std::env::var("AKYBA_DOUBLE_CLICK") {
         click(&at, 2, window, cx);
     }
-    if let Ok(at) = std::env::var("AKYBA_CLICK") {
-        click(&at, 1, window, cx);
+    WINDOWS.fetch_add(1, Ordering::Relaxed);
+    paste(window, cx);
+    for at in std::env::var("AKYBA_CLICK").unwrap_or_default().split(';') {
+        click(at, 1, window, cx);
     }
     if let Ok(at) = std::env::var("AKYBA_HOVER") {
         click(&at, 0, window, cx);
     }
 }
 
-/// Rests the pointer at a point, four seconds in, and clicks there `times` times: once (`AKYBA_CLICK=390,600`) or twice, after a drag
+/// Rests the pointer at a point, four seconds in or when it says (`390,600@6`), and clicks there `times` times: once (`AKYBA_CLICK=390,600`) or twice, after a drag
 /// (`AKYBA_DOUBLE_CLICK=390,600`): how a divider's way back to its first place is tried, and what
 /// takes a click where one thing lies over another.
 fn click(at: &str, times: usize, window: &mut Window, cx: &mut Context<Workspace>) {
+    let (at, wanted) = at.split_once('#').map_or((at, None), |(at, which)| (at, which.trim().parse().ok()));
+    if wanted.is_some_and(|wanted: usize| wanted != WINDOWS.load(Ordering::Relaxed)) {
+        return;
+    }
+    let (at, after) = at.split_once('@').unwrap_or((at, "4"));
     let Some((x, y)) = at.split_once(',') else { return };
     let (Ok(x), Ok(y)) = (x.trim().parse::<f32>(), y.trim().parse::<f32>()) else { return };
+    let after = Duration::from_secs(after.trim().parse().unwrap_or(4));
     let position = gpui_kit::point(gpui_kit::px(x), gpui_kit::px(y));
     cx.spawn_in(window, async move |_, cx| {
-        cx.background_executor().timer(Duration::from_millis(4000)).await;
+        cx.background_executor().timer(after).await;
         // The pointer comes to rest there first, as a hand's does, with no button held.
         let _ = cx.update(|window, cx| {
             let event =
@@ -919,9 +965,17 @@ fn draw_unseen<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
     .detach();
 }
 
+/// The windows that asked for their picture: a second one has its own, `shot-2.png`.
+#[cfg(feature = "capture")]
+static TAKEN: AtomicUsize = AtomicUsize::new(0);
+
 #[cfg(feature = "capture")]
 fn capture<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
-    let Ok(path) = std::env::var("AKYBA_SCREENSHOT") else { return };
+    let Ok(mut path) = std::env::var("AKYBA_SCREENSHOT") else { return };
+    let before = TAKEN.fetch_add(1, Ordering::Relaxed);
+    if before > 0 {
+        path = path.replace(".png", &format!("-{}.png", before + 1));
+    }
     let after = var::<u64>("AKYBA_SCREENSHOT_AFTER").unwrap_or(3);
     let handle = window.window_handle();
     cx.spawn(async move |_, cx| {

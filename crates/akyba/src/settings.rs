@@ -75,7 +75,7 @@ pub struct Settings {
     /// A worktree's env files are links to the main checkout's, so every worktree has the same
     /// values (`akyba_core::shared_env`).
     pub share_env_files: bool,
-    /// Phones on the person's Tailscale network may ask to use Akyba (Settings → Phone).
+    /// Phones on the person's Tailscale network may ask to use Akyba (Settings → Devices).
     pub phone: bool,
     /// The panels showing when Akyba last quit or one was shown or hidden; new windows open
     /// with the same.
@@ -85,6 +85,8 @@ pub struct Settings {
     /// Codex shows its status line (model, folder, branch, context, limits) in the sessions Akyba
     /// starts.
     pub codex_status_line: bool,
+    /// An agent stopped by its account's limit carries on by itself in another account.
+    pub switch_at_limit: bool,
     /// Akyba's simulator tools are in the person's own Antigravity setup (`agy mcp add`), so its
     /// agents can drive the pane's simulator; off removes them. On for everyone until they turn it
     /// off (onboarding may ask instead, through `agent_choice::set_antigravity_tools`).
@@ -348,6 +350,7 @@ impl Default for Settings {
             panels: Panels::default(),
             agent: None,
             codex_status_line: false,
+            switch_at_limit: true,
             antigravity_simulator_tools: true,
             antigravity_tools_told: false,
             simulator_tab: false,
@@ -367,6 +370,44 @@ pub fn data_dir() -> Option<PathBuf> {
     }
     let home = std::env::var_os("HOME")?;
     Some(PathBuf::from(home).join("Library/Application Support/Akyba"))
+}
+
+/// Saves a file only this user can read (tokens, the devices allowed), off the main thread. Saves
+/// go one at a time and the newest wins, and each replaces the file whole, so two close together
+/// never leave a mix of both, or half of one.
+pub fn save_private(path: PathBuf, text: String, cx: &gpui_kit::App) {
+    use gpui_kit::AppContext as _;
+    static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static WRITTEN: std::sync::Mutex<std::collections::BTreeMap<PathBuf, u64>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let turn = ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    cx.background_spawn(async move {
+        let mut written = WRITTEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if written.get(&path).is_some_and(|newer| *newer > turn) {
+            return;
+        }
+        match replace_private(&path, &text) {
+            Ok(()) => {
+                written.insert(path, turn);
+            }
+            Err(error) => eprintln!("Settings: couldn't save {}: {error}", path.display()),
+        }
+    })
+    .detach();
+}
+
+fn replace_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let beside = path.with_extension("new");
+    let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&beside)?;
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&beside, path)
 }
 
 fn file() -> Option<PathBuf> {
@@ -460,6 +501,20 @@ pub fn startup_project() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use akyba_design::Appearance;
+
+    #[test]
+    fn a_private_file_is_replaced_whole_and_only_yours() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("akyba-private-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let path = dir.join("phones.json");
+        std::fs::write(&path, "an older, longer file anyone could read").expect("writes");
+        replace_private(&path, "{}").expect("replaces");
+        assert_eq!(std::fs::read_to_string(&path).expect("reads"), "{}");
+        let mode = std::fs::metadata(&path).expect("is there").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn the_one_tracker_chosen_before_becomes_the_list() {

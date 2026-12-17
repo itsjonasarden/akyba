@@ -22,7 +22,7 @@ pub enum FromPhone {
     /// it has, except [`FromPhone::Pair`].
     Hello { token: String },
     /// Asks to be allowed, naming itself; the person at the Mac answers. With the code Settings →
-    /// Phone shows (scanned from its QR code), it's allowed at once; a wrong or old code asks as
+    /// Devices shows (scanned from its QR code), it's allowed at once; a wrong or old code asks as
     /// if there were none.
     Pair {
         name: String,
@@ -31,6 +31,14 @@ pub enum FromPhone {
         /// A phone, or another Mac's Akyba linking to this one; a phone when left out.
         #[serde(default)]
         kind: super::pairing::DeviceKind,
+    },
+    /// Which Mac this is, from another Mac's Akyba once it's let in: the id its own `welcome` gives,
+    /// so a Mac that's linked to and allowed in is known as one; and where it is on the tailnet, so
+    /// one that's allowed in and not linked to isn't offered as another.
+    Machine {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
     },
     /// The panes open on the Mac.
     List,

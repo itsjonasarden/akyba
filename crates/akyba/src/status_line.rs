@@ -87,13 +87,14 @@ fn remember_plan_limits(input: &Value, now: u64) {
     }
 }
 
-/// The plan's limits a status line was handed in the last few minutes, if any was: the main
+/// The plan's limits a status line was handed in the last few minutes, if any was, and when: the main
 /// account's, or those of the added one in `folder`.
-pub fn recent_plan_limits(folder: Option<&Path>, now: u64) -> Option<Vec<akyba_core::usage::Limit>> {
+pub fn recent_plan_limits(folder: Option<&Path>, now: u64) -> Option<(Vec<akyba_core::usage::Limit>, i64)> {
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(plan_limits_path(folder)?).ok()?).ok()?;
     let at = saved.get("at")?.as_u64()?;
     let limits = status_line::plan_limits(&saved);
-    (now.saturating_sub(at) < PLAN_LIMITS_FRESH_FOR && !limits.is_empty()).then_some(limits)
+    let recent = now.saturating_sub(at) < PLAN_LIMITS_FRESH_FOR && !limits.is_empty();
+    recent.then(|| (limits, i64::try_from(at).unwrap_or(0)))
 }
 
 /// Where Akyba keeps each session's share of the plan's session, for the status line.

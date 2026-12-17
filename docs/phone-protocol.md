@@ -23,7 +23,7 @@ While its phone server is on and Akyba's tailnet is running, a Mac advertises `_
 Bonjour, on the local network only (not loopback, not VPN or Tailscale interfaces). The instance
 name is the Mac's name, the port 7377, and the TXT record `host=` the tailnet name to connect to;
 the address Bonjour resolves is never used. It says goodbye when the server or the tailnet stops,
-and when Akyba quits. The QR code in Settings → Phone holds the same as a link:
+and when Akyba quits. The QR code in Settings → Devices holds the same as a link:
 `akyba://add?host=<tailnet name>&port=7377&name=<Mac's name>&code=<pairing code>`, percent-encoded.
 
 ## Pairing
@@ -38,7 +38,7 @@ with `unpaired`. Binary frames are ignored.
 | `{"type":"pair","name","code"}` | with the Mac's pairing code: `paired` + `welcome` + `panes` at once           |
 | `{"type":"pair","name","kind"}` | the same, from another Mac (`kind`: `mac`); see [Machines](#machines)         |
 
-- `code` is optional: the pairing code Settings → Phone shows, in its QR code. It's 16 base32
+- `code` is optional: the pairing code Settings → Devices shows, in its QR code. It's 16 base32
   characters, works for 10 minutes and for one phone, and lives only in the Mac's memory. A matching
   code is the same as the person clicking Allow. A wrong or expired one is ignored and the Mac asks
   as usual; the phone isn't told the code was wrong.
@@ -47,7 +47,8 @@ with `unpaired`. Binary frames are ignored.
 - `welcome` carries `mac`, the Mac's name, and `machine`, which Mac it is (see
   [Machines](#machines)); older Akybas leave `machine` out.
 - One phone asks at a time; another asking meanwhile gets `failed`.
-- Removing the phone on the Mac closes its connection; its token then gets `unpaired`.
+- Removing the phone on the Mac closes its connection; its token then gets `unpaired`. A linked Mac
+  that gets it asks again only when the person there says so.
 
 ## The panes
 
@@ -710,6 +711,10 @@ linked Mac apart from phones; nothing else changes. A linked Mac never sends `re
 }
 ```
 
+- A linked Mac answers `welcome` with `{"type":"machine","id","host"}`: its own id, so a Mac that's
+  both linked to and allowed in is shown once, and its name on the tailnet, left out when it isn't on
+  one, so a Mac that's only allowed in isn't offered a second time. It says them only there, never
+  while asking to be let in; an Akyba before 0.7 doesn't say them, and passes over them.
 - `id` is random, made once and kept in Akyba's data folder: two Macs called the same are still two.
   `model` and `os` are left out when unknown.
 
@@ -870,6 +875,13 @@ for one that starts a new conversation and reads the folder's changes. `to` is e
 ids, as the Mac's Continue in does; the old pane stays as it was. Past 90% of a limit, and past 95%,
 the pane carries `near_limit` instead, the same with `used`, the whole percent used.
 `{"type":"limit_not_now","pane":"3"}` puts either away, as the Mac's Not now does.
+
+At the limit itself, the Mac may go on in another account by itself, in the same pane: its `account`
+changes. Until somebody at the Mac has seen that, the pane carries a `limit` with nobody in `to` whose
+words say it: `from` "Main" and `limit` "weekly limit. Continued in Work", which reads "Main hit its
+weekly limit. Continued in Work." as a phone puts them together; `limit_not_now` takes it away. Phones
+that aren't here get one push for all the panes that moved together, of the kind `failed`, its sealed
+title and words saying the same; its pane is the first of them.
 
 ## Best of N
 

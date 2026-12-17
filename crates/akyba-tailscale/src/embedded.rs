@@ -11,9 +11,13 @@ use super::State;
 
 #[expect(unsafe_code, reason = "libtailscale's C interface, linked by build.rs")]
 unsafe extern "C" {
+    /// Akyba's own addition (scripts/libtailscale/akyba.go).
+    #[link_name = "AkybaKeepLogsHere"]
+    fn keep_logs_here();
     fn tailscale_new() -> c_int;
     fn tailscale_set_dir(sd: c_int, dir: *const c_char) -> c_int;
     fn tailscale_set_hostname(sd: c_int, name: *const c_char) -> c_int;
+    fn tailscale_set_control_url(sd: c_int, url: *const c_char) -> c_int;
     fn tailscale_set_logfd(sd: c_int, fd: c_int) -> c_int;
     fn tailscale_start(sd: c_int) -> c_int;
     fn tailscale_close(sd: c_int) -> c_int;
@@ -21,6 +25,13 @@ unsafe extern "C" {
     fn tailscale_listen(sd: c_int, network: *const c_char, addr: *const c_char, out: *mut c_int) -> c_int;
     fn tailscale_accept(listener: c_int, out: *mut c_int) -> c_int;
     fn tailscale_dial(sd: c_int, network: *const c_char, addr: *const c_char, out: *mut c_int) -> c_int;
+    fn tailscale_loopback(
+        sd: c_int,
+        addr: *mut c_char,
+        addr_len: usize,
+        proxy_password: *mut c_char,
+        local_password: *mut c_char,
+    ) -> c_int;
     fn tailscale_errmsg(sd: c_int, buf: *mut c_char, len: usize) -> c_int;
     fn free(pointer: *mut std::ffi::c_void);
 }
@@ -47,17 +58,26 @@ impl Node {
         std::fs::create_dir_all(state)?;
         let dir = text(&state.to_string_lossy())?;
         let name = text(host_name)?;
-        let log = std::fs::File::create(state.join("tailscale.log"))?;
+        // Its log passes through here on the way to its file, so no sign-in link is ever in it.
+        let log = super::private_log(state)?;
+        let (from_node, to_log) = io::pipe()?;
+        std::thread::Builder::new()
+            .name("akyba-tailscale-log".into())
+            .spawn(move || super::copy_log(from_node, log))?;
         #[expect(unsafe_code, reason = "libtailscale's C interface; the strings outlive the calls")]
         let handle = unsafe {
+            // First: nothing is sent to Tailscale's log server, or said on Akyba's error output.
+            keep_logs_here();
             let handle = tailscale_new();
             tailscale_set_dir(handle, dir.as_ptr());
             tailscale_set_hostname(handle, name.as_ptr());
-            // libtailscale takes the file and writes its log there, not on Akyba's stderr.
-            tailscale_set_logfd(handle, std::os::fd::IntoRawFd::into_raw_fd(log));
+            // libtailscale takes the pipe and writes its log there, not on Akyba's stderr.
+            tailscale_set_logfd(handle, std::os::fd::IntoRawFd::into_raw_fd(to_log));
             handle
         };
         let node = Self { handle };
+        #[cfg(debug_assertions)]
+        node.use_test_control()?;
         #[expect(unsafe_code, reason = "libtailscale's C interface, with the handle it gave")]
         if unsafe { tailscale_start(handle) } != 0 {
             return Err(node.error());
@@ -65,18 +85,72 @@ impl Node {
         Ok(node)
     }
 
+    /// A test's own stand-in for Tailscale's servers (`AKYBA_TAILNET_CONTROL=http://127.0.0.1:9000`),
+    /// so a test never signs in anywhere. Not in a released Akyba.
+    #[cfg(debug_assertions)]
+    fn use_test_control(&self) -> io::Result<()> {
+        let Ok(url) = std::env::var("AKYBA_TAILNET_CONTROL") else { return Ok(()) };
+        let url = text(&url)?;
+        #[expect(unsafe_code, reason = "libtailscale's C interface; the string outlives the call")]
+        unsafe {
+            tailscale_set_control_url(self.handle, url.as_ptr());
+        }
+        Ok(())
+    }
+
     pub fn state(&self) -> State {
+        self.status().map_or(State::Starting, |json| State::from_status(&json))
+    }
+
+    /// Where the person's other Macs that may run Akyba are, on now (`own_macs`).
+    pub fn own_macs(&self) -> Vec<String> {
+        self.status().map(|json| super::own_macs(&json)).unwrap_or_default()
+    }
+
+    /// Tells Tailscale this device is signed out, so it leaves the person's account. libtailscale has
+    /// no call for it, only the local API it serves on loopback behind a password it makes: that's
+    /// opened for this one request, and closes with the node, which the caller does next.
+    pub fn log_out(&self) -> io::Result<()> {
+        let (mut address, mut proxy, mut password) = ([0 as c_char; 64], [0 as c_char; 33], [0 as c_char; 33]);
+        #[expect(unsafe_code, reason = "libtailscale's C interface; it fills buffers of the sizes it asks for")]
+        let opened = unsafe {
+            tailscale_loopback(
+                self.handle,
+                address.as_mut_ptr(),
+                address.len(),
+                proxy.as_mut_ptr(),
+                password.as_mut_ptr(),
+            )
+        };
+        if opened != 0 {
+            return Err(self.error());
+        }
+        let read = |buffer: &[c_char]| {
+            #[expect(unsafe_code, reason = "libtailscale ends each with a nul, and they started as nuls")]
+            unsafe { CStr::from_ptr(buffer.as_ptr()) }.to_string_lossy().into_owned()
+        };
+        super::local_api::log_out(&read(&address), &read(&password))
+    }
+
+    /// Closes the node now, whoever still holds it: what they ask of it then fails.
+    pub fn close(&self) {
+        #[expect(unsafe_code, reason = "libtailscale's C interface; a handle closed twice is only unknown")]
+        unsafe {
+            tailscale_close(self.handle);
+        }
+    }
+
+    fn status(&self) -> Option<String> {
         let mut out: *mut c_char = std::ptr::null_mut();
         #[expect(unsafe_code, reason = "libtailscale's C interface; it hands back a string we free")]
-        let json = unsafe {
+        unsafe {
             if tailscale_status_json(self.handle, &raw mut out) != 0 || out.is_null() {
-                return State::Starting;
+                return None;
             }
             let json = CStr::from_ptr(out).to_string_lossy().into_owned();
             free(out.cast());
-            json
-        };
-        State::from_status(&json)
+            Some(json)
+        }
     }
 
     /// Listens on `port` on the node's addresses: only phones on the person's tailnet reach it.
@@ -121,10 +195,7 @@ impl Node {
 
 impl Drop for Node {
     fn drop(&mut self) {
-        #[expect(unsafe_code, reason = "libtailscale's C interface, with the handle it gave")]
-        unsafe {
-            tailscale_close(self.handle);
-        }
+        self.close();
     }
 }
 

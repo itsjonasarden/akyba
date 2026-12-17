@@ -61,6 +61,7 @@ mod schema_view;
 mod session;
 mod sessions_view;
 mod settings;
+mod settings_devices;
 mod settings_view;
 mod simulator;
 mod simulator_view;
@@ -91,13 +92,13 @@ use gpui_kit::{
 use crate::app_view::AppView;
 use crate::files_view as akyba_files;
 use crate::workspace::{
-    BestOfN, ChooseSimulator, CleanUpWorktrees, CloseTab, CommandPalette, CompareAttempts, ConnectPhone, Copy,
-    CopyRepoPath, CreateRecipe, EditPrBody, EvenOutPanes, GoToFile, LinkMac, NewTab, NextAttention, NextGroup, NextTab,
-    OpenProject, OpenSettings, OpenTicketPicker, Paste, PreviousGroup, PreviousTab, RunCheck, SaveFile, SearchSessions,
-    SendToSeveral, SetUpWorktree, ShowContext, ShowHistory, ShowLineage, ShowPictures, ShowPreview, ShowProblems,
-    ShowPullRequests, ShowRepoInFinder, ShowRoutines, ShowSchema, ShowSimulator, ShowWaiting, ShowWorktrees, SplitDown,
-    SplitRight, StartApp, StartOnIssue, TeachRepo, TextBigger, TextReset, TextSmaller, ToggleEditor, ToggleGridScroll,
-    ToggleMaximize, TogglePullRequests, ToggleSidebar, ToggleTickets,
+    BestOfN, ChooseSimulator, CleanUpWorktrees, CloseTab, CommandPalette, CompareAttempts, Copy, CopyRepoPath,
+    CreateRecipe, EditPrBody, EvenOutPanes, GoToFile, NewTab, NextAttention, NextGroup, NextTab, OpenProject,
+    OpenSettings, OpenTicketPicker, Paste, PreviousGroup, PreviousTab, RunCheck, SaveFile, SearchSessions,
+    SendToSeveral, SetUpWorktree, ShowContext, ShowDevices, ShowHistory, ShowLineage, ShowPictures, ShowPreview,
+    ShowProblems, ShowPullRequests, ShowRepoInFinder, ShowRoutines, ShowSchema, ShowSimulator, ShowWaiting,
+    ShowWorktrees, SplitDown, SplitRight, StartApp, StartOnIssue, TeachRepo, TextBigger, TextReset, TextSmaller,
+    ToggleEditor, ToggleGridScroll, ToggleMaximize, TogglePullRequests, ToggleSidebar, ToggleTickets,
 };
 
 actions!(akyba, [Quit, CheckForUpdates]);
@@ -159,8 +160,7 @@ pub fn menus() -> Vec<Menu> {
         Menu::new("Akyba").items([
             MenuItem::action("Check for Updates…", CheckForUpdates),
             MenuItem::action("Settings…", OpenSettings),
-            MenuItem::action("Connect Phone…", ConnectPhone),
-            MenuItem::action("Link a Mac…", LinkMac),
+            MenuItem::action("Devices…", ShowDevices),
             MenuItem::separator(),
             MenuItem::action("Quit Akyba", Quit),
         ]),

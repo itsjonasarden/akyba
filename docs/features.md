@@ -75,15 +75,25 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   typed in a pane can do that), they share its limits: the card shows them once, as "Main and Work ·
   same login", and Settings → Agents says so, with Log in to give the account its own again. Akyba
   notices a login that changed in a pane within seconds and reads that account's limits afresh.
-- **At a limit**: when Claude Code, Codex or Antigravity stops at its account's limit, its pane says
-  which one and when it resets, and offers to continue (never by itself) in a new pane in the same
-  folder, the pane that stopped staying as it was. Another of the agent's accounts comes first, and
-  resumes the same session when both accounts share their sessions. After those come the other agents
-  you're logged in to that are below 90% of their own limits: they start a new conversation that
-  reads the folder's changes. With nobody left to continue, the pane still says when the limit resets.
-  The same is offered before that, at 90% of a limit and again at 95%: between turns, never in the
-  middle of one, and only with somebody to go to who is below 90%. Not now puts it away in every pane
-  on that account, until 95% and then until the limit resets.
+- **At a limit**: an agent that its account's limit stops at work goes on by itself in another of its
+  accounts, Claude Code and Codex alike: in the same pane, with its name, group and worktree, in the
+  same session, told to go on from where it stopped and to check first what's done. It goes to the
+  account with the most room among those that share their sessions, are logged in as somebody else and
+  are below 90% of their own limits, and never back to one that stopped before that one's limit
+  resets. The pane says so until you've used it ("Main hit its weekly limit. Continued in Work."), one
+  notification tells of all the panes that moved together, and your phone gets it too. An idle agent
+  moves when it's next used. Settings → Agents → Switch accounts at a limit turns it off.
+  It waits while the agent asks you something or you have words in its prompt that aren't sent, and up
+  to two minutes for what it runs in the background, which stops when it moves. Akyba reads the plan
+  first, so a rate limit that passes, an outage, an API key or a spending cap moves nothing, and it never
+  turns on paid extra usage.
+- **Carry on elsewhere yourself**: at 90% of a limit and again at 95%, between turns and never in the
+  middle of one, a pane offers to continue in a new pane in the same folder, the old one staying as it
+  was. The same is offered at the limit when there's no account to move to by itself, with when it
+  resets. Another of the agent's accounts comes first, and resumes the same session when both share
+  their sessions. After those come the other agents you're logged in to that are below 90% of their own
+  limits: they start a new conversation that reads the folder's changes, so that's always yours to
+  pick. Not now puts it away in every pane on that account, until 95% and then until the limit resets.
 - **Send to several agents** (the arrow beside New agent): one message, typed into every pane you
   pick. Panes with an agent are picked to begin with; a pane with only a shell starts your agent with
   it, and a busy one (a server, a build) is left alone.
@@ -337,15 +347,37 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 
 <img src="images/database.png" alt="The database diagram, grouped by schema file" width="640" />
 
-## Phone (optional)
+## Devices (optional)
 
-Turn it on in Settings → Phone (or Akyba → Connect Phone…), and Akyba on your phone reaches this Mac
-through Akyba's own Tailscale, signed in to your account, apart from any Tailscale the Mac already
-runs. The phone has Tailscale built in too, with no Tailscale app to install: Add a Mac signs it in
-once, in the browser, with the same account, and then lists the Macs on your tailnet that have
-phones on, wherever the phone is. A phone asks once; Akyba asks you, and you allow it or not. Or
-scan the QR code in Settings → Phone with Scan code in Add a Mac: it adds this Mac and lets the
-phone in without asking. Its code works for ten minutes and one phone, and is kept only in memory.
+Settings → Devices (or Akyba → Devices…) connects this Mac with your iPhone, iPad and other Macs. Press
+Connect once on each Mac: it opens the browser to sign in to Tailscale and goes on by itself. Akyba has
+its own Tailscale built in, apart from any Tailscale the Mac already runs, and your devices meet on your
+account there, so use the same account on every device.
+
+- **Found on your account**: your other Macs that run Akyba show up by themselves, wherever they are,
+  with Add. Only Macs signed in as you are listed, never somebody else's on a shared network. Add asks
+  the other Mac, where you press Allow once.
+- **Wants to connect**: a device asking to be let in, with Don't allow and Allow, here and in a dialog.
+  The question says what kind of device asks and the name it calls itself.
+- **Your devices**: every Mac linked here and every iPhone, iPad and Mac allowed in, each once: here now,
+  with what its agents do, or when it was last here. Remove asks first, and for a Mac that's both it
+  does both: its agents leave this Mac and it stops seeing this Mac's. A Mac that's only allowed in
+  has Add as well, to see its agents here too.
+- **Add another**: a QR code for an iPhone or iPad, or a link to paste on another Mac. Both let one
+  device in without pressing Allow, work for ten minutes, and are kept only in memory.
+
+The account is at the foot of the page, with Sign out. It takes this Mac off your Tailscale account; if
+Tailscale can't be reached, the page says how to finish there by hand.
+
+Akyba's Tailscale sends no logs to Tailscale. A company's network can be set to take only devices that
+do; the page then says so, and you sign out to use another account.
+
+### On your phone
+
+The phone has Tailscale built in too, with no Tailscale app to install: Add a Mac signs it in once, in
+the browser, with the same account, and then lists your Macs that are connected, wherever the phone is.
+A phone asks once; Akyba asks you, and you allow it or not. Or scan the QR code in Settings → Devices
+with Scan code in Add a Mac: it adds this Mac and lets the phone in without asking.
 When an agent needs you, the phone hears it even while the app is closed: notifications reach its
 lock screen through Akyba's relay, which carries them sealed, so it can't read them. An allowed phone sees the
 repositories and panes of every window, what each agent waits for, and what each pane's header shows (its
@@ -356,7 +388,7 @@ words sealed so only the phone reads them, and a Live Activity on the Lock Scree
 Island counts the agents that need you, work and have their turn. While a phone has a pane open,
 the agent draws for the phone's width, and the pane shows a
 phone mark here; when the phone goes to the background or closes it, the pane is the Mac's size again.
-Removing a phone (Settings → Phone) asks first, as the phone does when it removes a Mac.
+Removing a phone (Settings → Devices) asks first, as the phone does when it removes a Mac.
 
 The phone's paperclip, beside a pane's message box, attaches anything: Photos (several at once),
 Camera, or Files (a PDF, a spreadsheet, a zip, several at once); a file dragged onto the pane from
@@ -369,11 +401,10 @@ other file's path to read. Files go up to 100 MB,
 videos up to 500 MB; past that the chip turns red and says so. On the Mac nothing changes: dropping
 any file on a terminal already types its path.
 
-## Other Macs (optional)
+### Your other Macs
 
 Run Akyba on more than one Mac (an always-on Mac without a monitor, say) and see them all from
-one: Settings → Other Macs (or Akyba → Link a Mac…) adds a Mac by the link its Settings → Phone
-shows, or picks one Akyba finds on the same network. The other Mac's repositories join the tab row
+one: add each in Settings → Devices. The other Mac's repositories join the tab row
 after this Mac's, behind a divider and the Mac's name; the same repository on two Macs shows once
 in each group. When that Mac goes away, the repository you're in keeps its tab, faint with a moon,
 until the Mac is back or you leave it. Its panes are live terminals here, sized for this Mac while they show, each marked
