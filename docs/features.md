@@ -247,7 +247,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   their paths on the clipboard.
 - **The review**: one line says what it is, the branch and what it's measured against, how many
   files and lines changed. Each file's header stays at the top while its lines scroll, with Stage
-  (for uncommitted work) and Open. Its ⋯ has unified or side by side (⌥⌘U), fold all files (⌥⌘[),
+  (for uncommitted work; Unstage once all of the file is staged) and Open. Its ⋯ has unified or side by side (⌥⌘U), fold all files (⌥⌘[),
   fill the window (⇧⌘↩), next change (↓) and next file (⇧↓), comment on the line (C) and close (Esc).
 - **Comments for the agent**: the + in a line's gutter (or C, or a selection of lines) takes a
   comment, as in a pull request review; each shows under its line, ruled in blue, to edit or delete.

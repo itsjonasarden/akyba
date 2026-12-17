@@ -89,6 +89,8 @@ pub struct ReviewComments {
     asked: std::collections::HashMap<String, Vec<Asked>>,
     /// When they were last read, so a busy agent doesn't have its transcripts read every second.
     asked_at: Option<std::time::Instant>,
+    /// How much of each changed file is staged, relative to `repo`: a staged one offers Unstage.
+    staging: std::collections::HashMap<String, git::Staged>,
     written: Vec<Written>,
     writing: Option<Writing>,
     next: u64,
@@ -110,6 +112,7 @@ impl ReviewComments {
             said: None,
             asked: std::collections::HashMap::new(),
             asked_at: None,
+            staging: std::collections::HashMap::new(),
             written: Vec::new(),
             writing: None,
             next: 0,
@@ -163,6 +166,31 @@ impl ReviewComments {
             });
         })
         .detach();
+    }
+
+    /// Reads how much of each changed file is staged, off the main thread.
+    pub fn read_staged(&mut self, cx: &mut Context<Self>) {
+        if self.linked.is_some() || !self.stages() {
+            return;
+        }
+        let repo = self.repo.clone();
+        cx.spawn(async move |this, cx| {
+            let changes = cx.background_spawn(async move { git::changes(&repo) }).await;
+            let staging: std::collections::HashMap<String, git::Staged> =
+                changes.into_iter().map(|change| (change.path, change.staged)).collect();
+            let _ = this.update(cx, |this, cx| {
+                if this.staging != staging {
+                    this.staging = staging;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Whether all of `path`'s changes are staged, so its header offers Unstage rather than Stage.
+    pub fn all_staged(&self, path: &str) -> bool {
+        self.staging.get(path) == Some(&git::Staged::Yes)
     }
 
     /// For a file's header: the last prompt that changed it, all of them on hover.
@@ -626,29 +654,35 @@ impl ReviewComments {
         )
     }
 
-    /// Stages all of `path`'s changes, off the main thread.
-    pub fn stage_file(&mut self, path: &str, cx: &mut Context<Self>) {
+    /// Stages all of `path`'s changes, off the main thread; `on: false` unstages them again.
+    pub fn stage_file(&mut self, path: &str, on: bool, cx: &mut Context<Self>) {
+        let (done_word, verb) = if on { ("Staged", "stage") } else { ("Unstaged", "unstage") };
         // Another Mac's is staged there; the review follows when its git state comes back.
         if let Some((machine, root)) = self.linked.clone() {
-            let stage = akyba_core::phone::protocol::FromPhone::Stage { root, paths: vec![path.to_owned()], on: true };
+            let stage = akyba_core::phone::protocol::FromPhone::Stage { root, paths: vec![path.to_owned()], on };
             crate::machines::tell(machine, &stage, cx);
-            self.said = Some(Ok(format!("Staged {path}.")));
+            self.said = Some(Ok(format!("{done_word} {path}.")));
             cx.notify();
             return;
         }
         let (repo, path) = (self.repo.clone(), path.to_owned());
         cx.spawn(async move |this, cx| {
             let staged = path.clone();
-            let done = cx.background_spawn(async move { git::stage(&repo, &[staged]) }).await;
+            let done = cx
+                .background_spawn(async move {
+                    if on { git::stage(&repo, &[staged]) } else { git::unstage(&repo, &[staged]) }
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 this.said = Some(match done {
-                    Ok(()) => Ok(format!("Staged {path}.")),
+                    Ok(()) => Ok(format!("{done_word} {path}.")),
                     Err(problem) => {
                         let name = path.rsplit('/').next().unwrap_or(&path);
-                        Err(format!("Couldn't stage {name}: {problem}."))
+                        Err(format!("Couldn't {verb} {name}: {problem}."))
                     }
                 });
                 this.reverted = None;
+                this.read_staged(cx);
                 cx.emit(Touched { repo: this.repo.clone() });
                 cx.notify();
             });

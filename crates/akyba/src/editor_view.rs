@@ -1108,7 +1108,10 @@ impl EditorView {
             review.comments = Some((comments, [sent, touched]));
         }
         if let Some((comments, _)) = &review.comments {
-            comments.update(cx, ReviewComments::read_prompts);
+            comments.update(cx, |comments, cx| {
+                comments.read_prompts(cx);
+                comments.read_staged(cx);
+            });
         }
     }
 
@@ -1297,7 +1300,10 @@ impl EditorView {
             review.take(files, cx);
             // An agent at work: what it was asked may have grown too.
             if let Some((comments, _)) = &review.comments {
-                comments.update(cx, ReviewComments::read_prompts);
+                comments.update(cx, |comments, cx| {
+                    comments.read_prompts(cx);
+                    comments.read_staged(cx);
+                });
             }
         }
     }
@@ -2116,7 +2122,7 @@ impl EditorView {
 }
 
 /// A file's header in a review: its folder quiet and its name in ink, what changed, and its own
-/// actions at the end, Stage (for work not committed yet) and Open.
+/// actions at the end, Stage or Unstage (for work not committed yet) and Open.
 fn render_file_header(
     file: &DiffFile,
     comments: Option<&Entity<ReviewComments>>,
@@ -2138,11 +2144,13 @@ fn render_file_header(
             .hover(|style| style.text_color(theme::color(color::INK)))
             .child(words)
     };
+    // A file staged whole offers Unstage; one staged in part offers Stage, for the rest.
     let stage = comments.filter(|comments| comments.read(cx).stages()).map(|comments| {
+        let on = !comments.read(cx).all_staged(&path);
         let (comments, staged) = (comments.clone(), path.clone());
-        quiet("review-stage", "Stage")
+        quiet(if on { "review-stage" } else { "review-unstage" }, if on { "Stage" } else { "Unstage" })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, _, cx| comments.update(cx, |comments, cx| comments.stage_file(&staged, cx)))
+            .on_click(move |_, _, cx| comments.update(cx, |comments, cx| comments.stage_file(&staged, on, cx)))
     });
     let asked = comments.and_then(|comments| comments.read(cx).render_asked(&path));
     let opened = path.clone();
