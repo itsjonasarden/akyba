@@ -63,6 +63,14 @@ pub struct ConversationView {
     file: Option<(PathBuf, Agent)>,
     /// The pictures in its turns, by id, as far as they've been read.
     pictures: HashMap<String, Shown>,
+    /// The agent's screen shown in place, while it waits on one nothing here can read: its first
+    /// line, which names the step once it folds.
+    screen: Option<String>,
+    /// Screens shown in place before, folded into one line each after the turns they came after.
+    folded: Vec<(usize, String)>,
+    /// The answers offered now, and the one the arrow keys are on.
+    offered: Vec<protocol::Choice>,
+    highlight: usize,
     following: Option<Task<()>>,
     _composer: Subscription,
 }
@@ -115,6 +123,10 @@ impl ConversationView {
             attached: Vec::new(),
             file: None,
             pictures: HashMap::new(),
+            screen: None,
+            folded: Vec::new(),
+            offered: Vec::new(),
+            highlight: 0,
             following: None,
             _composer: subscription,
         }
@@ -169,6 +181,49 @@ impl ConversationView {
     /// The message box, for focusing: conversation mode gives it the keys when the pane has focus.
     pub fn composer_focus(&self, cx: &gpui_kit::App) -> FocusHandle {
         self.composer.read(cx).focus_handle(cx)
+    }
+
+    /// Whether the agent's screen shows in place, taking the keys it's given.
+    pub fn shows_screen(&self) -> bool {
+        self.screen.is_some()
+    }
+
+    /// Keeps up with what's asked: the answers the arrow keys move through, and a screen shown in
+    /// place, which takes the keys as it appears and folds into a step when the agent moves on.
+    fn follow_ask(&mut self, ask: &Ask, window: &mut Window, cx: &mut Context<Self>) {
+        let offered = match ask {
+            Ask::Permission { choices, .. } | Ask::Question { choices, .. } => choices.clone(),
+            _ => Vec::new(),
+        };
+        if offered != self.offered {
+            self.offered = offered;
+            self.highlight = 0;
+        }
+        let Some(terminal) = self.terminal().cloned() else { return };
+        if *ask == Ask::Terminal {
+            let first = terminal
+                .read(cx)
+                .terminal()
+                .screen_text()
+                .into_iter()
+                .map(|line| line.trim().to_owned())
+                .find(|line| !line.is_empty())
+                .unwrap_or_default();
+            if self.screen.is_none() {
+                self.scroll.scroll_to_bottom();
+                if self.composer_focus(cx).contains_focused(window, cx) {
+                    let focus = terminal.focus_handle(cx);
+                    cx.defer_in(window, move |_, window, cx| window.focus(&focus, cx));
+                }
+            }
+            self.screen = Some(first);
+        } else if let Some(first) = self.screen.take() {
+            self.folded.push((self.turns.len(), first));
+            if terminal.focus_handle(cx).contains_focused(window, cx) {
+                let focus = self.composer_focus(cx);
+                cx.defer_in(window, move |_, window, cx| window.focus(&focus, cx));
+            }
+        }
     }
 
     fn terminal(&self) -> Option<&Entity<TerminalView>> {
@@ -268,13 +323,6 @@ impl ConversationView {
         }
     }
 
-    /// Shows the pane's terminal instead (its ⋯, ⌥⌘T).
-    fn show_terminal(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((tab, _, workspace)) = &self.pane else { return };
-        let tab = *tab;
-        let _ = workspace.update(cx, |workspace, cx| workspace.switch_view(tab, window, cx));
-    }
-
     fn ask(&self, cx: &gpui_kit::App) -> Ask {
         let Some((tab, _, workspace)) = &self.pane else { return Ask::Nothing };
         workspace.upgrade().map_or(Ask::Nothing, |workspace| workspace.read(cx).conversation_ask(*tab, cx))
@@ -337,9 +385,10 @@ impl Reader {
 }
 
 impl Render for ConversationView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.read_pictures(cx);
         let ask = self.ask(cx);
+        self.follow_ask(&ask, window, cx);
         let working = self.state(cx) == AgentState::Working;
         div()
             .id("conversation")
@@ -350,6 +399,25 @@ impl Render for ConversationView {
             // Files dropped from Finder or a screenshot tool go with the next message, as a
             // terminal pane types them in; the pane lights up while they're over it.
             .drag_over::<gpui_kit::ExternalPaths>(|style, _, _, _| style.bg(theme::tone(tone::HOVER)))
+            // With answers offered and nothing written, ↑ and ↓ move between them and Return picks.
+            .capture_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
+                if this.offered.is_empty() || !this.composer.read(cx).value().is_empty() {
+                    return;
+                }
+                let last = this.offered.len() - 1;
+                match event.keystroke.key.as_str() {
+                    "up" => this.highlight = this.highlight.saturating_sub(1),
+                    "down" => this.highlight = (this.highlight + 1).min(last),
+                    "enter" => {
+                        let choice = this.offered[this.highlight.min(last)].clone();
+                        let saying_no = choice.label.to_lowercase().starts_with("no");
+                        this.answer(Some(&choice.key), !saying_no, window, cx);
+                    }
+                    _ => return,
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }))
             .on_drop(cx.listener(|this, dropped: &gpui_kit::ExternalPaths, window, cx| {
                 this.attached.extend(dropped.paths().iter().cloned());
                 this.composer.update(cx, |composer, cx| composer.focus(window, cx));
@@ -357,7 +425,7 @@ impl Render for ConversationView {
                 cx.notify();
             }))
             .child(self.render_turns(cx))
-            .children(Self::render_ask(ask, cx))
+            .children(self.render_ask(ask, cx))
             .child(self.render_composer(working, cx))
     }
 }
@@ -374,6 +442,8 @@ enum Shown {
 
 /// How tall a picture shows in a turn, as the phone's are.
 const PICTURE_HEIGHT: f32 = 96.; // off-scale: a thumbnail, not a control
+/// How tall the agent's screen shows in place: room for a login page or a menu of its own.
+const SCREEN_HEIGHT: f32 = 320.; // off-scale: about sixteen terminal lines, not a control
 /// How much wider than tall a picture's box is; the picture fits inside it, whatever its shape.
 const PICTURE_WIDEST: f32 = 1.6;
 
@@ -485,7 +555,11 @@ impl ConversationView {
                 })),
             ));
         }
+        let mut folded = self.folded.iter().peekable();
         for group in &groups[from..] {
+            while let Some((_, first)) = folded.next_if(|(after, _)| *after <= group.turns.start) {
+                column = column.child(folded_screen(first));
+            }
             let turns = &self.turns[group.turns.clone()];
             column = column.child(match group.kind {
                 GroupKind::You => you_turn(&turns[0], self.render_pictures(&turns[0].images, cx)),
@@ -493,7 +567,20 @@ impl ConversationView {
                 GroupKind::Steps => self.render_steps(turns, cx),
             });
         }
-        if groups.is_empty() {
+        for (_, first) in folded {
+            column = column.child(folded_screen(first));
+        }
+        // The agent's screen, live and in place: it takes keys and clicks once clicked into.
+        if let (Some(_), Some(terminal)) = (&self.screen, self.terminal()) {
+            column = column.child(
+                chrome::ringed_panel(chrome::glow_color(shadow::GLOW_NEEDS_YOU))
+                    .h(px(SCREEN_HEIGHT))
+                    .flex_none()
+                    .p(len(space::SPACE_2))
+                    .child(terminal.clone()),
+            );
+        }
+        if groups.is_empty() && self.screen.is_none() {
             let words =
                 if self.read { "Nothing said yet. Write to the agent below." } else { "Reading the conversation…" };
             column =
@@ -624,12 +711,13 @@ impl ConversationView {
 
     /// What the agent asks of you, in an orange ring as a pane that needs you has: its answers in
     /// its words, Yes and No for a permission whose answers couldn't be read, a question answered
-    /// in the message box, a failed turn with Try again, or what only the terminal can show.
-    fn render_ask(ask: Ask, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// in the message box, or a failed turn with Try again. A screen nothing here can read shows in place in the turns.
+    fn render_ask(&self, ask: Ask, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (ring, body): (_, AnyElement) = match ask {
-            Ask::Nothing => return None,
+            // A screen nothing here can read shows in place in the turns, not here.
+            Ask::Nothing | Ask::Terminal => return None,
             Ask::Permission { text, choices } | Ask::Question { text, choices } if !choices.is_empty() => {
-                (shadow::GLOW_NEEDS_YOU, Self::render_answers(&text, &choices, cx))
+                (shadow::GLOW_NEEDS_YOU, self.render_answers(&text, &choices, cx))
             }
             Ask::Permission { text, .. } => {
                 let yes = chrome::button("answer-yes", "Yes", false)
@@ -676,22 +764,6 @@ impl ConversationView {
                         .into_any_element(),
                 )
             }
-            Ask::Terminal => {
-                let show = chrome::button("show-terminal", "Show terminal", true)
-                    .tooltip(chrome::tip_for("Show the terminal", crate::workspace::SwitchPaneView))
-                    .on_click(cx.listener(|this, _, window, cx| this.show_terminal(window, cx)));
-                (
-                    shadow::GLOW_NEEDS_YOU,
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(len(space::SPACE_3))
-                        .child(asked("This needs the terminal.".to_owned()))
-                        .child(show)
-                        .into_any_element(),
-                )
-            }
         };
         // As tall as what it asks, under the conversation.
         Some(
@@ -705,7 +777,7 @@ impl ConversationView {
     }
 
     /// The question, then one answer a row in the agent's words.
-    fn render_answers(text: &str, choices: &[protocol::Choice], cx: &mut Context<Self>) -> AnyElement {
+    fn render_answers(&self, text: &str, choices: &[protocol::Choice], cx: &mut Context<Self>) -> AnyElement {
         let mut rows = div().flex().flex_col().gap(len(space::SPACE_1));
         for (index, choice) in choices.iter().enumerate() {
             let key = choice.key.clone();
@@ -713,6 +785,8 @@ impl ConversationView {
             rows = rows.child(
                 chrome::button(("answer", index as u64), choice.label.clone(), false)
                     .w_full()
+                    // The one ↑ and ↓ are on carries the keyboard's ink outline.
+                    .when(index == self.highlight, |row| row.child(chrome::notice_outline(chrome::keyboard_ring())))
                     .on_click(cx.listener(move |this, _, window, cx| this.answer(Some(&key), !saying_no, window, cx))),
             );
         }
@@ -827,6 +901,27 @@ fn answer(turn: &Turn) -> AnyElement {
     .text_scale(text::BODY)
     .text_color(theme::color(color::INK_BODY))
     .into_any_element()
+}
+
+/// A screen shown in place before, folded into a step: its first line.
+fn folded_screen(first: &str) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(len(space::SPACE_2))
+        .min_w_0()
+        .child(chrome::icon("square-terminal", icon::SM, theme::color(color::INK_FAINT)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_family(akyba_design::font::MONO)
+                .text_scale(text::META)
+                .text_color(theme::color(color::INK_MUTED))
+                .child(first.to_owned()),
+        )
+        .into_any_element()
 }
 
 /// What's asked, in the ink and weight of a name.

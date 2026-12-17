@@ -126,7 +126,8 @@ pub enum Ask {
     Question { text: String, choices: Vec<protocol::Choice> },
     /// The turn failed: what went wrong, and a way to try again.
     Failed(String),
-    /// It waits for something only its terminal shows (a login, a menu of its own).
+    /// It waits on a screen nothing here can read (a login page, a menu of its own): that screen
+    /// shows in place, live, in the conversation.
     Terminal,
 }
 

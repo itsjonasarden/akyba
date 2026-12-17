@@ -4776,10 +4776,18 @@ impl Workspace {
         let Some(view) = self.terminals.get(&tab) else { return Ask::Nothing };
         let view = view.read(cx);
         let (needs_you, failed) = (view.state == AgentState::NeedsYou, view.state == AgentState::Error);
-        if !needs_you && !failed {
-            return Ask::Nothing;
-        }
         let screen = view.terminal().screen_text();
+        // A picker the agent draws while it waits for your next message (/model, a selection list)
+        // is answered the same way, from its own words.
+        if !needs_you && !failed {
+            return akyba_core::choices::selector(&screen).map_or(Ask::Nothing, |(text, choices)| Ask::Question {
+                text,
+                choices: choices
+                    .into_iter()
+                    .map(|choice| akyba_core::phone::protocol::Choice { key: choice.key, label: choice.label })
+                    .collect(),
+            });
+        }
         let waiting = akyba_core::phone::protocol::Waiting::for_pane(self.waits.get(&tab), needs_you, &screen);
         ask(waiting, needs_you, failed)
     }
@@ -4840,7 +4848,8 @@ impl Workspace {
                 self.conversations.insert(tab, view.clone());
                 view
             };
-            if terminal.focus_handle(cx).contains_focused(window, cx) {
+            // A screen shown in place in the conversation keeps the keys it was given.
+            if terminal.focus_handle(cx).contains_focused(window, cx) && !view.read(cx).shows_screen() {
                 focus = Some(view.read(cx).composer_focus(cx));
             }
         }

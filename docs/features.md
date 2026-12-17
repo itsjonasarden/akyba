@@ -49,10 +49,11 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   the agent's answers in Markdown (selectable), the pictures in a turn (a click opens one), and its steps as one quiet line each (a file read,
   an edit with the lines it adds and removes, a command), the first of a long run folded behind
   "N earlier steps"; a click on a step with output or a diff opens it. A long session opens at its
-  end, with Show earlier. Under it, what the agent asks: a permission or a question with its own
-  answers as buttons (Yes and No when none can be read), a failed turn with Try again, or, when it
-  waits on something only its terminal shows (a login, a menu of its own), a line that says so with
-  Show terminal. The message box types into the terminal: Return sends, Shift-Return starts a new
+  end, with Show earlier. Under it, what the agent asks: a permission, a question or a picker it draws (/model, trust this
+  folder, a selection list) as its own answers, one per row, which ↑, ↓ and Return pick too (Yes and
+  No when none can be read), or a failed turn with Try again. A screen nothing can read (a login
+  page, a menu of its own) shows in place in the conversation, live: click into it to type, and it
+  folds into a one-line step once the agent moves on. The message box types into the terminal: Return sends, Shift-Return starts a new
   line, the paperclip attaches files (a picture is attached as the agent attaches a pasted one), and
   while the agent works an empty box has Stop. Files dropped on the pane go with the next message. The terminal keeps running underneath, and the pane's
   rings, states and counts are the same in both. One setting for every pane and every agent
