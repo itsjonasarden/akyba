@@ -1706,7 +1706,8 @@ pub fn group_list(header: impl IntoElement, rows: Option<Vec<gpui_kit::Stateful<
             .id("groups")
             .flex()
             .flex_col()
-            .gap(len(space::SPACE_0))
+            // Apart enough that a picked row and the one under the pointer never touch.
+            .gap(len(space::SPACE_1))
             .max_h(px(akyba_design::size::ROW * 8.))
             .overflow_y_scroll()
             .children(rows)
