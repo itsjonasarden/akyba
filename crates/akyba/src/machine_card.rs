@@ -153,9 +153,6 @@ fn line(
     // Words are ink in light mode, a mark beside them carrying the colour; in dark they take it.
     let value_ink = if crate::theme::marks_only() { ink(1.) } else { tint.unwrap_or_else(|| ink(1.)) };
     let height = px(text::LABEL.line_height);
-    // The battery's row takes no mark: its icon says where its power comes from, and a low one
-    // is orange in dark mode alone (Jonas's call).
-    let battery = label == "Battery";
     // Each part in a box one line tall, tops together: the detail moved down to the label's
     // baseline, as its smaller type sets its own higher in the box.
     div()
@@ -186,7 +183,7 @@ fn line(
                 .text_color(value_ink)
                 // A level's colour as a mark before the words, in light mode, for a reading with no
                 // icon to carry it; centred on the capitals, hanging beside the value.
-                .children(tint.filter(|_| crate::theme::marks_only() && icon.is_none() && !battery).map(|tint| {
+                .children(tint.filter(|_| crate::theme::marks_only() && icon.is_none()).map(|tint| {
                     div()
                         .absolute()
                         .top(set.caps_centre - px(3.))
