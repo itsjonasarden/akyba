@@ -763,13 +763,16 @@ pub fn ask_name(
         let field = div()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .pb(len(space::SPACE_2))
-                    .text_scale(text::LABEL)
-                    .text_color(theme::color(color::INK_MUTED))
-                    .child(note.clone()),
-            )
+            // Without a sentence the field sits right under the title.
+            .when(!note.is_empty(), |field| {
+                field.child(
+                    div()
+                        .pb(len(space::SPACE_2))
+                        .text_scale(text::LABEL)
+                        .text_color(theme::color(color::INK_MUTED))
+                        .child(note.clone()),
+                )
+            })
             .child(crate::chrome::input(&input))
             .children(wrong.map(|why| chrome::problem(why).pt(len(space::SPACE_2)).text_scale(text::LABEL)));
         let content = chrome::over_buttons(
