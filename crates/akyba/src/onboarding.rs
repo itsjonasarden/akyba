@@ -411,7 +411,34 @@ impl Setup {
                 PaneView::Terminal,
                 // The panel has no padding at its foot: the picture's is deeper there, so its box sits as far
                 // from the bottom edge as from the sides.
-                div().size_full().p(len(space::SPACE_2)).pb(len(space::SPACE_3)).children(terminal).into_any_element(),
+                {
+                    // Whole lines only, the last one on the foot: its status line ends as far from the
+                    // card's foot as the message box does beside it, what's left over goes above.
+                    let room = VIEW_CARD_HEIGHT - space::SPACE_1 - space::SPACE_2 - space::SPACE_3;
+                    let line = terminal.as_ref().and_then(|terminal| terminal.read(cx).line_height());
+                    let height = line.map(|line| {
+                        let line = f32::from(line);
+                        (room / line).floor() * line
+                    });
+                    div()
+                        .size_full()
+                        .p(len(space::SPACE_2))
+                        .pb(len(space::SPACE_3))
+                        .flex()
+                        .flex_col()
+                        .justify_end()
+                        .child(
+                            div()
+                                .w_full()
+                                .flex_none()
+                                .map(|lines| match height {
+                                    Some(height) => lines.h(px(height)),
+                                    None => lines.h_full(),
+                                })
+                                .children(terminal),
+                        )
+                        .into_any_element()
+                },
                 cx,
             ))
             .child(card(
