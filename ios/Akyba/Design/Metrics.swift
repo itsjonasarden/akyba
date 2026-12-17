@@ -36,6 +36,8 @@ enum Size {
     static let readableWidth: CGFloat = 720
     /// The widest a sheet grows on an iPad, centred and flush with the bottom of the screen.
     static let sheetWidth: CGFloat = 560
+    /// A sheet as a card in the middle of an iPad.
+    static let sheetCardWidth: CGFloat = 600
     /// The widest a screen's one message runs on an iPad before it wraps.
     static let messageWidth: CGFloat = 440
     /// The tour's card on an iPad: as wide as the cards in its list, which it's mostly about.

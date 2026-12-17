@@ -109,6 +109,9 @@ private final class SheetPanel<Sheet: View>: Identifiable {
 /// surface, its fill running on under the home indicator.
 private struct SheetFrame<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// An iPad at full or most of its width shows a sheet as a card in the middle, as iPad apps do;
+    /// a phone, Slide Over and a narrow split keep it at the bottom.
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let open: Bool
     let tall: Bool
     let grabber: Bool
@@ -140,7 +143,9 @@ private struct SheetFrame<Content: View>: View {
             // carry it off before the dimming is gone.
             let full = left?.full ?? root.size.height
             let below = left?.below ?? root.safeAreaInsets.bottom
-            let room = full * Self.most - (grabber ? Grabber.height : 0)
+            let card = sizeClass == .regular
+            // A card goes up to most of the screen too, but no taller than a long list reads well.
+            let room = (card ? min(full * Self.most, 760) : full * Self.most) - (card ? Size.target : grabber ? Grabber.height : 0)
             // A pane beside an iPad's list starts where the list ends: its sheet dims the list too,
             // and stands in the middle of the screen, as one the list opens does.
             // A sideways phone starts in from its edge too, for the Dynamic Island: that isn't a list.
@@ -154,20 +159,28 @@ private struct SheetFrame<Content: View>: View {
                     .accessibilityLabel(Text("Close"))
                     .accessibilityAddTraits(.isButton)
                 VStack(spacing: 0) {
-                    if grabber { Grabber() }
+                    if card {
+                        // A card has no grabber: its ✕, a tap beside it or a swipe down closes it.
+                        CloseBar(close: close)
+                    } else if grabber {
+                        Grabber()
+                    }
                     holding(room: room)
                 }
-                .modifier(SheetSurface())
+                .modifier(SheetSurface(card: card))
+                .frame(maxWidth: card ? min(Size.sheetCardWidth, root.size.width - Spacing.edge * 2) : nil)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panel = $0 }
                 .contentShape(Rectangle())
                 .gesture(SheetPull(moved: moved) { letGo(at: $0, travel: panel + below) })
                 .offset(x: -aside / 2)
                 // Drawn lower, not laid out lower: the fill under the home indicator and the keyboard's
                 // room stay as they are in its place.
-                .modifier(Lowered(away: reduceMotion ? 0 : away, pulled: pulled, below: below).ignoredByLayout())
-                .opacity(reduceMotion ? 1 - away : 1)
+                .modifier(Lowered(away: reduceMotion || card ? 0 : away, pulled: card ? 0 : pulled, below: below).ignoredByLayout())
+                // A card comes up a little as it shows, and follows a finger down.
+                .offset(y: card ? (reduceMotion ? 0 : away * 40) + max(pulled, 0) : 0)
+                .opacity(reduceMotion || card ? 1 - away : 1)
                 .frame(maxWidth: .infinity)
-                .frame(height: full, alignment: .bottom)
+                .frame(height: full, alignment: card ? .center : .bottom)
                 .environment(\.closeSheet, close)
                 .accessibilityAddTraits(.isModal)
                 .accessibilityAction(.escape, close)
@@ -344,8 +357,22 @@ private struct SheetPull: UIGestureRecognizerRepresentable {
 private struct SheetSurface: ViewModifier {
     @Environment(\.theme) private var theme
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// A card in the middle of an iPad: the raised surface with an edge all round, like the app's other
+    /// cards.
+    var card = false
 
     func body(content: Content) -> some View {
+        if card {
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.palette.surfaceRaised.color)
+                .overlay { Rectangle().strokeBorder(Color.tone(Line.control), lineWidth: 1).allowsHitTesting(false) }
+        } else {
+            bottom(content)
+        }
+    }
+
+    @ViewBuilder private func bottom(_ content: Content) -> some View {
         let narrow = sizeClass == .regular
         // On a sideways phone the fill runs on past the Dynamic Island, to both edges.
         let flush: Edge.Set = narrow ? .bottom : [.bottom, .horizontal]
@@ -371,6 +398,29 @@ private struct SheetSurface: ViewModifier {
 
     private var edge: some View {
         Rectangle().fill(Color.tone(Line.control))
+    }
+}
+
+/// A card's top: its ✕ at the right, in a strip a finger can also pull it down by.
+private struct CloseBar: View {
+    @Environment(\.theme) private var theme
+    let close: () -> Void
+
+    var body: some View {
+        HStack {
+            Spacer()
+            Button(action: close) {
+                AkybaIcon(name: "x", size: IconSize.inline)
+                    .foregroundStyle(theme.palette.inkMuted.color)
+                    .frame(width: Size.target, height: Size.target)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Close"))
+        }
+        .padding(.trailing, Spacing.edge - (Size.target - IconSize.inline) / 2)
+        .frame(height: Size.target)
+        .contentShape(Rectangle())
     }
 }
 

@@ -201,7 +201,8 @@ private struct MacScreenEvents: ViewModifier {
 extension MacScreen {
     @ViewBuilder fileprivate func events(_ content: some View) -> some View {
         content
-        .akybaSheet(isPresented: $statsShown) { MacStatsSheet(session: session) }
+        // On an iPad the stats open as a popover from their row instead (`statsPopover`).
+        .akybaSheet(isPresented: Binding { statsShown && sizeClass != .regular } set: { statsShown = $0 }) { MacStatsSheet(session: session) }
         .onChange(of: session.panes) { _, panes in model.openForTesting(panes) }
         .modifier(OpensWantedPane(session: session) { open($0) })
         .modifier(OpensNewPane(session: session) { open($0) })
@@ -374,6 +375,14 @@ extension MacScreen {
                             .panel()
                             .accessibilityLabel(Text("Stats"))
                             .accessibilityHint(String(localized: "Shows every reading"))
+                            // On an iPad, every reading in a popover from the row, as iPad apps do.
+                            .popover(isPresented: Binding { statsShown && sizeClass == .regular } set: { statsShown = $0 }, arrowEdge: .top) {
+                                MacStatsSheet(session: session)
+                                    .frame(width: 440)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .presentationCompactAdaptation(.popover)
+                                    .presentationBackground(theme.palette.surfaceRaised.color)
+                            }
                         }
                         SectionLabel(text: String(localized: "Repositories"))
                             .padding(.top, session.stats == nil ? 0 : Spacing.group - Spacing.between)
