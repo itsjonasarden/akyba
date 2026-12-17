@@ -625,9 +625,6 @@ enum Shown {
 
 /// How tall a picture shows in a turn, as the phone's are.
 const PICTURE_HEIGHT: f32 = 96.; // off-scale: a thumbnail, not a control
-/// How far the message box's words sit in from the box beside the paperclip: the text field's own
-/// inset at its smallest size.
-const TEXT_INSET: f32 = 4.; // off-scale: gpui-component's XSmall input padding
 /// How tall a file's chip is, as the chips elsewhere (`chrome::chip`).
 const CHIP_HEIGHT: f32 = 24.; // off-scale: chrome::chip's height
 /// How tall the agent's screen shows in place: room for a login page or a menu of its own.
@@ -1036,11 +1033,12 @@ impl ConversationView {
     /// there's something to send), or stop while the agent works.
     fn render_composer(&self, working: bool, cx: &mut Context<Self>) -> AnyElement {
         let written = !self.composer.read(cx).value().trim().is_empty() || !self.attached.is_empty();
-        // The files to send, each a chip (a picture's own small thumbnail, its name, ×), their left
-        // edge on the words' column and as far above them as the words are from the box's foot.
+        // The files to send, each a chip (a picture's own small thumbnail, its name, ×), on the box's
+        // inner edge, where the paperclip's button starts, and as far above the words as the words
+        // are from the box's foot.
         let attached = (!self.attached.is_empty()).then(|| {
-            let column = space::SPACE_1 + chrome::CONTROL_HEIGHT + space::SPACE_1 + TEXT_INSET;
-            let mut chips = div().flex().flex_wrap().gap(len(space::SPACE_1)).pl(px(column)).pt(len(space::SPACE_2));
+            let mut chips =
+                div().flex().flex_wrap().gap(len(space::SPACE_1)).pl(len(space::SPACE_1)).pt(len(space::SPACE_2));
             for (index, path) in self.attached.iter().enumerate() {
                 let name = path
                     .file_name()
@@ -1053,7 +1051,10 @@ impl ConversationView {
                         .items_center()
                         .gap(len(space::SPACE_1))
                         .h(px(CHIP_HEIGHT))
-                        .pl(len(space::SPACE_1))
+                        // As much room before what it holds as the × shows after it: the room round
+                        // its glyph in its square button, and the quarter of the glyph's own box the
+                        // cross leaves empty at each side.
+                        .pl(px((CHIP_HEIGHT - icon::XS) / 2. + icon::XS / 4.))
                         .rounded(theme::corner(radius::RADIUS_SM))
                         .bg(theme::fill_control())
                         .text_scale(text::META)
