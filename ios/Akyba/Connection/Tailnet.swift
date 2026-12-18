@@ -21,19 +21,27 @@ final class Tailnet {
 
     static let shared = Tailnet()
 
+    private enum Constants {
+        /// How long the node stays up after the app leaves the screen: long enough for a glance at
+        /// another app, inside the half minute or so iOS lets a background task run.
+        static let linger = Duration.seconds(25)
+    }
+
     /// iOS takes a suspended app's sockets away, the node's and its local proxy's, and they don't
-    /// come back. So the node stops when the app leaves the screen and starts again, as the same
-    /// machine, when it returns; connections wait for it in urlSession().
+    /// come back. So the node stops a little after the app leaves the screen and starts again, as
+    /// the same machine, when it returns; connections wait for it in urlSession(). The little while
+    /// is so that a quick switch to another app and back finds everything still connected.
     private init() {
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
             // Not while signing in: that happens in the browser, with Akyba in the background.
             MainActor.assumeIsolated {
-                if Tailnet.shared.state == .running { Tailnet.shared.stop() }
+                if Tailnet.shared.state == .running { Tailnet.shared.linger() }
             }
         }
         center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
+                Tailnet.shared.stayUp()
                 if Tailnet.shared.wanted { Tailnet.shared.start() }
             }
         }
@@ -70,6 +78,10 @@ final class Tailnet {
 
     /// Whether something asked for the node, so it comes back with the app.
     @ObservationIgnored private var wanted = false
+    /// The node's last moments in the background, before it stops.
+    @ObservationIgnored private var lingering: Task<Void, Never>?
+    /// The time iOS gave the app to run in the background meanwhile.
+    @ObservationIgnored private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     /// Which start this is, so a start that a stop overtook doesn't come back to life.
     @ObservationIgnored private var generation = 0
 
@@ -143,6 +155,35 @@ final class Tailnet {
             node = nil
             state = .failed(error.localizedDescription)
         }
+    }
+
+    /// The app left the screen: the node keeps running a little, in the time iOS gives, then stops.
+    /// Stopped early when iOS wants that time back.
+    private func linger() {
+        stayUp()
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Tailscale") { [weak self] in
+            MainActor.assumeIsolated { self?.letGo() }
+        }
+        lingering = Task { [weak self] in
+            try? await Task.sleep(for: Constants.linger)
+            guard !Task.isCancelled else { return }
+            self?.letGo()
+        }
+    }
+
+    /// The app is back, or iOS wants its time: nothing more waits to stop the node.
+    private func stayUp() {
+        lingering?.cancel()
+        lingering = nil
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
+    }
+
+    /// The background time is up: the node stops before iOS suspends the app and takes its sockets.
+    private func letGo() {
+        if state == .running || state == .starting { stop() }
+        stayUp()
     }
 
     /// Stops the node and forgets its connections; start() brings it back.
