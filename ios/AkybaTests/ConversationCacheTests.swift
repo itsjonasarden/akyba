@@ -56,7 +56,7 @@ struct ConversationCacheTests {
         #expect(merged.turns.map(\.id) == ["t100", "t101", "t102"])
     }
 
-    @Test func readsAheadThePanesThatNeedYouThenTheOnesReadLast() {
+    @Test func readsAheadEveryAgentPaneThoseThatNeedYouFirst() {
         let details = Details()
         let panes: [Pane] = [
             Pane(id: "1", repo: "/r", name: "a", state: .working, agent: .claude, waiting: nil, details: details),
@@ -64,7 +64,7 @@ struct ConversationCacheTests {
             Pane(id: "3", repo: "/r", name: "c", state: .needsYou, agent: .codex, waiting: nil, details: details),
             Pane(id: "4", repo: "/r", name: "d", state: .shell, agent: nil, waiting: nil, details: details),
         ]
-        #expect(MacSession.readAhead(panes, recent: ["2", "4", "gone"]) == ["3", "2", "1"])
-        #expect(MacSession.readAhead(panes, recent: ["2"], most: 2) == ["3", "2"])
+        #expect(MacSession.readAhead(panes, recent: ["2", "4", "gone"]) == ["3", "1", "2"])
+        #expect(MacSession.readAhead(panes, recent: []) == ["3", "1", "2"])
     }
 }

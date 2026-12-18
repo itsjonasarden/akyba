@@ -30,6 +30,8 @@ final class MacSession {
         /// How long a connection has to answer when the app comes back: an answer over the tailnet
         /// takes a fraction of this, and a connection that's gone usually fails at once.
         static let returnAnswer = Duration.milliseconds(1500)
+        /// How many panes' pages are asked for ahead at once.
+        static let aheadAtOnce = 3
     }
 
     let mac: SavedMac
@@ -117,9 +119,9 @@ final class MacSession {
     @ObservationIgnored private let tokens: TokenStoring
     /// Each pane's newest page as last seen, kept between launches.
     @ObservationIgnored private let cache: ConversationCache
-    /// Panes whose newest page is to be asked for ahead of opening, in turn, and the one asked.
+    /// Panes whose newest page is to be asked for ahead of opening, in turn, and those asked.
     @ObservationIgnored private var ahead: [String] = []
-    @ObservationIgnored private var askedAhead: String?
+    @ObservationIgnored private var askedAhead: Set<String> = []
     /// Whether this connection has listed what to ask for ahead.
     @ObservationIgnored private var lookedAhead = false
     /// What the cache held for this Mac when the session started, by pane, until a pane opens.
@@ -328,7 +330,7 @@ final class MacSession {
             Timing.connected()
             lookedAhead = false
             ahead = []
-            askedAhead = nil
+            askedAhead = []
             if statsWatchers > 0 { send(.stats(watch: true)) }
             pushes?.connected(self)
             activity.pushes = pushes
@@ -408,11 +410,8 @@ final class MacSession {
             if !earlier {
                 // The newest page: kept, and shown, unless it was asked for ahead and the pane's
                 // own stream has shown it since (the demo Mac answers a follow with this too).
-                let ahead = page.pane == askedAhead
-                if ahead {
-                    askedAhead = nil
-                    askAhead()
-                }
+                let ahead = askedAhead.remove(page.pane) != nil
+                if ahead { askAhead() }
                 keep(page)
                 guard !(ahead && following.contains(page.pane)) else { return }
                 conversations[page.pane] = MacSession.merged(conversations[page.pane], with: page, keepingLive: true)
@@ -500,28 +499,30 @@ final class MacSession {
         return merged
     }
 
-    /// The panes whose newest page is worth having before they're opened: those that need you, then
-    /// the ones read here last, then those that finished or work, agents only, a few at most.
-    nonisolated static func readAhead(_ panes: [Pane], recent: [String], most: Int = 6) -> [String] {
+    /// Every agent pane, in the order its newest page is worth having before it's opened: those that
+    /// need you, then those at work or just done (the most recent), then the ones read here last,
+    /// then the rest as the Mac lists them.
+    nonisolated static func readAhead(_ panes: [Pane], recent: [String]) -> [String] {
         let agents = panes.filter { $0.agent != nil }
         let known = Set(agents.map(\.id))
         var order = agents.filter { $0.state == .needsYou || $0.state == .error }.map(\.id)
+        order += agents.filter { $0.state == .working || $0.state == .yourTurn }.map(\.id)
         order += recent.filter(known.contains)
-        order += agents.filter { $0.state == .yourTurn || $0.state == .working }.map(\.id)
+        order += agents.map(\.id)
         var seen: Set<String> = []
-        return Array(order.filter { seen.insert($0).inserted }.prefix(most))
+        return order.filter { seen.insert($0).inserted }
     }
 
-    /// Asks for the next page ahead, one at a time, so a pane opened meanwhile isn't kept waiting
-    /// behind them; a pane that's open has its own.
+    /// Asks for the next pages ahead, a few at a time (`Constants.aheadAtOnce`), so the Mac reads
+    /// only a few transcripts at once and a pane opened meanwhile isn't kept waiting behind them; a
+    /// pane that's open has its own.
     private func askAhead() {
-        guard askedAhead == nil, status == .connected else { return }
-        while let pane = ahead.first {
+        guard status == .connected else { return }
+        while askedAhead.count < Constants.aheadAtOnce, let pane = ahead.first {
             ahead.removeFirst()
             guard !following.contains(pane) else { continue }
-            askedAhead = pane
+            askedAhead.insert(pane)
             send(.conversation(pane: pane, before: nil))
-            return
         }
     }
 

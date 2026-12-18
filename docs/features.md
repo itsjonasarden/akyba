@@ -421,7 +421,8 @@ the agent draws for the phone's width, and the pane shows a
 phone mark here; when the phone goes to the background or closes it, the pane is the Mac's size again.
 A pane opens at once onto its conversation as the phone last saw it, kept on the phone (the newest
 page of each pane, a few megabytes in all, forgotten with the Mac), and the Mac's page takes its place
-as it comes. Back from another app, the phone checks its connection and makes it again at once
+as it comes. Once connected, the phone reads every agent pane's newest page ahead, those that need you
+first, a few at a time, so a pane opened next is already there. Back from another app, the phone checks its connection and makes it again at once
 when it's gone; Tailscale stays up for 25 seconds after the app leaves the screen, so a quick switch
 finds it still there.
 Removing a phone (Settings → Devices) asks first, as the phone does when it removes a Mac. The app's
