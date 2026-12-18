@@ -1841,12 +1841,15 @@ fn servers_of(pane: &str, cx: &App) -> Vec<protocol::Server> {
 const SERVERS_EVERY: Duration = Duration::from_secs(3);
 
 /// Finds the dev servers panes run, every few seconds while the tailnet runs, and makes each
-/// reachable on the tailnet at the same port: a listener per port, for as long as the node runs,
-/// that passes connections on only while a pane still serves on it. Nothing while the tailnet
-/// doesn't run.
+/// reachable on the tailnet at the same port: a listener per port while a pane serves on it,
+/// closed when none does. Each listener holds two threads (Akyba's and libtailscale's), and dev
+/// servers come and go on new ports all day, so one kept for the node's life piled up hundreds.
+/// Nothing while the tailnet doesn't run.
 fn watch_servers(cx: &mut App) -> Task<()> {
     let live: Arc<std::sync::Mutex<HashSet<u16>>> = Arc::default();
-    let mut forwarded: HashSet<u16> = HashSet::new();
+    // A port that couldn't be served is kept as None, so it isn't tried again every few seconds
+    // until it goes and comes back.
+    let mut forwarded: HashMap<u16, Option<akyba_tailscale::Closer>> = HashMap::new();
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(SERVERS_EVERY).await;
@@ -1874,20 +1877,28 @@ fn watch_servers(cx: &mut App) -> Task<()> {
             };
             let ports: HashSet<u16> = found.values().flatten().copied().collect();
             live.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone_from(&ports);
+            forwarded.retain(|port, closer| {
+                let serving = ports.contains(port);
+                if let (false, Some(closer)) = (serving, closer) {
+                    closer.close();
+                }
+                serving
+            });
             let node = cx.update(|cx| node(cx));
-            for &port in ports.difference(&forwarded.clone()) {
+            let new: Vec<u16> = ports.iter().copied().filter(|port| !forwarded.contains_key(port)).collect();
+            for port in new {
                 let (Some(node), live) = (node.clone(), Arc::clone(&live)) else { continue };
-                forwarded.insert(port);
-                cx.background_spawn(async move {
-                    let open = move || live.lock().is_ok_and(|live| live.contains(&port));
-                    let local = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-                    if let Err(error) =
-                        node.listen(port).and_then(|listener| akyba_tailscale::forward_while(listener, local, open))
-                    {
-                        eprintln!("Phone: the tailnet couldn't serve port {port}: {error}");
-                    }
-                })
-                .detach();
+                let closer = cx
+                    .background_spawn(async move {
+                        let open = move || live.lock().is_ok_and(|live| live.contains(&port));
+                        let local = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+                        node.listen(port)
+                            .and_then(|listener| akyba_tailscale::forward_while(listener, local, open))
+                            .inspect_err(|error| eprintln!("Phone: the tailnet couldn't serve port {port}: {error}"))
+                            .ok()
+                    })
+                    .await;
+                forwarded.insert(port, closer);
             }
             // Phones hear of it with the next list, which goes out when it changes.
             cx.update(|cx| {

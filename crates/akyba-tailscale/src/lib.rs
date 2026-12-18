@@ -173,16 +173,17 @@ pub fn host_name(mac: &str) -> String {
 /// ways, on threads of its own until the listener closes. The server itself listens only on
 /// loopback: the node is its one way in from the tailnet.
 pub fn forward(listener: Listener, to: std::net::SocketAddr) -> std::io::Result<()> {
-    forward_while(listener, to, || true)
+    forward_while(listener, to, || true).map(drop)
 }
 
 /// The same, but each connection only while `open` says so; the rest are closed at once. For a
-/// port that comes and goes: its listener stays, and stops passing anything on when it's gone.
+/// port that comes and goes, until the returned [`Closer`] ends the listener and its thread.
 pub fn forward_while(
     listener: Listener,
     to: std::net::SocketAddr,
     open: impl Fn() -> bool + Send + 'static,
-) -> std::io::Result<()> {
+) -> std::io::Result<Closer> {
+    let closer = listener.closer()?;
     std::thread::Builder::new().name("akyba-tailscale".into()).spawn(move || {
         while let Ok(phone) = listener.accept() {
             if !open() {
@@ -203,7 +204,7 @@ pub fn forward_while(
             });
         }
     })?;
-    Ok(())
+    Ok(closer)
 }
 
 /// A line of Tailscale's log without where its links lead: the sign-in page's address lets
@@ -277,7 +278,7 @@ mod local_api;
 mod embedded;
 
 #[cfg(feature = "embedded")]
-pub use embedded::{Listener, Node};
+pub use embedded::{Closer, Listener, Node};
 
 #[cfg(not(feature = "embedded"))]
 mod absent {
@@ -328,15 +329,40 @@ mod absent {
         pub fn accept(&self) -> io::Result<UnixStream> {
             Err(absent())
         }
+
+        pub fn closer(&self) -> io::Result<Closer> {
+            Err(absent())
+        }
+    }
+
+    pub struct Closer;
+
+    impl Closer {
+        pub fn close(&self) {}
     }
 }
 
 #[cfg(not(feature = "embedded"))]
-pub use absent::{Listener, Node};
+pub use absent::{Closer, Listener, Node};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What `Closer` relies on: libtailscale's listener is one end of a socket pair, our accept
+    /// waits reading it, and its Go thread waits reading the other end. Shutting a copy of our end
+    /// must wake both, or a closed listener would keep its two threads.
+    #[test]
+    fn shutting_a_copy_wakes_both_ends_of_a_socket_pair() {
+        use std::io::Read as _;
+        let (mut ours, mut theirs) = std::os::unix::net::UnixStream::pair().expect("a socket pair");
+        let closer = ours.try_clone().expect("a copy of our end");
+        let waiting = std::thread::spawn(move || ours.read(&mut [0; 8]).expect("our read ends"));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        closer.shutdown(std::net::Shutdown::Both).expect("shuts");
+        assert_eq!(waiting.join().expect("our side's thread ends"), 0);
+        assert_eq!(theirs.read(&mut [0; 8]).expect("their read ends"), 0);
+    }
 
     #[test]
     fn reads_the_nodes_state() {

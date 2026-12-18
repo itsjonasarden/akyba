@@ -3,7 +3,7 @@
 
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::io;
-use std::os::fd::FromRawFd as _;
+use std::os::fd::{AsRawFd as _, FromRawFd as _};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
@@ -159,10 +159,15 @@ impl Node {
         let address = text(&format!(":{port}"))?;
         let mut listener: c_int = -1;
         #[expect(unsafe_code, reason = "libtailscale's C interface; the strings outlive the call")]
-        if unsafe { tailscale_listen(self.handle, network.as_ptr(), address.as_ptr(), &raw mut listener) } != 0 {
+        if unsafe { tailscale_listen(self.handle, network.as_ptr(), address.as_ptr(), &raw mut listener) } != 0
+            || listener < 0
+        {
             return Err(self.error());
         }
-        Ok(Listener { handle: listener })
+        // libtailscale's listener is its end of a socket pair, ours to close: until it is, a Go
+        // thread waits on the other end and the port stays served.
+        #[expect(unsafe_code, reason = "the descriptor is new and owned by nothing else")]
+        Ok(Listener { socket: unsafe { UnixStream::from_raw_fd(listener) } })
     }
 
     /// Connects to `host:port` on the person's tailnet (another Mac's Akyba, for Machines). Only
@@ -199,20 +204,36 @@ impl Drop for Node {
     }
 }
 
-/// Connections from the tailnet to one port.
+/// Connections from the tailnet to one port, until it's dropped or closed.
 pub struct Listener {
-    handle: c_int,
+    socket: UnixStream,
 }
 
-#[expect(unsafe_code, reason = "a libtailscale listener is a socket, safe on any thread")]
-unsafe impl Send for Listener {}
+/// Stops a listener from another thread, while its own thread waits for a connection.
+pub struct Closer {
+    socket: UnixStream,
+}
+
+impl Closer {
+    /// Ends the listener: its waiting accept fails, and libtailscale stops serving the port and
+    /// lets its thread go. The descriptor itself closes with the listener, so its number can't be
+    /// reused under the waiting accept.
+    pub fn close(&self) {
+        let _ = self.socket.shutdown(std::net::Shutdown::Both);
+    }
+}
 
 impl Listener {
+    /// What stops this listener from elsewhere.
+    pub fn closer(&self) -> io::Result<Closer> {
+        Ok(Closer { socket: self.socket.try_clone()? })
+    }
+
     /// Waits for the next connection: a socket whose other end libtailscale joins to the tailnet.
     pub fn accept(&self) -> io::Result<UnixStream> {
         let mut connection: c_int = -1;
         #[expect(unsafe_code, reason = "libtailscale's C interface, with the listener it gave")]
-        if unsafe { tailscale_accept(self.handle, &raw mut connection) } != 0 || connection < 0 {
+        if unsafe { tailscale_accept(self.socket.as_raw_fd(), &raw mut connection) } != 0 || connection < 0 {
             return Err(io::Error::other("the Tailscale listener closed"));
         }
         // libtailscale hands over its end of a socket pair; it's ours to read, write and close.
