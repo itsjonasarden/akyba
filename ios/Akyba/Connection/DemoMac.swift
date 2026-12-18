@@ -11,11 +11,14 @@ protocol MacLink: Actor {
     /// background does at once. A Mac doesn't have to answer pings, so an answer may never come;
     /// this returns when one does, or when the ping fails.
     func pingFails() async -> Bool
+    /// The Mac said it answers pings, so one it leaves unanswered means the connection is gone.
+    func answersPings()
 }
 
 extension MacLink {
     /// A link that isn't a network connection is there for as long as it's open.
     func pingFails() async -> Bool { false }
+    func answersPings() {}
 }
 
 extension Socket: MacLink {}

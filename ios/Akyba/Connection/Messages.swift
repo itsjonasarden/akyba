@@ -297,7 +297,9 @@ nonisolated extension PhoneMessage: Encodable {
 nonisolated enum MacMessage: Equatable, Sendable {
     /// The Mac's name, and which machine it is when it says.
     /// `movesGroups`: the Mac takes `move_group`; older ones don't say, and their groups stay put.
-    case welcome(mac: String, machine: Machine? = nil, movesGroups: Bool = false)
+    /// `answersPings`: the Mac answers a ping (`pong`), so one left unanswered means the connection
+    /// is gone; older ones drop pings.
+    case welcome(mac: String, machine: Machine? = nil, movesGroups: Bool = false, answersPings: Bool = false)
     case paired(token: String)
     case refused
     case unpaired
@@ -340,6 +342,7 @@ nonisolated extension MacMessage: Decodable {
         case type, mac, token, repos, panes, pane, cols, rows, yours, message, agents, machine, accounts
         case defaultAgent = "default_agent"
         case moveGroup = "move_group"
+        case pong
     }
 
     init(from decoder: Decoder) throws {
@@ -347,7 +350,8 @@ nonisolated extension MacMessage: Decodable {
         switch try container.decode(String.self, forKey: .type) {
         case "welcome":
             self = .welcome(mac: try container.decode(String.self, forKey: .mac), machine: try? container.decodeIfPresent(Machine.self, forKey: .machine),
-                            movesGroups: (try? container.decodeIfPresent(Bool.self, forKey: .moveGroup)) ?? false)
+                            movesGroups: (try? container.decodeIfPresent(Bool.self, forKey: .moveGroup)) ?? false,
+                            answersPings: (try? container.decodeIfPresent(Bool.self, forKey: .pong)) ?? false)
         case "paired":
             self = .paired(token: try container.decode(String.self, forKey: .token))
         case "refused":

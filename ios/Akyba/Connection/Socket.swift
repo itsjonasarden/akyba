@@ -12,6 +12,9 @@ actor Socket {
     private let task: URLSessionWebSocketTask
     private let continuation: AsyncStream<Event>.Continuation
     let events: AsyncStream<Event>
+    /// Whether the Mac said it answers pings. An older one drops them, so then only a ping that
+    /// fails says the connection is gone; waiting for its answer would close a good one.
+    private var answered = false
 
     init(url: URL, session: URLSession = .shared) {
         task = session.webSocketTask(with: url)
@@ -27,12 +30,25 @@ actor Socket {
         Task { await heartbeat() }
     }
 
+    /// The Mac said it answers pings (`welcome`'s `pong`).
+    func answersPings() {
+        answered = true
+    }
+
     /// A connection whose network went away doesn't fail; it just goes quiet. So every few
-    /// seconds the socket pings the Mac, and an unanswered ping closes it, to be opened again.
+    /// seconds the socket pings the Mac, and a ping left unanswered by a Mac that answers them, or
+    /// one that fails, closes it, to be opened again.
     private func heartbeat() async {
         while !Task.isCancelled, task.state == .running {
             try? await Task.sleep(for: .seconds(10))
             guard task.state == .running else { return }
+            guard answered else {
+                task.sendPing { [weak self] error in
+                    guard error != nil, let self else { return }
+                    Task { await self.wentQuiet() }
+                }
+                continue
+            }
             let answered = await withTaskGroup(of: Bool.self) { group in
                 group.addTask { [task] in
                     await withCheckedContinuation { done in
@@ -48,12 +64,17 @@ actor Socket {
                 return first
             }
             if !answered {
-                task.cancel(with: .goingAway, reason: nil)
-                continuation.yield(.closed(reason: String(localized: "The connection went quiet.")))
-                continuation.finish()
+                wentQuiet()
                 return
             }
         }
+    }
+
+    private func wentQuiet() {
+        guard task.state == .running else { return }
+        task.cancel(with: .goingAway, reason: nil)
+        continuation.yield(.closed(reason: String(localized: "The connection went quiet.")))
+        continuation.finish()
     }
 
     func pingFails() async -> Bool {

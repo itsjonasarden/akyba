@@ -601,6 +601,7 @@ mod tests {
             machine: None,
             exact: false,
             move_group: true,
+            pong: true,
         })
         .expect("json");
         assert_eq!(

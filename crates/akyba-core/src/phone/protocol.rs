@@ -348,6 +348,10 @@ pub enum ToPhone {
         /// older Akybas, which can't.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         move_group: bool,
+        /// Whether it answers a WebSocket ping with a pong, so a phone can take an unanswered ping
+        /// for a connection that's gone; left out by older Akybas, which drop it.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        pong: bool,
     },
     /// The person at the Mac allowed the phone: its token, to keep and show every time.
     Paired { token: String },
@@ -1361,10 +1365,22 @@ mod tests {
                 mac: "Studio".into(),
                 machine: None,
                 exact: false,
-                move_group: false
+                move_group: false,
+                pong: false
             })
             .expect("serialises"),
             r#"{"type":"welcome","mac":"Studio"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&ToPhone::Welcome {
+                mac: "Studio".into(),
+                machine: None,
+                exact: false,
+                move_group: false,
+                pong: true
+            })
+            .expect("serialises"),
+            r#"{"type":"welcome","mac":"Studio","pong":true}"#
         );
         let machine = super::super::stats::Machine {
             id: "a1b2c3d4e5f60718".into(),
@@ -1376,7 +1392,8 @@ mod tests {
                 mac: "Studio".into(),
                 machine: Some(machine),
                 exact: false,
-                move_group: false
+                move_group: false,
+                pong: false
             })
             .expect("serialises"),
             r#"{"type":"welcome","mac":"Studio","machine":{"id":"a1b2c3d4e5f60718","model":"Mac mini","os":"macOS 26.1"}}"#

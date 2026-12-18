@@ -264,7 +264,15 @@ fn connect(stream: TcpStream, rest: Vec<u8>, shared: &Arc<Shared>, events: &asyn
         let event = match socket.read() {
             Ok(Message::Text(text)) => Event::Text(client, text.as_str().to_owned()),
             Ok(Message::Binary(bytes)) => Event::Binary(client, bytes.to_vec()),
-            Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => continue,
+            Ok(Message::Ping(data)) => {
+                // Answered by the writer, which alone writes: the phone's heartbeat waits for it to
+                // tell a connection that's gone quiet from one that's fine.
+                if let Some(queue) = shared.clients().get(&client) {
+                    let _ = queue.try_send(Message::Pong(data));
+                }
+                continue;
+            }
+            Ok(Message::Pong(_) | Message::Frame(_)) => continue,
             Ok(Message::Close(_)) | Err(_) => break,
         };
         if events.send_blocking(event).is_err() {
@@ -278,8 +286,8 @@ fn connect(stream: TcpStream, rest: Vec<u8>, shared: &Arc<Shared>, events: &asyn
 
 /// The reading side of a connection. Only the writer thread writes, so replies the WebSocket
 /// library makes on its own while reading (to a ping, to a close) are dropped here rather than
-/// written from two threads at once, which could interleave two frames on the wire. Browsers never
-/// ping, and the writer closes properly.
+/// written from two threads at once, which could interleave two frames on the wire. The reader
+/// hands a ping's pong to the writer instead, and the writer closes properly.
 struct ReadOnly<S>(S);
 
 impl<S: Read> Read for ReadOnly<S> {

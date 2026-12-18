@@ -127,6 +127,7 @@ impl Link {
         let reading = stream.handle()?;
         let config = WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
         let (queue, outgoing) = mpsc::sync_channel(QUEUE);
+        let answering = queue.clone();
         let (events, receiver) = async_channel::bounded(256);
 
         thread::Builder::new().name("akyba-link-write".into()).spawn(move || {
@@ -153,7 +154,12 @@ impl Link {
                 let incoming = match socket.read() {
                     Ok(Message::Text(text)) => Incoming::Text(text.as_str().to_owned()),
                     Ok(Message::Binary(bytes)) => Incoming::Binary(bytes.to_vec()),
-                    Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => continue,
+                    Ok(Message::Ping(data)) => {
+                        // The writer answers it, as the server does for a phone.
+                        let _ = answering.try_send(Message::Pong(data));
+                        continue;
+                    }
+                    Ok(Message::Pong(_) | Message::Frame(_)) => continue,
                     Ok(Message::Close(_)) | Err(_) => break,
                 };
                 if events.send_blocking(incoming).is_err() {

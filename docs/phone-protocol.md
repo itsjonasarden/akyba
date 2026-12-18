@@ -16,6 +16,9 @@ Mac's loopback only, for the iPhone simulator.
 - Messages a side doesn't know are ignored, so a newer app can talk to an older Akyba.
 - Akyba pings a quiet connection every 25 seconds. A phone that falls too far behind is let go; it
   reconnects and starts again.
+- Akyba answers a phone's ping with a pong, and says so in `welcome` (`"pong": true`), so a phone
+  can take a ping left unanswered for a few seconds as a connection that's gone. Older Akybas
+  leave `pong` out and drop pings: to them, only a ping that fails means the connection is gone.
 
 ## Finding a Mac
 

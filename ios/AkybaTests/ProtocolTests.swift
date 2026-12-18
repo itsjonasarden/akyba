@@ -34,6 +34,7 @@ struct ProtocolTests {
     @Test func readsPairingAndPaneMessages() throws {
         let read = { (json: String) in try JSONDecoder().decode(MacMessage.self, from: Data(json.utf8)) }
         #expect(try read(#"{"type":"welcome","mac":"Studio"}"#) == .welcome(mac: "Studio"))
+        #expect(try read(#"{"type":"welcome","mac":"Studio","pong":true}"#) == .welcome(mac: "Studio", answersPings: true))
         #expect(try read(#"{"type":"paired","token":"ab12"}"#) == .paired(token: "ab12"))
         #expect(try read(#"{"type":"unpaired"}"#) == .unpaired)
         #expect(try read(#"{"type":"attached","pane":"1-2","cols":44,"rows":30,"yours":true}"#)

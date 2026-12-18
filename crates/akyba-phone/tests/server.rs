@@ -123,3 +123,21 @@ fn stopping_the_server_lets_phones_go() {
         }
     }
 }
+
+#[test]
+fn answers_a_phones_ping() {
+    let (server, events) = start();
+    let mut phone = phone(&server);
+    let Event::Connected(_) = next(&events) else { panic!("connected first") };
+    phone.send(Message::Ping(b"heartbeat".to_vec().into())).expect("pings");
+    loop {
+        match phone.read().expect("an answer within two seconds") {
+            Message::Pong(data) => {
+                assert_eq!(data.as_ref(), b"heartbeat");
+                break;
+            }
+            Message::Ping(_) => {}
+            other => panic!("expected a pong, got {other:?}"),
+        }
+    }
+}

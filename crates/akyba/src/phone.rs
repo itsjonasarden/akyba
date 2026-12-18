@@ -740,7 +740,10 @@ impl Phones {
             Some(mac) => Machine { model: mac.model.clone(), os: mac.os.clone(), ..machine },
             None => machine,
         });
-        self.send(client, &ToPhone::Welcome { mac: self.mac.clone(), machine, exact: true, move_group: true });
+        self.send(
+            client,
+            &ToPhone::Welcome { mac: self.mac.clone(), machine, exact: true, move_group: true, pong: true },
+        );
         if let Some(json) = list_json(cx) {
             self.server.send_text(client, json);
         }

@@ -323,9 +323,10 @@ final class MacSession {
 
     private func handle(_ message: MacMessage) {
         switch message {
-        case .welcome(let name, let machine, let movesGroups):
+        case .welcome(let name, let machine, let movesGroups, let answersPings):
             macName = name
             self.movesGroups = movesGroups
+            if answersPings, let socket { Task { await socket.answersPings() } }
             named?(name)
             self.machine = machine
             status = .connected

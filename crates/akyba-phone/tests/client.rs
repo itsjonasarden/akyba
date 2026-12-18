@@ -76,3 +76,26 @@ fn a_server_that_isnt_akyba_is_refused() {
     let stream = TcpStream::connect(address).expect("connects");
     assert!(Link::open(stream, "studio").is_err());
 }
+
+#[test]
+fn answers_the_other_macs_ping() {
+    let listener = std::net::TcpListener::bind("[::1]:0").expect("listens");
+    let address = listener.local_addr().expect("an address");
+    let other = std::thread::spawn(move || {
+        use tungstenite::Message;
+        let (stream, _) = listener.accept().expect("accepts");
+        stream.set_read_timeout(Some(Duration::from_secs(2))).expect("sets a timeout");
+        let mut socket = tungstenite::accept(stream).expect("the WebSocket opens");
+        socket.send(Message::Ping(b"heartbeat".to_vec().into())).expect("pings");
+        loop {
+            match socket.read().expect("an answer within two seconds") {
+                Message::Pong(data) => return data.to_vec(),
+                Message::Ping(_) => {}
+                other => panic!("expected a pong, got {other:?}"),
+            }
+        }
+    });
+    let stream = TcpStream::connect(address).expect("connects");
+    let (_link, _incoming) = Link::open(stream, "studio").expect("opens the link");
+    assert_eq!(other.join().expect("the other Mac ran"), b"heartbeat");
+}
