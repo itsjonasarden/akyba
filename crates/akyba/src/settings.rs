@@ -467,12 +467,12 @@ impl Settings {
             recent.extend(self.last_project.clone());
         }
         recent.retain(|path| path.is_dir());
-        akyba_core::shown_path::distinct(recent)
+        akyba_core::files::shown_path::distinct(recent)
     }
 
     fn remember(&mut self, project: &Path) {
         let mut recent = self.recent();
-        recent.retain(|path| !akyba_core::shown_path::same_folder(path, project));
+        recent.retain(|path| !akyba_core::files::shown_path::same_folder(path, project));
         recent.insert(0, project.to_owned());
         recent.truncate(RECENT);
         self.recent_projects = recent;

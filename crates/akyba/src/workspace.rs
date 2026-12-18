@@ -2249,7 +2249,7 @@ impl Workspace {
         // The repo open here first, then every other repo Akyba has opened.
         let mut repos = vec![self.project.clone()];
         repos.extend(self.settings.recent());
-        let repos = akyba_core::shown_path::distinct(repos)
+        let repos = akyba_core::files::shown_path::distinct(repos)
             .into_iter()
             .map(|repo| (repo.clone(), self.settings.project(&repo)))
             .collect();

@@ -1,12 +1,12 @@
 //! The Preview tab of the editor panel (⇧⌘P, "Preview the app"): a pane's running page, drawn by a
-//! browser already on the Mac (`akyba_core::pictures`) and drawn again every few seconds while the
+//! browser already on the Mac (`akyba_core::files::pictures`) and drawn again every few seconds while the
 //! tab is open, at a desktop's size or a phone's. Akyba can't hold a browser engine, so it's a
 //! picture, not a page to click in; "Open in browser" is for that.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-use akyba_core::pictures;
+use akyba_core::files::pictures;
 use akyba_core::servers::Server;
 use akyba_design::{color, space};
 use gpui_kit::component::input::{InputEvent, InputState};

@@ -2,6 +2,13 @@
 //! lazily one folder at a time. Everything is listed but `.git` and `.DS_Store`; what git ignores
 //! (`node_modules`, `.env.local`, `dist`) is marked, so the tree can show it faint, as editors do.
 
+pub mod fuzzy;
+pub mod icon;
+pub mod pictures;
+pub mod sharp_icon;
+pub mod shown_path;
+pub mod unsaved;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 

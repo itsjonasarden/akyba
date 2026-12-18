@@ -138,7 +138,7 @@ impl AssetSource for Assets {
         // icons: one set of drawings, two looks.
         if let Some(name) = path.strip_prefix("icons-sharp/") {
             let Some(round) = self.load(&format!("icons/{name}"))? else { return Ok(None) };
-            let sharp = akyba_core::sharp_icon::sharpen(&String::from_utf8_lossy(&round));
+            let sharp = akyba_core::files::sharp_icon::sharpen(&String::from_utf8_lossy(&round));
             return Ok(Some(Cow::Owned(sharp.into_bytes())));
         }
         if let Some((_, bytes)) = ICONS.iter().find(|(name, _)| *name == path) {

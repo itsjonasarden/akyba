@@ -193,7 +193,7 @@ pub fn clone(full: &str, target: &Path, far: impl Fn(u8)) -> Result<(), String> 
         return if same {
             Ok(())
         } else {
-            let folder = akyba_core::shown_path::shown(target, Some(&home), 60);
+            let folder = akyba_core::files::shown_path::shown(target, Some(&home), 60);
             Err(format!("{folder} is there already, with something else in it. Open it with Open folder…, or move it."))
         };
     }

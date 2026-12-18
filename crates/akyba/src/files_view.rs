@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use akyba_core::file_icon::{FileIcon, file_icon};
+use akyba_core::files::icon::{FileIcon, file_icon};
 use akyba_core::files::{self, FileTree, Ignored, Row};
 use akyba_core::git::{self, FileState};
 use akyba_core::grid::selection::Selection;

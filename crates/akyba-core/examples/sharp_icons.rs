@@ -7,7 +7,7 @@ fn main() {
         if path.extension().is_some_and(|extension| extension == "svg") {
             let svg = std::fs::read_to_string(&path).expect("an icon's text");
             let name = path.file_stem().expect("a name").to_string_lossy().into_owned();
-            out.insert(name, serde_json::Value::String(akyba_core::sharp_icon::sharpen(&svg)));
+            out.insert(name, serde_json::Value::String(akyba_core::files::sharp_icon::sharpen(&svg)));
         }
     }
     println!("{}", serde_json::Value::Object(out));

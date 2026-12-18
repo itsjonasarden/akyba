@@ -1,12 +1,12 @@
 //! Pictures of the app (⇧⌘P, "Pictures of the app"): the pages of a pane's running server, drawn at
-//! a desktop's size and a phone's by a browser already on the Mac (`akyba_core::pictures`), kept
+//! a desktop's size and a phone's by a browser already on the Mac (`akyba_core::files::pictures`), kept
 //! per repository with their branch and time. Two sets side by side show what a branch changed:
 //! take one where the default branch runs and one where the agent's does, or one before a turn and
 //! one after. The folder opens in Finder, for a pull request or a ticket.
 
 use std::path::PathBuf;
 
-use akyba_core::pictures::{self, Set};
+use akyba_core::files::pictures::{self, Set};
 use akyba_core::servers::Server;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;

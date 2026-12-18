@@ -551,7 +551,7 @@ fn repository_row(project: &Path) -> gpui_kit::Div {
         project.file_name().map_or_else(|| project.display().to_string(), |name| name.to_string_lossy().into_owned());
     // On one line: home as ~, and a path too long for the column cut in its middle.
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let folder = akyba_core::shown_path::shown(project, home.as_deref(), FOLDER_CHARACTERS);
+    let folder = akyba_core::files::shown_path::shown(project, home.as_deref(), FOLDER_CHARACTERS);
     div()
         .flex()
         .items_center()

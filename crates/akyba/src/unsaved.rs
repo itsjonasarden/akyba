@@ -79,7 +79,7 @@ pub fn ask(
     UP.set(Rc::downgrade(&asked));
     window.open_dialog(cx, move |dialog, _, _| {
         let names: Vec<String> = asked.files.iter().map(|file| file.name.clone()).collect();
-        let (title, stake) = akyba_core::unsaved::question(&names);
+        let (title, stake) = akyba_core::files::unsaved::question(&names);
         let (dropped, saved, on_return) = (asked.clone(), asked.clone(), asked.clone());
         let words = div()
             .flex()

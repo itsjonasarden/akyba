@@ -1426,7 +1426,8 @@ impl EditorView {
                 }
             }
             Err(error) => {
-                self.problem = Some(format!("Couldn't save {}: {}.", file.name(), akyba_core::unsaved::reason(&error)));
+                self.problem =
+                    Some(format!("Couldn't save {}: {}.", file.name(), akyba_core::files::unsaved::reason(&error)));
             }
         }
         // A save can fix or break the files that use this one.
@@ -1482,7 +1483,7 @@ impl EditorView {
         let Some(index) = self.position(file) else { return };
         let typed_in = self.typed_in(window, cx) == Some(file);
         self.files.remove(index);
-        self.active = akyba_core::unsaved::front_after(self.active, index, self.files.len());
+        self.active = akyba_core::files::unsaved::front_after(self.active, index, self.files.len());
         if typed_in && let Some(next) = self.files.get(self.active) {
             next.state.update(cx, |state, cx| state.focus(window, cx));
         }
