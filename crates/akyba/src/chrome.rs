@@ -31,7 +31,7 @@ pub fn tip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 's
 pub fn tip_saying(words: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let words = words.into();
     move |window, cx| {
-        if crate::menu::is_open(window) {
+        if crate::shell::menu::is_open(window) {
             return no_tip(cx);
         }
         Tooltip::new(words.clone()).build(window, cx)
@@ -50,7 +50,7 @@ pub fn tip_for<A: Action + Clone>(
     action: A,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |window, cx| {
-        if crate::menu::is_open(window) {
+        if crate::shell::menu::is_open(window) {
             return no_tip(cx);
         }
         Tooltip::new(text).action(&action, None).build(window, cx)
@@ -826,7 +826,7 @@ pub fn dropdown_list_sized(
     dismiss: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
     // Esc closes the list alone, not the dialog it's drawn over.
-    let dismiss: crate::menu::Close = std::rc::Rc::new(dismiss);
+    let dismiss: crate::shell::menu::Close = std::rc::Rc::new(dismiss);
     let list = floating(div())
         .id(id)
         .flex()
@@ -836,7 +836,7 @@ pub fn dropdown_list_sized(
         .mt(len(space::SPACE_1))
         .p(len(space::SPACE_1))
         .occlude()
-        .child(crate::menu::mark_open(&dismiss))
+        .child(crate::shell::menu::mark_open(&dismiss))
         .on_mouse_down_out(move |_, window, cx| dismiss(window, cx))
         .children(search)
         .child(
@@ -872,12 +872,12 @@ pub fn field_list(
     scroll: &gpui_kit::ScrollHandle,
     dismiss: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let up = crate::menu::opens_up(id);
-    let dismiss: crate::menu::Close = std::rc::Rc::new(dismiss);
+    let up = crate::shell::menu::opens_up(id);
+    let dismiss: crate::shell::menu::Close = std::rc::Rc::new(dismiss);
     let list = floating(div())
         .id(id)
-        .child(crate::menu::mark_open(&dismiss))
-        .w(crate::menu::width_over(id))
+        .child(crate::shell::menu::mark_open(&dismiss))
+        .w(crate::shell::menu::width_over(id))
         // Its rows keep off its edge, and with their own SPACE_1 have their words under the field's.
         .p(len(space::SPACE_0))
         .occlude()
@@ -892,7 +892,7 @@ pub fn field_list(
                 .track_scroll(scroll)
                 .children(rows),
         )
-        .child(crate::menu::measure_hung(id));
+        .child(crate::shell::menu::measure_hung(id));
     let (point, anchor) = if up {
         (div().absolute().bottom_full(), gpui_kit::Anchor::BottomLeft)
     } else {
@@ -903,7 +903,7 @@ pub fn field_list(
         .top_0()
         .left_0()
         .size_full()
-        .child(crate::menu::measure_button(id))
+        .child(crate::shell::menu::measure_button(id))
         .child(
             point.left_0().child(
                 gpui_kit::deferred(gpui_kit::anchored().anchor(anchor).snap_to_window_with_margin(px(8.)).child(list))

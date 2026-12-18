@@ -679,7 +679,7 @@ fn tell_person(key: u64, calls: &[(String, AgentState)], cx: &App) {
             _ => (format!("{} on {on} is done", pane.name), "Your turn", false),
         };
         let body = pane.waiting.as_ref().map(|waiting| waiting.text.clone()).filter(|text| !text.is_empty());
-        crate::notify::post(&format!("machine-{key}-{id}"), &title, body.as_deref().unwrap_or(fallback), sound);
+        crate::shell::notify::post(&format!("machine-{key}-{id}"), &title, body.as_deref().unwrap_or(fallback), sound);
     }
 }
 

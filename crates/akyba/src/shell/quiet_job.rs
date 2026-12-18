@@ -74,7 +74,8 @@ impl QuietJob {
         cx: &mut Context<T>,
     ) -> Option<Self> {
         let home = std::env::var_os("HOME").map(PathBuf::from)?;
-        let (terminal, output) = TerminalView::run(&home, &crate::onboarding::setup_script(words, command)).ok()?;
+        let (terminal, output) =
+            TerminalView::run(&home, &crate::shell::onboarding::setup_script(words, command)).ok()?;
         let view = cx.new(|cx| TerminalView::new(terminal, output, &home, cx));
         let end = cx.subscribe(&view, move |this, _, event, cx| {
             if *event == TerminalViewEvent::Exited {

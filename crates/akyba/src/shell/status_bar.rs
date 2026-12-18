@@ -414,9 +414,9 @@ impl StatusBar {
         let close = this.clone();
         let menu = self.help_open.then(|| {
             let (pick, dismiss) = (close.clone(), close.clone());
-            crate::menu::render_above(
+            crate::shell::menu::render_above(
                 "help-menu",
-                crate::help::items(),
+                crate::shell::help::items(),
                 move |action, window, cx| {
                     let _ = pick.update(cx, |bar, cx| {
                         bar.help_open = false;
@@ -571,12 +571,12 @@ impl StatusBar {
     /// A new version, last in the bar, where it waits for you instead of interrupting: "Restart
     /// to update" once downloaded, else the version, which shows Sparkle's window.
     fn render_update(cx: &App) -> Option<AnyElement> {
-        let (label, tip) = match crate::updates::waiting(cx)? {
-            crate::updates::Waiting::Ready(version) => (
+        let (label, tip) = match crate::shell::updates::waiting(cx)? {
+            crate::shell::updates::Waiting::Ready(version) => (
                 "Restart to update".to_owned(),
                 format!("Akyba {version} is downloaded; restarting installs it and reopens your agents"),
             ),
-            crate::updates::Waiting::Available(version) => {
+            crate::shell::updates::Waiting::Available(version) => {
                 (format!("Update to {version}"), format!("Akyba {version} is out; see what's new and install it"))
             }
         };
@@ -589,7 +589,7 @@ impl StatusBar {
                 .child(chrome::icon("circle-arrow-down", icon::SM, blue))
                 .child(label)
                 .tooltip(crate::chrome::tip_saying(tip))
-                .on_click(|_, _, _| crate::updates::act())
+                .on_click(|_, _, _| crate::shell::updates::act())
                 .into_any_element(),
         )
     }
@@ -616,7 +616,7 @@ impl Render for StatusBar {
         });
         chrome::card()
             // Where the tour finds the bar.
-            .child(crate::tour::on_panel("status-bar"))
+            .child(crate::shell::tour::on_panel("status-bar"))
             .flex_row()
             .flex_none()
             .items_center()

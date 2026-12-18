@@ -22,7 +22,7 @@ use akyba_design::text;
 pub struct AppView {
     workspace: Option<Entity<Workspace>>,
     /// First run's setup, or Help → Getting started: shown instead of the window until it's done.
-    setup: Option<(Entity<crate::onboarding::Setup>, gpui_kit::Subscription)>,
+    setup: Option<(Entity<crate::shell::onboarding::Setup>, gpui_kit::Subscription)>,
     focus: FocusHandle,
 }
 
@@ -42,19 +42,19 @@ impl AppView {
         }
         // A first run shows setup, over the folder Akyba was started in if there was one; someone who
         // used Akyba before gets the short one, once.
-        let plan = crate::onboarding::first_run();
+        let plan = crate::shell::onboarding::first_run();
         if plan != akyba_core::onboarding::Plan::Nothing {
             view.show_setup(plan, window, cx);
         }
         // A spike starts the tour (`AKYBA_TOUR=4`, the stop to show).
-        crate::tour::spike_start(window);
+        crate::shell::tour::spike_start(window);
         view
     }
 
     /// Shows setup: first run's, or again from Help → Getting started.
     fn show_setup(&mut self, plan: akyba_core::onboarding::Plan, window: &mut Window, cx: &mut Context<Self>) {
         let project = self.workspace.as_ref().map(|workspace| workspace.read(cx).root().to_owned());
-        let setup = cx.new(|cx| crate::onboarding::Setup::new(plan, project, window, cx));
+        let setup = cx.new(|cx| crate::shell::onboarding::Setup::new(plan, project, window, cx));
         if let Some(workspace) = &self.workspace {
             let workspace = workspace.downgrade();
             setup.update(cx, |setup, _| setup.opened(workspace));
@@ -75,8 +75,13 @@ impl AppView {
         }
     }
 
-    fn setup_said(&mut self, event: &crate::onboarding::SetupEvent, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::onboarding::SetupEvent;
+    fn setup_said(
+        &mut self,
+        event: &crate::shell::onboarding::SetupEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::shell::onboarding::SetupEvent;
         match event {
             SetupEvent::Open(project) => {
                 let same =
@@ -97,10 +102,10 @@ impl AppView {
             }
             SetupEvent::Done | SetupEvent::Skipped => {
                 // Seen: it doesn't show on its own again.
-                crate::onboarding::mark_seen();
+                crate::shell::onboarding::mark_seen();
                 self.setup = None;
                 if matches!(event, SetupEvent::Done) && self.workspace.is_some() {
-                    crate::tour::start(window);
+                    crate::shell::tour::start(window);
                 }
                 // With nothing holding the keyboard, the workspace takes it as it draws.
                 if self.workspace.is_some() {
@@ -268,24 +273,24 @@ impl Render for AppView {
             .relative()
             .size_full()
             .bg(theme::color(color::GROUND))
-            .on_action(cx.listener(|this, _: &crate::help::GettingStarted, window, cx| {
+            .on_action(cx.listener(|this, _: &crate::shell::help::GettingStarted, window, cx| {
                 this.show_setup(akyba_core::onboarding::Plan::Full, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &crate::help::TakeTour, window, cx| {
+            .on_action(cx.listener(|this, _: &crate::shell::help::TakeTour, window, cx| {
                 if this.setup.is_none() && this.workspace.is_some() {
-                    crate::tour::start(window);
+                    crate::shell::tour::start(window);
                     cx.notify();
                 }
             }))
             // The tour's keys, before anything in the window gets them: Esc skips it, the arrows
             // step through it, Return goes on.
             .capture_key_down(|event: &gpui_kit::KeyDownEvent, window, cx| {
-                if crate::tour::key(&event.keystroke.key, window) {
+                if crate::shell::tour::key(&event.keystroke.key, window) {
                     cx.stop_propagation();
                 }
             })
             .child(content)
             // The tour, over everything while it shows; never with setup, and no hint either.
-            .when(setup.is_none(), |root| root.children(crate::tour::overlay(window)))
+            .when(setup.is_none(), |root| root.children(crate::shell::tour::overlay(window)))
     }
 }

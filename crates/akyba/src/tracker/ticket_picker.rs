@@ -186,7 +186,7 @@ fn group_chip(workspace: &Entity<Workspace>, (): (), cx: &App) -> impl IntoEleme
         let mut facts = Vec::new();
         for (group, name, ungrouped) in workspace.read(cx).group_choices() {
             let weak = workspace.downgrade();
-            facts.push(crate::menu::Fact::new(mark(if ungrouped { "inbox" } else { "layers" }), name).act(
+            facts.push(crate::shell::menu::Fact::new(mark(if ungrouped { "inbox" } else { "layers" }), name).act(
                 move |window, cx| {
                     CHOOSING.set(false);
                     let _ = weak.update(cx, |workspace, cx| {
@@ -197,12 +197,12 @@ fn group_chip(workspace: &Entity<Workspace>, (): (), cx: &App) -> impl IntoEleme
             ));
         }
         let weak = workspace.downgrade();
-        facts.push(crate::menu::Fact::new(mark("plus"), "New group…").act(move |window, cx| {
+        facts.push(crate::shell::menu::Fact::new(mark("plus"), "New group…").act(move |window, cx| {
             CHOOSING.set(false);
             let _ = weak.update(cx, |workspace, cx| workspace.choose_destination(Destination::NewGroup, cx));
             window.refresh();
         }));
-        crate::menu::render_in_dialog(
+        crate::shell::menu::render_in_dialog(
             "group-chip-menu",
             facts,
             |window, _| {

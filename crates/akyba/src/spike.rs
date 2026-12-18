@@ -764,7 +764,7 @@ fn input_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
     if std::env::var_os("AKYBA_TAKE_TOUR").is_some() {
         cx.spawn_in(window, async move |_, cx| {
             cx.background_executor().timer(Duration::from_secs(2)).await;
-            let _ = cx.update(|window, cx| window.dispatch_action(Box::new(crate::help::TakeTour), cx));
+            let _ = cx.update(|window, cx| window.dispatch_action(Box::new(crate::shell::help::TakeTour), cx));
         })
         .detach();
     }
@@ -927,15 +927,15 @@ fn open_palette(which: String, window: &mut Window, cx: &mut Context<Workspace>)
         cx.background_executor().timer(Duration::from_millis(800)).await;
         let _ = workspace.update_in(cx, |workspace, window, cx| {
             if which == "files" {
-                crate::palette::go_to_file(cx.weak_entity(), workspace.root().to_owned(), window, cx);
+                crate::shell::palette::go_to_file(cx.weak_entity(), workspace.root().to_owned(), window, cx);
             } else {
-                crate::palette::commands(workspace.remote_repo().is_some(), window, cx);
+                crate::shell::palette::commands(workspace.remote_repo().is_some(), window, cx);
             }
         });
         cx.background_executor().timer(Duration::from_millis(600)).await;
         let _ = workspace.update_in(cx, |_, window, cx| {
             let palette =
-                crate::palette::LAST.with_borrow(|last| last.as_ref().and_then(gpui_kit::WeakEntity::upgrade));
+                crate::shell::palette::LAST.with_borrow(|last| last.as_ref().and_then(gpui_kit::WeakEntity::upgrade));
             if let Some(palette) = palette {
                 eprintln!("palette: search focused = {}", palette.read(cx).search_has_focus(window, cx));
             }

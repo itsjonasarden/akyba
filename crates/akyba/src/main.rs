@@ -1,32 +1,18 @@
 //! Akyba: a terminal grid for running many Claude Code agents side by side.
 
 mod agents;
-mod app_view;
 mod assets;
 mod chrome;
-mod dock;
 mod editor;
 mod gallery_view;
 mod git;
-mod help;
-mod login;
 mod machines;
-mod menu;
-mod menu_bar;
-mod notify;
-mod onboarding;
-mod palette;
-mod permissions;
 mod phone;
-mod quiet_job;
-mod session;
 mod settings;
+mod shell;
 mod spike;
-mod status_bar;
 mod theme;
-mod tour;
 mod tracker;
-mod updates;
 mod workspace;
 
 use std::borrow::Cow;
@@ -36,8 +22,8 @@ use gpui_kit::{
     WindowBounds, WindowOptions, actions, point, px, size,
 };
 
-use crate::app_view::AppView;
 use crate::editor::files_view as akyba_files;
+use crate::shell::app_view::AppView;
 use crate::workspace::{
     BestOfN, ChooseSimulator, CleanUpWorktrees, CloseTab, CommandPalette, CompareAttempts, Copy, CopyRepoPath,
     CreateRecipe, DeleteGroup, EditPrBody, EvenOutPanes, GoToFile, NewTab, NextAttention, NextGroup, NextTab,
@@ -218,15 +204,15 @@ pub fn menus() -> Vec<Menu> {
         ]),
         Menu::new("Edit").items([MenuItem::action("Copy", Copy), MenuItem::action("Paste", Paste)]),
         Menu::new("Help").items([
-            MenuItem::action("Take the Tour", help::TakeTour),
-            MenuItem::action("Getting Started", help::GettingStarted),
-            MenuItem::action("Keyboard Shortcuts", help::ShowShortcuts),
+            MenuItem::action("Take the Tour", shell::help::TakeTour),
+            MenuItem::action("Getting Started", shell::help::GettingStarted),
+            MenuItem::action("Keyboard Shortcuts", shell::help::ShowShortcuts),
             MenuItem::separator(),
-            MenuItem::action("What's New in This Version", help::ShowWhatsNew),
+            MenuItem::action("What's New in This Version", shell::help::ShowWhatsNew),
             MenuItem::action("Check for Updates…", CheckForUpdates),
             MenuItem::separator(),
-            MenuItem::action("Documentation", help::OpenDocs),
-            MenuItem::action("Report a Problem…", help::ReportProblem),
+            MenuItem::action("Documentation", shell::help::OpenDocs),
+            MenuItem::action("Report a Problem…", shell::help::ReportProblem),
         ]),
     ]
 }
@@ -242,7 +228,7 @@ fn main() {
     // relaunch, the Dock); else, with none, the welcome screen.
     let projects: Vec<Option<std::path::PathBuf>> = settings::startup_project().map_or_else(
         || {
-            let open = session::take_open_windows();
+            let open = shell::session::take_open_windows();
             if open.is_empty() { vec![None] } else { open.into_iter().map(Some).collect() }
         },
         |project| vec![Some(project)],
@@ -267,8 +253,8 @@ fn main() {
         editor::languages::register();
         settings::migrate::from_saturn();
         // After the move from Saturn, so someone who used it isn't taken for new.
-        onboarding::note_first_run();
-        tour::find_xcode();
+        shell::onboarding::note_first_run();
+        shell::tour::find_xcode();
         theme::apply(&settings::load(), cx);
         theme::set_text_size(settings::load().text_size, cx);
         agents::agent_choice::start(cx);
@@ -284,9 +270,9 @@ fn main() {
         // A first run asks in setup's Permissions, when it can say why.
         if settings::load().notifications
             && !spike::is_automated()
-            && onboarding::first_run() == akyba_core::onboarding::Plan::Nothing
+            && shell::onboarding::first_run() == akyba_core::onboarding::Plan::Nothing
         {
-            notify::request_permission();
+            shell::notify::request_permission();
         }
         // The interface face's letter spacing, weights and centring, from the tokens, before any
         // line of it is laid out.
@@ -300,31 +286,31 @@ fn main() {
         bind_keys(cx);
         cx.on_action(|_: &Quit, cx| workspace::quit_asking(cx));
         editor::unsaved::answer_macos(cx);
-        menu::close_on_escape(cx);
-        cx.on_action(|_: &CheckForUpdates, _| updates::check());
-        help::bind(cx);
+        shell::menu::close_on_escape(cx);
+        cx.on_action(|_: &CheckForUpdates, _| shell::updates::check());
+        shell::help::bind(cx);
         // Only when the window's own handler didn't get it: nothing had the keyboard.
         cx.on_action(|_: &CommandPalette, cx| {
             workspace::in_front(cx, |workspace, window, cx| {
-                palette::commands(workspace.remote_repo().is_some(), window, cx);
+                shell::palette::commands(workspace.remote_repo().is_some(), window, cx);
             });
         });
         set_menus(cx);
         // A new version shows in every window's status bar, never in a window of its own.
-        cx.set_global(updates::Notice::default());
+        cx.set_global(shell::updates::Notice::default());
         let (news, heard) = async_channel::unbounded();
-        updates::on_news(news);
+        shell::updates::on_news(news);
         cx.spawn(async move |cx| {
             while let Ok(waiting) = heard.recv().await {
                 cx.update(|cx| {
-                    cx.set_global(updates::Notice(waiting));
+                    cx.set_global(shell::updates::Notice(waiting));
                     cx.refresh_windows();
                 });
             }
         })
         .detach();
         if let Ok(version) = std::env::var("AKYBA_FAKE_UPDATE") {
-            updates::fake(&version);
+            shell::updates::fake(&version);
         }
 
         for project in projects {
@@ -334,9 +320,9 @@ fn main() {
         if !spike::is_automated() {
             cx.activate(true);
             show_menu_bar(cx);
-            updates::start();
+            shell::updates::start();
         } else if std::env::var_os("AKYBA_UPDATES_DEBUG").is_some() {
-            updates::start();
+            shell::updates::start();
         }
     });
 }
@@ -376,12 +362,12 @@ fn open_main_window(project: Option<std::path::PathBuf>, cx: &mut App) {
 /// that's what was picked, or quits it.
 fn show_menu_bar(cx: &mut App) {
     let (clicks, clicked) = async_channel::unbounded();
-    menu_bar::on_click(clicks);
-    menu_bar::set_shown(settings::load().menu_bar);
+    shell::menu_bar::on_click(clicks);
+    shell::menu_bar::set_shown(settings::load().menu_bar);
     cx.spawn(async move |cx| {
         while let Ok(choice) = clicked.recv().await {
             cx.update(|cx| {
-                if choice == menu_bar::Choice::Quit {
+                if choice == shell::menu_bar::Choice::Quit {
                     workspace::quit_asking(cx);
                     return;
                 }
@@ -391,7 +377,7 @@ fn show_menu_bar(cx: &mut App) {
                 } else if let Some(window) = cx.windows().into_iter().next() {
                     let _ = window.update(cx, |_, window, cx| {
                         window.activate_window();
-                        if choice == menu_bar::Choice::Next {
+                        if choice == shell::menu_bar::Choice::Next {
                             window.dispatch_action(Box::new(NextAttention), cx);
                         }
                     });

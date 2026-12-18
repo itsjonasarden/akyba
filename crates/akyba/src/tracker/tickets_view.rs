@@ -525,7 +525,7 @@ impl Render for TicketsView {
         let filter_button = self.render_filter_button(filter.count(), cx);
         chrome::panel()
             // Where the tour shows your issues.
-            .child(crate::tour::on_panel("issues"))
+            .child(crate::shell::tour::on_panel("issues"))
             .pb(len(space::SPACE_1))
             .gap(len(space::SPACE_1))
             // The title, with the filter and refresh at its end.

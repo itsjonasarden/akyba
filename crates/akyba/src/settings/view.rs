@@ -386,10 +386,10 @@ impl SettingsView {
         // Who each account is logged in as arrives after Settings opens.
         let logins = cx.observe_global::<crate::agents::accounts::Logins>(|_, cx| cx.notify());
         // Permissions are changed in System Settings: read as Settings opens and again on coming back.
-        crate::permissions::refresh(cx);
+        crate::shell::permissions::refresh(cx);
         let activation = cx.observe_window_activation(window, |_, window, cx| {
             if window.is_window_active() {
-                crate::permissions::refresh(cx);
+                crate::shell::permissions::refresh(cx);
             }
         });
         // Spikes open a section by name (`AKYBA_SETTINGS_SECTION=keyboard`).
@@ -654,7 +654,7 @@ impl SettingsView {
     /// Each macOS permission Akyba uses or is better with: whether it's given, why it helps, and
     /// the way to System Settings' page for it (`permissions`, as setup shows them).
     fn permissions(cx: &App) -> Vec<Row> {
-        crate::permissions::lines(cx)
+        crate::shell::permissions::lines(cx)
             .into_iter()
             .map(|line| Row::new(Section::Permissions, line.title, line.detail, line.control))
             .collect()
@@ -994,7 +994,7 @@ impl SettingsView {
         let mut facts = Vec::new();
         if !is_default {
             let (workspace, id, close) = (self.workspace.clone(), account.id.clone(), close.clone());
-            facts.push(crate::menu::Fact::new(mark("circle-check"), "Make default").act(move |_, cx| {
+            facts.push(crate::shell::menu::Fact::new(mark("circle-check"), "Make default").act(move |_, cx| {
                 close(cx);
                 let id = id.clone();
                 let _ = workspace.update(cx, |workspace, cx| {
@@ -1010,7 +1010,7 @@ impl SettingsView {
         {
             let (workspace, id, name, close) =
                 (self.workspace.clone(), account.id.clone(), account.name.clone(), close.clone());
-            facts.push(crate::menu::Fact::new(mark("pencil"), "Rename").act(move |window, cx| {
+            facts.push(crate::shell::menu::Fact::new(mark("pencil"), "Rename").act(move |window, cx| {
                 close(cx);
                 rename_account(&workspace, agent, &id, &name, window, cx);
             }));
@@ -1018,7 +1018,7 @@ impl SettingsView {
         if !main {
             let (workspace, id, name, close) =
                 (self.workspace.clone(), account.id.clone(), account.name.clone(), close.clone());
-            facts.push(crate::menu::Fact::new(mark("trash"), "Remove").act(move |window, cx| {
+            facts.push(crate::shell::menu::Fact::new(mark("trash"), "Remove").act(move |window, cx| {
                 close(cx);
                 let (workspace, removed) = (workspace.clone(), id.clone());
                 chrome::confirm(
@@ -1041,7 +1041,7 @@ impl SettingsView {
                 );
             }));
         }
-        crate::menu::render_in_dialog("account-menu", facts, move |_, cx| close(cx), cx)
+        crate::shell::menu::render_in_dialog("account-menu", facts, move |_, cx| close(cx), cx)
     }
 
     /// What starts Codex and its status line, when Codex is on this Mac.
@@ -1493,7 +1493,7 @@ impl SettingsView {
                 let line = if status.is_empty() || self.github.read(cx).busy() {
                     GitHubSignIn::issues_row(&self.github, name, connect, cx)
                 } else {
-                    crate::quiet_job::Line::new(name, status.clone()).render(cx)
+                    crate::shell::quiet_job::Line::new(name, status.clone()).render(cx)
                 };
                 Row::new(Section::Integrations, name, "Sign in with your browser, through gh.", div()).line(line)
             }

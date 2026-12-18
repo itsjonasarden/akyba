@@ -986,11 +986,9 @@ impl Workspace {
             .text_scale(text::LABEL)
             .font_weight(theme::weight(text::LABEL))
             // The square is where the first hint that an agent needs you points.
-            .child(
-                div().relative().child(status_dot(state)).when(selected && state == AgentState::NeedsYou, |mark| {
-                    mark.child(crate::tour::target("needs-you"))
-                }),
-            )
+            .child(div().relative().child(status_dot(state)).when(selected && state == AgentState::NeedsYou, |mark| {
+                mark.child(crate::shell::tour::target("needs-you"))
+            }))
             .map(|tab_element| match renaming {
                 Some(input) => tab_element.child(div().w(px(140.)).child(Input::new(&input).appearance(false))),
                 None => tab_element.child(div().min_w_0().truncate().child(name.clone())),
@@ -1116,7 +1114,7 @@ impl Workspace {
                     .when(
                         self.tour_pane(cx).or_else(|| self.layout.rows.first()?.cells.first().map(|cell| cell.id))
                             == Some(cell_id),
-                        |button| button.child(crate::tour::target("pane-menu")),
+                        |button| button.child(crate::shell::tour::target("pane-menu")),
                     ),
             )
             .child({

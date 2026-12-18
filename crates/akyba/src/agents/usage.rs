@@ -160,7 +160,7 @@ fn warn(settings: &crate::settings::Settings, cx: &mut App) {
                 .unwrap_or_default();
             let title = format!("{mark}% of your {agent_name}{account}{which} used");
             let body = format!("Agents slow down or stop when it runs out.{resets}{next}");
-            crate::notify::post(&format!("limit-{whose}-{}", limit.label), &title, &body, false);
+            crate::shell::notify::post(&format!("limit-{whose}-{}", limit.label), &title, &body, false);
         }
     }
 }

@@ -158,7 +158,7 @@ pub fn tidy(dir: PathBuf, base: String, cx: &mut App) {
     cx.background_spawn(async move {
         if let Ok(routines::Tidied::Kept(why)) = routines::tidy_fresh_worktree(&dir, &base) {
             let name = dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-            crate::notify::post(
+            crate::shell::notify::post(
                 &name,
                 &format!("{name} stays"),
                 &format!("The automation's worktree stays: {why}."),
@@ -1014,7 +1014,7 @@ impl RoutinesView {
     }
 
     fn render_menu(&self, routine: &Routine, cx: &mut Context<Self>) -> AnyElement {
-        let items: Vec<crate::menu::Item> = vec![
+        let items: Vec<crate::shell::menu::Item> = vec![
             Some((
                 if routine.on { "pause" } else { "play" },
                 if routine.on { "Pause" } else { "Resume" },
@@ -1023,7 +1023,7 @@ impl RoutinesView {
             Some(("files", "Duplicate", Box::new(DuplicateAutomation))),
         ];
         // Its last run, while it can be opened (its pane) or resumed (its session).
-        let items: Vec<crate::menu::Item> = items
+        let items: Vec<crate::shell::menu::Item> = items
             .into_iter()
             .chain(
                 self.last_run_opens(routine, cx)
@@ -1043,7 +1043,7 @@ impl RoutinesView {
                     })),
             )
             .children(self.menu.then(|| {
-                crate::menu::render(
+                crate::shell::menu::render(
                     "automation-menu-lines",
                     None,
                     Vec::new(),

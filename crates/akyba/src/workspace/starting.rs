@@ -199,7 +199,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(command) = crate::session::resume_command(agent, id) else { return };
+        let Some(command) = crate::shell::session::resume_command(agent, id) else { return };
         // Resumed on this Mac: its repo shows, not the linked Mac's over it.
         self.leave_remote(cx);
         self.opening_for = Some((agent, account));

@@ -2430,7 +2430,7 @@ fn ask(
     let question = akyba_core::machines::devices::Question::about(name, kind);
     // Akyba in the background: the dialog alone would go unseen.
     if cx.active_window().is_none() && !crate::spike::is_automated() {
-        crate::notify::post("phone-pairing", &question.notice, "Allow it in Akyba.", true);
+        crate::shell::notify::post("phone-pairing", &question.notice, "Allow it in Akyba.", true);
     }
     let answered = Rc::new(RefCell::new(Some(answered)));
     window

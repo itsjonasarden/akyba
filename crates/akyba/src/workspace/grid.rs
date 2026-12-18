@@ -173,8 +173,8 @@ impl Workspace {
         // The tour's panes: the first one, and the agent's it picks.
         let first = self.layout.rows.first().and_then(|row| row.cells.first()).map(|first| first.id) == Some(cell.id);
         let pane = pane
-            .when(first, |pane| pane.child(crate::tour::on_panel("pane")))
-            .when(self.tour_pane(cx) == Some(cell.id), |pane| pane.child(crate::tour::on_panel("agent-pane")));
+            .when(first, |pane| pane.child(crate::shell::tour::on_panel("pane")))
+            .when(self.tour_pane(cx) == Some(cell.id), |pane| pane.child(crate::shell::tour::on_panel("agent-pane")));
         // The ring is lit and still: nothing redraws a pane while it waits for you.
         pane.into_any_element()
     }
@@ -273,7 +273,7 @@ impl Workspace {
         let edges = self.render_hidden_calls(cx);
         div()
             .relative()
-            .child(crate::tour::on_panel(crate::tour::GRID))
+            .child(crate::shell::tour::on_panel(crate::shell::tour::GRID))
             .flex()
             .flex_1()
             .min_h_0()

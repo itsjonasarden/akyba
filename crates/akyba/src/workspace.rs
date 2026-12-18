@@ -51,16 +51,19 @@ use crate::editor::files_view::{FilesEvent, FilesView};
 use crate::editor::unsaved::{self, Unsaved};
 use crate::git::changes_view::{ChangesEvent, ChangesView};
 use crate::git::review_comments::{SendToAgent, Touched};
-use crate::menu;
-use crate::session::{self, SavedGrid, SavedGroup, SavedPage, SavedTab};
 use crate::settings::{self, AppearanceSetting, Panels, Settings};
-use crate::status_bar::StatusBar;
+use crate::shell::menu;
+use crate::shell::session::{self, SavedGrid, SavedGroup, SavedPage, SavedTab};
+use crate::shell::status_bar::StatusBar;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 use crate::tracker;
 use crate::tracker::clickup;
 use crate::tracker::tickets_view::TicketsView;
-use crate::{dock, git::github, menu_bar, notify, palette, settings::view as settings_view, tracker::ticket_picker};
+use crate::{
+    git::github, settings::view as settings_view, shell::dock, shell::menu_bar, shell::notify, shell::palette,
+    tracker::ticket_picker,
+};
 use akyba_core::tracker::linked_actions::{self, Meant};
 use akyba_design::icon;
 use akyba_design::text;
@@ -394,12 +397,12 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Settings", "settings", Box::new(OpenSettings)),
         ("Devices: connect a phone, iPad or another Mac", "monitor-smartphone", Box::new(ShowDevices)),
         ("Check for updates", "square-arrow-right", Box::new(crate::CheckForUpdates)),
-        ("Keyboard shortcuts", "keyboard", Box::new(crate::help::ShowShortcuts)),
-        ("What's new in this version", "sparkles", Box::new(crate::help::ShowWhatsNew)),
-        ("Take the tour", "map", Box::new(crate::help::TakeTour)),
-        ("Getting started", "list-checks", Box::new(crate::help::GettingStarted)),
-        ("Documentation", "book-open", Box::new(crate::help::OpenDocs)),
-        ("Report a problem", "bug", Box::new(crate::help::ReportProblem)),
+        ("Keyboard shortcuts", "keyboard", Box::new(crate::shell::help::ShowShortcuts)),
+        ("What's new in this version", "sparkles", Box::new(crate::shell::help::ShowWhatsNew)),
+        ("Take the tour", "map", Box::new(crate::shell::help::TakeTour)),
+        ("Getting started", "list-checks", Box::new(crate::shell::help::GettingStarted)),
+        ("Documentation", "book-open", Box::new(crate::shell::help::OpenDocs)),
+        ("Report a problem", "bug", Box::new(crate::shell::help::ReportProblem)),
     ]
 }
 
@@ -1344,8 +1347,8 @@ pub fn apply_app_settings(settings: &Settings, cx: &mut gpui_kit::App) {
     if SORT_PANES_BY_STATE.swap(settings.sort_panes_by_state, Ordering::Relaxed) != settings.sort_panes_by_state {
         crate::set_menus(cx);
     }
-    crate::login::apply(settings.open_at_login);
-    crate::updates::set_automatic(settings.check_for_updates);
+    crate::shell::login::apply(settings.open_at_login);
+    crate::shell::updates::set_automatic(settings.check_for_updates);
     cx.set_global(settings.editor.clone());
     akyba_terminal::view::OPTION_AS_META.store(settings.terminal.option_as_meta, Ordering::Relaxed);
     akyba_terminal::view::COPY_ON_SELECT.store(settings.terminal.copy_on_select, Ordering::Relaxed);
@@ -2229,13 +2232,15 @@ impl Workspace {
     fn on_more_actions<E: gpui_kit::InteractiveElement>(root: E, linked: bool, cx: &mut Context<Self>) -> E {
         root.offer(
             linked,
-            cx.listener(|this, _: &crate::help::ShowShortcuts, window, cx| {
+            cx.listener(|this, _: &crate::shell::help::ShowShortcuts, window, cx| {
                 this.open_settings_on(Some(settings_view::Section::Keymap), window, cx);
             }),
         )
         .offer(
             linked,
-            cx.listener(|_, _: &crate::help::ShowWhatsNew, window, cx| crate::help::open_whats_new(window, cx)),
+            cx.listener(|_, _: &crate::shell::help::ShowWhatsNew, window, cx| {
+                crate::shell::help::open_whats_new(window, cx);
+            }),
         )
     }
 
@@ -2725,7 +2730,7 @@ impl Workspace {
         let root = self.current_root();
         let (files, changes) = (root.files.clone(), root.changes.clone());
         // The tour's groups stop lights them alone.
-        let groups = div().relative().child(self.render_groups(cx)).child(crate::tour::target("groups"));
+        let groups = div().relative().child(self.render_groups(cx)).child(crate::shell::tour::target("groups"));
         let content = match self.sidebar_tab {
             SidebarTab::Files => files.into_any_element(),
             SidebarTab::Changes => changes.into_any_element(),
@@ -2774,13 +2779,11 @@ impl Workspace {
                 .with_state(&self.panel_sizes.side)
                 .with_handle_appearance(PanelSizes::handle("side-divider", &self.panel_sizes.side, 1, PanelSizes::SIDE))
                 .child(resizable_panel().child(div().size_full().pr(half_gap).child(work)))
-                .child(
-                    resizable_panel().size(px(PanelSizes::SIDE)).size_range(px(240.)..px(520.)).child(
-                        div().relative().size_full().pl(half_gap).child(
-                            div().relative().size_full().child(tickets).child(crate::tour::on_panel("side-panel")),
-                        ),
+                .child(resizable_panel().size(px(PanelSizes::SIDE)).size_range(px(240.)..px(520.)).child(
+                    div().relative().size_full().pl(half_gap).child(
+                        div().relative().size_full().child(tickets).child(crate::shell::tour::on_panel("side-panel")),
                     ),
-                )
+                ))
                 .into_any_element(),
             None => work.into_any_element(),
         };
@@ -2803,7 +2806,7 @@ impl Workspace {
                         .size_range(px(200.)..px(480.))
                         .visible(panels.sidebar)
                         .child(div().size_full().pr(half_gap).child(
-                            div().relative().size_full().child(sidebar).child(crate::tour::on_panel("sidebar")),
+                            div().relative().size_full().child(sidebar).child(crate::shell::tour::on_panel("sidebar")),
                         )),
                 )
                 .child(resizable_panel().child(work)),
@@ -3128,7 +3131,7 @@ impl Workspace {
                 linked,
                 cx.listener(|this, _: &RunCheck, window, cx| {
                     let checkout = this.focused_checkout(cx);
-                    crate::palette::checks(cx.weak_entity(), checkout, window, cx);
+                    crate::shell::palette::checks(cx.weak_entity(), checkout, window, cx);
                 }),
             )
             .offer(linked, cx.listener(|this, _: &BestOfN, window, cx| this.best_of(window, cx)))
@@ -3169,7 +3172,7 @@ impl Workspace {
 impl Render for Workspace {
     #[expect(clippy::too_many_lines, reason = "the window's actions, one to a line")]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::menu::note_window(window);
+        crate::shell::menu::note_window(window);
         // Its Mac was removed in Settings: back to this Mac's, rather than a sidebar with no name. Unsaved
         // edits stay in sight until they're dealt with: put aside, nothing would lead back to them.
         if self.remote.as_ref().is_some_and(|(machine, _)| crate::machines::get(*machine, cx).is_none())
@@ -3179,7 +3182,7 @@ impl Render for Workspace {
         }
         self.report_attention(window, cx);
         self.follow_simulator(cx);
-        if crate::tour::wants_pane(window)
+        if crate::shell::tour::wants_pane(window)
             && let Some(pane) = self.tour_pane(cx).or_else(|| Some(self.layout.rows.first()?.cells.first()?.id))
         {
             self.reveal_pane(pane, cx);

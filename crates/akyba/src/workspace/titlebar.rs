@@ -179,25 +179,27 @@ impl Workspace {
                     .gap(len(space::SPACE_2))
                     .child(tabs)
                     .child(Self::render_add_repo(cx))
-                    .child(crate::tour::target("tabs")),
+                    .child(crate::shell::tour::target("tabs")),
             )
             .child(empty("titlebar-middle").flex_1())
             .children(
-                activity.map(|counts| div().relative().flex_none().child(counts).child(crate::tour::target("counts"))),
+                activity.map(|counts| {
+                    div().relative().flex_none().child(counts).child(crate::shell::tour::target("counts"))
+                }),
             )
             .child(
                 div()
                     .relative()
                     .flex_none()
                     .child(Self::render_automations_button(cx))
-                    .child(crate::tour::target("automations")),
+                    .child(crate::shell::tour::target("automations")),
             )
             .child(
                 div()
                     .relative()
                     .flex_none()
                     .child(self.render_new_agent(cx))
-                    .child(crate::tour::on_control("new-agent")),
+                    .child(crate::shell::tour::on_control("new-agent")),
             )
     }
 

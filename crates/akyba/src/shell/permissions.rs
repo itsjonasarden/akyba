@@ -41,7 +41,7 @@ pub fn refresh(cx: &mut App) {
         cx.set_global(Permissions::default());
     }
     let (answer, heard) = async_channel::bounded(1);
-    crate::notify::allowed(answer);
+    crate::shell::notify::allowed(answer);
     cx.spawn(async move |cx| {
         let (full_disk, developer_tools) = cx.background_spawn(async { (full_disk_access(), developer_tools()) }).await;
         let notifications = match heard.recv().await {
@@ -124,7 +124,7 @@ pub fn lines(cx: &App) -> Vec<Line> {
                 Given::NotAsked => control(
                     action_button(chrome::button("allow-notifications", "Allow", false))
                         .on_click(|_, _, cx| {
-                            crate::notify::request_permission();
+                            crate::shell::notify::request_permission();
                             refresh(cx);
                         })
                         .into_any_element(),

@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 
 use crate::chrome;
-use crate::menu;
+use crate::shell::menu;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 

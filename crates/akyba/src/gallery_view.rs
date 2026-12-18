@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 
 use crate::chrome;
-use crate::quiet_job::Line;
+use crate::shell::quiet_job::Line;
 use crate::theme::{self, TypeScale as _, len};
 
 pub struct GalleryView {
@@ -427,7 +427,7 @@ fn job_rows(width: f32, cx: &gpui_kit::App) -> impl IntoElement {
         cancel(agent("Finish in your browser.")),
         cancel(agent("Finish in your browser.")).control(chrome::row_button("job-row-page", "Open page", true)),
         failed("Didn't log in. This Mac couldn't reach the internet.", "Show log"),
-        failed("Didn't install. The download is damaged.", "Hide log").under(crate::quiet_job::log_box(
+        failed("Didn't install. The download is damaged.", "Hide log").under(crate::shell::quiet_job::log_box(
             u64::from(width > 440.),
             &log,
             false,
@@ -467,13 +467,16 @@ fn choices() -> impl IntoElement {
 }
 
 fn menu(cx: &gpui_kit::App) -> AnyElement {
-    let items: Vec<crate::menu::Item> = vec![
+    let items: Vec<crate::shell::menu::Item> = vec![
         Some(("file-plus", "New file", Box::new(crate::editor::files_view::NewFile))),
         Some(("folder-plus", "New folder", Box::new(crate::editor::files_view::NewFolder))),
         None,
         Some(("git-branch", "History", Box::new(crate::workspace::ShowHistory))),
     ];
-    div().w(px(260.)).child(crate::menu::lines("gallery-menu", items, |_, _, _| {}, |_, _| {}, cx)).into_any_element()
+    div()
+        .w(px(260.))
+        .child(crate::shell::menu::lines("gallery-menu", items, |_, _, _| {}, |_, _| {}, cx))
+        .into_any_element()
 }
 
 fn panels() -> impl IntoElement {

@@ -283,7 +283,12 @@ impl PullRequestsView {
     }
 
     /// A right click's choices: a new group for it, the other agent, or the pull request on GitHub.
-    fn menu_facts(&self, pr: &OpenPullRequest, other: Option<Agent>, cx: &mut Context<Self>) -> Vec<crate::menu::Fact> {
+    fn menu_facts(
+        &self,
+        pr: &OpenPullRequest,
+        other: Option<Agent>,
+        cx: &mut Context<Self>,
+    ) -> Vec<crate::shell::menu::Fact> {
         let mark = |name: &'static str| chrome::icon(name, icon::SM, theme::color(color::INK_MUTED));
         let close = cx.weak_entity();
         let mut facts = Vec::new();
@@ -291,7 +296,7 @@ impl PullRequestsView {
         // Another Mac's: the group is made there, and the work starts in it once that Mac lists it.
         if self.linked.is_some() {
             let (workspace, picked) = (self.workspace.clone(), pr.clone());
-            facts.push(crate::menu::Fact::new(mark("plus"), "Start in new group…").act(move |window, cx| {
+            facts.push(crate::shell::menu::Fact::new(mark("plus"), "Start in new group…").act(move |window, cx| {
                 let agent = crate::agents::agent_choice::current(cx);
                 let _ = workspace.update(cx, |_, cx| {
                     Workspace::start_pull_request_in_new_remote_group(picked.clone(), agent, window, cx);
@@ -300,7 +305,7 @@ impl PullRequestsView {
         }
         let here = self.linked.is_none();
         facts.extend(here.then(|| {
-            crate::menu::Fact::new(mark("plus"), "Start in new group…").act(move |window, cx| {
+            crate::shell::menu::Fact::new(mark("plus"), "Start in new group…").act(move |window, cx| {
                 let (pr, agent) = (picked.clone(), crate::agents::agent_choice::current(cx));
                 let _ = workspace.update(cx, |_, cx| {
                     Workspace::ask_group_name(
@@ -318,7 +323,7 @@ impl PullRequestsView {
         if let Some(agent) = other {
             let (workspace, picked) = (self.workspace.clone(), pr.clone());
             facts.push(
-                crate::menu::Fact::new(
+                crate::shell::menu::Fact::new(
                     chrome::agent_mark(agent, icon::SM, theme::color(color::INK_MUTED)),
                     format!("Start with {}", agent.name()),
                 )
@@ -332,7 +337,7 @@ impl PullRequestsView {
         let url = pr.url.clone();
         // Another Mac's list may not say where it is on GitHub.
         facts.extend((!url.is_empty()).then(|| {
-            crate::menu::Fact::new(mark("external-link"), "Open on GitHub").act(move |_, _| {
+            crate::shell::menu::Fact::new(mark("external-link"), "Open on GitHub").act(move |_, _| {
                 let _ = std::process::Command::new("open").arg(&url).spawn();
             })
         }));
@@ -561,14 +566,17 @@ impl Render for PullRequestsView {
             let row = self.row(index, pr, pane, (default, other), cx);
             // The first row, for the hint pull requests get the first time they show.
             list = list.child(
-                div().relative().child(row).when(index == 0, |row| row.child(crate::tour::target("pull-request"))),
+                div()
+                    .relative()
+                    .child(row)
+                    .when(index == 0, |row| row.child(crate::shell::tour::target("pull-request"))),
             );
         }
         let menu = self.menu.and_then(|(index, position)| {
             let pr = prs.get(index)?;
             let facts = self.menu_facts(pr, other, cx);
             let close = cx.weak_entity();
-            Some(crate::menu::facts_at(
+            Some(crate::shell::menu::facts_at(
                 "pull-request-menu",
                 facts,
                 position,

@@ -10,8 +10,8 @@ use gpui_kit::{App, Context, Entity, SharedString, StatefulInteractiveElement as
 
 use crate::agents::agent_choice::{self, Agents};
 use crate::chrome;
-use crate::onboarding::status;
-use crate::quiet_job::{Line, QuietJob};
+use crate::shell::onboarding::status;
+use crate::shell::quiet_job::{Line, QuietJob};
 
 /// The command that installs `agent` or logs it in, unseen.
 fn command(agent: Agent, doing: Doing) -> &'static str {

@@ -1994,7 +1994,7 @@ impl EditorView {
     fn render_review_menu(review: &Review, cx: &mut Context<Self>) -> AnyElement {
         let unified = review.state.read(cx).mode() == DiffMode::Unified;
         let focus = gpui_kit::Focusable::focus_handle(review.state.read(cx), cx);
-        let items: Vec<crate::menu::Item> = vec![
+        let items: Vec<crate::shell::menu::Item> = vec![
             Some((if unified { "check" } else { "" }, "Unified", Box::new(ToggleDiffLayout))),
             Some((if unified { "" } else { "check" }, "Side by side", Box::new(ToggleDiffLayout))),
             None,
@@ -2009,7 +2009,7 @@ impl EditorView {
             Some(("", "Close the review", Box::new(CloseReview))),
         ];
         let (picked, dismissed) = (cx.weak_entity(), cx.weak_entity());
-        crate::menu::render(
+        crate::shell::menu::render(
             "review-menu-lines",
             None,
             Vec::new(),

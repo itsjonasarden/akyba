@@ -27,7 +27,7 @@ use crate::agents::conversation_view::ConversationView;
 use crate::chrome;
 use crate::git::clone_view::{CloneView, Cloned};
 use crate::git::github_sign_in::{GitHubSignIn, SignedIn};
-use crate::quiet_job::Line;
+use crate::shell::quiet_job::Line;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 use crate::workspace::Workspace;
@@ -153,11 +153,11 @@ impl Setup {
     /// Setup from its first step, or a spike's; `project` is one Akyba was started in.
     pub fn new(plan: Plan, project: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         mark_open(true);
-        crate::permissions::refresh(cx);
+        crate::shell::permissions::refresh(cx);
         // Permissions are changed in System Settings: they're read again on coming back.
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
-                crate::permissions::refresh(cx);
+                crate::shell::permissions::refresh(cx);
                 // As may an agent or gh have been, in a terminal.
                 crate::agents::agent_choice::rescan_anew(cx);
                 this.github.update(cx, GitHubSignIn::look_again);
@@ -226,9 +226,9 @@ impl Setup {
     /// The short setup's steps, once Akyba knows enough: what agents are ready, and what macOS
     /// allows. Until then, none.
     fn short_steps(&self, cx: &gpui_kit::App) -> Option<Vec<&'static str>> {
-        use crate::permissions::Given;
+        use crate::shell::permissions::Given;
         let found = cx.try_global::<crate::agents::agent_choice::Agents>()?.found.as_ref()?;
-        let permissions = cx.try_global::<crate::permissions::Permissions>().filter(|given| given.read)?;
+        let permissions = cx.try_global::<crate::shell::permissions::Permissions>().filter(|given| given.read)?;
         let workspace = self.workspace.as_ref().and_then(WeakEntity::upgrade);
         let tracker = workspace.as_ref().is_some_and(|workspace| {
             let trackers = workspace.read(cx).tracker();
@@ -539,7 +539,7 @@ impl Setup {
                 .pt(len(space::SPACE_2))
                 .text_scale(text::META)
                 .text_color(theme::color(color::INK_MUTED))
-                .child(crate::tour::words("You can connect one later in {Settings > Integrations}.")),
+                .child(crate::shell::tour::words("You can connect one later in {Settings > Integrations}.")),
         )
         .into_any_element()
     }
@@ -832,7 +832,7 @@ fn permission_rows(cx: &gpui_kit::App) -> AnyElement {
         .flex_col()
         .gap(len(space::SPACE_1))
         .children(
-            crate::permissions::lines(cx)
+            crate::shell::permissions::lines(cx)
                 .into_iter()
                 .filter(|line| line.first_day)
                 .map(|line| row(line.title, line.detail, line.control, cx)),

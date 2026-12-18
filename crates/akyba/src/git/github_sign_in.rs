@@ -15,7 +15,7 @@ use gpui_kit::{
 
 use crate::chrome;
 use crate::git::github;
-use crate::quiet_job::{Line, QuietJob};
+use crate::shell::quiet_job::{Line, QuietJob};
 
 /// Somebody signed in here, and who is known (`github::sign_in`).
 pub struct SignedIn;

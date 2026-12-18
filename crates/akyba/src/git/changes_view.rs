@@ -492,7 +492,7 @@ impl ChangesView {
     fn render_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (targets, position) = self.menu.as_ref()?;
         let (any_unstaged, any_staged) = self.stage_states(targets);
-        let mut items: Vec<crate::menu::Item> = Vec::new();
+        let mut items: Vec<crate::shell::menu::Item> = Vec::new();
         if any_unstaged {
             items.push(Some(("square-plus", "Stage", Box::new(StagePicked))));
         }
@@ -517,7 +517,7 @@ impl ChangesView {
                 cx.notify();
             });
         };
-        Some(crate::menu::render_at("changes-menu", items, *position, pick, dismiss, cx))
+        Some(crate::shell::menu::render_at("changes-menu", items, *position, pick, dismiss, cx))
     }
 
     fn staged(&self, file: &DiffFile) -> Staged {

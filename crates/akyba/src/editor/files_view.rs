@@ -530,7 +530,7 @@ impl FilesView {
 
     fn render_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (entry, targets, position) = self.menu.as_ref()?;
-        let mut items: Vec<crate::menu::Item> = vec![
+        let mut items: Vec<crate::shell::menu::Item> = vec![
             Some(("file-plus", "New file", Box::new(NewFile))),
             Some(("folder-plus", "New folder", Box::new(NewFolder))),
         ];
@@ -565,7 +565,7 @@ impl FilesView {
                 cx.notify();
             });
         };
-        Some(crate::menu::render_at("file-menu", items, *position, pick, dismiss, cx))
+        Some(crate::shell::menu::render_at("file-menu", items, *position, pick, dismiss, cx))
     }
 
     fn render_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
