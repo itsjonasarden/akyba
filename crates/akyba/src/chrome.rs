@@ -696,10 +696,11 @@ pub fn tab_close(group: SharedString, close: impl IntoElement) -> gpui_kit::Div 
 }
 
 /// The end of a group's row while the pointer is on it, for its ⋯, over its marks.
-pub fn group_row_end(group: SharedString, selected: bool) -> gpui_kit::Div {
+pub fn group_row_end(group: SharedString, selected: bool, (above, below): (Pixels, Pixels)) -> gpui_kit::Div {
     let fill = if selected { theme::fill_pressed() } else { theme::fill_hover() };
     let ground = theme::color(color::SURFACE).blend(fill);
-    over_end(group, CONTROL_HEIGHT, ground, 0.).pr(card_row_inset(space::SPACE_1))
+    // Padded as its row is (`group_row`), so its buttons sit in the middle of the row's words.
+    over_end(group, CONTROL_HEIGHT, ground, 0.).pr(card_row_inset(space::SPACE_1)).pt(above).pb(below)
 }
 
 /// A place for buttons over the end of a tab or row, `width` wide, there only while the pointer is
@@ -1584,6 +1585,9 @@ pub fn sidebar(
     content: Option<AnyElement>,
     below: Option<AnyElement>,
 ) -> AnyElement {
+    // How far under the content its box reaches: to the line over the section under it, or to the
+    // card's inner edge (its padding less its 1px edge).
+    let foot = if below.is_some() { len(space::SPACE_1) } else { card_bleed() };
     // A card like the panes, so the file names sit on a solid surface whatever the desktop is.
     panel()
         .gap(len(space::SPACE_1))
@@ -1594,10 +1598,17 @@ pub fn sidebar(
         .child(section_line())
         .child(switch)
         .map(|card| match content {
-            // Its box reaches the card's inner edges, so a list in it can too; padded back by as much,
-            // what it shows stays where it was.
+            // Its box reaches the card's inner edges, and up to the tabs' line and down to what's
+            // under it, so a list in it can too; padded back by as much, what it shows stays where it
+            // was.
             Some(content) => card.child(
-                card_list(div().relative().flex_1().min_h_0().overflow_hidden()).px(card_bleed()).child(content),
+                card_list(div().relative().flex_1().min_h_0().overflow_hidden())
+                    .px(card_bleed())
+                    .mt(px(0.) - len(space::SPACE_1))
+                    .pt(len(space::SPACE_1))
+                    .mb(px(0.) - foot)
+                    .pb(foot)
+                    .child(content),
             ),
             // Folded, the files leave their room to what's under them.
             None => card.child(div().flex_1()),
@@ -1784,6 +1795,11 @@ pub fn fold_chevron(open: bool) -> impl IntoElement {
     icon(if open { "chevron-down" } else { "chevron-right" }, icon::SM, theme::color(color::INK_FAINT))
 }
 
+/// How far the first group row's fill reaches up to the Groups header, and the last one's down to
+/// the line under the list: the room between them (the list's gap under its header, the sidebar's
+/// between its sections).
+pub const GROUP_REACH: (f32, f32) = (space::SPACE_0, space::SPACE_1);
+
 /// The repo's groups under their header: a row each when open, scrolling past eight.
 pub fn group_list(header: impl IntoElement, rows: Option<Vec<gpui_kit::Stateful<gpui_kit::Div>>>) -> impl IntoElement {
     div().flex().flex_col().gap(len(space::SPACE_0)).child(header).children(rows.map(|rows| {
@@ -1796,19 +1812,36 @@ pub fn group_list(header: impl IntoElement, rows: Option<Vec<gpui_kit::Stateful<
             .max_h(px(akyba_design::size::ROW * 8.))
             .overflow_y_scroll()
             .map(card_list)
+            // Its box reaches the header above and the line under it; the first and last rows take
+            // that room on (`group_row_ends`), so their fills reach them and nothing moves.
+            .mt(px(0.) - len(GROUP_REACH.0))
+            .mb(px(0.) - len(GROUP_REACH.1))
             .children(rows)
     }))
 }
 
+/// The room the `index`th of `count` group rows takes on above and below its own: the first row
+/// the gap under the Groups header, the last the gap over the line under the list (`GROUP_REACH`).
+pub fn group_row_ends(index: usize, count: usize) -> (Pixels, Pixels) {
+    (if index == 0 { len(GROUP_REACH.0) } else { px(0.) }, if index + 1 == count { len(GROUP_REACH.1) } else { px(0.) })
+}
+
 /// A group in the sidebar's list: its mark, its name, and on its right its agents' states and pane
-/// count. Picked, it's pressed, as a tab is; the rest show the pointer.
-pub fn group_row(id: impl Into<gpui_kit::ElementId>, selected: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
+/// count. Picked, it's pressed, as a tab is; the rest show the pointer. `ends`: the room it takes on
+/// above and below (`group_row_ends`), padded so its words stay put.
+pub fn group_row(
+    id: impl Into<gpui_kit::ElementId>,
+    selected: bool,
+    (above, below): (Pixels, Pixels),
+) -> gpui_kit::Stateful<gpui_kit::Div> {
     div()
         .id(id)
         .flex()
         .items_center()
         .gap(len(space::SPACE_2))
-        .h(px(akyba_design::size::ROW))
+        .h(px(akyba_design::size::ROW) + above + below)
+        .pt(above)
+        .pb(below)
         .px(card_row_inset(space::SPACE_2))
         .rounded(theme::corner(radius::RADIUS_SM))
         .cursor_pointer()

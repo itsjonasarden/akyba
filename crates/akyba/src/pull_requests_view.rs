@@ -528,7 +528,9 @@ impl Render for PullRequestsView {
         let query = search.as_ref().map(|search| search.read(cx).value().to_string()).unwrap_or_default();
         // To the card's inner edges, so a row's fill is; its rows are padded by as much.
         let mut list =
-            chrome::card_list(div().id("pull-requests").flex().flex_col().flex_1().min_h_0().overflow_y_scroll());
+            chrome::card_list(div().id("pull-requests").flex().flex_col().flex_1().min_h_0().overflow_y_scroll())
+                // Down to the card's inner edge too, so a row at the bottom fills to it.
+                .mb(px(0.) - chrome::card_bleed());
         let prs = match &self.pull_requests {
             Listed::Asking => {
                 list = list.child(quiet("Asking GitHub…"));

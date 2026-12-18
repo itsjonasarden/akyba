@@ -315,7 +315,9 @@ impl TicketsView {
     ) -> AnyElement {
         // To the card's inner edges, so a row's fill is; everything in it is padded by as much.
         let mut list =
-            chrome::card_list(div().id("tickets-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col());
+            chrome::card_list(div().id("tickets-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col())
+                // Down to the card's inner edge too, so a row at the bottom fills to it.
+                .mb(px(0.) - chrome::card_bleed());
         if !several {
             return Self::render_statuses(list, tickets, running, state_name, cx).into_any_element();
         }

@@ -9241,6 +9241,7 @@ impl Workspace {
             })
             .collect();
         let digits = akyba_core::agent_state::count_digits(groups.iter().map(|(_, states)| states.as_slice()));
+        let count = groups.len();
         for (index, (group, states)) in groups.into_iter().enumerate() {
             let selected = group == self.page;
             let ungrouped = group == self.project;
@@ -9249,9 +9250,10 @@ impl Workspace {
             let hover = gpui_kit::SharedString::from(format!("group-{index}"));
             let open = self.open_menu == Some(OpenMenu::Group(index));
             // Ungrouped's ⋯ holds only Sort panes by state.
-            let actions = Some(self.group_more(index, (&hover, selected), cx));
+            let ends = chrome::group_row_ends(index, count);
+            let actions = Some(self.group_more(index, (&hover, selected), ends, cx));
             let picked = group.clone();
-            let row = chrome::group_row(("group", index), selected);
+            let row = chrome::group_row(("group", index), selected, ends);
             rows.push(
                 self.draggable_group(row, index, &name, cx)
                     // Its menu open, it stays lit as under the pointer.
@@ -9599,6 +9601,7 @@ impl Workspace {
         &self,
         index: usize,
         (hover, selected): (&gpui_kit::SharedString, bool),
+        ends: (gpui_kit::Pixels, gpui_kit::Pixels),
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let which = OpenMenu::Group(index);
@@ -9609,7 +9612,7 @@ impl Workspace {
                 cx.stop_propagation();
                 this.toggle_menu(which, cx);
             }));
-        chrome::group_row_end(hover.clone(), selected)
+        chrome::group_row_end(hover.clone(), selected, ends)
             .when(open, gpui_kit::Styled::visible)
             .child(self.with_menu(which, button, cx))
     }
@@ -9678,14 +9681,16 @@ impl Workspace {
             })
             .collect();
         let digits = akyba_core::agent_state::count_digits(groups.iter().map(|(_, _, states)| states.as_slice()));
+        let count = groups.len();
         for (index, (group, name, states)) in groups.into_iter().enumerate() {
             let ungrouped = group.is_none();
             let selected = self.remote_group == group;
             let hover = gpui_kit::SharedString::from(format!("remote-group-{index}"));
             let open = self.open_menu == Some(OpenMenu::Group(index));
-            let actions = group.as_ref().map(|_| self.group_more(index, (&hover, selected), cx));
+            let ends = chrome::group_row_ends(index, count);
+            let actions = group.as_ref().map(|_| self.group_more(index, (&hover, selected), ends, cx));
             let picked = group.clone();
-            let row = chrome::group_row(("remote-group", index), selected);
+            let row = chrome::group_row(("remote-group", index), selected, ends);
             rows.push(
                 self.draggable_group(row, index, &name, cx)
                     // Its menu open, it stays lit as under the pointer.

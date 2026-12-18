@@ -709,9 +709,12 @@ impl ChangesView {
         (!self.files.is_empty() || self.commits_past_base > 0).then(|| {
             // An action, as the sidebar's rows are: its mark and words, lit under the pointer.
             // Its line and its row's fill run to the card's inner edges, as the lists' do.
+            // Its row takes on the room above it, under the line, and below it, down to the line or
+            // edge under the sidebar's content (the footer reaches past its box there, which is padded
+            // by as much), so its fill, hover and click reach both while its words stay put.
             chrome::card_list(div())
                 .flex_none()
-                .pt(len(space::SPACE_1))
+                .mb(px(0.) - len(space::SPACE_1))
                 .border_t_1()
                 .border_color(crate::chrome::line::inside())
                 .child(
@@ -720,7 +723,8 @@ impl ChangesView {
                         .flex()
                         .items_center()
                         .gap(len(space::SPACE_2))
-                        .h(px(akyba_design::size::ROW))
+                        .h(px(akyba_design::size::ROW + space::SPACE_1 * 2.))
+                        .py(len(space::SPACE_1))
                         .px(chrome::card_row_inset(space::SPACE_2))
                         .rounded(theme::corner(akyba_design::radius::RADIUS_SM))
                         .cursor_pointer()
