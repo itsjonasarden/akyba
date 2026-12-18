@@ -1287,6 +1287,40 @@ impl Hash for RenderGlyphParams {
     }
 }
 
+// Akyba's patch: how a family's lines are set, which GPUI's styles have no word for. Akyba
+// registers its interface face once at startup; every other family is set as upstream sets it.
+
+/// How the lines of one font family are set: the space after each letter, and whether a line
+/// centres on the capitals.
+#[derive(Clone, Copy, Debug)]
+pub struct FamilyTuning {
+    /// Space added after every glyph, in ems, at a weight (400 regular, 700 bold).
+    pub tracking: fn(f32) -> f32,
+    /// Lines centre on the capitals, rather than on the font's ascent and descent, so words sit
+    /// in the middle of a button or a row however the font spends its line.
+    pub centre_on_capitals: bool,
+}
+
+static FAMILY_TUNINGS: RwLock<Vec<(SharedString, FamilyTuning)>> = RwLock::new(Vec::new());
+
+/// Sets `family`'s lines by `tuning` from now on. Call it before any text is laid out: lines
+/// already laid out keep their old setting.
+pub fn tune_family(family: impl Into<SharedString>, tuning: FamilyTuning) {
+    let family = family.into();
+    let mut tunings = FAMILY_TUNINGS.write();
+    tunings.retain(|(name, _)| *name != family);
+    tunings.push((family, tuning));
+}
+
+/// How `family`'s lines are set, if it was tuned.
+pub fn family_tuning(family: &str) -> Option<FamilyTuning> {
+    FAMILY_TUNINGS
+        .read()
+        .iter()
+        .find(|(name, _)| name.as_ref() == family)
+        .map(|(_, tuning)| *tuning)
+}
+
 /// The configuration details for identifying a specific font.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct Font {
