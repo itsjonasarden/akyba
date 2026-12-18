@@ -50,13 +50,26 @@ impl Tone {
     }
 }
 
-/// A text style from the type scale: its size and line height in pixels, and its weight (400 is
-/// regular, 500 medium).
+/// A text style from the type scale: its size and line height in pixels, its weight (400 is
+/// regular, 500 medium) and its letter spacing in ems.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextStyle {
     pub size: f32,
     pub line_height: f32,
     pub weight: u16,
+    /// Space after each letter, in ems, at the style's weight. The text system adds it to every line
+    /// of the interface face by its weight (see [`sans_tracking`]), so a view never sets it.
+    pub letter_spacing: f32,
+}
+
+/// The interface face's letter spacing at `weight`, in ems: the tokens' at the nearest weight they
+/// give. Measured on the face itself (docs/design-system.md, Fonts), it depends on the weight and not
+/// on the size.
+pub fn sans_tracking(weight: f32) -> f32 {
+    setting::SANS_TRACKING
+        .iter()
+        .min_by(|a, b| (a.0 - weight).abs().total_cmp(&(b.0 - weight).abs()))
+        .map_or(0.0, |(_, spacing)| *spacing)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -346,7 +359,7 @@ mod tests {
 
     #[test]
     fn fonts_are_the_first_family_of_each_stack() {
-        assert_eq!(font::SANS, "Rajdhani");
+        assert_eq!(font::SANS, "Oxanium");
         assert_eq!(font::MONO, "JetBrains Mono");
     }
 
@@ -355,7 +368,7 @@ mod tests {
         assert_eq!(DEFAULT_THEME, "cyberdeck");
         set_theme("saturn");
         assert_eq!(look().id, DEFAULT_THEME);
-        assert_eq!(look().sans, "Rajdhani");
+        assert_eq!(look().sans, "Oxanium");
         let ids: std::collections::HashSet<_> = THEMES.iter().map(|theme| theme.id).collect();
         assert_eq!(ids.len(), THEMES.len(), "theme ids are unique");
     }
@@ -437,9 +450,19 @@ mod tests {
 
     #[test]
     fn the_type_scale_comes_from_the_tokens() {
-        assert!((text::LABEL.size - 13.0).abs() < f32::EPSILON);
+        assert!((text::LABEL.size - 12.0).abs() < f32::EPSILON);
         assert_eq!(text::LABEL.weight, 500);
         const { assert!(text::META.size < text::BODY.size) };
+    }
+
+    #[test]
+    fn letter_spacing_follows_the_weight() {
+        // Each style's spacing is its weight's; a weight between two takes the nearer one's.
+        for style in [text::HEADLINE, text::BODY, text::LABEL, text::ACTION] {
+            assert!((sans_tracking(f32::from(style.weight)) - style.letter_spacing).abs() < 1e-6, "{style:?}");
+        }
+        assert!(sans_tracking(600.0) < sans_tracking(500.0) && sans_tracking(500.0) < sans_tracking(400.0));
+        assert!((sans_tracking(520.0) - sans_tracking(500.0)).abs() < f32::EPSILON);
     }
 
     #[test]

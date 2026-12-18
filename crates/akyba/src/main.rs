@@ -125,16 +125,18 @@ pub fn read_login_path() {
     }
 }
 
-/// One static file per weight the design system uses: GPUI draws a variable font only at its default
-/// weight. JetBrains Mono is instanced from its variable font with fontTools; Rajdhani, the
-/// interface font, is as Google Fonts ships it. Both are OFL 1.1 with no Reserved Font Name.
-const FONTS: [&[u8]; 6] = [
+/// One static file per weight the design system uses: GPUI draws a variable font only at its
+/// default weight. JetBrains Mono is instanced from its variable font with fontTools; Oxanium, the
+/// interface font, is the project's own static release, unchanged (300 to 700). Both are OFL 1.1
+/// with no Reserved Font Name.
+const FONTS: [&[u8]; 7] = [
     include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
     include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf"),
-    include_bytes!("../assets/fonts/Rajdhani-Light.ttf"),
-    include_bytes!("../assets/fonts/Rajdhani-Medium.ttf"),
-    include_bytes!("../assets/fonts/Rajdhani-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/Rajdhani-Bold.ttf"),
+    include_bytes!("../assets/fonts/Oxanium-Light.ttf"),
+    include_bytes!("../assets/fonts/Oxanium-Regular.ttf"),
+    include_bytes!("../assets/fonts/Oxanium-Medium.ttf"),
+    include_bytes!("../assets/fonts/Oxanium-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/Oxanium-Bold.ttf"),
 ];
 
 fn bind_keys(cx: &mut App) {
@@ -338,6 +340,12 @@ fn main() {
         {
             notify::request_permission();
         }
+        // The interface face's letter spacing, weights and centring, from the tokens, before any
+        // line of it is laid out.
+        gpui_kit::tune_family(
+            akyba_design::font::SANS,
+            gpui_kit::FamilyTuning { tracking: akyba_design::sans_tracking, centre_on_capitals: true },
+        );
         cx.text_system()
             .add_fonts(FONTS.iter().map(|font| Cow::Borrowed(*font)).collect())
             .expect("the bundled fonts load");

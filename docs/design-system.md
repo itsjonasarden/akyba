@@ -1,6 +1,6 @@
 # Design system
 
-Akyba has one theme, **Cyberdeck**: square panels on an opaque near-black ground, true greys, neon signals, Rajdhani. Grey almost everywhere, and colour only where it has a job. It comes in light and dark. Themes are described in the tokens rather than written in code, so another can be added later as one more entry (see [Adding a theme](#adding-a-theme)).
+Akyba has one theme, **Cyberdeck**: square panels on an opaque near-black ground, true greys, neon signals, Oxanium. Grey almost everywhere, and colour only where it has a job. It comes in light and dark. Themes are described in the tokens rather than written in code, so another can be added later as one more entry (see [Adding a theme](#adding-a-theme)).
 
 - **Browsable reference:** the Akyba Design System artifact, https://claude.ai/artifact/T1AStNjEW6sEdXwrDB2XRm: brand book, tokens, the type, and the mark. Its `tokens.json` is generated from `design/tokens.json`.
 - **In this repo:** `design/tokens.json` (the tokens; the artifact's are generated from it) and `design/components.css` (the component classes the previews use). `crates/akyba-design` compiles the tokens into Rust constants with a dark and a light value each, so a token changes in one place.
@@ -92,7 +92,7 @@ In Rust, `Look` holds a theme's choices and each control is an enum (`akyba_desi
 
 ## The iPhone's scales
 
-The iPhone app uses the same colours, tones and theme, from the same file. Being touched rather than pointed at, it has its own scales under `phone` in `design/tokens.json`: spacing on Apple's 4-point grid (`tight` 4, `gap` 8, `row` 12, `edge` 16, `group` 24, `section` 32), type (title 20, name 17, body 16, secondary 14, label 13 in capitals), icons (16 inline, 20 in buttons, 56 for a screen's one picture) and heights (header 52, rows, buttons and touch targets 44, compact buttons 32). `scripts/ios-tokens.mjs` writes them as Swift, and the phone's components are named after `chrome.rs`'s.
+The iPhone app uses the same colours, tones and theme, from the same file. Being touched rather than pointed at, it has its own scales under `phone` in `design/tokens.json`: spacing on Apple's 4-point grid (`tight` 4, `gap` 8, `row` 12, `edge` 16, `group` 24, `section` 32), type (title 19, name 16, body 15, secondary 13, label 12 in capitals; weights, letter spacing and line heights as the Mac's, below), icons (16 inline, 20 in buttons, 56 for a screen's one picture) and heights (header 52, rows, buttons and touch targets 44, compact buttons 32). `scripts/ios-tokens.mjs` writes them as Swift, and the phone's components are named after `chrome.rs`'s.
 
 ## Mac and iPhone
 
@@ -119,6 +119,34 @@ Development tools need room for content, so controls and list rows are 28px tall
 
 ## Fonts
 
-Weights: 400 for running text, 500 for every control and name, 300 for big headlines with their point in 600 ("No terminals **yet**"). Nothing else is semibold. Light (300) is for display sizes only, 44px and up (`display`, and `hero` on setup's first screen, which grows with the window from 64 to 128px): smaller, its strokes are too thin to read.
+Oxanium for the interface and JetBrains Mono for terminals and code, bundled so Akyba never loads fonts from the network. GPUI draws a variable font only at its default weight, so `crates/akyba/assets/fonts` holds one static file per weight in use, as each project releases them: Oxanium Light, Regular, Medium, SemiBold and Bold (300 to 700), and JetBrains Mono 400 and 700. The iPhone bundles the same files. Both are OFL 1.1 with no Reserved Font Name.
 
-Rajdhani for the interface and JetBrains Mono for terminals and code, bundled so Akyba never loads fonts from the network. GPUI draws a variable font only at its default weight, so `crates/akyba/assets/fonts` holds one static file per weight in use (Rajdhani 300, 500, 600 and 700, with 500 standing in for 400; JetBrains Mono 400 and 700). The phone bundles no light weight. Both are OFL 1.1 with no Reserved Font Name.
+Weights: 400 for running text, 500 for every control and name, 600 for a title on the phone and for the key words of a headline, 300 for big headlines with their point in 600 ("No terminals **yet**"). Light (300) is for display sizes only, 26px and up: smaller, its stems fall under a point.
+
+### How the type was set
+
+Every value comes from measuring Oxanium itself, drawn at 2× in headless Chrome (CoreText, as on the Mac and the iPhone): each weight's stems and ink, the gap between its letters against the counters of its n and o, and its cap height, x-height and descenders at each size. The working order follows the typography guide: body text first, then the scale, then display, then the details.
+
+- **Sizes.** Oxanium's letters average 0.475em, and its capitals stand 0.69em, its x-height 0.52em: a wide face with a large x-height. The scale sits a step below the old one so names, tabs and rows keep their room (body 13, controls 12).
+- **Weight.** Stems at 2×, Regular to SemiBold, are 0.134, 0.158 and 0.188 of the cap height: each step darkens a line by a sixth. Running text at 13px has 2.4 device pixels of stem; Light keeps a clean pixel from 10px up but only reads as light from 26px.
+- **Letter spacing** keeps the mean gap between letters at 0.76 of the n and o counters, Oxanium Regular's own rhythm at body size, everywhere. Measured from 8px to 120px it depends on the weight and hardly on the size (within ±0.005em), because a heavier weight narrows its counters faster than its spacing: 300 +0.01em, 400 0, 500 −0.01em, 600 −0.02em, 700 −0.03em. At that spacing the closest pair of letters never comes nearer than a point at 8px, nor touches at 120px in 600. Words in capitals take 0.05em: Oxanium's capitals are open by themselves (the same texture needs only 0.012em), and the guide's floor for capitals is 0.05em. `type.tracking` in `design/tokens.json` holds it, and the Mac's text system adds it to every line of the face (`akyba_design::sans_tracking`, "Akyba's patch" in `vendor/`).
+- **Line height** keeps the gap between one line's descenders and the next line's capitals at a share of the x-height: 1.2 for body text, 1 for large text, 0.6 for titles, 0.4 for headlines, a quarter for the hero, then the nearest line on the 4px grid. A single line in a control (a button, a tab, a row) is centred on its capitals, not its ascent and descent: the text system splits each line of the face so half the cap height sits over the middle. Measured on the gallery at 2×, a button's words sit within 0.3pt of its middle.
+
+| Role       | Size | Weight | Letter spacing | Line height   |
+| ---------- | ---- | ------ | -------------- | ------------- |
+| hero       | 104  | 300    | +0.01em        | 108 (1.04)    |
+| hero-small | 60   | 300    | +0.01em        | 60 (1.0)      |
+| hero-large | 120  | 300    | +0.01em        | 124 (1.03)    |
+| display    | 41   | 300    | +0.01em        | 44 (1.07)     |
+| headline   | 26   | 300    | +0.01em        | 32 (1.23)     |
+| title      | 19   | 400    | 0              | 24 (1.26)     |
+| lead       | 19   | 400    | 0              | 28 (1.47)     |
+| action     | 17   | 600    | −0.02em        | 24, one line  |
+| subtitle   | 14   | 500    | −0.01em        | 20, one line  |
+| body       | 13   | 400    | 0              | 20 (1.54)     |
+| label      | 12   | 500    | −0.01em        | 16, one line  |
+| meta       | 11   | 400    | 0              | 16 (1.45)     |
+| micro      | 10   | 400    | 0              | 16, one line  |
+| badge      | 8    | 400    | 0              | 14, its badge |
+
+The key words of a headline take their own weight's spacing (600: −0.02em). The iPhone: title 19/24 in 600, name 16/20 in 500, body 15/24 and secondary 13/20 in 400, label 12/16 in 500 capitals at 0.05em. The website uses the same weights and spacing by weight, on its own sizes.

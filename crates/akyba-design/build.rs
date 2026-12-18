@@ -205,18 +205,46 @@ fn text_styles(tokens: &Value) -> String {
             let usage = style["usage"].as_str().unwrap_or_default().replace('`', "");
             writeln!(
                 out,
-                "    /// {usage}\n    pub const {}: TextStyle = TextStyle {{ size: {:?}, line_height: {:?}, weight: {} }};",
+                "    /// {usage}\n    pub const {}: TextStyle = TextStyle {{ size: {:?}, line_height: {:?}, weight: {}, letter_spacing: {:?} }};",
                 const_name(style["name"].as_str().expect("name")),
                 px(style["fontSize"].as_str().expect("size")),
                 px(style["lineHeight"].as_str().expect("line height")),
-                style["fontWeight"].as_u64().expect("weight")
+                style["fontWeight"].as_u64().expect("weight"),
+                em(style["letterSpacing"].as_str().unwrap_or("0em"))
             )
             .ok();
         }
     }
     out.push_str("}\n\n");
 
+    // The interface face's letter spacing by weight, for the text system: it sets every line of the
+    // face by it, whatever style asked for the line.
+    let tracking: Vec<String> = tokens["type"]["tracking"]["sans"]
+        .as_object()
+        .expect("the sans face's letter spacing")
+        .iter()
+        .map(|(weight, spacing)| {
+            format!(
+                "({:?}, {:?})",
+                weight.parse::<f32>().expect("a weight"),
+                em(&format!("{}em", spacing.as_f64().expect("a spacing")))
+            )
+        })
+        .collect();
+    out.push_str("pub mod setting {\n");
+    writeln!(
+        out,
+        "    /// The interface face's letter spacing in ems at each of its weights, lightest first.\n    pub const SANS_TRACKING: &[(f32, f32)] = &[{}];",
+        tracking.join(", ")
+    )
+    .ok();
+    out.push_str("}\n\n");
+
     out
+}
+
+fn em(value: &str) -> f32 {
+    value.trim().trim_end_matches("em").parse().expect("an em length")
 }
 
 /// The themes, each a description its components read.

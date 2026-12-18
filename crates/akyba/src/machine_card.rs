@@ -215,8 +215,9 @@ fn line(
 }
 
 /// A value whose width holds while its digits change: each digit in a slot as wide as the widest
-/// (Rajdhani has no tabular figures), and each of a pair of rates ("Read 5.4 MB/s   Write 2.2
-/// MB/s") in a slot for the longest rate, its word at the slot's left and its number at the right.
+/// (whatever widths the face gives its digits), and each of a pair of rates ("Read 5.4 MB/s
+/// Write 2.2 MB/s") in a slot for the longest rate, its word at the slot's left and its number at
+/// the right.
 fn figures(value: &str, set: Set) -> impl IntoElement {
     let pair = value.contains(PAIR_GAP);
     div().flex().gap(len(space::SPACE_4)).children(value.split(PAIR_GAP).map(|part| {

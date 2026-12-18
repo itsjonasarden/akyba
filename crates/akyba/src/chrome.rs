@@ -234,7 +234,7 @@ const KEY_GAP: f32 = 3.; // off-scale: between SPACE_0 and SPACE_1, for glyphs t
 /// how tall its capitals are: to set words of two sizes on one baseline, and to centre an icon on
 /// the capitals beside it rather than on the line box.
 /// The baseline is where a laid-out line puts it, as text is painted: from the shaped line's own
-/// ascent and descent, which differ from the font's table metrics for Rajdhani.
+/// ascent and descent, which the text system centres on the capitals for the interface face.
 pub fn baseline_and_caps(style: akyba_design::TextStyle, line_height: Pixels, cx: &App) -> (Pixels, Pixels) {
     let text = cx.text_system();
     let font = gpui_kit::font(look().sans);
@@ -271,8 +271,8 @@ pub fn letter_start(words: &str, size: f32, font: &gpui_kit::Font, cx: &App) -> 
 }
 
 /// The widest digit's width in the theme's face at `style`'s size: a count's slot is this wide per
-/// digit, so counts line up from row to row whatever their digits (Rajdhani's 1 is narrower than its
-/// 3, and it has no tabular figures to fix that).
+/// digit, so counts line up from row to row whatever their digits, in a face whose 1 is narrower
+/// than its 3 as much as in one whose digits are one width.
 pub fn digit_width(style: akyba_design::TextStyle, cx: &App) -> Pixels {
     digit_width_at(style, FontWeight::NORMAL, cx)
 }

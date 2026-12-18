@@ -84,6 +84,6 @@ You need [rustup](https://rustup.rs) and [pnpm](https://pnpm.io). See [Develop](
 ## Licence
 
 [MIT](LICENSE), made by [Jonas Arden](https://jonasarden.com). Akyba bundles
-[Rajdhani](https://github.com/itfoundry/rajdhani) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/)
+[Oxanium](https://github.com/sevmeyer/oxanium) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/)
 (SIL Open Font Licence), a few [Lucide](https://lucide.dev) icons (ISC), and
 [Sparkle](https://sparkle-project.org) (MIT) for updates.

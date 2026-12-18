@@ -158,10 +158,7 @@ fn render_row(workspace: &WeakEntity<Workspace>, row: Row) -> impl IntoElement {
         .flex_col()
         .gap(len(space::SPACE_2))
         .px(len(space::SPACE_3))
-        .pt(len(space::SPACE_2))
-        // off-scale: Rajdhani leaves more room above its capitals than its words use below, so the
-        // row's foot gets 2px more to look even, as the iPhone's rows do.
-        .pb(len(space::SPACE_2) + px(2.))
+        .py(len(space::SPACE_2))
         .rounded(theme::corner(radius::RADIUS_SM))
         .bg(theme::fill_control())
         .child(line)
