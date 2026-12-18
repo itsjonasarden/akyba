@@ -101,78 +101,83 @@ pub(crate) fn conversation_file(session: &SessionFile) -> Option<(PathBuf, Agent
     }
 }
 
-/// How many Claude sessions keep their turns read, for the phone to open again quickly: enough
-/// for every pane a phone follows without having it open (`chats`), which would otherwise read a
+/// How many conversations keep their turns read, for the phone to open again quickly: enough
+/// for every pane a phone follows without having it open (`chats`), which would otherwise parse a
 /// long transcript whole again each time it grows.
 const KEPT_SESSIONS: usize = 32;
 
-/// Claude sessions as last read, by file, with when each was last asked for: a long session is read
-/// whole once, then only what's appended to it. Each has a lock of its own, so reading one doesn't
-/// hold up another.
-type Kept = std::sync::Arc<std::sync::Mutex<conversation::ClaudeFile>>;
-static CLAUDE_READ: std::sync::LazyLock<
+/// Conversations as last read, by file, with when each was last asked for: a long session is read
+/// whole once, then only what's appended to it, whichever agent's it is. Each has a lock of its
+/// own, so reading one doesn't hold up another.
+type Kept = std::sync::Arc<std::sync::Mutex<conversation::TranscriptFile>>;
+static TRANSCRIPTS: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashMap<PathBuf, (Kept, std::time::Instant)>>,
 > = std::sync::LazyLock::new(std::sync::Mutex::default);
 
-/// A Claude session's turns and its last model, reading only what was appended since it was last
-/// read. Blocks.
-fn claude_turns(path: &std::path::Path) -> (Vec<conversation::Turn>, Option<String>) {
+/// A conversation's turns from `from` on, read up to what was appended since: what a follower
+/// lacks, without copying what it has.
+struct Tail {
+    turns: Vec<conversation::Turn>,
+    /// How many turns there are in all, and the first one's id: a follower whose own differ is
+    /// looking at a file that started over.
+    count: usize,
+    first: Option<String>,
+    model: Option<String>,
+}
+
+/// Reads what was appended to a conversation's file and answers its turns from `from` on. Blocks.
+fn read_tail(path: &std::path::Path, agent: Agent, from: usize) -> Tail {
     let session = {
-        let mut kept = CLAUDE_READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut kept = TRANSCRIPTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !kept.contains_key(path) && kept.len() >= KEPT_SESSIONS {
             let oldest = kept.iter().min_by_key(|(_, (_, asked))| *asked).map(|(oldest, _)| oldest.clone());
             if let Some(oldest) = oldest {
                 kept.remove(&oldest);
             }
         }
-        let (session, asked) =
-            kept.entry(path.to_owned()).or_insert_with(|| (Kept::default(), std::time::Instant::now()));
+        let (session, asked) = kept.entry(path.to_owned()).or_insert_with(|| {
+            (Kept::new(std::sync::Mutex::new(conversation::TranscriptFile::new(agent))), std::time::Instant::now())
+        });
         *asked = std::time::Instant::now();
         session.clone()
     };
     let mut session = session.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if session.read(path).is_err() {
-        *session = conversation::ClaudeFile::default();
-        return (Vec::new(), None);
+    if session.agent() != agent {
+        *session = conversation::TranscriptFile::new(agent);
     }
-    (session.turns().to_vec(), session.model().map(str::to_owned))
+    if session.read(path).is_err() {
+        *session = conversation::TranscriptFile::new(agent);
+        return Tail { turns: Vec::new(), count: 0, first: None, model: None };
+    }
+    let turns = session.turns();
+    Tail {
+        turns: turns.get(from..).unwrap_or_default().to_vec(),
+        count: turns.len(),
+        first: turns.first().map(|turn| turn.id.clone()),
+        model: session.model().map(str::to_owned),
+    }
 }
 
-/// Reads Claude sessions' transcripts into what's kept, off the main thread, one after another, so a
+/// Reads sessions' conversations into what's kept, off the main thread, one after another, so a
 /// phone that opens one finds it read.
 pub fn read_ahead(sessions: &[SessionFile], cx: &App) {
-    let paths: Vec<PathBuf> = sessions
-        .iter()
-        .filter_map(conversation_file)
-        .filter(|(_, agent)| *agent == Agent::Claude)
-        .map(|(path, _)| path)
-        .take(KEPT_SESSIONS)
-        .collect();
-    if paths.is_empty() {
+    let files: Vec<(PathBuf, Agent)> = sessions.iter().filter_map(conversation_file).take(KEPT_SESSIONS).collect();
+    if files.is_empty() {
         return;
     }
     cx.background_spawn(async move {
-        for path in paths {
-            claude_turns(&path);
+        for (path, agent) in files {
+            read_tail(&path, agent, usize::MAX);
         }
     })
     .detach();
 }
 
-/// A conversation's turns, read from its file, and the model that answered last.
-/// Blocks.
+/// A conversation's turns, read from its file (only what was appended since it was last read),
+/// and the model that answered last. Blocks.
 pub(crate) fn read_turns(path: &std::path::Path, agent: Agent) -> (Vec<conversation::Turn>, Option<String>) {
-    if agent == Agent::Claude {
-        return claude_turns(path);
-    }
-    let lines: Vec<String> = std::fs::File::open(path)
-        .map(|file| std::io::BufRead::lines(std::io::BufReader::new(file)).map_while(Result::ok).collect())
-        .unwrap_or_default();
-    match agent {
-        Agent::Claude => conversation::claude_with_model(lines.into_iter()),
-        Agent::Codex => conversation::codex_with_model(lines.into_iter()),
-        Agent::Antigravity => conversation::antigravity(lines.into_iter()),
-    }
+    let tail = read_tail(path, agent, 0);
+    (tail.turns, tail.model)
 }
 
 /// Which page of a conversation a phone asks for: before a turn, and a subagent's instead of the
@@ -449,7 +454,7 @@ pub fn follow(
 ) -> gpui_kit::Task<()> {
     cx.spawn(async move |cx| {
         let mut file: Option<(PathBuf, Agent)> = None;
-        let mut watch = Watch::default();
+        let mut watch = Watch::new(quiet.is_some());
         let mut sent: Option<std::collections::HashMap<String, conversation::Turn>> = None;
         let mut shown: (Status, Vec<Subagent>) = (Status::default(), Vec::new());
         let every = if quiet.is_some() { QUIET_EVERY } else { FOLLOW_EVERY };
@@ -478,8 +483,8 @@ pub fn follow(
                 (sent @ None, looked) => {
                     // The first look: the newest page, whatever there is yet, or only what the
                     // phone lacks.
-                    let looked = looked.unwrap_or_default();
-                    let turns = looked.turns.unwrap_or_default();
+                    let mut looked = looked.unwrap_or_default();
+                    let turns = looked.turns.take().unwrap_or_default();
                     let trimmed: Vec<conversation::Turn> =
                         turns.iter().cloned().map(|turn| conversation::trimmed(turn).0).collect();
                     let newer = quiet
@@ -487,33 +492,14 @@ pub fn follow(
                         .and_then(|quiet| quiet.since.as_deref())
                         .and_then(|since| after(&trimmed, since));
                     *sent = Some(trimmed.into_iter().map(|turn| (turn.id.clone(), turn)).collect());
-                    let message = if let Some(newer) = newer {
-                        ToPhone::ChatUpdate {
-                            pane: pane.clone(),
-                            turns: newer,
-                            model: looked.status.model.clone(),
-                            context: looked.status.context,
-                            agents: Some(looked.agents.clone()),
-                        }
-                    } else {
-                        let newest = conversation::page(turns, None);
-                        ToPhone::Chat {
-                            pane: pane.clone(),
-                            agent: agent_name(agent),
-                            turns: newest.turns,
-                            earlier: newest.earlier,
-                            truncated_turns: newest.truncated_turns,
-                            model: looked.status.model.clone(),
-                            context: looked.status.context,
-                            agents: looked.agents.clone(),
-                        }
-                    };
+                    let message = first_message(&pane, agent, newer, turns, &looked);
                     if !muted {
                         send(&server, client, &message);
                     }
                     shown = (looked.status, looked.agents);
                 }
                 (Some(sent), Some(looked)) => {
+                    // Only the turns that may have changed: those from the first call still running.
                     let turns: Vec<conversation::Turn> = looked
                         .turns
                         .unwrap_or_default()
@@ -548,18 +534,53 @@ pub fn follow(
     })
 }
 
+/// What a follower sends at its first look: only the turns the phone lacks (`newer`), when it said
+/// which it has, else the newest page.
+fn first_message(
+    pane: &str,
+    agent: Option<Agent>,
+    newer: Option<Vec<conversation::Turn>>,
+    turns: Vec<conversation::Turn>,
+    looked: &Looked,
+) -> ToPhone {
+    if let Some(newer) = newer {
+        return ToPhone::ChatUpdate {
+            pane: pane.to_owned(),
+            turns: newer,
+            model: looked.status.model.clone(),
+            context: looked.status.context,
+            agents: Some(looked.agents.clone()),
+        };
+    }
+    let newest = conversation::page(turns, None);
+    ToPhone::Chat {
+        pane: pane.to_owned(),
+        agent: agent_name(agent),
+        turns: newest.turns,
+        earlier: newest.earlier,
+        truncated_turns: newest.truncated_turns,
+        model: looked.status.model.clone(),
+        context: looked.status.context,
+        agents: looked.agents.clone(),
+    }
+}
+
 /// What a followed conversation was when last looked at, to tell what changed.
 #[derive(Default)]
 struct Watch {
-    seen: Option<std::time::SystemTime>,
+    /// For a pane that isn't open: a look at a file that didn't change does nothing more.
+    quiet: bool,
+    /// The file's size and when it last changed, as last looked at.
+    seen: Option<(u64, Option<std::time::SystemTime>)>,
     turns: Vec<conversation::Turn>,
     model: Option<String>,
     agents: crate::phone_agents::Agents,
     links: std::collections::HashMap<String, String>,
 }
 
-/// One look at a followed conversation: its turns when they (or which call started which subagent)
-/// changed, its status and its subagents.
+/// One look at a followed conversation: its turns that may have changed (all of them at first,
+/// after a relink or when the file started over, else those from the first call that was still
+/// running), its status and its subagents.
 #[derive(Default)]
 struct Looked {
     turns: Option<Vec<conversation::Turn>>,
@@ -568,27 +589,65 @@ struct Looked {
 }
 
 impl Watch {
-    /// Looks at the conversation's file, its subagents and its status. Blocks.
+    fn new(quiet: bool) -> Self {
+        Self { quiet, ..Self::default() }
+    }
+
+    /// Reads what was appended to the conversation's file, when its size or time changed, and
+    /// answers the first of its turns that may differ from the last look. Blocks.
+    fn read(&mut self, path: &std::path::Path, agent: Agent) -> Option<usize> {
+        let stamp = std::fs::metadata(path).ok().map(|meta| (meta.len(), meta.modified().ok()));
+        if stamp.is_some() && stamp == self.seen {
+            return None;
+        }
+        self.seen = stamp;
+        // Only a call still running changes once read; anything before the first is as it was.
+        let open = self
+            .turns
+            .iter()
+            .position(|turn| turn.call.as_ref().is_some_and(|call| call.status == "running"))
+            .unwrap_or(self.turns.len());
+        let tail = read_tail(path, agent, open);
+        let restarted = !self.turns.is_empty()
+            && (tail.count < open || tail.first != self.turns.first().map(|turn| turn.id.clone()));
+        let from = if restarted {
+            // The file started over: all of it.
+            let whole = read_tail(path, agent, 0);
+            self.turns = whole.turns;
+            self.model = whole.model;
+            0
+        } else {
+            self.turns.truncate(open);
+            self.turns.extend(tail.turns);
+            self.model = tail.model;
+            open
+        };
+        Some(from)
+    }
+
+    /// Looks at the conversation's file, its subagents and its status: for a pane that isn't open,
+    /// nothing at all while the file's size and time stay as they were. Blocks.
     fn look(&mut self, file: Option<&(PathBuf, Agent)>) -> Option<Looked> {
         let (path, agent) = file?;
-        let modified = std::fs::metadata(path).and_then(|meta| meta.modified()).ok();
-        let changed = modified != self.seen || self.seen.is_none();
-        if changed {
-            self.seen = modified;
-            (self.turns, self.model) = read_turns(path, *agent);
+        let first = self.seen.is_none();
+        let from = self.read(path, *agent);
+        if self.quiet && from.is_none() && !first {
+            return None;
         }
         if *agent != Agent::Claude {
             // Codex and Antigravity have no subagents or status line here; the model is the one the
             // last turn ran on.
             let status =
                 Status { model: self.model.as_deref().map(akyba_core::phone::status::display_name), context: None };
-            return Some(Looked { turns: changed.then(|| self.turns.clone()), status, ..Looked::default() });
+            let turns = from.map(|from| self.turns[from..].to_vec());
+            return Some(Looked { turns, status, ..Looked::default() });
         }
         let (agents, links) = self.agents.read(path, &self.turns);
         let relinked = links != self.links;
         self.links = links;
-        let turns = (changed || relinked).then(|| {
-            let mut turns = self.turns.clone();
+        let from = if relinked { Some(0) } else { from };
+        let turns = from.map(|from| {
+            let mut turns = self.turns[from..].to_vec();
             conversation::link_agents(&mut turns, &self.links);
             turns
         });
@@ -624,6 +683,55 @@ mod tests {
             vec![all[3].id.clone(), all[4].id.clone()]
         );
         assert_eq!(super::after(&all, &all[4].id), Some(Vec::new()), "nothing new");
+    }
+
+    /// Appends lines to a made-up Codex rollout.
+    fn append(path: &std::path::Path, lines: &[String]) {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path).expect("the rollout");
+        for line in lines {
+            writeln!(file, "{line}").expect("written");
+        }
+    }
+
+    fn said(text: &str) -> String {
+        format!(
+            r#"{{"timestamp":"2026-12-18T10:00:00Z","type":"response_item","payload":{{"type":"message","role":"assistant","content":[{{"type":"output_text","text":"{text}"}}]}}}}"#
+        )
+    }
+
+    fn call(id: &str) -> String {
+        format!(
+            r#"{{"timestamp":"2026-12-18T10:00:00Z","type":"response_item","payload":{{"type":"function_call","name":"shell","call_id":"{id}","arguments":"{{\"command\":[\"pnpm\",\"test\"]}}"}}}}"#
+        )
+    }
+
+    fn output(id: &str) -> String {
+        format!(
+            r#"{{"timestamp":"2026-12-18T10:00:00Z","type":"response_item","payload":{{"type":"function_call_output","call_id":"{id}","output":"ok"}}}}"#
+        )
+    }
+
+    #[test]
+    fn a_pane_that_isnt_open_is_skipped_while_its_file_stays_the_same() {
+        let folder = tempfile::tempdir().expect("a temp folder");
+        let path = folder.path().join("rollout.jsonl");
+        append(&path, &[said("One."), call("k1")]);
+        let file = (path.clone(), akyba_core::agents::Agent::Codex);
+        let mut watch = super::Watch::new(true);
+        let first = watch.look(Some(&file)).and_then(|looked| looked.turns).expect("all of it at first");
+        assert_eq!(first.len(), 2);
+        assert!(watch.look(Some(&file)).is_none(), "nothing read while it stays the same");
+        // The call's result and a new answer: only the call on, not what was before it.
+        append(&path, &[output("k1"), said("Two.")]);
+        let more = watch.look(Some(&file)).and_then(|looked| looked.turns).expect("what changed");
+        assert_eq!(more.iter().map(|turn| turn.id.as_str()).collect::<Vec<_>>(), ["c-1", "c-3"]);
+        assert_eq!(more[0].call.as_ref().map(|call| call.status), Some("ok"));
+        // Replaced by another file: all of it again.
+        std::fs::remove_file(&path).expect("removed");
+        append(&path, &[said("New.")]);
+        let again = watch.look(Some(&file)).and_then(|looked| looked.turns).expect("the new file");
+        assert_eq!(again.len(), 1);
     }
 
     #[test]

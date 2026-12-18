@@ -552,7 +552,8 @@ struct Reader {
     session: Option<String>,
     file: Option<(PathBuf, Agent)>,
     seen: Option<SystemTime>,
-    claude: conversation::ClaudeFile,
+    /// The file as read so far, whichever agent's: only what's appended is read again.
+    read: Option<conversation::TranscriptFile>,
 }
 
 impl Reader {
@@ -576,14 +577,12 @@ impl Reader {
             return None;
         }
         self.seen = modified;
-        if *agent == Agent::Claude {
-            if self.claude.read(path).is_err() {
-                self.claude = conversation::ClaudeFile::default();
-                return Some(Vec::new());
-            }
-            return Some(self.claude.turns().to_vec());
+        let read = self.read.get_or_insert_with(|| conversation::TranscriptFile::new(*agent));
+        if read.read(path).is_err() {
+            self.read = None;
+            return Some(Vec::new());
         }
-        Some(crate::phone_data::read_turns(path, *agent).0)
+        Some(read.turns().to_vec())
     }
 }
 

@@ -433,53 +433,112 @@ pub fn claude_with_model(lines: impl Iterator<Item = String>) -> (Vec<Turn>, Opt
     (turns, reading.model)
 }
 
-/// A Claude transcript read as it grows: each read takes only what was appended since the last,
-/// on top of the turns already read, and starts over when the file was replaced or got shorter.
-/// A long session (compacted, with background agents) is tens of megabytes, too slow to read whole
-/// each time a phone opens it.
-#[derive(Default)]
-pub struct ClaudeFile {
+/// A conversation's file (Claude Code's transcript, a Codex rollout, an Antigravity transcript)
+/// read as it grows: each read parses only what was appended since the last, on top of the turns
+/// already read, and starts over when the file was replaced or got shorter. A long session is tens
+/// of megabytes, too slow to read whole each time it grows or a phone opens it.
+pub struct TranscriptFile {
+    agent: crate::agents::Agent,
     turns: Vec<Turn>,
-    calls: std::collections::HashMap<String, usize>,
+    /// Where each tool call is, by its id, for its result to find: Claude's, and Codex's (a code
+    /// cell can make several).
+    claude_calls: std::collections::HashMap<String, usize>,
+    codex_calls: std::collections::HashMap<String, Vec<usize>>,
+    /// Antigravity's calls still waiting for their results, oldest first.
+    waiting: std::collections::VecDeque<usize>,
     reading: Reading,
     /// Which file was read (its inode), and how far: to the end of its last whole line.
     read: Option<(u64, u64)>,
+    /// The whole lines read so far: a Codex turn's id is the number of its line.
+    lines: usize,
 }
 
-impl ClaudeFile {
+impl TranscriptFile {
+    #[must_use]
+    pub fn new(agent: crate::agents::Agent) -> Self {
+        Self {
+            agent,
+            turns: Vec::new(),
+            claude_calls: std::collections::HashMap::new(),
+            codex_calls: std::collections::HashMap::new(),
+            waiting: std::collections::VecDeque::new(),
+            reading: Reading::none(),
+            read: None,
+            lines: 0,
+        }
+    }
+
     /// Reads what was appended to `path` since the last read. A line still being written is left
-    /// for the next. Blocks.
-    pub fn read(&mut self, path: &std::path::Path) -> std::io::Result<()> {
+    /// for the next. Answers the first turn that's new or changed (0 when it started over), or none
+    /// when nothing is. Blocks.
+    pub fn read(&mut self, path: &std::path::Path) -> std::io::Result<Option<usize>> {
         use std::io::{Read as _, Seek as _};
         use std::os::unix::fs::MetadataExt as _;
         let mut file = std::fs::File::open(path)?;
         let meta = file.metadata()?;
-        let from = match self.read {
-            Some((inode, offset)) if inode == meta.ino() && offset <= meta.len() => offset,
+        let (from, restarted) = match self.read {
+            Some((inode, offset)) if inode == meta.ino() && offset <= meta.len() => (offset, false),
             _ => {
-                *self = Self::default();
-                0
+                *self = Self::new(self.agent);
+                (0, true)
             }
         };
         file.seek(std::io::SeekFrom::Start(from))?;
         let mut added = Vec::new();
         file.read_to_end(&mut added)?;
         let whole = added.iter().rposition(|byte| *byte == b'\n').map_or(0, |last| last + 1);
-        let lines = added[..whole]
+        // Every whole line, empty ones too, so a Codex line keeps its number; what follows the last
+        // newline is nothing.
+        let mut lines: Vec<String> = added[..whole]
             .split(|byte| *byte == b'\n')
-            .filter(|line| !line.is_empty())
-            .map(|line| String::from_utf8_lossy(line).into_owned());
-        claude_more(lines, &mut self.turns, &mut self.calls, &mut self.reading);
+            .map(|line| String::from_utf8_lossy(line).into_owned())
+            .collect();
+        lines.pop();
+        let before = self.turns.len();
+        let mut touched = before;
+        let first = self.lines;
+        self.lines += lines.len();
+        match self.agent {
+            crate::agents::Agent::Claude => claude_more(
+                lines.into_iter().filter(|line| !line.is_empty()),
+                &mut self.turns,
+                &mut self.claude_calls,
+                &mut self.reading,
+                &mut touched,
+            ),
+            crate::agents::Agent::Codex => codex_more(
+                lines.into_iter().enumerate().map(|(index, line)| (first + index, line)),
+                &mut self.turns,
+                &mut self.codex_calls,
+                &mut self.reading,
+                &mut touched,
+            ),
+            crate::agents::Agent::Antigravity => antigravity_more(
+                lines.into_iter(),
+                &mut self.turns,
+                &mut self.waiting,
+                &mut self.reading.model,
+                &mut touched,
+            ),
+        }
         self.read = Some((meta.ino(), from + whole as u64));
-        Ok(())
+        Ok(if restarted { Some(0) } else { (touched < self.turns.len()).then_some(touched) })
+    }
+
+    /// The agent whose file this is.
+    #[must_use]
+    pub fn agent(&self) -> crate::agents::Agent {
+        self.agent
     }
 
     /// The turns read so far.
+    #[must_use]
     pub fn turns(&self) -> &[Turn] {
         &self.turns
     }
 
     /// The model that answered last.
+    #[must_use]
     pub fn model(&self) -> Option<&str> {
         self.reading.model.as_deref()
     }
@@ -528,17 +587,19 @@ fn queued_prompt(entry: &Value) -> Option<Value> {
 
 fn claude_reading(lines: impl Iterator<Item = String>, pictures: &mut Reading) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
-    claude_more(lines, &mut turns, &mut std::collections::HashMap::new(), pictures);
+    claude_more(lines, &mut turns, &mut std::collections::HashMap::new(), pictures, &mut 0);
     turns
 }
 
 /// Reads more of a Claude transcript on top of `turns`: `calls` says where each tool call is, by its
-/// id, for its result to find, even one read before.
+/// id, for its result to find, even one read before. `touched` is lowered to the first turn read
+/// before that a result changed.
 fn claude_more(
     lines: impl Iterator<Item = String>,
     turns: &mut Vec<Turn>,
     calls: &mut std::collections::HashMap<String, usize>,
     pictures: &mut Reading,
+    touched: &mut usize,
 ) {
     for line in lines {
         // A background agent's line is left out of the main conversation: not even parsed, as
@@ -564,6 +625,7 @@ fn claude_more(
                         && let Some(&at) = part.get("tool_use_id").and_then(Value::as_str).and_then(|id| calls.get(id))
                         && let Some(call) = turns[at].call.as_mut()
                     {
+                        *touched = (*touched).min(at);
                         let failed = part.get("is_error").and_then(Value::as_bool) == Some(true);
                         call.finish(failed, &result_text(part.get("content").unwrap_or(&Value::Null)));
                         // What the tool showed the agent: an image it read, a screenshot.
@@ -805,10 +867,22 @@ fn js_string(text: &str) -> Option<String> {
 
 fn codex_reading(lines: impl Iterator<Item = String>, pictures: &mut Reading) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
-    // Where each tool call's turns are, by its id, for its result to find: a code cell can make
-    // several.
-    let mut calls: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
-    for (number, line) in lines.enumerate() {
+    codex_more(lines.enumerate(), &mut turns, &mut std::collections::HashMap::new(), pictures, &mut 0);
+    turns
+}
+
+/// Reads more of a Codex rollout on top of `turns`, each line with its number in the file (a turn's
+/// id is the line it came from). `calls` says where each tool call's turns are, by its id, for its
+/// result to find: a code cell can make several. `touched` is lowered to the first turn read before
+/// that a result changed.
+fn codex_more(
+    lines: impl Iterator<Item = (usize, String)>,
+    turns: &mut Vec<Turn>,
+    calls: &mut std::collections::HashMap<String, Vec<usize>>,
+    pictures: &mut Reading,
+    touched: &mut usize,
+) {
+    for (number, line) in lines {
         let Ok(entry) = serde_json::from_str::<Value>(&line) else { continue };
         if entry.get("type").and_then(Value::as_str) == Some("turn_context") {
             if let Some(model) = entry.pointer("/payload/model").and_then(Value::as_str) {
@@ -861,20 +935,20 @@ fn codex_reading(lines: impl Iterator<Item = String>, pictures: &mut Reading) ->
                 let arguments: Value = field("arguments")
                     .and_then(|arguments| serde_json::from_str(arguments).ok())
                     .unwrap_or(Value::Null);
-                push_call(id, codex_call(name, &arguments, None), &mut turns);
+                push_call(id, codex_call(name, &arguments, None), turns);
             }
             Some("custom_tool_call") if field("name") == Some("exec") => {
                 for (index, (name, command, patch)) in
                     exec_cell_calls(field("input").unwrap_or_default()).into_iter().enumerate()
                 {
                     let arguments = command.map_or(Value::Null, |command| serde_json::json!({ "cmd": command }));
-                    push_call(format!("{id}-{index}"), codex_call(&name, &arguments, patch.as_deref()), &mut turns);
+                    push_call(format!("{id}-{index}"), codex_call(&name, &arguments, patch.as_deref()), turns);
                 }
             }
             Some("custom_tool_call") => {
                 let name = field("name").unwrap_or("tool");
                 let patch = (name == "apply_patch").then(|| field("input")).flatten();
-                push_call(id, codex_call(name, &Value::Null, patch), &mut turns);
+                push_call(id, codex_call(name, &Value::Null, patch), turns);
             }
             Some("local_shell_call") => {
                 let arguments = payload.get("action").cloned().unwrap_or(Value::Null);
@@ -882,7 +956,7 @@ fn codex_reading(lines: impl Iterator<Item = String>, pictures: &mut Reading) ->
                 if field("status") == Some("completed") {
                     call.status = "ok";
                 }
-                push_call(id, call, &mut turns);
+                push_call(id, call, turns);
             }
             Some("function_call_output" | "custom_tool_call_output") => {
                 let output = match payload.get("output") {
@@ -893,6 +967,7 @@ fn codex_reading(lines: impl Iterator<Item = String>, pictures: &mut Reading) ->
                 let (failed, text) = codex_result(&output);
                 for &at in field("call_id").and_then(|call_id| calls.get(call_id)).into_iter().flatten() {
                     if let Some(call) = turns[at].call.as_mut() {
+                        *touched = (*touched).min(at);
                         call.finish(failed, &text);
                     }
                 }
@@ -900,7 +975,6 @@ fn codex_reading(lines: impl Iterator<Item = String>, pictures: &mut Reading) ->
             _ => {}
         }
     }
-    turns
 }
 
 /// An Antigravity tool call's argument: Antigravity writes each one as JSON (`"\"ls src\""`), so
@@ -954,8 +1028,20 @@ fn antigravity_output(content: &str) -> String {
 pub fn antigravity(lines: impl Iterator<Item = String>) -> (Vec<Turn>, Option<String>) {
     let mut turns: Vec<Turn> = Vec::new();
     let mut model = None;
-    // The calls still waiting for their results, oldest first.
-    let mut waiting: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+    antigravity_more(lines, &mut turns, &mut std::collections::VecDeque::new(), &mut model, &mut 0);
+    (turns, model)
+}
+
+/// Reads more of an Antigravity transcript on top of `turns`: `waiting` holds the calls still
+/// waiting for their results, oldest first. `touched` is lowered to the first turn read before that
+/// a result changed.
+fn antigravity_more(
+    lines: impl Iterator<Item = String>,
+    turns: &mut Vec<Turn>,
+    waiting: &mut std::collections::VecDeque<usize>,
+    model: &mut Option<String>,
+    touched: &mut usize,
+) {
     for line in lines {
         let Ok(entry) = serde_json::from_str::<Value>(&line) else { continue };
         let field = |key: &str| entry.get(key).and_then(Value::as_str);
@@ -971,7 +1057,7 @@ pub fn antigravity(lines: impl Iterator<Item = String>) -> (Vec<Turn>, Option<St
             }
             Some("PLANNER_RESPONSE") => {
                 if let Some(name) = field("model") {
-                    model = Some(name.to_owned());
+                    *model = Some(name.to_owned());
                 }
                 if !content.trim().is_empty() {
                     turns.push(Turn::said(format!("a-{step}"), "agent", content.trim().to_owned(), at));
@@ -988,6 +1074,7 @@ pub fn antigravity(lines: impl Iterator<Item = String>) -> (Vec<Turn>, Option<St
                 if let Some(at) = waiting.pop_front()
                     && let Some(call) = turns[at].call.as_mut()
                 {
+                    *touched = (*touched).min(at);
                     let failed = entry.get("exit_code").and_then(Value::as_i64).is_some_and(|code| code != 0);
                     call.finish(failed, &antigravity_output(content));
                 }
@@ -995,7 +1082,6 @@ pub fn antigravity(lines: impl Iterator<Item = String>) -> (Vec<Turn>, Option<St
             _ => {}
         }
     }
-    (turns, model)
 }
 
 /// The turns that are new or changed since `before` (a tool call finishing changes it), in order:
@@ -1089,7 +1175,7 @@ mod tests {
         let mut file = std::fs::File::create(&path).expect("the transcript");
         // The tool call first, and its result half written: the half line waits.
         write!(file, "{prompt}\n{call}\n{side}\n{}", &result[..20]).expect("written");
-        let mut growing = ClaudeFile::default();
+        let mut growing = TranscriptFile::new(crate::agents::Agent::Claude);
         growing.read(&path).expect("read");
         // You, the agent's words and its tool call, the call still running.
         assert_eq!(growing.turns().len(), 3);
@@ -1101,6 +1187,166 @@ mod tests {
         std::fs::write(&path, format!("{prompt}\n")).expect("replaced");
         growing.read(&path).expect("read the new one");
         assert_eq!(growing.turns().len(), 1);
+    }
+
+    /// Writes `text` to the end of the file at `path`.
+    fn append(path: &std::path::Path, text: &str) {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new().append(true).open(path).expect("the file");
+        file.write_all(text.as_bytes()).expect("written");
+    }
+
+    #[test]
+    fn a_growing_codex_rollout_reads_as_the_whole_and_says_what_changed() {
+        let lines: Vec<&str> = CODEX_TOOLS.lines().collect();
+        // An empty line too: a turn's id is its line's number, and that counts it.
+        let all = [lines[0], "", lines[1], lines[2], lines[3], lines[4], lines[5]];
+        let folder = tempfile::tempdir().expect("a temp folder");
+        let path = folder.path().join("rollout.jsonl");
+        std::fs::write(&path, format!("{}\n{}\n{}\n", all[0], all[1], all[2])).expect("written");
+        let mut growing = TranscriptFile::new(crate::agents::Agent::Codex);
+        assert_eq!(growing.read(&path).expect("read"), Some(0), "the first read is all of it");
+        assert_eq!(growing.read(&path).expect("read"), None, "nothing new");
+        // The shell call's result, and half the patch: the result changes the call, turn 1.
+        append(&path, &format!("{}\n{}", all[3], &all[4][..30]));
+        assert_eq!(growing.read(&path).expect("read"), Some(1));
+        append(&path, &format!("{}\n{}\n{}\n", &all[4][30..], all[5], all[6]));
+        assert_eq!(growing.read(&path).expect("read"), Some(2));
+        let whole = codex(all.iter().map(|line| (*line).to_owned()));
+        assert_eq!(growing.turns(), whole.as_slice());
+        assert_eq!(growing.turns()[1].id, "c-2");
+        // Replaced: read from the start.
+        std::fs::remove_file(&path).expect("removed");
+        std::fs::write(&path, format!("{}\n", all[0])).expect("replaced");
+        assert_eq!(growing.read(&path).expect("read"), Some(0));
+        assert_eq!(growing.turns().len(), 1);
+    }
+
+    /// What following eight working Codex panes costs, a look a second each: the whole rollout
+    /// parsed at every change and every turn compared, as before, against reading what was
+    /// appended and comparing from the first call still running. By hand, in release:
+    /// `cargo test --release -p akyba-core eight_working -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement, run by hand"]
+    #[allow(clippy::cast_precision_loss, reason = "a measurement, printed")]
+    fn eight_working_codex_panes() {
+        use std::time::{Duration, Instant};
+        const PANES: usize = 8;
+        const LOOKS: usize = 60;
+        // Lines in each rollout to begin with; `AKYBA_BENCH_LINES` for another size.
+        let start: usize =
+            std::env::var("AKYBA_BENCH_LINES").ok().and_then(|lines| lines.parse().ok()).unwrap_or(1_500);
+        let output = "x".repeat(1_500);
+        let said = |n: usize| {
+            format!(
+                r#"{{"timestamp":"2026-12-18T10:00:00Z","type":"response_item","payload":{{"type":"message","role":"assistant","content":[{{"type":"output_text","text":"Step {n} done: the filter keeps empty names now, and the tests pass."}}]}}}}"#
+            )
+        };
+        let call = |n: usize| {
+            format!(
+                r#"{{"timestamp":"2026-12-18T10:00:00Z","type":"response_item","payload":{{"type":"function_call","name":"shell","call_id":"k{n}","arguments":"{{\"command\":[\"pnpm\",\"test\",\"step{n}\"]}}"}}}}"#
+            )
+        };
+        let result = |n: usize| {
+            format!(
+                r#"{{"timestamp":"2026-12-18T10:00:00Z","type":"response_item","payload":{{"type":"function_call_output","call_id":"k{n}","output":"{output}"}}}}"#
+            )
+        };
+        let folder = tempfile::tempdir().expect("a temp folder");
+        let paths: Vec<std::path::PathBuf> =
+            (0..PANES).map(|pane| folder.path().join(format!("rollout-{pane}.jsonl"))).collect();
+        let fill = || {
+            for path in &paths {
+                let lines: Vec<String> = (0..start / 3).flat_map(|n| [call(n), result(n), said(n)]).collect();
+                std::fs::write(path, lines.join("\n") + "\n").expect("written");
+            }
+        };
+        // One look's change on every pane: a call, and on the next look its result and an answer.
+        let grow = |look: usize| {
+            for path in &paths {
+                let n = start + look;
+                let text =
+                    if look.is_multiple_of(2) { call(n) + "\n" } else { format!("{}\n{}\n", result(n - 1), said(n)) };
+                append(path, &text);
+            }
+        };
+        // Before: the whole rollout parsed on every change, every turn cut and compared.
+        fill();
+        let size = std::fs::metadata(&paths[0]).map(|meta| meta.len()).unwrap_or_default();
+        let mut sent: Vec<std::collections::HashMap<String, Turn>> = vec![std::collections::HashMap::new(); PANES];
+        let mut before = Duration::ZERO;
+        for look in 0..LOOKS {
+            grow(look);
+            let started = Instant::now();
+            for (pane, path) in paths.iter().enumerate() {
+                let lines: Vec<String> =
+                    std::fs::read_to_string(path).expect("read").lines().map(str::to_owned).collect();
+                let (turns, _) = codex_with_model(lines.into_iter());
+                let turns: Vec<Turn> = turns.into_iter().map(|turn| trimmed(turn).0).collect();
+                for turn in upserts(&sent[pane], &turns) {
+                    sent[pane].insert(turn.id.clone(), turn);
+                }
+            }
+            before += started.elapsed();
+        }
+
+        // Now: what was appended, compared from the first call still running.
+        fill();
+        let mut files: Vec<TranscriptFile> =
+            (0..PANES).map(|_| TranscriptFile::new(crate::agents::Agent::Codex)).collect();
+        let mut held: Vec<Vec<Turn>> = vec![Vec::new(); PANES];
+        let mut sent: Vec<std::collections::HashMap<String, Turn>> = vec![std::collections::HashMap::new(); PANES];
+        let mut now = Duration::ZERO;
+        for look in 0..LOOKS {
+            grow(look);
+            let started = Instant::now();
+            for (pane, path) in paths.iter().enumerate() {
+                let open = held[pane]
+                    .iter()
+                    .position(|turn| turn.call.as_ref().is_some_and(|call| call.status == "running"))
+                    .unwrap_or(held[pane].len());
+                files[pane].read(path).expect("read");
+                let tail = files[pane].turns()[open..].to_vec();
+                held[pane].truncate(open);
+                held[pane].extend(tail.iter().cloned());
+                let tail: Vec<Turn> = tail.into_iter().map(|turn| trimmed(turn).0).collect();
+                for turn in upserts(&sent[pane], &tail) {
+                    sent[pane].insert(turn.id.clone(), turn);
+                }
+            }
+            now += started.elapsed();
+        }
+        // The first look of each reads the whole file in both; the rest is what a second costs.
+        let per_look = |total: Duration| total.as_secs_f64() * 1000.0 / LOOKS as f64;
+        println!(
+            "{PANES} working Codex panes, {start} lines ({:.1} MB) each, {LOOKS} looks: before {:.1} ms a look ({:.1}% of a core at one a second), now {:.2} ms a look ({:.2}%)",
+            size as f64 / 1e6,
+            per_look(before),
+            per_look(before) / 10.0,
+            per_look(now),
+            per_look(now) / 10.0
+        );
+    }
+
+    #[test]
+    fn a_growing_antigravity_transcript_reads_as_the_whole() {
+        let lines = [
+            r#"{"step_index":0,"type":"USER_INPUT","content":"<USER_REQUEST>\nList src\n</USER_REQUEST>"}"#,
+            r#"{"step_index":1,"type":"PLANNER_RESPONSE","model":"gemini-4","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"ls src\""}}]}"#,
+            r#"{"step_index":2,"type":"GENERIC","exit_code":0,"content":"Command output:\norders.ts"}"#,
+            r#"{"step_index":3,"type":"PLANNER_RESPONSE","model":"gemini-4","content":"Done."}"#,
+        ];
+        let folder = tempfile::tempdir().expect("a temp folder");
+        let path = folder.path().join("transcript.jsonl");
+        std::fs::write(&path, format!("{}\n{}\n", lines[0], lines[1])).expect("written");
+        let mut growing = TranscriptFile::new(crate::agents::Agent::Antigravity);
+        growing.read(&path).expect("read");
+        assert_eq!(growing.turns()[1].call.as_ref().map(|call| call.status), Some("running"));
+        append(&path, &format!("{}\n{}\n", lines[2], lines[3]));
+        assert_eq!(growing.read(&path).expect("read"), Some(1), "the call finished");
+        let (whole, model) = antigravity(lines.iter().map(|line| (*line).to_owned()));
+        assert_eq!(growing.turns(), whole.as_slice());
+        assert_eq!(growing.model(), model.as_deref());
     }
 
     #[test]
