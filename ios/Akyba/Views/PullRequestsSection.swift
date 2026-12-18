@@ -74,8 +74,10 @@ struct PullRequestsSection: View {
                             search = ""
                             return .handled
                         }
-                        // The issues sheet's inset all round: as far from the lines above and below
-                        // as from the card's sides.
+                        // Its edges on the rows' words, as the issues sheet's field is on its
+                        // headings and cards: in by the rows' own leading, and as far from the lines
+                        // above and below as from the card's side.
+                        .padding(.leading, Spacing.nested)
                         .padding(Spacing.edge)
                     if found.isEmpty {
                         Hairline()
