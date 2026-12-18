@@ -15,7 +15,7 @@ the product, the features, the design system and the Claude Code findings all st
 | Claude's signals (OSC 7501, 7, 133) | Our own small parser that reads the stream before alacritty                          | —                                                                            |
 | PTY                                 | **portable-pty**; `libproc` for the foreground program and its folder                | 0.9.0                                                                        |
 | Terminal view                       | **Our own GPUI element**, following MIT/Apache apps (okena, runner, tty7)            | —                                                                            |
-| Editor and syntax colours           | gpui-component `Editor` (tree-sitter 0.26), plus about 20 extra grammars             | `src/languages.rs`                                                           |
+| Editor and syntax colours           | gpui-component `Editor` (tree-sitter 0.26), plus about 20 extra grammars             | `src/editor/languages.rs`                                                    |
 | Language servers                    | Our own JSON-RPC client; the editor's completion, hover, definition and action hooks | `lsp-types` 0.97                                                             |
 | Diff                                | gpui-component `Diff` (split/unified), from `git diff`                               | —                                                                            |
 | Git                                 | the `git` CLI, run off the main thread: status, diffs, staging, the history graph    | —                                                                            |
@@ -127,7 +127,7 @@ We can read them for ideas. Code we may adapt, with attribution:
 - **Editor:** `EditorState::new(window, cx).language("tsx").line_number(true).searchable(true)`,
   drawn with `Editor::new(&state)`. `⌘F` find and replace are built in, and it holds 200K-line files
   (the authors' claim).
-- **Syntax colours:** gpui-component's grammars come as cargo features; `src/languages.rs` registers
+- **Syntax colours:** gpui-component's grammars come as cargo features; `src/editor/languages.rs` registers
   about 20 more (Prisma, SCSS, Swift, XML and others), and a test compiles every highlight query.
   There's no `.env` grammar on crates.io, so `.env*` files are coloured as Bash.
 - **Language servers:** `akyba-core::lsp` starts the server a language uses (typescript-language-

@@ -13,7 +13,7 @@ Four layers, each using only the one below it:
 
 1. **Tokens**, `design/tokens.json`: colours (a dark and a light value each), tones (how strong a relative fill or stroke is), the spacing scale, radii, shadows, fonts, the type scale, icon sizes, sizes (controls, rows, dots, the title bar, dialogs), and the themes.
 2. **`crates/akyba-design`** compiles them into constants: `color::INK`, `tone::EDGE`, `space::SPACE_3`, `text::LABEL`, `icon::SM`, `size::ROW`, `THEMES`. Nothing in it is written by hand.
-3. **Components**, `crates/akyba/src/chrome.rs`: `button`, `icon_button`, `corner_button`, `track` and `track_item`, `tab` and `tab_row`, `choice` (a dropdown of values, built on `dropdown`, `dropdown_list` and `dropdown_row`), `field_list` (what a search field finds, hung off its bottom edge as wide as it is, up to eight rows), `switch`, `input`, `panel` and `card`, `floating`, `dialog`, and the menu in `menu.rs`. A component reads the theme (`chrome::look()`) and draws the version it asks for.
+3. **Components**, `crates/akyba/src/chrome.rs`: `button`, `icon_button`, `corner_button`, `track` and `track_item`, `tab` and `tab_row`, `choice` (a dropdown of values, built on `dropdown`, `dropdown_list` and `dropdown_row`), `field_list` (what a search field finds, hung off its bottom edge as wide as it is, up to eight rows), `switch`, `input`, `panel` and `card`, `floating`, `dialog`, and the menu in `shell/menu.rs`. A component reads the theme (`chrome::look()`) and draws the version it asks for.
 4. **Views** put components together. A view never writes a size, a spacing or a radius of its own, and never asks which theme is on.
 
 `crates/akyba/tests/design_rules.rs` holds the views to that, in `pnpm health`:
