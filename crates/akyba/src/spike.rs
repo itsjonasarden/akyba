@@ -2,7 +2,8 @@
 //!
 //! - `AKYBA_PANES=N` opens N panes instead of one shell (0: the empty grid), `AKYBA_COMMAND`
 //!   types a command into each.
-//! - `AKYBA_PERF=1` prints how long terminal frames take, every second. `AKYBA_STATE_LOG=<file>`
+//! - `AKYBA_PERF=1` prints how long terminal frames take, every second, and conversation frames;
+//!   `AKYBA_WHEEL=900,600` turns the scroll wheel there all the time, four seconds each way. `AKYBA_STATE_LOG=<file>`
 //!   appends what moved each pane's state there (Claude's reports, hooks, the screen's signs).
 //! - `AKYBA_OPEN_SETTINGS=1` opens the Settings dialog on start; `AKYBA_OPEN_FILE=path` opens a file
 //!   in the editor (`AKYBA_SAVE=1` saves it after a moment; `AKYBA_ZOOM_PICTURE=8` zooms a picture 8 times); `AKYBA_REVIEW=1` shows the Changes tab and reviews the first change
@@ -271,6 +272,14 @@ fn show_machine_repo(window: &mut Window, cx: &mut Context<Workspace>) {
 fn report_perf() {
     let (frames, spent) = akyba_terminal::element::stats::take();
     eprintln!("perf: {frames} terminal frames, {:.1} ms laying them out", spent.as_secs_f64() * 1000.);
+    let (frames, spent, longest) = crate::conversation_view::stats::take();
+    if frames > 0 {
+        let each = spent.as_secs_f64() * 1000. / f64::from(u32::try_from(frames).unwrap_or(u32::MAX));
+        eprintln!(
+            "perf: {frames} conversation frames, {each:.2} ms each, longest {:.2} ms",
+            longest.as_secs_f64() * 1000.
+        );
+    }
 }
 
 /// The made-up agents, at once or (`AKYBA_FAKE_AGENTS_AFTER`) once the shells have started, so a
@@ -303,15 +312,7 @@ pub fn start(workspace: &Workspace, window: &mut Window, cx: &mut Context<Worksp
         })
         .detach();
     }
-    if std::env::var("AKYBA_PERF").is_ok() {
-        cx.spawn(async move |_, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                report_perf();
-            }
-        })
-        .detach();
-    }
+    perf(window, cx);
     if std::env::var_os("AKYBA_OPEN_SETTINGS").is_some() {
         // After the window (and the Root that hosts dialogs) exists.
         cx.defer_in(window, Workspace::open_settings);
@@ -1054,6 +1055,48 @@ fn run_steps(window: &mut Window, cx: &mut gpui_kit::App) {
                 return;
             }
             cx.background_executor().timer(Duration::from_millis(120)).await;
+        }
+    })
+    .detach();
+}
+
+/// A perf run's report every second (`AKYBA_PERF`), and its scrolling (`AKYBA_WHEEL`).
+fn perf(window: &mut Window, cx: &mut Context<Workspace>) {
+    if let Some(at) = std::env::var("AKYBA_WHEEL").ok().and_then(|at| step_point(&at)) {
+        wheel(at, window, cx);
+    }
+    if std::env::var("AKYBA_PERF").is_ok() {
+        cx.spawn(async move |_, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                report_perf();
+            }
+        })
+        .detach();
+    }
+}
+
+/// Turns the scroll wheel at `at` without stopping, as a hand scrolling through a long list
+/// does: up for four seconds, then down for four, from three seconds in.
+fn wheel(at: gpui_kit::Point<gpui_kit::Pixels>, window: &mut Window, cx: &mut Context<Workspace>) {
+    cx.spawn_in(window, async move |_, cx| {
+        cx.background_executor().timer(Duration::from_secs(3)).await;
+        let started = std::time::Instant::now();
+        loop {
+            let up = (started.elapsed().as_secs() / 4).is_multiple_of(2);
+            let event = gpui_kit::ScrollWheelEvent {
+                position: at,
+                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                    gpui_kit::px(0.),
+                    gpui_kit::px(if up { 24. } else { -24. }),
+                )),
+                modifiers: gpui_kit::Modifiers::default(),
+                touch_phase: gpui_kit::TouchPhase::Moved,
+            };
+            if cx.update(|window, cx| window.dispatch_event(gpui_kit::PlatformInput::ScrollWheel(event), cx)).is_err() {
+                break;
+            }
+            cx.background_executor().timer(Duration::from_millis(8)).await;
         }
     })
     .detach();

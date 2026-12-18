@@ -49,7 +49,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   the agent's answers in Markdown (selectable), the pictures in a turn (a click opens one), and its steps as one quiet line each (a file read,
   an edit with the lines it adds and removes, a command), the first of a long run folded behind
   "N earlier steps"; a click on a step with output or a diff opens it. A long session opens at its
-  end, with Show earlier. Under it, what the agent asks: a permission, a question or a picker it draws (/model, trust this
+  end and scrolls back through all of it as smoothly as a terminal, laying out only the turns in
+  sight; it follows new turns while it's scrolled to the end. Under it, what the agent asks: a permission, a question or a picker it draws (/model, trust this
   folder, a selection list) as its own answers, one per row, which ↑, ↓ and Return pick too (Yes and
   No when none can be read), or a failed turn with Try again. A screen nothing can read (a login
   page, a menu of its own) shows in place in the conversation, live: click into it to type, and it

@@ -19,9 +19,10 @@ use akyba_design::{color, icon, radius, shadow, space, text, tone};
 use akyba_terminal::view::{TerminalView, TerminalViewEvent};
 use gpui_kit::component::input::{Enter, InputEvent, MoveDown, MoveUp, Textarea, TextareaState};
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathPromptOptions, Render, ScrollHandle, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, AppContext as _, Context, Entity, FocusHandle, Focusable, FollowMode, FontWeight,
+    InteractiveElement as _, IntoElement, ListAlignment, ListState, ParentElement as _, PathPromptOptions, Render,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div, list,
+    prelude::FluentBuilder as _, px,
 };
 
 use gpui_kit::StyledImage as _;
@@ -36,15 +37,40 @@ use crate::workspace::{SessionFile, Workspace};
 const LINKED_ANSWERS_WITHIN: Duration = Duration::from_secs(6);
 /// How often a followed conversation's file is looked at, as the phone follows one.
 const FOLLOW_EVERY: Duration = Duration::from_millis(500);
-/// How many runs of turns show at first, and how many more each "Show earlier" adds: a long
-/// session opens at its end without laying out all of it.
-const PAGE: usize = 60;
-/// How close to the end the conversation must be scrolled to keep following new turns.
-const FOLLOWING_SLACK: f32 = 48.; // off-scale: about two lines of text
+/// How many of the last turns have their pictures read as the conversation opens.
+const PICTURES_AHEAD: usize = 240;
+/// How far past the turns in sight the list lays turns out, so they don't pop in while scrolling.
+const OVERDRAW: f32 = 800.; // off-scale: about a screen
 /// How long a picture's paste takes to settle before the next, as the phone waits: an agent still
 /// attaching a picture drops what's typed meanwhile.
 const PICTURE_SETTLES: Duration = Duration::from_millis(1200);
 const PASTE_SETTLES: Duration = Duration::from_millis(200);
+
+/// How long conversation frames take, for a spike's perf report (`AKYBA_PERF`): from the view's
+/// render to the paint of its last element, which takes in laying the window out.
+pub mod stats {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static FRAMES: AtomicU64 = AtomicU64::new(0);
+    static NANOS: AtomicU64 = AtomicU64::new(0);
+    static LONGEST: AtomicU64 = AtomicU64::new(0);
+
+    pub(super) fn record(took: std::time::Duration) {
+        let nanos = u64::try_from(took.as_nanos()).unwrap_or(u64::MAX);
+        FRAMES.fetch_add(1, Ordering::Relaxed);
+        NANOS.fetch_add(nanos, Ordering::Relaxed);
+        LONGEST.fetch_max(nanos, Ordering::Relaxed);
+    }
+
+    /// Frames drawn since the last call, the time they took, and the longest.
+    pub fn take() -> (u64, std::time::Duration, std::time::Duration) {
+        (
+            FRAMES.swap(0, Ordering::Relaxed),
+            std::time::Duration::from_nanos(NANOS.swap(0, Ordering::Relaxed)),
+            std::time::Duration::from_nanos(LONGEST.swap(0, Ordering::Relaxed)),
+        )
+    }
+}
 
 /// What a pane in conversation mode shows, or onboarding's sample of it.
 pub struct ConversationView {
@@ -64,8 +90,11 @@ pub struct ConversationView {
     open_runs: HashSet<String>,
     /// Steps showing their output or diff, by id.
     expanded: HashSet<String>,
-    shown_groups: usize,
-    scroll: ScrollHandle,
+    /// The turns as a list that lays out only what's in sight (a long session has hundreds of
+    /// answers, and laying them all out each frame made scrolling slow), and its rows, each with
+    /// what it shows summed up, so a row is measured again only when that changes.
+    list: ListState,
+    rows: Vec<(Row, u64)>,
     composer: Entity<TextareaState>,
     /// Files to send with the next message, in the order they were added.
     attached: Vec<PathBuf>,
@@ -179,7 +208,7 @@ impl ConversationView {
         let mut view = Self::with(turns, window, cx);
         view.read = true;
         // Its end shows, as a followed conversation's does.
-        view.scroll.scroll_to_bottom();
+        view.show_end();
         view
     }
 
@@ -200,6 +229,9 @@ impl ConversationView {
             composer.update(cx, |composer, cx| composer.set_value(typed, window, cx));
         }
         let attached = std::env::var_os("AKYBA_CONVERSATION_ATTACH").map(PathBuf::from).into_iter().collect();
+        // Bottom up, as a chat is, following its end while it's scrolled there.
+        let list = ListState::new(0, ListAlignment::Bottom, px(OVERDRAW));
+        list.set_follow_mode(FollowMode::Tail);
         Self {
             pane: None,
             there: None,
@@ -209,8 +241,8 @@ impl ConversationView {
             read: false,
             open_runs: HashSet::new(),
             expanded: HashSet::new(),
-            shown_groups: PAGE,
-            scroll: ScrollHandle::new(),
+            list,
+            rows: Vec::new(),
             composer,
             attached,
             file: None,
@@ -261,12 +293,11 @@ impl ConversationView {
         })
     }
 
-    /// New turns: shown, and followed when the conversation was scrolled to its end.
+    /// New turns: shown, and followed when the conversation was scrolled to its end (the list
+    /// follows its end by itself while it's there).
     fn took(&mut self, turns: Vec<Turn>, cx: &mut Context<Self>) {
-        let (offset, end) = (self.scroll.offset().y, self.scroll.max_offset().y);
-        let at_end = -offset >= end - px(FOLLOWING_SLACK);
-        if at_end || !self.read {
-            self.scroll.scroll_to_bottom();
+        if !self.read {
+            self.show_end();
         }
         self.turns = turns;
         self.read = true;
@@ -332,7 +363,7 @@ impl ConversationView {
                 .find(|line| !line.is_empty())
                 .unwrap_or_default();
             if self.screen.is_none() {
-                self.scroll.scroll_to_bottom();
+                self.show_end();
                 if self.composer_focus(cx).contains_focused(window, cx) {
                     let focus = terminal.focus_handle(cx);
                     cx.defer_in(window, move |_, window, cx| window.focus(&focus, cx));
@@ -347,7 +378,7 @@ impl ConversationView {
             // A card that changes height keeps the conversation's end in sight.
             let height = screen_height(&terminal, self.screen_lines, cx);
             if height != self.screen_px {
-                self.scroll.scroll_to_bottom();
+                self.show_end();
                 self.screen_px = height;
             }
             self.screen = Some(first);
@@ -417,7 +448,7 @@ impl ConversationView {
                 crate::machines::tell(key, &paste, cx);
             }
             self.composer.update(cx, |composer, cx| composer.set_value("", window, cx));
-            self.scroll.scroll_to_bottom();
+            self.show_end();
             cx.notify();
             return;
         }
@@ -438,7 +469,7 @@ impl ConversationView {
             pastes.push((words, PASTE_SETTLES));
         }
         self.composer.update(cx, |composer, cx| composer.set_value("", window, cx));
-        self.scroll.scroll_to_bottom();
+        self.show_end();
         self.used(cx);
         let terminal = terminal.downgrade();
         cx.spawn(async move |_, cx| {
@@ -588,6 +619,7 @@ impl Reader {
 
 impl Render for ConversationView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let started = std::time::Instant::now();
         self.read_pictures(cx);
         let ask = self.ask(cx);
         self.follow_ask(&ask, window, cx);
@@ -650,6 +682,17 @@ impl Render for ConversationView {
             .child(self.render_turns(cx))
             .children(self.render_ask(ask, cx))
             .child(self.render_composer(working, cx))
+            // Painted last: how long the frame took this far, for a spike's perf report.
+            .child(
+                gpui_kit::canvas(|_, _, _| {}, move |_, (), _, _| stats::record(started.elapsed())).absolute().size_0(),
+            )
+    }
+}
+
+impl ConversationView {
+    /// Shows the conversation's end, and follows it from there.
+    fn show_end(&self) {
+        self.list.set_follow_mode(FollowMode::Tail);
     }
 }
 
@@ -661,6 +704,19 @@ enum Shown {
     Ready(PathBuf),
     /// Its bytes couldn't be read.
     Missing,
+}
+
+/// A row of the conversation's list.
+#[derive(Clone)]
+enum Row {
+    /// A run of turns shown together.
+    Turns(shape::Group),
+    /// A screen shown in place before, folded into its first line.
+    Folded(String),
+    /// The agent's screen, in place, while it waits on what only it shows.
+    Screen,
+    /// Nothing said yet, or the conversation still being read.
+    Note,
 }
 
 /// How tall a picture shows in a turn, as the phone's are.
@@ -703,7 +759,7 @@ impl ConversationView {
                 .turns
                 .iter()
                 .rev()
-                .take(PAGE * 4)
+                .take(PICTURES_AHEAD)
                 .flat_map(|turn| turn.images.iter().map(|image| image.id.clone()))
                 .filter(|id| !self.pictures.contains_key(id))
                 .collect();
@@ -718,7 +774,7 @@ impl ConversationView {
             .turns
             .iter()
             .rev()
-            .take(PAGE * 4)
+            .take(PICTURES_AHEAD)
             .flat_map(|turn| turn.images.iter().map(|image| image.id.clone()))
             .filter(|id| !self.pictures.contains_key(id))
             .collect();
@@ -804,60 +860,150 @@ impl ConversationView {
         let _ = workspace.update(cx, |workspace, cx| workspace.open_file(path, window, cx));
     }
 
-    fn render_turns(&self, cx: &mut Context<Self>) -> AnyElement {
-        let groups = shape::groups(&self.turns);
-        let from = groups.len().saturating_sub(self.shown_groups);
-        let mut column = div().flex().flex_col().gap(len(space::SPACE_4)).pb(len(space::SPACE_2));
-        if from > 0 {
-            column = column.child(div().flex().justify_center().child(
-                chrome::button("earlier", "Show earlier", false).on_click(cx.listener(|this, _, _, cx| {
-                    this.shown_groups += PAGE;
-                    cx.notify();
-                })),
-            ));
-        }
+    /// The rows the turns show as: each run of turns, the screens folded among them, the agent's
+    /// screen in place, or a note while there's nothing yet.
+    fn rows(&self) -> Vec<Row> {
+        let mut rows = Vec::new();
         let mut folded = self.folded.iter().peekable();
-        for group in &groups[from..] {
+        for group in shape::groups(&self.turns) {
             while let Some((_, first)) = folded.next_if(|(after, _)| *after <= group.turns.start) {
-                column = column.child(folded_screen(first));
+                rows.push(Row::Folded(first.clone()));
             }
-            let turns = &self.turns[group.turns.clone()];
-            column = column.child(match group.kind {
-                GroupKind::You => you_turn(&turns[0], self.render_pictures(&turns[0].images, cx)),
-                GroupKind::Agent => answer(&turns[0]),
-                GroupKind::Steps => self.render_steps(turns, cx),
-            });
+            rows.push(Row::Turns(group));
         }
-        for (_, first) in folded {
-            column = column.child(folded_screen(first));
+        rows.extend(folded.map(|(_, first)| Row::Folded(first.clone())));
+        if self.screen.is_some() && self.terminal_shown() {
+            rows.push(Row::Screen);
         }
-        // The agent's screen, live and in place: it takes keys and clicks once clicked into.
-        if let (Some(_), Some(terminal)) = (&self.screen, self.terminal(cx)) {
-            column = column.child(
-                chrome::ringed_panel(chrome::glow_color(shadow::GLOW_NEEDS_YOU))
+        if rows.is_empty() {
+            rows.push(Row::Note);
+        }
+        rows
+    }
+
+    /// Whether the agent's screen can show in place: there's a terminal to show.
+    fn terminal_shown(&self) -> bool {
+        self.pane.is_some() || self.there.is_some()
+    }
+
+    /// What a row shows, summed up: whatever changes its height changes this.
+    fn row_key(&self, row: &Row) -> u64 {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        match row {
+            Row::Turns(group) => {
+                0u8.hash(&mut hasher);
+                group.turns.hash(&mut hasher);
+                let turns = &self.turns[group.turns.clone()];
+                if let Some(first) = turns.first() {
+                    self.open_runs.contains(&first.id).hash(&mut hasher);
+                }
+                for turn in turns {
+                    turn.id.hash(&mut hasher);
+                    turn.text.hash(&mut hasher);
+                    self.expanded.contains(&turn.id).hash(&mut hasher);
+                    if let Some(call) = &turn.call {
+                        call.status.hash(&mut hasher);
+                        call.output.as_ref().map(String::len).hash(&mut hasher);
+                        call.diff.len().hash(&mut hasher);
+                    }
+                    for image in &turn.images {
+                        image.id.hash(&mut hasher);
+                        matches!(self.pictures.get(&image.id), Some(Shown::Ready(_))).hash(&mut hasher);
+                    }
+                }
+            }
+            Row::Folded(first) => {
+                1u8.hash(&mut hasher);
+                first.hash(&mut hasher);
+            }
+            Row::Screen => {
+                2u8.hash(&mut hasher);
+                f32::from(self.screen_px).to_bits().hash(&mut hasher);
+            }
+            Row::Note => {
+                3u8.hash(&mut hasher);
+                self.read.hash(&mut hasher);
+            }
+        }
+        hasher.finish()
+    }
+
+    /// Brings the list up to date with the rows: a row whose summary changed is measured again,
+    /// and rows added or taken away at the end are spliced in, so the rest keep their heights.
+    fn sync_rows(&mut self) {
+        let mut rows: Vec<(Row, u64)> = self
+            .rows()
+            .into_iter()
+            .map(|row| {
+                let key = self.row_key(&row);
+                (row, key)
+            })
+            .collect();
+        // The last row has less room under it, so it's measured again once it's last no more.
+        if let Some((_, key)) = rows.last_mut() {
+            *key = key.rotate_left(1) ^ 1;
+        }
+        let (old, new) = (self.rows.len(), rows.len());
+        let same = self.rows.iter().zip(&rows).take_while(|(was, now)| was.1 == now.1).count();
+        if old == new {
+            for (at, (was, now)) in self.rows.iter().zip(&rows).enumerate().skip(same) {
+                if was.1 != now.1 {
+                    self.list.remeasure_items(at..at + 1);
+                }
+            }
+        } else {
+            self.list.splice(same..old, new - same);
+        }
+        self.rows = rows;
+    }
+
+    fn render_turns(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        self.sync_rows();
+        list(self.list.clone(), cx.processor(|this, at: usize, _, cx| this.render_row(at, cx)))
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .into_any_element()
+    }
+
+    /// One row of the turns, with the room under it that sets it apart from the next.
+    fn render_row(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
+        let last = at + 1 == self.rows.len();
+        let shown = match self.rows.get(at).map(|(row, _)| row) {
+            Some(Row::Turns(group)) => {
+                let turns = &self.turns[group.turns.clone()];
+                match group.kind {
+                    GroupKind::You => you_turn(&turns[0], self.render_pictures(&turns[0].images, cx)),
+                    GroupKind::Agent => answer(&turns[0]),
+                    GroupKind::Steps => self.render_steps(turns, cx),
+                }
+            }
+            Some(Row::Folded(first)) => folded_screen(first),
+            // The agent's screen, live and in place: it takes keys and clicks once clicked into.
+            Some(Row::Screen) => match self.terminal(cx) {
+                Some(terminal) => chrome::ringed_panel(chrome::glow_color(shadow::GLOW_NEEDS_YOU))
                     .h(self.screen_px)
                     .flex_none()
                     // The first line's letters sit below its cell's top while the cursor fills its
                     // own, so the foot has one step more: they look one inset from the edges.
                     .p(len(space::SPACE_2))
                     .pb(len(space::SPACE_3))
-                    .child(terminal.clone()),
-            );
-        }
-        if groups.is_empty() && self.screen.is_none() {
-            let words =
-                if self.read { "Nothing said yet. Write to the agent below." } else { "Reading the conversation…" };
-            column =
-                column.child(div().text_scale(text::LABEL).text_color(theme::color(color::INK_FAINT)).child(words));
-        }
-        div()
-            .id("conversation-turns")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .child(column)
-            .into_any_element()
+                    .child(terminal)
+                    .into_any_element(),
+                None => div().into_any_element(),
+            },
+            Some(Row::Note) => {
+                let words = if self.read {
+                    "Nothing said yet. Write to the agent below."
+                } else {
+                    "Reading the conversation…"
+                };
+                div().text_scale(text::LABEL).text_color(theme::color(color::INK_FAINT)).child(words).into_any_element()
+            }
+            None => div().into_any_element(),
+        };
+        div().pb(len(if last { space::SPACE_2 } else { space::SPACE_4 })).child(shown).into_any_element()
     }
 
     /// A run of steps: an icon and a line each, the first ones folded behind "N earlier steps".
