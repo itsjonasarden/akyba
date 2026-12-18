@@ -115,6 +115,10 @@ final class MacSession {
     /// The Mac's one-time code, sent when asking to be allowed: with it the Mac doesn't ask.
     @ObservationIgnored var pairingCode: String?
     @ObservationIgnored private let tokens: TokenStoring
+    /// Each pane's newest page as last seen, kept between launches.
+    @ObservationIgnored private let cache: ConversationCache
+    /// What the cache held for this Mac when the session started, by pane, until a pane opens.
+    @ObservationIgnored private var cached: [String: ConversationCache.Entry] = [:]
     @ObservationIgnored private let activity = ActivityController()
     /// Registers this phone for pushes; told when the Mac welcomes it.
     @ObservationIgnored weak var pushes: PushRegistrar?
@@ -129,10 +133,11 @@ final class MacSession {
     /// The panes open and the size asked for, to open again after a reconnect.
     @ObservationIgnored private var open: [String: (cols: Int, rows: Int)] = [:]
 
-    init(mac: SavedMac, tokens: TokenStoring, link: (any MacLink)? = nil) {
+    init(mac: SavedMac, tokens: TokenStoring, link: (any MacLink)? = nil, cache: ConversationCache = ConversationCache()) {
         self.mac = mac
         self.link = link
         self.tokens = tokens
+        self.cache = cache
         pairingCode = mac.code
         attachments.send = { [weak self] message in self?.send(message) }
         // Bytes go only to a Mac that has welcomed this phone.
@@ -144,6 +149,19 @@ final class MacSession {
     func start() {
         guard loop == nil else { return }
         loop = Task { [weak self] in await self?.run() }
+        Task { [weak self, cache, id = mac.id] in
+            let entries = await cache.entries(of: id)
+            guard let self else { return }
+            // What a screen already shows is newer.
+            self.cached = entries.filter { self.conversations[$0.key] == nil }
+        }
+    }
+
+    /// The Mac is being forgotten: so is what it said.
+    func forget() {
+        stop()
+        cached = [:]
+        Task { [cache, id = mac.id] in await cache.remove(id) }
     }
 
     func stop() {
@@ -279,8 +297,10 @@ final class MacSession {
         case .refused:
             status = .refused
             stop()
+            forgetConversations()
         case .unpaired:
             tokens.delete(for: mac.id)
+            forgetConversations()
             status = .waitingForAllow
             if let socket { Task { await greet(socket) } }
         case .panes(let repos, let panes, let agents, let defaultAgent, let accounts):
@@ -291,6 +311,9 @@ final class MacSession {
             self.defaultAgent = defaultAgent ?? self.agents.first ?? .claude
             self.panes = panes
             listed = true
+            let kept = Set(panes.filter { $0.agent != nil }.map(\.id))
+            cached = cached.filter { kept.contains($0.key) }
+            Task { [cache, id = mac.id] in await cache.keep(only: kept, of: id) }
             #if DEBUG
             if let forced = Scripted.defaultAgent { self.defaultAgent = forced }
             self.panes = MacSession.dressedForTesting(panes)
@@ -327,15 +350,24 @@ final class MacSession {
                 return
             }
             let earlier = askedEarlier.remove(page.pane) != nil
-            var joined = earlier ? MacSession.joined(conversations[page.pane], before: page) : page
-            if earlier, let known = conversations[page.pane] {
+            if !earlier {
+                // The newest page, asked for ahead of opening the pane: kept, and shown unless
+                // the pane's own stream already shows it.
+                keep(page)
+                guard !following.contains(page.pane) else { return }
+                conversations[page.pane] = MacSession.merged(conversations[page.pane], with: page, keepingLive: true)
+                return
+            }
+            var joined = MacSession.joined(conversations[page.pane], before: page)
+            if let known = conversations[page.pane] {
                 joined.agents = known.agents
                 joined.model = known.model
                 joined.context = known.context
             }
             conversations[page.pane] = joined
         case .chat(let page):
-            conversations[page.pane] = page
+            conversations[page.pane] = MacSession.merged(conversations[page.pane], with: page)
+            keep(page)
             Timing.turnsShown(fresh: true)
         case .chatUpdate(let pane, let turns, let agents, let model, let context):
             if var known = conversations[pane] {
@@ -383,7 +415,51 @@ final class MacSession {
         return joined
     }
 
+    /// The newest page after what was shown: when they share turns, the earlier pages already here
+    /// stay before it, so nothing shown moves. With `keepingLive` (a page without its live parts)
+    /// the subagents, model and context known stay.
+    nonisolated static func merged(_ known: Conversation?, with page: Conversation, keepingLive: Bool = false) -> Conversation {
+        guard let known else { return page }
+        var merged = page
+        if let first = page.turns.first, let overlap = known.turns.firstIndex(where: { $0.id == first.id }), overlap > 0 {
+            let before = Array(known.turns[..<overlap])
+            let ids = Set(before.map(\.id))
+            merged = Conversation(pane: page.pane, agent: page.agent ?? known.agent, turns: before + page.turns, earlier: known.earlier,
+                                  truncatedTurns: known.truncatedTurns.filter(ids.contains) + page.truncatedTurns)
+            merged.agents = page.agents
+            merged.agentID = page.agentID
+            merged.model = page.model
+            merged.context = page.context
+        }
+        if keepingLive {
+            if merged.agents.isEmpty { merged.agents = known.agents }
+            merged.model = merged.model ?? known.model
+            merged.context = merged.context ?? known.context
+        }
+        return merged
+    }
+
+    /// Keeps a pane's newest page on this phone, for the next time it opens.
+    private func keep(_ page: Conversation) {
+        guard let repo = pane(page.pane)?.repo else { return }
+        Task { [cache, id = mac.id] in await cache.save(page, repo: repo, mac: id) }
+    }
+
+    /// This Mac doesn't know this phone anymore: what it said isn't kept.
+    private func forgetConversations() {
+        cached = [:]
+        Task { [cache, id = mac.id] in await cache.remove(id) }
+    }
+
     // MARK: Chat, files and commands
+
+    /// Shows a pane's conversation as it was kept, when nothing newer is here yet: the Mac's page
+    /// takes its place when it comes, without moving what's shown.
+    private func showKept(_ pane: String) {
+        guard conversations[pane] == nil, let entry = cached.removeValue(forKey: pane),
+              let known = self.pane(pane), known.repo == entry.repo, known.agent == entry.agent else { return }
+        conversations[pane] = entry.page
+    }
 
     /// Follows a pane's conversation: its newest turns now, then each new one as it comes.
     func follow(_ pane: String) {
@@ -393,12 +469,15 @@ final class MacSession {
             return
         }
         #endif
+        showKept(pane)
         following.insert(pane)
         send(.chat(pane: pane, follow: true))
     }
 
     func unfollow(_ pane: String) {
         following.remove(pane)
+        // As it is now, with what came since its page.
+        if let shown = conversations[pane] { keep(shown) }
         send(.chat(pane: pane, follow: false))
     }
 

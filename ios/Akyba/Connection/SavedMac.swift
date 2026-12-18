@@ -157,7 +157,7 @@ final class MacList {
 
     /// Forgets a Mac and its token at once.
     func remove(_ mac: SavedMac) {
-        sessions[mac.id]?.stop()
+        session(for: mac).forget()
         sessions[mac.id] = nil
         tokens.delete(for: mac.id)
         macs.removeAll { $0.id == mac.id }

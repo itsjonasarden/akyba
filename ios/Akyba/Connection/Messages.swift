@@ -1004,7 +1004,7 @@ nonisolated struct FileDiff: Decodable, Equatable, Sendable {
 }
 
 /// A page of a pane's conversation, oldest first.
-nonisolated struct Conversation: Decodable, Equatable, Sendable {
+nonisolated struct Conversation: Codable, Equatable, Sendable {
     let pane: String
     let agent: Agent?
     let turns: [Turn]
@@ -1020,12 +1020,12 @@ nonisolated struct Conversation: Decodable, Equatable, Sendable {
     var model: String?
     var context: Double?
 
-    struct Turn: Decodable, Equatable, Sendable, Identifiable {
-        enum Who: String, Decodable, Sendable {
+    struct Turn: Codable, Equatable, Sendable, Identifiable {
+        enum Who: String, Codable, Sendable {
             case you, agent, tool
         }
 
-        enum Status: String, Decodable, Sendable {
+        enum Status: String, Codable, Sendable {
             case ok, error, running
         }
 
@@ -1052,8 +1052,8 @@ nonisolated struct Conversation: Decodable, Equatable, Sendable {
         /// For a call that started a subagent: which one.
         var subagent: String?
 
-        struct DiffLine: Decodable, Equatable, Hashable, Sendable {
-            enum Kind: String, Decodable, Sendable { case context, added, removed }
+        struct DiffLine: Codable, Equatable, Hashable, Sendable {
+            enum Kind: String, Codable, Sendable { case context, added, removed }
             let kind: Kind
             let text: String
         }
@@ -1063,7 +1063,7 @@ nonisolated struct Conversation: Decodable, Equatable, Sendable {
             case subagent = "agent"
         }
 
-        struct ImageRef: Decodable, Equatable, Hashable, Sendable, Identifiable {
+        struct ImageRef: Codable, Equatable, Hashable, Sendable, Identifiable {
             let id: String
             let name: String
             let mime: String?
@@ -1075,6 +1075,13 @@ nonisolated struct Conversation: Decodable, Equatable, Sendable {
                 name = try container.decodeIfPresent(String.self, forKey: .name) ?? "Image"
                 id = try container.decodeIfPresent(String.self, forKey: .id) ?? name
                 mime = try container.decodeIfPresent(String.self, forKey: .mime)
+            }
+
+            func encode(to encoder: Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encode(id, forKey: .id)
+                try container.encode(name, forKey: .name)
+                try container.encodeIfPresent(mime, forKey: .mime)
             }
         }
 
@@ -1102,6 +1109,26 @@ nonisolated struct Conversation: Decodable, Equatable, Sendable {
             output = try container.decodeIfPresent(String.self, forKey: .output)
             diff = (try? container.decodeIfPresent([DiffLine].self, forKey: .diff)) ?? []
             subagent = try? container.decodeIfPresent(String.self, forKey: .subagent)
+        }
+
+        /// In the Mac's own words, so a turn kept on this phone reads back as it came.
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(id, forKey: .id)
+            try container.encode(who, forKey: .who)
+            try container.encode(text, forKey: .text)
+            try container.encodeIfPresent(at?.timeIntervalSince1970, forKey: .at)
+            if !images.isEmpty { try container.encode(images, forKey: .images) }
+            try container.encodeIfPresent(tool, forKey: .tool)
+            try container.encodeIfPresent(title, forKey: .title)
+            try container.encodeIfPresent(path, forKey: .path)
+            try container.encodeIfPresent(command, forKey: .command)
+            try container.encodeIfPresent(added, forKey: .added)
+            try container.encodeIfPresent(removed, forKey: .removed)
+            try container.encodeIfPresent(status, forKey: .status)
+            try container.encodeIfPresent(output, forKey: .output)
+            if !diff.isEmpty { try container.encode(diff, forKey: .diff) }
+            try container.encodeIfPresent(subagent, forKey: .subagent)
         }
     }
 
@@ -1131,6 +1158,20 @@ nonisolated struct Conversation: Decodable, Equatable, Sendable {
         model = try? container.decodeIfPresent(String.self, forKey: .model)
         context = try? container.decodeIfPresent(Double.self, forKey: .context)
     }
+
+    /// In the Mac's own words, so a page kept on this phone reads back as it came.
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(pane, forKey: .pane)
+        try container.encodeIfPresent(agent, forKey: .agent)
+        try container.encode(turns, forKey: .turns)
+        try container.encodeIfPresent(earlier, forKey: .earlier)
+        try container.encode(truncatedTurns, forKey: .truncatedTurns)
+        try container.encode(agents, forKey: .agents)
+        try container.encodeIfPresent(agentID, forKey: .agentID)
+        try container.encodeIfPresent(model, forKey: .model)
+        try container.encodeIfPresent(context, forKey: .context)
+    }
 }
 
 private nonisolated struct ChatUpdate: Decodable {
@@ -1153,7 +1194,7 @@ private nonisolated struct ChatUpdate: Decodable {
 }
 
 /// A subagent the pane's agent started: what kind, what for, and how far it is.
-nonisolated struct Subagent: Decodable, Equatable, Sendable, Identifiable {
+nonisolated struct Subagent: Codable, Equatable, Sendable, Identifiable {
     let id: String
     /// Its kind, as the agent named it: "general-purpose", "Explore"…
     let type: String
@@ -1185,6 +1226,17 @@ nonisolated struct Subagent: Decodable, Equatable, Sendable, Identifiable {
         steps = try container.decodeIfPresent(Int.self, forKey: .steps) ?? 0
         last = try container.decodeIfPresent(String.self, forKey: .last)
         at = try container.decodeIfPresent(Double.self, forKey: .at).map(Date.init(timeIntervalSince1970:))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(type, forKey: .type)
+        try container.encode(description, forKey: .description)
+        try container.encode(status, forKey: .status)
+        try container.encode(steps, forKey: .steps)
+        try container.encodeIfPresent(last, forKey: .last)
+        try container.encodeIfPresent(at?.timeIntervalSince1970, forKey: .at)
     }
 }
 
