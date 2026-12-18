@@ -66,7 +66,7 @@ import Testing
         let link = CountingMac(.gone)
         let session = try await connected(link)
         session.returned()
-        #expect(try await opened(2, link, within: .milliseconds(500)) == 2)
+        #expect(try await opened(2, link, within: .milliseconds(500)) >= 2)
         session.stop()
     }
 
@@ -74,7 +74,7 @@ import Testing
         let link = CountingMac(.quiet)
         let session = try await connected(link)
         session.returned()
-        #expect(try await opened(2, link, within: .seconds(3)) == 2)
+        #expect(try await opened(2, link, within: .seconds(3)) >= 2)
         session.stop()
     }
 

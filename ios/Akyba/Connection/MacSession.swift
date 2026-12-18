@@ -132,6 +132,8 @@ final class MacSession {
     @ObservationIgnored private var socket: (any MacLink)?
     /// How many times the Mac has said something on this connection, to tell it still answers.
     @ObservationIgnored private var heard = 0
+    /// When the app last came back to the screen.
+    @ObservationIgnored private var returnedAt: ContinuousClock.Instant?
     /// What's on its way to the Mac, in order (`outbox(to:)`).
     @ObservationIgnored private var outbox: AsyncStream<Outgoing>.Continuation?
     /// What to connect through instead of the network, for tests.
@@ -195,21 +197,28 @@ final class MacSession {
     /// app was in the background, and a dead one goes unnoticed for seconds: so it's asked, briefly,
     /// and opened again at once when it doesn't answer. One that's down is tried again at once.
     func returned() {
+        returnedAt = .now
         guard loop != nil, status == .connected, let socket else { return retryNow() }
-        // Any Mac answers `list`; a ping only tells when the connection is gone, and quicker.
+        // Any Mac answers `list`; a ping only tells when the connection is gone, but quicker. What
+        // comes in may have waited since before the app left, so only a ping that fails is trusted
+        // at once; an answer counts at the end.
         let before = heard
         let check = ReturnCheck()
         send(.list)
         Task { if await socket.pingFails() { check.failed = true } }
         Task { [weak self] in
             let deadline = ContinuousClock.now.advanced(by: Constants.returnAnswer)
+            var answered = false
             while ContinuousClock.now < deadline, !check.failed {
                 // Only for the connection it asked: another may have taken its place meanwhile.
                 guard let self, self.socket === socket, self.status == .connected else { return }
-                if self.heard != before { return Timing.current() }
+                if !answered, self.heard != before {
+                    answered = true
+                    Timing.current()
+                }
                 try? await Task.sleep(for: .milliseconds(10))
             }
-            guard let self, self.socket === socket, self.status == .connected else { return }
+            guard let self, self.socket === socket, self.status == .connected, check.failed || !answered else { return }
             self.stop()
             self.start()
         }
@@ -290,6 +299,11 @@ final class MacSession {
             }
             if Task.isCancelled { return }
             if welcomed { backoff.reset() }
+            // Dropped just as the app came back: it was iOS's doing, not the Mac's, so no wait.
+            if let returnedAt, returnedAt.duration(to: .now) < Constants.returnAnswer {
+                self.returnedAt = nil
+                continue
+            }
             try? await Task.sleep(for: backoff.next())
         }
     }
