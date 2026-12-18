@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use akyba_core::schema::{self, FRAME_TITLE, Frame, HEADER_HEIGHT, Key, Placed, ROW_HEIGHT, Schema};
+use akyba_core::editor::schema::{self, FRAME_TITLE, Frame, HEADER_HEIGHT, Key, Placed, ROW_HEIGHT, Schema};
 use akyba_design::{color, radius, space};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{

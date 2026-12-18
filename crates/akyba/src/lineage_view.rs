@@ -8,8 +8,8 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use akyba_core::dbt::{self, Kind, Lineage, NODE_HEIGHT, NODE_WIDTH, Placed};
-use akyba_core::schema;
+use akyba_core::editor::dbt::{self, Kind, Lineage, NODE_HEIGHT, NODE_WIDTH, Placed};
+use akyba_core::editor::schema;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{

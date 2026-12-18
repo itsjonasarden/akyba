@@ -97,7 +97,7 @@ impl Picture {
 }
 
 impl OpenFile {
-    fn document(&self) -> Option<&Arc<akyba_core::lsp::Document>> {
+    fn document(&self) -> Option<&Arc<akyba_core::editor::lsp::Document>> {
         match &self.language {
             Some(Status::Running(document)) => Some(document),
             _ => None,
@@ -531,7 +531,7 @@ impl EditorView {
         }
         match event {
             lsp::Event::Diagnostics { uri, diagnostics } => {
-                if let Some(path) = akyba_core::lsp::path(&uri) {
+                if let Some(path) = akyba_core::editor::lsp::path(&uri) {
                     if diagnostics.is_empty() {
                         self.problems.remove(&path);
                     } else {

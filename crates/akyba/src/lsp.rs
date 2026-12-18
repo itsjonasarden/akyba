@@ -1,5 +1,5 @@
 //! Language servers in the editor: completions, hover, go to definition, quick fixes, references
-//! and diagnostics, from the server each language uses (see `akyba_core::lsp`). One server runs
+//! and diagnostics, from the server each language uses (see `akyba_core::editor::lsp`). One server runs
 //! per language and repository, started when the first of its files opens.
 //!
 //! The editor component draws the menus and popovers; this module answers them from the server.
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use akyba_core::lsp::{self as core, Document, Server, Spec};
+use akyba_core::editor::lsp::{self as core, Document, Server, Spec};
 use gpui_kit::component::input::{
     CodeActionProvider, CompletionProvider, DefinitionProvider, EditorState, HoverProvider, Rope, RopeExt as _,
 };

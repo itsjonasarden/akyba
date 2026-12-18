@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use akyba_core::lsp;
+use akyba_core::editor::lsp;
 use akyba_design::{color, radius, space};
 use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,

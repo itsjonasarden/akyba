@@ -2144,9 +2144,9 @@ impl Workspace {
                     async move {
                         // Only when there's something to draw: SQL files alone (a dbt project's
                         // models) aren't a schema.
-                        let schema = !akyba_core::schema::find_sources(&folder).is_empty()
-                            && !akyba_core::schema::load(&folder).tables.is_empty();
-                        (schema, akyba_core::dbt::find_projects(&folder).into_iter().next())
+                        let schema = !akyba_core::editor::schema::find_sources(&folder).is_empty()
+                            && !akyba_core::editor::schema::load(&folder).tables.is_empty();
+                        (schema, akyba_core::editor::dbt::find_projects(&folder).into_iter().next())
                     }
                 })
                 .await;
