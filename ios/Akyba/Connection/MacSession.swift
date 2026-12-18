@@ -117,6 +117,11 @@ final class MacSession {
     @ObservationIgnored private let tokens: TokenStoring
     /// Each pane's newest page as last seen, kept between launches.
     @ObservationIgnored private let cache: ConversationCache
+    /// Panes whose newest page is to be asked for ahead of opening, in turn, and the one asked.
+    @ObservationIgnored private var ahead: [String] = []
+    @ObservationIgnored private var askedAhead: String?
+    /// Whether this connection has listed what to ask for ahead.
+    @ObservationIgnored private var lookedAhead = false
     /// What the cache held for this Mac when the session started, by pane, until a pane opens.
     @ObservationIgnored private var cached: [String: ConversationCache.Entry] = [:]
     @ObservationIgnored private let activity = ActivityController()
@@ -283,6 +288,9 @@ final class MacSession {
             self.machine = machine
             status = .connected
             Timing.connected()
+            lookedAhead = false
+            ahead = []
+            askedAhead = nil
             if statsWatchers > 0 { send(.stats(watch: true)) }
             pushes?.connected(self)
             activity.pushes = pushes
@@ -314,6 +322,15 @@ final class MacSession {
             let kept = Set(panes.filter { $0.agent != nil }.map(\.id))
             cached = cached.filter { kept.contains($0.key) }
             Task { [cache, id = mac.id] in await cache.keep(only: kept, of: id) }
+            if !lookedAhead {
+                lookedAhead = true
+                Task { [weak self, cache, id = mac.id] in
+                    let recent = await cache.recent(of: id)
+                    guard let self else { return }
+                    self.ahead = MacSession.readAhead(self.panes, recent: recent)
+                    self.askAhead()
+                }
+            }
             #if DEBUG
             if let forced = Scripted.defaultAgent { self.defaultAgent = forced }
             self.panes = MacSession.dressedForTesting(panes)
@@ -353,6 +370,10 @@ final class MacSession {
             if !earlier {
                 // The newest page, asked for ahead of opening the pane: kept, and shown unless
                 // the pane's own stream already shows it.
+                if page.pane == askedAhead {
+                    askedAhead = nil
+                    askAhead()
+                }
                 keep(page)
                 guard !following.contains(page.pane) else { return }
                 conversations[page.pane] = MacSession.merged(conversations[page.pane], with: page, keepingLive: true)
@@ -437,6 +458,31 @@ final class MacSession {
             merged.context = merged.context ?? known.context
         }
         return merged
+    }
+
+    /// The panes whose newest page is worth having before they're opened: those that need you, then
+    /// the ones read here last, then those that finished or work, agents only, a few at most.
+    nonisolated static func readAhead(_ panes: [Pane], recent: [String], most: Int = 6) -> [String] {
+        let agents = panes.filter { $0.agent != nil }
+        let known = Set(agents.map(\.id))
+        var order = agents.filter { $0.state == .needsYou || $0.state == .error }.map(\.id)
+        order += recent.filter(known.contains)
+        order += agents.filter { $0.state == .yourTurn || $0.state == .working }.map(\.id)
+        var seen: Set<String> = []
+        return Array(order.filter { seen.insert($0).inserted }.prefix(most))
+    }
+
+    /// Asks for the next page ahead, one at a time, so a pane opened meanwhile isn't kept waiting
+    /// behind them; a pane that's open has its own.
+    private func askAhead() {
+        guard askedAhead == nil, status == .connected else { return }
+        while let pane = ahead.first {
+            ahead.removeFirst()
+            guard !following.contains(pane) else { continue }
+            askedAhead = pane
+            send(.conversation(pane: pane, before: nil))
+            return
+        }
     }
 
     /// Keeps a pane's newest page on this phone, for the next time it opens.
