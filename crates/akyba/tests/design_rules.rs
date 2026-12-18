@@ -5,12 +5,21 @@
 
 use std::path::Path;
 
-/// Every line of the app's code, with its file and line number.
+/// Every line of the app's code, with its file and line number. Files in folders count too, so a
+/// file moved into one doesn't slip out of the rules; they're named by their file name alone.
 fn lines() -> Vec<(String, usize, String)> {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut lines = Vec::new();
-    for entry in std::fs::read_dir(&source).expect("the app's source") {
+    read_folder(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut lines);
+    lines
+}
+
+fn read_folder(folder: &Path, lines: &mut Vec<(String, usize, String)>) {
+    for entry in std::fs::read_dir(folder).expect("the app's source") {
         let path = entry.expect("a source file").path();
+        if path.is_dir() {
+            read_folder(&path, lines);
+            continue;
+        }
         if path.extension().is_none_or(|extension| extension != "rs") {
             continue;
         }
@@ -20,7 +29,6 @@ fn lines() -> Vec<(String, usize, String)> {
             lines.push((name.clone(), index + 1, line.to_owned()));
         }
     }
-    lines
 }
 
 /// Whether `line` writes a number straight into `call`, as in `.text_size(px(13.))`.
