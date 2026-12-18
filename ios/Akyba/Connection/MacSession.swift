@@ -406,15 +406,17 @@ final class MacSession {
             }
             let earlier = askedEarlier.remove(page.pane) != nil
             if !earlier {
-                // The newest page, asked for ahead of opening the pane: kept, and shown unless
-                // the pane's own stream already shows it.
-                if page.pane == askedAhead {
+                // The newest page: kept, and shown, unless it was asked for ahead and the pane's
+                // own stream has shown it since (the demo Mac answers a follow with this too).
+                let ahead = page.pane == askedAhead
+                if ahead {
                     askedAhead = nil
                     askAhead()
                 }
                 keep(page)
-                guard !following.contains(page.pane) else { return }
+                guard !(ahead && following.contains(page.pane)) else { return }
                 conversations[page.pane] = MacSession.merged(conversations[page.pane], with: page, keepingLive: true)
+                Timing.turnsShown(fresh: true)
                 return
             }
             var joined = MacSession.joined(conversations[page.pane], before: page)
