@@ -74,8 +74,9 @@ struct PullRequestsSection: View {
                             search = ""
                             return .handled
                         }
-                        .padding(.horizontal, Spacing.edge)
-                        .padding(.vertical, Spacing.between)
+                        // The issues sheet's inset all round: as far from the lines above and below
+                        // as from the card's sides.
+                        .padding(Spacing.edge)
                     if found.isEmpty {
                         Hairline()
                         note(String(localized: "No pull request matches."), tint: theme.palette.inkFaint.color)
