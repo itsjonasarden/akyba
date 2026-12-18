@@ -124,7 +124,8 @@ final class MacSession {
     @ObservationIgnored private var askedAhead: Set<String> = []
     /// Whether this connection has listed what to ask for ahead.
     @ObservationIgnored private var lookedAhead = false
-    /// What the cache held for this Mac when the session started, by pane, until a pane opens.
+    /// What the cache held for this Mac when the session started, by pane, until the Mac lists its
+    /// panes and the ones still there show it (`adoptKept`).
     @ObservationIgnored private var cached: [String: ConversationCache.Entry] = [:]
     @ObservationIgnored private let activity = ActivityController()
     /// Registers this phone for pushes; told when the Mac welcomes it.
@@ -167,6 +168,7 @@ final class MacSession {
             guard let self else { return }
             // What a screen already shows is newer.
             self.cached = entries.filter { self.conversations[$0.key] == nil }
+            self.adoptKept()
         }
     }
 
@@ -362,6 +364,7 @@ final class MacSession {
             let kept = Set(panes.filter { $0.agent != nil }.map(\.id))
             cached = cached.filter { kept.contains($0.key) }
             Task { [cache, id = mac.id] in await cache.keep(only: kept, of: id) }
+            adoptKept()
             if !lookedAhead {
                 lookedAhead = true
                 Task { [weak self, cache, id = mac.id] in
@@ -540,12 +543,17 @@ final class MacSession {
 
     // MARK: Chat, files and commands
 
-    /// Shows a pane's conversation as it was kept, when nothing newer is here yet: the Mac's page
-    /// takes its place when it comes, without moving what's shown.
-    private func showKept(_ pane: String) {
-        guard conversations[pane] == nil, let entry = cached.removeValue(forKey: pane),
-              let known = self.pane(pane), known.repo == entry.repo, known.agent == entry.agent else { return }
-        conversations[pane] = entry.page
+    /// Shows each pane's conversation as it was kept, once the Mac has listed its panes and the pane
+    /// is still the one it was kept for: ready before its screen's first frame, so a pane that has
+    /// something never opens onto "Reading the conversation…". The Mac's page takes its place when
+    /// it comes, without moving what's shown.
+    private func adoptKept() {
+        guard listed else { return }
+        for (id, entry) in cached where conversations[id] == nil {
+            guard let known = pane(id), known.repo == entry.repo, known.agent == entry.agent else { continue }
+            conversations[id] = entry.page
+        }
+        cached = [:]
     }
 
     /// Follows a pane's conversation: its newest turns now, then each new one as it comes.
@@ -556,7 +564,6 @@ final class MacSession {
             return
         }
         #endif
-        showKept(pane)
         // Already asked for when the pane was tapped.
         guard following.insert(pane).inserted else { return }
         send(.chat(pane: pane, follow: true))

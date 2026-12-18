@@ -74,4 +74,17 @@ import Testing
         session.stop()
     }
 
+    @Test func aKeptPageIsShownAsSoonAsThePanesAreListed() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "kept-\(UUID().uuidString)")
+        let cache = ConversationCache(folder: folder)
+        await cache.save(Self.page("1"), repo: "/code/acme-web", mac: mac.id)
+        let link = ListingMac(panes: Self.panes(2))
+        let session = session(link, cache: cache)
+        session.start()
+        try await until { session.listed && session.conversations["1"] != nil }
+        // Before any page came from the Mac, and before the pane was opened.
+        #expect(session.conversations["1"]?.turns.map(\.id) == ["u1"])
+        #expect(session.conversations["2"] == nil)
+        session.stop()
+    }
 }
