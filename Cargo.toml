@@ -64,6 +64,16 @@ codegen-units = 1
 # Symbols are only for debugging; a release build ships without them.
 strip = "symbols"
 
+# A release build that keeps its symbols, for profilers (samply, Instruments) and memory tools,
+# which otherwise see Akyba's own code only as addresses. Same optimisation as what ships, so it
+# measures what ships: `cargo build --profile profiling -p akyba`.
+[profile.profiling]
+inherits = "release"
+debug = "line-tables-only"
+strip = "none"
+# A .dSYM beside the binary, so the symbols survive copying it.
+split-debuginfo = "packed"
+
 [patch.crates-io]
 gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
