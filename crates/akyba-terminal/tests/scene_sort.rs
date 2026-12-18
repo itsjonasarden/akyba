@@ -1,19 +1,20 @@
 //! Keep the renderer's optimized glyph sort identical to stable paint ordering.
 use gpui_kit::{
-    AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, ContentMask, Hsla, MonochromeSprite, Scene, TileId,
-    TransformationMatrix,
+    AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, ContentMask, Hsla, MonochromeSprite, Scene, SpriteAnimationId,
+    TileId, TransformationMatrix,
 };
 
-fn sprite(index: u32, order: u32, tile: u32) -> MonochromeSprite {
+/// A glyph that says where it started in its tile's id, which the sort doesn't look at.
+fn sprite(index: u32, order: u32, texture: u32) -> MonochromeSprite {
     MonochromeSprite {
         order,
-        pad: index,
+        animation: SpriteAnimationId::NONE,
         bounds: Bounds::default(),
         content_mask: ContentMask::default(),
         color: Hsla::default(),
         tile: AtlasTile {
-            texture_id: AtlasTextureId { index: 0, kind: AtlasTextureKind::Monochrome },
-            tile_id: TileId(tile),
+            texture_id: AtlasTextureId { index: texture, kind: AtlasTextureKind::Monochrome },
+            tile_id: TileId(index),
             padding: 0,
             bounds: Bounds::default(),
         },
@@ -37,11 +38,12 @@ fn glyph_sort_preserves_stable_paint_order() {
                 })
                 .collect();
             let mut expected = input.clone();
-            expected.sort_by_key(|glyph| (glyph.order, glyph.tile.tile_id));
+            expected.sort_by_key(|glyph| (glyph.order, glyph.tile.texture_id.index));
             let mut scene = Scene::default();
             scene.monochrome_sprites = input;
             scene.finish();
-            let indices = |glyphs: &[MonochromeSprite]| glyphs.iter().map(|glyph| glyph.pad).collect::<Vec<_>>();
+            let indices =
+                |glyphs: &[MonochromeSprite]| glyphs.iter().map(|glyph| glyph.tile.tile_id).collect::<Vec<_>>();
             assert_eq!(indices(&scene.monochrome_sprites), indices(&expected));
             scene.finish();
             assert_eq!(indices(&scene.monochrome_sprites), indices(&expected));
@@ -80,7 +82,7 @@ fn glyph_sort_benchmark() {
                     for _ in 0..repeats {
                         scene.monochrome_sprites.copy_from_slice(&input);
                         if method == 0 {
-                            scene.monochrome_sprites.sort_by_key(|glyph| (glyph.order, glyph.tile.tile_id));
+                            scene.monochrome_sprites.sort_by_key(|glyph| (glyph.order, glyph.tile.texture_id.index));
                         } else {
                             scene.finish();
                         }

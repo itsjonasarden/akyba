@@ -907,7 +907,7 @@ fn press_keys(keys: String, window: &mut Window, cx: &mut Context<Workspace>) {
         cx.background_executor().timer(Duration::from_secs_f64(after)).await;
         for key in keys.split_whitespace() {
             let _ = cx.update(|window, cx| {
-                if let Ok(keystroke) = gpui_kit::Keystroke::parse(key) {
+                if let Ok(keystroke) = gpui_kit::Keystroke::parse_with_os(key, cx.platform_info().os) {
                     let handled = window.dispatch_keystroke(keystroke, cx);
                     eprintln!("key {key}: handled = {handled}");
                 }
@@ -1084,7 +1084,7 @@ fn wheel(at: gpui_kit::Point<gpui_kit::Pixels>, window: &mut Window, cx: &mut Co
         let started = std::time::Instant::now();
         loop {
             let up = (started.elapsed().as_secs() / 4).is_multiple_of(2);
-            let event = gpui_kit::ScrollWheelEvent {
+            let event = gpui_kit::ScrollEvent {
                 position: at,
                 delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
                     gpui_kit::px(0.),
@@ -1092,8 +1092,9 @@ fn wheel(at: gpui_kit::Point<gpui_kit::Pixels>, window: &mut Window, cx: &mut Co
                 )),
                 modifiers: gpui_kit::Modifiers::default(),
                 touch_phase: gpui_kit::TouchPhase::Moved,
+                source: gpui_kit::ScrollSource::Pointer,
             };
-            if cx.update(|window, cx| window.dispatch_event(gpui_kit::PlatformInput::ScrollWheel(event), cx)).is_err() {
+            if cx.update(|window, cx| window.dispatch_event(gpui_kit::PlatformInput::Scroll(event), cx)).is_err() {
                 break;
             }
             cx.background_executor().timer(Duration::from_millis(8)).await;
@@ -1156,17 +1157,18 @@ fn one_step(what: &str, rest: &str, window: &mut Window, cx: &mut gpui_kit::App)
                 eprintln!("step: no point in {what} {rest}");
                 return;
             };
-            let event = gpui_kit::ScrollWheelEvent {
+            let event = gpui_kit::ScrollEvent {
                 position,
                 delta: gpui_kit::ScrollDelta::Pixels(by),
                 modifiers: Modifiers::default(),
                 touch_phase: gpui_kit::TouchPhase::Moved,
+                source: gpui_kit::ScrollSource::Pointer,
             };
-            window.dispatch_event(PlatformInput::ScrollWheel(event), cx);
+            window.dispatch_event(PlatformInput::Scroll(event), cx);
         }
         "key" => {
             for key in rest.split_whitespace() {
-                if let Ok(keystroke) = gpui_kit::Keystroke::parse(key) {
+                if let Ok(keystroke) = gpui_kit::Keystroke::parse_with_os(key, cx.platform_info().os) {
                     window.dispatch_keystroke(keystroke, cx);
                     window.draw(cx).clear(cx);
                 }

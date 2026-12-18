@@ -350,12 +350,14 @@ fn open_main_window(project: Option<std::path::PathBuf>, cx: &mut App) {
     };
     // The design system's gallery instead, to see every component in the theme Settings has.
     if std::env::var_os("AKYBA_GALLERY").is_some() {
-        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| gallery_view::GalleryView::new(window, cx)))
-            .expect("the window opens");
+        let open =
+            gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| gallery_view::GalleryView::new(window, cx)));
+        cx.spawn(async move |_| open.await.map(drop).expect("the window opens")).detach();
         return;
     }
-    gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| AppView::new(project, window, cx)))
-        .expect("the window opens");
+    // The window opens once the task resolves; it only fails when macOS can't make one.
+    let open = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| AppView::new(project, window, cx)));
+    cx.spawn(async move |_| open.await.map(drop).expect("the window opens")).detach();
 }
 
 /// Akyba's menu bar item: its menu brings Akyba forward, on the next agent that needs you when

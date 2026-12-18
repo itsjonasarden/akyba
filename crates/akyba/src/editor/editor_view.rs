@@ -2311,7 +2311,7 @@ impl EditorView {
                 let at = this.picture_at(&pinch).map(|picture| picture.in_panel(event.position));
                 this.zoom_picture(&pinch, 1. + event.delta, at, cx);
             }))
-            .on_scroll_wheel(cx.listener(move |this, event: &gpui_kit::ScrollWheelEvent, window, cx| {
+            .on_scroll(cx.listener(move |this, event: &gpui_kit::ScrollEvent, window, cx| {
                 let delta = event.delta.pixel_delta(window.line_height());
                 if event.modifiers.platform {
                     // Command and scroll zooms, as in a browser: up enlarges.

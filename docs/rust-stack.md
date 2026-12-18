@@ -7,35 +7,37 @@ the product, the features, the design system and the Claude Code findings all st
 
 ## Summary
 
-| Need                                | Choice                                                                               | Version                                                                      |
-| ----------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| UI framework                        | **GPUI**, through Longbridge's **gpui-kit**                                          | `gpui-kit` 0.7.3 = `gpui-pre` 0.3.9 + `gpui-component` 0.7.3, pinned exactly |
-| Components                          | gpui-component: dock, tabs, tree, editor, diff, lists, theming                       | same                                                                         |
-| Terminal engine                     | **alacritty_terminal**, behind our own trait so libghostty-vt can replace it         | 0.26.0                                                                       |
-| Claude's signals (OSC 7501, 7, 133) | Our own small parser that reads the stream before alacritty                          | —                                                                            |
-| PTY                                 | **portable-pty**; `libproc` for the foreground program and its folder                | 0.9.0                                                                        |
-| Terminal view                       | **Our own GPUI element**, following MIT/Apache apps (okena, runner, tty7)            | —                                                                            |
-| Editor and syntax colours           | gpui-component `Editor` (tree-sitter 0.26), plus about 20 extra grammars             | `src/editor/languages.rs`                                                    |
-| Language servers                    | Our own JSON-RPC client; the editor's completion, hover, definition and action hooks | `lsp-types` 0.97                                                             |
-| Diff                                | gpui-component `Diff` (split/unified), from `git diff`                               | —                                                                            |
-| Git                                 | the `git` CLI, run off the main thread: status, diffs, staging, the history graph    | —                                                                            |
-| Import graph, database schema       | Our own readers: JS/TS, Rust and Python imports; Prisma and SQL schemas              | —                                                                            |
-| File watching                       | **notify**, filtered with **ignore**                                                 | 8, 0.4                                                                       |
-| Dock badge, notifications, menu bar | a thin `objc2-app-kit` / UserNotifications layer                                     | —                                                                            |
-| Design tokens                       | `design/tokens.json` compiled into Rust constants by a build script                  | —                                                                            |
+| Need                                | Choice                                                                               | Version                                                                  |
+| ----------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
+| UI framework                        | **GPUI**, through Longbridge's **gpui-kit**                                          | `gpui-kit` 1.0.0 = `gpui` 0.3.0 + `gpui-component` 1.0.0, pinned exactly |
+| Components                          | gpui-component: dock, tabs, tree, editor, diff, lists, theming                       | same                                                                     |
+| Terminal engine                     | **alacritty_terminal**, behind our own trait so libghostty-vt can replace it         | 0.26.0                                                                   |
+| Claude's signals (OSC 7501, 7, 133) | Our own small parser that reads the stream before alacritty                          | —                                                                        |
+| PTY                                 | **portable-pty**; `libproc` for the foreground program and its folder                | 0.9.0                                                                    |
+| Terminal view                       | **Our own GPUI element**, following MIT/Apache apps (okena, runner, tty7)            | —                                                                        |
+| Editor and syntax colours           | gpui-component `Editor` (tree-sitter 0.27), plus about 20 extra grammars             | `src/editor/languages.rs`                                                |
+| Language servers                    | Our own JSON-RPC client; the editor's completion, hover, definition and action hooks | `lsp-types` 0.97                                                         |
+| Diff                                | gpui-component `Diff` (split/unified), from `git diff`                               | —                                                                        |
+| Git                                 | the `git` CLI, run off the main thread: status, diffs, staging, the history graph    | —                                                                        |
+| Import graph, database schema       | Our own readers: JS/TS, Rust and Python imports; Prisma and SQL schemas              | —                                                                        |
+| File watching                       | **notify**, filtered with **ignore**                                                 | 8, 0.4                                                                   |
+| Dock badge, notifications, menu bar | a thin `objc2-app-kit` / UserNotifications layer                                     | —                                                                        |
+| Design tokens                       | `design/tokens.json` compiled into Rust constants by a build script                  | —                                                                        |
 
 ## UI framework: why GPUI
 
 Nothing has replaced GPUI. The newer names around it are snapshots and forks of GPUI itself:
 
-- **`gpui`** on crates.io is frozen at 0.2.2 (October 2025). Zed develops GPUI actively in its own
-  repo but doesn't publish it.
+- **`gpui`** on crates.io was frozen at 0.2.2 (October 2025) until Zed published 0.3.0, which
+  Akyba uses now.
 - **`gpui-pre`** is a weekly snapshot of Zed's GPUI, published by Longbridge (Jason Lee, the
   gpui-component author). 0.3.9 is zed@93d7456.
 - **`gpui-fast`** is Longbridge's experimental retained-mode fork (12 days old). It promises much
   cheaper unchanged frames. It's a one-line feature switch in gpui-kit, worth benchmarking later on
   the terminal grid.
-- **`gpui-kit`** bundles a matching `gpui-pre` and gpui-component, so the two never disagree.
+- **`gpui-kit`** bundles a matching GPUI and gpui-component, so the two never disagree. Since 1.0
+  it builds on Zed's own `gpui` 0.3.0 from crates.io, which pauses a window's display link when
+  nothing changes, so an idle Akyba no longer wakes on every refresh.
 
 Why it wins:
 

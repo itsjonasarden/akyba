@@ -15,8 +15,8 @@ use alacritty_terminal::term::point_to_viewport;
 use alacritty_terminal::vte::ansi::{CursorShape, Rgb};
 use gpui_kit::{
     App, BorderStyle, Bounds, ContentMask, Element, Entity, Font, FontStyle, FontWeight, GlobalElementId, Hsla,
-    InspectorElementId, IntoElement, LayoutId, Pixels, Point, Rgba, ShapedLine, SharedString, Style, TextAlign,
-    TextRun, UnderlineStyle, Window, fill, font, outline, point, px, relative, size,
+    InspectorElementId, LayoutId, Pixels, Point, Rgba, ShapedLine, SharedString, Style, TextAlign, TextRun,
+    UnderlineStyle, Window, fill, font, outline, point, px, relative, size,
 };
 
 use crate::palette;
@@ -86,14 +86,6 @@ impl TerminalElement {
         geometry: std::rc::Rc<std::cell::Cell<Option<Geometry>>>,
     ) -> Self {
         Self { view, focused, geometry }
-    }
-}
-
-impl IntoElement for TerminalElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

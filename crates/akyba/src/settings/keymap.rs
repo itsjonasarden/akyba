@@ -113,7 +113,7 @@ pub fn bind(chosen: &BTreeMap<String, String>, cx: &mut App) {
     let bindings: Vec<KeyBinding> = SHORTCUTS
         .iter()
         .flat_map(|shortcut| {
-            keys_of(shortcut, chosen).into_iter().filter_map(|keys| binding(&keys, (shortcut.action)()))
+            keys_of(shortcut, chosen).into_iter().filter_map(|keys| binding(&keys, (shortcut.action)(), cx))
         })
         .collect();
     cx.bind_keys(bindings);
@@ -124,14 +124,14 @@ pub fn bind(chosen: &BTreeMap<String, String>, cx: &mut App) {
 pub fn rebind(shortcut: &Shortcut, before: &[String], chosen: &BTreeMap<String, String>, cx: &mut App) {
     let name = SharedString::from((shortcut.action)().name());
     let mut bindings: Vec<KeyBinding> =
-        before.iter().filter_map(|keys| binding(keys, Box::new(Unbind(name.clone())))).collect();
-    bindings.extend(keys_of(shortcut, chosen).iter().filter_map(|keys| binding(keys, (shortcut.action)())));
+        before.iter().filter_map(|keys| binding(keys, Box::new(Unbind(name.clone())), cx)).collect();
+    bindings.extend(keys_of(shortcut, chosen).iter().filter_map(|keys| binding(keys, (shortcut.action)(), cx)));
     cx.bind_keys(bindings);
 }
 
 /// A binding for `keys`, when they parse.
-fn binding(keys: &str, action: Box<dyn Action>) -> Option<KeyBinding> {
-    KeyBinding::load(keys, action, None, false, None, &gpui_kit::DummyKeyboardMapper).ok()
+fn binding(keys: &str, action: Box<dyn Action>, cx: &App) -> Option<KeyBinding> {
+    KeyBinding::load(keys, action, None, false, None, cx).ok()
 }
 
 /// The keys of a keystroke as Akyba stores them (`cmd-shift-n`), or `None` for a lone modifier,
@@ -141,7 +141,8 @@ pub fn keys_for(keystroke: &Keystroke) -> Option<String> {
     let modified = keystroke.modifiers.platform || keystroke.modifiers.control || keystroke.modifiers.alt;
     // A plain letter would stop it being typed anywhere; F-keys and the like can stand alone.
     let plain_typing = !modified && keystroke.key.chars().count() == 1;
-    (!lone_modifier && !plain_typing).then(|| keystroke.unparse())
+    // Akyba stores the Mac's spelling (`cmd-`), whatever GPUI would call the platform key elsewhere.
+    (!lone_modifier && !plain_typing).then(|| keystroke.unparse(gpui_kit::OperatingSystem::Mac))
 }
 
 /// The other shortcut already on `keys`, if one is.

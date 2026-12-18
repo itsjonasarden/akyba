@@ -10,7 +10,7 @@ default-run = "akyba"
 
 [features]
 # Lets AKYBA_SCREENSHOT save what the window draws (spikes and tests); never in normal builds.
-capture = ["dep:gpui-pre", "dep:gpui-pre-platform"]
+capture = ["dep:gpui", "dep:gpui_platform"]
 # Akyba's own Tailscale node, so phones reach it from anywhere: links libtailscale, built first by
 # scripts/libtailscale.sh (needs Go). Without it, phones reach Akyba only on this Mac.
 tailscale = ["akyba-tailscale/embedded"]
@@ -32,7 +32,7 @@ lsp-types = { version = "0.97.0", features = ["proposed"] }
 # Grammars and highlight queries beyond the ones gpui-component bundles, and the full queries
 # for its TSX and Swift; see src/editor/languages.rs. The TSX/Swift ones are pinned to the versions
 # gpui-component builds, so there is one copy of each grammar.
-tree-sitter = "0.26"
+tree-sitter = "0.27"
 tree-sitter-dart = "0.2.0"
 tree-sitter-elm = "5.9.4"
 tree-sitter-erlang = "0.21.0"
@@ -57,7 +57,7 @@ ignore.workspace = true
 # HTTPS through macOS's own TLS and trust store.
 ureq = { version = "3", default-features = false, features = ["native-tls"] }
 # The same gpui-component gpui-kit bundles, named only to switch on the editor's languages.
-gpui-component = { version = "=0.7.3", features = [
+gpui-component = { version = "=1.0.0", features = [
   "tree-sitter-astro",
   "tree-sitter-bash",
   "tree-sitter-c",
@@ -95,15 +95,15 @@ gpui-component = { version = "=0.7.3", features = [
   "tree-sitter-zig",
 ] }
 imagesize = "0.14"
-gpui-pre = { version = "=0.3.9", features = ["test-support"], optional = true }
-gpui-pre-platform = { version = "=0.3.9", features = ["test-support"], optional = true }
+gpui = { version = "=0.3.0", features = ["test-support"], optional = true }
+gpui_platform = { version = "=0.3.0", features = ["test-support"], optional = true }
 # Decodes the live simulator's frames into pixels GPUI draws at once (and PNG for captures).
 image = { version = "0.25", default-features = false, features = ["png"] }
 mdns-sd = "0.22.1"
 
 [dev-dependencies]
 # A window that is never shown, for the tests that draw.
-gpui-pre = { version = "=0.3.9", features = ["test-support"] }
+gpui = { version = "=0.3.0", features = ["test-support"] }
 tempfile.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -157,9 +157,9 @@ block2 = "0.6"
 security-framework = "3"
 
 [package.metadata.cargo-machete]
-# gpui-pre*: only switched on by the `capture` feature, to turn on GPUI's window-to-image
+# gpui, gpui_platform: only switched on by the `capture` feature, to turn on GPUI's window-to-image
 # support. gpui-component: named only to enable the editor's tree-sitter languages.
-ignored = ["gpui-pre", "gpui-pre-platform", "gpui-component"]
+ignored = ["gpui", "gpui_platform", "gpui-component"]
 
 [lints]
 workspace = true

@@ -19,7 +19,7 @@ akyba-tailscale = { path = "crates/akyba-tailscale" }
 akyba-terminal = { path = "crates/akyba-terminal" }
 
 # GPUI moves weekly; versions are pinned exactly and upgraded on purpose (docs/rust-stack.md).
-gpui-kit = "=0.7.3"
+gpui-kit = "=1.0.0"
 alacritty_terminal = "=0.26.0"
 portable-pty = "=0.9.0"
 
@@ -75,7 +75,9 @@ strip = "none"
 split-debuginfo = "packed"
 
 [patch.crates-io]
-gpui-pre = { path = "vendor/gpui-pre" }
-gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
-gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
+gpui = { path = "vendor/gpui" }
+gpui-macros = { path = "vendor/gpui-macros" }
+gpui-pre-macros = { path = "vendor/gpui-pre-macros" }
+gpui_platform_apple = { path = "vendor/gpui_platform_apple" }
+gpui_platform_macos = { path = "vendor/gpui_platform_macos" }
 gpui-component = { path = "vendor/gpui-component" }

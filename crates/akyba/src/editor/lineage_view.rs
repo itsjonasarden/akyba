@@ -15,8 +15,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, Context, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement,
     MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, PathBuilder, PinchEvent, Pixels, Point, Render,
-    ScrollWheelEvent, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, canvas, div,
-    point, prelude::FluentBuilder as _, px,
+    ScrollEvent, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, canvas, div, point,
+    prelude::FluentBuilder as _, px,
 };
 
 use crate::chrome;
@@ -573,7 +573,7 @@ impl Render for LineageView {
                 }
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.dragging_from = None))
-            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                 let delta = event.delta.pixel_delta(px(16.));
                 if event.modifiers.platform || event.modifiers.control {
                     let factor = (1. + f32::from(delta.y) / 200.).clamp(0.5, 2.);

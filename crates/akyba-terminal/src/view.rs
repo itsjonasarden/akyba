@@ -14,8 +14,8 @@ use alacritty_terminal::term::TermMode;
 use gpui_kit::{
     App, ClipboardItem, Context, CursorStyle, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, KeyBinding, KeyDownEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollWheelEvent,
-    StatefulInteractiveElement as _, Styled as _, Window, div,
+    MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _,
+    Styled as _, Window, div,
 };
 
 use crate::element::TerminalElement;
@@ -737,7 +737,7 @@ impl TerminalView {
         cx.notify();
     }
 
-    fn scroll_wheel(&mut self, event: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn scroll_wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         // A sideways swipe moves the grid, not this terminal's history.
         let sideways = match event.delta {
             ScrollDelta::Lines(delta) => delta.x.abs() > delta.y.abs(),
@@ -812,7 +812,7 @@ impl Render for TerminalView {
             }))
             .on_action(cx.listener(|this, _: &SendTab, _, cx| this.send_key("tab", false, cx)))
             .on_action(cx.listener(|this, _: &SendBackTab, _, cx| this.send_key("tab", true, cx)))
-            .on_scroll_wheel(cx.listener(Self::scroll_wheel))
+            .on_scroll(cx.listener(Self::scroll_wheel))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
