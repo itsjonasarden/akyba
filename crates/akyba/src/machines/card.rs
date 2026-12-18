@@ -7,9 +7,9 @@ use akyba_design::{color, icon, space, text};
 use gpui_kit::{App, FontWeight, Hsla, IntoElement, ParentElement as _, Pixels, Styled as _, div, px};
 
 use crate::machines::Machine;
+use crate::machines::this_mac::ThisMac;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
-use crate::this_mac::ThisMac;
 
 /// The card's ink at `alpha`, as the usage cards have it.
 fn ink(alpha: f32) -> Hsla {

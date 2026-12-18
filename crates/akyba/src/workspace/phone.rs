@@ -104,7 +104,7 @@ impl Workspace {
         cx.notify();
         let used = cx.background_spawn({
             let udid = udid.clone();
-            async move { crate::simulator::use_tool(&udid, &tool, &folder) }
+            async move { crate::machines::simulator::use_tool(&udid, &tool, &folder) }
         });
         cx.spawn(async move |this, cx| {
             let (answer, mark) = used.await;

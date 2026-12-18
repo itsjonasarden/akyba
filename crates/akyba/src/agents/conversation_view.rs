@@ -746,7 +746,7 @@ impl ConversationView {
     fn take_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         if let Some((key, pane, _)) = &self.there {
             let handed = paths.into_iter().map(akyba_core::machines::transfer::Handed::Path).collect();
-            crate::machine_transfer::send(*key, &pane.clone(), handed, cx);
+            crate::machines::transfer::send(*key, &pane.clone(), handed, cx);
         } else {
             self.attached.extend(paths);
         }

@@ -34,7 +34,7 @@ impl Workspace {
         self.booted_simulators = None;
         // Linked Macs' come with their answers; the menu lists them as they're heard.
         crate::machines::ask_all_simulators(cx);
-        let read = cx.background_spawn(async { crate::simulator::list() });
+        let read = cx.background_spawn(async { crate::machines::simulator::list() });
         cx.spawn(async move |this, cx| {
             let booted = read.await;
             let _ = this.update(cx, |this, cx| {
@@ -48,7 +48,7 @@ impl Workspace {
     /// Deletes the simulators Akyba made, as it quits; a crash leaves them to the next start.
     pub(super) fn delete_made_simulators(&mut self) {
         for udid in self.made_simulators.drain() {
-            crate::simulator::delete_owned(&udid);
+            crate::machines::simulator::delete_owned(&udid);
         }
     }
 
@@ -63,7 +63,7 @@ impl Workspace {
         let folder = checkout.unwrap_or_else(|| self.root.clone());
         let repo = git::main_worktree(&folder).unwrap_or(folder);
         let name = repo.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        let made = cx.background_spawn(async move { crate::simulator::create_fresh(&name) });
+        let made = cx.background_spawn(async move { crate::machines::simulator::create_fresh(&name) });
         cx.spawn(async move |this, cx| {
             let made = made.await;
             let _ = this.update(cx, |this, cx| {
@@ -76,7 +76,8 @@ impl Workspace {
                         } else {
                             // The pane closed while it booted.
                             this.made_simulators.remove(&udid);
-                            cx.background_spawn(async move { crate::simulator::delete_owned(&udid) }).detach();
+                            cx.background_spawn(async move { crate::machines::simulator::delete_owned(&udid) })
+                                .detach();
                         }
                     }
                     Err(why) => this.note(tab, &why, cx),
@@ -95,7 +96,7 @@ impl Workspace {
             && chosen.as_ref().map(|(udid, _)| udid) != Some(&held)
             && self.made_simulators.remove(&held)
         {
-            cx.background_spawn(async move { crate::simulator::delete_owned(&held) }).detach();
+            cx.background_spawn(async move { crate::machines::simulator::delete_owned(&held) }).detach();
         }
         if let Some((udid, name)) = chosen {
             self.simulators.retain(|_, (held, _)| *held != udid);
@@ -116,7 +117,10 @@ impl Workspace {
     /// that pane has none.
     /// The simulator the right panel shows, when it shows one with a screen: what the simulator's
     /// controls and their shortcuts act on.
-    pub(super) fn shown_simulator(&self, cx: &gpui_kit::App) -> Option<Entity<crate::simulator_view::SimulatorView>> {
+    pub(super) fn shown_simulator(
+        &self,
+        cx: &gpui_kit::App,
+    ) -> Option<Entity<crate::machines::simulator_view::SimulatorView>> {
         let shown = &self.sidebar_simulator;
         let view = shown.view.clone().filter(|_| !shown.hidden && self.on_simulator_tab())?;
         view.read(cx).has_screen().then_some(view)
@@ -126,7 +130,10 @@ impl Workspace {
     pub(super) fn on_simulator(
         &mut self,
         cx: &mut Context<Self>,
-        act: fn(&mut crate::simulator_view::SimulatorView, &mut Context<crate::simulator_view::SimulatorView>),
+        act: fn(
+            &mut crate::machines::simulator_view::SimulatorView,
+            &mut Context<crate::machines::simulator_view::SimulatorView>,
+        ),
     ) {
         if let Some(view) = self.shown_simulator(cx) {
             view.update(cx, act);
@@ -187,7 +194,7 @@ impl Workspace {
         }
         self.sidebar_simulator.reading = Some(udid.clone());
         let read = cx.background_spawn(async move {
-            crate::simulator::list().into_iter().find(|simulator| simulator.udid == udid)
+            crate::machines::simulator::list().into_iter().find(|simulator| simulator.udid == udid)
         });
         cx.spawn(async move |this, cx| {
             let simulator = read.await;
@@ -204,7 +211,7 @@ impl Workspace {
         if let Some(view) = self.sidebar_simulator.view.clone() {
             view.update(cx, |view, cx| view.show(simulator, cx));
         } else {
-            let view = cx.new(|cx| crate::simulator_view::SimulatorView::new(simulator, cx));
+            let view = cx.new(|cx| crate::machines::simulator_view::SimulatorView::new(simulator, cx));
             self.sidebar_simulator.view = Some(view);
         }
         cx.notify();
@@ -311,7 +318,7 @@ impl Workspace {
     pub(super) fn simulator_tag(
         &self,
         tab: TabId,
-        view: &Entity<crate::simulator_view::SimulatorView>,
+        view: &Entity<crate::machines::simulator_view::SimulatorView>,
         cx: &mut Context<Self>,
     ) -> String {
         let machine = view.read(cx).simulator().and_then(|simulator| simulator.machine);
@@ -325,7 +332,7 @@ impl Workspace {
     /// screenshot and typing, each with its words when the panel has room for all of them, else its
     /// icon alone (its tooltip says it then). They wait for the screen.
     pub(super) fn render_simulator_controls(
-        view: &Entity<crate::simulator_view::SimulatorView>,
+        view: &Entity<crate::machines::simulator_view::SimulatorView>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -351,22 +358,22 @@ impl Workspace {
         chrome::track()
             .mx(len(space::SPACE_1))
             .child(button(BUTTONS[0], false).tooltip(chrome::tip_for("Home", SimulatorHome)).when(enabled, |button| {
-                button.on_click(move |_, _, cx| home.update(cx, crate::simulator_view::SimulatorView::home))
+                button.on_click(move |_, _, cx| home.update(cx, crate::machines::simulator_view::SimulatorView::home))
             }))
-            .child(
-                button(BUTTONS[1], false).tooltip(chrome::tip_for("Lock or wake", SimulatorLock)).when(
-                    enabled,
-                    |button| {
-                        button.on_click(move |_, _, cx| lock.update(cx, crate::simulator_view::SimulatorView::lock))
-                    },
-                ),
-            )
+            .child(button(BUTTONS[1], false).tooltip(chrome::tip_for("Lock or wake", SimulatorLock)).when(
+                enabled,
+                |button| {
+                    button
+                        .on_click(move |_, _, cx| lock.update(cx, crate::machines::simulator_view::SimulatorView::lock))
+                },
+            ))
             .child(
                 button(BUTTONS[2], false)
                     .tooltip(chrome::tip_for("Screenshot to Downloads and the clipboard", SimulatorScreenshot))
                     .when(enabled, |button| {
-                        button
-                            .on_click(move |_, _, cx| shot.update(cx, crate::simulator_view::SimulatorView::screenshot))
+                        button.on_click(move |_, _, cx| {
+                            shot.update(cx, crate::machines::simulator_view::SimulatorView::screenshot);
+                        })
                     }),
             )
             .child(
@@ -508,7 +515,7 @@ impl Workspace {
         if tabs.is_empty() || free.is_empty() {
             return;
         }
-        let read = cx.background_spawn(async { crate::simulator::list() });
+        let read = cx.background_spawn(async { crate::machines::simulator::list() });
         let there: Vec<Simulator> =
             crate::machines::simulators_there(cx).into_iter().map(|(_, simulator)| simulator).collect();
         cx.spawn(async move |this, cx| {

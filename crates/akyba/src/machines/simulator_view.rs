@@ -37,14 +37,14 @@ const LINKED_WIDTH: u32 = 900;
 /// Where a shown simulator's screen comes from and where its touches go: this Mac's own, through
 /// the helper, or a linked Mac's, through the link (its screens as JPEG, its touches as messages).
 enum Source {
-    Local(crate::simulator::Fingers),
+    Local(crate::machines::simulator::Fingers),
     Linked { machine: u64, udid: String },
 }
 
 impl Source {
     /// This Mac's simulator `udid`, and what its helper says when an input doesn't work.
     fn local(udid: String) -> (Self, async_channel::Receiver<String>) {
-        let (fingers, failures) = crate::simulator::Fingers::start(udid);
+        let (fingers, failures) = crate::machines::simulator::Fingers::start(udid);
         (Self::Local(fingers), failures)
     }
 
@@ -190,7 +190,7 @@ impl SimulatorView {
                 // Read and, when it changed, decoded off the main thread: a frame arrives ready to draw.
                 let (taken, kept) = cx
                     .background_spawn(async move {
-                        match crate::simulator::screen_now(&target) {
+                        match crate::machines::simulator::screen_now(&target) {
                             Ok(png) if previous.as_ref() == Some(&png) => (Ok(None), Some(png)),
                             Ok(png) => (
                                 decode(&png, image::ImageFormat::Png).map(|frame| Some((frame, png.clone()))),

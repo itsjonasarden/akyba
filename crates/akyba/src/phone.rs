@@ -744,10 +744,11 @@ impl Phones {
         self.trusted.borrow_mut().insert(client, device);
         tell_settings(cx);
         // What the Mac is comes from its own look, read once at start.
-        let machine = self.machine.borrow().clone().map(|machine| match cx.try_global::<crate::this_mac::ThisMac>() {
-            Some(mac) => Machine { model: mac.model.clone(), os: mac.os.clone(), ..machine },
-            None => machine,
-        });
+        let machine =
+            self.machine.borrow().clone().map(|machine| match cx.try_global::<crate::machines::this_mac::ThisMac>() {
+                Some(mac) => Machine { model: mac.model.clone(), os: mac.os.clone(), ..machine },
+                None => machine,
+            });
         self.send(
             client,
             &ToPhone::Welcome {
@@ -873,7 +874,7 @@ impl Phones {
                 return;
             }
             if watching.watchers.is_empty() {
-                crate::this_mac::watch(false, cx);
+                crate::machines::this_mac::watch(false, cx);
                 watching.task = None;
                 watching.last = None;
             }
@@ -884,7 +885,7 @@ impl Phones {
             self.send(client, &ToPhone::Stats(Report::new(last.clone())));
         }
         if watching.task.is_none() {
-            crate::this_mac::watch(true, cx);
+            crate::machines::this_mac::watch(true, cx);
             watching.task = Some(look_at_stats(Rc::clone(&self.server), Rc::clone(&self.stats), cx));
         }
     }
@@ -2332,7 +2333,7 @@ fn look_at_stats(server: Rc<Server>, watch: Rc<RefCell<StatsWatch>>, cx: &mut Ap
         loop {
             cx.background_executor().timer(wait).await;
             wait = stats::EVERY;
-            let Some(next) = cx.update(|cx| crate::this_mac::stats(cx)) else { continue };
+            let Some(next) = cx.update(|cx| crate::machines::this_mac::stats(cx)) else { continue };
             let mut watching = watch.borrow_mut();
             let since = watching.last.as_ref().map_or(Duration::MAX, |(_, at)| at.elapsed());
             if !stats::worth_sending(watching.last.as_ref().map(|(last, _)| last), &next, since) {

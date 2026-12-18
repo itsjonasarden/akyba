@@ -104,7 +104,8 @@ const ANTIGRAVITY_SERVER: &str = "akyba-simulator";
 /// main thread. Only an installed Akyba (Akyba.app) does: a build from source never writes its own
 /// path into the person's setup. The first time it adds them, it says so in the pane in front.
 pub fn set_antigravity_tools(on: bool, cx: &mut App) {
-    let Some(mcp) = crate::simulator::mcp_path().filter(|path| path.to_string_lossy().contains(".app/Contents/MacOS/"))
+    let Some(mcp) =
+        crate::machines::simulator::mcp_path().filter(|path| path.to_string_lossy().contains(".app/Contents/MacOS/"))
     else {
         return;
     };
@@ -173,7 +174,7 @@ pub fn install_codex_profile() -> bool {
     let file = home.join(format!("{}.config.toml", agents::CODEX_PROFILE));
     let now = std::fs::read_to_string(&file).unwrap_or_default();
     let text = agents::codex_profile(&now, notify.as_deref(), settings::load().codex_status_line);
-    let mcp = crate::simulator::mcp_path().map(|path| path.to_string_lossy().into_owned());
+    let mcp = crate::machines::simulator::mcp_path().map(|path| path.to_string_lossy().into_owned());
     let text = agents::codex_with_simulator(&text, mcp.as_deref());
     now == text || std::fs::write(&file, text).is_ok()
 }

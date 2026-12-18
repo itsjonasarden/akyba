@@ -3,6 +3,12 @@
 //! its repositories and panes show here beside this Mac's, marked with its name, and its terminals
 //! are live (`akyba_terminal::remote`). What needs no network is in `akyba_core::machines`.
 
+pub mod card;
+pub mod simulator;
+pub mod simulator_view;
+pub mod this_mac;
+pub mod transfer;
+
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
@@ -20,7 +26,7 @@ use akyba_terminal::terminal::{GridSize, Terminal};
 use akyba_terminal::view::{TerminalView, TerminalViewEvent};
 use gpui_kit::{App, AppContext as _, AsyncApp, BorrowAppContext as _, Entity, Global, Task};
 
-use crate::machine_transfer::{self, Transfer};
+use crate::machines::transfer::{self as machine_transfer, Transfer};
 use crate::settings;
 
 /// Every linked Mac, and what each one shows.

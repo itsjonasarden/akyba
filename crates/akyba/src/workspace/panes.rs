@@ -358,7 +358,7 @@ impl Workspace {
             env.push(("CLAUDE_CODE_PLUGIN_DIRS".into(), dirs));
         }
         // The plugin's simulator tools start Akyba's MCP server from here (plugin/bin/simulator).
-        if let Some(mcp) = crate::simulator::mcp_path() {
+        if let Some(mcp) = crate::machines::simulator::mcp_path() {
             env.push(("AKYBA_MCP".into(), mcp.display().to_string()));
         }
         let env: Vec<(&str, &str)> = env.iter().map(|(key, value)| (key.as_str(), value.as_str())).collect();
@@ -771,7 +771,7 @@ impl Workspace {
         if let Some((udid, _)) = self.simulators.remove(&tab)
             && self.made_simulators.remove(&udid)
         {
-            cx.background_spawn(async move { crate::simulator::delete_owned(&udid) }).detach();
+            cx.background_spawn(async move { crate::machines::simulator::delete_owned(&udid) }).detach();
         }
         self.unseen.remove(&tab);
         self.names.remove(&tab);

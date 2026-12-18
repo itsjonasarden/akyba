@@ -94,13 +94,13 @@ impl StatusBar {
             // (`AKYBA_MACHINE_CARD=this`).
             machine_open: std::env::var("AKYBA_MACHINE_CARD").ok().filter(|card| card != "this").map(|_| 1),
             this_mac_open: std::env::var("AKYBA_MACHINE_CARD").is_ok_and(|card| card == "this"),
-            _this_mac: cx.observe_global::<crate::this_mac::ThisMac>(|_, cx| cx.notify()),
+            _this_mac: cx.observe_global::<crate::machines::this_mac::ThisMac>(|_, cx| cx.notify()),
             this: cx.weak_entity(),
             // A spike opens it (`AKYBA_HELP=1`).
             help_open: std::env::var_os("AKYBA_HELP").is_some(),
         };
         if bar.this_mac_open {
-            crate::this_mac::watch(true, cx);
+            crate::machines::this_mac::watch(true, cx);
         }
         bar.refresh(cx);
         bar
@@ -305,12 +305,12 @@ impl StatusBar {
     /// This Mac's chip: quiet, its CPU alone, and Hot in orange once it slows itself down; its card
     /// as the pointer comes. Nothing until the first look.
     fn render_this_mac(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let mac = cx.try_global::<crate::this_mac::ThisMac>()?;
+        let mac = cx.try_global::<crate::machines::this_mac::ThisMac>()?;
         let stats = mac.stats.as_ref()?;
-        let words = crate::machine_card::chip_words(stats)?;
-        let heat = crate::machine_card::heat_color(stats.thermal);
+        let words = crate::machines::card::chip_words(stats)?;
+        let heat = crate::machines::card::heat_color(stats.thermal);
         let open = self.this_mac_open;
-        let card = open.then(|| Self::card_above(crate::machine_card::this_mac(mac, cx).into_any_element()));
+        let card = open.then(|| Self::card_above(crate::machines::card::this_mac(mac, cx).into_any_element()));
         let faint = theme::color(color::INK_MUTED);
         Some(
             Self::item("this-mac")
@@ -324,7 +324,7 @@ impl StatusBar {
                 .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                     if this.this_mac_open != *hovered {
                         // The card shows every reading, so they're read while it's open.
-                        crate::this_mac::watch(*hovered, cx);
+                        crate::machines::this_mac::watch(*hovered, cx);
                         this.this_mac_open = *hovered;
                     }
                     cx.notify();
@@ -344,8 +344,8 @@ impl StatusBar {
             .map(|machine| {
                 let linked = machine.standing == akyba_core::machines::Standing::Linked;
                 let stats = machine.stats.as_ref().map(|report| &report.stats);
-                let words = stats.and_then(crate::machine_card::chip_words);
-                let heat = stats.and_then(|stats| crate::machine_card::heat_color(stats.thermal));
+                let words = stats.and_then(crate::machines::card::chip_words);
+                let heat = stats.and_then(|stats| crate::machines::card::heat_color(stats.thermal));
                 MachineChip { key: machine.key, name: machine.saved.name.clone(), words, heat, linked }
             })
             .collect();
@@ -356,7 +356,7 @@ impl StatusBar {
                 let open = self.machine_open == Some(key) && linked && words.is_some();
                 let card = open.then(|| {
                     let machine = crate::machines::get(key, cx)?;
-                    Some(Self::card_above(crate::machine_card::linked(machine, cx).into_any_element()))
+                    Some(Self::card_above(crate::machines::card::linked(machine, cx).into_any_element()))
                 });
                 let faint = theme::color(if linked { color::INK_MUTED } else { color::INK_FAINT });
                 let item = Self::item(SharedString::from(format!("machine-{key}")))

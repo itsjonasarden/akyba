@@ -875,7 +875,7 @@ enum Refresh {
 /// that has one, unless it's pinned, so focusing a plain terminal keeps it in view.
 #[derive(Default)]
 struct SidebarSimulator {
-    view: Option<Entity<crate::simulator_view::SimulatorView>>,
+    view: Option<Entity<crate::machines::simulator_view::SimulatorView>>,
     /// The pane whose simulator shows.
     tab: Option<TabId>,
     /// Kept on its simulator whichever pane has focus.
@@ -1690,7 +1690,7 @@ fn overlap_chip(cell: CellId, others: &[(PathBuf, Vec<String>)]) -> impl IntoEle
 /// The strip under a linked Mac's pane while files are on their way to it, as the limit's is: what
 /// and how far, with a ✕ to stop it, or why they weren't sent.
 fn render_transfer(key: u64, pane: &str, cx: &gpui_kit::App) -> Option<AnyElement> {
-    use crate::machine_transfer::Shown;
+    use crate::machines::transfer::Shown;
     let shown = crate::machines::get(key, cx)?.transfers.get(pane)?.shown.as_ref()?;
     let (words, tip) = match shown {
         Shown::Sending { what, percent } => {
@@ -1701,7 +1701,7 @@ fn render_transfer(key: u64, pane: &str, cx: &gpui_kit::App) -> Option<AnyElemen
     };
     let pane_id = pane.to_owned();
     let stop = move |_: &ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
-        crate::machine_transfer::stop(key, &pane_id, cx);
+        crate::machines::transfer::stop(key, &pane_id, cx);
     };
     Some(strip(("transfer-stop", remote_menu_id(pane)), words, tip, stop))
 }
@@ -3072,19 +3072,19 @@ impl Workspace {
             .offer(
                 linked,
                 cx.listener(|this, _: &SimulatorHome, _, cx| {
-                    this.on_simulator(cx, crate::simulator_view::SimulatorView::home);
+                    this.on_simulator(cx, crate::machines::simulator_view::SimulatorView::home);
                 }),
             )
             .offer(
                 linked,
                 cx.listener(|this, _: &SimulatorLock, _, cx| {
-                    this.on_simulator(cx, crate::simulator_view::SimulatorView::lock);
+                    this.on_simulator(cx, crate::machines::simulator_view::SimulatorView::lock);
                 }),
             )
             .offer(
                 linked,
                 cx.listener(|this, _: &SimulatorScreenshot, _, cx| {
-                    this.on_simulator(cx, crate::simulator_view::SimulatorView::screenshot);
+                    this.on_simulator(cx, crate::machines::simulator_view::SimulatorView::screenshot);
                 }),
             )
             .offer(

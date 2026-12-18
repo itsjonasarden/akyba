@@ -10,7 +10,7 @@ use akyba_core::phone::simulators;
 use akyba_phone::{ClientId, Server};
 use gpui_kit::{App, AppContext as _, Task};
 
-use crate::simulator::{list, run};
+use crate::machines::simulator::{list, run};
 
 /// The fastest frames go: one every this long at most.
 const FRAME_EVERY: Duration = Duration::from_millis(66);
@@ -23,7 +23,7 @@ fn send(server: &Server, client: ClientId, message: &ToPhone) {
 
 /// Sends the booted simulators, read off the main thread.
 pub fn simulators(server: Rc<Server>, client: ClientId, cx: &mut App) {
-    let read = cx.background_spawn(async { (list(), crate::simulator::helper_path().is_some()) });
+    let read = cx.background_spawn(async { (list(), crate::machines::simulator::helper_path().is_some()) });
     cx.spawn(async move |cx| {
         let (mut simulators, control) = read.await;
         let panes = cx.update(|cx| crate::phone::simulator_panes(cx));
@@ -94,10 +94,10 @@ impl Drop for Scratch {
     }
 }
 
-/// One simulator under the phone's fingers: its [`Fingers`](crate::simulator::Fingers), and
+/// One simulator under the phone's fingers: its [`Fingers`](crate::machines::simulator::Fingers), and
 /// what went wrong passed back to the phone that touched it last. Dropping it lets go.
 pub struct Control {
-    fingers: crate::simulator::Fingers,
+    fingers: crate::machines::simulator::Fingers,
     /// Who touched it last: the phone a failure is told to.
     last: Rc<std::cell::Cell<Option<ClientId>>>,
     _failures: Task<()>,
@@ -105,7 +105,7 @@ pub struct Control {
 
 impl Control {
     pub fn start(server: Rc<Server>, udid: String, cx: &mut App) -> Self {
-        let (fingers, failures) = crate::simulator::Fingers::start(udid);
+        let (fingers, failures) = crate::machines::simulator::Fingers::start(udid);
         let last: Rc<std::cell::Cell<Option<ClientId>>> = Rc::default();
         let told = Rc::clone(&last);
         let task = cx.spawn(async move |_| {
