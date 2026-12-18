@@ -96,7 +96,7 @@ pub struct ChangesView {
     /// The last staging that failed, until the next one works.
     problem: Option<String>,
     /// Conflicts a merge, rebase, cherry-pick or revert stopped on, while there are any.
-    conflicts: Option<akyba_core::conflicts::Conflicts>,
+    conflicts: Option<akyba_core::git::conflicts::Conflicts>,
     /// Another Mac's root this list shows, by the machine's key and the root's path there
     /// (Machines): git's state comes through the link, and staging and reverting go back there.
     linked: Option<(u64, String)>,
@@ -196,7 +196,7 @@ impl ChangesView {
                         let files = DiffFile::parse(&patch).unwrap_or_default();
                         (patch, files)
                     });
-                    let conflicts = akyba_core::conflicts::read(&repo);
+                    let conflicts = akyba_core::git::conflicts::read(&repo);
                     (patch, files, changes, git::commits_past_base(&repo), branch, conflicts)
                 })
                 .await;
@@ -217,7 +217,7 @@ impl ChangesView {
         changes: HashMap<String, Change>,
         commits_past_base: usize,
         branch: Option<(String, Vec<DiffFile>)>,
-        conflicts: Option<akyba_core::conflicts::Conflicts>,
+        conflicts: Option<akyba_core::git::conflicts::Conflicts>,
         cx: &mut Context<Self>,
     ) {
         self.files = files;

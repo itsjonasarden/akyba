@@ -14,7 +14,7 @@ pub fn linked(branch: &str, repos: &[PathBuf], own: &Path) -> Vec<PathBuf> {
     let own = own.canonicalize().unwrap_or_else(|_| own.to_owned());
     let mut found = Vec::new();
     for repo in repos {
-        for worktree in crate::worktrees::list(repo) {
+        for worktree in crate::git::worktrees::list(repo) {
             let path = worktree.path.canonicalize().unwrap_or_else(|_| worktree.path.clone());
             if worktree.branch.as_deref() == Some(branch)
                 && !worktree.main

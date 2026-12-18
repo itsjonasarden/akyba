@@ -11,7 +11,7 @@
 
 use std::time::Duration;
 
-use crate::setup_job::Doing;
+use crate::git::setup_job::Doing;
 
 /// Something only typing gives it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

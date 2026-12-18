@@ -11,7 +11,7 @@ impl Workspace {
     /// Asks for a new group's name on the linked Mac (`suggested` filled in), makes it there, and
     /// once that Mac lists it, starts an agent on `pr` in it and shows it.
     pub fn start_pull_request_in_new_remote_group(
-        pr: akyba_core::open_pull_requests::OpenPullRequest,
+        pr: akyba_core::git::open_pull_requests::OpenPullRequest,
         agent: Agent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -38,7 +38,7 @@ impl Workspace {
     /// that name, within ten seconds), starts an agent on `pr` in it and shows it.
     pub fn start_in_new_remote_group(
         &mut self,
-        pr: akyba_core::open_pull_requests::OpenPullRequest,
+        pr: akyba_core::git::open_pull_requests::OpenPullRequest,
         agent: Agent,
         name: String,
         cx: &mut Context<Self>,

@@ -162,7 +162,7 @@ pub struct GitState {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub branch_truncated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub conflicts: Option<crate::conflicts::Conflicts>,
+    pub conflicts: Option<crate::git::conflicts::Conflicts>,
     /// What the agents working here were asked that changed each file, by its path.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub asked: HashMap<String, Vec<crate::agents::prompts::Asked>>,
@@ -183,15 +183,15 @@ pub enum HunkOp {
 /// Stages, reverts or puts back the one hunk `patch` holds, in `root`. Refused when git can't
 /// apply it, as when the file changed since the patch was read.
 pub fn apply_hunk(root: &Path, op: HunkOp, patch: &str) -> Result<(), Refused> {
-    let hunks = crate::hunks::parse(patch);
+    let hunks = crate::git::hunks::parse(patch);
     let [hunk] = hunks.as_slice() else { return Err(Refused::Failed("That isn't one change.".to_owned())) };
     if !hunk.path.split('/').all(|part| !part.is_empty() && part != ".." && part != ".git") {
         return Err(Refused::NotAllowed);
     }
     match op {
-        HunkOp::Stage => crate::hunks::stage(root, hunk),
-        HunkOp::Revert => crate::hunks::revert(root, hunk),
-        HunkOp::Reapply => crate::hunks::reapply(root, hunk),
+        HunkOp::Stage => crate::git::hunks::stage(root, hunk),
+        HunkOp::Revert => crate::git::hunks::revert(root, hunk),
+        HunkOp::Reapply => crate::git::hunks::reapply(root, hunk),
     }
     .map_err(|_| {
         Refused::Failed("That change moved on since it was read. Here are the changes as they are now.".to_owned())
@@ -215,7 +215,7 @@ pub fn git_state(root: &Path, branch: bool) -> GitState {
         commits_past_base: crate::git::commits_past_base(root),
         branch_patch,
         branch_truncated,
-        conflicts: crate::conflicts::read(root),
+        conflicts: crate::git::conflicts::read(root),
         asked: crate::agents::prompts::for_checkout(root),
     }
 }

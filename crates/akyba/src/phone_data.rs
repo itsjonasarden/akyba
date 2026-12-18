@@ -51,7 +51,7 @@ pub fn changes(
         let patch = git::patch(&top, git_scope(scope));
         let untracked: HashSet<String> =
             git::changes(&top).into_iter().filter(|change| change.untracked).map(|change| change.path).collect();
-        let conflicts = akyba_core::conflicts::read(&top).as_ref().map(protocol::ConflictsRow::from);
+        let conflicts = akyba_core::git::conflicts::read(&top).as_ref().map(protocol::ConflictsRow::from);
         Some((changes::files(&patch, &untracked), git::branch(&top), conflicts))
     });
     cx.spawn(async move |_| match read.await {

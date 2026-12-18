@@ -1,12 +1,12 @@
 //! Signing in to GitHub, through its command line tool `gh`, wherever Akyba needs it: setup's clone
 //! step, its issues step and Settings → Integrations show the same row, with the code to enter.
 //! Without `gh`, it's installed first, by Homebrew or by the person. When it has worked is
-//! decided in `akyba_core::setup_job`, as for the agents' logins.
+//! decided in `akyba_core::git::setup_job`, as for the agents' logins.
 
 use std::time::Duration;
 
-use akyba_core::github_repos::{self, Gh};
-use akyba_core::setup_job::{Doing, Job, Look};
+use akyba_core::git::github_repos::{self, Gh};
+use akyba_core::git::setup_job::{Doing, Job, Look};
 use akyba_design::{space, text};
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, StatefulInteractiveElement as _,
@@ -160,7 +160,7 @@ impl GitHubSignIn {
             return;
         }
         let (words, command) = match (doing, &self.install) {
-            (Doing::LogIn, _) => ("gh auth login --web", akyba_core::gh_release::SIGN_IN.to_owned()),
+            (Doing::LogIn, _) => ("gh auth login --web", akyba_core::git::gh_release::SIGN_IN.to_owned()),
             (Doing::Install, Some((words, command))) => (*words, command.clone()),
             (Doing::Install, None) => return,
         };

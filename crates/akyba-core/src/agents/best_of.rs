@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::worktrees::Worktree;
+use crate::git::worktrees::Worktree;
 
 /// The most attempts at once; more are hard to compare side by side.
 pub const MOST: usize = 4;
@@ -105,7 +105,7 @@ pub struct Attempts {
 /// The repository's attempts, each with what it changed. Slow: off the main thread.
 #[must_use]
 pub fn read(repo: &Path) -> Vec<Attempts> {
-    groups(&crate::worktrees::list(repo))
+    groups(&crate::git::worktrees::list(repo))
         .into_iter()
         .map(|group| {
             let start = start(repo, &group);
@@ -128,7 +128,7 @@ pub fn start(main: &Path, group: &Group) -> Option<String> {
     if branches.len() < 2 {
         args = vec!["merge-base"];
         args.extend(branches.iter().copied());
-        let base = crate::worktrees::default_branch(main)?;
+        let base = crate::git::worktrees::default_branch(main)?;
         return run(main, &[&args[..], &[base.as_str()]].concat());
     }
     args.extend(branches.iter().copied());
@@ -245,7 +245,7 @@ mod tests {
         std::fs::write(attempts[1].join("app.js"), "one\ntwo\nthree\n").expect("write");
         std::fs::write(attempts[1].join("new.js"), "a\nb\n").expect("write");
 
-        let groups = groups(&crate::worktrees::list(&main));
+        let groups = groups(&crate::git::worktrees::list(&main));
         assert_eq!(groups.len(), 1);
         let start = start(&main, &groups[0]).expect("a start");
         let first = outcome(&attempts[0], &start);

@@ -3,7 +3,7 @@
 
 use serde::Deserialize;
 
-use crate::pull_request::Checks;
+use crate::git::pull_request::Checks;
 
 /// The fields Akyba asks `gh pr list` for.
 pub const GH_FIELDS: &str = "number,title,url,author,headRefName,isDraft,updatedAt,statusCheckRollup,body";

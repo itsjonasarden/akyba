@@ -46,7 +46,7 @@ impl Workspace {
     /// Mac's, in the group showing there; else here, as Start does.
     pub fn start_pull_request_anywhere(
         &mut self,
-        pr: akyba_core::open_pull_requests::OpenPullRequest,
+        pr: akyba_core::git::open_pull_requests::OpenPullRequest,
         agent: Agent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -61,7 +61,7 @@ impl Workspace {
     /// Starts an agent on a pull request on the linked Mac showing, in the group showing there.
     pub(super) fn start_pull_request_anywhere_now(
         &mut self,
-        pr: &akyba_core::open_pull_requests::OpenPullRequest,
+        pr: &akyba_core::git::open_pull_requests::OpenPullRequest,
         agent: Agent,
         cx: &mut Context<Self>,
     ) {
@@ -122,9 +122,9 @@ impl Workspace {
     }
 
     /// The pane already working on `pr`: one named after it, or on its branch.
-    pub fn pane_for_pull_request(&self, pr: &akyba_core::open_pull_requests::OpenPullRequest) -> Option<TabId> {
+    pub fn pane_for_pull_request(&self, pr: &akyba_core::git::open_pull_requests::OpenPullRequest) -> Option<TabId> {
         let named = format!("#{} ", pr.number);
-        let branch = akyba_core::open_pull_requests::branch(pr);
+        let branch = akyba_core::git::open_pull_requests::branch(pr);
         self.all_tabs().into_iter().find(|tab| {
             self.names.get(tab).is_some_and(|name| name.starts_with(&named))
                 || self
@@ -139,7 +139,7 @@ impl Workspace {
     /// after it, as chosen.
     pub fn start_pull_request(
         &mut self,
-        pr: akyba_core::open_pull_requests::OpenPullRequest,
+        pr: akyba_core::git::open_pull_requests::OpenPullRequest,
         agent: Agent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -152,14 +152,14 @@ impl Workspace {
     /// pane, or none when it didn't start (a phone waits for it).
     pub fn start_pull_request_in(
         repo: PathBuf,
-        pr: akyba_core::open_pull_requests::OpenPullRequest,
+        pr: akyba_core::git::open_pull_requests::OpenPullRequest,
         agent: Agent,
         group: Option<PathBuf>,
         started: Started,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let branch = akyba_core::open_pull_requests::branch(&pr);
+        let branch = akyba_core::git::open_pull_requests::branch(&pr);
         cx.spawn_in(window, async move |this, cx| {
             let fetched = {
                 let (repo, branch) = (repo.clone(), branch.clone());
@@ -188,7 +188,7 @@ impl Workspace {
                 this.names.insert(tab, name);
                 // Its first message, as the repo has it, the same for every agent.
                 let template = this.settings.project(&repo).pull_request_message;
-                let message = akyba_core::open_pull_requests::first_message(&template, &pr);
+                let message = akyba_core::git::open_pull_requests::first_message(&template, &pr);
                 this.type_into(tab, &agent.start(message.as_deref(), settings::shell_quote), cx);
             });
         })

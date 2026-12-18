@@ -1,5 +1,23 @@
 //! What git says about the files in a repository, for the tree's badges and the Changes list.
 
+pub mod checks;
+pub mod conflicts;
+pub mod gh_release;
+pub mod github_issues;
+pub mod github_repos;
+pub mod graph;
+pub mod hunks;
+pub mod multi_repo;
+pub mod open_pull_requests;
+pub mod overlap;
+pub mod pr_body;
+pub mod pull_request;
+pub mod recipe;
+pub mod review;
+pub mod setup_job;
+pub mod worktree_include;
+pub mod worktrees;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -239,7 +257,7 @@ fn parse_counts(counts: &str) -> Option<(usize, usize)> {
 
 /// Where the current branch left the default branch (`origin/HEAD`, else `main` or `master`).
 pub fn merge_base(repo: &Path) -> Option<String> {
-    let default_branch = crate::worktrees::default_branch(repo)?;
+    let default_branch = crate::git::worktrees::default_branch(repo)?;
     run(repo, &["merge-base", "HEAD", &default_branch]).map(|sha| sha.trim().to_owned())
 }
 

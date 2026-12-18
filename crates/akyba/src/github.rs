@@ -4,11 +4,11 @@
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-use akyba_core::gh_release;
-use akyba_core::github_issues;
-use akyba_core::github_repos::{self, Gh, Repo, Trouble};
-use akyba_core::open_pull_requests::{self, OpenPullRequest};
-use akyba_core::pull_request::{self, GH_FIELDS, GH_LIST_FIELDS, PullRequest};
+use akyba_core::git::gh_release;
+use akyba_core::git::github_issues;
+use akyba_core::git::github_repos::{self, Gh, Repo, Trouble};
+use akyba_core::git::open_pull_requests::{self, OpenPullRequest};
+use akyba_core::git::pull_request::{self, GH_FIELDS, GH_LIST_FIELDS, PullRequest};
 use akyba_core::tracker::Ticket;
 
 /// A pull request by its branch, number or link, as `gh pr view` takes it, run in the repository
@@ -95,7 +95,7 @@ static READY: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
 pub const DEVICE_PAGE: &str = "https://github.com/login/device";
 
 /// What installs `gh` here, and how its terminal shows it: Homebrew where there is one, else GitHub's
-/// own release (`akyba_core::gh_release`). Asks the Mac.
+/// own release (`akyba_core::git::gh_release`). Asks the Mac.
 pub fn install_command() -> (&'static str, String) {
     if crate::lsp::login_path().split(':').any(|folder| Path::new(folder).join("brew").is_file()) {
         return ("brew install gh", "brew install gh".to_owned());
@@ -299,7 +299,7 @@ pub fn has_github_remote(root: &Path) -> bool {
             String::from_utf8_lossy(&output.stdout).lines().any(|line| {
                 line.split_whitespace()
                     .nth(1)
-                    .is_some_and(|url| akyba_core::github_issues::repo_of_remote(url).is_some())
+                    .is_some_and(|url| akyba_core::git::github_issues::repo_of_remote(url).is_some())
             })
         });
     if let Ok(mut known) = ON_GITHUB.lock() {

@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use akyba_core::pr_body;
+use akyba_core::git::pr_body;
 use akyba_design::{color, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::{Textarea, TextareaState};

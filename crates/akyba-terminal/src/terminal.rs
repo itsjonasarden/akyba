@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use akyba_core::git::pull_request::LinkScanner;
 use akyba_core::links::{can_open, url_at};
 use akyba_core::program_status::{PROBE_REPLY, ProgramStatus};
-use akyba_core::pull_request::LinkScanner;
 use alacritty_terminal::event::{Event as EngineEvent, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side};

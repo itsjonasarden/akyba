@@ -15,7 +15,7 @@ use gpui_kit::{
     Styled, Subscription, WeakEntity, Window, div, px,
 };
 
-use akyba_core::github_repos::Gh;
+use akyba_core::git::github_repos::Gh;
 use akyba_core::onboarding::Plan;
 
 use akyba_core::agents::conversation::PaneView;
@@ -106,9 +106,9 @@ pub enum SetupEvent {
 /// it (`AKYBA_SETUP_RUN`, with stand-ins for the agents on its `PATH`).
 pub fn setup_script(words: &str, command: &str) -> String {
     if crate::spike::is_automated() && std::env::var_os("AKYBA_SETUP_RUN").is_none() {
-        akyba_core::setup_job::only_shown(words)
+        akyba_core::git::setup_job::only_shown(words)
     } else {
-        akyba_core::setup_job::said_and_run(words, command)
+        akyba_core::git::setup_job::said_and_run(words, command)
     }
 }
 

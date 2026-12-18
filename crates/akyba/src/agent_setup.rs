@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use akyba_core::agents::{Agent, Found};
-use akyba_core::setup_job::{Doing, Job, Look};
+use akyba_core::git::setup_job::{Doing, Job, Look};
 use gpui_kit::{App, Context, Entity, SharedString, StatefulInteractiveElement as _, Window};
 
 use crate::agent_choice::{self, Agents};
@@ -34,7 +34,7 @@ struct Running {
 }
 
 pub struct AgentJobs {
-    /// The installs and logins that run, or didn't work (`akyba_core::setup_job`).
+    /// The installs and logins that run, or didn't work (`akyba_core::git::setup_job`).
     jobs: HashMap<Agent, Job>,
     running: Option<Running>,
 }

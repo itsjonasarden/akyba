@@ -316,7 +316,7 @@ pub fn go_to_file(workspace: WeakEntity<Workspace>, root: PathBuf, window: &mut 
 
 /// The checks of the focused pane's checkout (its recipe's, or guessed), to run one, or all.
 pub fn checks(workspace: WeakEntity<Workspace>, checkout: PathBuf, window: &mut Window, cx: &mut App) {
-    let found = match akyba_core::recipe::for_checkout(&checkout) {
+    let found = match akyba_core::git::recipe::for_checkout(&checkout) {
         Ok((recipe, _)) => recipe.checks,
         Err(_) => Vec::new(),
     };

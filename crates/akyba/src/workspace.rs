@@ -17,23 +17,23 @@ use akyba_core::agents::state::{AgentState, tab_title};
 use akyba_core::agents::teams::{self, Team};
 use akyba_core::agents::usage::Limit;
 use akyba_core::agents::waiting::{self, Waiting};
-use akyba_core::checks;
 use akyba_core::git;
+use akyba_core::git::checks;
+use akyba_core::git::multi_repo;
+use akyba_core::git::overlap;
+use akyba_core::git::pull_request::{self, ChecksState, PrState, PullRequest, ReviewNotes};
+use akyba_core::git::recipe::{self, Source};
+use akyba_core::git::worktree_include;
+use akyba_core::git::worktrees::Worktree;
 use akyba_core::grid_scroll::{self, Side, Span};
 use akyba_core::identity::Identity;
 use akyba_core::layout::{Cell, CellId, Direction, Layout, RowId, TabId};
-use akyba_core::multi_repo;
-use akyba_core::overlap;
 use akyba_core::phone::simulators::Simulator;
 use akyba_core::ports;
-use akyba_core::pull_request::{self, ChecksState, PrState, PullRequest, ReviewNotes};
-use akyba_core::recipe::{self, Source};
 use akyba_core::servers::{self, Server, Service};
 use akyba_core::shared_env;
 use akyba_core::snapshot::{self, Snapshot};
 use akyba_core::tracker::{Choice, Scope, Ticket};
-use akyba_core::worktree_include;
-use akyba_core::worktrees::Worktree;
 use akyba_design::{color, radius, shadow, space};
 use akyba_terminal::view::{TerminalView, TerminalViewEvent};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -1232,7 +1232,7 @@ fn fetch_tickets(tracker: &dyn tracker::Tracker, scopes: Vec<(PathBuf, Scope)>, 
     let mut problem = None;
     for (project, scope) in scopes {
         let repo = keeps_to_repo
-            .then(|| git::origin_url(&project).and_then(|url| akyba_core::github_issues::repo_of_remote(&url)))
+            .then(|| git::origin_url(&project).and_then(|url| akyba_core::git::github_issues::repo_of_remote(&url)))
             .flatten();
         let reach = tracker::Reach { scope, repo };
         match fetched.entry(reach).or_insert_with_key(|reach| tracker.my_tickets(reach)) {

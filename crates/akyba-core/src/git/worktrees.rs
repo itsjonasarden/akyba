@@ -71,8 +71,8 @@ pub enum Merged {
 /// Why a worktree's work is done, in words: its branch is merged (squashed too), or its pull request
 /// was merged or closed. `None` while it isn't.
 #[must_use]
-pub fn finished(merged: Merged, pull_request: Option<crate::pull_request::PrState>) -> Option<&'static str> {
-    use crate::pull_request::PrState;
+pub fn finished(merged: Merged, pull_request: Option<crate::git::pull_request::PrState>) -> Option<&'static str> {
+    use crate::git::pull_request::PrState;
     match (merged, pull_request) {
         (Merged::Yes, _) => Some("Merged"),
         (Merged::ByContent, _) => Some("Squash-merged"),
@@ -368,7 +368,7 @@ mod tests {
 
     #[test]
     fn work_is_finished_when_merged_or_its_pull_request_ended() {
-        use crate::pull_request::PrState;
+        use crate::git::pull_request::PrState;
         assert_eq!(finished(Merged::Yes, None), Some("Merged"));
         assert_eq!(finished(Merged::ByContent, Some(PrState::Open)), Some("Squash-merged"));
         assert_eq!(finished(Merged::No, Some(PrState::Merged)), Some("Pull request merged"));

@@ -1,11 +1,11 @@
 //! Cloning a repository from GitHub: a search over the person's own repositories, read with `gh`,
 //! that also takes any owner/repository or link; signing in first (`github_sign_in`) when nobody is.
-//! What it shows is worked out in `akyba_core::github_repos`. It's a view of its own, which tells
+//! What it shows is worked out in `akyba_core::git::github_repos`. It's a view of its own, which tells
 //! whoever holds it where the clone is, so more places than setup can have it.
 
 use std::path::PathBuf;
 
-use akyba_core::github_repos::{self, Gh, Listing, Repo, Shows, Trouble};
+use akyba_core::git::github_repos::{self, Gh, Listing, Repo, Shows, Trouble};
 use akyba_design::{color, icon, size, space, text};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;

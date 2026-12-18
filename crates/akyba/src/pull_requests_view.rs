@@ -5,14 +5,14 @@
 //! default agent starts with the repository's first message for pull requests (⌥: the other
 //! agent); a right click starts it in a new group or with the other agent. One that a pane works on
 //! shows that agent's state instead, which opens the pane. A search above them narrows them as it's
-//! typed, by number, title and description (`akyba_core::open_pull_requests::matches`); Escape
+//! typed, by number, title and description (`akyba_core::git::open_pull_requests::matches`); Escape
 //! empties it.
 
 use std::path::PathBuf;
 
 use akyba_core::agents::Agent;
-use akyba_core::open_pull_requests::OpenPullRequest;
-use akyba_core::pull_request::{ChecksState, PrState};
+use akyba_core::git::open_pull_requests::OpenPullRequest;
+use akyba_core::git::pull_request::{ChecksState, PrState};
 use akyba_design::{color, icon, space, text};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{

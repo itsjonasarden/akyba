@@ -304,8 +304,8 @@ pub fn tidy_fresh_worktree(dir: &Path, base: &str) -> Result<Tidied, String> {
     }
     let branch = crate::git::branch(dir);
     let main = crate::git::main_worktree(dir).ok_or("the main checkout isn't there")?;
-    let worktree = crate::worktrees::Worktree { path: dir.to_owned(), branch: None, main: false, missing: false };
-    crate::worktrees::remove(&main, &worktree, None)?;
+    let worktree = crate::git::worktrees::Worktree { path: dir.to_owned(), branch: None, main: false, missing: false };
+    crate::git::worktrees::remove(&main, &worktree, None)?;
     if let Some(branch) = branch {
         // It has no commits of its own, so nothing is lost; `-d` would refuse one not merged into
         // the main checkout's branch.

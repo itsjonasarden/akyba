@@ -7,8 +7,8 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use akyba_core::git::setup_job::{self, Doing};
 use akyba_core::job_screen::{self, Reading};
-use akyba_core::setup_job::{self, Doing};
 use akyba_design::{color, icon, space, text};
 use akyba_terminal::view::{TerminalView, TerminalViewEvent};
 use gpui_kit::prelude::FluentBuilder as _;

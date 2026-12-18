@@ -253,7 +253,7 @@ impl Default for ProjectSettings {
             antigravity_command: Agent::Antigravity.ticket_command().to_owned(),
             create_worktree: true,
             ticket_scope: std::collections::BTreeMap::new(),
-            pull_request_message: akyba_core::open_pull_requests::FIRST_MESSAGE.to_owned(),
+            pull_request_message: akyba_core::git::open_pull_requests::FIRST_MESSAGE.to_owned(),
         }
     }
 }

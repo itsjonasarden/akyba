@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use akyba_core::git_graph::{self, Commit, Row, Span};
+use akyba_core::git::graph::{self as git_graph, Commit, Row, Span};
 use akyba_design::{color, radius, space};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, Context, EventEmitter, FontWeight, Hsla, InteractiveElement as _,

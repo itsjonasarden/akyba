@@ -8,9 +8,9 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use akyba_core::pull_request::{PrState, PullRequest};
-use akyba_core::recipe;
-use akyba_core::worktrees::{self, Archived, Archives, Merged, Worktree};
+use akyba_core::git::pull_request::{PrState, PullRequest};
+use akyba_core::git::recipe;
+use akyba_core::git::worktrees::{self, Archived, Archives, Merged, Worktree};
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{

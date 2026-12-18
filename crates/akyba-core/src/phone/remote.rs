@@ -299,15 +299,15 @@ pub struct PullRequest {
 impl PullRequest {
     /// As this Mac's own list has one; its checks as a state, since that's all it says of them.
     #[must_use]
-    pub fn open(&self) -> crate::open_pull_requests::OpenPullRequest {
-        let mut checks = crate::pull_request::Checks::default();
+    pub fn open(&self) -> crate::git::open_pull_requests::OpenPullRequest {
+        let mut checks = crate::git::pull_request::Checks::default();
         match self.checks.as_str() {
             "passing" => checks.passed = 1,
             "pending" => checks.running.push(String::new()),
-            "failing" => checks.failed.push(crate::pull_request::Check { name: String::new(), url: None }),
+            "failing" => checks.failed.push(crate::git::pull_request::Check { name: String::new(), url: None }),
             _ => {}
         }
-        crate::open_pull_requests::OpenPullRequest {
+        crate::git::open_pull_requests::OpenPullRequest {
             number: self.number,
             title: self.title.clone(),
             url: self.url.clone(),

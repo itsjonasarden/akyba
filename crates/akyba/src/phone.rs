@@ -1984,7 +1984,7 @@ fn pane_servers(shells: &[(String, u32)]) -> HashMap<String, Vec<u16>> {
 fn resolve_conflicts(server: Rc<Server>, client: ClientId, pane: String, folder: Option<PathBuf>, cx: &mut App) {
     cx.spawn(async move |cx| {
         let conflicts = match folder {
-            Some(folder) => cx.background_spawn(async move { akyba_core::conflicts::read(&folder) }).await,
+            Some(folder) => cx.background_spawn(async move { akyba_core::git::conflicts::read(&folder) }).await,
             None => None,
         };
         cx.update(|cx| {
@@ -2597,7 +2597,7 @@ fn attempts(server: Rc<Server>, client: ClientId, repo: String, keep: Option<(St
         let folder = PathBuf::from(&repo);
         let read = cx.background_spawn(async move { akyba_core::agents::best_of::read(&folder) }).await;
         if let Some((stem, number)) = keep {
-            let others: Vec<akyba_core::worktrees::Worktree> = read
+            let others: Vec<akyba_core::git::worktrees::Worktree> = read
                 .iter()
                 .find(|attempts| attempts.group.stem == stem)
                 .map(|attempts| {

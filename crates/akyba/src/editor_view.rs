@@ -1075,7 +1075,8 @@ impl EditorView {
         cx.spawn(async move |this, cx| {
             let (branch, base) = cx
                 .background_spawn(async move {
-                    let base = (scope == Scope::Branch).then(|| akyba_core::worktrees::default_branch(&at)).flatten();
+                    let base =
+                        (scope == Scope::Branch).then(|| akyba_core::git::worktrees::default_branch(&at)).flatten();
                     (git::branch(&at), base)
                 })
                 .await;

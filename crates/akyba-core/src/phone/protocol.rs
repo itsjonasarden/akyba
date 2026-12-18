@@ -648,10 +648,10 @@ pub struct ConflictsRow {
     pub files: Vec<String>,
 }
 
-impl From<&crate::conflicts::Conflicts> for ConflictsRow {
-    fn from(conflicts: &crate::conflicts::Conflicts) -> Self {
+impl From<&crate::git::conflicts::Conflicts> for ConflictsRow {
+    fn from(conflicts: &crate::git::conflicts::Conflicts) -> Self {
         Self {
-            operation: conflicts.operation.map(crate::conflicts::Operation::command),
+            operation: conflicts.operation.map(crate::git::conflicts::Operation::command),
             said: conflicts.said.clone(),
             files: conflicts.files.clone(),
         }
@@ -693,8 +693,8 @@ pub struct PullRequestRow {
 
 impl PullRequestRow {
     #[must_use]
-    pub fn new(pull_request: &crate::open_pull_requests::OpenPullRequest, pane: Option<String>) -> Self {
-        use crate::pull_request::ChecksState;
+    pub fn new(pull_request: &crate::git::open_pull_requests::OpenPullRequest, pane: Option<String>) -> Self {
+        use crate::git::pull_request::ChecksState;
         Self {
             number: pull_request.number,
             title: pull_request.title.clone(),
@@ -926,8 +926,8 @@ pub struct CheckRun {
 }
 
 impl PullRequest {
-    pub fn of(pr: &crate::pull_request::PullRequest) -> Self {
-        use crate::pull_request::{ChecksState, PrState};
+    pub fn of(pr: &crate::git::pull_request::PullRequest) -> Self {
+        use crate::git::pull_request::{ChecksState, PrState};
         Self {
             number: pr.number,
             title: pr.title.clone(),
@@ -1128,7 +1128,7 @@ mod tests {
             read(r#"{"type":"keep_attempt","repo":"/code/acme-api","stem":"add-retries","number":2}"#),
             Some(FromPhone::KeepAttempt { repo: "/code/acme-api".into(), stem: "add-retries".into(), number: 2 })
         );
-        let worktree = crate::worktrees::Worktree {
+        let worktree = crate::git::worktrees::Worktree {
             path: "/code/acme-api-add-retries-try-1".into(),
             branch: Some("add-retries-try-1".into()),
             main: false,
@@ -1585,14 +1585,14 @@ mod tests {
             serde_json::to_string(&repo).expect("serialises"),
             r#"{"id":"/code/acme-web","name":"acme-web","groups":[{"id":"g1","name":"Billing"}],"pull_requests":true}"#
         );
-        let pull_request = crate::open_pull_requests::OpenPullRequest {
+        let pull_request = crate::git::open_pull_requests::OpenPullRequest {
             number: 168,
             title: "Filter on every list page".into(),
             url: "https://github.com/acme/acme-web/pull/168".into(),
             author: "riley-acme".into(),
             branch: "abc-244-list-filters".into(),
             draft: false,
-            checks: crate::pull_request::Checks { passed: 3, ..Default::default() },
+            checks: crate::git::pull_request::Checks { passed: 3, ..Default::default() },
             updated: Some(1_797_000_000),
             body: "Adds a filter to every list page.".into(),
         };

@@ -1,6 +1,6 @@
 //! Comments on a review, for the agent: the + in a line's gutter (or C) opens a box under it,
 //! comments gather under their lines as in a pull request review, and "Send N comments to the agent"
-//! hands them all over in one message, each with its file, lines and code (`akyba_core::review`).
+//! hands them all over in one message, each with its file, lines and code (`akyba_core::git::review`).
 //!
 //! Each change (hunk) offers "Revert this change" on its `@@` line, leaving the file's other changes
 //! as they are; it asks first, and can be undone until the next one. A file's header stages it.
@@ -11,9 +11,9 @@
 use std::path::PathBuf;
 
 use akyba_core::agents::prompts::{self, Asked};
+use akyba_core::git::hunks::{self, Hunk};
+use akyba_core::git::review::{self, Comment};
 use akyba_core::git::{self, Scope};
-use akyba_core::hunks::{self, Hunk};
-use akyba_core::review::{self, Comment};
 use akyba_design::{color, space};
 use gpui_kit::component::diff::{DiffAnnotation, DiffFile, DiffLinePosition, DiffLineRange, DiffSide};
 use gpui_kit::component::input::{InputEvent, InputState};
