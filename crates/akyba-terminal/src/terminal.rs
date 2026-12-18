@@ -21,7 +21,11 @@ use crate::pty::{Pty, PtyEvent};
 use crate::remote::{Remote, RemoteEnds, ToRemote};
 use crate::signals::{Signal, SignalTap};
 
-pub const SCROLLBACK_LINES: usize = 10_000;
+/// How many lines each pane keeps above its screen. Every line is a full row of cells (about 3 KB
+/// at 120 columns), so with many busy panes this is most of Akyba's memory: 5,000 is half of what
+/// it was and still more than most terminals keep. An agent's whole conversation stays readable in
+/// conversation mode, from its transcript, whatever scrolled away here.
+pub const SCROLLBACK_LINES: usize = 5_000;
 
 /// What happened in a terminal that the app cares about.
 #[derive(Debug, Clone, PartialEq)]
