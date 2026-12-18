@@ -69,10 +69,11 @@ final class MacList {
                 self?.sessions.values.forEach { $0.retryNow() }
             }
         }
-        // Back on the screen, a Mac that couldn't be reached is tried at once, not after its wait.
+        // Back on the screen, a Mac that couldn't be reached is tried at once, not after its wait,
+        // and one that seems reachable is asked whether it still is.
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.sessions.values.forEach { $0.retryNow() }
+                self?.sessions.values.forEach { $0.returned() }
             }
         }
     }

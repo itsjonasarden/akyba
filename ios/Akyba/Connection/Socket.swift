@@ -33,26 +33,30 @@ actor Socket {
         while !Task.isCancelled, task.state == .running {
             try? await Task.sleep(for: .seconds(10))
             guard task.state == .running else { return }
-            let answered = await withTaskGroup(of: Bool.self) { group in
-                group.addTask { [task] in
-                    await withCheckedContinuation { done in
-                        task.sendPing { error in done.resume(returning: error == nil) }
-                    }
-                }
-                group.addTask {
-                    try? await Task.sleep(for: .seconds(5))
-                    return false
-                }
-                let first = await group.next() ?? false
-                group.cancelAll()
-                return first
-            }
-            if !answered {
+            if await !ping(within: .seconds(5)) {
                 task.cancel(with: .goingAway, reason: nil)
                 continuation.yield(.closed(reason: String(localized: "The connection went quiet.")))
                 continuation.finish()
                 return
             }
+        }
+    }
+
+    func ping(within: Duration) async -> Bool {
+        guard task.state == .running else { return false }
+        return await withTaskGroup(of: Bool.self) { group in
+            group.addTask { [task] in
+                await withCheckedContinuation { done in
+                    task.sendPing { error in done.resume(returning: error == nil) }
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(for: within)
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
         }
     }
 

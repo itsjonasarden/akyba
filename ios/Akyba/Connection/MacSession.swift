@@ -26,6 +26,12 @@ final class MacSession {
     }
 
 
+    private enum Constants {
+        /// How long a connection has to answer when the app comes back: a ping over the tailnet
+        /// takes a fraction of this, and a connection that's gone usually fails at once.
+        static let returnPing = Duration.milliseconds(1500)
+    }
+
     let mac: SavedMac
     private(set) var status: Status = .connecting
     /// Whether it's offline because the Mac itself didn't answer, rather than for something to set
@@ -154,6 +160,21 @@ final class MacSession {
         guard loop != nil, status != .connected, status != .refused, status != .waitingForAllow else { return }
         stop()
         start()
+    }
+
+    /// Back on the screen. A connection that still says it's up may be one iOS took away while the
+    /// app was in the background, and a dead one goes unnoticed for seconds: so it's asked, briefly,
+    /// and opened again at once when it doesn't answer. One that's down is tried again at once.
+    func returned() {
+        guard loop != nil, status == .connected, let socket else { return retryNow() }
+        Task { [weak self] in
+            let answered = await socket.ping(within: Constants.returnPing)
+            // Only for the connection it asked: another may have taken its place meanwhile.
+            guard let self, self.socket === socket, self.status == .connected else { return }
+            guard !answered else { return }
+            self.stop()
+            self.start()
+        }
     }
 
     /// Asks again after the Mac said no.
