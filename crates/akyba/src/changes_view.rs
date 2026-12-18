@@ -607,8 +607,8 @@ impl ChangesView {
             .items_center()
             .gap(len(space::SPACE_2))
             .h(px(ROW_HEIGHT))
-            .pl(len(space::SPACE_2))
-            .pr(len(space::SPACE_3))
+            .pl(chrome::card_row_inset(space::SPACE_2))
+            .pr(chrome::card_row_inset(space::SPACE_3))
             .cursor_pointer()
             .text_scale(text::META)
             .font_weight(FontWeight::MEDIUM)
@@ -668,8 +668,8 @@ impl ChangesView {
             .items_center()
             .gap(len(space::SPACE_2))
             .h(px(ROW_HEIGHT))
-            .pl(len(space::SPACE_2))
-            .pr(len(space::SPACE_3))
+            .pl(chrome::card_row_inset(space::SPACE_2))
+            .pr(chrome::card_row_inset(space::SPACE_3))
             .rounded(theme::corner(radius::RADIUS_SM))
             .cursor_pointer()
             .text_scale(text::LABEL)
@@ -708,24 +708,30 @@ impl ChangesView {
         // Only when there's something to review: work not yet committed, or commits of its own.
         (!self.files.is_empty() || self.commits_past_base > 0).then(|| {
             // An action, as the sidebar's rows are: its mark and words, lit under the pointer.
-            div().flex_none().pt(len(space::SPACE_1)).border_t_1().border_color(crate::chrome::line::inside()).child(
-                div()
-                    .id("review-branch")
-                    .flex()
-                    .items_center()
-                    .gap(len(space::SPACE_2))
-                    .h(px(akyba_design::size::ROW))
-                    .px(len(space::SPACE_2))
-                    .rounded(theme::corner(akyba_design::radius::RADIUS_SM))
-                    .cursor_pointer()
-                    .text_scale(text::LABEL)
-                    .text_color(theme::color(color::INK))
-                    .hover(|style| style.bg(theme::fill_hover()))
-                    .child(chrome::icon("git-pull-request", icon::SM, theme::color(color::INK_MUTED)))
-                    .child("Review this branch")
-                    .tooltip(chrome::tip("Everything this branch changed, committed or not, as a review"))
-                    .on_click(cx.listener(|this, _, _, cx| this.review_branch(cx))),
-            )
+            // Its line and its row's fill run to the card's inner edges, as the lists' do.
+            chrome::card_list(div())
+                .flex_none()
+                .pt(len(space::SPACE_1))
+                .border_t_1()
+                .border_color(crate::chrome::line::inside())
+                .child(
+                    div()
+                        .id("review-branch")
+                        .flex()
+                        .items_center()
+                        .gap(len(space::SPACE_2))
+                        .h(px(akyba_design::size::ROW))
+                        .px(chrome::card_row_inset(space::SPACE_2))
+                        .rounded(theme::corner(akyba_design::radius::RADIUS_SM))
+                        .cursor_pointer()
+                        .text_scale(text::LABEL)
+                        .text_color(theme::color(color::INK))
+                        .hover(|style| style.bg(theme::fill_hover()))
+                        .child(chrome::icon("git-pull-request", icon::SM, theme::color(color::INK_MUTED)))
+                        .child("Review this branch")
+                        .tooltip(chrome::tip("Everything this branch changed, committed or not, as a review"))
+                        .on_click(cx.listener(|this, _, _, cx| this.review_branch(cx))),
+                )
         })
     }
 }
@@ -797,8 +803,10 @@ impl Render for ChangesView {
                     range.map(|index| this.render_item(this.items[index], cx)).collect::<Vec<_>>()
                 }),
             )
-            // Edge to edge in the card, which pads it already: its rows line up with the tabs.
+            // To the card's inner edges, so a row's fill is; its rows' padding keeps them lined up
+            // with the tabs.
             .flex_1()
+            .map(chrome::card_list)
             .into_any_element()
         };
         div()

@@ -185,7 +185,7 @@ impl TicketsView {
             .items_center()
             // As far from its words as every list's state square (Waiting for you).
             .gap(len(space::SPACE_3))
-            .px(len(space::SPACE_2))
+            .px(chrome::card_row_inset(space::SPACE_2))
             .py(px(4.5)) // off-scale: the row's 6, less half of what the words' foot needs (below)
             .rounded(theme::corner(radius::RADIUS_SM))
             .cursor_pointer()
@@ -313,7 +313,9 @@ impl TicketsView {
         several: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut list = div().id("tickets-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col();
+        // To the card's inner edges, so a row's fill is; everything in it is padded by as much.
+        let mut list =
+            chrome::card_list(div().id("tickets-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col());
         if !several {
             return Self::render_statuses(list, tickets, running, state_name, cx).into_any_element();
         }
@@ -321,7 +323,7 @@ impl TicketsView {
             list = list.child(
                 div()
                     .pt(len(space::SPACE_4))
-                    .px(len(space::SPACE_2))
+                    .px(chrome::card_row_inset(space::SPACE_2))
                     .text_scale(text::LABEL)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme::color(color::INK_MUTED))
@@ -350,7 +352,7 @@ impl TicketsView {
                     .gap(len(space::SPACE_2))
                     .pt(len(space::SPACE_3))
                     .pb(len(space::SPACE_1))
-                    .px(len(space::SPACE_2))
+                    .px(chrome::card_row_inset(space::SPACE_2))
                     .text_scale(text::MICRO)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme::color(color::INK_MUTED))

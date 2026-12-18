@@ -600,8 +600,8 @@ impl FilesView {
             .items_center()
             .gap(len(space::SPACE_2))
             .h(px(ROW_HEIGHT))
-            .pl(px(f32::from(u16::try_from(row.depth).unwrap_or(u16::MAX)) * INDENT + 6.))
-            .pr(len(space::SPACE_3))
+            .pl(px(f32::from(u16::try_from(row.depth).unwrap_or(u16::MAX)) * INDENT + 6.) + chrome::card_bleed())
+            .pr(chrome::card_row_inset(space::SPACE_3))
             .rounded(theme::corner(radius::RADIUS_SM))
             .cursor_pointer()
             .text_scale(text::LABEL)
@@ -829,9 +829,10 @@ impl Render for FilesView {
                         range.map(|index| this.render_row(index, cx)).collect::<Vec<_>>()
                     }),
                 )
-                // Edge to edge in the card, which pads it already: its rows line up with the tabs.
+                // To the card's inner edges, so a row's fill is; its rows' padding keeps them lined
+                // up with the tabs.
                 .flex_1()
-                .w_full(),
+                .map(chrome::card_list),
             )
             .children(self.render_menu(cx))
     }

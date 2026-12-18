@@ -476,7 +476,7 @@ impl PullRequestsView {
             .flex()
             .items_center()
             .gap(len(space::SPACE_2))
-            .px(len(space::SPACE_2))
+            .px(chrome::card_row_inset(space::SPACE_2))
             .py(len(space::SPACE_2))
             .rounded(theme::corner(akyba_design::radius::RADIUS_SM))
             .cursor_pointer()
@@ -514,7 +514,7 @@ impl Render for PullRequestsView {
         let quiet = |said: &str| {
             div()
                 .py(len(space::SPACE_3))
-                .px(len(space::SPACE_2))
+                .px(chrome::card_row_inset(space::SPACE_2))
                 .text_scale(text::LABEL)
                 .text_color(theme::color(color::INK_MUTED))
                 .child(said.to_owned())
@@ -526,7 +526,9 @@ impl Render for PullRequestsView {
         let other = crate::agent_choice::ready(cx).into_iter().find(|agent| *agent != default);
         let search = self.searchable().then(|| self.search(window, cx));
         let query = search.as_ref().map(|search| search.read(cx).value().to_string()).unwrap_or_default();
-        let mut list = div().id("pull-requests").flex().flex_col().w_full().flex_1().min_h_0().overflow_y_scroll();
+        // To the card's inner edges, so a row's fill is; its rows are padded by as much.
+        let mut list =
+            chrome::card_list(div().id("pull-requests").flex().flex_col().flex_1().min_h_0().overflow_y_scroll());
         let prs = match &self.pull_requests {
             Listed::Asking => {
                 list = list.child(quiet("Asking GitHub…"));

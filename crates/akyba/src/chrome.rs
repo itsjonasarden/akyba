@@ -699,7 +699,7 @@ pub fn tab_close(group: SharedString, close: impl IntoElement) -> gpui_kit::Div 
 pub fn group_row_end(group: SharedString, selected: bool) -> gpui_kit::Div {
     let fill = if selected { theme::fill_pressed() } else { theme::fill_hover() };
     let ground = theme::color(color::SURFACE).blend(fill);
-    over_end(group, CONTROL_HEIGHT, ground, 0.).pr(len(space::SPACE_1))
+    over_end(group, CONTROL_HEIGHT, ground, 0.).pr(card_row_inset(space::SPACE_1))
 }
 
 /// A place for buttons over the end of a tab or row, `width` wide, there only while the pointer is
@@ -1594,7 +1594,11 @@ pub fn sidebar(
         .child(section_line())
         .child(switch)
         .map(|card| match content {
-            Some(content) => card.child(div().relative().flex_1().min_h_0().overflow_hidden().child(content)),
+            // Its box reaches the card's inner edges, so a list in it can too; padded back by as much,
+            // what it shows stays where it was.
+            Some(content) => card.child(
+                card_list(div().relative().flex_1().min_h_0().overflow_hidden()).px(card_bleed()).child(content),
+            ),
             // Folded, the files leave their room to what's under them.
             None => card.child(div().flex_1()),
         })
@@ -1603,6 +1607,27 @@ pub fn sidebar(
             div().flex().flex_none().flex_col().gap(len(space::SPACE_1)).child(section_line()).child(below)
         }))
         .into_any_element()
+}
+
+/// How far a list on a card reaches past the card's padding: the padding less the card's 1px
+/// edge, so the fill of a row under the pointer or picked runs to the card's inner edges, as the
+/// section lines do, instead of stopping short and leaving a strip on each side. The list is
+/// widened by it (`card_list`) and its rows padded by as much more (`card_row_inset`), so what
+/// they show stays where it was.
+pub fn card_bleed() -> Pixels {
+    len(space::SPACE_1) - px(1.)
+}
+
+/// A list on a card, widened to the card's inner edges (see `card_bleed`). Everything in it is
+/// padded by `card_row_inset` to stay put.
+pub fn card_list<E: gpui_kit::Styled>(list: E) -> E {
+    list.mx(px(0.) - card_bleed())
+}
+
+/// The padding a row of a `card_list` takes on a side for `inset` to show: `inset` and the
+/// card's bleed.
+pub fn card_row_inset(inset: f32) -> Pixels {
+    len(inset) + card_bleed()
 }
 
 /// The line between two of the sidebar's sections: from the card's inner edge to its inner edge,
@@ -1770,6 +1795,7 @@ pub fn group_list(header: impl IntoElement, rows: Option<Vec<gpui_kit::Stateful<
             .gap(len(space::SPACE_1))
             .max_h(px(akyba_design::size::ROW * 8.))
             .overflow_y_scroll()
+            .map(card_list)
             .children(rows)
     }))
 }
@@ -1783,7 +1809,7 @@ pub fn group_row(id: impl Into<gpui_kit::ElementId>, selected: bool) -> gpui_kit
         .items_center()
         .gap(len(space::SPACE_2))
         .h(px(akyba_design::size::ROW))
-        .px(len(space::SPACE_2))
+        .px(card_row_inset(space::SPACE_2))
         .rounded(theme::corner(radius::RADIUS_SM))
         .cursor_pointer()
         .text_scale(text::LABEL)
