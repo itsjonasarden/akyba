@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use akyba_core::agents::state::AgentState;
 use akyba_core::machines::transfer::Handed;
@@ -129,6 +129,8 @@ pub struct TerminalView {
     /// Words were typed in the agent's prompt and not sent.
     draft: akyba_core::agents::limit_switch::Draft,
     scroll_remainder: f32,
+    /// When new output is drawn (see [`BACKGROUND_FRAME`]).
+    redraw: OutputRedraw,
     geometry: Rc<Cell<Option<Geometry>>>,
     drag: Drag,
     /// The cell a drag the program follows was last reported at, so each cell is reported once.
@@ -211,6 +213,7 @@ impl TerminalView {
             held: false,
             draft: akyba_core::agents::limit_switch::Draft::default(),
             scroll_remainder: 0.0,
+            redraw: OutputRedraw::default(),
             geometry: Rc::default(),
             drag: Drag::None,
             reported: None,
@@ -301,7 +304,31 @@ impl TerminalView {
         self.schedule_sync_flush(cx);
         // New output can move the text under the mouse.
         self.refresh_link();
-        cx.notify();
+        self.redraw_for_output(cx);
+    }
+
+    /// Draws new output: at once in the terminal with the keyboard, else on the next shared tick.
+    /// Every redraw draws and presents the whole window on the GPU, so ten busy agents each
+    /// redrawing as their output came meant up to a frame per refresh; on shared ticks they cost
+    /// one frame per tick between them.
+    fn redraw_for_output(&mut self, cx: &mut Context<Self>) {
+        if self.redraw.has_keyboard {
+            cx.notify();
+            return;
+        }
+        if self.redraw.queued {
+            return;
+        }
+        self.redraw.queued = true;
+        let wait = until_next_tick(ticks_since(), BACKGROUND_FRAME);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |view, cx| {
+                view.redraw.queued = false;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// An open synchronized update must still show if its end marker never arrives.
@@ -751,6 +778,9 @@ impl Render for TerminalView {
         // A change of appearance redraws every terminal; programs that asked hear of it here.
         self.terminal.report_scheme();
         let focused = self.focus.is_focused(window);
+        // Moving the keyboard refreshes the window, which draws every terminal again, so this is
+        // always current.
+        self.redraw.has_keyboard = focused;
         div()
             .id("terminal")
             .size_full()
@@ -795,6 +825,33 @@ impl Render for TerminalView {
     }
 }
 
+/// When a terminal's new output is drawn.
+#[derive(Default)]
+struct OutputRedraw {
+    /// It had the keyboard when last drawn: its output shows at once, while the other panes' waits
+    /// for the next shared tick.
+    has_keyboard: bool,
+    /// A redraw for output is waiting for the next tick.
+    queued: bool,
+}
+
+/// How often panes without the keyboard redraw for their output, at most: about 30 times a second,
+/// on ticks every pane shares, so their redraws land in the same window frame.
+const BACKGROUND_FRAME: Duration = Duration::from_millis(33);
+
+/// How long this process has run, the clock the shared ticks are counted on.
+fn ticks_since() -> Duration {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed()
+}
+
+/// How long from `now` until the next multiple of `period` (a whole period when `now` is on one).
+fn until_next_tick(now: Duration, period: Duration) -> Duration {
+    let period_nanos = period.as_nanos().max(1);
+    let into = now.as_nanos() % period_nanos;
+    Duration::from_nanos(u64::try_from(period_nanos - into).unwrap_or(u64::MAX))
+}
+
 /// With `AKYBA_STATE_LOG=<file>`, appends what moved a pane's state to that file, with the time:
 /// Claude's own reports, hooks, the screen's working signs (with the lines they were read from)
 /// and the state shown. For finding why a pane isn't the colour its agent is.
@@ -804,5 +861,22 @@ fn state_log(line: impl FnOnce() -> String) {
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(file, "{}.{:03} {}", at.as_secs(), at.subsec_millis(), line());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn background_redraws_wait_for_the_next_shared_tick() {
+        let period = Duration::from_millis(33);
+        assert_eq!(until_next_tick(Duration::from_millis(10), period), Duration::from_millis(23));
+        assert_eq!(until_next_tick(Duration::from_millis(66), period), period);
+        assert_eq!(until_next_tick(Duration::from_millis(67), period), Duration::from_millis(32));
+        // Two panes asking within one tick land on the same one.
+        let a = Duration::from_millis(100);
+        let b = Duration::from_millis(120);
+        assert_eq!(a + until_next_tick(a, period), b + until_next_tick(b, period));
     }
 }
