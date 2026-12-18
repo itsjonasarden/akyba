@@ -1,9 +1,9 @@
 //! Where a pane whose account ran out can carry on, from what this Mac knows of its accounts and
-//! agents. What to make of it is `akyba_core::limits`'s.
+//! agents. What to make of it is `akyba_core::agents::limits`'s.
 
-use akyba_core::accounts::MAIN;
 use akyba_core::agents::Agent;
-use akyba_core::limits::Standing;
+use akyba_core::agents::accounts::MAIN;
+use akyba_core::agents::limits::Standing;
 use gpui_kit::App;
 
 use crate::accounts::{self, Login};

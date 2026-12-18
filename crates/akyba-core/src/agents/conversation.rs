@@ -153,11 +153,16 @@ pub fn ask(waiting: Option<protocol::Waiting>, needs_you: bool, failed: bool) ->
 /// a numbered list in an answer, without the selector's cursor, never is. The screens of each agent
 /// and how each shows are listed in docs/agent-screens.md, with a test each below.
 #[must_use]
-pub fn ask_for(waiting: Option<&crate::waiting::Waiting>, needs_you: bool, failed: bool, screen: &[String]) -> Ask {
+pub fn ask_for(
+    waiting: Option<&crate::agents::waiting::Waiting>,
+    needs_you: bool,
+    failed: bool,
+    screen: &[String],
+) -> Ask {
     if needs_you || failed {
         return ask(protocol::Waiting::for_pane(waiting, needs_you, screen), needs_you, failed);
     }
-    crate::choices::selector(screen).map_or(Ask::Nothing, |(text, choices)| Ask::Question {
+    crate::agents::choices::selector(screen).map_or(Ask::Nothing, |(text, choices)| Ask::Question {
         text,
         choices: choices.into_iter().map(|choice| protocol::Choice { key: choice.key, label: choice.label }).collect(),
     })
@@ -264,7 +269,7 @@ mod tests {
     /// The screens of docs/agent-screens.md, as the agents draw them, one test each.
     mod screens {
         use super::super::{Ask, ask_for};
-        use crate::waiting::Waiting;
+        use crate::agents::waiting::Waiting;
 
         fn lines(screen: &str) -> Vec<String> {
             screen.lines().map(str::to_owned).collect()

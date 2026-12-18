@@ -1,5 +1,5 @@
 //! Automations ("routines" in the code): agents Akyba starts on a schedule
-//! (`akyba_core::routines`). The dialog lists them on the left, as Settings lists its sections; the
+//! (`akyba_core::agents::routines`). The dialog lists them on the left, as Settings lists its sections; the
 //! one picked is edited on the right, each change saved as it's made, with its own runs under it.
 //! An automation opens a pane in its repository, named after it, and starts its agent with its
 //! prompt; a run whose time passed while Akyba was closed shows as missed, to run by hand. The
@@ -10,8 +10,8 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use akyba_core::agents::Agent;
+use akyba_core::agents::routines::{self, Book, Day, Routine, Run, Schedule};
 use akyba_core::phone::remote::AutomationsThere;
-use akyba_core::routines::{self, Book, Day, Routine, Run, Schedule};
 use akyba_design::{color, icon, space};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
@@ -1096,7 +1096,7 @@ impl RoutinesView {
             let default = rows
                 .iter()
                 .find(|row| row.default)
-                .map_or_else(|| akyba_core::accounts::MAIN.to_owned(), |row| row.id.clone());
+                .map_or_else(|| akyba_core::agents::accounts::MAIN.to_owned(), |row| row.id.clone());
             (rows.into_iter().map(|row| crate::accounts::Choice { id: row.id, name: row.name }).collect(), default)
         } else {
             let settings = crate::settings::load();

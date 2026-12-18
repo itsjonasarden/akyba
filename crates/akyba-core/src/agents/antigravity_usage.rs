@@ -6,7 +6,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-use crate::usage::Limit;
+use crate::agents::usage::Limit;
 
 /// Asks Antigravity for the plan's limits. `None` when `agy` isn't there, isn't signed in to a
 /// plan with limits, or doesn't answer.
@@ -47,7 +47,7 @@ pub fn limits(answer: &Value, now: i64) -> Option<Vec<Limit>> {
             let resets_at = bucket
                 .get("reset_time")
                 .and_then(Value::as_str)
-                .and_then(crate::session_usage::iso_to_unix)
+                .and_then(crate::agents::session_usage::iso_to_unix)
                 .or_else(|| bucket.get("reset_in_seconds").and_then(Value::as_i64).map(|seconds| now + seconds));
             limits.push(Limit { label, percent: ((1.0 - remaining) * 100.0).clamp(0.0, 100.0), resets_at });
         }

@@ -8,8 +8,8 @@
 
 use serde_json::{Value, json};
 
-use crate::agent_activity::Steps;
-use crate::usage::Limit;
+use crate::agents::activity::Steps;
+use crate::agents::usage::Limit;
 
 /// The status line for Claude Code's input, with the agent's steps if it has a task list, and
 /// `here`, this session's part of the plan's session as Akyba worked it out (`≈2%`), after it.
@@ -100,7 +100,7 @@ pub fn steps_in_transcript(transcript: &str) -> Option<Steps> {
             let input = tool.get("input").unwrap_or(&Value::Null);
             match tool.get("name").and_then(Value::as_str) {
                 Some("TodoWrite") => {
-                    todos = crate::agent_activity::steps("TodoWrite", input);
+                    todos = crate::agents::activity::steps("TodoWrite", input);
                     tasks_last = false;
                 }
                 Some("TaskUpdate") => {

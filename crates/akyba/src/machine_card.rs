@@ -44,7 +44,7 @@ pub struct Shown<'a> {
     pub name: &'a str,
     pub about: String,
     pub rows: Vec<Reading>,
-    pub plans: &'a [akyba_core::usage::Plan],
+    pub plans: &'a [akyba_core::agents::usage::Plan],
 }
 
 /// A linked Mac's card: its readings as it worded them, and its plans, which only show here.
@@ -113,7 +113,7 @@ fn row(reading: Reading, set: Set) -> impl IntoElement {
 }
 
 /// The Mac's plans: each agent's account, its limits as the usage cards show them.
-fn usage(plans: &[akyba_core::usage::Plan]) -> Option<impl IntoElement> {
+fn usage(plans: &[akyba_core::agents::usage::Plan]) -> Option<impl IntoElement> {
     let plans = crate::usage::plans_there(plans);
     if plans.is_empty() {
         return None;

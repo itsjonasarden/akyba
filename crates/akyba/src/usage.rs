@@ -10,8 +10,8 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use akyba_core::agents::Agent;
-use akyba_core::limits::{self, Marks};
-use akyba_core::usage::{self, Limit};
+use akyba_core::agents::limits::{self, Marks};
+use akyba_core::agents::usage::{self, Limit};
 use akyba_design::space;
 use gpui_kit::{
     App, AppContext as _, Bounds, FontWeight, Global, Hsla, IntoElement, ParentElement as _, PathBuilder, Pixels,
@@ -264,7 +264,10 @@ fn read(now: bool, directly: bool, cx: &mut App) {
             .background_spawn(async move {
                 // Only what Codex and Antigravity say now: a figure from an old session would be out
                 // of date.
-                let codex = (akyba_core::codex_usage::read(&path, None), akyba_core::antigravity_usage::read(&path));
+                let codex = (
+                    akyba_core::agents::codex_usage::read(&path, None),
+                    akyba_core::agents::antigravity_usage::read(&path),
+                );
                 let now = u64::try_from(began).unwrap_or(0);
                 // What a status line was handed, unless by a session on a login the account left.
                 let handed = |id: &str, folder: Option<&std::path::Path>| {
@@ -287,13 +290,13 @@ fn read(now: bool, directly: bool, cx: &mut App) {
                         None => (None, false),
                     }
                 };
-                let (main, asked) = claude(akyba_core::accounts::MAIN, None);
+                let (main, asked) = claude(akyba_core::agents::accounts::MAIN, None);
                 let others: Vec<(Account, Asked)> = added
                     .into_iter()
                     .map(|(agent, id, folder)| {
                         let limits = match agent {
                             Agent::Claude => claude(&id, Some(&folder)).0,
-                            Agent::Codex => Some((akyba_core::codex_usage::read(&path, Some(&folder)), began)),
+                            Agent::Codex => Some((akyba_core::agents::codex_usage::read(&path, Some(&folder)), began)),
                             Agent::Antigravity => None,
                         };
                         ((agent, id), limits)
@@ -314,7 +317,7 @@ fn read(now: bool, directly: bool, cx: &mut App) {
             if asked {
                 usage.asked_claude_at = Some(Instant::now());
             }
-            let main = |agent| (agent, akyba_core::accounts::MAIN.to_owned());
+            let main = |agent| (agent, akyba_core::agents::accounts::MAIN.to_owned());
             if let Some((limits, at)) = claude {
                 usage.limits = limits;
                 usage.read.insert(main(Agent::Claude), at);
@@ -350,8 +353,8 @@ fn read_stand_in(plans: &std::path::Path, cx: &mut App) {
         let Some(agent) = Agent::of_program(program) else { continue };
         usage.read.insert((agent, id.to_owned()), unix_now());
         match (agent, id) {
-            (Agent::Claude, akyba_core::accounts::MAIN) => usage.limits = Some(limits),
-            (Agent::Codex, akyba_core::accounts::MAIN) => usage.codex = Some(limits),
+            (Agent::Claude, akyba_core::agents::accounts::MAIN) => usage.limits = Some(limits),
+            (Agent::Codex, akyba_core::agents::accounts::MAIN) => usage.codex = Some(limits),
             _ => {
                 usage.accounts.insert((agent, id.to_owned()), Some(limits));
             }
@@ -426,7 +429,7 @@ pub(crate) fn meter(percent: f64) -> gpui_kit::AnyElement {
 #[derive(Clone)]
 pub struct Plan {
     pub agent: Agent,
-    /// The account's id, `akyba_core::accounts::MAIN` for the agent's own login.
+    /// The account's id, `akyba_core::agents::accounts::MAIN` for the agent's own login.
     pub account: String,
     /// Its name, when the agent has more than one account to tell apart: "Main and Work" when they
     /// hold one login, and so one plan.
@@ -471,7 +474,7 @@ pub fn plans(settings: &crate::settings::Settings, cx: &App) -> Vec<Plan> {
 }
 
 /// A linked Mac's plans as this Mac's are kept, the agents it names that this Mac knows.
-pub fn plans_there(plans: &[akyba_core::usage::Plan]) -> Vec<Plan> {
+pub fn plans_there(plans: &[akyba_core::agents::usage::Plan]) -> Vec<Plan> {
     plans
         .iter()
         .filter_map(|plan| {
@@ -502,7 +505,7 @@ pub fn forget(agent: Agent, account: &str, cx: &mut App) {
     }
     usage.logins += 1;
     usage.asked_claude_at = None;
-    if account == akyba_core::accounts::MAIN {
+    if account == akyba_core::agents::accounts::MAIN {
         match agent {
             Agent::Claude => usage.limits = None,
             Agent::Codex => usage.codex = None,
@@ -516,7 +519,7 @@ pub fn forget(agent: Agent, account: &str, cx: &mut App) {
 /// The limits of an account's plan as last read, when it has any to show.
 pub fn limits_of(agent: Agent, account: &str, cx: &App) -> Option<Vec<Limit>> {
     let usage = cx.try_global::<Usage>()?;
-    let limits = if account == akyba_core::accounts::MAIN {
+    let limits = if account == akyba_core::agents::accounts::MAIN {
         match agent {
             Agent::Claude => usage.limits.as_ref(),
             Agent::Codex => usage.codex.as_ref(),

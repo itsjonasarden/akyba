@@ -165,7 +165,7 @@ pub struct GitState {
     pub conflicts: Option<crate::conflicts::Conflicts>,
     /// What the agents working here were asked that changed each file, by its path.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub asked: HashMap<String, Vec<crate::prompts::Asked>>,
+    pub asked: HashMap<String, Vec<crate::agents::prompts::Asked>>,
 }
 
 /// What's done with one change (a hunk) of a review.
@@ -216,7 +216,7 @@ pub fn git_state(root: &Path, branch: bool) -> GitState {
         branch_patch,
         branch_truncated,
         conflicts: crate::conflicts::read(root),
-        asked: crate::prompts::for_checkout(root),
+        asked: crate::agents::prompts::for_checkout(root),
     }
 }
 

@@ -7,7 +7,7 @@
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::session_usage::iso_to_unix;
+use crate::agents::session_usage::iso_to_unix;
 
 /// The turns in one page.
 pub const PAGE: usize = 40;
@@ -662,9 +662,9 @@ fn claude_more(
                     if let Some(fields) = own.as_object_mut() {
                         fields.remove("isSidechain");
                     }
-                    crate::prompts::typed_prompt(&own)
+                    crate::agents::prompts::typed_prompt(&own)
                 } else {
-                    crate::prompts::typed_prompt(&entry)
+                    crate::agents::prompts::typed_prompt(&entry)
                 };
                 if typed.is_some() || !images.is_empty() {
                     let mut turn = Turn::said(id, "you", typed.unwrap_or_default(), at);
@@ -917,7 +917,7 @@ fn codex_more(
                 match field("role") {
                     Some("user") => {
                         let images = codex_images(payload, &id, pictures);
-                        let typed = crate::codex_sessions::typed(payload);
+                        let typed = crate::agents::codex_sessions::typed(payload);
                         if typed.is_some() || !images.is_empty() {
                             let mut turn = Turn::said(id, "you", typed.unwrap_or_default(), at);
                             turn.images = images;
@@ -1050,7 +1050,7 @@ fn antigravity_more(
         let content = field("content").unwrap_or_default();
         match field("type") {
             Some("USER_INPUT") => {
-                let asked = crate::antigravity_sessions::asked(content);
+                let asked = crate::agents::antigravity_sessions::asked(content);
                 if !asked.is_empty() {
                     turns.push(Turn::said(format!("a-{step}"), "you", asked.to_owned(), at));
                 }

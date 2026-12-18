@@ -131,7 +131,7 @@ impl Workspace {
         let fresh = (there && routine.fresh_worktree)
             .then(|| {
                 let base = git::head(&folder)?;
-                match git::work_worktree(&folder, &akyba_core::routines::fresh_work(&routine.name, due)) {
+                match git::work_worktree(&folder, &akyba_core::agents::routines::fresh_work(&routine.name, due)) {
                     Ok((dir, made)) => {
                         self.furnish_worktree(&dir, made);
                         Some((dir, made, base))
@@ -183,7 +183,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         // A session Akyba didn't see start on an added account ran on the main one.
-        let account = crate::accounts::account_of_session(id).unwrap_or_else(|| akyba_core::accounts::MAIN.to_owned());
+        let account =
+            crate::accounts::account_of_session(id).unwrap_or_else(|| akyba_core::agents::accounts::MAIN.to_owned());
         self.resume_session_on(folder, agent, id, Some(account), window, cx);
     }
 
@@ -315,15 +316,16 @@ impl Workspace {
     /// Codex's rollout.
     pub(super) fn typed_prompts(&self, tab: TabId) -> Vec<String> {
         match self.sessions.get(&tab) {
-            Some((Agent::Codex, id)) => {
-                Agent::Codex.home().map(|home| akyba_core::codex_sessions::typed_prompts(&home, id)).unwrap_or_default()
-            }
+            Some((Agent::Codex, id)) => Agent::Codex
+                .home()
+                .map(|home| akyba_core::agents::codex_sessions::typed_prompts(&home, id))
+                .unwrap_or_default(),
             _ => self
                 .transcripts
                 .get(&tab)
                 .and_then(|path| std::fs::File::open(path).ok())
                 .map(|file| {
-                    akyba_core::prompts::typed_prompts(
+                    akyba_core::agents::prompts::typed_prompts(
                         std::io::BufRead::lines(std::io::BufReader::new(file)).map_while(Result::ok),
                     )
                     .into_iter()

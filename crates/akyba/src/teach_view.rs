@@ -1,13 +1,13 @@
 //! Teach the repo (⇧⌘P): a correction you gave an agent, kept for every session after it. The pane's
 //! recent prompts, corrections marked first; pick one and say it as a lesson, then add it under the
-//! instruction file's `## Lessons` (`akyba_core::instructions::add_lesson`), where it shows in
+//! instruction file's `## Lessons` (`akyba_core::agents::instructions::add_lesson`), where it shows in
 //! Changes to review like any edit, or ask the agent to word it and add it itself. Each line of a
 //! good instruction file is a mistake that won't happen again.
 
 use std::path::PathBuf;
 
-use akyba_core::instructions;
-use akyba_core::prompts;
+use akyba_core::agents::instructions;
+use akyba_core::agents::prompts;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::InputState;

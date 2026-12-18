@@ -111,7 +111,7 @@ impl Looked {
 /// agent") isn't one: Claude Code 2.1.346 shows it on a session idle at its prompt with nothing
 /// running, so it would keep every pane working.
 pub fn working_on_screen(screen: &[String]) -> bool {
-    crate::choices::bottom(screen, WORKING_LINES).iter().any(|line| {
+    crate::agents::choices::bottom(screen, WORKING_LINES).iter().any(|line| {
         let lower = line.to_lowercase();
         lower.contains("esc to interrupt") || counts_background_tasks(&lower) || is_spinner_line(line)
     })

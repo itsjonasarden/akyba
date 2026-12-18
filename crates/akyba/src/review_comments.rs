@@ -5,14 +5,14 @@
 //! Each change (hunk) offers "Revert this change" on its `@@` line, leaving the file's other changes
 //! as they are; it asks first, and can be undone until the next one. A file's header stages it.
 //!
-//! Each file's header says what was asked that changed it (`akyba_core::prompts`), so the intent
+//! Each file's header says what was asked that changed it (`akyba_core::agents::prompts`), so the intent
 //! sits beside the diff.
 
 use std::path::PathBuf;
 
+use akyba_core::agents::prompts::{self, Asked};
 use akyba_core::git::{self, Scope};
 use akyba_core::hunks::{self, Hunk};
-use akyba_core::prompts::{self, Asked};
 use akyba_core::review::{self, Comment};
 use akyba_design::{color, space};
 use gpui_kit::component::diff::{DiffAnnotation, DiffFile, DiffLinePosition, DiffLineRange, DiffSide};

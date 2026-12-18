@@ -104,7 +104,7 @@ pub fn summarize(id: &str, lines: impl Iterator<Item = String>) -> Option<Sessio
                 if let Some(at) = text("timestamp") {
                     session.at = at;
                 }
-                if let Some(prompt) = crate::prompts::typed_prompt(&entry)
+                if let Some(prompt) = crate::agents::prompts::typed_prompt(&entry)
                     && kept < KEPT
                 {
                     kept += prompt.len();

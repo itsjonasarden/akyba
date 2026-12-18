@@ -7,7 +7,7 @@
 //! (`let Tabs::Underline = look().tabs;`): a theme that adds a version fails to build right there,
 //! which is where its drawing goes.
 
-use akyba_core::agent_state::AgentState;
+use akyba_core::agents::state::AgentState;
 use akyba_design::{Buttons, Choices, Corners, EmptyAreas, Icons, Look, Selection, Switch, Tabs, color, radius, space};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{

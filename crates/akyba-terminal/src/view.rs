@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use akyba_core::agent_state::AgentState;
+use akyba_core::agents::state::AgentState;
 use akyba_core::transfer::Handed;
 use alacritty_terminal::index::Side;
 use alacritty_terminal::term::TermMode;
@@ -108,7 +108,7 @@ pub struct TerminalView {
     /// What the agent last reported, by its status or its hooks.
     reported_state: AgentState,
     /// Whether you've looked at the pane since its turn ended: a seen turn shows as idle.
-    looked: akyba_core::agent_state::Looked,
+    looked: akyba_core::agents::state::Looked,
     /// Whether the bottom of the screen shows the agent at work (its spinner, agents running in the
     /// background), checked on every output.
     working_on_screen: bool,
@@ -127,7 +127,7 @@ pub struct TerminalView {
     /// at work, whatever the agent it quits says.
     held: bool,
     /// Words were typed in the agent's prompt and not sent.
-    draft: akyba_core::limit_switch::Draft,
+    draft: akyba_core::agents::limit_switch::Draft,
     scroll_remainder: f32,
     geometry: Rc<Cell<Option<Geometry>>>,
     drag: Drag,
@@ -200,7 +200,7 @@ impl TerminalView {
             title: None,
             state: AgentState::Shell,
             reported_state: AgentState::Shell,
-            looked: akyba_core::agent_state::Looked::default(),
+            looked: akyba_core::agents::state::Looked::default(),
             working_on_screen: false,
             message: None,
             progress: None,
@@ -209,7 +209,7 @@ impl TerminalView {
             has_program_status: false,
             hook_reported: AgentState::Shell,
             held: false,
-            draft: akyba_core::limit_switch::Draft::default(),
+            draft: akyba_core::agents::limit_switch::Draft::default(),
             scroll_remainder: 0.0,
             geometry: Rc::default(),
             drag: Drag::None,
@@ -287,7 +287,7 @@ impl TerminalView {
         }
         // A turn reported done while subagents or background agents work shows working until the
         // screen's signs of it go.
-        let working = akyba_core::agent_state::working_on_screen(&self.terminal.screen_text());
+        let working = akyba_core::agents::state::working_on_screen(&self.terminal.screen_text());
         if working != self.working_on_screen {
             state_log(|| {
                 let screen = self.terminal.screen_text();
@@ -321,7 +321,7 @@ impl TerminalView {
     }
 
     /// State read from the title of an agent that sets one but reports nothing else (Codex), as
-    /// [`akyba_core::agent_state::from_codex_title`] reads it. Codex empties the title as it quits:
+    /// [`akyba_core::agents::state::from_codex_title`] reads it. Codex empties the title as it quits:
     /// then it's a shell again, and this says so (`true`).
     pub fn codex_title_state(&mut self, cx: &mut Context<Self>) -> bool {
         let title = self.title.clone().unwrap_or_default();
@@ -329,7 +329,7 @@ impl TerminalView {
             self.hook_state(AgentState::Shell, cx);
             return true;
         }
-        let state = akyba_core::agent_state::from_codex_title(&title, self.state);
+        let state = akyba_core::agents::state::from_codex_title(&title, self.state);
         self.hook_state(state, cx);
         false
     }

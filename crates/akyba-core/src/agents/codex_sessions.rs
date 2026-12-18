@@ -12,7 +12,7 @@ use std::time::SystemTime;
 use serde_json::Value;
 
 use crate::agents::Agent;
-use crate::past_sessions::Session;
+use crate::agents::past_sessions::Session;
 
 /// Every rollout under `home`'s sessions, newest first by when it last changed.
 #[must_use]

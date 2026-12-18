@@ -8,7 +8,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
-use akyba_core::agent_state::AgentState;
+use akyba_core::agents::state::AgentState;
 use akyba_core::machines::{Greeting, Linked, Saved, Standing, Step};
 use akyba_core::phone::protocol::{self, FromPhone};
 use akyba_core::phone::remote::{self, FromMac};
@@ -50,7 +50,7 @@ pub struct Machine {
     /// Each agent's accounts there, by the agent's name, when it has more than one.
     pub accounts: std::collections::BTreeMap<String, Vec<akyba_core::phone::protocol::AccountRow>>,
     /// Each repo's attempts there (Best of N), by the repo's id, as it last sent them.
-    pub attempts: HashMap<String, Vec<akyba_core::best_of::Attempts>>,
+    pub attempts: HashMap<String, Vec<akyba_core::agents::best_of::Attempts>>,
     /// The simulators booted there, once asked for, and whether it can touch them.
     pub simulators: Option<(Vec<akyba_core::phone::simulators::Simulator>, bool)>,
     /// The simulators watched here, by udid: where each one's screens go (JPEG bytes).
@@ -65,7 +65,7 @@ pub struct Machine {
     /// Uploads to take back there once it's linked again: the link dropped half way.
     leftovers: Vec<String>,
     /// Its accounts' plans and how much of each is used, as it last said.
-    pub usage: Option<Vec<akyba_core::usage::Plan>>,
+    pub usage: Option<Vec<akyba_core::agents::usage::Plan>>,
     /// Its automations with their runs, once asked for (Automations shows them).
     pub automations: Option<akyba_core::phone::remote::AutomationsThere>,
     /// What it is (`Mac mini`), as it said.

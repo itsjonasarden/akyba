@@ -9,9 +9,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use akyba_core::agent_state::AgentState;
 use akyba_core::agents::Agent;
-use akyba_core::conversation_view::{self as shape, Ask, GroupKind};
+use akyba_core::agents::conversation::{self as shape, Ask, GroupKind};
+use akyba_core::agents::state::AgentState;
 use akyba_core::layout::TabId;
 use akyba_core::phone::conversation::{self, Turn};
 use akyba_core::phone::protocol;
@@ -546,7 +546,7 @@ impl ConversationView {
         if self.there.is_some() {
             let Some(pane) = self.pane_there(cx) else { return Ask::Nothing };
             let state = pane.state();
-            return akyba_core::conversation_view::ask_there(
+            return akyba_core::agents::conversation::ask_there(
                 pane.waiting.as_ref(),
                 state == AgentState::NeedsYou,
                 state == AgentState::Error,

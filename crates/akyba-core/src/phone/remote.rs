@@ -6,7 +6,7 @@
 use serde::Deserialize;
 
 use super::stats::{Machine, Report};
-use crate::agent_state::AgentState;
+use crate::agents::state::AgentState;
 
 /// What the other Mac says, by its `type`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -146,7 +146,7 @@ pub enum FromMac {
     Attempts {
         repo: String,
         #[serde(default)]
-        groups: Vec<crate::best_of::Attempts>,
+        groups: Vec<crate::agents::best_of::Attempts>,
     },
     /// The simulators booted there, and whether it can touch them.
     Simulators {
@@ -158,7 +158,7 @@ pub enum FromMac {
     /// Each account's plan there and how much of each limit is used.
     Usage {
         #[serde(default)]
-        plans: Vec<crate::usage::Plan>,
+        plans: Vec<crate::agents::usage::Plan>,
     },
     /// A repo's issues from its tracker there, assigned to you there.
     Tickets {
@@ -226,7 +226,7 @@ pub struct Repo {
 /// the schedule.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AutomationsThere {
-    pub book: crate::routines::Book,
+    pub book: crate::agents::routines::Book,
     pub unreadable: Vec<Unreadable>,
     /// The pane each one's last run still has open there, by its id.
     pub open: std::collections::HashMap<String, String>,
@@ -253,7 +253,7 @@ pub fn automations<S: std::hash::BuildHasher, T: std::hash::BuildHasher>(
     there.book.runs = book.get("runs").cloned().and_then(|runs| serde_json::from_value(runs).ok()).unwrap_or_default();
     let routines = book.get("routines").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
     for routine in routines {
-        if let Ok(read) = serde_json::from_value::<crate::routines::Routine>(routine.clone()) {
+        if let Ok(read) = serde_json::from_value::<crate::agents::routines::Routine>(routine.clone()) {
             there.book.routines.push(read);
         } else {
             let text = |key: &str| routine.get(key).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
@@ -424,8 +424,8 @@ pub struct Waiting {
 impl Waiting {
     /// What it waits for, as this Mac keeps it: the Mac's words read back into their kind.
     #[must_use]
-    pub fn read(&self) -> crate::waiting::Waiting {
-        use crate::waiting::Waiting as Kept;
+    pub fn read(&self) -> crate::agents::waiting::Waiting {
+        use crate::agents::waiting::Waiting as Kept;
         match self.kind.as_str() {
             "permission" => match self.text.split_once(": ") {
                 Some((tool, detail)) => Kept::Permission { tool: tool.to_owned(), detail: detail.to_owned() },
@@ -514,7 +514,7 @@ mod tests {
 
     #[test]
     fn reads_what_a_pane_waits_for_back() {
-        use crate::waiting::Waiting as Kept;
+        use crate::agents::waiting::Waiting as Kept;
         let sent = |kept: &Kept| {
             let wire = crate::phone::protocol::Waiting::of(kept);
             Waiting { kind: wire.kind.to_owned(), text: wire.text, choices: Vec::new() }.read()

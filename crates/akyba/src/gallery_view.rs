@@ -350,7 +350,7 @@ fn tracks() -> impl IntoElement {
 
 /// Every agent state's square, each with its own fill, beside its words.
 fn states() -> impl IntoElement {
-    use akyba_core::agent_state::AgentState;
+    use akyba_core::agents::state::AgentState;
     row().gap(len(space::SPACE_5)).children(
         [
             (AgentState::NeedsYou, "Needs you"),

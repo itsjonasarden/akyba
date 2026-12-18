@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::agents::usage::Limit;
 use crate::identity::{Identity, Unread};
-use crate::usage::Limit;
 
 const REQUEST_ID: i64 = 2;
 /// Starting the app server and asking takes a second or two; past this something is wrong.

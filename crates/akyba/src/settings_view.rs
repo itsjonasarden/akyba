@@ -816,7 +816,7 @@ impl SettingsView {
 
     /// How panes with an agent show it, for every agent: its terminal or its conversation.
     fn pane_view(&self, settings: &Settings) -> Row {
-        use akyba_core::conversation_view::PaneView;
+        use akyba_core::agents::conversation::PaneView;
         Row::new(
             Section::Agents,
             "Agents show",
@@ -865,7 +865,7 @@ impl SettingsView {
         if !crate::agent_choice::ready(cx).contains(&agent) {
             return Vec::new();
         }
-        if !akyba_core::accounts::can_add(agent) {
+        if !akyba_core::agents::accounts::can_add(agent) {
             let row = Row::new(
                 Section::Agents,
                 "One account",
@@ -901,7 +901,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Row {
         use crate::accounts::Login;
-        let main = account.id == akyba_core::accounts::MAIN;
+        let main = account.id == akyba_core::agents::accounts::MAIN;
         let is_default = account.id == crate::accounts::default_for(agent, settings);
         let several = crate::accounts::of(agent, settings).len() > 1;
         let login = crate::accounts::login(agent, &account.id, cx);

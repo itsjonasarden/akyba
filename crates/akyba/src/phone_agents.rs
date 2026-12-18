@@ -39,8 +39,9 @@ pub fn pane_status(session: &SessionFile) -> Status {
         SessionFile::Claude(transcript) => status::status(kept(transcript), tail_model(transcript).as_deref()),
         SessionFile::Antigravity(transcript) => status::status(None, tail_model(transcript).as_deref()),
         SessionFile::Codex(id) => {
-            let rollout =
-                akyba_core::agents::Agent::Codex.home().and_then(|home| akyba_core::codex_sessions::rollout(&home, id));
+            let rollout = akyba_core::agents::Agent::Codex
+                .home()
+                .and_then(|home| akyba_core::agents::codex_sessions::rollout(&home, id));
             status::status(None, rollout.and_then(|rollout| tail_model(&rollout)).as_deref())
         }
     }

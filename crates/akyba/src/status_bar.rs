@@ -194,7 +194,7 @@ impl StatusBar {
             let shown = match (&focused, &on) {
                 (Some((focused, account)), _) if *focused == agent => account.clone(),
                 // Another Mac's default is its own: its main account, else the first.
-                (_, Some(_)) => akyba_core::accounts::MAIN.to_owned(),
+                (_, Some(_)) => akyba_core::agents::accounts::MAIN.to_owned(),
                 _ => crate::accounts::default_for(agent, &settings),
             };
             let shown = mine

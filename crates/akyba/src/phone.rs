@@ -606,7 +606,7 @@ struct StatsWatch {
 /// What pushes remember: each pane's state when last looked at, and each phone's Live Activity.
 #[derive(Default)]
 struct Pushes {
-    before: HashMap<String, akyba_core::agent_state::AgentState>,
+    before: HashMap<String, akyba_core::agents::state::AgentState>,
     pacers: HashMap<String, push::Pacer>,
     /// Phones whose Live Activity this Mac started while the app was closed, until the app
     /// registers the activity's own handle.
@@ -827,7 +827,7 @@ impl Phones {
                 attempts(Rc::clone(&self.server), client, repo, Some((stem, number)), cx);
             }
             FromPhone::SaveAutomation { automation } => {
-                let save = move |book: &mut akyba_core::routines::Book| match book
+                let save = move |book: &mut akyba_core::agents::routines::Book| match book
                     .routines
                     .iter_mut()
                     .find(|known| known.id == automation.id)
@@ -838,7 +838,7 @@ impl Phones {
                 automation_book(Rc::clone(&self.server), client, Some(Box::new(save)), cx);
             }
             FromPhone::DeleteAutomation { id } => {
-                let delete = move |book: &mut akyba_core::routines::Book| {
+                let delete = move |book: &mut akyba_core::agents::routines::Book| {
                     book.routines.retain(|known| known.id != id);
                     book.runs.retain(|run| run.routine != id);
                 };
@@ -1820,7 +1820,7 @@ fn list_json(cx: &App) -> Option<String> {
 /// approve, an older plugin, a subagent asking after the turn ended), that question and its answers.
 fn waiting_for(pane: &PhonePane, cx: &App) -> Option<protocol::Waiting> {
     let screen = pane.view.read(cx).terminal().screen_text();
-    let needs_you = pane.view.read(cx).state == akyba_core::agent_state::AgentState::NeedsYou;
+    let needs_you = pane.view.read(cx).state == akyba_core::agents::state::AgentState::NeedsYou;
     protocol::Waiting::for_pane(pane.waiting.as_ref(), needs_you, &screen)
 }
 
@@ -2139,7 +2139,7 @@ fn automations(server: Rc<Server>, client: ClientId, pause: Option<(String, bool
 }
 
 /// The automations as a phone lists them, each with its newest run and the pane that run opened.
-fn automation_rows(book: &akyba_core::routines::Book, cx: &App) -> Vec<protocol::AutomationRow> {
+fn automation_rows(book: &akyba_core::agents::routines::Book, cx: &App) -> Vec<protocol::AutomationRow> {
     let now = crate::worktrees_view::now();
     let open = workspace::all();
     book.routines
@@ -2161,7 +2161,7 @@ fn automation_rows(book: &akyba_core::routines::Book, cx: &App) -> Vec<protocol:
                 agent: protocol::agent_name(routine.agent),
                 on: routine.on,
                 fresh_worktree: routine.fresh_worktree,
-                next: routine.on.then(|| akyba_core::routines::next_time(routine, now)).flatten(),
+                next: routine.on.then(|| akyba_core::agents::routines::next_time(routine, now)).flatten(),
                 last,
             }
         })
@@ -2595,7 +2595,7 @@ fn is_about_files(message: &FromPhone) -> bool {
 fn attempts(server: Rc<Server>, client: ClientId, repo: String, keep: Option<(String, usize)>, cx: &mut App) {
     cx.spawn(async move |cx| {
         let folder = PathBuf::from(&repo);
-        let read = cx.background_spawn(async move { akyba_core::best_of::read(&folder) }).await;
+        let read = cx.background_spawn(async move { akyba_core::agents::best_of::read(&folder) }).await;
         if let Some((stem, number)) = keep {
             let others: Vec<akyba_core::worktrees::Worktree> = read
                 .iter()
@@ -2623,7 +2623,7 @@ fn attempts(server: Rc<Server>, client: ClientId, repo: String, keep: Option<(St
 }
 
 /// A change to the automations, made off the main thread.
-type BookChange = Box<dyn FnOnce(&mut akyba_core::routines::Book) + Send>;
+type BookChange = Box<dyn FnOnce(&mut akyba_core::agents::routines::Book) + Send>;
 
 /// Sends a client every automation with its runs, after `change` when there is one (Machines).
 fn automation_book(server: Rc<Server>, client: ClientId, change: Option<BookChange>, cx: &mut App) {
@@ -2674,13 +2674,13 @@ fn automation_book(server: Rc<Server>, client: ClientId, change: Option<BookChan
 /// Sends a client this Mac's plans' usage, at once and again each time it changes (Machines).
 fn watch_usage(server: Rc<Server>, client: ClientId, cx: &mut App) -> Task<()> {
     cx.spawn(async move |cx| {
-        let mut last: Option<Vec<akyba_core::usage::Plan>> = None;
+        let mut last: Option<Vec<akyba_core::agents::usage::Plan>> = None;
         loop {
             let plans = cx.update(|cx| {
                 let settings = crate::settings::load();
                 crate::usage::plans(&settings, cx)
                     .into_iter()
-                    .map(|plan| akyba_core::usage::Plan {
+                    .map(|plan| akyba_core::agents::usage::Plan {
                         agent: protocol::agent_name(plan.agent).to_owned(),
                         account: plan.account,
                         name: plan.name,

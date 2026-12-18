@@ -2,7 +2,7 @@
 //! page holds and what it says, from what the app knows: whether this Mac is connected, the Macs
 //! found to add, who asks to be let in, and every device linked or allowed, each once.
 
-use crate::agent_state::AgentState;
+use crate::agents::state::AgentState;
 use crate::phone::pairing::DeviceKind;
 
 /// What a device is, for its icon.

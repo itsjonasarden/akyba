@@ -7,8 +7,8 @@ use chrono::{DateTime, TimeZone};
 use serde::{Deserialize, Serialize};
 
 use crate::agents::Agent;
+use crate::agents::usage::Limit;
 use crate::identity::Identity;
-use crate::usage::Limit;
 
 /// Where an account nearing a limit is worth a word: once nearly used, once almost gone.
 pub const NEAR_AT: [u8; 2] = [90, 95];
@@ -51,7 +51,7 @@ pub fn on_screen(screen: &[String]) -> Option<Hit> {
 /// wait for limit to reset"): it waits for an answer, whatever it last reported it was doing.
 #[must_use]
 pub fn menu_on_screen(screen: &[String]) -> bool {
-    crate::choices::bottom(screen, LIMIT_LINES)
+    crate::agents::choices::bottom(screen, LIMIT_LINES)
         .iter()
         .any(|line| line.to_lowercase().contains("stop and wait for limit to reset"))
 }
@@ -510,7 +510,7 @@ pub fn said(from: &str, limit: &str, used: Option<u8>, resets: Option<&str>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::accounts::MAIN;
+    use crate::agents::accounts::MAIN;
 
     const NOW: i64 = 1_792_410_000;
 

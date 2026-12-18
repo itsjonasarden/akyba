@@ -15,7 +15,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::agent_state::AgentState;
+use crate::agents::state::AgentState;
 
 /// Where a phone's pushes go, as it registered them: the relay's handles and its key.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

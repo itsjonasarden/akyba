@@ -541,7 +541,7 @@ impl Workspace {
                 (group, name, states)
             })
             .collect();
-        let digits = akyba_core::agent_state::count_digits(groups.iter().map(|(_, _, states)| states.as_slice()));
+        let digits = akyba_core::agents::state::count_digits(groups.iter().map(|(_, _, states)| states.as_slice()));
         let count = groups.len();
         for (index, (group, name, states)) in groups.into_iter().enumerate() {
             let ungrouped = group.is_none();

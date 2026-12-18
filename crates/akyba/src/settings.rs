@@ -87,7 +87,7 @@ pub struct Settings {
     pub agent: Option<Agent>,
     /// How panes with an agent show it: its terminal, or its conversation formatted. Missing in
     /// settings from before there was a choice: the terminal, so nothing changes for anyone.
-    pub pane_view: akyba_core::conversation_view::PaneView,
+    pub pane_view: akyba_core::agents::conversation::PaneView,
     /// Codex shows its status line (model, folder, branch, context, limits) in the sessions Akyba
     /// starts.
     pub codex_status_line: bool,
@@ -104,7 +104,7 @@ pub struct Settings {
     /// What starts each agent: its own name, or the person's alias for it (`cdsk`).
     pub agent_commands: AgentCommands,
     /// Logins added besides each agent's own (Settings → Agents), in the order added.
-    pub accounts: Vec<akyba_core::accounts::Account>,
+    pub accounts: Vec<akyba_core::agents::accounts::Account>,
     /// The account each agent's new panes start on, by its id; missing, the main one.
     pub default_accounts: std::collections::HashMap<Agent, String>,
     /// What each agent's main account is called, once renamed ("Personal"); missing, "Main".
@@ -356,7 +356,7 @@ impl Default for Settings {
             phone: false,
             panels: Panels::default(),
             agent: None,
-            pane_view: akyba_core::conversation_view::PaneView::Terminal,
+            pane_view: akyba_core::agents::conversation::PaneView::Terminal,
             codex_status_line: false,
             switch_at_limit: true,
             antigravity_simulator_tools: true,

@@ -1,5 +1,5 @@
 //! What the agent is told: for the focused pane's folder, everything its agent is given, found as
-//! that agent finds it (`akyba_core::instructions`): Claude Code's instruction files, rules and the
+//! that agent finds it (`akyba_core::agents::instructions`): Claude Code's instruction files, rules and the
 //! files they're for, skills, commands, subagents, hooks and MCP servers; Codex's `AGENTS.md` files
 //! and skills. Long instruction files
 //! get a word, and anything said in more than one file is listed first. Each opens in the editor.
@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use akyba_core::agents::Agent;
-use akyba_core::instructions::{self, Kind, Repeat, Source};
+use akyba_core::agents::instructions::{self, Kind, Repeat, Source};
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
@@ -31,7 +31,7 @@ pub fn open(
     cx: &mut App,
 ) {
     let sources = match agent {
-        Agent::Claude => instructions::gather(&checkout, folder, akyba_core::prompts::claude_home().as_deref()),
+        Agent::Claude => instructions::gather(&checkout, folder, akyba_core::agents::prompts::claude_home().as_deref()),
         Agent::Codex => {
             let user_home = std::env::var_os("HOME").map(PathBuf::from);
             instructions::gather_codex(&checkout, folder, Agent::Codex.home().as_deref(), user_home.as_deref())

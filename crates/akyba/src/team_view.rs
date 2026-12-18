@@ -1,9 +1,9 @@
 //! A pane's agent team (its Team chip): who's in it, the shared task list with who has each task,
 //! and the messages they've sent each other, oldest first. Read again every few seconds while open,
-//! from what Claude Code writes (`akyba_core::teams`).
+//! from what Claude Code writes (`akyba_core::agents::teams`).
 
+use akyba_core::agents::teams::{Message, Task};
 use akyba_core::layout::TabId;
-use akyba_core::teams::{Message, Task};
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{

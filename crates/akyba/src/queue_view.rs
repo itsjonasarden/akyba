@@ -5,10 +5,10 @@
 //! so the pane stays the truth. An answer that says no also goes to the pane, to say why. Without
 //! answers on its screen, a permission falls back to Deny and Allow.
 
-use akyba_core::agent_state::AgentState;
-use akyba_core::choices::Choice;
+use akyba_core::agents::choices::Choice;
+use akyba_core::agents::state::AgentState;
+use akyba_core::agents::waiting::Waiting;
 use akyba_core::layout::TabId;
-use akyba_core::waiting::Waiting;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{

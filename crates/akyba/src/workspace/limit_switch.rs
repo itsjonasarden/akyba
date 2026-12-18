@@ -1,11 +1,11 @@
 //! Agents that stopped at their account's limit, carrying on by themselves in another account, in the
 //! same pane: noticing it, reading the plans, quitting the agent and resuming its session there, and
-//! telling the person. What's to become of each is `akyba_core::limit_switch`'s to say.
+//! telling the person. What's to become of each is `akyba_core::agents::limit_switch`'s to say.
 //!
 //! The agent that stopped has to quit first. Two of them would write one session file, and Claude
 //! Code, left open, goes on by itself when its limit resets.
 
-use akyba_core::limit_switch::{self, Decision, Moved, Open, Spent, Stay, Stop, Wait};
+use akyba_core::agents::limit_switch::{self, Decision, Moved, Open, Spent, Stay, Stop, Wait};
 use gpui_kit::{App, AsyncApp, Global};
 
 use super::*;
@@ -197,7 +197,7 @@ impl Workspace {
         let Some((agent, _)) = self.sessions.get(&tab).filter(|_| hit.plan) else { return false };
         let stop = Stop {
             agent: *agent,
-            account: self.accounts.get(&tab).cloned().unwrap_or_else(|| akyba_core::accounts::MAIN.to_owned()),
+            account: self.accounts.get(&tab).cloned().unwrap_or_else(|| akyba_core::agents::accounts::MAIN.to_owned()),
             hit,
             at: crate::usage::unix_now(),
             session: true,
@@ -304,7 +304,7 @@ impl Workspace {
         else {
             return;
         };
-        let variable = akyba_core::accounts::variable(agent);
+        let variable = akyba_core::agents::accounts::variable(agent);
         let Some(variable) = variable.filter(|_| session::resume_command(agent, &session).is_some()) else { return };
         let moved = Moved {
             from: crate::limits::called(agent, &stop.account, &self.settings),
@@ -319,7 +319,7 @@ impl Workspace {
         let command = crate::agent_choice::as_typed(&command, cx);
         let folder = crate::accounts::folder(agent, &account, &self.settings);
         let shell = std::env::var("SHELL").unwrap_or_default();
-        let command = akyba_core::accounts::moved(&command, variable, folder.as_deref(), &shell);
+        let command = akyba_core::agents::accounts::moved(&command, variable, folder.as_deref(), &shell);
         let (_, furnish) = crate::accounts::prepare("", agent, &account, &self.settings);
         cx.spawn(async move |this, cx| {
             let quit = quit_agent(&view, cx).await;

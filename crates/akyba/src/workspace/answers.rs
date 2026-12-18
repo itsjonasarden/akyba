@@ -15,7 +15,7 @@ impl Workspace {
                 }
                 // The answers the agent offers, read off its screen, while it waits for one.
                 let choices = if view.state == AgentState::NeedsYou {
-                    akyba_core::choices::choices(&view.terminal().screen_text())
+                    akyba_core::agents::choices::choices(&view.terminal().screen_text())
                 } else {
                     Vec::new()
                 };
@@ -50,7 +50,7 @@ impl Workspace {
                             waiting
                                 .choices
                                 .iter()
-                                .map(|choice| akyba_core::choices::Choice {
+                                .map(|choice| akyba_core::agents::choices::Choice {
                                     key: choice.key.clone(),
                                     label: choice.label.clone(),
                                     moves: None,
@@ -236,7 +236,7 @@ impl Workspace {
         let Some(view) = self.terminals.get(&tab).cloned() else { return false };
         let waiting = view.read(cx).state == AgentState::NeedsYou;
         let screen = view.read(cx).terminal().screen_text();
-        let Some(choice) = akyba_core::choices::offered(&screen, waiting, key) else { return false };
+        let Some(choice) = akyba_core::agents::choices::offered(&screen, waiting, key) else { return false };
         view.update(cx, |view, _| view.write(choice.bytes()));
         self.waits.remove(&tab);
         cx.notify();
@@ -252,12 +252,17 @@ impl Workspace {
     }
 
     /// What a pane in conversation mode asks of you under its conversation, as phones see it.
-    pub fn conversation_ask(&self, tab: TabId, cx: &gpui_kit::App) -> akyba_core::conversation_view::Ask {
-        use akyba_core::conversation_view::Ask;
+    pub fn conversation_ask(&self, tab: TabId, cx: &gpui_kit::App) -> akyba_core::agents::conversation::Ask {
+        use akyba_core::agents::conversation::Ask;
         let Some(view) = self.terminals.get(&tab) else { return Ask::Nothing };
         let view = view.read(cx);
         let (needs_you, failed) = (view.state == AgentState::NeedsYou, view.state == AgentState::Error);
-        akyba_core::conversation_view::ask_for(self.waits.get(&tab), needs_you, failed, &view.terminal().screen_text())
+        akyba_core::agents::conversation::ask_for(
+            self.waits.get(&tab),
+            needs_you,
+            failed,
+            &view.terminal().screen_text(),
+        )
     }
 
     /// Switches a pane with an agent between its terminal and its conversation (its ⋯, ⌥⌘T), and

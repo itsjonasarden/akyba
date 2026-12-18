@@ -11,7 +11,7 @@
 use std::time::Duration;
 
 use crate::agents::Agent;
-use crate::limits::{self, Hit, NEAR_AT, Standing};
+use crate::agents::limits::{self, Hit, NEAR_AT, Standing};
 
 /// How long a reading of the plans is waited for after an agent stopped. They take a few seconds.
 const READ_WITHIN: i64 = 60;
@@ -294,9 +294,9 @@ pub fn told(moved: &[(String, Moved)]) -> Option<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::accounts::MAIN;
+    use crate::agents::accounts::MAIN;
+    use crate::agents::usage::Limit;
     use crate::identity::Identity;
-    use crate::usage::Limit;
 
     const NOW: i64 = 1_797_000_000;
     const DAY: i64 = 86_400;

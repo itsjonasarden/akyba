@@ -1,12 +1,12 @@
 //! The accounts each agent can start on (Settings → Agents): the agent's own login, the main
-//! account, and the ones added in Akyba (`akyba_core::accounts`). Which ones there are and their
+//! account, and the ones added in Akyba (`akyba_core::agents::accounts`). Which ones there are and their
 //! names are settings; who each is logged in as is asked of the agents, off the main thread.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use akyba_core::accounts::{self, Account, MAIN};
 use akyba_core::agents::Agent;
+use akyba_core::agents::accounts::{self, Account, MAIN};
 use akyba_core::identity::{self, Identity, Unread};
 use gpui_kit::{App, AppContext as _, Global};
 
@@ -295,7 +295,7 @@ pub fn read_identity(agent: Agent, folder: Option<&std::path::Path>, path: &str)
             Some(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             _ => Err(Unread),
         },
-        Agent::Codex => akyba_core::codex_usage::who(path, folder),
+        Agent::Codex => akyba_core::agents::codex_usage::who(path, folder),
         Agent::Antigravity => Ok(None),
     }
 }

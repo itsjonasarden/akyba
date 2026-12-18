@@ -3,6 +3,28 @@
 //! the program, how it starts with a first message, how a session resumes, where it keeps its
 //! sessions. Which of them a Mac has is found, not set: on the login `PATH`, and logged in.
 
+pub mod accounts;
+pub mod activity;
+pub mod antigravity_sessions;
+pub mod antigravity_usage;
+pub mod best_of;
+pub mod choices;
+pub mod codex_sessions;
+pub mod codex_usage;
+pub mod conversation;
+pub mod instructions;
+pub mod limit_switch;
+pub mod limits;
+pub mod past_sessions;
+pub mod prompts;
+pub mod routines;
+pub mod session_name;
+pub mod session_usage;
+pub mod state;
+pub mod teams;
+pub mod usage;
+pub mod waiting;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

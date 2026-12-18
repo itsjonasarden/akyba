@@ -6,32 +6,32 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use akyba_bridge::{Bridge, HookCall};
-use akyba_core::agent_state::{AgentState, tab_title};
 use akyba_core::agents::Agent;
-use akyba_core::best_of;
+use akyba_core::agents::best_of;
+use akyba_core::agents::conversation::PaneView;
+use akyba_core::agents::limits::{self, Choice as CarryOn};
+use akyba_core::agents::routines::Routine;
+use akyba_core::agents::session_name::rename_for_prompt;
+use akyba_core::agents::session_usage::{self, Tally, Tokens};
+use akyba_core::agents::state::{AgentState, tab_title};
+use akyba_core::agents::teams::{self, Team};
+use akyba_core::agents::usage::Limit;
+use akyba_core::agents::waiting::{self, Waiting};
 use akyba_core::checks;
-use akyba_core::conversation_view::PaneView;
 use akyba_core::git;
 use akyba_core::grid_scroll::{self, Side, Span};
 use akyba_core::identity::Identity;
 use akyba_core::layout::{Cell, CellId, Direction, Layout, RowId, TabId};
-use akyba_core::limits::{self, Choice as CarryOn};
 use akyba_core::multi_repo;
 use akyba_core::overlap;
 use akyba_core::phone::simulators::Simulator;
 use akyba_core::ports;
 use akyba_core::pull_request::{self, ChecksState, PrState, PullRequest, ReviewNotes};
 use akyba_core::recipe::{self, Source};
-use akyba_core::routines::Routine;
 use akyba_core::servers::{self, Server, Service};
-use akyba_core::session_name::rename_for_prompt;
-use akyba_core::session_usage::{self, Tally, Tokens};
 use akyba_core::shared_env;
 use akyba_core::snapshot::{self, Snapshot};
-use akyba_core::teams::{self, Team};
 use akyba_core::tracker::{Choice, Scope, Ticket};
-use akyba_core::usage::Limit;
-use akyba_core::waiting::{self, Waiting};
 use akyba_core::worktree_include;
 use akyba_core::worktrees::Worktree;
 use akyba_design::{color, radius, shadow, space};
@@ -252,7 +252,7 @@ pub struct LimitOffer {
     /// When it starts again, for "It resets …", when that's known.
     pub resets: Option<String>,
     resets_at: Option<i64>,
-    /// Who can carry on (`akyba_core::limits::who_can`): the same agent's other accounts first,
+    /// Who can carry on (`akyba_core::agents::limits::who_can`): the same agent's other accounts first,
     /// then other agents. Empty when none can: the strip then only says what happened.
     pub to: Vec<CarryOn>,
 }
@@ -654,7 +654,7 @@ pub struct Workspace {
     /// When Akyba started (or found) a tab's agent, in Unix seconds: a Codex session that began in
     /// its folder since then is its own.
     started_at: HashMap<TabId, i64>,
-    /// The account each tab's agent was started on, by its id (`akyba_core::accounts::MAIN` for the
+    /// The account each tab's agent was started on, by its id (`akyba_core::agents::accounts::MAIN` for the
     /// agent's own login).
     accounts: HashMap<TabId, String>,
     /// The account New agent picked for the next start of that agent, used up by it.
@@ -670,7 +670,7 @@ pub struct Workspace {
     limit_offers: LimitOffers,
     limit_moves: limit_switch::LimitMoves,
     /// What each pane last called you about, so it notifies once per change.
-    called: HashMap<TabId, akyba_core::agent_state::Called>,
+    called: HashMap<TabId, akyba_core::agents::state::Called>,
     /// Accounts being logged in, each in its own pane, by agent and account id.
     pub logging_in: HashMap<(Agent, String), TabId>,
     /// The account a login just landed for: its row in Settings says so, for a minute.
@@ -1006,7 +1006,7 @@ fn state_summary(states: &[AgentState], digits: usize, cx: &gpui_kit::App) -> gp
     #[expect(clippy::cast_precision_loss, reason = "a count has a few digits")]
     let slot = chrome::digit_width(text::META, cx) * digits as f32;
     div().flex().items_center().gap(len(space::SPACE_3)).children(
-        akyba_core::agent_state::group_counts(states).into_iter().map(|(state, count)| {
+        akyba_core::agents::state::group_counts(states).into_iter().map(|(state, count)| {
             div().flex().items_center().gap(len(space::SPACE_2)).child(chrome::state_mark(state)).child(
                 div()
                     .flex_none()
@@ -2399,7 +2399,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let teams = cx
                 .background_spawn(async move {
-                    let Some(home) = akyba_core::prompts::claude_home() else { return HashMap::new() };
+                    let Some(home) = akyba_core::agents::prompts::claude_home() else { return HashMap::new() };
                     sessions
                         .into_iter()
                         .filter_map(|(tab, session)| Some((tab, teams::for_session(&home, &session)?)))

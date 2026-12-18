@@ -12,7 +12,7 @@ use std::time::SystemTime;
 use serde_json::Value;
 
 use crate::agents::Agent;
-use crate::past_sessions::Session;
+use crate::agents::past_sessions::Session;
 
 /// How much of a session's prompts is kept to search, as for Claude Code's.
 const KEPT: usize = 16_000;

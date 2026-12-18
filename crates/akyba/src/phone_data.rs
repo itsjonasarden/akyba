@@ -96,7 +96,7 @@ pub(crate) fn conversation_file(session: &SessionFile) -> Option<(PathBuf, Agent
         SessionFile::Antigravity(path) => Some((path.clone(), Agent::Antigravity)),
         SessionFile::Codex(id) => Agent::Codex
             .home()
-            .and_then(|home| akyba_core::codex_sessions::rollout(&home, id))
+            .and_then(|home| akyba_core::agents::codex_sessions::rollout(&home, id))
             .map(|path| (path, Agent::Codex)),
     }
 }

@@ -340,9 +340,10 @@ impl Workspace {
             // An account removed since (an automation's, a restored pane's) starts on the default.
             let known = |id: &String| crate::accounts::of(agent, &self.settings).iter().any(|choice| &choice.id == id);
             let account = account.filter(known).unwrap_or_else(|| self.next_account(agent));
-            if let (Some(folder), Some(variable)) =
-                (crate::accounts::folder(agent, &account, &self.settings), akyba_core::accounts::variable(agent))
-            {
+            if let (Some(folder), Some(variable)) = (
+                crate::accounts::folder(agent, &account, &self.settings),
+                akyba_core::agents::accounts::variable(agent),
+            ) {
                 env.push((variable.into(), folder.display().to_string()));
             }
             self.pane_accounts.insert(tab, (agent, account));
@@ -438,7 +439,8 @@ impl Workspace {
             // A session to resume resumes on the account it ran on.
             let agent = saved_tab.agent.unwrap_or(Agent::Claude);
             if saved_tab.session.is_some() {
-                let account = saved_tab.account.clone().unwrap_or_else(|| akyba_core::accounts::MAIN.to_owned());
+                let account =
+                    saved_tab.account.clone().unwrap_or_else(|| akyba_core::agents::accounts::MAIN.to_owned());
                 self.opening_for = Some((agent, Some(account)));
             }
             let Some(tab) = self.spawn_terminal(&cwd, window, cx) else { continue };
@@ -582,7 +584,7 @@ impl Workspace {
             TerminalViewEvent::Notified(text) => {
                 // Codex says what it waits for this way (with Akyba's profile).
                 if self.agent_in(tab) == Some(Agent::Codex) {
-                    self.waits.insert(tab, akyba_core::waiting::from_codex_notification(text));
+                    self.waits.insert(tab, akyba_core::agents::waiting::from_codex_notification(text));
                     cx.notify();
                 }
             }
@@ -672,14 +674,15 @@ impl Workspace {
         }
         let Some(since) = self.started_at.remove(&tab) else { return };
         // On an account with sessions of its own, they're in its folder.
-        let account = self.accounts.get(&tab).cloned().unwrap_or_else(|| akyba_core::accounts::MAIN.to_owned());
+        let account = self.accounts.get(&tab).cloned().unwrap_or_else(|| akyba_core::agents::accounts::MAIN.to_owned());
         let Some(home) = crate::accounts::sessions_home(Agent::Codex, &account, &self.settings) else { return };
         let Some(folder) = self.terminals.get(&tab).map(|view| view.read(cx).cwd.clone()) else { return };
         cx.spawn(async move |this, cx| {
             // Codex writes the session's first line as it starts; give it a moment.
             cx.background_executor().timer(Duration::from_secs(2)).await;
-            let found =
-                cx.background_spawn(async move { akyba_core::codex_sessions::session_in(&home, &folder, since) }).await;
+            let found = cx
+                .background_spawn(async move { akyba_core::agents::codex_sessions::session_in(&home, &folder, since) })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(id) = found
                     && !this.sessions.contains_key(&tab)

@@ -89,7 +89,7 @@ fn remember_plan_limits(input: &Value, now: u64) {
 
 /// The plan's limits a status line was handed in the last few minutes, if any was, and when: the main
 /// account's, or those of the added one in `folder`.
-pub fn recent_plan_limits(folder: Option<&Path>, now: u64) -> Option<(Vec<akyba_core::usage::Limit>, i64)> {
+pub fn recent_plan_limits(folder: Option<&Path>, now: u64) -> Option<(Vec<akyba_core::agents::usage::Limit>, i64)> {
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(plan_limits_path(folder)?).ok()?).ok()?;
     let at = saved.get("at")?.as_u64()?;
     let limits = status_line::plan_limits(&saved);

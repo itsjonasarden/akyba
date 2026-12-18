@@ -18,7 +18,7 @@ use gpui_kit::{
 use akyba_core::github_repos::Gh;
 use akyba_core::onboarding::Plan;
 
-use akyba_core::conversation_view::PaneView;
+use akyba_core::agents::conversation::PaneView;
 use akyba_terminal::view::TerminalView;
 use gpui_kit::prelude::FluentBuilder as _;
 

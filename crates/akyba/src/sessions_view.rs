@@ -1,13 +1,13 @@
 //! Search sessions: every Claude Code and Codex session on this Mac, newest first, found by what you
-//! asked in it, its title, its folder or its branch (`akyba_core::past_sessions`,
-//! `akyba_core::codex_sessions`). Picking one resumes it in a new pane in its folder, with its own
+//! asked in it, its title, its folder or its branch (`akyba_core::agents::past_sessions`,
+//! `akyba_core::agents::codex_sessions`). Picking one resumes it in a new pane in its folder, with its own
 //! agent, or goes to the pane it's already open in.
 
 use std::sync::{LazyLock, Mutex};
 
 use akyba_core::agents::Agent;
+use akyba_core::agents::past_sessions::{Index, Session};
 use akyba_core::layout::TabId;
-use akyba_core::past_sessions::{Index, Session};
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -24,8 +24,8 @@ use akyba_design::text;
 
 /// The sessions read so far, kept for the next search so only changed transcripts are read again.
 static INDEX: LazyLock<Mutex<Index>> = LazyLock::new(|| Mutex::new(Index::default()));
-static CODEX_INDEX: LazyLock<Mutex<akyba_core::codex_sessions::Index>> =
-    LazyLock::new(|| Mutex::new(akyba_core::codex_sessions::Index::default()));
+static CODEX_INDEX: LazyLock<Mutex<akyba_core::agents::codex_sessions::Index>> =
+    LazyLock::new(|| Mutex::new(akyba_core::agents::codex_sessions::Index::default()));
 /// The same for each added account that keeps its sessions in a folder of its own, by its folder.
 static ACCOUNT_INDEXES: LazyLock<Mutex<std::collections::HashMap<std::path::PathBuf, AccountIndex>>> =
     LazyLock::new(Mutex::default);
@@ -33,7 +33,7 @@ static ACCOUNT_INDEXES: LazyLock<Mutex<std::collections::HashMap<std::path::Path
 /// One account folder's sessions read so far, as its agent keeps them.
 enum AccountIndex {
     Claude(Index),
-    Codex(akyba_core::codex_sessions::Index),
+    Codex(akyba_core::agents::codex_sessions::Index),
 }
 
 /// The sessions in an added account's own folder, read again where they changed, each marked
@@ -41,7 +41,7 @@ enum AccountIndex {
 fn account_sessions(agent: Agent, account: &str, folder: &std::path::Path) -> Vec<Session> {
     let mut indexes = ACCOUNT_INDEXES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let index = indexes.entry(folder.to_owned()).or_insert_with(|| match agent {
-        Agent::Codex => AccountIndex::Codex(akyba_core::codex_sessions::Index::default()),
+        Agent::Codex => AccountIndex::Codex(akyba_core::agents::codex_sessions::Index::default()),
         _ => AccountIndex::Claude(Index::default()),
     });
     let sessions = match index {
@@ -50,8 +50,8 @@ fn account_sessions(agent: Agent, account: &str, folder: &std::path::Path) -> Ve
     };
     sessions.into_iter().map(|session| Session { account: Some(account.to_owned()), ..session }).collect()
 }
-static ANTIGRAVITY_INDEX: LazyLock<Mutex<akyba_core::antigravity_sessions::Index>> =
-    LazyLock::new(|| Mutex::new(akyba_core::antigravity_sessions::Index::default()));
+static ANTIGRAVITY_INDEX: LazyLock<Mutex<akyba_core::agents::antigravity_sessions::Index>> =
+    LazyLock::new(|| Mutex::new(akyba_core::agents::antigravity_sessions::Index::default()));
 
 /// Where Akyba keeps the folder each Antigravity conversation it started ran in: Antigravity
 /// doesn't write it down, and a session is resumed there.
@@ -120,7 +120,7 @@ impl SessionsView {
         cx.spawn(async move |this, cx| {
             let sessions = cx
                 .background_spawn(async move {
-                    let home = akyba_core::prompts::claude_home();
+                    let home = akyba_core::agents::prompts::claude_home();
                     let mut index = INDEX.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     let mut sessions = home.map(|home| index.refresh(&home)).unwrap_or_default();
                     if let Some(home) = Agent::Codex.home().filter(|home| home.is_dir()) {
@@ -144,7 +144,7 @@ impl SessionsView {
                                 started_on
                                     .get(&session.id)
                                     .cloned()
-                                    .unwrap_or_else(|| akyba_core::accounts::MAIN.to_owned()),
+                                    .unwrap_or_else(|| akyba_core::agents::accounts::MAIN.to_owned()),
                             );
                         }
                     }

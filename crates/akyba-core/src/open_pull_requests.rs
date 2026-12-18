@@ -65,7 +65,7 @@ pub fn parse(json: &str) -> Vec<OpenPullRequest> {
             branch: pr.head_ref_name,
             draft: pr.is_draft,
             checks: Checks::from_rollup(&pr.status_check_rollup),
-            updated: crate::session_usage::iso_to_unix(&pr.updated_at),
+            updated: crate::agents::session_usage::iso_to_unix(&pr.updated_at),
             body: pr.body.unwrap_or_default(),
         })
         .collect()

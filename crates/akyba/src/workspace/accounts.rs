@@ -47,7 +47,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let (Some(login), Some(variable)) =
-            (akyba_core::accounts::login_command(agent), akyba_core::accounts::variable(agent))
+            (akyba_core::agents::accounts::login_command(agent), akyba_core::agents::accounts::variable(agent))
         else {
             return;
         };
@@ -55,7 +55,7 @@ impl Workspace {
         let Some(tab) = self.spawn_terminal(&project, window, cx) else { return };
         self.place_new(tab);
         let typed = match folder {
-            Some(folder) => akyba_core::accounts::with_account(login, variable, folder),
+            Some(folder) => akyba_core::agents::accounts::with_account(login, variable, folder),
             // `command`, so it isn't taken for an agent started in the pane, on its default account.
             None => format!("command {login}"),
         };
@@ -93,7 +93,7 @@ impl Workspace {
                 let (found, landed) = cx
                     .background_spawn(async move {
                         let folder = folder_now.as_deref();
-                        let found = akyba_core::accounts::logged_in_as(agent, folder, &path_now);
+                        let found = akyba_core::agents::accounts::logged_in_as(agent, folder, &path_now);
                         let another = before.is_none_or(|before| {
                             crate::accounts::read_identity(agent, folder, &path_now)
                                 .is_ok_and(|now| now.is_some_and(|now| !now.same_login(&before)))
@@ -158,7 +158,8 @@ impl Workspace {
             fake
         } else {
             let agent = self.agent_in(tab)?;
-            let account = self.accounts.get(&tab).cloned().unwrap_or_else(|| akyba_core::accounts::MAIN.to_owned());
+            let account =
+                self.accounts.get(&tab).cloned().unwrap_or_else(|| akyba_core::agents::accounts::MAIN.to_owned());
             let limits = crate::usage::limits_of(agent, &account, cx).unwrap_or_default();
             (agent, account, limits)
         };
@@ -219,7 +220,11 @@ impl Workspace {
     }
 
     /// A spike's limit: the agent, its account and the plan it ran out of.
-    pub(super) fn fake_limit(&self, tab: TabId, now: i64) -> Option<(Agent, String, Vec<akyba_core::usage::Limit>)> {
+    pub(super) fn fake_limit(
+        &self,
+        tab: TabId,
+        now: i64,
+    ) -> Option<(Agent, String, Vec<akyba_core::agents::usage::Limit>)> {
         let wanted = std::env::var("AKYBA_FAKE_LIMIT").ok().filter(|_| self.is_fake_limit(tab))?;
         let (wanted, percent) = match wanted.split_once('=') {
             Some((wanted, percent)) => (wanted, percent.parse().ok()?),
@@ -230,7 +235,8 @@ impl Workspace {
             None => (Agent::Claude, wanted),
         };
         let account = crate::accounts::of(agent, &self.settings).into_iter().find(|choice| choice.name == name)?.id;
-        let limit = akyba_core::usage::Limit { label: "Week".to_owned(), percent, resets_at: Some(now + 3 * 86_400) };
+        let limit =
+            akyba_core::agents::usage::Limit { label: "Week".to_owned(), percent, resets_at: Some(now + 3 * 86_400) };
         Some((agent, account, vec![limit]))
     }
 
@@ -254,7 +260,7 @@ impl Workspace {
     /// and so was anything put away for it.
     pub fn login_changed(&mut self, agent: Agent, account: &str, cx: &mut Context<Self>) {
         for (tab, view) in &self.terminals {
-            let on = self.accounts.get(tab).map_or(akyba_core::accounts::MAIN, String::as_str);
+            let on = self.accounts.get(tab).map_or(akyba_core::agents::accounts::MAIN, String::as_str);
             if self.agent_in(*tab) != Some(agent) || on != account {
                 continue;
             }
@@ -285,7 +291,8 @@ impl Workspace {
         let Some(to) = offer.to.iter().find(|choice| choice.id == id).cloned() else { return };
         let Some(cwd) = self.terminals.get(&tab).map(|view| view.read(cx).cwd.clone()) else { return };
         let session = self.sessions.get(&tab).filter(|(of, _)| *of == to.agent).map(|(_, id)| id.clone());
-        let command = akyba_core::accounts::carry_on(to.agent, session.as_deref(), to.resumes, settings::shell_quote);
+        let command =
+            akyba_core::agents::accounts::carry_on(to.agent, session.as_deref(), to.resumes, settings::shell_quote);
         self.dismiss_limit_offer(tab, offer.resets_at, cx);
         self.opening_for = Some((to.agent, Some(to.account.clone())));
         let Some(new) = self.spawn_terminal(&cwd, window, cx) else { return };

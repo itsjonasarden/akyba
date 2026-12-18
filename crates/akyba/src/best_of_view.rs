@@ -1,13 +1,13 @@
 //! Best of N (⇧⌘P): one task, given to two to four agents at once, each in a worktree of its own
-//! (`akyba_core::best_of`). Compare attempts lays what each one changed side by side: its files,
+//! (`akyba_core::agents::best_of`). Compare attempts lays what each one changed side by side: its files,
 //! lines and commits, and whether its agent is still at it. Keeping one archives the others, so
 //! none is lost: Worktrees can restore any of them.
 
 use std::path::{Path, PathBuf};
 
-use akyba_core::agent_state::AgentState;
 use akyba_core::agents::Agent;
-use akyba_core::best_of::{self, Outcome};
+use akyba_core::agents::best_of::{self, Outcome};
+use akyba_core::agents::state::AgentState;
 use akyba_core::layout::TabId;
 use akyba_core::worktrees;
 use akyba_design::{color, radius, space};

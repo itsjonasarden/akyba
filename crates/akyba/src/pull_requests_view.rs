@@ -40,12 +40,12 @@ enum Listed {
 /// agent it is.
 #[derive(Clone)]
 enum Working {
-    Here(akyba_core::layout::TabId, akyba_core::agent_state::AgentState, Option<Agent>),
-    There(String, akyba_core::agent_state::AgentState, Option<Agent>),
+    Here(akyba_core::layout::TabId, akyba_core::agents::state::AgentState, Option<Agent>),
+    There(String, akyba_core::agents::state::AgentState, Option<Agent>),
 }
 
 impl Working {
-    fn state(&self) -> (akyba_core::agent_state::AgentState, Option<Agent>) {
+    fn state(&self) -> (akyba_core::agents::state::AgentState, Option<Agent>) {
         match self {
             Self::Here(_, state, agent) | Self::There(_, state, agent) => (*state, *agent),
         }
@@ -205,8 +205,8 @@ fn checks_mark(pr: &OpenPullRequest) -> Option<gpui_kit::AnyElement> {
 }
 
 /// Who works on a pull request and how it's doing, in words: "Claude Code needs you".
-fn working_words(agent: Option<Agent>, state: akyba_core::agent_state::AgentState) -> String {
-    use akyba_core::agent_state::AgentState;
+fn working_words(agent: Option<Agent>, state: akyba_core::agents::state::AgentState) -> String {
+    use akyba_core::agents::state::AgentState;
     let who = agent.map_or("Its agent", Agent::name);
     match state {
         AgentState::NeedsYou => format!("{who} needs you"),

@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use super::changes::{ChangedFile, Hunk};
 use super::conversation::Turn;
-use crate::agent_state::AgentState;
 use crate::agents::Agent;
-use crate::waiting;
+use crate::agents::state::AgentState;
+use crate::agents::waiting;
 
 /// What a phone asks. Serialised too, by another Mac's Akyba linking to this one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -316,7 +316,7 @@ pub enum FromPhone {
     /// Every automation with its runs, as the Mac keeps them (Machines).
     AutomationBook,
     /// Adds an automation, or replaces the one with its id: the Mac's own shape, schedule and all.
-    SaveAutomation { automation: crate::routines::Routine },
+    SaveAutomation { automation: crate::agents::routines::Routine },
     /// Deletes an automation and its runs, by its id.
     DeleteAutomation { id: String },
     /// What a Changes list reads of a root; with `branch`, the branch's patch too.
@@ -539,15 +539,15 @@ pub enum ToPhone {
         text: Option<String>,
     },
     /// A repo's attempts, grouped by task, each with what it changed.
-    Attempts { repo: String, groups: Vec<crate::best_of::Attempts> },
+    Attempts { repo: String, groups: Vec<crate::agents::best_of::Attempts> },
     /// Each account's plan and how much of each limit is used: at once on `usage`, again when it
     /// changes.
-    Usage { plans: Vec<crate::usage::Plan> },
+    Usage { plans: Vec<crate::agents::usage::Plan> },
     /// Every automation with its newest runs, as the Mac keeps them; again after each change.
     /// `described` is each one's schedule in the Mac's words, by its id, for a Mac that can't read
     /// the schedule's shape; `open` is the pane its last run still has open, by its id.
     AutomationBook {
-        book: crate::routines::Book,
+        book: crate::agents::routines::Book,
         described: std::collections::HashMap<String, String>,
         open: std::collections::HashMap<String, String>,
     },
@@ -859,8 +859,8 @@ pub struct CarryOn {
     pub new: bool,
 }
 
-impl From<crate::limits::Choice> for CarryOn {
-    fn from(choice: crate::limits::Choice) -> Self {
+impl From<crate::agents::limits::Choice> for CarryOn {
+    fn from(choice: crate::agents::limits::Choice) -> Self {
         Self { id: choice.id, name: choice.name, new: !choice.resumes }
     }
 }
@@ -1007,7 +1007,7 @@ impl Waiting {
     #[must_use]
     pub fn with_choices(mut self, screen: &[String]) -> Self {
         if matches!(self.kind, "permission" | "question") {
-            self.choices = crate::choices::choices(screen)
+            self.choices = crate::agents::choices::choices(screen)
                 .into_iter()
                 .map(|choice| Choice { key: choice.key, label: choice.label })
                 .collect();
@@ -1025,11 +1025,11 @@ impl Waiting {
         // (a subagent's permission, after the main agent's turn ended): the screen says what.
         let stale = needs_you
             && matches!(waiting, Some(waiting::Waiting::Done(_) | waiting::Waiting::Failed(_)))
-            && crate::choices::selector(screen).is_some();
+            && crate::agents::choices::selector(screen).is_some();
         if let Some(waiting) = waiting.filter(|_| !stale) {
             return Some(Self::of(waiting).with_choices(screen));
         }
-        let (question, choices) = crate::choices::selector(screen)?;
+        let (question, choices) = crate::agents::choices::selector(screen)?;
         Some(Self {
             kind: "question",
             text: question,
@@ -1134,17 +1134,17 @@ mod tests {
             main: false,
             missing: false,
         };
-        let groups = vec![crate::best_of::Attempts {
-            group: crate::best_of::Group { stem: "add-retries".into(), attempts: vec![(1, worktree)] },
-            outcomes: vec![crate::best_of::Outcome {
-                files: vec![crate::best_of::FileChange { path: "src/a.ts".into(), added: 3, removed: 1 }],
+        let groups = vec![crate::agents::best_of::Attempts {
+            group: crate::agents::best_of::Group { stem: "add-retries".into(), attempts: vec![(1, worktree)] },
+            outcomes: vec![crate::agents::best_of::Outcome {
+                files: vec![crate::agents::best_of::FileChange { path: "src/a.ts".into(), added: 3, removed: 1 }],
                 commits: 1,
             }],
         }];
         let sent = serde_json::to_value(ToPhone::Attempts { repo: "/code/acme-api".into(), groups: groups.clone() })
             .expect("serialises");
         assert_eq!(
-            serde_json::from_value::<Vec<crate::best_of::Attempts>>(sent["groups"].clone()).expect("back"),
+            serde_json::from_value::<Vec<crate::agents::best_of::Attempts>>(sent["groups"].clone()).expect("back"),
             groups
         );
     }
@@ -1153,11 +1153,15 @@ mod tests {
     fn carries_a_macs_plans() {
         let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
         assert_eq!(read(r#"{"type":"usage","watch":true}"#), Some(FromPhone::Usage { watch: true }));
-        let plans = vec![crate::usage::Plan {
+        let plans = vec![crate::agents::usage::Plan {
             agent: "claude".into(),
             account: "main".into(),
             name: None,
-            limits: vec![crate::usage::Limit { label: "Session".into(), percent: 42., resets_at: Some(1_797_000_000) }],
+            limits: vec![crate::agents::usage::Limit {
+                label: "Session".into(),
+                percent: 42.,
+                resets_at: Some(1_797_000_000),
+            }],
         }];
         let sent = serde_json::to_string(&ToPhone::Usage { plans }).expect("serialises");
         assert_eq!(
@@ -1179,7 +1183,7 @@ mod tests {
             Some(FromPhone::DeleteAutomation { id: "r1".into() })
         );
         assert_eq!(read(r#"{"type":"automation_book"}"#), Some(FromPhone::AutomationBook));
-        let book = crate::routines::Book { routines: vec![automation], ..Default::default() };
+        let book = crate::agents::routines::Book { routines: vec![automation], ..Default::default() };
         let sent = serde_json::to_string(&ToPhone::AutomationBook {
             book: book.clone(),
             described: std::collections::HashMap::new(),
@@ -1188,7 +1192,10 @@ mod tests {
         .expect("serialises");
         let back: serde_json::Value = serde_json::from_str(&sent).expect("json");
         assert_eq!(back["type"], "automation_book");
-        assert_eq!(serde_json::from_value::<crate::routines::Book>(back["book"].clone()).expect("a book"), book);
+        assert_eq!(
+            serde_json::from_value::<crate::agents::routines::Book>(back["book"].clone()).expect("a book"),
+            book
+        );
     }
 
     #[test]
