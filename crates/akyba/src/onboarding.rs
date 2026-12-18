@@ -381,7 +381,7 @@ impl Setup {
                 .child(
                     div()
                         .text_scale(text::LABEL)
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(theme::weight(text::LABEL))
                         .text_color(theme::color(color::INK))
                         .child(view.name()),
                 )
@@ -562,7 +562,7 @@ fn repository_row(project: &Path) -> gpui_kit::Div {
                 .child(
                     div()
                         .text_scale(text::LABEL)
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(theme::weight(text::LABEL))
                         .text_color(theme::color(color::INK))
                         .child(name),
                 )
@@ -635,7 +635,7 @@ impl Render for Setup {
                                 div()
                                     .text_scale(text::TITLE)
                                     .line_height(px(text::TITLE.line_height))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme::color(color::INK))
                                     .child(title),
                             )
@@ -743,7 +743,7 @@ impl Setup {
             .mt(capitals - baseline)
             .text_size(px(size))
             .line_height(line)
-            .font_weight(FontWeight::SEMIBOLD)
+            .font_weight(FontWeight::MEDIUM)
             .whitespace_nowrap()
             .text_color(theme::color(color::INK))
             .child(
@@ -751,7 +751,7 @@ impl Setup {
                     .ml(-starts('R', FontWeight::LIGHT))
                     .child(gpui_kit::StyledText::new("Run many").with_highlights([(0.."Run ".len(), light)])),
             )
-            .child(div().ml(-starts('c', FontWeight::SEMIBOLD)).child("coding agents."));
+            .child(div().ml(-starts('c', FontWeight::MEDIUM)).child("coding agents."));
         let lead = px(text::LEAD.line_height);
         let under = lead
             - chrome::baseline_and_caps(text::LEAD, lead, cx).0

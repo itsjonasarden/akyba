@@ -476,7 +476,7 @@ pub fn track_item(id: impl Into<ElementId>, pressed: bool) -> gpui_kit::Stateful
         .min_w(len(CONTROL_HEIGHT))
         .rounded(theme::corner(radius::RADIUS_SM))
         .text_scale(text::LABEL)
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(theme::weight(text::LABEL))
         .cursor_pointer()
         .map(|item| raised(item, pressed))
         .when(pressed, |item| item.relative().child(selection()))
@@ -522,7 +522,7 @@ pub fn track_button(
         .px(len(space::SPACE_2))
         .rounded(theme::corner(radius::RADIUS_SM))
         .text_scale(text::LABEL)
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(theme::weight(text::LABEL))
         .text_color(rest)
         .map(|item| raised(item, pressed))
         .when(pressed, |item| item.relative().child(selection()))
@@ -539,7 +539,7 @@ pub fn track_button(
 
 /// How wide a `track_button` with `words` is drawn.
 pub fn track_button_width(words: &'static str, cx: &App) -> Pixels {
-    px(icon::SM + space::SPACE_2 * 3.) + text_width(words, text::LABEL, FontWeight::MEDIUM, cx)
+    px(icon::SM + space::SPACE_2 * 3.) + text_width(words, text::LABEL, theme::weight(text::LABEL), cx)
 }
 
 /// A row of a list that picks one (Settings' sections): a track item whose hover also fills, as
@@ -556,7 +556,7 @@ pub fn list_item(id: impl Into<ElementId>, selected: bool) -> gpui_kit::Stateful
         .min_w(len(CONTROL_HEIGHT))
         .rounded(theme::corner(radius::RADIUS_SM))
         .text_scale(text::LABEL)
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(theme::weight(text::LABEL))
         .cursor_pointer()
         .map(|item| raised(item, selected));
     if selected {
@@ -608,7 +608,7 @@ pub fn toggle_chip(
         .border_color(line::control())
         .cursor_pointer()
         .text_scale(text::LABEL)
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(theme::weight(text::LABEL))
         .map(|chip| {
             if on {
                 // The selection's stroke and fill, as a dropdown's chosen row has, so on reads at a glance.
@@ -662,7 +662,7 @@ pub fn tab(id: impl Into<ElementId>, selected: bool) -> gpui_kit::Stateful<gpui_
         .h(len(CONTROL_HEIGHT))
         .min_w(len(CONTROL_HEIGHT))
         .text_scale(text::LABEL)
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(theme::weight(text::LABEL))
         .cursor_pointer()
         .text_color(theme::color(if selected { color::INK } else { color::INK_MUTED }))
         .when(!selected, |tab| tab.hover(|s| s.text_color(theme::color(color::INK))))
@@ -1112,7 +1112,7 @@ pub fn switch(id: &'static str, on: bool, toggle: impl Fn(&bool, &mut Window, &m
         .w(px(look().control_column))
         .cursor_pointer()
         .text_scale(text::LABEL)
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(theme::weight(text::LABEL))
         .text_color(theme::color(if on { color::INK } else { color::INK_MUTED }))
         .child(if on { "On" } else { "Off" })
         .child(
@@ -1207,7 +1207,7 @@ pub fn quiet_button(
         .rounded(theme::corner(radius::RADIUS_SM))
         .cursor_pointer()
         .text_scale(text::LABEL)
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(theme::weight(text::LABEL))
         .text_color(theme::color(color::INK_MUTED))
         .hover(|s| s.bg(theme::fill_hover()).text_color(theme::color(color::INK)))
         .child(label.into())
@@ -1232,7 +1232,7 @@ pub fn button(
         .rounded(theme::corner(radius::RADIUS_SM))
         .cursor_pointer()
         .text_scale(text::LABEL)
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(theme::weight(text::LABEL))
         .map(|button| {
             if primary {
                 primary_surface(button)
@@ -1265,7 +1265,7 @@ pub fn large_button(id: impl Into<ElementId>, label: impl Into<SharedString>) ->
             .rounded(theme::corner(radius::RADIUS_SM))
             .cursor_pointer()
             .text_scale(text::ACTION)
-            .font_weight(FontWeight::SEMIBOLD),
+            .font_weight(theme::weight(text::ACTION)),
     )
     .child(label.into())
 }
@@ -1373,7 +1373,7 @@ pub fn danger_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -
         .px(len(space::SPACE_4))
         .cursor_pointer()
         .text_scale(text::LABEL)
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(theme::weight(text::LABEL))
         .text_color(theme::color(color::RED))
         .child(surface(theme::color(color::RED), theme::color(color::RED).opacity(0.08), 1.))
         .child(hover_outline("danger-button"))
@@ -1485,7 +1485,7 @@ pub fn mark_behind() -> impl IntoElement {
     .size_full()
 }
 
-/// A headline in two weights, the point in semibold: "No terminals **yet**".
+/// A headline in two weights, the point in medium: "No terminals **yet**".
 pub fn headline(light: &str, bold: &str, size: f32) -> impl IntoElement {
     div()
         .flex()
@@ -1494,7 +1494,7 @@ pub fn headline(light: &str, bold: &str, size: f32) -> impl IntoElement {
         .line_height(px(size * 1.1))
         .text_color(theme::color(color::INK))
         .child(div().font_weight(FontWeight::LIGHT).child(light.to_owned()))
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(bold.to_owned()))
+        .child(div().font_weight(FontWeight::MEDIUM).child(bold.to_owned()))
 }
 
 /// A dialog's own surface: solid, a step up from the cards.
@@ -1562,7 +1562,7 @@ fn dialog_frame(
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().text_scale(text::SUBTITLE).font_weight(FontWeight::SEMIBOLD).child(title.into()))
+                .child(div().text_scale(text::SUBTITLE).font_weight(FontWeight::MEDIUM).child(title.into()))
                 .children(close),
         )
         .child(content);
@@ -1756,7 +1756,7 @@ pub fn section_header(
         .child(
             div()
                 .text_scale(text::LABEL)
-                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .font_weight(theme::weight(text::LABEL))
                 .text_color(ink)
                 .child(title.to_owned()),
         )
@@ -1846,7 +1846,7 @@ pub fn group_row(
         .rounded(theme::corner(radius::RADIUS_SM))
         .cursor_pointer()
         .text_scale(text::LABEL)
-        .font_weight(gpui_kit::FontWeight::MEDIUM)
+        .font_weight(theme::weight(text::LABEL))
         .map(|row| if selected { row.bg(theme::fill_pressed()) } else { row.hover(|s| s.bg(theme::fill_hover())) })
         .text_color(row_name(selected))
 }

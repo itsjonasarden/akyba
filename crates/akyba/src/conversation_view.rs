@@ -19,8 +19,8 @@ use akyba_design::{color, icon, radius, shadow, space, text, tone};
 use akyba_terminal::view::{TerminalView, TerminalViewEvent};
 use gpui_kit::component::input::{Enter, InputEvent, MoveDown, MoveUp, Textarea, TextareaState};
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, FocusHandle, Focusable, FollowMode, FontWeight,
-    InteractiveElement as _, IntoElement, ListAlignment, ListState, ParentElement as _, PathPromptOptions, Render,
+    AnyElement, AppContext as _, Context, Entity, FocusHandle, Focusable, FollowMode, InteractiveElement as _,
+    IntoElement, ListAlignment, ListState, ParentElement as _, PathPromptOptions, Render,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div, list,
     prelude::FluentBuilder as _, px,
 };
@@ -1424,7 +1424,7 @@ fn asked(words: String) -> gpui_kit::Div {
         .min_h(len(chrome::CONTROL_HEIGHT))
         .py(len(space::SPACE_1))
         .text_scale(text::LABEL)
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(theme::weight(text::LABEL))
         .text_color(theme::color(color::INK))
         .child(words)
 }

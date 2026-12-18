@@ -35,9 +35,9 @@ Every change is marked "Akyba's patch":
 - `gpui-pre/src/window.rs`: files dragged in from another app count as the mouse, so they land also
   when the last thing done in Akyba was typing. Upstream ignored the drop until the mouse moved.
 - `gpui-pre/src/text_system.rs`, `gpui-pre-apple/src/text_system.rs`: `tune_family` gives one font
-  family letter spacing by weight, added after every glyph but a line's last (so a line's width
-  ends at its last letter, while a character measured alone, as the line wrapper measures, keeps
-  its spacing), and lines centred on its capitals: its ascent and descent are split
+  family letter spacing by weight and size, added after every glyph but a line's last (so a line's
+  width ends at its last letter, while a character measured alone, as the line wrapper measures,
+  keeps its spacing), and lines centred on its capitals: its ascent and descent are split
   so half the cap height sits over the middle of the line, with the same height. GPUI's styles
   have no letter spacing, and centring on the font's ascent and descent left Oxanium's words off
   the middle of every button and row. Akyba tunes Oxanium from `type.tracking` in

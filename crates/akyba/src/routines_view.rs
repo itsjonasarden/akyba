@@ -804,7 +804,7 @@ impl RoutinesView {
                     .flex_1()
                     .min_w_0()
                     .text_scale(text::TITLE)
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     // The title's size: an input sets its own, in steps of 7/8 of what it's given.
                     .child(
                         Input::new(&self.name)
@@ -959,7 +959,7 @@ impl RoutinesView {
                             .min_w_0()
                             .truncate()
                             .text_scale(text::TITLE)
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .child(unreadable.name.clone()),
                     )
                     .child(chrome::button("automation-run", "Run now", false).on_click(move |_, _, cx| {
@@ -1399,7 +1399,7 @@ fn list_line(
             div()
                 .truncate()
                 .text_scale(text::LABEL)
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(theme::weight(text::LABEL))
                 .text_color(chrome::row_name(selected))
                 .child(name),
         )

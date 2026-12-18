@@ -612,7 +612,7 @@ impl AppleTextSystemState {
             let tracking = {
                 let font = &self.fonts[font_id.0];
                 gpui::family_tuning(&font.family_name()).map_or(0., |tuning| {
-                    (tuning.tracking)(font.properties().weight.0) * f32::from(font_size)
+                    (tuning.tracking)(font.properties().weight.0, f32::from(font_size)) * f32::from(font_size)
                 })
             };
 

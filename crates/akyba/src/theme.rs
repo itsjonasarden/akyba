@@ -275,6 +275,12 @@ pub trait TypeScale: gpui_kit::Styled + Sized {
 
 impl<T: gpui_kit::Styled> TypeScale for T {}
 
+/// A style's weight from the tokens, for the views that set a role's weight: a control's (`text::LABEL`)
+/// or the primary action's (`text::ACTION`), both 450.
+pub fn weight(style: akyba_design::TextStyle) -> gpui_kit::FontWeight {
+    gpui_kit::FontWeight(f32::from(style.weight))
+}
+
 /// A corner's radius in the current theme: none in Cyberdeck, whose corners are square.
 pub fn corner(radius: f32) -> Pixels {
     px(akyba_design::corner(radius))

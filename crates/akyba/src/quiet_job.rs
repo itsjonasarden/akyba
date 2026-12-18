@@ -233,7 +233,7 @@ pub fn log_box(
     .line_height(px(line))
     .text_color(theme::color(color::INK_BODY));
     // As wide as "Copied", so it stays where it is.
-    let width = chrome::text_width("Copied", text::LABEL, FontWeight::MEDIUM, cx) + px(2. * space::SPACE_3);
+    let width = chrome::text_width("Copied", text::LABEL, theme::weight(text::LABEL), cx) + px(2. * space::SPACE_3);
     let lines = div()
         .id(("job-log-lines", id))
         .flex_1()

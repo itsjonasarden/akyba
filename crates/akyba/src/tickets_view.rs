@@ -327,7 +327,7 @@ impl TicketsView {
                     .pt(len(space::SPACE_4))
                     .px(chrome::card_row_inset(space::SPACE_2))
                     .text_scale(text::LABEL)
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(theme::weight(text::LABEL))
                     .text_color(theme::color(color::INK_MUTED))
                     .child(source),
             );
@@ -451,7 +451,7 @@ impl TicketsView {
                         chrome::name_with_tag("Your issues", Some(mac.into()))
                             .flex_1()
                             .text_scale(text::LABEL)
-                            .font_weight(FontWeight::MEDIUM),
+                            .font_weight(theme::weight(text::LABEL)),
                     )
                     .when(connected, |head| {
                         head.child(

@@ -231,7 +231,15 @@ fn text_styles(tokens: &Value) -> String {
             )
         })
         .collect();
+    let display = &tokens["type"]["tracking"]["display"];
+    let display_from = display["from"].as_f64().expect("where display spacing starts");
+    let display_offset = display["offset"].as_f64().expect("display spacing's offset");
     out.push_str("pub mod setting {\n");
+    writeln!(
+        out,
+        "    /// From this size up, in pixels, text is set tighter than its weight's spacing, by the em offset.\n    pub const DISPLAY_TRACKING: (f32, f32) = ({display_from:?}, {display_offset:?});"
+    )
+    .ok();
     writeln!(
         out,
         "    /// The interface face's letter spacing in ems at each of its weights, lightest first.\n    pub const SANS_TRACKING: &[(f32, f32)] = &[{}];",

@@ -62,14 +62,17 @@ pub struct TextStyle {
     pub letter_spacing: f32,
 }
 
-/// The interface face's letter spacing at `weight`, in ems: the tokens' at the nearest weight they
-/// give. Measured on the face itself (docs/design-system.md, Fonts), it depends on the weight and not
-/// on the size.
-pub fn sans_tracking(weight: f32) -> f32 {
-    setting::SANS_TRACKING
+/// The interface face's letter spacing at `weight` and `size` (in pixels), in ems: the tokens' at
+/// the nearest weight they give. Measured on the face itself (docs/design-system.md, Fonts), it
+/// depends on the weight and not on the size, except that headlines, from `DISPLAY_TRACKING`'s size
+/// up, are set a set step tighter, so their letters read as one shape at a distance.
+pub fn sans_tracking(weight: f32, size: f32) -> f32 {
+    let spacing = setting::SANS_TRACKING
         .iter()
         .min_by(|a, b| (a.0 - weight).abs().total_cmp(&(b.0 - weight).abs()))
-        .map_or(0.0, |(_, spacing)| *spacing)
+        .map_or(0.0, |(_, spacing)| *spacing);
+    let (from, offset) = setting::DISPLAY_TRACKING;
+    if size >= from { spacing + offset } else { spacing }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -451,18 +454,28 @@ mod tests {
     #[test]
     fn the_type_scale_comes_from_the_tokens() {
         assert!((text::LABEL.size - 12.0).abs() < f32::EPSILON);
-        assert_eq!(text::LABEL.weight, 500);
+        // Every button a touch firmer than the words, the primary one too: its colour sets it apart.
+        assert_eq!(text::LABEL.weight, 450);
+        assert_eq!(text::ACTION.weight, 450);
         const { assert!(text::META.size < text::BODY.size) };
     }
 
     #[test]
     fn letter_spacing_follows_the_weight() {
         // Each style's spacing is its weight's; a weight between two takes the nearer one's.
-        for style in [text::HEADLINE, text::BODY, text::LABEL, text::ACTION] {
-            assert!((sans_tracking(f32::from(style.weight)) - style.letter_spacing).abs() < 1e-6, "{style:?}");
+        for style in [text::HERO, text::DISPLAY, text::HEADLINE, text::BODY, text::LABEL, text::ACTION] {
+            assert!(
+                (sans_tracking(f32::from(style.weight), style.size) - style.letter_spacing).abs() < 1e-6,
+                "{style:?}"
+            );
         }
-        assert!(sans_tracking(600.0) < sans_tracking(500.0) && sans_tracking(500.0) < sans_tracking(400.0));
-        assert!((sans_tracking(520.0) - sans_tracking(500.0)).abs() < f32::EPSILON);
+        assert!(
+            sans_tracking(600.0, 13.0) < sans_tracking(500.0, 13.0)
+                && sans_tracking(500.0, 13.0) < sans_tracking(400.0, 13.0)
+        );
+        assert!((sans_tracking(520.0, 13.0) - sans_tracking(500.0, 13.0)).abs() < f32::EPSILON);
+        // A headline at 500 is set at -0.035em, as the website's.
+        assert!((sans_tracking(500.0, 41.0) + 0.035).abs() < 1e-6);
     }
 
     #[test]

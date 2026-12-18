@@ -117,7 +117,7 @@ fn source_row(workspace: &WeakEntity<Workspace>, id: (Kind, usize), source: &Sou
             div()
                 .flex_none()
                 .text_scale(text::LABEL)
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(theme::weight(text::LABEL))
                 .text_color(theme::color(color::INK))
                 .child(source.name.clone()),
         )

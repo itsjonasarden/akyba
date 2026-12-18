@@ -470,7 +470,7 @@ impl Render for DraggedTab {
             .border_1()
             .border_color(theme::color(color::BLUE))
             .text_scale(text::LABEL)
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(theme::weight(text::LABEL))
             .text_color(theme::color(color::INK))
             .font_family(akyba_design::look().sans)
             .child(self.name.clone())
@@ -496,7 +496,7 @@ impl Render for DraggedGroup {
             .gap(len(space::SPACE_2))
             .rounded(theme::corner(radius::RADIUS_SM))
             .text_scale(text::LABEL)
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(theme::weight(text::LABEL))
             .text_color(theme::color(color::INK))
             .font_family(akyba_design::look().sans)
             .child(chrome::icon("layers", icon::SM, theme::color(color::INK_MUTED)))
@@ -6512,7 +6512,7 @@ impl Workspace {
                     .h(len(chrome::CONTROL_HEIGHT))
                     .pl(len(space::SPACE_2))
                     .text_scale(text::LABEL)
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(theme::weight(text::LABEL))
                     .child(title)
                     .into_any_element()
             })
@@ -6637,7 +6637,7 @@ impl Workspace {
                     .min_w_0()
                     .overflow_hidden()
                     .text_scale(text::LABEL)
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(theme::weight(text::LABEL))
                     .text_color(theme::color(color::INK))
                     // The device's name whole; the pane's tag is what's cut when the panel is narrow.
                     .child(
@@ -7873,7 +7873,7 @@ impl Workspace {
             .when(calling, |tab| tab.shadow(theme::layers(&shadow::GLOW_NEEDS_YOU.get()[..1])))
             .text_color(foreground)
             .text_scale(text::LABEL)
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(theme::weight(text::LABEL))
             // The square is where the first hint that an agent needs you points.
             .child(
                 div().relative().child(status_dot(state)).when(selected && state == AgentState::NeedsYou, |mark| {
@@ -9210,7 +9210,7 @@ impl Workspace {
             .h(height)
             .rounded(theme::corner(radius::RADIUS_MD))
             .text_scale(text::LABEL)
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(theme::weight(text::LABEL))
             .child(
                 part("new-agent")
                     .px(len(space::SPACE_3))
@@ -9491,7 +9491,7 @@ impl Workspace {
                     .gap(len(6.))
                     .pl(len(space::SPACE_2))
                     .text_scale(text::LABEL)
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(theme::weight(text::LABEL))
                     .text_color(theme::color(color::INK))
                     .child(status_dot(state))
                     .child(div().min_w_0().truncate().child(pane.name.clone()))

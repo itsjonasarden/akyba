@@ -12,7 +12,7 @@ use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
-    AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 
@@ -219,7 +219,7 @@ impl SessionsView {
                             .min_w_0()
                             .truncate()
                             .text_scale(text::LABEL)
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(theme::weight(text::LABEL))
                             .text_color(if usable {
                                 crate::chrome::row_name(false)
                             } else {

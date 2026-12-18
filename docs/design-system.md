@@ -119,9 +119,9 @@ Development tools need room for content, so controls and list rows are 28px tall
 
 ## Fonts
 
-Oxanium for the interface and JetBrains Mono for terminals and code, bundled so Akyba never loads fonts from the network. GPUI draws a variable font only at its default weight, so `crates/akyba/assets/fonts` holds one static file per weight in use, as each project releases them: Oxanium Light, Regular, Medium, SemiBold and Bold (300 to 700), and JetBrains Mono 400 and 700. The iPhone bundles the same files. Both are OFL 1.1 with no Reserved Font Name.
+Oxanium for the interface and JetBrains Mono for terminals and code, bundled so Akyba never loads fonts from the network. GPUI draws a variable font only at its default weight, so `crates/akyba/assets/fonts` holds one static file per weight in use, as each project releases them: Oxanium Light, Regular, Medium, SemiBold and Bold (300 to 700), and JetBrains Mono 400 and 700. Buttons take one more, Oxanium Button 450, an instance of Oxanium's variable font made by `scripts/fonts/oxanium-450.py` (see the fonts folder's README). The iPhone bundles the same files. Both are OFL 1.1 with no Reserved Font Name.
 
-Weights: 400 for running text, 500 for every control and name, 600 for a title on the phone and for the key words of a headline, 300 for big headlines with their point in 600 ("No terminals **yet**"). Light (300) is for display sizes only, 26px and up: smaller, its stems fall under a point.
+Weights: 400 for running text, 450 for every control, the primary action included (a touch firmer than the words beside it; its blue sets it apart, not its weight), 500 for names, titles and the key words of a headline, 300 for big headlines with their point in 500 ("No terminals **yet**"). Nothing is set above 500: SemiBold and Bold are bundled only for Bold Text on the phone. Light (300) is for display sizes only, 26px and up: smaller, its stems fall under a point.
 
 ### How the type was set
 
@@ -129,24 +129,24 @@ Every value comes from measuring Oxanium itself, drawn at 2× in headless Chrome
 
 - **Sizes.** Oxanium's letters average 0.475em, and its capitals stand 0.69em, its x-height 0.52em: a wide face with a large x-height. The scale sits a step below the old one so names, tabs and rows keep their room (body 13, controls 12).
 - **Weight.** Stems at 2×, Regular to SemiBold, are 0.134, 0.158 and 0.188 of the cap height: each step darkens a line by a sixth. Running text at 13px has 2.4 device pixels of stem; Light keeps a clean pixel from 10px up but only reads as light from 26px.
-- **Letter spacing** keeps the mean gap between letters at 0.76 of the n and o counters, Oxanium Regular's own rhythm at body size, everywhere. Measured from 8px to 120px it depends on the weight and hardly on the size (within ±0.005em), because a heavier weight narrows its counters faster than its spacing: 300 +0.01em, 400 0, 500 −0.01em, 600 −0.02em, 700 −0.03em. At that spacing the closest pair of letters never comes nearer than a point at 8px, nor touches at 120px in 600. Words in capitals take 0.05em: Oxanium's capitals are open by themselves (the same texture needs only 0.012em), and the guide's floor for capitals is 0.05em. `type.tracking` in `design/tokens.json` holds it, and the Mac's text system adds it to every line of the face (`akyba_design::sans_tracking`, "Akyba's patch" in `vendor/`).
+- **Letter spacing** keeps the mean gap between letters at 0.76 of the n and o counters, Oxanium Regular's own rhythm at body size, everywhere. Measured from 8px to 120px it depends on the weight and hardly on the size (within ±0.005em), because a heavier weight narrows its counters faster than its spacing: 300 +0.01em, 400 0, 450 −0.005em, 500 −0.01em, 600 −0.02em, 700 −0.03em. At that spacing the closest pair of letters never comes nearer than a point at 8px, nor touches at 120px in 600. Words in capitals take 0.05em: Oxanium's capitals are open by themselves (the same texture needs only 0.012em), and the guide's floor for capitals is 0.05em. `type.tracking` in `design/tokens.json` holds it, and the Mac's text system adds it to every line of the face (`akyba_design::sans_tracking`, "Akyba's patch" in `vendor/`). From 22px up a headline is set 0.025em closer than its weight's spacing (`type.tracking.display`): 500 at −0.035em, 300 at −0.015em. That puts a headline's gap between letters at 0.67 of its counters, the share a portfolio's Helvetica headline keeps against its body text, so the line reads as one shape at a distance.
 - **Line height** keeps the gap between one line's descenders and the next line's capitals at a share of the x-height: 1.2 for body text, 1 for large text, 0.6 for titles, 0.4 for headlines, a quarter for the hero, then the nearest line on the 4px grid. A single line in a control (a button, a tab, a row) is centred on its capitals, not its ascent and descent: the text system splits each line of the face so half the cap height sits over the middle. Measured on the gallery at 2×, a button's words sit within 0.3pt of its middle.
 
 | Role       | Size | Weight | Letter spacing | Line height   |
 | ---------- | ---- | ------ | -------------- | ------------- |
-| hero       | 104  | 300    | +0.01em        | 108 (1.04)    |
-| hero-small | 60   | 300    | +0.01em        | 60 (1.0)      |
-| hero-large | 120  | 300    | +0.01em        | 124 (1.03)    |
-| display    | 41   | 300    | +0.01em        | 44 (1.07)     |
-| headline   | 26   | 300    | +0.01em        | 32 (1.23)     |
+| hero       | 104  | 300    | −0.015em       | 108 (1.04)    |
+| hero-small | 60   | 300    | −0.015em       | 60 (1.0)      |
+| hero-large | 120  | 300    | −0.015em       | 124 (1.03)    |
+| display    | 41   | 300    | −0.015em       | 44 (1.07)     |
+| headline   | 26   | 300    | −0.015em       | 32 (1.23)     |
 | title      | 19   | 400    | 0              | 24 (1.26)     |
 | lead       | 19   | 400    | 0              | 28 (1.47)     |
-| action     | 17   | 600    | −0.02em        | 24, one line  |
+| action     | 17   | 450    | −0.005em       | 24, one line  |
 | subtitle   | 14   | 500    | −0.01em        | 20, one line  |
 | body       | 13   | 400    | 0              | 20 (1.54)     |
-| label      | 12   | 500    | −0.01em        | 16, one line  |
+| label      | 12   | 450    | −0.005em       | 16, one line  |
 | meta       | 11   | 400    | 0              | 16 (1.45)     |
 | micro      | 10   | 400    | 0              | 16, one line  |
 | badge      | 8    | 400    | 0              | 14, its badge |
 
-The key words of a headline take their own weight's spacing (600: −0.02em). The iPhone: title 19/24 in 600, name 16/20 in 500, body 15/24 and secondary 13/20 in 400, label 12/16 in 500 capitals at 0.05em. The website uses the same weights and spacing by weight, on its own sizes.
+The key words of a headline take their own weight's display spacing (500: −0.035em). The iPhone: headline 22/28 and title 19/24 in 500, name 16/20 in 500, body 15/24 and secondary 13/20 in 400, label 12/16 in 500 capitals at 0.05em; its buttons are all 450. The website uses the same weights and spacing, on its own sizes: headings 500 at −0.035em, buttons 450, text and links 400.

@@ -9,8 +9,8 @@ use akyba_core::github_repos::{self, Gh};
 use akyba_core::setup_job::{Doing, Job, Look};
 use akyba_design::{space, text};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, FontWeight,
-    StatefulInteractiveElement as _, Styled as _, Window, px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, StatefulInteractiveElement as _,
+    Styled as _, Window, px,
 };
 
 use crate::chrome;
@@ -382,7 +382,8 @@ impl GitHubSignIn {
 /// The button beside the code: as wide once it's copied as before.
 pub fn code_button(copied: bool, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
     const WORDS: &str = "Copy and open GitHub";
-    let width = chrome::text_width(WORDS, text::LABEL, FontWeight::MEDIUM, cx) + px(2. * space::SPACE_4 + 1.);
+    let width =
+        chrome::text_width(WORDS, text::LABEL, crate::theme::weight(text::LABEL), cx) + px(2. * space::SPACE_4 + 1.);
     chrome::button("github-code", if copied { "Copied" } else { WORDS }, true).min_w(width).justify_center()
 }
 

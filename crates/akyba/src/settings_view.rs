@@ -2051,7 +2051,7 @@ fn add_account(workspace: &WeakEntity<Workspace>, agent: Agent, window: &mut Win
                             .child(
                                 div()
                                     .text_scale(text::LABEL)
-                                    .font_weight(FontWeight::MEDIUM)
+                                    .font_weight(theme::weight(text::LABEL))
                                     .child("Share settings with the main account"),
                             )
                             .child(

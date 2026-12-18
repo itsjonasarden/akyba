@@ -1294,8 +1294,9 @@ impl Hash for RenderGlyphParams {
 /// centres on the capitals.
 #[derive(Clone, Copy, Debug)]
 pub struct FamilyTuning {
-    /// Space added after every glyph, in ems, at a weight (400 regular, 700 bold).
-    pub tracking: fn(f32) -> f32,
+    /// Space added after every glyph, in ems, at a weight (400 regular, 700 bold) and a size in
+    /// pixels.
+    pub tracking: fn(f32, f32) -> f32,
     /// Lines centre on the capitals, rather than on the font's ascent and descent, so words sit
     /// in the middle of a button or a row however the font spends its line.
     pub centre_on_capitals: bool,

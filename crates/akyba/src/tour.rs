@@ -656,7 +656,7 @@ fn callout(title: &'static str, body: &'static str, at: Option<(usize, usize, Sh
                 .child(
                     div()
                         .text_scale(text::SUBTITLE)
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(theme::color(color::INK))
                         .child(title),
                 )
