@@ -67,6 +67,7 @@ struct MacScreen: View {
 
     /// Goes to a pane, from the automations too.
     fileprivate func open(_ pane: String) {
+        Timing.opened()
         model.automationsShown = false
         model.opened = PaneLink(id: pane)
     }

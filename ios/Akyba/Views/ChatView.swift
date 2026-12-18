@@ -65,7 +65,10 @@ struct ChatView: View {
             }
             return .systemAction
         })
-        .onAppear { session.follow(pane) }
+        .onAppear {
+            if conversation?.turns.isEmpty == false { Timing.turnsShown(fresh: false) }
+            session.follow(pane)
+        }
         .onDisappear { session.unfollow(pane) }
     }
 

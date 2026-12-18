@@ -171,7 +171,7 @@ final class MacSession {
             let answered = await socket.ping(within: Constants.returnPing)
             // Only for the connection it asked: another may have taken its place meanwhile.
             guard let self, self.socket === socket, self.status == .connected else { return }
-            guard !answered else { return }
+            if answered { return Timing.current() }
             self.stop()
             self.start()
         }
@@ -264,6 +264,7 @@ final class MacSession {
             named?(name)
             self.machine = machine
             status = .connected
+            Timing.connected()
             if statsWatchers > 0 { send(.stats(watch: true)) }
             pushes?.connected(self)
             activity.pushes = pushes
@@ -335,6 +336,7 @@ final class MacSession {
             conversations[page.pane] = joined
         case .chat(let page):
             conversations[page.pane] = page
+            Timing.turnsShown(fresh: true)
         case .chatUpdate(let pane, let turns, let agents, let model, let context):
             if var known = conversations[pane] {
                 if !turns.isEmpty { known = known.upserting(turns) }

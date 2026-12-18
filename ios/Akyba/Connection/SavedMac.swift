@@ -73,6 +73,7 @@ final class MacList {
         // and one that seems reachable is asked whether it still is.
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
+                Timing.returned()
                 self?.sessions.values.forEach { $0.returned() }
             }
         }
