@@ -5880,17 +5880,32 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A spike's made-up Claude session for a pane (`AKYBA_FAKE_CONVERSATION`), and what it asks.
+    /// A spike's made-up session for a pane (`AKYBA_FAKE_CONVERSATION`), and what it asks.
     fn fake_conversation(&mut self, tab: TabId, index: usize, state: AgentState, cx: &mut Context<Self>) {
         // `AKYBA_FAKE_CONVERSATION=<transcript.jsonl>` gives each a made-up Claude session, for
         // conversation mode's pictures; one that needs you asks to run the tests.
-        // Several, comma-separated, go to the panes in turn. `AKYBA_FAKE_PROMPT` is typed into
-        // those that need you, to draw what they ask (an agent's menu, say).
+        // Several, comma-separated, go to the panes in turn. `codex:<rollout>` makes one a Codex
+        // session (its rollout under the Codex home, `rollout-<id>.jsonl`), `antigravity:<transcript>`
+        // an Antigravity one. `AKYBA_FAKE_PROMPT` is typed into those that need you, to draw what
+        // they ask (an agent's menu, say).
         if let Ok(transcripts) = std::env::var("AKYBA_FAKE_CONVERSATION") {
             let transcripts: Vec<&str> = transcripts.split(',').collect();
             let transcript = transcripts[index % transcripts.len()];
-            self.sessions.insert(tab, (Agent::Claude, format!("fake-{index}")));
-            self.transcripts.insert(tab, PathBuf::from(transcript));
+            if let Some(rollout) = transcript.strip_prefix("codex:") {
+                let id = Path::new(rollout)
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .and_then(|stem| stem.strip_prefix("rollout-"))
+                    .unwrap_or(rollout)
+                    .to_owned();
+                self.sessions.insert(tab, (Agent::Codex, id));
+            } else if let Some(path) = transcript.strip_prefix("antigravity:") {
+                self.sessions.insert(tab, (Agent::Antigravity, format!("fake-{index}")));
+                self.transcripts.insert(tab, PathBuf::from(path));
+            } else {
+                self.sessions.insert(tab, (Agent::Claude, format!("fake-{index}")));
+                self.transcripts.insert(tab, PathBuf::from(transcript));
+            }
             if state == AgentState::NeedsYou
                 && let Ok(prompt) = std::env::var("AKYBA_FAKE_PROMPT")
                 && let Some(view) = self.terminals.get(&tab)
