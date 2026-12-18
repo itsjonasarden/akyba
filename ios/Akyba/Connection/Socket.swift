@@ -49,24 +49,41 @@ actor Socket {
                 }
                 continue
             }
-            let answered = await withTaskGroup(of: Bool.self) { group in
-                group.addTask { [task] in
-                    await withCheckedContinuation { done in
-                        task.sendPing { error in done.resume(returning: error == nil) }
-                    }
-                }
-                group.addTask {
-                    try? await Task.sleep(for: .seconds(5))
-                    return false
-                }
-                let first = await group.next() ?? false
-                group.cancelAll()
-                return first
-            }
-            if !answered {
+            if await !pong(within: .seconds(5)) {
                 wentQuiet()
                 return
             }
+        }
+    }
+
+    /// Whether the Mac answers a ping within `within`. The ping's own handler may never be called
+    /// (the Mac's answer never comes), so the wait ends by the clock, not when the ping does.
+    private func pong(within: Duration) async -> Bool {
+        await withCheckedContinuation { done in
+            let answer = Answer(done)
+            task.sendPing { error in answer.give(error == nil) }
+            Task {
+                try? await Task.sleep(for: within)
+                answer.give(false)
+            }
+        }
+    }
+
+    /// The first of a ping's answer and its deadline; the other is ignored.
+    private final class Answer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var waiting: CheckedContinuation<Bool, Never>?
+
+        init(_ waiting: CheckedContinuation<Bool, Never>) {
+            self.waiting = waiting
+        }
+
+        func give(_ answered: Bool) {
+            lock.lock()
+            let waiting = waiting
+            self.waiting = nil
+            lock.unlock()
+            waiting?.resume(returning: answered)
         }
     }
 
