@@ -96,13 +96,17 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
 nonisolated struct ChatsPane: Equatable, Sendable, Encodable {
     let pane: String
     let since: String?
+    /// The session `since` is in, as the Mac's pages said it: in another, the Mac sends the newest
+    /// page.
+    var session: String?
 
-    private enum CodingKeys: String, CodingKey { case pane, since }
+    private enum CodingKeys: String, CodingKey { case pane, since, session }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(pane, forKey: .pane)
         try container.encodeIfPresent(since, forKey: .since)
+        try container.encodeIfPresent(session, forKey: .session)
     }
 }
 
@@ -1046,6 +1050,9 @@ nonisolated struct Conversation: Codable, Equatable, Sendable {
     /// The model and how full the context is, newer than the pane list's.
     var model: String?
     var context: Double?
+    /// Which of the pane's sessions the turns are from: a turn's id is only the same within one.
+    /// Nil from a Mac too old to say.
+    var session: String?
 
     struct Turn: Codable, Equatable, Sendable, Identifiable {
         enum Who: String, Codable, Sendable {
@@ -1160,7 +1167,7 @@ nonisolated struct Conversation: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case pane, agent, turns, earlier, agents, model, context
+        case pane, agent, turns, earlier, agents, model, context, session
         case truncatedTurns = "truncated_turns"
         case agentID = "agent_id"
     }
@@ -1184,6 +1191,7 @@ nonisolated struct Conversation: Codable, Equatable, Sendable {
         agentID = try container.decodeIfPresent(String.self, forKey: .agentID)
         model = try? container.decodeIfPresent(String.self, forKey: .model)
         context = try? container.decodeIfPresent(Double.self, forKey: .context)
+        session = try? container.decodeIfPresent(String.self, forKey: .session)
     }
 
     /// In the Mac's own words, so a page kept on this phone reads back as it came.
@@ -1198,6 +1206,7 @@ nonisolated struct Conversation: Codable, Equatable, Sendable {
         try container.encodeIfPresent(agentID, forKey: .agentID)
         try container.encodeIfPresent(model, forKey: .model)
         try container.encodeIfPresent(context, forKey: .context)
+        try container.encodeIfPresent(session, forKey: .session)
     }
 }
 
@@ -1327,6 +1336,7 @@ nonisolated extension Conversation {
         joined.agentID = agentID
         joined.model = model
         joined.context = context
+        joined.session = session
         return joined
     }
 }

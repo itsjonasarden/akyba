@@ -493,14 +493,17 @@ final class MacSession {
         joined.agentID = page.agentID ?? known.agentID
         joined.model = known.model
         joined.context = known.context
+        joined.session = known.session ?? page.session
         return joined
     }
 
     /// The newest page after what was shown: when they share turns, the earlier pages already here
     /// stay before it, so nothing shown moves. With `keepingLive` (a page without its live parts)
-    /// the subagents, model and context known stay.
+    /// the subagents, model and context known stay. A page from another of the pane's sessions
+    /// (after `/clear`) takes the place of what's here: its ids may be the old ones' too.
     nonisolated static func merged(_ known: Conversation?, with page: Conversation, keepingLive: Bool = false) -> Conversation {
         guard let known else { return page }
+        if let session = page.session, let had = known.session, session != had { return page }
         var merged = page
         if let first = page.turns.first, let overlap = known.turns.firstIndex(where: { $0.id == first.id }), overlap > 0 {
             let before = Array(known.turns[..<overlap])
@@ -511,6 +514,7 @@ final class MacSession {
             merged.agentID = page.agentID
             merged.model = page.model
             merged.context = page.context
+            merged.session = page.session ?? known.session
         }
         if keepingLive {
             if merged.agents.isEmpty { merged.agents = known.agents }
@@ -544,7 +548,10 @@ final class MacSession {
             ahead += fresh
             return askAhead()
         }
-        send(.chats(follow: true, panes: fresh.map { ChatsPane(pane: $0, since: conversations[$0].flatMap(MacSession.since)) }))
+        send(.chats(follow: true, panes: fresh.map { pane in
+            let known = conversations[pane]
+            return ChatsPane(pane: pane, since: known.flatMap(MacSession.since), session: known?.session)
+        }))
     }
 
     /// The turn the phone has a conversation up to, for the Mac to send only what comes after it:

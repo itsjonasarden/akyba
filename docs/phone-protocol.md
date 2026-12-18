@@ -306,7 +306,10 @@ the `earlier` of the last page to go back.
   what you said, the agent's answer in Markdown, or a tool call on one line, its name and what it
   works on. The agent's thinking is left out.
 - 40 turns a page, oldest first. `id` is stable for the session, so pages can be joined and live
-  updates replace a turn. An agent's answer is kept whole up to 32 KB; other texts are at most
+  updates replace a turn. `session` says which of the pane's sessions the page is from (left out
+  before there is one, and by older Akybas): after `/clear` or a resume the pane is in another, whose
+  ids start over, so a page from another session takes the place of what the phone has instead of
+  joining it. An agent's answer is kept whole up to 32 KB; other texts are at most
   4,000 characters. The ones cut are in `truncated_turns`.
 - Read from Claude Code's transcript or Codex's rollout. A pane with no agent session yet gets no
   turns.
@@ -674,16 +677,23 @@ So any pane opens at once, a phone can follow the conversations of panes it does
 {
   "type": "chats",
   "follow": true,
-  "panes": [{ "pane": "4294967297-2", "since": "a4-0" }, { "pane": "4294967297-3" }]
+  "panes": [
+    { "pane": "4294967297-2", "since": "a4-0", "session": "0b1c2d3e" },
+    { "pane": "4294967297-3" }
+  ]
 }
 ```
 
 1. For each pane, in the order given (the first few at once, the next a moment later), what the
-   phone lacks: with `since`, the turn it has the conversation up to, a `chat_update` with the turns
-   after it (none when nothing's new), and `model`, `context` and `agents`; without `since`, or
-   when the conversation has no such turn or more than a page after it, the newest page as `chat`.
+   phone lacks: with `since`, the turn it has the conversation up to, and `session`, the session
+   that turn is from (as the page it came in said), a `chat_update` with the turns after it (none
+   when nothing's new), and `model`, `context` and `agents`. Without both, when the pane is in
+   another session now, or when the conversation has no such turn or more than a page after it, the
+   newest page as `chat`, with its `session`.
 2. Then, as for a followed pane, a `chat_update` with the turns that are new or changed, looked
-   for every second. While the phone follows the same pane with `chat`, that sends them instead.
+   for every second, and only when the file's size or time changed. While the phone follows the
+   same pane with `chat`, that sends them instead. When the pane moves to another session, its
+   newest page comes as `chat` again, with the new `session`; a followed pane's does too.
 
 - A phone sends as `since` its newest turn, or the one before the oldest tool call it has still
   `running`, so that call's result comes too. A pane with no session yet waits for one.

@@ -54,8 +54,8 @@ struct ProtocolTests {
         #expect(try write(.attach(pane: "1-2", cols: 44, rows: 30)) == #"{"cols":44,"pane":"1-2","rows":30,"type":"attach"}"#)
         #expect(try write(.fixCI(pane: "1-2")) == #"{"pane":"1-2","type":"fix_ci"}"#)
         #expect(try write(.newPane(repo: "/code/acme-web", agent: .codex)) == #"{"agent":"codex","repo":"\/code\/acme-web","type":"new_pane"}"#)
-        #expect(try write(.chats(follow: true, panes: [ChatsPane(pane: "1-2", since: "a4-0"), ChatsPane(pane: "1-3", since: nil)]))
-            == #"{"follow":true,"panes":[{"pane":"1-2","since":"a4-0"},{"pane":"1-3"}],"type":"chats"}"#)
+        #expect(try write(.chats(follow: true, panes: [ChatsPane(pane: "1-2", since: "a4-0", session: "s1"), ChatsPane(pane: "1-3", since: nil)]))
+            == #"{"follow":true,"panes":[{"pane":"1-2","session":"s1","since":"a4-0"},{"pane":"1-3"}],"type":"chats"}"#)
         #expect(try write(.chats(follow: false, panes: [])) == #"{"follow":false,"type":"chats"}"#)
     }
 

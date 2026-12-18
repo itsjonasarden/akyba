@@ -345,10 +345,13 @@ pub enum DiffScope {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatsPane {
     pub pane: String,
-    /// The phone has every turn up to this one: only those after it are sent. Without it, or when
-    /// the conversation has no such turn, the newest page is.
+    /// The phone has every turn up to this one, of the session `session` (as pages say it): only
+    /// those after it are sent. Without both, in another session, or when the conversation has no
+    /// such turn, the newest page is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
 }
 
 /// What Akyba tells a phone.
@@ -434,6 +437,9 @@ pub enum ToPhone {
         /// The subagent whose conversation this is, when asked for one.
         #[serde(skip_serializing_if = "Option::is_none")]
         agent_id: Option<String>,
+        /// Which of the pane's sessions the turns are from: ids are only the same within one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
     },
     /// The newest page of a conversation a phone started following: the same as `conversation`.
     Chat {
@@ -449,6 +455,9 @@ pub enum ToPhone {
         context: Option<u8>,
         /// The subagents it started: running first, then newest.
         agents: Vec<super::subagents::Subagent>,
+        /// Which of the pane's sessions the turns are from, as in `conversation`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
     },
     /// Turns new or changed in a followed conversation, oldest first: each replaces the turn with
     /// its id, or comes after the rest. `model`, `context` and `agents` come when they changed, the
@@ -1218,12 +1227,14 @@ mod tests {
     fn reads_chats() {
         let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
         assert_eq!(
-            read(r#"{"type":"chats","follow":true,"panes":[{"pane":"1-2","since":"a4-0"},{"pane":"1-3"}]}"#),
+            read(
+                r#"{"type":"chats","follow":true,"panes":[{"pane":"1-2","since":"a4-0","session":"s1"},{"pane":"1-3"}]}"#
+            ),
             Some(FromPhone::Chats {
                 follow: true,
                 panes: vec![
-                    ChatsPane { pane: "1-2".into(), since: Some("a4-0".into()) },
-                    ChatsPane { pane: "1-3".into(), since: None }
+                    ChatsPane { pane: "1-2".into(), since: Some("a4-0".into()), session: Some("s1".into()) },
+                    ChatsPane { pane: "1-3".into(), since: None, session: None }
                 ]
             })
         );
@@ -1735,6 +1746,7 @@ mod tests {
             earlier: None,
             truncated_turns: Vec::new(),
             agent_id: None,
+            session: None,
         };
         assert_eq!(
             serde_json::to_value(conversation).expect("json"),

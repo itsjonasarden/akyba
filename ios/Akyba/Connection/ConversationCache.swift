@@ -77,6 +77,7 @@ actor ConversationCache {
         newest.agentID = page.agentID
         newest.model = page.model
         newest.context = page.context
+        newest.session = page.session
         return newest
     }
 

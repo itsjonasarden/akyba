@@ -1436,7 +1436,7 @@ impl Phones {
             client,
             pane,
             agent,
-            move |cx| reading(&looked_up, cx).1,
+            move |cx| session_of(&looked_up, cx),
             None,
             cx,
         );
@@ -1454,12 +1454,13 @@ impl Phones {
             self.quiet.borrow_mut().retain(|(phone, _), _| *phone != client);
             return;
         }
-        for (index, protocol::ChatsPane { pane, since }) in panes.into_iter().enumerate() {
+        for (index, protocol::ChatsPane { pane, since, session }) in panes.into_iter().enumerate() {
             let Some(agent) = find(&pane, cx).and_then(|(_, _, found)| found.agent) else { continue };
             let key = (client, pane.clone());
             let (follows, open) = (Rc::clone(&self.follows), key.clone());
             let quiet = crate::phone_data::Quiet {
                 since,
+                session,
                 after: APART * u32::try_from(index / AT_ONCE).unwrap_or(u32::MAX),
                 muted: Box::new(move |_| follows.borrow().contains_key(&open)),
             };
@@ -1469,7 +1470,7 @@ impl Phones {
                 client,
                 pane,
                 Some(agent),
-                move |cx| reading(&looked_up, cx).1,
+                move |cx| session_of(&looked_up, cx),
                 Some(quiet),
                 cx,
             );
@@ -2019,6 +2020,15 @@ pub(crate) fn paste_into(pane: &str, text: &str, cx: &mut App) -> bool {
     let Some((_, _, found)) = find(pane, cx) else { return false };
     found.view.update(cx, |view, _| view.paste(text));
     true
+}
+
+/// A pane's agent session, found by its id alone: cheaper than [`find`], which reads every pane's
+/// chips, for a follower that asks every second.
+fn session_of(pane: &str, cx: &App) -> Option<workspace::SessionFile> {
+    workspace::all().into_iter().find_map(|(window, workspace)| {
+        let tab = pane.strip_prefix(&format!("{}-", window.window_id().as_u64()))?.parse().ok()?;
+        workspace.read(cx).phone_reading(TabId(tab), cx).1
+    })
 }
 
 fn reading(pane: &str, cx: &App) -> (Option<std::path::PathBuf>, Option<workspace::SessionFile>) {

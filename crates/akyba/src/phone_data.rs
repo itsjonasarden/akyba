@@ -180,6 +180,20 @@ pub(crate) fn read_turns(path: &std::path::Path, agent: Agent) -> (Vec<conversat
     (tail.turns, tail.model)
 }
 
+/// What tells one session of a pane's agent from another, for a phone to know a page's turns
+/// belong with those it has: Claude's and Antigravity's session id (a transcript's name, or its
+/// folder's), Codex's own.
+pub(crate) fn session_key(session: &SessionFile) -> String {
+    let name = |path: &std::path::Path| path.file_stem().map(|stem| stem.to_string_lossy().into_owned());
+    match session {
+        SessionFile::Claude(path) => name(path).unwrap_or_else(|| path.display().to_string()),
+        SessionFile::Antigravity(path) => {
+            path.parent().and_then(name).or_else(|| name(path)).unwrap_or_else(|| path.display().to_string())
+        }
+        SessionFile::Codex(id) => id.clone(),
+    }
+}
+
 /// Which page of a conversation a phone asks for: before a turn, and a subagent's instead of the
 /// pane's own.
 pub struct PageAsked {
@@ -204,6 +218,7 @@ pub fn conversation(
 ) {
     let PageAsked { before, agent: subagent } = asked;
     let agent_id = subagent.clone();
+    let key = session.as_ref().map(session_key);
     let read = cx.background_spawn(async move {
         let file = session.as_ref().and_then(conversation_file);
         let turns = match (file, subagent) {
@@ -233,6 +248,7 @@ pub fn conversation(
                 earlier: found.earlier,
                 truncated_turns: found.truncated_turns,
                 agent_id,
+                session: key,
             },
         );
     })
@@ -420,8 +436,10 @@ const QUIET_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// How a pane is followed for a phone that doesn't have it open (`chats`).
 pub struct Quiet {
-    /// The turn the phone has the conversation up to: only those after it are sent at first.
+    /// The turn the phone has the conversation up to, and the session it's in: only the turns
+    /// after it are sent at first, when the pane is still in that session.
     pub since: Option<String>,
+    pub session: Option<String>,
     /// How long to wait before the first look, so a phone's many panes are read a few at a time.
     pub after: std::time::Duration,
     /// Whether the phone has the pane open meanwhile, and follows it in full: then that sends the
@@ -437,12 +455,26 @@ fn after(turns: &[conversation::Turn], since: &str) -> Option<Vec<conversation::
     (newer.len() <= conversation::PAGE).then(|| newer.to_vec())
 }
 
+/// What a phone that has a pane's conversation up to `since`, in the session `has`, lacks of it
+/// while the pane is in the session `now`: none, for the newest page instead, when it doesn't say
+/// which session, the pane has moved on to another (a turn's id is only the same within one), or it
+/// is too far behind.
+fn lacking(
+    since: Option<&str>,
+    has: Option<&str>,
+    now: Option<&str>,
+    turns: &[conversation::Turn],
+) -> Option<Vec<conversation::Turn>> {
+    (has.is_some() && has == now).then_some(())?;
+    after(turns, since?)
+}
+
 /// Follows a pane's conversation for a phone: the newest page now (as `chat`), then, whenever its
 /// file changes, the turns that are new or changed (`chat_update`). `session` says where the
-/// pane's conversation is now: asked again until it has one, so following a pane before its agent
-/// starts works. `quiet`, for a pane that isn't open on the phone, sends only what comes after the
-/// turn the phone has, and nothing while the phone follows the pane in full. Dropping the task
-/// stops it.
+/// pane's conversation is now, asked at every look: following a pane before its agent starts
+/// works, and a new session in the pane (`/clear`, a resume) is sent as a new page. `quiet`, for a
+/// pane that isn't open on the phone, sends only what comes after the turn the phone has, and
+/// nothing while the phone follows the pane in full. Dropping the task stops it.
 pub fn follow(
     server: Rc<Server>,
     client: ClientId,
@@ -454,6 +486,8 @@ pub fn follow(
 ) -> gpui_kit::Task<()> {
     cx.spawn(async move |cx| {
         let mut file: Option<(PathBuf, Agent)> = None;
+        // The session followed, by its key, which pages carry.
+        let mut following: Option<String> = None;
         let mut watch = Watch::new(quiet.is_some());
         let mut sent: Option<std::collections::HashMap<String, conversation::Turn>> = None;
         let mut shown: (Status, Vec<Subagent>) = (Status::default(), Vec::new());
@@ -463,8 +497,17 @@ pub fn follow(
         }
         loop {
             let muted = quiet.as_ref().is_some_and(|quiet| cx.update(|cx| (quiet.muted)(cx)));
+            let now = cx.update(|cx| session(cx));
+            let key = now.as_ref().map(session_key);
+            if key != following {
+                if following.is_some() {
+                    // Another session in the pane: from its start, as a new page.
+                    (file, watch, sent) = (None, Watch::new(quiet.is_some()), None);
+                }
+                following = key;
+            }
             if file.is_none()
-                && let Some(found) = cx.update(|cx| session(cx))
+                && let Some(found) = now
             {
                 file = cx.background_spawn(async move { conversation_file(&found) }).await;
             }
@@ -482,17 +525,16 @@ pub fn follow(
                 (None, None) if quiet.is_some() => {}
                 (sent @ None, looked) => {
                     // The first look: the newest page, whatever there is yet, or only what the
-                    // phone lacks.
+                    // phone lacks, when it has this session's turns.
                     let mut looked = looked.unwrap_or_default();
                     let turns = looked.turns.take().unwrap_or_default();
                     let trimmed: Vec<conversation::Turn> =
                         turns.iter().cloned().map(|turn| conversation::trimmed(turn).0).collect();
-                    let newer = quiet
-                        .as_ref()
-                        .and_then(|quiet| quiet.since.as_deref())
-                        .and_then(|since| after(&trimmed, since));
+                    let newer = quiet.as_ref().and_then(|quiet| {
+                        lacking(quiet.since.as_deref(), quiet.session.as_deref(), following.as_deref(), &trimmed)
+                    });
                     *sent = Some(trimmed.into_iter().map(|turn| (turn.id.clone(), turn)).collect());
-                    let message = first_message(&pane, agent, newer, turns, &looked);
+                    let message = first_message(&pane, agent, newer, turns, &looked, following.clone());
                     if !muted {
                         send(&server, client, &message);
                     }
@@ -542,6 +584,7 @@ fn first_message(
     newer: Option<Vec<conversation::Turn>>,
     turns: Vec<conversation::Turn>,
     looked: &Looked,
+    session: Option<String>,
 ) -> ToPhone {
     if let Some(newer) = newer {
         return ToPhone::ChatUpdate {
@@ -562,6 +605,7 @@ fn first_message(
         model: looked.status.model.clone(),
         context: looked.status.context,
         agents: looked.agents.clone(),
+        session,
     }
 }
 
@@ -683,6 +727,28 @@ mod tests {
             vec![all[3].id.clone(), all[4].id.clone()]
         );
         assert_eq!(super::after(&all, &all[4].id), Some(Vec::new()), "nothing new");
+    }
+
+    #[test]
+    fn catches_up_only_in_the_session_the_phone_has() {
+        let all = turns(5);
+        let since = Some(all[2].id.as_str());
+        assert_eq!(super::lacking(since, Some("s1"), Some("s1"), &all).map(|newer| newer.len()), Some(2));
+        // After /clear the pane is in another session, whose ids start over: the newest page.
+        assert_eq!(super::lacking(since, Some("s1"), Some("s2"), &all), None);
+        // A phone that doesn't say which session (kept before it was told one): the newest page.
+        assert_eq!(super::lacking(since, None, Some("s1"), &all), None);
+        assert_eq!(super::lacking(None, Some("s1"), Some("s1"), &all), None);
+    }
+
+    #[test]
+    fn a_session_is_told_by_its_id() {
+        use crate::workspace::SessionFile;
+        let claude = SessionFile::Claude("/u/.claude/projects/acme/0b1c-2d3e.jsonl".into());
+        assert_eq!(super::session_key(&claude), "0b1c-2d3e");
+        assert_eq!(super::session_key(&SessionFile::Codex("019a-77".into())), "019a-77");
+        let antigravity = SessionFile::Antigravity("/u/.gemini/brain/c-42/transcript.jsonl".into());
+        assert_eq!(super::session_key(&antigravity), "c-42");
     }
 
     /// Appends lines to a made-up Codex rollout.

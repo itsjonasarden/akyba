@@ -49,8 +49,10 @@ import Testing
         (1...count).map { Pane(id: "\($0)", repo: "/code/acme-web", name: "ABC-\($0)", state: $0 == count ? .needsYou : .idle, agent: .claude, waiting: nil, details: Details()) }
     }
 
-    private static func page(_ pane: String) -> Conversation {
-        Conversation(pane: pane, agent: .claude, turns: [.init(id: "u1", who: .you, text: "Fix the filter", at: nil)], earlier: nil, truncatedTurns: [])
+    private static func page(_ pane: String, session: String? = "s1") -> Conversation {
+        var page = Conversation(pane: pane, agent: .claude, turns: [.init(id: "u1", who: .you, text: "Fix the filter", at: nil)], earlier: nil, truncatedTurns: [])
+        page.session = session
+        return page
     }
 
     private func session(_ link: ListingMac, cache: ConversationCache) -> MacSession {
@@ -107,7 +109,7 @@ import Testing
         session.start()
         try await until { await !link.followed.isEmpty }
         // In one message, the one that needs you first; pane 1 from the turn it has, the others whole.
-        #expect(await link.followed == [ChatsPane(pane: "3", since: nil), ChatsPane(pane: "1", since: "u1"), ChatsPane(pane: "2", since: nil)])
+        #expect(await link.followed == [ChatsPane(pane: "3", since: nil), ChatsPane(pane: "1", since: "u1", session: "s1"), ChatsPane(pane: "2", since: nil)])
         #expect(await link.asked.isEmpty)
         // A new turn on a pane that isn't open reaches it, and a page for one the phone lacked.
         await link.say(.chatUpdate(pane: "1", turns: [.init(id: "a1-0", who: .agent, text: "Fixed.", at: nil)], agents: nil, model: nil, context: nil))
@@ -129,5 +131,18 @@ import Testing
         #expect(MacSession.since(page([turn("u1"), turn("a1-0", .running), turn("a1-1", .ok)])) == "u1")
         #expect(MacSession.since(page([turn("a1-0", .running)])) == nil)
         #expect(MacSession.since(page([])) == nil)
+    }
+
+    @Test func aPageFromAnotherSessionTakesThePlaceOfWhatsHere() {
+        func turn(_ id: String, _ text: String) -> Conversation.Turn { .init(id: id, who: .you, text: text, at: nil) }
+        var old = Conversation(pane: "1", agent: .claude, turns: [turn("u0", "Old start"), turn("u1", "Old"), turn("u2", "Old end")], earlier: nil, truncatedTurns: [])
+        old.session = "s1"
+        // After /clear: the new session's ids start over, and u1 is in both.
+        var new = Conversation(pane: "1", agent: .claude, turns: [turn("u1", "New"), turn("u2", "New end")], earlier: nil, truncatedTurns: [])
+        new.session = "s2"
+        #expect(MacSession.merged(old, with: new).turns.map(\.text) == ["New", "New end"])
+        // The same session: the earlier turns stay before the page.
+        new.session = "s1"
+        #expect(MacSession.merged(old, with: new).turns.map(\.text) == ["Old start", "New", "New end"])
     }
 }
