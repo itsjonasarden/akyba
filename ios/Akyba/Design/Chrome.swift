@@ -185,7 +185,7 @@ struct ChromeButtonStyle: ButtonStyle {
         }
         let shape = Rectangle()
         return configuration.label
-            .textStyle(small ? .secondary : .body, strong: true)
+            .buttonTextStyle(small ? .secondary : .body)
             .foregroundStyle(ink)
             .frame(maxWidth: small || !leading ? nil : .infinity, alignment: leading ? .leading : .center)
             .padding(.horizontal, small ? Spacing.iconGap : Spacing.edge)
@@ -353,7 +353,7 @@ struct TrackItemStyle: ButtonStyle {
         let lit = selected || configuration.isPressed
         let shape = Rectangle()
         return configuration.label
-            .textStyle(.secondary, strong: true)
+            .buttonTextStyle(.secondary)
             .foregroundStyle(lit ? theme.palette.ink.color : theme.palette.inkMuted.color)
             .lineLimit(1)
             .frame(maxWidth: .infinity, minHeight: Size.target)
@@ -515,7 +515,7 @@ struct Dropdown<Value: Hashable>: View {
         } label: {
             HStack(spacing: Spacing.iconGap) {
                 Text(name(selection))
-                    .textStyle(.secondary, strong: true)
+                    .buttonTextStyle(.secondary)
                     .foregroundStyle(theme.palette.ink.color)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
