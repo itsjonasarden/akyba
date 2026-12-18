@@ -257,7 +257,7 @@ impl Workspace {
                     // Uploads from the phone went into the worktree once; they live in Akyba's
                     // cache now, so any left there go.
                     for checkout in read.0.values() {
-                        crate::phone_upload::remove_old_folder(&checkout.root);
+                        crate::phone::upload::remove_old_folder(&checkout.root);
                     }
                     read
                 })

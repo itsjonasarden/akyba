@@ -223,12 +223,12 @@ pub fn conversation(
         let file = session.as_ref().and_then(conversation_file);
         let turns = match (file, subagent) {
             (Some((path, Agent::Claude)), Some(id)) => {
-                crate::phone_agents::conversation_of(&path, &id).unwrap_or_default()
+                crate::phone::agents::conversation_of(&path, &id).unwrap_or_default()
             }
             (Some((path, agent)), None) => {
                 let (mut turns, _) = read_turns(&path, agent);
                 if agent == Agent::Claude {
-                    conversation::link_agents(&mut turns, &crate::phone_agents::links(&path));
+                    conversation::link_agents(&mut turns, &crate::phone::agents::links(&path));
                 }
                 turns
             }
@@ -618,7 +618,7 @@ struct Watch {
     seen: Option<(u64, Option<std::time::SystemTime>)>,
     turns: Vec<conversation::Turn>,
     model: Option<String>,
-    agents: crate::phone_agents::Agents,
+    agents: crate::phone::agents::Agents,
     links: std::collections::HashMap<String, String>,
 }
 
@@ -695,7 +695,7 @@ impl Watch {
             conversation::link_agents(&mut turns, &self.links);
             turns
         });
-        Some(Looked { turns, status: crate::phone_agents::status_with(path, self.model.as_deref()), agents })
+        Some(Looked { turns, status: crate::phone::agents::status_with(path, self.model.as_deref()), agents })
     }
 }
 

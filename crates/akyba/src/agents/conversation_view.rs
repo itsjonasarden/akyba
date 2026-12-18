@@ -600,7 +600,7 @@ impl Reader {
         }
         // A Codex rollout appears once its first turn is written: looked for until then.
         if self.file.is_none() {
-            self.file = session.and_then(crate::phone_data::conversation_file);
+            self.file = session.and_then(crate::phone::data::conversation_file);
         }
         let (path, agent) = self.file.as_ref()?;
         let modified = std::fs::metadata(path).and_then(|meta| meta.modified()).ok();

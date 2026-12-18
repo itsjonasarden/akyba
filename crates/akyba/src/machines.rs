@@ -34,7 +34,7 @@ use crate::settings;
 pub struct Machines {
     pub list: Vec<Machine>,
     /// Macs with Akyba on the local network, by name, while Settings → Devices looks for them.
-    nearby: Vec<crate::bonjour::Found>,
+    nearby: Vec<crate::phone::bonjour::Found>,
     /// Where the person's own Macs on the tailnet are, and which of them answered as Akyba.
     own: Vec<String>,
     answered: Vec<String>,
@@ -198,7 +198,7 @@ pub fn look(cx: &mut App) -> Task<()> {
         let nearby: Vec<_> = fake
             .split(',')
             .filter_map(|entry| entry.split_once(':'))
-            .map(|(name, host)| crate::bonjour::Found { name: name.to_owned(), host: host.to_owned() })
+            .map(|(name, host)| crate::phone::bonjour::Found { name: name.to_owned(), host: host.to_owned() })
             .collect();
         let machines = cx.global_mut::<Machines>();
         machines.own = nearby.iter().map(|found| found.host.clone()).collect();
@@ -209,7 +209,7 @@ pub fn look(cx: &mut App) -> Task<()> {
     // A test's Macs aren't on the local network, and it says nothing there either.
     let browsing = (!crate::spike::is_automated())
         .then(|| {
-            crate::bonjour::browse(move |name, found| {
+            crate::phone::bonjour::browse(move |name, found| {
                 let _ = tell.try_send((name, found));
             })
             .ok()

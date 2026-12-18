@@ -6,6 +6,13 @@
 //! screen and then its output; types and pastes into the panes it has open; answers an agent's
 //! permission; and opens new panes (`akyba_core::phone::protocol`).
 
+pub mod agents;
+pub mod bonjour;
+pub mod data;
+pub mod files;
+pub mod simulators;
+pub mod upload;
+
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -553,7 +560,7 @@ struct Phones {
     /// The code Settings shows; a phone pairing with it needs no Allow.
     code: Rc<RefCell<pairing::PairingCode>>,
     /// This Mac on Bonjour, while the tailnet runs.
-    advert: RefCell<Option<crate::bonjour::Advert>>,
+    advert: RefCell<Option<crate::phone::bonjour::Advert>>,
     /// Connections that showed a good token, with the id of the phone it's theirs.
     trusted: RefCell<HashMap<ClientId, String>>,
     /// Who asks to be allowed, while the Mac asks the person.
@@ -578,13 +585,13 @@ struct Phones {
     /// The simulators phones watch, by phone and simulator; dropping one stops its frames.
     simulators: RefCell<HashMap<(ClientId, String), Task<()>>>,
     /// Files coming from phones, by phone and upload; dropping one stops it.
-    uploads: RefCell<HashMap<(ClientId, String), crate::phone_upload::Upload>>,
+    uploads: RefCell<HashMap<(ClientId, String), crate::phone::upload::Upload>>,
     /// Files that arrived and wait for the message that names them.
-    waitings: crate::phone_upload::Waitings,
+    waitings: crate::phone::upload::Waitings,
     /// The simulators phones touch, by simulator.
-    controls: RefCell<HashMap<String, crate::phone_sim::Control>>,
+    controls: RefCell<HashMap<String, crate::phone::simulators::Control>>,
     /// The roots other Macs watch for changes, by client; dropping one stops it.
-    file_watches: RefCell<HashMap<(ClientId, String), crate::phone_files::Watching>>,
+    file_watches: RefCell<HashMap<(ClientId, String), crate::phone::files::Watching>>,
     /// The clients told of this Mac's plans' usage, each by a task that sends it when it changes.
     usage_watches: RefCell<HashMap<ClientId, Task<()>>>,
     /// Which Mac this is, for `welcome`; its model and system arrive a moment after the start.
@@ -632,7 +639,7 @@ impl Phones {
                     && let Some((id, bytes)) = protocol::unframe(&frame)
                     && let Some(upload) = id.strip_prefix("up:")
                 {
-                    self.upload_piece(client, upload, crate::phone_upload::Piece::Chunk(bytes.to_vec()));
+                    self.upload_piece(client, upload, crate::phone::upload::Piece::Chunk(bytes.to_vec()));
                 } else if self.trusted.borrow().contains_key(&client)
                     && let Some((pane, bytes)) = protocol::unframe(&frame)
                     && self.watching.borrow().contains(&(client, pane.to_owned()))
@@ -776,28 +783,28 @@ impl Phones {
                     .collect::<Vec<_>>()
             })
             .collect();
-        crate::phone_data::read_ahead(&sessions, cx);
+        crate::phone::data::read_ahead(&sessions, cx);
     }
 
     /// Another Mac using this Mac's repos: their files, and staging or reverting their changes.
     fn answer_files(&self, client: ClientId, message: FromPhone, cx: &mut App) {
         match message {
             FromPhone::ListFiles { root, dir } => {
-                crate::phone_files::list(Rc::clone(&self.server), client, root, dir, cx);
+                crate::phone::files::list(Rc::clone(&self.server), client, root, dir, cx);
             }
             FromPhone::ReadFile { root, path } => {
-                crate::phone_files::read(Rc::clone(&self.server), client, root, path, cx);
+                crate::phone::files::read(Rc::clone(&self.server), client, root, path, cx);
             }
             FromPhone::WriteFile { root, path, text, version, format } => {
-                crate::phone_files::write(Rc::clone(&self.server), client, root, path, text, version, format, cx);
+                crate::phone::files::write(Rc::clone(&self.server), client, root, path, text, version, format, cx);
             }
             FromPhone::FileOp { root, op, path, to } => {
-                crate::phone_files::apply(Rc::clone(&self.server), client, &root, op, path, to, cx);
+                crate::phone::files::apply(Rc::clone(&self.server), client, &root, op, path, to, cx);
             }
             FromPhone::WatchFiles { root, watch } => {
                 let key = (client, root.clone());
                 if watch {
-                    if let Some(watching) = crate::phone_files::watch(Rc::clone(&self.server), client, root, cx) {
+                    if let Some(watching) = crate::phone::files::watch(Rc::clone(&self.server), client, root, cx) {
                         self.file_watches.borrow_mut().insert(key, watching);
                     }
                 } else {
@@ -805,10 +812,10 @@ impl Phones {
                 }
             }
             FromPhone::Stage { root, paths, on } => {
-                crate::phone_files::stage_or_revert(Rc::clone(&self.server), client, root, paths, Some(on), cx);
+                crate::phone::files::stage_or_revert(Rc::clone(&self.server), client, root, paths, Some(on), cx);
             }
             FromPhone::Revert { root, paths } => {
-                crate::phone_files::stage_or_revert(Rc::clone(&self.server), client, root, paths, None, cx);
+                crate::phone::files::stage_or_revert(Rc::clone(&self.server), client, root, paths, None, cx);
             }
             FromPhone::AutomationBook => automation_book(Rc::clone(&self.server), client, None, cx),
             FromPhone::StartAttempts { repo, task, agents } => {
@@ -846,10 +853,10 @@ impl Phones {
                 automation_book(Rc::clone(&self.server), client, Some(Box::new(delete)), cx);
             }
             FromPhone::Hunk { root, op, patch } => {
-                crate::phone_files::hunk(Rc::clone(&self.server), client, root, op, patch, cx);
+                crate::phone::files::hunk(Rc::clone(&self.server), client, root, op, patch, cx);
             }
             FromPhone::GitState { root, branch } => {
-                crate::phone_files::git_state(Rc::clone(&self.server), client, root, branch, cx);
+                crate::phone::files::git_state(Rc::clone(&self.server), client, root, branch, cx);
             }
             _ => {}
         }
@@ -937,10 +944,12 @@ impl Phones {
         };
         let mut advert = self.advert.borrow_mut();
         match (host, advert.is_some()) {
-            (Some(host), false) => match crate::bonjour::Advert::start(&self.mac, &host, akyba_phone::DEFAULT_PORT) {
-                Ok(started) => *advert = Some(started),
-                Err(error) => eprintln!("Phone: {error}"),
-            },
+            (Some(host), false) => {
+                match crate::phone::bonjour::Advert::start(&self.mac, &host, akyba_phone::DEFAULT_PORT) {
+                    Ok(started) => *advert = Some(started),
+                    Err(error) => eprintln!("Phone: {error}"),
+                }
+            }
             (None, true) => *advert = None,
             _ => {}
         }
@@ -1159,7 +1168,7 @@ impl Phones {
         match message {
             FromPhone::Changes { pane, scope } => {
                 let (folder, _) = reading(&pane, cx);
-                crate::phone_data::changes(Rc::clone(&self.server), client, pane, folder, scope, cx);
+                crate::phone::data::changes(Rc::clone(&self.server), client, pane, folder, scope, cx);
             }
             FromPhone::ResolveConflicts { pane } => {
                 let (folder, _) = reading(&pane, cx);
@@ -1167,11 +1176,11 @@ impl Phones {
             }
             FromPhone::Diff { pane, path, scope } => {
                 let (folder, _) = reading(&pane, cx);
-                crate::phone_data::diff(Rc::clone(&self.server), client, pane, folder, path, scope, cx);
+                crate::phone::data::diff(Rc::clone(&self.server), client, pane, folder, path, scope, cx);
             }
             FromPhone::Chat { pane, follow } => self.follow_chat(client, pane, follow, cx),
             FromPhone::Chats { follow, panes } => self.follow_chats(client, follow, panes, cx),
-            FromPhone::Simulators => crate::phone_sim::simulators(Rc::clone(&self.server), client, cx),
+            FromPhone::Simulators => crate::phone::simulators::simulators(Rc::clone(&self.server), client, cx),
             FromPhone::Sim { udid, watch, width } => self.watch_simulator(client, udid, watch, width, cx),
             FromPhone::SimInput { udid, input } => self.touch_simulator(client, udid, &input, cx),
             FromPhone::Stats { watch } => self.watch_stats(client, watch, cx),
@@ -1184,7 +1193,7 @@ impl Phones {
             },
             upload @ FromPhone::Upload { .. } => self.start_upload(client, upload, cx),
             FromPhone::UploadDone { upload, sha256 } => {
-                self.upload_piece(client, &upload, crate::phone_upload::Piece::Done(sha256));
+                self.upload_piece(client, &upload, crate::phone::upload::Piece::Done(sha256));
             }
             FromPhone::UploadCancel { upload } => {
                 self.uploads.borrow_mut().remove(&(client, upload));
@@ -1228,24 +1237,24 @@ impl Phones {
             }
             FromPhone::Image { pane, id } => {
                 let (_, session) = reading(&pane, cx);
-                crate::phone_data::image(Rc::clone(&self.server), client, pane, session, id, cx);
+                crate::phone::data::image(Rc::clone(&self.server), client, pane, session, id, cx);
             }
             FromPhone::Commands { pane } => {
                 let agent = find(&pane, cx).and_then(|(_, _, found)| found.agent);
                 let (folder, _) = reading(&pane, cx);
-                crate::phone_data::commands(Rc::clone(&self.server), client, pane, agent, folder, cx);
+                crate::phone::data::commands(Rc::clone(&self.server), client, pane, agent, folder, cx);
             }
             FromPhone::File { pane, path, offset, length } => {
                 let (folder, session) = reading(&pane, cx);
                 let range = (offset.is_some() || length.is_some()).then(|| (offset.unwrap_or(0), length));
-                let asked = crate::phone_data::Asked { path, range };
-                crate::phone_data::file(Rc::clone(&self.server), client, pane, folder, session, asked, cx);
+                let asked = crate::phone::data::Asked { path, range };
+                crate::phone::data::file(Rc::clone(&self.server), client, pane, folder, session, asked, cx);
             }
             FromPhone::Conversation { pane, before, agent: subagent } => {
                 let agent = find(&pane, cx).and_then(|(_, _, found)| found.agent);
                 let (_, session) = reading(&pane, cx);
-                let asked = crate::phone_data::PageAsked { before, agent: subagent };
-                crate::phone_data::conversation(Rc::clone(&self.server), client, pane, agent, session, asked, cx);
+                let asked = crate::phone::data::PageAsked { before, agent: subagent };
+                crate::phone::data::conversation(Rc::clone(&self.server), client, pane, agent, session, asked, cx);
             }
             _ => {}
         }
@@ -1262,7 +1271,7 @@ impl Phones {
         let mut controls = self.controls.borrow_mut();
         let control = controls
             .entry(udid.clone())
-            .or_insert_with(|| crate::phone_sim::Control::start(Rc::clone(&self.server), udid, cx));
+            .or_insert_with(|| crate::phone::simulators::Control::start(Rc::clone(&self.server), udid, cx));
         control.input(client, input);
     }
 
@@ -1302,9 +1311,9 @@ impl Phones {
             self.send(client, &ToPhone::UploadFailed { upload, message: "That pane has closed.".into() });
             return;
         }
-        let declared = crate::phone_upload::Declared { pane, upload: upload.clone(), name, mime, size, insert, exact };
+        let declared = crate::phone::upload::Declared { pane, upload: upload.clone(), name, mime, size, insert, exact };
         let started =
-            crate::phone_upload::start(Rc::clone(&self.server), client, declared, Rc::clone(&self.waitings), cx);
+            crate::phone::upload::start(Rc::clone(&self.server), client, declared, Rc::clone(&self.waitings), cx);
         self.uploads.borrow_mut().insert((client, upload), started);
     }
 
@@ -1312,7 +1321,7 @@ impl Phones {
     fn remove_upload(&self, client: ClientId, upload: &str, cx: &mut App) {
         self.uploads.borrow_mut().remove(&(client, upload.to_owned()));
         if let Some(waiting) = self.waitings.borrow_mut().remove(upload) {
-            cx.background_spawn(async move { crate::phone_upload::remove(&waiting.folder) }).detach();
+            cx.background_spawn(async move { crate::phone::upload::remove(&waiting.folder) }).detach();
         }
     }
 
@@ -1368,7 +1377,7 @@ impl Phones {
         .detach();
     }
 
-    fn upload_piece(&self, client: ClientId, upload: &str, piece: crate::phone_upload::Piece) {
+    fn upload_piece(&self, client: ClientId, upload: &str, piece: crate::phone::upload::Piece) {
         let key = (client, upload.to_owned());
         let given = self.uploads.borrow().get(&key).is_some_and(|started| started.give(piece));
         if !given && self.uploads.borrow_mut().remove(&key).is_some() {
@@ -1416,7 +1425,7 @@ impl Phones {
     fn watch_simulator(&self, client: ClientId, udid: String, watch: bool, width: Option<u32>, cx: &mut App) {
         let key = (client, udid.clone());
         if watch {
-            let task = crate::phone_sim::watch(Rc::clone(&self.server), client, udid, width, cx);
+            let task = crate::phone::simulators::watch(Rc::clone(&self.server), client, udid, width, cx);
             self.simulators.borrow_mut().insert(key, task);
         } else {
             self.simulators.borrow_mut().remove(&key);
@@ -1432,7 +1441,7 @@ impl Phones {
         }
         let agent = find(&pane, cx).and_then(|(_, _, found)| found.agent);
         let looked_up = pane.clone();
-        let task = crate::phone_data::follow(
+        let task = crate::phone::data::follow(
             Rc::clone(&self.server),
             client,
             pane,
@@ -1459,14 +1468,14 @@ impl Phones {
             let Some(agent) = find(&pane, cx).and_then(|(_, _, found)| found.agent) else { continue };
             let key = (client, pane.clone());
             let (follows, open) = (Rc::clone(&self.follows), key.clone());
-            let quiet = crate::phone_data::Quiet {
+            let quiet = crate::phone::data::Quiet {
                 since,
                 session,
                 after: APART * u32::try_from(index / AT_ONCE).unwrap_or(u32::MAX),
                 muted: Box::new(move |_| follows.borrow().contains_key(&open)),
             };
             let looked_up = pane.clone();
-            let task = crate::phone_data::follow(
+            let task = crate::phone::data::follow(
                 Rc::clone(&self.server),
                 client,
                 pane,
@@ -1941,7 +1950,7 @@ fn watch_statuses(cx: &mut App) -> Task<()> {
                 .background_spawn(async move {
                     sessions
                         .into_iter()
-                        .map(|(pane, session)| (pane, crate::phone_agents::pane_status(&session)))
+                        .map(|(pane, session)| (pane, crate::phone::agents::pane_status(&session)))
                         .filter(|(_, status)| status.model.is_some() || status.context.is_some())
                         .collect()
                 })

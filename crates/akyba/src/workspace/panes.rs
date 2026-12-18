@@ -757,7 +757,7 @@ impl Workspace {
     pub(super) fn forget(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
         // What a phone sent to the pane goes with it.
         let pane = crate::phone::pane_id(window.window_handle(), tab);
-        cx.background_spawn(async move { crate::phone_upload::remove_pane(&pane) }).detach();
+        cx.background_spawn(async move { crate::phone::upload::remove_pane(&pane) }).detach();
         self.called.remove(&tab);
         self.forget_limit(tab);
         self.terminals.remove(&tab);
