@@ -1192,6 +1192,9 @@ fn you_turn(turn: &Turn, pictures: Option<AnyElement>) -> AnyElement {
         .pl(px(space::SPACE_7 * 2.)) // off-scale: the phone's inset for what you said
         .child(
             div()
+                // Narrower than its words when they're long, so they wrap to as many lines as they
+                // need instead of running past both edges on one.
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(len(space::SPACE_2))
