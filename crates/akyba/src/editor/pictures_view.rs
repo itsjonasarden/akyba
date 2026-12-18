@@ -208,7 +208,7 @@ impl Render for PicturesView {
             "picture-server",
             &names,
             self.server,
-            Some(px(crate::preview_view::TOOL_WIDTH)),
+            Some(px(crate::editor::preview_view::TOOL_WIDTH)),
             move |index, _, cx| {
                 let _ = view.update(cx, |this, cx| {
                     this.server = index;

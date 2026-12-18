@@ -235,6 +235,6 @@ impl Workspace {
         let branch =
             tab.and_then(|tab| self.checkouts.get(&tab)).map(|checkout| checkout.branch.clone()).unwrap_or_default();
         let servers = self.focused_servers(cx);
-        crate::pictures_view::open(root, branch, servers, window, cx);
+        crate::editor::pictures_view::open(root, branch, servers, window, cx);
     }
 }

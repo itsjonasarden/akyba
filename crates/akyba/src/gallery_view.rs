@@ -468,8 +468,8 @@ fn choices() -> impl IntoElement {
 
 fn menu(cx: &gpui_kit::App) -> AnyElement {
     let items: Vec<crate::menu::Item> = vec![
-        Some(("file-plus", "New file", Box::new(crate::files_view::NewFile))),
-        Some(("folder-plus", "New folder", Box::new(crate::files_view::NewFolder))),
+        Some(("file-plus", "New file", Box::new(crate::editor::files_view::NewFile))),
+        Some(("folder-plus", "New folder", Box::new(crate::editor::files_view::NewFolder))),
         None,
         Some(("git-branch", "History", Box::new(crate::workspace::ShowHistory))),
     ];

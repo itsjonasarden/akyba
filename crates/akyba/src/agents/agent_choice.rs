@@ -71,7 +71,7 @@ fn look(read_path: bool, cx: &mut App) {
             }
             cx.background_executor().timer(Duration::from_millis(100)).await;
         }
-        let path = crate::lsp::login_path();
+        let path = crate::editor::lsp::login_path();
         let (found, codex_profile) = cx
             .background_spawn(async move {
                 let found = agents::detect(&path);
@@ -108,7 +108,7 @@ pub fn set_antigravity_tools(on: bool, cx: &mut App) {
     else {
         return;
     };
-    let path = crate::lsp::login_path();
+    let path = crate::editor::lsp::login_path();
     let synced = cx.background_spawn(async move { sync_antigravity_tools(on, &mcp, &path) });
     cx.spawn(async move |cx| {
         let Ok(true) = synced.await else { return };

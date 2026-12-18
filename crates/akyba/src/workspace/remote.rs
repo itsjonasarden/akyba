@@ -18,7 +18,7 @@ impl Workspace {
     ) {
         let suggested = format!("#{} {}", pr.number, pr.title);
         let weak = cx.weak_entity();
-        crate::files_view::ask_name(
+        crate::editor::files_view::ask_name(
             "New group",
             String::new(),
             suggested,
@@ -446,15 +446,23 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        crate::files_view::ask_name("Rename group", String::new(), old, "Rename", window, cx, move |typed, _, cx| {
-            let name = akyba_core::grid::groups::name(&typed).ok_or("Give the group a name.")?;
-            crate::machines::tell(
-                key,
-                &akyba_core::phone::protocol::FromPhone::RenameGroup { group: group.clone(), name },
-                cx,
-            );
-            Ok(())
-        });
+        crate::editor::files_view::ask_name(
+            "Rename group",
+            String::new(),
+            old,
+            "Rename",
+            window,
+            cx,
+            move |typed, _, cx| {
+                let name = akyba_core::grid::groups::name(&typed).ok_or("Give the group a name.")?;
+                crate::machines::tell(
+                    key,
+                    &akyba_core::phone::protocol::FromPhone::RenameGroup { group: group.clone(), name },
+                    cx,
+                );
+                Ok(())
+            },
+        );
     }
 
     /// A group's ⋯, the `index`th line of the list, over its marks under the pointer and while its
@@ -714,7 +722,7 @@ impl Workspace {
     /// Asks for a new group's name in the linked Mac's repo showing, and makes it there.
     pub(super) fn ask_remote_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((key, repo)) = self.remote.clone() else { return };
-        crate::files_view::ask_name(
+        crate::editor::files_view::ask_name(
             "New group",
             String::new(),
             String::new(),

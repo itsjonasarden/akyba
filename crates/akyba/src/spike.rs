@@ -952,7 +952,7 @@ pub fn start_window<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
     if let Some(seconds) = var::<u64>("AKYBA_QUIT_AFTER") {
         cx.spawn(async move |_, cx| {
             cx.background_executor().timer(Duration::from_secs(seconds)).await;
-            cx.update(crate::unsaved::quit);
+            cx.update(crate::editor::unsaved::quit);
         })
         .detach();
     }
@@ -1045,7 +1045,7 @@ fn run_steps(window: &mut Window, cx: &mut gpui_kit::App) {
                 continue;
             }
             if what == "quit" {
-                cx.update(crate::unsaved::quit);
+                cx.update(crate::editor::unsaved::quit);
                 return;
             }
             let (what, rest) = (what.to_owned(), rest.to_owned());

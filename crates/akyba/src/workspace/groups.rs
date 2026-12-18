@@ -375,7 +375,7 @@ impl Workspace {
     ) {
         let weak = cx.weak_entity();
         let then = std::rc::Rc::new(then);
-        crate::files_view::ask_name(
+        crate::editor::files_view::ask_name(
             "New group",
             "Panes from any branch can share a group.".to_owned(),
             initial,
@@ -535,10 +535,18 @@ impl Workspace {
     /// Asks for a group's new name.
     pub(super) fn ask_rename_group(group: PathBuf, old: String, window: &mut Window, cx: &mut Context<Self>) {
         let weak = cx.weak_entity();
-        crate::files_view::ask_name("Rename group", String::new(), old, "Rename", window, cx, move |typed, _, cx| {
-            let name = akyba_core::grid::groups::name(&typed).ok_or("Give the group a name.")?;
-            let _ = weak.update(cx, |this, cx| this.rename_group(&group, name, cx));
-            Ok(())
-        });
+        crate::editor::files_view::ask_name(
+            "Rename group",
+            String::new(),
+            old,
+            "Rename",
+            window,
+            cx,
+            move |typed, _, cx| {
+                let name = akyba_core::grid::groups::name(&typed).ok_or("Give the group a name.")?;
+                let _ = weak.update(cx, |this, cx| this.rename_group(&group, name, cx));
+                Ok(())
+            },
+        );
     }
 }

@@ -408,8 +408,8 @@ impl ChangesView {
             self.toggle_staged(paths, true, cx);
         } else if any.is::<RevertPicked>() {
             self.ask_revert(paths, window, cx);
-        } else if any.is::<crate::files_view::ShowInFinder>() {
-            crate::files_view::show_in_finder(paths.iter().map(|path| self.repo.join(path)).collect(), cx);
+        } else if any.is::<crate::editor::files_view::ShowInFinder>() {
+            crate::editor::files_view::show_in_finder(paths.iter().map(|path| self.repo.join(path)).collect(), cx);
         } else if any.is::<CopyPickedPaths>() {
             let text = paths.iter().map(|path| self.repo.join(path).display().to_string()).collect::<Vec<_>>();
             cx.write_to_clipboard(ClipboardItem::new_string(text.join("\n")));
@@ -462,7 +462,7 @@ impl ChangesView {
                     let outcome = cx
                         .background_spawn(async move {
                             for path in &untracked {
-                                crate::files_view::trash(&repo.join(path));
+                                crate::editor::files_view::trash(&repo.join(path));
                             }
                             git::discard(&repo, &tracked)
                         })
@@ -502,7 +502,7 @@ impl ChangesView {
         items.extend([Some(("rotate-ccw", "Revert", Box::new(RevertPicked) as Box<dyn Action>)), None]);
         // Another Mac's files aren't in this one's Finder.
         if self.linked.is_none() {
-            items.push(Some(crate::files_view::show_in_finder_item()));
+            items.push(Some(crate::editor::files_view::show_in_finder_item()));
         }
         let copy = if targets.len() > 1 { "Copy paths" } else { "Copy path" };
         items.push(Some(("files", copy, Box::new(CopyPickedPaths))));

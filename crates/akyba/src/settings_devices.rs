@@ -424,7 +424,7 @@ fn qr_code(squares: akyba_core::phone::add::Squares) -> impl IntoElement {
 
 /// Asks for the link another Mac's Settings → Devices copies, and links to that Mac.
 fn paste_link(window: &mut Window, cx: &mut App) {
-    crate::files_view::ask_name(
+    crate::editor::files_view::ask_name(
         "Add a Mac",
         "Press Copy link in Settings → Devices on the other Mac, and paste it here. It lets this Mac in without anyone pressing Allow there."
             .to_owned(),

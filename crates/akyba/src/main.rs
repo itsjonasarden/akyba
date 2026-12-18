@@ -6,16 +6,12 @@ mod assets;
 mod bonjour;
 mod chrome;
 mod dock;
-mod editor_view;
-mod files_view;
+mod editor;
 mod gallery_view;
 mod git;
 mod help;
 mod keymap;
-mod languages;
-mod lineage_view;
 mod login;
-mod lsp;
 mod machine_card;
 mod machine_transfer;
 mod machines;
@@ -32,12 +28,7 @@ mod phone_data;
 mod phone_files;
 mod phone_sim;
 mod phone_upload;
-mod pictures_view;
-mod preview_view;
-mod problems_view;
 mod quiet_job;
-mod references_view;
-mod schema_view;
 mod session;
 mod settings;
 mod settings_devices;
@@ -50,7 +41,6 @@ mod theme;
 mod this_mac;
 mod tour;
 mod tracker;
-mod unsaved;
 mod updates;
 mod workspace;
 
@@ -62,7 +52,7 @@ use gpui_kit::{
 };
 
 use crate::app_view::AppView;
-use crate::files_view as akyba_files;
+use crate::editor::files_view as akyba_files;
 use crate::workspace::{
     BestOfN, ChooseSimulator, CleanUpWorktrees, CloseTab, CommandPalette, CompareAttempts, Copy, CopyRepoPath,
     CreateRecipe, DeleteGroup, EditPrBody, EvenOutPanes, GoToFile, NewTab, NextAttention, NextGroup, NextTab,
@@ -115,8 +105,8 @@ const FONTS: [&[u8]; 8] = [
 fn bind_keys(cx: &mut App) {
     akyba_terminal::view::bind_keys(cx);
     tracker::ticket_picker::bind_keys(cx);
-    editor_view::bind_keys(cx);
-    files_view::bind_keys(cx);
+    editor::editor_view::bind_keys(cx);
+    editor::files_view::bind_keys(cx);
     git::changes_view::bind_keys(cx);
     // Copy, paste and quit are macOS's own and stay where they are; the rest the user can change.
     cx.bind_keys([
@@ -289,7 +279,7 @@ fn main() {
     });
     app.run(move |cx| {
         gpui_kit::init(cx);
-        languages::register();
+        editor::languages::register();
         migrate::from_saturn();
         // After the move from Saturn, so someone who used it isn't taken for new.
         onboarding::note_first_run();
@@ -324,7 +314,7 @@ fn main() {
             .expect("the bundled fonts load");
         bind_keys(cx);
         cx.on_action(|_: &Quit, cx| workspace::quit_asking(cx));
-        unsaved::answer_macos(cx);
+        editor::unsaved::answer_macos(cx);
         menu::close_on_escape(cx);
         cx.on_action(|_: &CheckForUpdates, _| updates::check());
         help::bind(cx);

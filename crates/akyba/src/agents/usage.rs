@@ -257,7 +257,7 @@ fn read(now: bool, directly: bool, cx: &mut App) {
     let may_ask_claude = now || usage.asked_claude_at.is_none_or(|at| at.elapsed() >= ASK_CLAUDE_EVERY);
     let (old, logins, began) = (usage.old.clone(), usage.logins, unix_now());
     cx.global_mut::<Usage>().reading = true;
-    let path = crate::lsp::login_path();
+    let path = crate::editor::lsp::login_path();
     let added = added_accounts();
     cx.spawn(async move |cx| {
         let ((claude, asked, (codex, antigravity)), others) = cx

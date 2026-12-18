@@ -127,8 +127,8 @@ impl Workspace {
             // Another Mac's repo: what can be done there; its worktrees, history and diagrams are
             // that Mac's own to open.
             OpenMenu::Repo if self.remote.is_some() => vec![
-                Some(("file-plus", "New file", Box::new(crate::files_view::NewFile))),
-                Some(("folder-plus", "New folder", Box::new(crate::files_view::NewFolder))),
+                Some(("file-plus", "New file", Box::new(crate::editor::files_view::NewFile))),
+                Some(("folder-plus", "New folder", Box::new(crate::editor::files_view::NewFolder))),
                 None,
                 Some(("square-terminal", "New terminal", Box::new(RemoteNewTerminal))),
                 Some(("layers", "New group", Box::new(RemoteNewGroup))),

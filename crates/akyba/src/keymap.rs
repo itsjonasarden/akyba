@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use gpui_kit::{Action, App, KeyBinding, Keystroke, SharedString, Unbind};
 
-use crate::files_view::{NewFile, NewFolder};
+use crate::editor::files_view::{NewFile, NewFolder};
 use crate::workspace::{
     BestOfN, CloseTab, CommandPalette, CompareAttempts, CreateRecipe, EvenOutPanes, FocusDown, FocusLeft, FocusPane1,
     FocusPane2, FocusPane3, FocusPane4, FocusPane5, FocusPane6, FocusPane7, FocusPane8, FocusPane9, FocusRight,

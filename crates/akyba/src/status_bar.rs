@@ -16,8 +16,8 @@ use gpui_kit::{
 };
 
 use crate::chrome;
-use crate::editor_view::{EditorView, ServerState};
-use crate::problems_view;
+use crate::editor::editor_view::{EditorView, ServerState};
+use crate::editor::problems_view;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 use crate::workspace::{OpenSettings, ToggleEditor, ToggleGridScroll, ToggleSidebar, ToggleTickets, Workspace};

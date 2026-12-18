@@ -218,7 +218,7 @@ pub fn remove(agent: Agent, id: &str, settings: &mut Settings, cx: &mut App) {
         settings.default_accounts.remove(&agent);
     }
     let Some(folder) = dir().map(|dir| accounts::folder(&dir, &account)) else { return };
-    let path = crate::lsp::login_path();
+    let path = crate::editor::lsp::login_path();
     cx.background_spawn(async move {
         // Claude Code keeps the token in the Keychain, not the folder: logging out takes it too.
         if let (Agent::Claude, Some(variable)) = (agent, accounts::variable(agent)) {
@@ -327,7 +327,7 @@ pub fn watch_identities(cx: &mut App) {
             cx.background_executor().timer(LOGINS_EVERY).await;
             let ready = cx.update(|cx| crate::agents::agent_choice::ready(cx));
             let known = cx.update(|cx| cx.global::<Identities>().0.clone());
-            let path = crate::lsp::login_path();
+            let path = crate::editor::lsp::login_path();
             let found = cx.background_spawn(async move { read_changed(&ready, &known, &path) }).await;
             if !found.is_empty() {
                 cx.update(|cx| logins_read(found, cx));
@@ -420,7 +420,7 @@ pub fn refresh_logins(cx: &mut App) {
         cx.set_global(Logins(fake));
         return;
     }
-    let path = crate::lsp::login_path();
+    let path = crate::editor::lsp::login_path();
     cx.spawn(async move |cx| {
         let found = cx
             .background_spawn(async move {

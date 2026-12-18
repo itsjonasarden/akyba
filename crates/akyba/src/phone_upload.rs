@@ -181,7 +181,7 @@ pub fn start(server: Rc<Server>, client: ClientId, declared: Declared, waitings:
             Err(refused) => return fail(refused.message()),
         };
         let original = partial.path.clone();
-        let path = crate::lsp::login_path();
+        let path = crate::editor::lsp::login_path();
         let (ready, frames) = cx.background_spawn(async move { finished(kind, &original, &path) }).await;
         partial.keep = true;
         if ready != partial.path {

@@ -363,7 +363,7 @@ fn claude_commands(folder: Option<&std::path::Path>) -> Option<Vec<akyba_core::p
         .args(["--strict-mcp-config", "--settings", r#"{"disableAllHooks":true}"#])
         .current_dir(folder.unwrap_or_else(|| std::path::Path::new("/")))
         // The login shell's: Akyba opened from Finder has a short PATH without the agents.
-        .env("PATH", crate::lsp::login_path())
+        .env("PATH", crate::editor::lsp::login_path())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())

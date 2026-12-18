@@ -21,7 +21,7 @@ use lsp_types::{
 };
 use serde_json::{Value, json};
 
-use crate::editor_view::EditorView;
+use crate::editor::editor_view::EditorView;
 
 /// What the servers report, for the editor to show.
 pub enum Event {

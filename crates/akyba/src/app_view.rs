@@ -93,7 +93,7 @@ impl AppView {
                 let open = move |window: &mut Window, cx: &mut gpui_kit::App| {
                     let _ = this.update(cx, |this, cx| this.open_from_setup(&project, same, window, cx));
                 };
-                crate::unsaved::ask(files, false, open, window, cx);
+                crate::editor::unsaved::ask(files, false, open, window, cx);
             }
             SetupEvent::Done | SetupEvent::Skipped => {
                 // Seen: it doesn't show on its own again.

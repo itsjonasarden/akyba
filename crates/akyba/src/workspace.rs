@@ -46,8 +46,9 @@ use gpui_kit::{
 };
 
 use crate::chrome;
-use crate::editor_view::{CloseFile, EditorView};
-use crate::files_view::{FilesEvent, FilesView};
+use crate::editor::editor_view::{CloseFile, EditorView};
+use crate::editor::files_view::{FilesEvent, FilesView};
+use crate::editor::unsaved::{self, Unsaved};
 use crate::git::changes_view::{ChangesEvent, ChangesView};
 use crate::git::review_comments::{SendToAgent, Touched};
 use crate::menu;
@@ -59,7 +60,6 @@ use crate::theme::{self, len};
 use crate::tracker;
 use crate::tracker::clickup;
 use crate::tracker::tickets_view::TicketsView;
-use crate::unsaved::{self, Unsaved};
 use crate::{dock, git::github, menu_bar, notify, palette, settings_view, tracker::ticket_picker};
 use akyba_core::tracker::linked_actions::{self, Meant};
 use akyba_design::icon;
@@ -969,8 +969,8 @@ fn pane_menu(maximized: bool, pull_request: bool, view: Option<PaneView>) -> Vec
 /// its worktrees, its history, and its database diagram and dbt lineage when it has them.
 fn repo_menu(schema: bool, lineage: bool) -> Vec<menu::Item> {
     let mut items: Vec<menu::Item> = vec![
-        Some(("file-plus", "New file", Box::new(crate::files_view::NewFile))),
-        Some(("folder-plus", "New folder", Box::new(crate::files_view::NewFolder))),
+        Some(("file-plus", "New file", Box::new(crate::editor::files_view::NewFile))),
+        Some(("folder-plus", "New folder", Box::new(crate::editor::files_view::NewFolder))),
         None,
         Some(("copy", "Copy path", Box::new(CopyRepoPath))),
         Some(("folder-open", "Show in Finder", Box::new(ShowRepoInFinder))),
@@ -3033,11 +3033,13 @@ impl Workspace {
             )
             .offer(
                 linked,
-                cx.listener(|this, _: &crate::files_view::NewFile, window, cx| this.ask_new(false, window, cx)),
+                cx.listener(|this, _: &crate::editor::files_view::NewFile, window, cx| this.ask_new(false, window, cx)),
             )
             .offer(
                 linked,
-                cx.listener(|this, _: &crate::files_view::NewFolder, window, cx| this.ask_new(true, window, cx)),
+                cx.listener(|this, _: &crate::editor::files_view::NewFolder, window, cx| {
+                    this.ask_new(true, window, cx);
+                }),
             )
             .offer(linked, cx.listener(|this, _: &EditPrBody, window, cx| this.edit_pr_body(window, cx)))
             .offer(

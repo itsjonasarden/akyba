@@ -20,7 +20,7 @@ use gpui_kit::{
 };
 
 use crate::chrome;
-use crate::editor_view::EditorView;
+use crate::editor::editor_view::EditorView;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 use akyba_design::icon;

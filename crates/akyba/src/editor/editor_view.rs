@@ -19,14 +19,14 @@ use gpui_kit::{
 };
 
 use crate::chrome;
+use crate::editor::lineage_view::LineageView;
+use crate::editor::lsp::{self, Provider, Servers, Status};
+use crate::editor::preview_view::PreviewView;
+use crate::editor::problems_view::{self, ProblemsView};
+use crate::editor::references_view::ReferencesView;
+use crate::editor::schema_view::SchemaView;
 use crate::git::history_view::{HistoryEvent, HistoryView};
 use crate::git::review_comments::{self, ReviewComments, SendToAgent, Touched};
-use crate::lineage_view::LineageView;
-use crate::lsp::{self, Provider, Servers, Status};
-use crate::preview_view::PreviewView;
-use crate::problems_view::{self, ProblemsView};
-use crate::references_view::ReferencesView;
-use crate::schema_view::SchemaView;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 use akyba_core::grid::image_zoom::Zoom;

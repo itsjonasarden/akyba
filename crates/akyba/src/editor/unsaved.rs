@@ -17,7 +17,7 @@ use objc2::runtime::{AnyClass, AnyObject, Sel};
 use objc2::sel;
 
 use crate::chrome;
-use crate::editor_view::{EditorView, Saving};
+use crate::editor::editor_view::{EditorView, Saving};
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 

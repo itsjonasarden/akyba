@@ -80,7 +80,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         use crate::agents::accounts::{Login, Logins};
-        let path = crate::lsp::login_path();
+        let path = crate::editor::lsp::login_path();
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(std::time::Duration::from_secs(2)).await;

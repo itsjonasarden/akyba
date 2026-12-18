@@ -97,7 +97,7 @@ pub const DEVICE_PAGE: &str = "https://github.com/login/device";
 /// What installs `gh` here, and how its terminal shows it: Homebrew where there is one, else GitHub's
 /// own release (`akyba_core::git::gh_release`). Asks the Mac.
 pub fn install_command() -> (&'static str, String) {
-    if crate::lsp::login_path().split(':').any(|folder| Path::new(folder).join("brew").is_file()) {
+    if crate::editor::lsp::login_path().split(':').any(|folder| Path::new(folder).join("brew").is_file()) {
         return ("brew install gh", "brew install gh".to_owned());
     }
     let chip = std::process::Command::new("/usr/sbin/sysctl").args(["-n", "hw.optional.arm64"]).output();
@@ -550,7 +550,7 @@ fn gh_command(root: &Path) -> Command {
     let mut command = Command::new("gh");
     command.current_dir(root);
     // Started from Finder, Akyba's own PATH lacks Homebrew's bin, where `gh` usually lives.
-    let path = crate::lsp::login_path();
+    let path = crate::editor::lsp::login_path();
     command.env("PATH", path).env("GH_PROMPT_DISABLED", "1");
     command
 }
