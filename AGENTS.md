@@ -40,6 +40,13 @@ pnpm health           # format check, clippy, tests, unused dependencies, licenc
   `cx.background_spawn`; the UI updates when they answer.
 - **Comments say why**, in plain sentences, on items and on anything surprising. Match the density
   and voice of the code around you. Names are words, not abbreviations.
+- **Every agent alike.** A feature works the same for Claude Code, Codex and Antigravity, on the Mac
+  and the iPhone: same behaviour, same speed, same look. Build it for all three at once, not for
+  Claude first. A difference is allowed only where an agent's CLI really gives us no way, and then
+  it's written down in [docs/agents.md](docs/agents.md) and marked `unsupported` in the agents test.
+  Test all three: fixtures or made-up sessions for each in unit tests and spikes, and
+  `pnpm agents-test all` when a change touches how Akyba starts, reads or answers an agent. A
+  report that tested one agent isn't done.
 - **Stay generic.** Akyba is for anyone running agents: no company's workflow, ticket prefix or
   commands built in. Examples use `acme-web`, `ABC-123` and `/start`. Integrations (ClickUp, `gh`)
   are optional and invisible when unused.
