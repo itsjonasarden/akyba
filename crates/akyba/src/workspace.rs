@@ -25,14 +25,14 @@ use akyba_core::git::pull_request::{self, ChecksState, PrState, PullRequest, Rev
 use akyba_core::git::recipe::{self, Source};
 use akyba_core::git::worktree_include;
 use akyba_core::git::worktrees::Worktree;
-use akyba_core::grid_scroll::{self, Side, Span};
+use akyba_core::grid::grid_scroll::{self, Side, Span};
+use akyba_core::grid::layout::{Cell, CellId, Direction, Layout, RowId, TabId};
+use akyba_core::grid::snapshot::{self, Snapshot};
 use akyba_core::identity::Identity;
-use akyba_core::layout::{Cell, CellId, Direction, Layout, RowId, TabId};
 use akyba_core::phone::simulators::Simulator;
 use akyba_core::ports;
 use akyba_core::servers::{self, Server, Service};
 use akyba_core::shared_env;
-use akyba_core::snapshot::{self, Snapshot};
 use akyba_core::tracker::{Choice, Scope, Ticket};
 use akyba_design::{color, radius, shadow, space};
 use akyba_terminal::view::{TerminalView, TerminalViewEvent};
@@ -847,7 +847,7 @@ struct CheckRun {
     shown: bool,
 }
 
-/// An agent's turn, saved before and after (`akyba_core::snapshot`), so its files can go back.
+/// An agent's turn, saved before and after (`akyba_core::grid::snapshot`), so its files can go back.
 struct Turn {
     checkout: PathBuf,
     before: Option<Snapshot>,

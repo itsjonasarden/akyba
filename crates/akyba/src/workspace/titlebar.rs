@@ -113,7 +113,7 @@ impl Workspace {
         let live: Vec<(usize, AgentState, &str)> = summary.into_iter().filter(|(n, _, _)| *n > 0).collect();
         let (tabs, tabs_width) = self.render_repo_tabs(cx);
         // In a window too narrow for everything the counts are a square and a number.
-        let words = akyba_core::titlebar::counts_in_words(
+        let words = akyba_core::grid::titlebar::counts_in_words(
             window.viewport_size().width.into(),
             TITLEBAR_REST,
             tabs_width,
@@ -298,7 +298,7 @@ impl Workspace {
             // Each tab its own hover group, so only the one under the mouse shows its ✕.
             let group = gpui_kit::SharedString::from(format!("repo-{index}"));
             tabs.add(
-                akyba_core::titlebar::tab_width(&name, waiting.is_some()),
+                akyba_core::grid::titlebar::tab_width(&name, waiting.is_some()),
                 selected,
                 chrome::tab(("repo", index), selected)
                     .h(len(titlebar_control()))

@@ -2,7 +2,7 @@
 //! or a command acts on: it's done on that Mac where Akyba can, it's about the app as a whole, or
 //! it isn't available there. It never reaches the panes or the repo of this Mac hidden behind.
 
-use crate::layout::Direction;
+use crate::grid::layout::Direction;
 
 /// What an action does while a linked Mac's repo shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

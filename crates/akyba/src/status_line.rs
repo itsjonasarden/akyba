@@ -4,7 +4,7 @@
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-use akyba_core::status_line;
+use akyba_core::grid::status_line;
 use serde_json::Value;
 
 /// The argument Claude Code runs Akyba with to get the status line.

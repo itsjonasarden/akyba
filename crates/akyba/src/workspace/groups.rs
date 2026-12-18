@@ -146,7 +146,7 @@ impl Workspace {
     /// so the work starts there.
     pub(super) fn group_for_work(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.next_work_in) == Destination::NewGroup {
-            let name = akyba_core::groups::name(name).unwrap_or_else(|| "New group".to_owned());
+            let name = akyba_core::grid::groups::name(name).unwrap_or_else(|| "New group".to_owned());
             let group = self.new_group(name, cx);
             self.show_group(group, window, cx);
         }
@@ -157,13 +157,13 @@ impl Workspace {
         if let Some((key, repo)) = self.remote.clone() {
             let ids = Self::remote_groups(key, &repo, cx).into_iter().map(|(id, _)| Some(id));
             let groups: Vec<Option<String>> = std::iter::once(None).chain(ids).collect();
-            if let Some(group) = akyba_core::groups::next(&groups, &self.remote_group, forward) {
+            if let Some(group) = akyba_core::grid::groups::next(&groups, &self.remote_group, forward) {
                 self.show_remote_group(group, window, cx);
             }
             return;
         }
         let groups = self.groups_of(&self.project);
-        if let Some(group) = akyba_core::groups::next(&groups, &self.page, forward) {
+        if let Some(group) = akyba_core::grid::groups::next(&groups, &self.page, forward) {
             self.go_to_group(group, window, cx);
         }
     }
@@ -254,7 +254,7 @@ impl Workspace {
         let Some(from) = self.groups.iter().filter(|known| mine(known)).position(|known| known.key == group) else {
             return false;
         };
-        if !akyba_core::groups::reorder(&mut self.groups, mine, from, to) {
+        if !akyba_core::grid::groups::reorder(&mut self.groups, mine, from, to) {
             return false;
         }
         self.save_session(cx);
@@ -383,7 +383,7 @@ impl Workspace {
             window,
             cx,
             move |typed, window, cx| {
-                let name = akyba_core::groups::name(&typed).ok_or("Give the group a name.")?;
+                let name = akyba_core::grid::groups::name(&typed).ok_or("Give the group a name.")?;
                 let then = then.clone();
                 let _ = weak.update(cx, |this, cx| {
                     let group = this.new_group(name, cx);
@@ -536,7 +536,7 @@ impl Workspace {
     pub(super) fn ask_rename_group(group: PathBuf, old: String, window: &mut Window, cx: &mut Context<Self>) {
         let weak = cx.weak_entity();
         crate::files_view::ask_name("Rename group", String::new(), old, "Rename", window, cx, move |typed, _, cx| {
-            let name = akyba_core::groups::name(&typed).ok_or("Give the group a name.")?;
+            let name = akyba_core::grid::groups::name(&typed).ok_or("Give the group a name.")?;
             let _ = weak.update(cx, |this, cx| this.rename_group(&group, name, cx));
             Ok(())
         });

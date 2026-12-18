@@ -9,7 +9,7 @@ use akyba_core::agents::Agent;
 use akyba_core::agents::best_of::{self, Outcome};
 use akyba_core::agents::state::AgentState;
 use akyba_core::git::worktrees;
-use akyba_core::layout::TabId;
+use akyba_core::grid::layout::TabId;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::{Textarea, TextareaState};

@@ -29,7 +29,7 @@ use crate::review_comments::{self, ReviewComments, SendToAgent, Touched};
 use crate::schema_view::SchemaView;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
-use akyba_core::image_zoom::Zoom;
+use akyba_core::grid::image_zoom::Zoom;
 use akyba_design::icon;
 use akyba_design::text;
 

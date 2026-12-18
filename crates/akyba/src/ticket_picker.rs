@@ -539,7 +539,7 @@ fn row(workspace: &Entity<Workspace>, ticket: &Ticket, alt: bool, top: bool, cx:
 /// blue, orange, green, red or grey, so statuses read alike in every tracker and each appearance
 /// has one set.
 pub fn status_dot(ticket: &Ticket) -> impl IntoElement {
-    use akyba_core::status_hue::{self, Hue};
+    use akyba_core::grid::status_hue::{self, Hue};
     let hue = ticket.status_color.as_deref().and_then(status_hue::of).unwrap_or(
         // A tracker that gives a stage, not a colour: blue while it's being worked on, neutral
         // otherwise (green means your turn, so a done ticket doesn't borrow it).

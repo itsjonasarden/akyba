@@ -139,7 +139,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use akyba_core::layout::TabId;
+use akyba_core::grid::layout::TabId;
 use gpui_kit::{Context, Window};
 
 use crate::workspace::{Placement, Workspace};

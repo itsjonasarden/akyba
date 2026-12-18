@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use akyba_core::layout::TabId;
+use akyba_core::grid::layout::TabId;
 use akyba_core::phone::pairing::{self, Devices};
 use akyba_core::phone::protocol::{self, FromPhone, ToPhone};
 use akyba_core::phone::push;
@@ -1079,7 +1079,7 @@ impl Phones {
     fn answer_groups(&self, client: ClientId, message: FromPhone, cx: &mut App) {
         let done = match message {
             FromPhone::NewGroup { repo, name, pane } => {
-                let made = akyba_core::groups::name(&name).and_then(|name| {
+                let made = akyba_core::grid::groups::name(&name).and_then(|name| {
                     let (_, workspace) = workspace_of(Path::new(&repo), cx)?;
                     Some(workspace.update(cx, |workspace, cx| workspace.new_group_in(PathBuf::from(&repo), name, cx)))
                 });
@@ -1090,7 +1090,7 @@ impl Phones {
             }
             FromPhone::RenameGroup { group, name } => {
                 let group = PathBuf::from(group);
-                match (akyba_core::groups::name(&name), holding_group(&group, cx)) {
+                match (akyba_core::grid::groups::name(&name), holding_group(&group, cx)) {
                     (Some(name), Some((_, workspace))) => {
                         workspace.update(cx, |workspace, cx| workspace.rename_group(&group, name, cx));
                         true

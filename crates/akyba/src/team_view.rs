@@ -3,7 +3,7 @@
 //! from what Claude Code writes (`akyba_core::agents::teams`).
 
 use akyba_core::agents::teams::{Message, Task};
-use akyba_core::layout::TabId;
+use akyba_core::grid::layout::TabId;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{

@@ -253,7 +253,7 @@ pub fn archive(main: &Path, worktree: &Worktree, cleanup: Option<&str>, now: i64
     };
     let path = &worktree.path;
     let head = run(path, &["rev-parse", "HEAD"]).map(|out| out.trim().to_owned()).ok_or("git can't read its commit")?;
-    let saved = crate::snapshot::take(path, &format!("archive/{branch}"))?;
+    let saved = crate::grid::snapshot::take(path, &format!("archive/{branch}"))?;
     let head_tree = run(path, &["rev-parse", "HEAD^{tree}"]).map(|out| out.trim().to_owned());
     // Nothing uncommitted: the branch's own commit is all there is to bring back.
     let snapshot = if head_tree.as_deref() == Some(saved.tree.as_str()) { head.clone() } else { saved.commit };

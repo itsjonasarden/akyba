@@ -26,7 +26,7 @@ impl Workspace {
             window,
             cx,
             move |typed, _, cx| {
-                let name = akyba_core::groups::name(&typed).ok_or("Give the group a name.")?;
+                let name = akyba_core::grid::groups::name(&typed).ok_or("Give the group a name.")?;
                 let pr = pr.clone();
                 let _ = weak.update(cx, |this, cx| this.start_in_new_remote_group(pr, agent, name, cx));
                 Ok(())
@@ -204,7 +204,7 @@ impl Workspace {
             // The Mac's name is a label, not a control: nothing happens on it, so no hover.
             tabs.add(20., false, div().flex_none().ml(len(space::SPACE_2)).child(chrome::track_separator()));
             tabs.add(
-                akyba_core::titlebar::tab_width(&name, true),
+                akyba_core::grid::titlebar::tab_width(&name, true),
                 false,
                 div()
                     .flex()
@@ -227,7 +227,7 @@ impl Workspace {
                     format!("{repo_name} on {name}")
                 };
                 tabs.add(
-                    akyba_core::titlebar::tab_width(&repo_name, waiting.is_some() || away),
+                    akyba_core::grid::titlebar::tab_width(&repo_name, waiting.is_some() || away),
                     selected,
                     chrome::tab(("machine-repo", key * 1000 + index as u64), selected)
                         .h(len(titlebar_control()))
@@ -446,7 +446,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         crate::files_view::ask_name("Rename group", String::new(), old, "Rename", window, cx, move |typed, _, cx| {
-            let name = akyba_core::groups::name(&typed).ok_or("Give the group a name.")?;
+            let name = akyba_core::grid::groups::name(&typed).ok_or("Give the group a name.")?;
             crate::machines::tell(
                 key,
                 &akyba_core::phone::protocol::FromPhone::RenameGroup { group: group.clone(), name },
@@ -721,7 +721,7 @@ impl Workspace {
             window,
             cx,
             move |typed, _, cx| {
-                let name = akyba_core::groups::name(&typed).ok_or("Give the group a name.")?;
+                let name = akyba_core::grid::groups::name(&typed).ok_or("Give the group a name.")?;
                 crate::machines::tell(
                     key,
                     &akyba_core::phone::protocol::FromPhone::NewGroup { repo: repo.clone(), name, pane: None },

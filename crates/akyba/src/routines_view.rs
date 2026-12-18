@@ -26,7 +26,7 @@ use crate::chrome;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 use crate::workspace::Workspace;
-use akyba_core::layout::TabId;
+use akyba_core::grid::layout::TabId;
 use akyba_design::text;
 
 /// How often the schedule is looked at.

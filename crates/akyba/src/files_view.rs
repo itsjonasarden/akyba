@@ -2,7 +2,7 @@
 //! badges, kept current by a file watcher. A right click on an entry makes a file or folder beside
 //! it, renames it or moves it to the Trash; dragging one onto a folder moves it there.
 //!
-//! ⌘-click and ⇧-click pick several, as in Finder (`akyba_core::selection`); a right click and a drag
+//! ⌘-click and ⇧-click pick several, as in Finder (`akyba_core::grid::selection`); a right click and a drag
 //! then act on all of them. Esc picks none.
 
 use std::collections::{HashMap, HashSet};
@@ -12,9 +12,9 @@ use std::time::Duration;
 use akyba_core::file_icon::{FileIcon, file_icon};
 use akyba_core::files::{self, FileTree, Ignored, Row};
 use akyba_core::git::{self, FileState};
+use akyba_core::grid::selection::Selection;
 use akyba_core::phone::protocol::FromPhone;
 use akyba_core::phone::repo_files::Op;
-use akyba_core::selection::Selection;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::InputState;

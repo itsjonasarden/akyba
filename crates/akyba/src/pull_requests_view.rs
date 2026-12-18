@@ -40,7 +40,7 @@ enum Listed {
 /// agent it is.
 #[derive(Clone)]
 enum Working {
-    Here(akyba_core::layout::TabId, akyba_core::agents::state::AgentState, Option<Agent>),
+    Here(akyba_core::grid::layout::TabId, akyba_core::agents::state::AgentState, Option<Agent>),
     There(String, akyba_core::agents::state::AgentState, Option<Agent>),
 }
 

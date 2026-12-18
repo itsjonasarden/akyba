@@ -8,7 +8,7 @@
 use akyba_core::agents::choices::Choice;
 use akyba_core::agents::state::AgentState;
 use akyba_core::agents::waiting::Waiting;
-use akyba_core::layout::TabId;
+use akyba_core::grid::layout::TabId;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use akyba_core::agents::Agent;
-use akyba_core::layout::Shape;
+use akyba_core::grid::layout::Shape;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

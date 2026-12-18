@@ -2,13 +2,13 @@
 //! `gh`'s install and sign-in wherever Akyba offers them. Its row is as high as every other: one
 //! sentence, and at the end one button, with a quiet one before it (Cancel, Show log). Only three things
 //! go under that line: a code to enter, the log someone asked for, and the terminal, while the command
-//! waits for something to be typed (`akyba_core::job_screen`).
+//! waits for something to be typed (`akyba_core::grid::job_screen`).
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use akyba_core::git::setup_job::{self, Doing};
-use akyba_core::job_screen::{self, Reading};
+use akyba_core::grid::job_screen::{self, Reading};
 use akyba_design::{color, icon, space, text};
 use akyba_terminal::view::{TerminalView, TerminalViewEvent};
 use gpui_kit::prelude::FluentBuilder as _;

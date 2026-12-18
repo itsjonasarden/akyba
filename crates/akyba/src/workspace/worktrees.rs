@@ -356,7 +356,7 @@ impl Workspace {
             .collect();
         let now = crate::worktrees_view::now();
         cx.background_spawn(async move {
-            let _ = std::fs::write(path, akyba_core::status_line::shares_file(&shares, now));
+            let _ = std::fs::write(path, akyba_core::grid::status_line::shares_file(&shares, now));
         })
         .detach();
     }

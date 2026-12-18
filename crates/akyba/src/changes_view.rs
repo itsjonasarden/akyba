@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use akyba_core::git::{self, Change, Scope, Staged};
-use akyba_core::selection::Selection;
+use akyba_core::grid::selection::Selection;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::diff::{DiffFile, DiffFileStatus};
 use gpui_kit::{

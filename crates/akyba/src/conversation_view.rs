@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime};
 use akyba_core::agents::Agent;
 use akyba_core::agents::conversation::{self as shape, Ask, GroupKind};
 use akyba_core::agents::state::AgentState;
-use akyba_core::layout::TabId;
+use akyba_core::grid::layout::TabId;
 use akyba_core::phone::conversation::{self, Turn};
 use akyba_core::phone::protocol;
 use akyba_design::{color, icon, radius, shadow, space, text, tone};
