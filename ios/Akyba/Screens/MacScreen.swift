@@ -68,6 +68,8 @@ struct MacScreen: View {
     /// Goes to a pane, from the automations too.
     fileprivate func open(_ pane: String) {
         Timing.opened()
+        // Its conversation is asked for now, and its kept page is ready, before its screen is laid out.
+        if session.pane(pane)?.agent != nil { session.follow(pane) }
         model.automationsShown = false
         model.opened = PaneLink(id: pane)
     }

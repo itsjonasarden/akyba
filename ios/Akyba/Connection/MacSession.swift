@@ -130,6 +130,8 @@ final class MacSession {
     /// Told the Mac's own name when it says it.
     @ObservationIgnored var named: ((String) -> Void)?
     @ObservationIgnored private var socket: (any MacLink)?
+    /// What's on its way to the Mac, in order (`outbox(to:)`).
+    @ObservationIgnored private var outbox: AsyncStream<Outgoing>.Continuation?
     /// What to connect through instead of the network, for tests.
     @ObservationIgnored private let link: (any MacLink)?
     @ObservationIgnored private var loop: Task<Void, Never>?
@@ -172,6 +174,8 @@ final class MacSession {
     func stop() {
         loop?.cancel()
         loop = nil
+        outbox?.finish()
+        outbox = nil
         let socket = socket
         self.socket = nil
         Task { await socket?.close() }
@@ -246,6 +250,8 @@ final class MacSession {
             status = .connecting
             listed = false
             self.socket = socket
+            outbox?.finish()
+            outbox = MacSession.outbox(to: socket)
             await socket.open()
             var welcomed = false
             for await event in socket.events {
@@ -516,7 +522,8 @@ final class MacSession {
         }
         #endif
         showKept(pane)
-        following.insert(pane)
+        // Already asked for when the pane was tapped.
+        guard following.insert(pane).inserted else { return }
         send(.chat(pane: pane, follow: true))
     }
 
@@ -644,8 +651,29 @@ final class MacSession {
     /// Only a Mac that has welcomed this phone hears it: said before the token is, anything else is
     /// answered as from a stranger, and the token would be thrown away for nothing.
     private func send(_ message: PhoneMessage) {
-        guard let socket, status == .connected else { return }
-        Task { await socket.send(message) }
+        guard socket != nil, status == .connected else { return }
+        outbox?.yield(.message(message))
+    }
+
+    /// What goes to the Mac, in the order it was said.
+    private enum Outgoing: Sendable {
+        case message(PhoneMessage)
+        case bytes(Data)
+    }
+
+    /// Sends what's put in it to the socket, in order, without waiting for the main thread: a
+    /// pane's first page is asked for while its screen is still being laid out, not after.
+    private nonisolated static func outbox(to socket: any MacLink) -> AsyncStream<Outgoing>.Continuation {
+        let (stream, outbox) = AsyncStream.makeStream(of: Outgoing.self)
+        Task.detached {
+            for await item in stream {
+                switch item {
+                case .message(let message): await socket.send(message)
+                case .bytes(let bytes): await socket.send(bytes: bytes)
+                }
+            }
+        }
+        return outbox
     }
 
     // MARK: Panes
@@ -700,9 +728,8 @@ final class MacSession {
     }
 
     func type(_ bytes: some Collection<UInt8>, into pane: String) {
-        guard let socket, open[pane] != nil else { return }
-        let frame = Frame.make(pane: pane, bytes: bytes)
-        Task { await socket.send(bytes: frame) }
+        guard socket != nil, open[pane] != nil else { return }
+        outbox?.yield(.bytes(Frame.make(pane: pane, bytes: bytes)))
     }
 
     func paste(_ text: String, into pane: String) {
