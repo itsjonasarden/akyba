@@ -14,7 +14,7 @@ use crate::chrome;
 use crate::machines::Machines;
 use crate::phone::{PhoneState, Pressed, Status};
 use crate::settings::Settings;
-use crate::settings_view::{Row, Section, SettingsView};
+use crate::settings::view::{Row, Section, SettingsView};
 use crate::theme::{self, TypeScale as _, len};
 
 impl SettingsView {

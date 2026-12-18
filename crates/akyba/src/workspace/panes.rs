@@ -555,7 +555,7 @@ impl Workspace {
                     && !self.is_looking_at(tab, window, cx)
                     && let Some(sound) = &self.settings.needs_you_sound
                 {
-                    crate::settings_view::play_sound(sound);
+                    crate::settings::view::play_sound(sound);
                 }
                 if asks && !self.is_looking_at(tab, window, cx) {
                     self.unseen.insert(tab);

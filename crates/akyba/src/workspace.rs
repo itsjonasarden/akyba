@@ -60,7 +60,7 @@ use crate::theme::{self, len};
 use crate::tracker;
 use crate::tracker::clickup;
 use crate::tracker::tickets_view::TicketsView;
-use crate::{dock, git::github, menu_bar, notify, palette, settings_view, tracker::ticket_picker};
+use crate::{dock, git::github, menu_bar, notify, palette, settings::view as settings_view, tracker::ticket_picker};
 use akyba_core::tracker::linked_actions::{self, Meant};
 use akyba_design::icon;
 use akyba_design::text;
@@ -325,7 +325,7 @@ impl<E: gpui_kit::InteractiveElement> Offer for E {}
 /// What an action is called where people find it: in the command palette, else in Settings' shortcuts.
 pub fn name_of(action: &str) -> Option<&'static str> {
     let command = commands().into_iter().find(|(_, _, known)| known.name() == action).map(|(name, ..)| name);
-    let shortcut = || crate::keymap::SHORTCUTS.iter().find(|known| (known.action)().name() == action);
+    let shortcut = || crate::settings::keymap::SHORTCUTS.iter().find(|known| (known.action)().name() == action);
     command.or_else(|| shortcut().map(|shortcut| shortcut.name))
 }
 

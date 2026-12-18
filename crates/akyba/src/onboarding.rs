@@ -521,7 +521,7 @@ impl Setup {
                 chrome::row_button(("connect-tracker", kind as u64), "Connect", false)
                     .on_click(move |_, window, cx| {
                         let _ = workspace.update(cx, |workspace, cx| {
-                            workspace.open_settings_on(Some(crate::settings_view::Section::Integrations), window, cx);
+                            workspace.open_settings_on(Some(crate::settings::view::Section::Integrations), window, cx);
                         });
                     })
                     .into_any_element()

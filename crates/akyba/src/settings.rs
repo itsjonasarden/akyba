@@ -1,5 +1,10 @@
 //! What Akyba remembers between launches, in `~/Library/Application Support/Akyba/settings.json`.
 
+pub mod devices;
+pub mod keymap;
+pub mod migrate;
+pub mod view;
+
 use std::path::{Path, PathBuf};
 
 use akyba_core::agents::Agent;

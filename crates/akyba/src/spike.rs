@@ -425,12 +425,12 @@ fn rebind_from_env(workspace: &Workspace, cx: &mut Context<Workspace>) {
     if let Some((id, keys)) = std::env::var("AKYBA_REBIND")
         .ok()
         .and_then(|value| value.split_once('=').map(|(id, keys)| (id.to_owned(), keys.to_owned())))
-        && let Some(shortcut) = crate::keymap::SHORTCUTS.iter().find(|shortcut| shortcut.id == id)
+        && let Some(shortcut) = crate::settings::keymap::SHORTCUTS.iter().find(|shortcut| shortcut.id == id)
     {
-        let before = crate::keymap::keys_of(shortcut, &workspace.settings().keymap);
+        let before = crate::settings::keymap::keys_of(shortcut, &workspace.settings().keymap);
         let mut after = workspace.settings().keymap.clone();
         after.insert(id, keys);
-        crate::keymap::rebind(shortcut, &before, &after, cx);
+        crate::settings::keymap::rebind(shortcut, &before, &after, cx);
     }
 }
 

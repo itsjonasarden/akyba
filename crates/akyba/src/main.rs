@@ -9,12 +9,10 @@ mod editor;
 mod gallery_view;
 mod git;
 mod help;
-mod keymap;
 mod login;
 mod machines;
 mod menu;
 mod menu_bar;
-mod migrate;
 mod notify;
 mod onboarding;
 mod palette;
@@ -23,8 +21,6 @@ mod phone;
 mod quiet_job;
 mod session;
 mod settings;
-mod settings_devices;
-mod settings_view;
 mod spike;
 mod status_bar;
 mod theme;
@@ -103,7 +99,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-v", Paste, None),
         KeyBinding::new("cmd-c", Copy, None),
     ]);
-    keymap::bind(&settings::load().keymap, cx);
+    settings::keymap::bind(&settings::load().keymap, cx);
 }
 
 /// The menu bar's menus; set again when a shortcut changes, so they show its new keys.
@@ -269,7 +265,7 @@ fn main() {
     app.run(move |cx| {
         gpui_kit::init(cx);
         editor::languages::register();
-        migrate::from_saturn();
+        settings::migrate::from_saturn();
         // After the move from Saturn, so someone who used it isn't taken for new.
         onboarding::note_first_run();
         tour::find_xcode();
@@ -417,7 +413,7 @@ mod tests {
     /// app as a whole, or is off.
     #[test]
     fn everything_offered_is_decided_for_a_linked_mac() {
-        let shortcuts = keymap::SHORTCUTS.iter().map(|shortcut| (shortcut.action)().name());
+        let shortcuts = settings::keymap::SHORTCUTS.iter().map(|shortcut| (shortcut.action)().name());
         let commands = workspace::commands().into_iter().map(|(_, _, action)| action.name());
         let lines = menus().into_iter().flat_map(|menu| menu.items).filter_map(|item| match item {
             MenuItem::Action { action, .. } => Some(action.name()),
@@ -434,7 +430,7 @@ mod tests {
     /// Something off says its name when its shortcut is pressed.
     #[test]
     fn every_shortcut_thats_off_has_a_name_to_say() {
-        for shortcut in keymap::SHORTCUTS {
+        for shortcut in settings::keymap::SHORTCUTS {
             let action = (shortcut.action)();
             if decided(action.name()) == Some(OnLinked::Off) {
                 assert!(workspace::name_of(action.name()).is_some(), "{}", shortcut.id);
