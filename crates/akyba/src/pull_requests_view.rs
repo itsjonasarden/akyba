@@ -583,6 +583,9 @@ impl Render for PullRequestsView {
             let clears = search.clone();
             div()
                 .flex_none()
+                // As far under the section's heading as the issues panel's field is under its
+                // title: the panel's gap between them.
+                .pt(len(space::SPACE_1))
                 .capture_key_down(cx.listener(move |_, event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" && !clears.read(cx).value().is_empty() {
                         clears.update(cx, |search, cx| search.set_value("", window, cx));

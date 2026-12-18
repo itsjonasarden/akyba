@@ -2450,11 +2450,11 @@ impl Workspace {
         let open = self.section_open("pull-requests");
         // A pull request is its title and a line under it.
         let rows = f32::from(u8::try_from(count.unwrap_or(1).clamp(1, 8)).unwrap_or(8));
-        // The search over the list takes a control's height and the gap under it, so the rows keep
+        // The search over the list takes a control's height and the gaps over and under it, so the rows keep
         // their room; the height follows every open pull request, not what the search found, so
         // the sidebar doesn't move as it's typed.
         let search =
-            if view.read(cx).searchable() { chrome::CONTROL_HEIGHT + akyba_design::space::SPACE_1 } else { 0. };
+            if view.read(cx).searchable() { chrome::CONTROL_HEIGHT + 2. * akyba_design::space::SPACE_1 } else { 0. };
         let header =
             chrome::section_header("pull-requests-section", open, "Pull requests", chrome::row_name(false), count)
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_section("pull-requests", cx)));
