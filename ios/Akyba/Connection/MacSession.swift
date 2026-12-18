@@ -27,9 +27,9 @@ final class MacSession {
 
 
     private enum Constants {
-        /// How long a connection has to answer when the app comes back: a ping over the tailnet
+        /// How long a connection has to answer when the app comes back: an answer over the tailnet
         /// takes a fraction of this, and a connection that's gone usually fails at once.
-        static let returnPing = Duration.milliseconds(1500)
+        static let returnAnswer = Duration.milliseconds(1500)
     }
 
     let mac: SavedMac
@@ -130,6 +130,8 @@ final class MacSession {
     /// Told the Mac's own name when it says it.
     @ObservationIgnored var named: ((String) -> Void)?
     @ObservationIgnored private var socket: (any MacLink)?
+    /// How many times the Mac has said something on this connection, to tell it still answers.
+    @ObservationIgnored private var heard = 0
     /// What's on its way to the Mac, in order (`outbox(to:)`).
     @ObservationIgnored private var outbox: AsyncStream<Outgoing>.Continuation?
     /// What to connect through instead of the network, for tests.
@@ -194,14 +196,28 @@ final class MacSession {
     /// and opened again at once when it doesn't answer. One that's down is tried again at once.
     func returned() {
         guard loop != nil, status == .connected, let socket else { return retryNow() }
+        // Any Mac answers `list`; a ping only tells when the connection is gone, and quicker.
+        let before = heard
+        let check = ReturnCheck()
+        send(.list)
+        Task { if await socket.pingFails() { check.failed = true } }
         Task { [weak self] in
-            let answered = await socket.ping(within: Constants.returnPing)
-            // Only for the connection it asked: another may have taken its place meanwhile.
+            let deadline = ContinuousClock.now.advanced(by: Constants.returnAnswer)
+            while ContinuousClock.now < deadline, !check.failed {
+                // Only for the connection it asked: another may have taken its place meanwhile.
+                guard let self, self.socket === socket, self.status == .connected else { return }
+                if self.heard != before { return Timing.current() }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
             guard let self, self.socket === socket, self.status == .connected else { return }
-            if answered { return Timing.current() }
             self.stop()
             self.start()
         }
+    }
+
+    /// Whether the ping sent on coming back found the connection gone.
+    @MainActor private final class ReturnCheck {
+        var failed = false
     }
 
     /// Asks again after the Mac said no.
@@ -259,10 +275,12 @@ final class MacSession {
                 case .opened:
                     await greet(socket)
                 case .message(let message):
+                    heard += 1
                     if case .welcome = message { welcomed = true }
                     handle(message)
                     if status == .refused { return }
                 case .bytes(let pane, let bytes):
+                    heard += 1
                     outputs[pane]?(bytes)
                 case .closed(let reason):
                     unanswered = true

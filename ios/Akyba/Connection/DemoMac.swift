@@ -7,14 +7,15 @@ protocol MacLink: Actor {
     func send(_ message: PhoneMessage) async
     func send(bytes: Data) async
     func close()
-    /// Whether the Mac still answers, within `within`: a connection iOS took away while the app was
-    /// in the background still looks open until something goes through it.
-    func ping(within: Duration) async -> Bool
+    /// Whether a ping finds the connection gone, as one iOS took away while the app was in the
+    /// background does at once. A Mac doesn't have to answer pings, so an answer may never come;
+    /// this returns when one does, or when the ping fails.
+    func pingFails() async -> Bool
 }
 
 extension MacLink {
     /// A link that isn't a network connection is there for as long as it's open.
-    func ping(within: Duration) async -> Bool { true }
+    func pingFails() async -> Bool { false }
 }
 
 extension Socket: MacLink {}
