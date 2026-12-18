@@ -45,13 +45,13 @@ sign_app() {
 }
 
 # Sends the disk image `$1` to Apple and staples the ticket to it, so it opens without a warning,
-# offline too. Only with a Developer ID and the notary profile; a failure stops the build, so an
-# un-notarised image never goes out as a notarised one.
+# offline too. Only with a Developer ID. With one, a notary profile that can't be read stops the
+# build: a locked keychain once let 0.7.1 go out signed but not notarised, with only a warning.
 notarise() {
   [ -n "$developer_id" ] || return 0
   if ! xcrun notarytool history --keychain-profile "$notary_profile" >/dev/null 2>&1; then
-    echo "No notary profile \"$notary_profile\": $1 is signed but not notarised." >&2
-    return 0
+    echo "Can't read the notary profile \"$notary_profile\" (keychain locked?): $1 would go out un-notarised. Stopped." >&2
+    exit 1
   fi
   codesign --force --timestamp --sign "$developer_id" "$1"
   xcrun notarytool submit "$1" --keychain-profile "$notary_profile" --wait
