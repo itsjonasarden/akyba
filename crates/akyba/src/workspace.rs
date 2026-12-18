@@ -8551,7 +8551,14 @@ impl Workspace {
         let conversation = shown.is_some();
         let body: Option<AnyElement> = match shown {
             Some(conversation) => Some(conversation.clone().into_any_element()),
-            None => self.terminals.get(&cell.active).cloned().map(IntoElement::into_any_element),
+            // Cached: a pane redraws only when its own terminal changed (or the window refreshes, as
+            // focus, appearance and font size do), not whenever another pane prints. Without it,
+            // every byte in any pane laid out and painted every pane again.
+            None => self
+                .terminals
+                .get(&cell.active)
+                .cloned()
+                .map(|view| view.cached(gpui_kit::StyleRefinement::default().size_full()).into_any_element()),
         };
         let cell_id: CellId = cell.id;
         // A panel like every other: the tabs in its strip, the terminal in its well.
