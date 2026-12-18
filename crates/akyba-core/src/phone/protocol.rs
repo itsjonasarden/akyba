@@ -685,6 +685,10 @@ pub struct PullRequestRow {
     /// Its page on GitHub.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub url: String,
+    /// Its description, whole, so the phone's search looks in the same words as the Mac's; left
+    /// out when it has none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub body: String,
 }
 
 impl PullRequestRow {
@@ -706,6 +710,7 @@ impl PullRequestRow {
             updated: pull_request.updated,
             pane,
             url: pull_request.url.clone(),
+            body: pull_request.body.clone(),
         }
     }
 }
@@ -1582,6 +1587,7 @@ mod tests {
             draft: false,
             checks: crate::pull_request::Checks { passed: 3, ..Default::default() },
             updated: Some(1_797_000_000),
+            body: "Adds a filter to every list page.".into(),
         };
         let listed = ToPhone::PullRequests {
             repo: "/code/acme-web".into(),
@@ -1593,7 +1599,7 @@ mod tests {
             concat!(
                 r#"{"type":"pull_requests","repo":"/code/acme-web","items":[{"number":168,"title":"Filter on every list page","#,
                 r#""author":"riley-acme","branch":"abc-244-list-filters","draft":false,"checks":"passing","updated":1797000000,"pane":"1-2","#,
-                r#""url":"https://github.com/acme/acme-web/pull/168"}]}"#
+                r#""url":"https://github.com/acme/acme-web/pull/168","body":"Adds a filter to every list page."}]}"#
             )
         );
     }

@@ -367,6 +367,7 @@ fn made_up_pull_requests(root: &Path) -> Vec<OpenPullRequest> {
         draft,
         checks,
         updated: Some(now - ago),
+        body: made_up_description(number).to_owned(),
     };
     if root.file_name().is_some_and(|name| name == "akyba-relay") {
         return vec![
@@ -429,6 +430,20 @@ fn made_up_pull_requests(root: &Path) -> Vec<OpenPullRequest> {
             172_800,
         ),
     ]
+}
+
+/// A made-up pull request's description, so a search can find words that aren't in its title.
+fn made_up_description(number: u64) -> &'static str {
+    match number {
+        31 => "Waits for the network after the Mac wakes, then joins the relay again.",
+        29 => "Keeps up to a hundred messages for a Mac that's asleep and hands them over when it's back.",
+        27 => "A six-digit code pairs a phone with the relay once, then expires.",
+        218 => "The tour stepped onto panels that were hidden. It now skips them and says how many are left.",
+        216 => "A tap on a simulator that runs on Studio goes to Studio, at the right point for its scale.",
+        214 => "The update window reads the version's notes from docs/releases instead of the changelog.",
+        212 => "Shows the count of agents waiting for you on the Dock icon, like unread mail.",
+        _ => "",
+    }
 }
 
 /// Every branch's pull request in the repository at `root` (the newest 200), in one call.

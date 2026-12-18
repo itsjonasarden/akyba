@@ -530,11 +530,13 @@ nonisolated struct PullRequestList: Decodable, Equatable, Sendable {
         var updated: Date?
         /// The pane already on it.
         var pane: String?
+        /// Its description, which the search looks in; empty from a Mac that doesn't send it.
+        var body = ""
         var id: Int { number }
 
-        private enum CodingKeys: String, CodingKey { case number, title, author, branch, draft, checks, updated, pane }
+        private enum CodingKeys: String, CodingKey { case number, title, author, branch, draft, checks, updated, pane, body }
 
-        init(number: Int, title: String, author: String, branch: String, draft: Bool = false, checks: Checks = .none, updated: Date? = nil, pane: String? = nil) {
+        init(number: Int, title: String, author: String, branch: String, draft: Bool = false, checks: Checks = .none, updated: Date? = nil, pane: String? = nil, body: String = "") {
             self.number = number
             self.title = title
             self.author = author
@@ -543,6 +545,7 @@ nonisolated struct PullRequestList: Decodable, Equatable, Sendable {
             self.checks = checks
             self.updated = updated
             self.pane = pane
+            self.body = body
         }
 
         init(from decoder: Decoder) throws {
@@ -560,6 +563,7 @@ nonisolated struct PullRequestList: Decodable, Equatable, Sendable {
                 updated = ISO8601DateFormatter().date(from: text)
             }
             pane = try container.decodeIfPresent(String.self, forKey: .pane)
+            body = (try? container.decodeIfPresent(String.self, forKey: .body)) ?? ""
         }
     }
 

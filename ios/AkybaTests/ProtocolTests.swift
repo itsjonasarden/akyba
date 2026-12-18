@@ -103,7 +103,7 @@ struct ProtocolTests {
 
         let pulls = """
         {"type":"pull_requests","repo":"/code/acme-web","items":[
-          {"number":171,"title":"Upgrade to React 19","author":"sam-acme","branch":"react-19","draft":false,"checks":"passing","updated":1765630000,"pane":"1-2"},
+          {"number":171,"title":"Upgrade to React 19","author":"sam-acme","branch":"react-19","draft":false,"checks":"passing","updated":1765630000,"pane":"1-2","body":"Moves to the new root API."},
           {"number":163,"title":"Dark mode for the settings page","author":"kim-acme","branch":"settings-dark","draft":true,"checks":"something_new","updated":"2026-12-11T10:00:00Z"}]}
         """
         guard case .pullRequests(let found) = try read(pulls) else {
@@ -116,6 +116,9 @@ struct ProtocolTests {
         #expect(found.items[1].draft)
         #expect(found.items[1].checks == .none)
         #expect(found.items[1].updated != nil)
+        #expect(found.items[0].body == "Moves to the new root API.")
+        // An older Mac sends no description.
+        #expect(found.items[1].body.isEmpty)
     }
 
     @Test func writesGroupAndPullRequestMessages() throws {

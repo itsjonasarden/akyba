@@ -6,9 +6,10 @@ use serde::Deserialize;
 use crate::pull_request::Checks;
 
 /// The fields Akyba asks `gh pr list` for.
-pub const GH_FIELDS: &str = "number,title,url,author,headRefName,isDraft,updatedAt,statusCheckRollup";
+pub const GH_FIELDS: &str = "number,title,url,author,headRefName,isDraft,updatedAt,statusCheckRollup,body";
 
-/// An open pull request: who opened it, its branch, its checks, and when it last changed.
+/// An open pull request: who opened it, its branch, its checks, when it last changed, and its
+/// description, which a search looks in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenPullRequest {
     pub number: u64,
@@ -20,6 +21,8 @@ pub struct OpenPullRequest {
     pub checks: Checks,
     /// When it last changed, in Unix seconds.
     pub updated: Option<i64>,
+    /// Its description, as written on GitHub; empty when it has none.
+    pub body: String,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +41,9 @@ struct Listed {
     updated_at: String,
     #[serde(default)]
     status_check_rollup: Vec<serde_json::Value>,
+    /// `null` from older `gh`s and for a pull request without one.
+    #[serde(default)]
+    body: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -60,6 +66,7 @@ pub fn parse(json: &str) -> Vec<OpenPullRequest> {
             draft: pr.is_draft,
             checks: Checks::from_rollup(&pr.status_check_rollup),
             updated: crate::session_usage::iso_to_unix(&pr.updated_at),
+            body: pr.body.unwrap_or_default(),
         })
         .collect()
 }
@@ -106,6 +113,10 @@ mod tests {
         assert_eq!(prs[0].checks.failed.len(), 1);
         assert!(prs[0].updated.is_some());
         assert_eq!(branch(&prs[0]), "abc-236-vat");
+        assert_eq!(prs[0].body, "");
+        let described =
+            parse(r#"[{"number":159,"title":"Round VAT","headRefName":"vat","body":"Rounds **half up**."}]"#);
+        assert_eq!(described[0].body, "Rounds **half up**.");
         assert_eq!(parse("not json"), []);
     }
 
@@ -120,6 +131,7 @@ mod tests {
             draft: false,
             checks: Checks::default(),
             updated: None,
+            body: String::new(),
         };
         assert_eq!(
             first_message(FIRST_MESSAGE, &pull_request).as_deref(),

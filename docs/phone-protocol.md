@@ -547,7 +547,8 @@ first, as the Mac's Pull requests does:
       "checks": "passing",
       "updated": 1797000000,
       "pane": "1-2",
-      "url": "https://github.com/acme/acme-web/pull/168"
+      "url": "https://github.com/acme/acme-web/pull/168",
+      "body": "Retries the login test once before it fails."
     }
   ]
 }
@@ -556,6 +557,8 @@ first, as the Mac's Pull requests does:
 - `checks`: `passing`, `failing`, `pending`, or `none` without checks. `updated` is Unix seconds.
 - `pane`: the pane already working on it (the Mac's Open), to open instead of starting another.
 - `url`: its page on GitHub.
+- `body`: its description, whole, left out when it has none; the phone's search looks in it as the
+  Mac's does. A Mac from before it sends none, and the search finds by number and title alone.
 - With no items, `error` says why (`gh` isn't signed in, GitHub didn't answer).
 
 `{"type":"start_pull_request","repo":"/code/acme-web","number":168,"agent":"claude","group":"<id>"}`

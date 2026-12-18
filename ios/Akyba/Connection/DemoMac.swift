@@ -131,10 +131,10 @@ actor DemoMac: MacLink {
         case .pullRequests(let repo):
             let now = Date().timeIntervalSince1970
             emit(["type": "pull_requests", "repo": repo, "items": [
-                ["number": 171, "title": "Upgrade to React 19", "author": "sam-acme", "branch": "abc-128-react-19", "draft": false, "checks": "passing", "updated": now - 1_500, "pane": "demo-3"],
-                ["number": 168, "title": "Flaky login test", "author": "riley-acme", "branch": "abc-124-flaky-login", "draft": false, "checks": "pending", "updated": now - 7_200],
-                ["number": 166, "title": "Retry failed uploads", "author": "dev-acme", "branch": "abc-123-retry-uploads", "draft": false, "checks": "failing", "updated": now - 18_000, "pane": "demo-1"],
-                ["number": 163, "title": "Dark mode for the settings page", "author": "kim-acme", "branch": "abc-140-dark-mode", "draft": true, "checks": "none", "updated": now - 172_800],
+                ["number": 171, "title": "Upgrade to React 19", "author": "sam-acme", "branch": "abc-128-react-19", "draft": false, "checks": "passing", "updated": now - 1_500, "pane": "demo-3", "body": "Moves every page to the new root API and drops the legacy context."],
+                ["number": 168, "title": "Flaky login test", "author": "riley-acme", "branch": "abc-124-flaky-login", "draft": false, "checks": "pending", "updated": now - 7_200, "body": "The login test waited a fixed second for the session. It now waits for the cookie."],
+                ["number": 166, "title": "Retry failed uploads", "author": "dev-acme", "branch": "abc-123-retry-uploads", "draft": false, "checks": "failing", "updated": now - 18_000, "pane": "demo-1", "body": "Retries an upload three times before it says it failed."],
+                ["number": 163, "title": "Dark mode for the settings page", "author": "kim-acme", "branch": "abc-140-dark-mode", "draft": true, "checks": "none", "updated": now - 172_800, "body": "Follows the system appearance, with a switch to keep it light."],
             ]])
         case .tickets(let repo) where Scripted.ticketsRead != nil:
             guard Scripted.ticketsRead != .loading else { break }

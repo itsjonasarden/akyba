@@ -291,6 +291,9 @@ pub struct PullRequest {
     pub pane: Option<String>,
     #[serde(default)]
     pub url: String,
+    /// Its description; a Mac from before descriptions sends none.
+    #[serde(default)]
+    pub body: String,
 }
 
 impl PullRequest {
@@ -313,6 +316,7 @@ impl PullRequest {
             draft: self.draft,
             checks,
             updated: self.updated,
+            body: self.body.clone(),
         }
     }
 }
