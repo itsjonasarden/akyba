@@ -2,7 +2,7 @@
 
 Claude Code, Codex and Antigravity each draw screens of their own besides their answers: menus,
 prompts, pickers. In a pane showing its conversation, Akyba reads each one from the agent's screen
-(`akyba_core::choices`) and what its hooks said (`akyba_core::waiting`), and shows it one of three
+(`akyba_core::agents::choices`) and what its hooks said (`akyba_core::agents::waiting`), and shows it one of three
 ways, the same for all three agents:
 
 - **Choice card**: under the conversation, the agent's own answers in its words, one per row, picked
@@ -11,7 +11,7 @@ ways, the same for all three agents:
   clicks once clicked into; it folds into a one-line step when the agent moves on.
 - **Step** or **nothing**: shown as a line among the steps, or not asked at all.
 
-`akyba_core::conversation_view::ask_for` decides; each row has a test there with the screen as the
+`akyba_core::agents::conversation::ask_for` decides; each row has a test there with the screen as the
 agent draws it (`tests::screens`). Rows marked _not captured_ are read the same way as the others but
 haven't been checked against that agent's real screen yet.
 

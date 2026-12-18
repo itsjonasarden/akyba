@@ -1,5 +1,5 @@
 // Puts Akyba's icons into the iPhone app's asset catalog, drawn as the theme draws them: Cyberdeck's
-// sharp versions, made by the Mac's own code (crates/akyba-core/src/sharp_icon.rs, through
+// sharp versions, made by the Mac's own code (crates/akyba-core/src/files/sharp_icon.rs, through
 // examples/sharp_icons.rs), with the theme's swaps from design/tokens.json applied. Icons only the
 // phone needs come from ios/Icons. Run after changing either: node scripts/ios-icons.mjs
 import { execFileSync } from 'node:child_process';
