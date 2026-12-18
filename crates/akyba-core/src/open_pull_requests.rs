@@ -71,6 +71,29 @@ pub fn parse(json: &str) -> Vec<OpenPullRequest> {
         .collect()
 }
 
+impl OpenPullRequest {
+    /// Whether a search finds this pull request; see [`matches`].
+    #[must_use]
+    pub fn matches(&self, query: &str) -> bool {
+        matches(self.number, &self.title, &self.body, query)
+    }
+}
+
+/// Whether a search finds a pull request, ignoring case: every word of it must be in its title or
+/// description, or, written as a number (`123` or `#123`), be how its number starts, so the list
+/// narrows as the number is typed. Nothing typed finds them all. The iPhone's search
+/// (`PullRequestList.Item.matches`) does the same.
+#[must_use]
+pub fn matches(number: u64, title: &str, body: &str, query: &str) -> bool {
+    let (title, body) = (title.to_lowercase(), body.to_lowercase());
+    let number = number.to_string();
+    query.to_lowercase().split_whitespace().all(|word| {
+        let digits = word.strip_prefix('#').unwrap_or(word);
+        let is_number = !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
+        (is_number && number.starts_with(digits)) || title.contains(word) || body.contains(word)
+    })
+}
+
 /// The local branch a pull request is checked out on: its own branch's name, made safe for a
 /// folder, and its number when the name leaves nothing.
 #[must_use]
@@ -118,6 +141,48 @@ mod tests {
             parse(r#"[{"number":159,"title":"Round VAT","headRefName":"vat","body":"Rounds **half up**."}]"#);
         assert_eq!(described[0].body, "Rounds **half up**.");
         assert_eq!(parse("not json"), []);
+    }
+
+    #[test]
+    fn a_search_finds_a_pull_request_by_number_title_or_description() {
+        let pull_request = OpenPullRequest {
+            number: 168,
+            title: "Filter on every list page".to_owned(),
+            url: String::new(),
+            author: "riley-acme".to_owned(),
+            branch: "abc-244-list-filters".to_owned(),
+            draft: false,
+            checks: Checks::default(),
+            updated: None,
+            body: "Adds a status filter to the Orders and Invoices pages.".to_owned(),
+        };
+        let finds = |query: &str| pull_request.matches(query);
+        // Nothing typed finds everything.
+        assert!(finds(""));
+        assert!(finds("   "));
+        // Its number, with or without #, and as it's being typed.
+        assert!(finds("168"));
+        assert!(finds("#168"));
+        assert!(finds("#16"));
+        assert!(!finds("#169"));
+        assert!(!finds("1680"));
+        // Its title and its description, whatever the case.
+        assert!(finds("list page"));
+        assert!(finds("FILTER"));
+        assert!(finds("invoices"));
+        // Every word, wherever each is.
+        assert!(finds("filter invoices"));
+        assert!(finds("#168 orders"));
+        assert!(!finds("filter refunds"));
+        assert!(!finds("#169 orders"));
+        // A number in its words finds it too.
+        let numbered = OpenPullRequest { body: "Fixes ABC-123 and 404s.".to_owned(), ..pull_request.clone() };
+        assert!(numbered.matches("404"));
+        assert!(numbered.matches("abc-123"));
+        // No match.
+        assert!(!finds("payments"));
+        // Neither the author nor the branch is searched.
+        assert!(!finds("riley"));
     }
 
     #[test]

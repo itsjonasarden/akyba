@@ -4,7 +4,9 @@
 //! The agent's mark beside it reviews it: its branch checked out in a worktree of its own, where the
 //! default agent starts with the repository's first message for pull requests (⌥: the other
 //! agent); a right click starts it in a new group or with the other agent. One that a pane works on
-//! shows that agent's state instead, which opens the pane.
+//! shows that agent's state instead, which opens the pane. A search above them narrows them as it's
+//! typed, by number, title and description (`akyba_core::open_pull_requests::matches`); Escape
+//! empties it.
 
 use std::path::PathBuf;
 
@@ -12,9 +14,11 @@ use akyba_core::agents::Agent;
 use akyba_core::open_pull_requests::OpenPullRequest;
 use akyba_core::pull_request::{ChecksState, PrState};
 use akyba_design::{color, icon, space, text};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
-    AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 
 use crate::chrome;
@@ -62,6 +66,9 @@ pub struct PullRequestsView {
     linked: Option<(u64, std::collections::HashMap<u64, String>)>,
     /// A spike's start happened (`AKYBA_START_PR`), so it isn't started again.
     started_for_spike: bool,
+    /// The search over the list, made at its first draw, which has the window a field needs; with
+    /// what redraws the list as it's typed.
+    search: Option<(Entity<InputState>, Subscription)>,
 }
 
 impl PullRequestsView {
@@ -113,6 +120,7 @@ impl PullRequestsView {
             shown,
             linked: None,
             started_for_spike: false,
+            search: None,
         }
     }
 
@@ -128,6 +136,7 @@ impl PullRequestsView {
             shown: std::env::var("AKYBA_PR_HOVER").ok().and_then(|number| number.parse().ok()),
             linked: Some((machine, std::collections::HashMap::new())),
             started_for_spike: false,
+            search: None,
         }
     }
 
@@ -236,6 +245,35 @@ fn unix_now() -> i64 {
 }
 
 impl PullRequestsView {
+    /// Whether the search shows: once there are pull requests to look through.
+    pub fn searchable(&self) -> bool {
+        matches!(&self.pull_requests, Listed::Open(prs) if !prs.is_empty())
+    }
+
+    /// The search field, made the first time it's needed. A spike types in it
+    /// (`AKYBA_PR_SEARCH=filter`).
+    fn search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+        if let Some((search, _)) = &self.search {
+            return search.clone();
+        }
+        let search = cx.new(|cx| {
+            let field = InputState::new(window, cx).placeholder("Search pull requests");
+            match std::env::var("AKYBA_PR_SEARCH") {
+                Ok(typed) => field.default_value(typed),
+                Err(_) => field,
+            }
+        });
+        let events = cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                // A right click's choices are for a row the new search may have moved.
+                this.menu = None;
+                cx.notify();
+            }
+        });
+        self.search = Some((search.clone(), events));
+        search
+    }
+
     /// How many are open, once `gh` has said.
     pub fn count(&self) -> Option<usize> {
         match &self.pull_requests {
@@ -472,7 +510,7 @@ impl PullRequestsView {
 }
 
 impl Render for PullRequestsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let quiet = |said: &str| {
             div()
                 .py(len(space::SPACE_3))
@@ -486,7 +524,9 @@ impl Render for PullRequestsView {
         }
         let default = crate::agent_choice::current(cx);
         let other = crate::agent_choice::ready(cx).into_iter().find(|agent| *agent != default);
-        let mut list = div().id("pull-requests").flex().flex_col().size_full().overflow_y_scroll();
+        let search = self.searchable().then(|| self.search(window, cx));
+        let query = search.as_ref().map(|search| search.read(cx).value().to_string()).unwrap_or_default();
+        let mut list = div().id("pull-requests").flex().flex_col().w_full().flex_1().min_h_0().overflow_y_scroll();
         let prs = match &self.pull_requests {
             Listed::Asking => {
                 list = list.child(quiet("Asking GitHub…"));
@@ -504,7 +544,13 @@ impl Render for PullRequestsView {
                 list = list.child(quiet("No open pull requests."));
                 Vec::new()
             }
-            Listed::Open(prs) => prs.clone(),
+            Listed::Open(prs) => {
+                let found: Vec<OpenPullRequest> = prs.iter().filter(|pr| pr.matches(&query)).cloned().collect();
+                if found.is_empty() {
+                    list = list.child(quiet("No pull request matches."));
+                }
+                found
+            }
         };
         for (index, pr) in prs.iter().enumerate() {
             let pane = self.working_on(pr, cx);
@@ -531,6 +577,20 @@ impl Render for PullRequestsView {
                 cx,
             ))
         });
-        div().size_full().child(list).children(menu)
+        // The search on a line of its own over the list, as the issues panel has it; Escape empties
+        // it before it does anything else.
+        let field = search.map(|search| {
+            let clears = search.clone();
+            div()
+                .flex_none()
+                .capture_key_down(cx.listener(move |_, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" && !clears.read(cx).value().is_empty() {
+                        clears.update(cx, |search, cx| search.set_value("", window, cx));
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(chrome::search_field(&search))
+        });
+        div().size_full().flex().flex_col().gap(len(space::SPACE_1)).children(field).child(list).children(menu)
     }
 }
