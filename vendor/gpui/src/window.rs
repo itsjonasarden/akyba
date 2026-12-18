@@ -5368,6 +5368,9 @@ impl Window {
         let scale_factor = self.scale_factor();
         let content_mask = self.snapped_content_mask();
         let opacity = self.element_opacity();
+        // Akyba's patch: the element's own bounds go with each drop shadow, so the shader leaves
+        // the shadow out from under it.
+        let element_bounds = self.cover_bounds(bounds);
         for shadow in shadows {
             if shadow.inset {
                 continue;
@@ -5384,10 +5387,11 @@ impl Window {
                 // Leave room for the tail of the blur.
                 bounds: shape_bounds.dilate(blur_radius * 3.),
                 content_mask,
-                corner_radii: Corners::default(),
+                corner_radii: corner_radii.scale(scale_factor),
                 color: shadow.color.opacity(opacity),
                 shape_bounds,
                 shape_corner_radii: corner_radii.scale(scale_factor),
+                element_bounds,
                 inset: false.into(),
                 pad: 0,
             });
@@ -5433,6 +5437,7 @@ impl Window {
                 color: shadow.color.opacity(opacity),
                 shape_bounds: self.cover_bounds(hole),
                 shape_corner_radii: hole_corner_radii.scale(scale_factor),
+                element_bounds,
                 inset: true.into(),
                 pad: 0,
             });
@@ -6613,6 +6618,9 @@ impl Window {
         self.last_input_modality = match &event {
             PlatformInput::KeyDown(_) => InputModality::Keyboard,
             PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
+            // Akyba's patch: files dragged in from another app come with the mouse. Right after
+            // typing, nothing under them counted as hovered, so nothing took them.
+            PlatformInput::FileDrop(_) => InputModality::Mouse,
             PlatformInput::Touch(_) => InputModality::Touch,
             _ => self.last_input_modality,
         };

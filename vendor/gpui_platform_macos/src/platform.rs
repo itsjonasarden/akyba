@@ -176,6 +176,8 @@ pub(crate) struct MacPlatformState {
     application_created: bool,
     general_pasteboard: Option<Pasteboard>,
     find_pasteboard: Option<Pasteboard>,
+    /// Akyba's patch: an automated run's own clipboard, in place of the Mac's.
+    own_clipboard: Option<Option<ClipboardItem>>,
     reopen: Option<Box<dyn FnMut()>>,
     on_keyboard_layout_change: Option<Box<dyn FnMut()>>,
     thermal_observer: Option<ProcessInfoObserver>,
@@ -215,6 +217,19 @@ fn native_activation_policy(policy: ActivationPolicy) -> NSApplicationActivation
     }
 }
 
+/// Akyba's patch: whether a script drives this run (a picture, a timed quit) rather than a person.
+fn automated() -> bool {
+    ["AKYBA_SCREENSHOT", "AKYBA_QUIT_AFTER"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+}
+
+/// Akyba's patch: an automated run keeps its clipboard to itself, so it never reads or replaces
+/// what the person at the Mac copied.
+fn own_clipboard() -> Option<Option<ClipboardItem>> {
+    automated().then_some(None)
+}
+
 impl MacPlatform {
     pub fn new(headless: bool) -> Self {
         let marker = main_thread_marker().expect("Mac platform not created on main thread");
@@ -246,6 +261,7 @@ impl MacPlatform {
             renderer_context: renderer::Context::default(),
             general_pasteboard: Pasteboard::general(),
             find_pasteboard: Pasteboard::find(),
+            own_clipboard: own_clipboard(),
             reopen: None,
             quit: None,
             menu_command: None,
@@ -648,6 +664,10 @@ impl Platform for MacPlatform {
 
     #[allow(deprecated)]
     fn activate(&self, ignoring_other_apps: bool) {
+        // Akyba's patch: an automated run never takes the keyboard, not even by a dropped file.
+        if automated() {
+            return;
+        }
         let app = NSApplication::sharedApplication(self.1);
         app.activateIgnoringOtherApps(ignoring_other_apps);
     }
@@ -1249,11 +1269,18 @@ impl Platform for MacPlatform {
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         let state = self.0.lock();
+        if let Some(own) = &state.own_clipboard {
+            return own.clone();
+        }
         state.general_pasteboard.as_ref()?.read()
     }
 
     fn write_to_clipboard(&self, item: ClipboardItem) {
-        let state = self.0.lock();
+        let mut state = self.0.lock();
+        if let Some(own) = &mut state.own_clipboard {
+            *own = Some(item);
+            return;
+        }
         if let Some(pasteboard) = &state.general_pasteboard {
             pasteboard.write(item);
         }

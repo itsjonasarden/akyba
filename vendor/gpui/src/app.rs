@@ -6,7 +6,7 @@ use std::{
     collections::VecDeque,
     ffi::OsString,
     marker::PhantomData,
-    mem::{self, DropGuard},
+    mem,
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
@@ -3918,9 +3918,47 @@ impl HttpClient for NullHttpClient {
     }
 }
 
+// Akyba's patch: `std::mem::DropGuard` isn't stable in Akyba's pinned Rust, so this is the same
+// guard by hand: it runs `on_drop` with what it holds when it goes.
+struct DropGuard<V> {
+    value: Option<V>,
+    on_drop: fn(V),
+}
+
+impl<V> DropGuard<V> {
+    fn new(value: V, on_drop: fn(V)) -> Self {
+        Self {
+            value: Some(value),
+            on_drop,
+        }
+    }
+}
+
+impl<V> Deref for DropGuard<V> {
+    type Target = V;
+
+    fn deref(&self) -> &V {
+        self.value.as_ref().expect("a guard holds its value until it drops")
+    }
+}
+
+impl<V> DerefMut for DropGuard<V> {
+    fn deref_mut(&mut self) -> &mut V {
+        self.value.as_mut().expect("a guard holds its value until it drops")
+    }
+}
+
+impl<V> Drop for DropGuard<V> {
+    fn drop(&mut self) {
+        if let Some(value) = self.value.take() {
+            (self.on_drop)(value);
+        }
+    }
+}
+
 /// A mutable reference to an entity owned by GPUI
 pub struct GpuiBorrow<'a, T> {
-    guard: DropGuard<(Lease<T>, &'a mut App), fn((Lease<T>, &'a mut App))>,
+    guard: DropGuard<(Lease<T>, &'a mut App)>,
 }
 
 impl<'a, T: 'static> GpuiBorrow<'a, T> {

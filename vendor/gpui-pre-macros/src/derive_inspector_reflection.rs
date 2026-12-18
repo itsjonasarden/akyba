@@ -166,7 +166,8 @@ fn extract_doc_comment(attrs: &[Attribute]) -> Option<String> {
             && let Lit::Str(lit_str) = &expr_lit.lit
         {
             let line = lit_str.value();
-            let line = line.trim_prefix(' ');
+            // Akyba's patch: `str::trim_prefix` isn't stable in Akyba's pinned Rust; this is the same.
+            let line = line.strip_prefix(' ').unwrap_or(&line);
             doc_lines.push(line.to_string());
         }
     }

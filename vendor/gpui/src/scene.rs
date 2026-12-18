@@ -911,6 +911,9 @@ pub struct Shadow {
     pub color: Hsla,
     pub shape_bounds: Bounds<ScaledPixels>,
     pub shape_corner_radii: Corners<ScaledPixels>,
+    /// Akyba's patch: the bounds of the element that casts the shadow. A drop shadow isn't drawn
+    /// under it, as in CSS; for a drop shadow, `corner_radii` are the element's corners.
+    pub element_bounds: Bounds<ScaledPixels>,
     pub inset: PaddedBool32,
     pub pad: u32, // align to 8 bytes
 }

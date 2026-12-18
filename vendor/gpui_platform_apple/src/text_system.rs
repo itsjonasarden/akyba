@@ -593,8 +593,21 @@ impl AppleTextSystemState {
 
                 let font_metrics = font.metrics();
                 let font_scale = f32::from(font_size) / font_metrics.units_per_em as f32;
-                max_ascent = max_ascent.max(font_metrics.ascent * font_scale);
-                max_descent = max_descent.max(-font_metrics.descent * font_scale);
+                let (ascent, descent) = (
+                    font_metrics.ascent * font_scale,
+                    -font_metrics.descent * font_scale,
+                );
+                // Akyba's patch: a family tuned to centre on its capitals reports the same line
+                // height, split so its middle is half the cap height over the baseline.
+                let (ascent, descent) = match gpui::family_tuning(&font.family_name()) {
+                    Some(tuning) if tuning.centre_on_capitals => {
+                        let caps = font_metrics.cap_height * font_scale;
+                        ((ascent + descent + caps) / 2., (ascent + descent - caps) / 2.)
+                    }
+                    _ => (ascent, descent),
+                };
+                max_ascent = max_ascent.max(ascent);
+                max_descent = max_descent.max(descent);
 
                 let font_size = if break_ligature {
                     px(f32::from(font_size).next_up())
@@ -665,6 +678,9 @@ impl AppleTextSystemState {
         let glyph_runs = line.glyph_runs();
         let mut runs = <Vec<ShapedRun>>::with_capacity(glyph_runs.len() as usize);
         let mut ix_converter = StringIndexConverter::new(text);
+        // Akyba's patch: the letter spacing of a tuned family, added after each of its glyphs.
+        let mut tracked = 0.0f32;
+        let (mut last_tracking, mut glyph_count) = (0.0f32, 0usize);
         for run in glyph_runs.into_iter() {
             let attributes = run.attributes().unwrap();
             let font = unsafe {
@@ -674,6 +690,12 @@ impl AppleTextSystemState {
                     .unwrap()
             };
             let font_id = self.id_for_native_font(font);
+            let tracking = {
+                let font = &self.fonts[font_id.0];
+                gpui::family_tuning(&font.family_name()).map_or(0., |tuning| {
+                    (tuning.tracking)(font.properties().weight.0, f32::from(font_size)) * f32::from(font_size)
+                })
+            };
 
             let glyphs = match runs.last_mut() {
                 Some(run) if run.font_id == font_id => &mut run.glyphs,
@@ -701,17 +723,25 @@ impl AppleTextSystemState {
                 ix_converter.advance_to_utf16_ix(glyph_utf16_ix);
                 glyphs.push(ShapedGlyph {
                     id: GlyphId(glyph_id as u32),
-                    position: point(position.x as f32, position.y as f32).map(px),
+                    position: point(position.x as f32 + tracked, position.y as f32).map(px),
                     index: ix_converter.utf8_ix,
                     is_emoji: self.is_emoji(font_id),
                 });
+                tracked += tracking;
+                last_tracking = tracking;
+                glyph_count += 1;
             }
         }
         let typographic_bounds = line.get_typographic_bounds();
         LineLayout {
             runs,
             font_size,
-            width: typographic_bounds.width.into(),
+            // Akyba's patch: a line ends at its last glyph, without the spacing after it. A line of
+            // one glyph keeps it: the line wrapper and truncation measure text one character at a
+            // time (`layout_width`), and inside a line each character takes its spacing with it.
+            width: (typographic_bounds.width as f32 + tracked
+                - if glyph_count > 1 { last_tracking } else { 0. })
+                .into(),
             ascent: max_ascent.into(),
             descent: max_descent.into(),
             len: text.len(),
