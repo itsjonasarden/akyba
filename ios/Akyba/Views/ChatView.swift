@@ -17,6 +17,14 @@ struct ChatView: View {
     /// A subagent's own conversation.
     let openAgent: (Subagent) -> Void
     @State private var position = ScrollPosition(edge: .bottom)
+    /// Whether all the turns here are laid out, or only the newest (`Constants.firstTurns`).
+    @State private var whole = false
+
+    private enum Constants {
+        /// What fills a phone's screen and a little more: the first frame lays out only these, the
+        /// rest come in above them a frame later, out of sight.
+        static let firstTurns = 12
+    }
 
     var body: some View {
         let conversation = session.conversations[pane]
@@ -30,7 +38,7 @@ struct ChatView: View {
                         .frame(maxWidth: .infinity)
                 }
                 ChatTurns(
-                    turns: conversation?.turns ?? [],
+                    turns: whole ? conversation?.turns ?? [] : Array((conversation?.turns ?? []).suffix(Constants.firstTurns)),
                     agents: Dictionary((conversation?.agents ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
                     pane: pane, session: session, openFile: openFile, openImage: openImage, openAgent: openAgent
                 )
@@ -70,6 +78,11 @@ struct ChatView: View {
             session.follow(pane)
         }
         .onDisappear { session.unfollow(pane) }
+        .task {
+            // After the first frame, which the newest turns alone fill.
+            try? await Task.sleep(for: .milliseconds(30))
+            whole = true
+        }
     }
 
     /// How much of the conversation shows, and how much is below it.
