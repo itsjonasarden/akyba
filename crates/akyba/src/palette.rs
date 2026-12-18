@@ -383,7 +383,7 @@ fn list_files(root: &Path) -> Vec<PathBuf> {
 /// The command palette: everything Akyba does, by name, with its shortcut.
 pub fn commands(linked: bool, window: &mut Window, cx: &mut App) {
     let mut commands = workspace::commands();
-    commands.retain(|(_, _, action)| akyba_core::linked_actions::offered(action.name(), linked));
+    commands.retain(|(_, _, action)| akyba_core::tracker::linked_actions::offered(action.name(), linked));
     let entries = commands
         .iter()
         .map(|(name, icon, action)| Entry {

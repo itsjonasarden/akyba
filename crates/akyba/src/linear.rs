@@ -7,7 +7,7 @@ use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
-use akyba_core::linear;
+use akyba_core::tracker::linear;
 use akyba_core::tracker::{Choice, Stage, Ticket};
 use serde::{Deserialize, Serialize};
 

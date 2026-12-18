@@ -61,7 +61,7 @@ use crate::tickets_view::TicketsView;
 use crate::tracker;
 use crate::unsaved::{self, Unsaved};
 use crate::{dock, github, menu_bar, notify, palette, settings_view, ticket_picker};
-use akyba_core::linked_actions::{self, Meant};
+use akyba_core::tracker::linked_actions::{self, Meant};
 use akyba_design::icon;
 use akyba_design::text;
 use akyba_design::tone;

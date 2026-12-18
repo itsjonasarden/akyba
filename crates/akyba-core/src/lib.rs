@@ -3,7 +3,6 @@
 //! here is unit-tested.
 
 pub mod agents;
-pub mod clickup;
 pub mod dbt;
 pub mod devices;
 pub mod file_icon;
@@ -15,12 +14,8 @@ pub mod grid_scroll;
 pub mod groups;
 pub mod identity;
 pub mod image_zoom;
-pub mod jira;
 pub mod job_screen;
 pub mod layout;
-pub mod linear;
-pub mod linked_actions;
-pub mod links;
 pub mod lsp;
 pub mod machines;
 pub mod onboarding;

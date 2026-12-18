@@ -6,8 +6,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use akyba_core::clickup;
 use akyba_core::tracker::Ticket;
+use akyba_core::tracker::clickup;
 
 /// Where versions before 0.1.13 kept the token. Even with a stable signature, macOS asked for the
 /// login password to read it after every update, which a Mac app without an Apple Developer ID

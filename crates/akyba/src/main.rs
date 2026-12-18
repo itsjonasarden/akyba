@@ -458,7 +458,7 @@ fn show_menu_bar(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use akyba_core::linked_actions::{OnLinked, decided};
+    use akyba_core::tracker::linked_actions::{OnLinked, decided};
 
     use super::*;
 

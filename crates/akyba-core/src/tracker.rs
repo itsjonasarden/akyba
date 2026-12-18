@@ -3,6 +3,12 @@
 //! tracker (`clickup`, and any added later) reads its own answers into this shape; nothing else in
 //! Akyba knows which tracker it is.
 
+pub mod clickup;
+pub mod jira;
+pub mod linear;
+pub mod linked_actions;
+pub mod links;
+
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
