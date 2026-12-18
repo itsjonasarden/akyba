@@ -79,7 +79,7 @@ impl crate::tracker::Tracker for Linear {
         if let Some(account) = Self::stand_in() {
             return if account == "signed-out" { Err("Linear isn't connected.".to_owned()) } else { Ok(account) };
         }
-        let answer = self.ask(&crate::clickup::agent(), &linear::request(linear::VIEWER))?;
+        let answer = self.ask(&crate::tracker::clickup::agent(), &linear::request(linear::VIEWER))?;
         linear::parse_viewer(&answer).map_err(refused)
     }
 
@@ -87,7 +87,7 @@ impl crate::tracker::Tracker for Linear {
         if Self::stand_in().is_some() {
             return Ok(made_up_issues());
         }
-        let agent = crate::clickup::agent();
+        let agent = crate::tracker::clickup::agent();
         let mut tickets = Vec::new();
         let mut after: Option<String> = None;
         for _ in 0..MOST_PAGES {
@@ -109,7 +109,7 @@ impl crate::tracker::Tracker for Linear {
                 Choice { id: "t2".to_owned(), name: "Acme Ops".to_owned() },
             ]);
         }
-        let answer = self.ask(&crate::clickup::agent(), &linear::request(linear::TEAMS))?;
+        let answer = self.ask(&crate::tracker::clickup::agent(), &linear::request(linear::TEAMS))?;
         linear::parse_teams(&answer).map_err(refused)
     }
 }

@@ -17,7 +17,7 @@ use gpui_kit::{
 use crate::chrome;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
-use crate::ticket_picker::status_dot;
+use crate::tracker::ticket_picker::status_dot;
 use crate::workspace::{OpenSettings, Workspace};
 use akyba_design::text;
 

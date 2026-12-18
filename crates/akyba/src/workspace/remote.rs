@@ -609,7 +609,7 @@ impl Workspace {
             return;
         }
         if what == "new-agent" {
-            crate::ticket_picker::open(cx.weak_entity(), false, window, cx);
+            crate::tracker::ticket_picker::open(cx.weak_entity(), false, window, cx);
             return;
         }
         if let Some(name) = what.strip_prefix("start:") {

@@ -46,7 +46,6 @@ use gpui_kit::{
 };
 
 use crate::chrome;
-use crate::clickup;
 use crate::editor_view::{CloseFile, EditorView};
 use crate::files_view::{FilesEvent, FilesView};
 use crate::git::changes_view::{ChangesEvent, ChangesView};
@@ -57,10 +56,11 @@ use crate::settings::{self, AppearanceSetting, Panels, Settings};
 use crate::status_bar::StatusBar;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
-use crate::tickets_view::TicketsView;
 use crate::tracker;
+use crate::tracker::clickup;
+use crate::tracker::tickets_view::TicketsView;
 use crate::unsaved::{self, Unsaved};
-use crate::{dock, git::github, menu_bar, notify, palette, settings_view, ticket_picker};
+use crate::{dock, git::github, menu_bar, notify, palette, settings_view, tracker::ticket_picker};
 use akyba_core::tracker::linked_actions::{self, Meant};
 use akyba_design::icon;
 use akyba_design::text;

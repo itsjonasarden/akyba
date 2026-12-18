@@ -86,7 +86,7 @@ impl crate::tracker::Tracker for Jira {
                 Choice { id: "OPS".to_owned(), name: "Acme Ops".to_owned() },
             ]);
         }
-        let agent = crate::clickup::agent();
+        let agent = crate::tracker::clickup::agent();
         let mut choices = Vec::new();
         for page in 0..MOST_PAGES {
             let path = format!("/rest/api/3/project/search?maxResults=50&startAt={}", page * 50);
@@ -103,7 +103,7 @@ impl crate::tracker::Tracker for Jira {
         if let Some(account) = Self::stand_in() {
             return if account == "signed-out" { Err("Jira isn't connected.".to_owned()) } else { Ok(account) };
         }
-        let body = self.get(&crate::clickup::agent(), "/rest/api/3/myself")?;
+        let body = self.get(&crate::tracker::clickup::agent(), "/rest/api/3/myself")?;
         jira::parse_myself(&body).ok_or_else(|| "Jira didn't say whose token it is.".to_owned())
     }
 
@@ -111,7 +111,7 @@ impl crate::tracker::Tracker for Jira {
         if Self::stand_in().is_some() {
             return Ok(made_up_issues());
         }
-        let agent = crate::clickup::agent();
+        let agent = crate::tracker::clickup::agent();
         let mut tickets = Vec::new();
         let mut next: Option<String> = None;
         for _ in 0..MOST_PAGES {

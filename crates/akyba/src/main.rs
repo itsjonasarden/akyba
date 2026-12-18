@@ -5,18 +5,15 @@ mod app_view;
 mod assets;
 mod bonjour;
 mod chrome;
-mod clickup;
 mod dock;
 mod editor_view;
 mod files_view;
 mod gallery_view;
 mod git;
 mod help;
-mod jira;
 mod keymap;
 mod languages;
 mod lineage_view;
-mod linear;
 mod login;
 mod lsp;
 mod machine_card;
@@ -51,8 +48,6 @@ mod spike;
 mod status_bar;
 mod theme;
 mod this_mac;
-mod ticket_picker;
-mod tickets_view;
 mod tour;
 mod tracker;
 mod unsaved;
@@ -119,7 +114,7 @@ const FONTS: [&[u8]; 8] = [
 
 fn bind_keys(cx: &mut App) {
     akyba_terminal::view::bind_keys(cx);
-    ticket_picker::bind_keys(cx);
+    tracker::ticket_picker::bind_keys(cx);
     editor_view::bind_keys(cx);
     files_view::bind_keys(cx);
     git::changes_view::bind_keys(cx);

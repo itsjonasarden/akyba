@@ -3,6 +3,12 @@
 //! tracker it is. Its calls block, so callers run them off the main thread. With no tracker set up,
 //! nothing about tickets shows but the row in Settings that sets one up.
 
+pub mod clickup;
+pub mod jira;
+pub mod linear;
+pub mod ticket_picker;
+pub mod tickets_view;
+
 use std::sync::Arc;
 
 use akyba_core::tracker::{Choice, Scope, Ticket};
@@ -116,14 +122,16 @@ impl Kind {
     /// The tracker, connected with what was saved for it before, if anything was. Blocks.
     pub fn saved(self) -> Option<Arc<dyn Tracker>> {
         match self {
-            Self::ClickUp => crate::clickup::token().map(|token| Arc::new(crate::clickup::ClickUp { token }) as _),
+            Self::ClickUp => {
+                crate::tracker::clickup::token().map(|token| Arc::new(crate::tracker::clickup::ClickUp { token }) as _)
+            }
             // Signed in with gh is connected; nothing of Akyba's is saved.
             Self::GitHub => crate::git::github::GitHubIssues
                 .account()
                 .is_ok()
                 .then(|| Arc::new(crate::git::github::GitHubIssues) as _),
-            Self::Jira => crate::jira::saved().map(|jira| Arc::new(jira) as _),
-            Self::Linear => crate::linear::saved().map(|linear| Arc::new(linear) as _),
+            Self::Jira => crate::tracker::jira::saved().map(|jira| Arc::new(jira) as _),
+            Self::Linear => crate::tracker::linear::saved().map(|linear| Arc::new(linear) as _),
             Self::None | Self::MadeUp => None,
         }
     }
@@ -133,21 +141,22 @@ impl Kind {
     pub fn connect_with(self, credentials: &Credentials) -> Result<(Arc<dyn Tracker>, String), String> {
         match self {
             Self::ClickUp => {
-                let tracker = crate::clickup::ClickUp { token: credentials.token.trim().to_owned() };
+                let tracker = crate::tracker::clickup::ClickUp { token: credentials.token.trim().to_owned() };
                 let account = tracker.account()?;
-                crate::clickup::save_token(&tracker.token)?;
+                crate::tracker::clickup::save_token(&tracker.token)?;
                 Ok((Arc::new(tracker), account))
             }
             Self::Jira => {
-                let tracker = crate::jira::Jira::new(&credentials.site, &credentials.email, &credentials.token);
+                let tracker =
+                    crate::tracker::jira::Jira::new(&credentials.site, &credentials.email, &credentials.token);
                 let account = tracker.account()?;
-                crate::jira::save(&tracker)?;
+                crate::tracker::jira::save(&tracker)?;
                 Ok((Arc::new(tracker), account))
             }
             Self::Linear => {
-                let tracker = crate::linear::Linear { key: credentials.token.trim().to_owned() };
+                let tracker = crate::tracker::linear::Linear { key: credentials.token.trim().to_owned() };
                 let account = tracker.account()?;
-                crate::linear::save(&tracker)?;
+                crate::tracker::linear::save(&tracker)?;
                 Ok((Arc::new(tracker), account))
             }
             Self::GitHub | Self::None | Self::MadeUp => Err("There is nothing to connect.".to_owned()),
@@ -157,9 +166,9 @@ impl Kind {
     /// Forgets what was saved to connect it.
     pub fn forget(self) {
         match self {
-            Self::ClickUp => crate::clickup::forget_token(),
-            Self::Jira => crate::jira::forget(),
-            Self::Linear => crate::linear::forget(),
+            Self::ClickUp => crate::tracker::clickup::forget_token(),
+            Self::Jira => crate::tracker::jira::forget(),
+            Self::Linear => crate::tracker::linear::forget(),
             Self::None | Self::GitHub | Self::MadeUp => {}
         }
     }
