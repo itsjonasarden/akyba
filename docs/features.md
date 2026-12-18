@@ -210,7 +210,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   (a green tick, a red cross, a faint dot while they run), number, author and when it last changed,
   over its title. The search over them (Search pull requests) narrows the list as you type: a
   number (`216`, `#216`, or its first digits) finds it by its number, and words find the ones
-  with every word in their title or description, whatever the case; Escape empties it. A click
+  with every word in their title or description, whatever the case; Escape empties it. The
+  iPhone's Pull requests has the same search. A click
   opens one on GitHub, as ↗ at the row's right does under the pointer. The
   agent's mark beside it reviews it: its branch checked out in a worktree of its own, where your agent starts, in a pane named after it,
   with a first message asking it to review the pull request (Settings → the repository's settings

@@ -583,6 +583,21 @@ nonisolated struct PullRequestList: Decodable, Equatable, Sendable {
     }
 }
 
+nonisolated extension PullRequestList.Item {
+    /// Whether a search finds it, ignoring case: every word must be in its title or description,
+    /// or, written as a number (`123` or `#123`), be how its number starts, so the list narrows
+    /// as the number is typed. Nothing typed finds them all. The same as the Mac's search
+    /// (`akyba_core::open_pull_requests::matches`).
+    func matches(_ query: String) -> Bool {
+        let title = title.lowercased(), body = body.lowercased(), number = String(number)
+        return query.lowercased().split(whereSeparator: \.isWhitespace).allSatisfy { word in
+            let digits = word.hasPrefix("#") ? word.dropFirst() : word[...]
+            let isNumber = !digits.isEmpty && digits.allSatisfy(\.isASCII) && digits.allSatisfy(\.isNumber)
+            return (isNumber && number.hasPrefix(digits)) || title.contains(word) || body.contains(word)
+        }
+    }
+}
+
 /// A repo's tickets, as the Mac's Tickets panel lists them.
 nonisolated struct TicketList: Decodable, Equatable, Sendable {
     let repo: String

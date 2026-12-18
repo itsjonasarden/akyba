@@ -2,7 +2,8 @@ import SwiftUI
 
 /// A repo's open pull requests, folded at the bottom of its card as the Mac's sidebar has them. A
 /// pull request an agent already works on opens its pane; a tap on any other starts the agent the
-/// Mac starts by default, with the repository's first message; a long press offers the others.
+/// Mac starts by default, with the repository's first message; a long press offers the others. A
+/// search over them narrows the list as it's typed, as the Mac's does.
 struct PullRequestsSection: View {
     @Environment(\.theme) private var theme
     let repo: Repo
@@ -12,9 +13,11 @@ struct PullRequestsSection: View {
     let otherAgents: [Agent]
     @Environment(Menus.self) private var menus
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var search = Scripted.pullRequestSearch ?? ""
 
     var body: some View {
         let list = session.pullRequests[repo.id]
+        let found = (list?.items ?? []).filter { $0.matches(search) }
         VStack(spacing: 0) {
             Button {
                 withAnimation(SoftMotion.animation(reduced: reduceMotion)) { folded.toggle() }
@@ -58,7 +61,27 @@ struct PullRequestsSection: View {
                     Hairline()
                     note(String(localized: "Reading pull requests…"), tint: theme.palette.inkFaint.color)
                 }
-                ForEach(list?.items ?? []) { item in
+                // The search on a line of its own over the list, as the issues sheet has it, once
+                // there's something to look through.
+                if let list, !list.items.isEmpty {
+                    Hairline()
+                    Field(text: $search, prompt: String(localized: "Search pull requests"))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        // Escape on a hardware keyboard empties it, as on the Mac.
+                        .onKeyPress(.escape) {
+                            guard !search.isEmpty else { return .ignored }
+                            search = ""
+                            return .handled
+                        }
+                        .padding(.horizontal, Spacing.edge)
+                        .padding(.vertical, Spacing.between)
+                    if found.isEmpty {
+                        Hairline()
+                        note(String(localized: "No pull request matches."), tint: theme.palette.inkFaint.color)
+                    }
+                }
+                ForEach(found) { item in
                     Hairline()
                     PullRequestRow(item: item, working: item.pane.flatMap(session.pane))
                         .tapAndHold(tap: { tapped(item) }, hold: otherAgents.isEmpty ? nil : {

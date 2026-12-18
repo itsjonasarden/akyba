@@ -12,7 +12,8 @@ import Foundation
 /// then never starts. `-akybaAskNothing YES` leaves out iOS's question about notifications, which no
 /// script can answer, `-akybaDraft "words"` writes them in a pane's message box,
 /// `-akybaFakeTickets` and `-akybaFakePullRequests loading|empty|failed` have those lists be so (and
-/// `-akybaFakePullRequests YES` unfolds them), `-akybaShowPicture YES` opens a picture,
+/// `-akybaFakePullRequests YES` unfolds them, `-akybaSearchPullRequests text` searches them),
+/// `-akybaShowPicture YES` opens a picture,
 /// `-akybaShowPage <url>` a page, and `-akybaShowNotice YES` says where messages go, as before the first one to a
 /// real Mac.
 ///
@@ -58,6 +59,8 @@ nonisolated enum Scripted {
     static var ticketsRead: Reading? { word("akybaFakeTickets").flatMap(Reading.init(rawValue:)) }
     static var pullRequestsRead: Reading? { word("akybaFakePullRequests").flatMap(Reading.init(rawValue:)) }
     static var unfoldsPullRequests: Bool { word("akybaFakePullRequests") != nil }
+    /// Typed into the pull requests' search.
+    static var pullRequestSearch: String? { word("akybaSearchPullRequests") }
     static var picture: Bool { word("akybaShowPicture") == "YES" }
     static var page: URL? { word("akybaShowPage").flatMap(URL.init(string:)) }
     static var simulator: Bool { word("akybaFakeSimulator") != nil }
