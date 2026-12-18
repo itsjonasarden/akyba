@@ -115,7 +115,7 @@ impl Spent {
 
 /// Whose a limit is: the login's, so two accounts with one login stop together.
 fn whose(standing: &Standing) -> String {
-    let login = standing.login.as_ref().map(crate::identity::Identity::key);
+    let login = standing.login.as_ref().map(crate::machines::identity::Identity::key);
     format!("{}/{}", standing.agent.program(), login.as_deref().unwrap_or(&standing.account))
 }
 
@@ -296,7 +296,7 @@ mod tests {
     use super::*;
     use crate::agents::accounts::MAIN;
     use crate::agents::usage::Limit;
-    use crate::identity::Identity;
+    use crate::machines::identity::Identity;
 
     const NOW: i64 = 1_797_000_000;
     const DAY: i64 = 86_400;

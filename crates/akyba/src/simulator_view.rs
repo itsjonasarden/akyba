@@ -9,8 +9,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use akyba_core::machines::simulator::Mark;
 use akyba_core::phone::simulators::{Input, Simulator};
-use akyba_core::simulator::Mark;
 use akyba_design::{color, space};
 use gpui_kit::{
     App, AppContext as _, Bounds, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
@@ -424,7 +424,8 @@ impl SimulatorView {
                 .ok()
                 .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
                 .unwrap_or_default();
-            let path = akyba_core::simulator::screenshot_file(&downloads, &name, &stamp, std::path::Path::exists);
+            let path =
+                akyba_core::machines::simulator::screenshot_file(&downloads, &name, &stamp, std::path::Path::exists);
             std::fs::write(&path, &png).map_err(|_| "The screenshot couldn't be saved to Downloads.")?;
             Ok::<_, &'static str>((path, png))
         });
@@ -554,7 +555,9 @@ fn screen_layer(
             room.set(bounds.size.width);
             let room = (f32::from(bounds.size.width), f32::from(bounds.size.height));
             // Clear of the card's padding, and of the hairline's own point.
-            let Some((x, y, width, height)) = akyba_core::simulator::fit(room, simulator, space::SPACE_1 + 1.) else {
+            let Some((x, y, width, height)) =
+                akyba_core::machines::simulator::fit(room, simulator, space::SPACE_1 + 1.)
+            else {
                 return;
             };
             let origin = point(bounds.origin.x.floor() + px(x), bounds.origin.y.floor() + px(y));

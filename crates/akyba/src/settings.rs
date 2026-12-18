@@ -76,7 +76,7 @@ pub struct Settings {
     #[serde(skip_serializing)]
     pub tracker: Option<crate::tracker::Kind>,
     /// A worktree's env files are links to the main checkout's, so every worktree has the same
-    /// values (`akyba_core::shared_env`).
+    /// values (`akyba_core::machines::shared_env`).
     pub share_env_files: bool,
     /// Phones on the person's Tailscale network may ask to use Akyba (Settings → Devices).
     pub phone: bool,

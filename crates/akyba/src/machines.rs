@@ -272,7 +272,7 @@ pub fn to_add(cx: &App) -> Vec<(String, String)> {
     let nearby: Vec<_> = machines.nearby.iter().map(|found| (found.name.clone(), found.host.clone())).collect();
     let linked: Vec<_> = machines.list.iter().map(|machine| machine.saved.host.clone()).collect();
     let this_mac = crate::phone::host(cx).unwrap_or_default();
-    akyba_core::devices::to_add(&machines.own, &machines.answered, &nearby, &this_mac, &linked)
+    akyba_core::machines::devices::to_add(&machines.own, &machines.answered, &nearby, &this_mac, &linked)
 }
 
 /// Links to a Mac from its link (Settings → Devices', `akyba://add?…`); why not, in words.

@@ -1,15 +1,15 @@
 //! Files and folders dropped or pasted on a linked Mac's pane: sent to that Mac as a phone's uploads
 //! are, and their paths there pasted once all of them have arrived and been checked. Until then
 //! nothing is pasted, and what arrived is removed when the rest doesn't. One drop at a time for each
-//! pane, in the order they were made. What needs no link is in `akyba_core::transfer`.
+//! pane, in the order they were made. What needs no link is in `akyba_core::machines::transfer`.
 
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
+use akyba_core::machines::transfer::{self, Handed, Item, Pace, Reader, There};
 use akyba_core::phone::protocol::{self, FromPhone};
 use akyba_core::phone::remote::FromMac;
 use akyba_core::phone::upload::Insert;
-use akyba_core::transfer::{self, Handed, Item, Pace, Reader, There};
 use gpui_kit::{App, AppContext as _, AsyncApp, Task};
 
 use crate::machines;

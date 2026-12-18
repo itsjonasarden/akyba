@@ -118,7 +118,7 @@ pub fn known_login_path() -> Option<String> {
 /// Asks the login shell for its `PATH`. Off the main thread: an interactive shell's startup files
 /// can take a moment.
 pub fn read_login_path() {
-    if let Some(path) = akyba_core::shell_env::login_path()
+    if let Some(path) = akyba_core::machines::shell_env::login_path()
         && let Ok(mut known) = LOGIN_PATH.write()
     {
         *known = Some(path);

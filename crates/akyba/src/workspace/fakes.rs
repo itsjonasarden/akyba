@@ -313,7 +313,7 @@ impl Workspace {
     /// For a spike: draws marks (`tap:x,y;swipe:x,y,x2,y2`) on the simulator shown, as an
     /// agent's touches would.
     pub fn spike_marks(&mut self, marks: &str, cx: &mut Context<Self>) {
-        use akyba_core::simulator::Mark;
+        use akyba_core::machines::simulator::Mark;
         let Some(udid) = self.sidebar_simulator.view.as_ref().and_then(|view| view.read(cx).udid().map(str::to_owned))
         else {
             return;

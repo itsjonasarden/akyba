@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use akyba_core::agents::state::AgentState;
-use akyba_core::transfer::Handed;
+use akyba_core::machines::transfer::Handed;
 use alacritty_terminal::index::Side;
 use alacritty_terminal::term::TermMode;
 use gpui_kit::{

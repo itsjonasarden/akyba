@@ -1,8 +1,8 @@
 //! Settings → Devices: the person's iPhone, iPad and other Macs on one page. One button connects
 //! this Mac; then come the Macs found to add, who asks to be let in, every device linked or
-//! allowed, and how to add another. What it says is in `akyba_core::devices`.
+//! allowed, and how to add another. What it says is in `akyba_core::machines::devices`.
 
-use akyba_core::devices::{self, Ask, Asking, Connection, Device, Found, Kind, Page, State, Wait};
+use akyba_core::machines::devices::{self, Ask, Asking, Connection, Device, Found, Kind, Page, State, Wait};
 use akyba_core::machines::{Linked, Standing};
 use akyba_design::{color, space, text};
 use gpui_kit::{

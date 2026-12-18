@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use akyba_core::transfer::Handed;
+use akyba_core::machines::transfer::Handed;
 
 /// A key press, independent of the UI framework.
 #[expect(clippy::struct_excessive_bools, reason = "one flag per modifier key, as the keyboard has them")]
@@ -173,7 +173,7 @@ pub fn pasted_files(item: &gpui_kit::ClipboardItem) -> Option<Vec<Handed>> {
 /// Files dropped on a terminal, as Terminal.app types them. Claude Code reads a dropped image's path
 /// as an attachment.
 pub fn dropped_paths(paths: &[std::path::PathBuf]) -> String {
-    akyba_core::transfer::typed(paths)
+    akyba_core::machines::transfer::typed(paths)
 }
 
 #[cfg(test)]

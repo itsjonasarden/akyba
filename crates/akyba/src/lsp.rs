@@ -121,7 +121,10 @@ fn repository(path: &Path) -> PathBuf {
 pub fn login_path() -> String {
     crate::known_login_path().unwrap_or_else(|| {
         let home = std::env::var("HOME").ok();
-        akyba_core::shell_env::with_installs("/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", home.as_deref())
+        akyba_core::machines::shell_env::with_installs(
+            "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+            home.as_deref(),
+        )
     })
 }
 

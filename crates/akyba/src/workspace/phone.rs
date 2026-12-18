@@ -70,7 +70,7 @@ impl Workspace {
     /// or one used on the simulator the person chose for the agent's pane, off the main thread. A
     /// pane without one gets told where to choose it; nothing else is ever touched.
     pub(super) fn handle_tool(&mut self, call: HookCall, cx: &mut Context<Self>) {
-        use akyba_core::simulator as tools;
+        use akyba_core::machines::simulator as tools;
         let method = call.input.get("method").and_then(serde_json::Value::as_str).unwrap_or_default();
         if method == "tools/list" {
             return call.answer(&tools::tools());

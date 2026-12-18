@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use akyba_core::files::pictures::{self, Set};
-use akyba_core::servers::Server;
+use akyba_core::machines::servers::Server;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::InputState;

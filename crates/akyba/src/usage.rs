@@ -455,7 +455,7 @@ pub fn plans(settings: &crate::settings::Settings, cx: &App) -> Vec<Plan> {
     for agent in Agent::ALL {
         let accounts = crate::accounts::of(agent, settings);
         let logins: Vec<_> = accounts.iter().map(|one| crate::accounts::identity(agent, &one.id, cx)).collect();
-        for group in akyba_core::identity::together(&logins) {
+        for group in akyba_core::machines::identity::together(&logins) {
             let group: Vec<_> = group.into_iter().map(|at| &accounts[at]).collect();
             let Some(limits) = group.iter().find_map(|one| limits_of(agent, &one.id, cx)) else { continue };
             let several = accounts.len() > 1;
@@ -463,7 +463,7 @@ pub fn plans(settings: &crate::settings::Settings, cx: &App) -> Vec<Plan> {
             plans.push(Plan {
                 agent,
                 account: group[0].id.clone(),
-                name: several.then(|| akyba_core::identity::shared_name(&names)),
+                name: several.then(|| akyba_core::machines::identity::shared_name(&names)),
                 also: group[1..].iter().map(|one| one.id.clone()).collect(),
                 email: several.then(|| crate::accounts::email(agent, &group[0].id, cx)).flatten(),
                 limits,

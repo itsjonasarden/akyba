@@ -1171,7 +1171,7 @@ impl EditorView {
     /// Opens the Preview tab on a pane's servers, or points the open one at them.
     pub fn show_preview(
         &mut self,
-        servers: Vec<akyba_core::servers::Server>,
+        servers: Vec<akyba_core::machines::servers::Server>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

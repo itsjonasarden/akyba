@@ -14,7 +14,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::agents::usage::Limit;
-use crate::identity::{Identity, Unread};
+use crate::machines::identity::{Identity, Unread};
 
 const REQUEST_ID: i64 = 2;
 /// Starting the app server and asking takes a second or two; past this something is wrong.
@@ -39,7 +39,7 @@ pub fn who(path_env: &str, home: Option<&Path>) -> Result<Option<Identity>, Unre
         if message.get("id")?.as_i64()? != REQUEST_ID {
             return None;
         }
-        Some(message.get("result").map(crate::identity::codex).ok_or(Unread))
+        Some(message.get("result").map(crate::machines::identity::codex).ok_or(Unread))
     })
     .unwrap_or(Err(Unread))
 }

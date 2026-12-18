@@ -928,7 +928,7 @@ impl SettingsView {
                 let others: Vec<&str> = others.iter().map(String::as_str).collect();
                 format!(
                     "{detail} · same login as {}, so they share its limits",
-                    akyba_core::identity::shared_name(&others)
+                    akyba_core::machines::identity::shared_name(&others)
                 )
             }
         };

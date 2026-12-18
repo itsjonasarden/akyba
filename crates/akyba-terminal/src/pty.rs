@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::thread;
 
-use akyba_core::shell_env::shell_env;
+use akyba_core::machines::shell_env::shell_env;
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 /// How many output chunks may wait for the UI. When it falls behind, the reader blocks, the pty's

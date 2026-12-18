@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, LazyLock, Mutex};
 
+use akyba_core::machines::simulator::{self as tools, Mark, Target, Tool};
 use akyba_core::phone::simulators::{self, Simulator};
-use akyba_core::simulator::{self as tools, Mark, Target, Tool};
 use serde_json::{Value, json};
 
 /// A program's output when it succeeds.

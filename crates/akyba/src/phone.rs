@@ -712,7 +712,7 @@ impl Phones {
     /// An allowed Mac says which Mac it is, which Settings needs to show it once.
     fn is_machine(&self, client: ClientId, id: String, host: Option<String>, cx: &mut App) {
         // One that says none is an older Akyba, or not on the tailnet now: what it said before stands.
-        let host = host.filter(|host| akyba_core::devices::is_host(host));
+        let host = host.filter(|host| akyba_core::machines::devices::is_host(host));
         let Some(device) = self.trusted.borrow().get(&client).cloned() else { return };
         {
             let mut devices = self.devices.borrow_mut();
@@ -1725,7 +1725,7 @@ fn send_json(server: &Server, client: ClientId, message: &ToPhone) -> bool {
 
 /// A pane's id for phones: its window and its tab, since tab numbers start again in each window.
 /// Tells the phones watching simulator `udid` where an agent's finger just went on it.
-pub fn simulator_touched(udid: &str, mark: akyba_core::simulator::Mark, cx: &App) {
+pub fn simulator_touched(udid: &str, mark: akyba_core::machines::simulator::Mark, cx: &App) {
     let Some(phones) = cx
         .try_global::<PhoneState>()
         .and_then(|state| state.running.as_ref())
@@ -1734,10 +1734,10 @@ pub fn simulator_touched(udid: &str, mark: akyba_core::simulator::Mark, cx: &App
         return;
     };
     let message = match mark {
-        akyba_core::simulator::Mark::Tap { x, y } => {
+        akyba_core::machines::simulator::Mark::Tap { x, y } => {
             ToPhone::SimTouch { udid: udid.to_owned(), kind: "tap", x, y, x2: None, y2: None, by: "agent" }
         }
-        akyba_core::simulator::Mark::Swipe { x, y, x2, y2 } => {
+        akyba_core::machines::simulator::Mark::Swipe { x, y, x2, y2 } => {
             ToPhone::SimTouch { udid: udid.to_owned(), kind: "swipe", x, y, x2: Some(x2), y2: Some(y2), by: "agent" }
         }
     };
@@ -2414,7 +2414,7 @@ fn ask(
     cx: &mut App,
 ) -> Option<AnyWindowHandle> {
     let window = asking_window(cx)?;
-    let question = akyba_core::devices::Question::about(name, kind);
+    let question = akyba_core::machines::devices::Question::about(name, kind);
     // Akyba in the background: the dialog alone would go unseen.
     if cx.active_window().is_none() && !crate::spike::is_automated() {
         crate::notify::post("phone-pairing", &question.notice, "Allow it in Akyba.", true);

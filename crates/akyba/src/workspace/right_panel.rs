@@ -4,7 +4,12 @@ use super::*;
 
 impl Workspace {
     /// Where an agent's finger went on `udid`, for whoever shows that simulator.
-    pub(super) fn simulator_marked(&mut self, udid: &str, mark: akyba_core::simulator::Mark, cx: &mut Context<Self>) {
+    pub(super) fn simulator_marked(
+        &mut self,
+        udid: &str,
+        mark: akyba_core::machines::simulator::Mark,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(view) = self.sidebar_simulator.view.clone().filter(|view| view.read(cx).udid() == Some(udid)) {
             view.update(cx, |view, cx| view.mark(mark, cx));
         }

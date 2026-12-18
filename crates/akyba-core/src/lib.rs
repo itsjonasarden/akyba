@@ -3,22 +3,14 @@
 //! here is unit-tested.
 
 pub mod agents;
-pub mod devices;
 pub mod editor;
 pub mod files;
 pub mod format;
 pub mod git;
 pub mod grid;
-pub mod identity;
 pub mod machines;
 pub mod onboarding;
 pub mod phone;
-pub mod ports;
 pub mod program_status;
-pub mod servers;
-pub mod shared_env;
-pub mod shell_env;
-pub mod simulator;
 pub mod tracker;
-pub mod transfer;
 pub mod whats_new;

@@ -2,6 +2,15 @@
 //! tailnet and talks to as a phone does (`phone::protocol`). Here is what needs no network: the
 //! invitation a link starts from, what's kept of each linked Mac, and the first words of a link.
 
+pub mod devices;
+pub mod identity;
+pub mod ports;
+pub mod servers;
+pub mod shared_env;
+pub mod shell_env;
+pub mod simulator;
+pub mod transfer;
+
 use serde::{Deserialize, Serialize};
 
 use crate::phone::pairing::DeviceKind;

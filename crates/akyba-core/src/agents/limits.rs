@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agents::Agent;
 use crate::agents::usage::Limit;
-use crate::identity::Identity;
+use crate::machines::identity::Identity;
 
 /// Where an account nearing a limit is worth a word: once nearly used, once almost gone.
 pub const NEAR_AT: [u8; 2] = [90, 95];

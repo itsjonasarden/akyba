@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use akyba_core::agents::Agent;
 use akyba_core::agents::accounts::{self, Account, MAIN};
-use akyba_core::identity::{self, Identity, Unread};
+use akyba_core::machines::identity::{self, Identity, Unread};
 use gpui_kit::{App, AppContext as _, Global};
 
 use crate::settings::{self, Settings};

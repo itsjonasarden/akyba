@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use akyba_core::files::pictures;
-use akyba_core::servers::Server;
+use akyba_core::machines::servers::Server;
 use akyba_design::{color, space};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{

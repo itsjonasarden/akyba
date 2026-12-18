@@ -286,11 +286,11 @@ pub fn codex_with_simulator(profile: &str, mcp: Option<&str>) -> String {
             server["env_vars"] = value(Array::from_iter(["AKYBA_SOCKET", "AKYBA_PANE_ID"]));
             // Installing an app can take a minute.
             server["tool_timeout_sec"] = value(150);
-            document["mcp_servers"][crate::simulator::SERVER] = Item::Table(server);
+            document["mcp_servers"][crate::machines::simulator::SERVER] = Item::Table(server);
         }
         None => {
             if let Some(servers) = document.get_mut("mcp_servers").and_then(Item::as_table_mut) {
-                servers.remove(crate::simulator::SERVER);
+                servers.remove(crate::machines::simulator::SERVER);
             }
         }
     }

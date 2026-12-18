@@ -39,7 +39,7 @@ impl Workspace {
         let ports = self
             .ports
             .get(&self.root)
-            .map(|port| format!("Dev server ports {port}–{}", port + akyba_core::ports::BLOCK - 1));
+            .map(|port| format!("Dev server ports {port}–{}", port + akyba_core::machines::ports::BLOCK - 1));
         // The branch alone under the name; where it is and its ports over the name, on a hover.
         let detail = branch.unwrap_or_default();
         let tip = [Some(short.clone()), ports].into_iter().flatten().collect::<Vec<_>>().join("\n");
