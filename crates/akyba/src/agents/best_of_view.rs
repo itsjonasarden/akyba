@@ -50,7 +50,7 @@ impl StartView {
             .detach();
         }
         let repo_name = repo.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        let agent = crate::agent_choice::current(cx);
+        let agent = crate::agents::agent_choice::current(cx);
         // A spike sets each attempt's agent (`AKYBA_BEST_OF_AGENTS=claude,codex,claude`).
         let agents = std::env::var("AKYBA_BEST_OF_AGENTS")
             .ok()
@@ -78,7 +78,7 @@ impl StartView {
     /// ready, its × (on the pointer) takes it away, down to two; + adds one with the agent the Mac
     /// starts. Claude Code against Codex on the same task is two tiles.
     fn attempts(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let ready = crate::agent_choice::ready(cx);
+        let ready = crate::agents::agent_choice::ready(cx);
         let switches = ready.len() > 1;
         let removable = self.agents.len() > 2;
         let mut row = div()
@@ -144,7 +144,7 @@ impl StartView {
                     .child(chrome::icon("plus", akyba_design::icon::MD, theme::color(color::INK_MUTED)))
                     .tooltip(chrome::tip("Add an attempt"))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.agents.push(crate::agent_choice::current(cx));
+                        this.agents.push(crate::agents::agent_choice::current(cx));
                         cx.notify();
                     })),
             );
@@ -450,7 +450,7 @@ impl Render for CompareView {
         let outcomes: Vec<_> = read.outcomes.clone();
         // Which agent made each, once there's more than one to tell apart.
         let agents: Vec<Option<Agent>> = match self.workspace.upgrade() {
-            Some(workspace) if crate::agent_choice::ready(cx).len() > 1 => {
+            Some(workspace) if crate::agents::agent_choice::ready(cx).len() > 1 => {
                 panes.iter().map(|pane| pane.and_then(|(tab, _)| workspace.read(cx).agent_in(tab))).collect()
             }
             _ => vec![None; panes.len()],

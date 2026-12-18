@@ -84,7 +84,7 @@ pub fn card(shown: Shown<'_>, cx: &App) -> impl IntoElement {
         .flex_col()
         .gap(len(space::SPACE_3))
         .children(shown.rows.into_iter().map(|reading| row(reading, set)));
-    crate::agents_view::surface("machine-card")
+    crate::agents::agents_view::surface("machine-card")
         .w(px(akyba_design::size::ROW * 10.))
         .gap(len(space::SPACE_3))
         .child(title)
@@ -109,12 +109,12 @@ fn row(reading: Reading, set: Set) -> impl IntoElement {
         .flex_col()
         .gap(len(space::SPACE_2))
         .child(line(reading.label, &reading.detail, &reading.value, reading.icon, level_color(reading.level), set))
-        .children(meter.map(crate::usage::meter))
+        .children(meter.map(crate::agents::usage::meter))
 }
 
 /// The Mac's plans: each agent's account, its limits as the usage cards show them.
 fn usage(plans: &[akyba_core::agents::usage::Plan]) -> Option<impl IntoElement> {
-    let plans = crate::usage::plans_there(plans);
+    let plans = crate::agents::usage::plans_there(plans);
     if plans.is_empty() {
         return None;
     }
@@ -137,7 +137,7 @@ fn usage(plans: &[akyba_core::agents::usage::Plan]) -> Option<impl IntoElement> 
                     .child(crate::chrome::agent_mark(plan.agent, icon::SM, ink(0.62)))
                     .child(whose),
             )
-            .child(crate::usage::limit_rows(&plan.limits))
+            .child(crate::agents::usage::limit_rows(&plan.limits))
     });
     Some(div().flex().flex_col().gap(len(space::SPACE_5)).pt(len(space::SPACE_2)).children(plans))
 }

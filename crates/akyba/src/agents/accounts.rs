@@ -325,7 +325,7 @@ pub fn watch_identities(cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(LOGINS_EVERY).await;
-            let ready = cx.update(|cx| crate::agent_choice::ready(cx));
+            let ready = cx.update(|cx| crate::agents::agent_choice::ready(cx));
             let known = cx.update(|cx| cx.global::<Identities>().0.clone());
             let path = crate::lsp::login_path();
             let found = cx.background_spawn(async move { read_changed(&ready, &known, &path) }).await;
@@ -383,14 +383,14 @@ fn logins_read(found: Vec<((Agent, String), Seen)>, cx: &mut App) {
         cx.default_global::<Logins>().0.insert(key.clone(), login);
         if !first {
             changed = true;
-            crate::usage::forget(key.0, &key.1, cx);
+            crate::agents::usage::forget(key.0, &key.1, cx);
             for (_, workspace) in crate::workspace::all() {
                 workspace.update(cx, |workspace, cx| workspace.login_changed(key.0, &key.1, cx));
             }
         }
     }
     if changed {
-        crate::usage::refresh(true, cx);
+        crate::agents::usage::refresh(true, cx);
     }
     cx.refresh_windows();
 }
@@ -400,7 +400,7 @@ fn logins_read(found: Vec<((Agent, String), Seen)>, cx: &mut App) {
 pub fn refresh_logins(cx: &mut App) {
     let settings = settings::load();
     let agents: Vec<Agent> =
-        crate::agent_choice::ready(cx).into_iter().filter(|agent| accounts::can_add(*agent)).collect();
+        crate::agents::agent_choice::ready(cx).into_iter().filter(|agent| accounts::can_add(*agent)).collect();
     let asked: Vec<(Agent, String, Option<PathBuf>)> = agents
         .iter()
         .flat_map(|agent| {

@@ -335,9 +335,9 @@ impl Workspace {
     /// the panes' sessions used (or its tokens when the plan has no limits to share), for Akyba's
     /// status line to show under Claude's prompt. Off the main thread.
     pub(super) fn write_shares(&self, cx: &mut Context<Self>) {
-        let Some(path) = crate::status_line::shares_path() else { return };
+        let Some(path) = crate::agents::status_line::shares_path() else { return };
         let all: u64 = self.spent.values().map(Tokens::counted).sum();
-        let percent = crate::usage::session_percent(cx);
+        let percent = crate::agents::usage::session_percent(cx);
         let shares: Vec<(String, String)> = self
             .spent
             .iter()

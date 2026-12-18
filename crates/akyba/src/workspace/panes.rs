@@ -9,7 +9,7 @@ impl Workspace {
         // The agent it starts, after any setup that runs first (`setup && codex '…'`), read before
         // it's started with the person's own command, which Akyba may not recognise.
         let agent = command.rsplit("&& ").next().and_then(Agent::of_command);
-        let mut command = crate::agent_choice::as_typed(command, cx);
+        let mut command = crate::agents::agent_choice::as_typed(command, cx);
         let mut furnish = None;
         if let Some(agent) = agent {
             self.started.insert(tab, agent);
@@ -20,12 +20,12 @@ impl Workspace {
             // thread.
             let picked = match self.next_account.take() {
                 Some((picked, account)) if picked == agent => account,
-                _ => crate::accounts::default_for(agent, &self.settings),
+                _ => crate::agents::accounts::default_for(agent, &self.settings),
             };
             let opened_for =
                 self.pane_accounts.get(&tab).filter(|(opened, _)| *opened == agent).map(|(_, id)| id.clone());
             let account = opened_for.clone().unwrap_or(picked);
-            let (typed, ready) = crate::accounts::prepare(&command, agent, &account, &self.settings);
+            let (typed, ready) = crate::agents::accounts::prepare(&command, agent, &account, &self.settings);
             if opened_for.is_none() {
                 command = typed;
             }
@@ -192,7 +192,7 @@ impl Workspace {
             if !conversation.is_empty() && !folder.is_empty() {
                 // Off the main thread: a small file, but a file.
                 cx.background_spawn(async move {
-                    crate::sessions_view::remember_antigravity_folder(&conversation, Path::new(&folder));
+                    crate::agents::sessions_view::remember_antigravity_folder(&conversation, Path::new(&folder));
                 })
                 .detach();
             }
@@ -216,7 +216,7 @@ impl Workspace {
                     && !*tied
                 {
                     *tied = true;
-                    crate::routines_view::tie_session(routine.clone(), *due, session.to_owned(), cx);
+                    crate::agents::routines_view::tie_session(routine.clone(), *due, session.to_owned(), cx);
                 }
             }
             _ => {}
@@ -245,7 +245,7 @@ impl Workspace {
         }
         if call.event() == "Stop" {
             // A turn used some of the plan.
-            crate::usage::refresh(false, cx);
+            crate::agents::usage::refresh(false, cx);
             self.refresh_spent(cx);
         }
         log_hook(&call);
@@ -338,10 +338,11 @@ impl Workspace {
         // environment, so the agent finds its login there without anything typed.
         if let Some((agent, account)) = opening {
             // An account removed since (an automation's, a restored pane's) starts on the default.
-            let known = |id: &String| crate::accounts::of(agent, &self.settings).iter().any(|choice| &choice.id == id);
+            let known =
+                |id: &String| crate::agents::accounts::of(agent, &self.settings).iter().any(|choice| &choice.id == id);
             let account = account.filter(known).unwrap_or_else(|| self.next_account(agent));
             if let (Some(folder), Some(variable)) = (
-                crate::accounts::folder(agent, &account, &self.settings),
+                crate::agents::accounts::folder(agent, &account, &self.settings),
                 akyba_core::agents::accounts::variable(agent),
             ) {
                 env.push((variable.into(), folder.display().to_string()));
@@ -675,7 +676,7 @@ impl Workspace {
         let Some(since) = self.started_at.remove(&tab) else { return };
         // On an account with sessions of its own, they're in its folder.
         let account = self.accounts.get(&tab).cloned().unwrap_or_else(|| akyba_core::agents::accounts::MAIN.to_owned());
-        let Some(home) = crate::accounts::sessions_home(Agent::Codex, &account, &self.settings) else { return };
+        let Some(home) = crate::agents::accounts::sessions_home(Agent::Codex, &account, &self.settings) else { return };
         let Some(folder) = self.terminals.get(&tab).map(|view| view.read(cx).cwd.clone()) else { return };
         cx.spawn(async move |this, cx| {
             // Codex writes the session's first line as it starts; give it a moment.
@@ -688,7 +689,7 @@ impl Workspace {
                     && !this.sessions.contains_key(&tab)
                 {
                     if let Some(account) = this.accounts.get(&tab).cloned() {
-                        crate::accounts::remember_session(id.clone(), account, cx);
+                        crate::agents::accounts::remember_session(id.clone(), account, cx);
                     }
                     this.sessions.insert(tab, (Agent::Codex, id));
                     this.save_session(cx);
@@ -783,7 +784,7 @@ impl Workspace {
         self.started_at.remove(&tab);
         self.program_checked.remove(&tab);
         if let Some((_, _, _, Some((dir, base)))) = self.routine_tabs.remove(&tab) {
-            crate::routines_view::tidy(dir, base, cx);
+            crate::agents::routines_view::tidy(dir, base, cx);
         }
         self.teams.remove(&tab);
         self.links.remove(&tab);

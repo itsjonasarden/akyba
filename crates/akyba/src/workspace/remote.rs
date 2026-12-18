@@ -154,8 +154,9 @@ impl Workspace {
             if !self.remote_conversations.contains_key(&(key, pane.clone())) {
                 let workspace = cx.weak_entity();
                 let id = pane.clone();
-                let view =
-                    cx.new(|cx| crate::conversation_view::ConversationView::linked(key, id, workspace, window, cx));
+                let view = cx.new(|cx| {
+                    crate::agents::conversation_view::ConversationView::linked(key, id, workspace, window, cx)
+                });
                 self.remote_conversations.insert((key, pane), view);
             }
         }
@@ -612,7 +613,7 @@ impl Workspace {
             return;
         }
         if let Some(name) = what.strip_prefix("start:") {
-            self.start_named(name, Some(crate::agent_choice::current(cx)), window, cx);
+            self.start_named(name, Some(crate::agents::agent_choice::current(cx)), window, cx);
             return;
         }
         // `open:src/index.ts` opens one of its files; `changes` shows Changes and reviews the first.
@@ -622,7 +623,7 @@ impl Workspace {
         } else if what == "changes" {
             self.review_first_change(cx);
         } else if what == "waiting" {
-            crate::queue_view::open(cx.weak_entity(), window, cx);
+            crate::agents::queue_view::open(cx.weak_entity(), window, cx);
         } else if what == "issues" {
             self.open_tickets(window, cx);
         } else if what == "repo-menu" {

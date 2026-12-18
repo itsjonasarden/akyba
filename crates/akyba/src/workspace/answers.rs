@@ -4,8 +4,8 @@ use super::*;
 
 impl Workspace {
     /// The agents waiting for you, for the list: what each waits for, where it works.
-    pub fn waiting_rows(&self, cx: &gpui_kit::App) -> Vec<crate::queue_view::Row> {
-        let mut rows: Vec<crate::queue_view::Row> = self
+    pub fn waiting_rows(&self, cx: &gpui_kit::App) -> Vec<crate::agents::queue_view::Row> {
+        let mut rows: Vec<crate::agents::queue_view::Row> = self
             .all_tabs()
             .into_iter()
             .filter_map(|tab| {
@@ -19,8 +19,8 @@ impl Workspace {
                 } else {
                     Vec::new()
                 };
-                Some(crate::queue_view::Row {
-                    at: crate::queue_view::At::Here(tab),
+                Some(crate::agents::queue_view::Row {
+                    at: crate::agents::queue_view::At::Here(tab),
                     name: self.tab_name(tab, cx),
                     place: self.place(tab, cx),
                     state: view.state,
@@ -34,7 +34,7 @@ impl Workspace {
     }
 
     /// Every linked Mac's agents that wait for you, after this Mac's in the list.
-    pub(super) fn waiting_rows_there(cx: &gpui_kit::App) -> Vec<crate::queue_view::Row> {
+    pub(super) fn waiting_rows_there(cx: &gpui_kit::App) -> Vec<crate::agents::queue_view::Row> {
         let Some(machines) = cx.try_global::<crate::machines::Machines>() else { return Vec::new() };
         machines
             .list
@@ -58,8 +58,8 @@ impl Workspace {
                                 .collect()
                         })
                         .unwrap_or_default();
-                    crate::queue_view::Row {
-                        at: crate::queue_view::At::There(machine.key, pane.id.clone()),
+                    crate::agents::queue_view::Row {
+                        at: crate::agents::queue_view::At::There(machine.key, pane.id.clone()),
                         name: pane.name.clone(),
                         place: format!("{repo} on {}", machine.saved.name),
                         state: pane.state(),
@@ -72,12 +72,12 @@ impl Workspace {
     }
 
     /// Answers a waiting agent's permission, here or on a linked Mac.
-    pub fn answer_at(&mut self, at: &crate::queue_view::At, allow: bool, cx: &mut Context<Self>) {
+    pub fn answer_at(&mut self, at: &crate::agents::queue_view::At, allow: bool, cx: &mut Context<Self>) {
         match at {
-            crate::queue_view::At::Here(tab) => {
+            crate::agents::queue_view::At::Here(tab) => {
                 let _ = self.answer_permission(*tab, allow, cx);
             }
-            crate::queue_view::At::There(key, pane) => {
+            crate::agents::queue_view::At::There(key, pane) => {
                 crate::machines::tell(
                     *key,
                     &akyba_core::phone::protocol::FromPhone::Answer { pane: pane.clone(), allow },
@@ -88,12 +88,12 @@ impl Workspace {
     }
 
     /// Picks one of a waiting agent's answers, here or on a linked Mac.
-    pub fn choose_at(&mut self, at: &crate::queue_view::At, key: &str, cx: &mut Context<Self>) {
+    pub fn choose_at(&mut self, at: &crate::agents::queue_view::At, key: &str, cx: &mut Context<Self>) {
         match at {
-            crate::queue_view::At::Here(tab) => {
+            crate::agents::queue_view::At::Here(tab) => {
                 let _ = self.choose(*tab, key, cx);
             }
-            crate::queue_view::At::There(machine, pane) => {
+            crate::agents::queue_view::At::There(machine, pane) => {
                 let choose = akyba_core::phone::protocol::FromPhone::Choose { pane: pane.clone(), key: key.to_owned() };
                 crate::machines::tell(*machine, &choose, cx);
             }
@@ -101,18 +101,18 @@ impl Workspace {
     }
 
     /// Shows a waiting agent's pane, here or on a linked Mac.
-    pub fn go_to(&mut self, at: &crate::queue_view::At, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn go_to(&mut self, at: &crate::agents::queue_view::At, window: &mut Window, cx: &mut Context<Self>) {
         match at {
-            crate::queue_view::At::Here(tab) => {
+            crate::agents::queue_view::At::Here(tab) => {
                 self.go_to_tab(*tab, window, cx);
             }
-            crate::queue_view::At::There(key, pane) => self.show_remote_pane(*key, pane, window, cx),
+            crate::agents::queue_view::At::There(key, pane) => self.show_remote_pane(*key, pane, window, cx),
         }
     }
 
     /// Every pane, for Send to several agents: where it works, and what a message would do there.
-    pub fn broadcast_panes(&self, cx: &gpui_kit::App) -> Vec<crate::broadcast_view::Pane> {
-        use crate::broadcast_view::{Pane, Reach};
+    pub fn broadcast_panes(&self, cx: &gpui_kit::App) -> Vec<crate::agents::broadcast_view::Pane> {
+        use crate::agents::broadcast_view::{Pane, Reach};
         self.all_tabs()
             .into_iter()
             .filter_map(|tab| {
@@ -128,7 +128,7 @@ impl Workspace {
                     Reach::Busy(program.to_owned())
                 };
                 Some(Pane {
-                    at: crate::queue_view::At::Here(tab),
+                    at: crate::agents::queue_view::At::Here(tab),
                     name: self.tab_name(tab, cx),
                     place: self.place(tab, cx),
                     reach,
@@ -140,8 +140,8 @@ impl Workspace {
 
     /// Each linked Mac's panes, after this Mac's: an agent's reads the message as typed, a shell's
     /// starts the agent with it.
-    pub(super) fn broadcast_panes_there(cx: &gpui_kit::App) -> Vec<crate::broadcast_view::Pane> {
-        use crate::broadcast_view::{Pane, Reach};
+    pub(super) fn broadcast_panes_there(cx: &gpui_kit::App) -> Vec<crate::agents::broadcast_view::Pane> {
+        use crate::agents::broadcast_view::{Pane, Reach};
         let Some(machines) = cx.try_global::<crate::machines::Machines>() else { return Vec::new() };
         machines
             .list
@@ -151,7 +151,7 @@ impl Workspace {
                     let repo =
                         machine.repos.iter().find(|repo| repo.id == pane.repo).map_or("", |repo| repo.name.as_str());
                     Pane {
-                        at: crate::queue_view::At::There(machine.key, pane.id.clone()),
+                        at: crate::agents::queue_view::At::There(machine.key, pane.id.clone()),
                         name: pane.name.clone(),
                         place: format!("{repo} on {}", machine.saved.name),
                         reach: if pane.agent.is_some() { Reach::Agent } else { Reach::Shell },
@@ -163,26 +163,27 @@ impl Workspace {
 
     /// Sends one message to several panes, read again now in case one changed: typed into the
     /// agent, or starting Claude with it where there's only a shell. Busy panes are left alone.
-    pub fn send_to_panes(&mut self, tabs: &[crate::queue_view::At], message: &str, cx: &mut Context<Self>) {
-        use crate::broadcast_view::Reach;
+    pub fn send_to_panes(&mut self, tabs: &[crate::agents::queue_view::At], message: &str, cx: &mut Context<Self>) {
+        use crate::agents::broadcast_view::Reach;
         for pane in self.broadcast_panes(cx) {
             if !tabs.contains(&pane.at) {
                 continue;
             }
             // A linked Mac's pane gets it as typed there, or the agent's start with it.
-            if let crate::queue_view::At::There(key, id) = &pane.at {
+            if let crate::agents::queue_view::At::There(key, id) = &pane.at {
                 let text = match pane.reach {
                     Reach::Agent => message.to_owned(),
                     Reach::Shell => {
-                        let command = crate::agent_choice::current(cx).start(Some(message), settings::shell_quote);
-                        crate::agent_choice::as_typed(&command, cx)
+                        let command =
+                            crate::agents::agent_choice::current(cx).start(Some(message), settings::shell_quote);
+                        crate::agents::agent_choice::as_typed(&command, cx)
                     }
                     Reach::Busy(_) => continue,
                 };
                 crate::machines::message(*key, id, text, cx);
                 continue;
             }
-            let crate::queue_view::At::Here(tab) = pane.at else { continue };
+            let crate::agents::queue_view::At::Here(tab) = pane.at else { continue };
             let Some(view) = self.terminals.get(&tab) else { continue };
             match pane.reach {
                 Reach::Agent => view.update(cx, |view, _| {
@@ -190,8 +191,8 @@ impl Workspace {
                     view.write(b"\r".to_vec());
                 }),
                 Reach::Shell => {
-                    let command = crate::agent_choice::current(cx).start(Some(message), settings::shell_quote);
-                    let command = format!("{}\r", crate::agent_choice::as_typed(&command, cx));
+                    let command = crate::agents::agent_choice::current(cx).start(Some(message), settings::shell_quote);
+                    let command = format!("{}\r", crate::agents::agent_choice::as_typed(&command, cx));
                     view.update(cx, |view, _| view.write(command.into_bytes()));
                 }
                 Reach::Busy(_) => {}
@@ -316,7 +317,13 @@ impl Workspace {
             } else {
                 let workspace = cx.weak_entity();
                 let view = cx.new(|cx| {
-                    crate::conversation_view::ConversationView::new(tab, terminal.clone(), workspace, window, cx)
+                    crate::agents::conversation_view::ConversationView::new(
+                        tab,
+                        terminal.clone(),
+                        workspace,
+                        window,
+                        cx,
+                    )
                 });
                 self.conversations.insert(tab, view.clone());
                 view

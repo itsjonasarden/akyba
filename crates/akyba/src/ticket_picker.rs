@@ -48,8 +48,8 @@ pub fn bind_keys(cx: &mut App) {
 
 /// The ready agent that isn't the one new agents start, when there's one.
 fn other_agent(cx: &App) -> Option<Agent> {
-    let default = crate::agent_choice::current(cx);
-    crate::agent_choice::ready(cx).into_iter().find(|agent| *agent != default)
+    let default = crate::agents::agent_choice::current(cx);
+    crate::agents::agent_choice::ready(cx).into_iter().find(|agent| *agent != default)
 }
 
 /// Opens the dialog. `connected` says whether a tracker is, given by the caller: the workspace opens
@@ -159,7 +159,7 @@ fn open_dialog(
         };
         crate::chrome::dialog(dialog, title, akyba_design::size::DIALOG_MEDIUM, content)
             .on_ok(move |_, window, cx| {
-                confirmed(&confirm, crate::agent_choice::current(cx), window, cx);
+                confirmed(&confirm, crate::agents::agent_choice::current(cx), window, cx);
                 false
             })
             .on_close(|_, _, _| OPEN.with_borrow_mut(|open| *open = None))
@@ -257,7 +257,7 @@ thread_local! {
 /// The account the agent starts on ("as Work ⌄"), when the agent new agents start has more than
 /// one: its list holds only that agent's accounts, the default marked.
 fn account_chip(workspace: &Entity<Workspace>, remote: bool, cx: &App) -> Option<impl IntoElement + use<>> {
-    let agent = crate::agent_choice::current(cx);
+    let agent = crate::agents::agent_choice::current(cx);
     // On another Mac's repo, that Mac's accounts: the ids are its own.
     let (accounts, default, picked) = if remote {
         let (key, _) = workspace.read(cx).remote_repo()?;
@@ -266,14 +266,14 @@ fn account_chip(workspace: &Entity<Workspace>, remote: bool, cx: &App) -> Option
             .iter()
             .find(|row| row.default)
             .map_or_else(|| akyba_core::agents::accounts::MAIN.to_owned(), |row| row.id.clone());
-        let accounts: Vec<crate::accounts::Choice> =
-            rows.into_iter().map(|row| crate::accounts::Choice { id: row.id, name: row.name }).collect();
+        let accounts: Vec<crate::agents::accounts::Choice> =
+            rows.into_iter().map(|row| crate::agents::accounts::Choice { id: row.id, name: row.name }).collect();
         let picked = workspace.read(cx).remote_account(agent).unwrap_or_else(|| default.clone());
         (accounts, default, picked)
     } else {
         let settings = workspace.read(cx).settings();
-        let default = crate::accounts::default_for(agent, settings);
-        (crate::accounts::of(agent, settings), default, workspace.read(cx).next_account(agent))
+        let default = crate::agents::accounts::default_for(agent, settings);
+        (crate::agents::accounts::of(agent, settings), default, workspace.read(cx).next_account(agent))
     };
     if accounts.len() < 2 {
         return None;
@@ -289,7 +289,7 @@ fn account_chip(workspace: &Entity<Workspace>, remote: bool, cx: &App) -> Option
                 let weak = workspace.downgrade();
                 let is_default = account.id == default;
                 // Another Mac's are its own to know.
-                let email = (!remote).then(|| crate::accounts::email(agent, &account.id, cx)).flatten();
+                let email = (!remote).then(|| crate::agents::accounts::email(agent, &account.id, cx)).flatten();
                 crate::chrome::dropdown_row_with(("account-chip-row", index), None, "", account.id == picked)
                     .child(div().flex_none().child(account.name.clone()))
                     .children(is_default.then(|| crate::chrome::tag("Default")))
@@ -476,7 +476,7 @@ const FIELD_INSET: f32 = space::SPACE_3;
 /// A result, a control high: the agent's mark first (the other agent's while ⌥ is held, on the
 /// top row), the words after; the top one, which Return starts, lit.
 fn result_row(id: impl Into<gpui_kit::ElementId>, alt: bool, top: bool, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let default = crate::agent_choice::current(cx);
+    let default = crate::agents::agent_choice::current(cx);
     let agent = if alt { other_agent(cx).unwrap_or(default) } else { default };
     div()
         .id(id)
@@ -499,7 +499,7 @@ fn return_keys(top: bool, _: &App) -> Option<impl IntoElement + use<>> {
 
 /// The agent a click starts: the other one with ⌥.
 fn clicked_agent(event: &gpui_kit::ClickEvent, cx: &App) -> Agent {
-    let default = crate::agent_choice::current(cx);
+    let default = crate::agents::agent_choice::current(cx);
     if event.modifiers().alt { other_agent(cx).unwrap_or(default) } else { default }
 }
 

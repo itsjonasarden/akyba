@@ -376,7 +376,7 @@ impl CloneView {
                     Some(percent) => format!("Cloning into ~/Developer, {percent}%"),
                     None => "Cloning into ~/Developer…".to_owned(),
                 })
-                .child(div().w(px(size::ROW * 5.)).child(crate::usage::meter(f64::from(percent.unwrap_or(0))))),
+                .child(div().w(px(size::ROW * 5.)).child(crate::agents::usage::meter(f64::from(percent.unwrap_or(0))))),
             None => line.child("Clones into ~/Developer, in a folder of its own name."),
         }
         .into_any_element()

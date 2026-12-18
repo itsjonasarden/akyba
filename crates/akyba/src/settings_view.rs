@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use std::sync::Arc;
 
-use crate::agent_setup::AgentJobs;
+use crate::agents::agent_setup::AgentJobs;
 use crate::chrome;
 use crate::github_sign_in::{GitHubSignIn, SignedIn};
 use crate::keymap::{self, SHORTCUTS, Shortcut};
@@ -384,7 +384,7 @@ impl SettingsView {
         // Phones allowed or removed, the server started or stopped: Settings → Devices shows it.
         let phone = cx.observe_global::<crate::phone::PhoneState>(|_, cx| cx.notify());
         // Who each account is logged in as arrives after Settings opens.
-        let logins = cx.observe_global::<crate::accounts::Logins>(|_, cx| cx.notify());
+        let logins = cx.observe_global::<crate::agents::accounts::Logins>(|_, cx| cx.notify());
         // Permissions are changed in System Settings: read as Settings opens and again on coming back.
         crate::permissions::refresh(cx);
         let activation = cx.observe_window_activation(window, |_, window, cx| {
@@ -415,7 +415,7 @@ impl SettingsView {
             note: None,
             content_scroll,
             nav_scroll: gpui_kit::ScrollHandle::new(),
-            status_line: crate::status_line::is_installed(),
+            status_line: crate::agents::status_line::is_installed(),
             status_line_problem: None,
             account_menu: None,
             github,
@@ -832,7 +832,7 @@ impl SettingsView {
 
     /// Which agent new panes start, when there are two to pick from.
     fn new_agents_start(cx: &mut Context<Self>) -> Option<Row> {
-        crate::agent_choice::switch("settings-agent", cx).map(|switch| {
+        crate::agents::agent_choice::switch("settings-agent", cx).map(|switch| {
             Row::new(
                 Section::Agents,
                 "New agents start",
@@ -862,7 +862,7 @@ impl SettingsView {
     }
 
     fn accounts(&self, agent: Agent, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
-        if !crate::agent_choice::ready(cx).contains(&agent) {
+        if !crate::agents::agent_choice::ready(cx).contains(&agent) {
             return Vec::new();
         }
         if !akyba_core::agents::accounts::can_add(agent) {
@@ -874,7 +874,7 @@ impl SettingsView {
             );
             return vec![row.under(agent.name())];
         }
-        let mut rows: Vec<Row> = crate::accounts::of(agent, settings)
+        let mut rows: Vec<Row> = crate::agents::accounts::of(agent, settings)
             .into_iter()
             .enumerate()
             .map(|(index, account)| self.account_row(agent, index, account, settings, cx))
@@ -896,15 +896,15 @@ impl SettingsView {
         &self,
         agent: Agent,
         index: usize,
-        account: crate::accounts::Choice,
+        account: crate::agents::accounts::Choice,
         settings: &Settings,
         cx: &mut Context<Self>,
     ) -> Row {
-        use crate::accounts::Login;
+        use crate::agents::accounts::Login;
         let main = account.id == akyba_core::agents::accounts::MAIN;
-        let is_default = account.id == crate::accounts::default_for(agent, settings);
-        let several = crate::accounts::of(agent, settings).len() > 1;
-        let login = crate::accounts::login(agent, &account.id, cx);
+        let is_default = account.id == crate::agents::accounts::default_for(agent, settings);
+        let several = crate::agents::accounts::of(agent, settings).len() > 1;
+        let login = crate::agents::accounts::login(agent, &account.id, cx);
         let key = (agent, account.id.clone());
         let (waiting, just) = self.workspace.upgrade().map_or((false, false), |workspace| {
             let workspace = workspace.read(cx);
@@ -920,7 +920,7 @@ impl SettingsView {
             Some(Login::As(Some(email))) => email.clone(),
         };
         // Two accounts with one login are one plan: worth knowing before counting on the other.
-        let same = crate::accounts::same_login(agent, &account.id, settings, cx);
+        let same = crate::agents::accounts::same_login(agent, &account.id, settings, cx);
         let detail = match same.as_slice() {
             [] => detail,
             _ if waiting => detail,
@@ -936,7 +936,7 @@ impl SettingsView {
         let workspace = self.workspace.clone();
         let mut controls = div().flex().items_center().gap(len(space::SPACE_1));
         if !waiting && ((!main && matches!(login, Some(Login::LoggedOut))) || !same.is_empty()) {
-            let folder = crate::accounts::folder(agent, &account.id, settings);
+            let folder = crate::agents::accounts::folder(agent, &account.id, settings);
             let workspace = workspace.clone();
             let id_for_login = account.id.clone();
             controls = controls.child(
@@ -978,7 +978,7 @@ impl SettingsView {
     fn account_menu(
         &self,
         agent: Agent,
-        account: &crate::accounts::Choice,
+        account: &crate::agents::accounts::Choice,
         main: bool,
         is_default: bool,
         cx: &mut Context<Self>,
@@ -1032,7 +1032,7 @@ impl SettingsView {
                         let removed = removed.clone();
                         let _ = workspace.update(cx, |workspace, cx| {
                             let mut settings = workspace.settings().clone();
-                            crate::accounts::remove(agent, &removed, &mut settings, cx);
+                            crate::agents::accounts::remove(agent, &removed, &mut settings, cx);
                             workspace.change_settings(|now| *now = settings, cx);
                         });
                     },
@@ -1046,7 +1046,7 @@ impl SettingsView {
 
     /// What starts Codex and its status line, when Codex is on this Mac.
     fn codex(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
-        if !crate::agent_choice::ready(cx).contains(&Agent::Codex) {
+        if !crate::agents::agent_choice::ready(cx).contains(&Agent::Codex) {
             return Vec::new();
         }
         vec![
@@ -1100,7 +1100,7 @@ impl SettingsView {
 
     /// What starts Antigravity, when it's on this Mac.
     fn antigravity(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
-        if !crate::agent_choice::ready(cx).contains(&Agent::Antigravity) {
+        if !crate::agents::agent_choice::ready(cx).contains(&Agent::Antigravity) {
             return Vec::new();
         }
         vec![
@@ -1140,7 +1140,7 @@ impl SettingsView {
                 "Status line in Claude Code",
                 detail,
                 chrome::switch("status-line", self.status_line, cx.listener(|this, on: &bool, _, cx| {
-                    match crate::status_line::set_installed(*on) {
+                    match crate::agents::status_line::set_installed(*on) {
                         Ok(()) => {
                             this.status_line = *on;
                             this.status_line_problem = None;
@@ -1956,7 +1956,7 @@ pub fn open(
     window: &mut Window,
     cx: &mut App,
 ) {
-    crate::accounts::refresh_logins(cx);
+    crate::agents::accounts::refresh_logins(cx);
     let view = cx.new(|cx| {
         let mut view = SettingsView::new(workspace, repos, agent_commands, window, cx);
         view.show(section.unwrap_or(view.section), cx);
@@ -1998,13 +1998,15 @@ fn add_account(workspace: &WeakEntity<Workspace>, agent: Agent, window: &mut Win
             move |window: &mut Window, cx: &mut App| {
                 let typed = name.read(cx).value().to_string();
                 let Some(entity) = workspace.upgrade() else { return };
-                if let Some(why) = crate::accounts::name_problem(agent, None, &typed, entity.read(cx).settings()) {
+                if let Some(why) =
+                    crate::agents::accounts::name_problem(agent, None, &typed, entity.read(cx).settings())
+                {
                     *problem.borrow_mut() = Some(why);
                     window.refresh();
                     return;
                 }
                 let mut settings = entity.read(cx).settings().clone();
-                let Some((id, folder)) = crate::accounts::add(agent, &typed, share.get(), &mut settings) else {
+                let Some((id, folder)) = crate::agents::accounts::add(agent, &typed, share.get(), &mut settings) else {
                     *problem.borrow_mut() = Some("Akyba couldn't make the account's folder.".to_owned());
                     window.refresh();
                     return;
@@ -2105,11 +2107,13 @@ fn rename_account(
         cx,
         move |typed, _, cx| {
             let Some(entity) = workspace.upgrade() else { return Ok(()) };
-            if let Some(why) = crate::accounts::name_problem(agent, Some(&id), &typed, entity.read(cx).settings()) {
+            if let Some(why) =
+                crate::agents::accounts::name_problem(agent, Some(&id), &typed, entity.read(cx).settings())
+            {
                 return Err(why);
             }
             entity.update(cx, |workspace, cx| {
-                workspace.change_settings(|settings| crate::accounts::rename(agent, &id, &typed, settings), cx);
+                workspace.change_settings(|settings| crate::agents::accounts::rename(agent, &id, &typed, settings), cx);
             });
             Ok(())
         },

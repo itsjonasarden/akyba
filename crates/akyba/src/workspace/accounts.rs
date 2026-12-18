@@ -7,7 +7,7 @@ impl Workspace {
     /// session from anywhere runs it there.
     pub(super) fn remember_session_account(&self, tab: TabId, cx: &mut Context<Self>) {
         if let (Some((_, session)), Some(account)) = (self.sessions.get(&tab), self.accounts.get(&tab)) {
-            crate::accounts::remember_session(session.clone(), account.clone(), cx);
+            crate::agents::accounts::remember_session(session.clone(), account.clone(), cx);
         }
     }
 
@@ -25,7 +25,7 @@ impl Workspace {
     pub fn next_account(&self, agent: Agent) -> String {
         match &self.next_account {
             Some((picked, account)) if *picked == agent => account.clone(),
-            _ => crate::accounts::default_for(agent, &self.settings),
+            _ => crate::agents::accounts::default_for(agent, &self.settings),
         }
     }
 
@@ -63,7 +63,7 @@ impl Workspace {
         self.after_layout_change(window, cx);
         let key = (agent, id.to_owned());
         self.logging_in.insert(key.clone(), tab);
-        let before = crate::accounts::identity(agent, id, cx);
+        let before = crate::agents::accounts::identity(agent, id, cx);
         Self::watch_login(key, tab, (folder.map(Path::to_path_buf), before), window, cx);
     }
 
@@ -79,7 +79,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use crate::accounts::{Login, Logins};
+        use crate::agents::accounts::{Login, Logins};
         let path = crate::lsp::login_path();
         cx.spawn_in(window, async move |this, cx| {
             loop {
@@ -95,7 +95,7 @@ impl Workspace {
                         let folder = folder_now.as_deref();
                         let found = akyba_core::agents::accounts::logged_in_as(agent, folder, &path_now);
                         let another = before.is_none_or(|before| {
-                            crate::accounts::read_identity(agent, folder, &path_now)
+                            crate::agents::accounts::read_identity(agent, folder, &path_now)
                                 .is_ok_and(|now| now.is_some_and(|now| !now.same_login(&before)))
                         });
                         let landed = found.is_some() && another;
@@ -118,7 +118,7 @@ impl Workspace {
                             this.close_tab(tab, window, cx);
                         }
                         this.just_logged_in = Some(key.clone());
-                        crate::usage::refresh(true, cx);
+                        crate::agents::usage::refresh(true, cx);
                         this.open_settings_on(Some(settings_view::Section::Agents), window, cx);
                     }
                     cx.notify();
@@ -150,7 +150,7 @@ impl Workspace {
         if self.speaks_of_move(tab) {
             return None;
         }
-        let now = crate::usage::unix_now();
+        let now = crate::agents::usage::unix_now();
         if self.limit_offers.dismissed.get(&tab).is_some_and(|until| until.is_none_or(|until| until > now)) {
             return None;
         }
@@ -160,7 +160,7 @@ impl Workspace {
             let agent = self.agent_in(tab)?;
             let account =
                 self.accounts.get(&tab).cloned().unwrap_or_else(|| akyba_core::agents::accounts::MAIN.to_owned());
-            let limits = crate::usage::limits_of(agent, &account, cx).unwrap_or_default();
+            let limits = crate::agents::usage::limits_of(agent, &account, cx).unwrap_or_default();
             (agent, account, limits)
         };
         let state = self.tab_state(tab, cx);
@@ -172,8 +172,8 @@ impl Workspace {
             return None;
         }
         let session = self.is_fake_limit(tab) || self.sessions.get(&tab).is_some_and(|(of, _)| *of == agent);
-        let standings = crate::limits::standings(&self.settings, cx);
-        let from = crate::limits::called(agent, &account, &self.settings);
+        let standings = crate::agents::limits::standings(&self.settings, cx);
+        let from = crate::agents::limits::called(agent, &account, &self.settings);
         let who = |why| limits::who_can(agent, &account, session, &standings, why, now);
         let said = limits::on_screen(&screen).filter(|hit| self.limit_offers.left_behind.get(&tab) != Some(hit));
         let (limit, resets_at, resets) = match (limits::used_up(&limits, now), said) {
@@ -188,8 +188,8 @@ impl Workspace {
                 if state == AgentState::NeedsYou {
                     return None;
                 }
-                let whose = crate::limits::whose(agent, &account, cx);
-                let (limit, mark) = limits::near(&limits, &whose, crate::usage::put_away(cx)?, now)?;
+                let whose = crate::agents::limits::whose(agent, &account, cx);
+                let (limit, mark) = limits::near(&limits, &whose, crate::agents::usage::put_away(cx)?, now)?;
                 let to = Some(who(limits::Why::Near)).filter(|to| !to.is_empty())?;
                 return Some(LimitOffer {
                     from,
@@ -234,7 +234,8 @@ impl Workspace {
             Some((program, name)) => (Agent::of_program(program)?, name),
             None => (Agent::Claude, wanted),
         };
-        let account = crate::accounts::of(agent, &self.settings).into_iter().find(|choice| choice.name == name)?.id;
+        let account =
+            crate::agents::accounts::of(agent, &self.settings).into_iter().find(|choice| choice.name == name)?.id;
         let limit =
             akyba_core::agents::usage::Limit { label: "Week".to_owned(), percent, resets_at: Some(now + 3 * 86_400) };
         Some((agent, account, vec![limit]))
@@ -249,7 +250,7 @@ impl Workspace {
         }
         let Some(offer) = self.limit_offer(tab, cx) else { return false };
         match offer.near {
-            Some((whose, limit, mark)) => crate::usage::put_away_at(&whose, &limit, mark, cx),
+            Some((whose, limit, mark)) => crate::agents::usage::put_away_at(&whose, &limit, mark, cx),
             None => self.dismiss_limit_offer(tab, offer.resets_at, cx),
         }
         self.limit_offers.choosing = None;
@@ -311,7 +312,7 @@ impl Workspace {
     pub(super) fn refresh_spent(&mut self, cx: &mut Context<Self>) {
         // One read at a time: the next turn's end finds the transcripts read and starts another.
         let Some(mut tallies) = self.tallies.take() else { return };
-        let since = crate::usage::window_start(cx);
+        let since = crate::agents::usage::window_start(cx);
         let transcripts: Vec<(TabId, PathBuf)> =
             self.transcripts.iter().map(|(tab, path)| (*tab, path.clone())).collect();
         cx.spawn(async move |this, cx| {

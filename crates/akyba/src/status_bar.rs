@@ -87,8 +87,9 @@ impl StatusBar {
             editor_changes: observed,
             file_watch: None,
             // A spike can open Claude's card, to see it.
-            usage_open: std::env::var_os("AKYBA_USAGE_POPOVER")
-                .map(|_| (Agent::Claude, crate::accounts::default_for(Agent::Claude, &crate::settings::load()))),
+            usage_open: std::env::var_os("AKYBA_USAGE_POPOVER").map(|_| {
+                (Agent::Claude, crate::agents::accounts::default_for(Agent::Claude, &crate::settings::load()))
+            }),
             // A spike opens the first linked Mac's card (`AKYBA_MACHINE_CARD=1`), or this Mac's
             // (`AKYBA_MACHINE_CARD=this`).
             machine_open: std::env::var("AKYBA_MACHINE_CARD").ok().filter(|card| card != "this").map(|_| 1),
@@ -181,21 +182,22 @@ impl StatusBar {
         // While a linked Mac's repository shows, its plans: its agents do the work there.
         let there = workspace.remote_repo().and_then(|(key, _)| {
             let machine = crate::machines::get(key, cx)?;
-            Some((machine.saved.name.clone(), crate::usage::plans_there(machine.usage.as_deref()?)))
+            Some((machine.saved.name.clone(), crate::agents::usage::plans_there(machine.usage.as_deref()?)))
         });
         let focused = if there.is_some() { None } else { workspace.focused_account() };
         let (on, plans) = match there {
             Some((mac, plans)) => (Some(mac), plans),
-            None => (None, crate::usage::plans(&settings, cx)),
+            None => (None, crate::agents::usage::plans(&settings, cx)),
         };
         let mut items = Vec::new();
         for agent in Agent::ALL {
-            let mine: Vec<crate::usage::Plan> = plans.iter().filter(|plan| plan.agent == agent).cloned().collect();
+            let mine: Vec<crate::agents::usage::Plan> =
+                plans.iter().filter(|plan| plan.agent == agent).cloned().collect();
             let shown = match (&focused, &on) {
                 (Some((focused, account)), _) if *focused == agent => account.clone(),
                 // Another Mac's default is its own: its main account, else the first.
                 (_, Some(_)) => akyba_core::agents::accounts::MAIN.to_owned(),
-                _ => crate::accounts::default_for(agent, &settings),
+                _ => crate::agents::accounts::default_for(agent, &settings),
             };
             let shown = mine
                 .iter()
@@ -204,7 +206,7 @@ impl StatusBar {
                 .map(|plan| plan.account.clone())
                 .unwrap_or_default();
             for plan in &mine {
-                let Some(limit) = crate::usage::most_used(&plan.limits) else { continue };
+                let Some(limit) = crate::agents::usage::most_used(&plan.limits) else { continue };
                 if plan.account != shown && limit.percent < 80. {
                     continue;
                 }
@@ -218,9 +220,9 @@ impl StatusBar {
     /// and its fullest limit's percentage; its card above it while pointed at.
     fn usage_item(
         &self,
-        plan: &crate::usage::Plan,
+        plan: &crate::agents::usage::Plan,
         percent: f64,
-        (agent_plans, on): (&[crate::usage::Plan], Option<&str>),
+        (agent_plans, on): (&[crate::agents::usage::Plan], Option<&str>),
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let agent = plan.agent;
@@ -243,7 +245,7 @@ impl StatusBar {
                         .snap_to_window_with_margin(px(8.))
                         .child(
                             // The gap is padding: an anchored card's own margin isn't kept.
-                            div().pb(len(space::SPACE_2)).child(crate::usage::card(agent, agent_plans, on)),
+                            div().pb(len(space::SPACE_2)).child(crate::agents::usage::card(agent, agent_plans, on)),
                         ),
                 )
                 .with_priority(1),

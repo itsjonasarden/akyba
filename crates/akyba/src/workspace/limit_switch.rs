@@ -64,7 +64,10 @@ impl Workspace {
     fn could_move(&self, tab: TabId) -> bool {
         self.settings.switch_at_limit
             && !self.limit_moves.moving.contains_key(&tab)
-            && self.sessions.get(&tab).is_some_and(|(agent, _)| crate::accounts::of(*agent, &self.settings).len() > 1)
+            && self
+                .sessions
+                .get(&tab)
+                .is_some_and(|(agent, _)| crate::agents::accounts::of(*agent, &self.settings).len() > 1)
     }
 
     /// Hears that `tab` changed what it shows. True when that's not to be told of now: its agent
@@ -74,7 +77,7 @@ impl Workspace {
         let state = view.read(cx).underlying();
         if view.read(cx).reported() == AgentState::Working {
             // A tool's report can come in just after the one that its turn stopped.
-            let just = |(stop, _): &(Stop, _)| crate::usage::unix_now() - stop.at <= LATE_REPORTS;
+            let just = |(stop, _): &(Stop, _)| crate::agents::usage::unix_now() - stop.at <= LATE_REPORTS;
             if !self.limit_moves.stopped.get(&tab).is_some_and(just) {
                 self.works_again(tab, cx);
             }
@@ -199,7 +202,7 @@ impl Workspace {
             agent: *agent,
             account: self.accounts.get(&tab).cloned().unwrap_or_else(|| akyba_core::agents::accounts::MAIN.to_owned()),
             hit,
-            at: crate::usage::unix_now(),
+            at: crate::agents::usage::unix_now(),
             session: true,
             open: None,
         };
@@ -258,8 +261,8 @@ impl Workspace {
 
     /// Decides anew what becomes of every pane that stopped.
     fn look_at_stopped(&mut self, cx: &mut Context<Self>) {
-        let now = crate::usage::unix_now();
-        let standings = crate::limits::standings(&self.settings, cx);
+        let now = crate::agents::usage::unix_now();
+        let standings = crate::agents::limits::standings(&self.settings, cx);
         let tabs: Vec<TabId> = self.limit_moves.stopped.keys().copied().collect();
         for tab in tabs {
             let (open, session) = (self.open_in(tab, cx), self.sessions.contains_key(&tab));
@@ -272,7 +275,7 @@ impl Workspace {
             let news = last.as_ref() != Some(&decision);
             *last = Some(decision.clone());
             match decision {
-                Decision::Wait(Wait::Reading) => crate::usage::read_at_limit(stopped_at, cx),
+                Decision::Wait(Wait::Reading) => crate::agents::usage::read_at_limit(stopped_at, cx),
                 Decision::Go { account, name } => {
                     let (stop, _) = self.limit_moves.stopped.remove(&tab).expect("it was just looked at");
                     if let Some(from) =
@@ -307,7 +310,7 @@ impl Workspace {
         let variable = akyba_core::agents::accounts::variable(agent);
         let Some(variable) = variable.filter(|_| session::resume_command(agent, &session).is_some()) else { return };
         let moved = Moved {
-            from: crate::limits::called(agent, &stop.account, &self.settings),
+            from: crate::agents::limits::called(agent, &stop.account, &self.settings),
             limit: stop.hit.limit.clone(),
             to: name,
         };
@@ -316,11 +319,11 @@ impl Workspace {
         self.limit_moves.moving.insert(tab, moved.clone());
         self.limit_moves.moved.remove(&tab);
         let command = agent.resume_with(&session, limit_switch::GO_ON, settings::shell_quote);
-        let command = crate::agent_choice::as_typed(&command, cx);
-        let folder = crate::accounts::folder(agent, &account, &self.settings);
+        let command = crate::agents::agent_choice::as_typed(&command, cx);
+        let folder = crate::agents::accounts::folder(agent, &account, &self.settings);
         let shell = std::env::var("SHELL").unwrap_or_default();
         let command = akyba_core::agents::accounts::moved(&command, variable, folder.as_deref(), &shell);
-        let (_, furnish) = crate::accounts::prepare("", agent, &account, &self.settings);
+        let (_, furnish) = crate::agents::accounts::prepare("", agent, &account, &self.settings);
         cx.spawn(async move |this, cx| {
             let quit = quit_agent(&view, cx).await;
             if let Some(furnish) = furnish.filter(|_| quit) {
@@ -434,7 +437,7 @@ impl Workspace {
             (moved.says(false), false)
         } else if let Some((stop, last)) = self.limit_moves.stopped.get(&tab).filter(|_| self.is_deciding(tab)) {
             let background = matches!(last, Some(Decision::Wait(Wait::For(Open::Background))));
-            let from = crate::limits::called(stop.agent, &stop.account, &self.settings);
+            let from = crate::agents::limits::called(stop.agent, &stop.account, &self.settings);
             (limit_switch::looking(&from, &stop.hit.limit, background), false)
         } else {
             (self.limit_moves.moved.get(&tab)?.0.says(true), true)

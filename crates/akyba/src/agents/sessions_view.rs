@@ -116,7 +116,7 @@ impl SessionsView {
             }
         });
         let settings = crate::settings::load();
-        let own_folders = crate::accounts::own_session_folders(&settings);
+        let own_folders = crate::agents::accounts::own_session_folders(&settings);
         cx.spawn(async move |this, cx| {
             let sessions = cx
                 .background_spawn(async move {
@@ -137,7 +137,7 @@ impl SessionsView {
                     for (agent, account, folder) in &own_folders {
                         sessions.extend(account_sessions(*agent, account, folder));
                     }
-                    let started_on = crate::accounts::session_accounts();
+                    let started_on = crate::agents::accounts::session_accounts();
                     for session in &mut sessions {
                         if session.account.is_none() {
                             session.account = Some(
@@ -158,11 +158,11 @@ impl SessionsView {
             });
         })
         .detach();
-        let both = crate::agent_choice::ready(cx).len() > 1;
+        let both = crate::agents::agent_choice::ready(cx).len() > 1;
         let account_names = Agent::ALL
             .into_iter()
             .flat_map(|agent| {
-                let accounts = crate::accounts::of(agent, &settings);
+                let accounts = crate::agents::accounts::of(agent, &settings);
                 let several = accounts.len() > 1;
                 accounts.into_iter().filter(move |_| several).map(move |choice| ((agent, choice.id), choice.name))
             })

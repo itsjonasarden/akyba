@@ -8,7 +8,7 @@ use akyba_core::agents::{Agent, Found};
 use akyba_core::git::setup_job::{Doing, Job, Look};
 use gpui_kit::{App, Context, Entity, SharedString, StatefulInteractiveElement as _, Window};
 
-use crate::agent_choice::{self, Agents};
+use crate::agents::agent_choice::{self, Agents};
 use crate::chrome;
 use crate::onboarding::status;
 use crate::quiet_job::{Line, QuietJob};

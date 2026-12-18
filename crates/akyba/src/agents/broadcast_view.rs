@@ -14,8 +14,8 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
 };
 
+use crate::agents::queue_view::At;
 use crate::chrome;
-use crate::queue_view::At;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 use crate::workspace::Workspace;
@@ -144,7 +144,7 @@ impl BroadcastView {
         let busy = matches!(pane.reach, Reach::Busy(_));
         let (what, tone) = match &pane.reach {
             Reach::Agent => ("Agent".to_owned(), color::INK_MUTED),
-            Reach::Shell => (format!("Starts {}", crate::agent_choice::current(cx).name()), color::INK_FAINT),
+            Reach::Shell => (format!("Starts {}", crate::agents::agent_choice::current(cx).name()), color::INK_FAINT),
             Reach::Busy(program) => (format!("Busy: {program}"), color::INK_FAINT),
         };
         let row = div()

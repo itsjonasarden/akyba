@@ -6,17 +6,17 @@ use akyba_core::agents::accounts::MAIN;
 use akyba_core::agents::limits::Standing;
 use gpui_kit::App;
 
-use crate::accounts::{self, Login};
+use crate::agents::accounts::{self, Login};
 use crate::settings::Settings;
 
 /// Every account of every agent here, as far as is known now.
 pub fn standings(settings: &Settings, cx: &App) -> Vec<Standing> {
-    let ready = crate::agent_choice::ready(cx);
+    let ready = crate::agents::agent_choice::ready(cx);
     Agent::ALL
         .into_iter()
         .flat_map(|agent| accounts::of(agent, settings).into_iter().map(move |choice| (agent, choice)))
         .map(|(agent, choice)| {
-            let limits = crate::usage::limits_of(agent, &choice.id, cx);
+            let limits = crate::agents::usage::limits_of(agent, &choice.id, cx);
             let login = accounts::login(agent, &choice.id, cx);
             Standing {
                 agent,
@@ -27,7 +27,7 @@ pub fn standings(settings: &Settings, cx: &App) -> Vec<Standing> {
                         && (ready.contains(&agent) || (choice.id != MAIN && matches!(login, Some(Login::As(_)))))),
                 shares_sessions: accounts::shares_sessions(agent, &choice.id, settings),
                 login: accounts::identity(agent, &choice.id, cx),
-                read_at: crate::usage::read_at(agent, &choice.id, cx),
+                read_at: crate::agents::usage::read_at(agent, &choice.id, cx),
                 account: choice.id,
                 name: choice.name,
                 limits,

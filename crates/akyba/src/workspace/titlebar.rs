@@ -148,7 +148,7 @@ impl Workspace {
                         .when(state != AgentState::Working, |item| {
                             item.tooltip(chrome::tip("What each agent waits for: answer or go to it")).on_click(
                                 cx.listener(|_, _, window, cx| {
-                                    crate::queue_view::open(cx.weak_entity(), window, cx);
+                                    crate::agents::queue_view::open(cx.weak_entity(), window, cx);
                                 }),
                             )
                         }),
@@ -204,7 +204,7 @@ impl Workspace {
     /// Automations, beside New agent: their way in from the window, with an orange dot while one
     /// that's on missed its last run (Akyba wasn't open), as the dialog's list says "missed".
     pub(super) fn render_automations_button(cx: &mut Context<Self>) -> impl IntoElement {
-        let missed = crate::routines_view::missed();
+        let missed = crate::agents::routines_view::missed();
         chrome::icon_button("automations", "calendar-clock", true)
             .relative()
             .size(len(titlebar_control()))
@@ -227,7 +227,7 @@ impl Workspace {
             .on_click(cx.listener(|this, _, window, cx| {
                 let folder = this.focused_checkout(cx);
                 let repos = this.repos().to_vec();
-                crate::routines_view::open(cx.weak_entity(), folder, repos, window, cx);
+                crate::agents::routines_view::open(cx.weak_entity(), folder, repos, window, cx);
             }))
     }
 

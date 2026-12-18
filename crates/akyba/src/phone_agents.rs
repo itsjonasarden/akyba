@@ -19,7 +19,7 @@ const TAIL_BYTES: u64 = 256 * 1024;
 /// What Akyba's status line last kept for a session.
 fn kept(transcript: &Path) -> Option<Status> {
     let session = transcript.file_stem()?.to_str()?;
-    let file = crate::status_line::statuses_dir()?.join(format!("{session}.json"));
+    let file = crate::agents::status_line::statuses_dir()?.join(format!("{session}.json"));
     status::read(&std::fs::read_to_string(file).ok()?)
 }
 

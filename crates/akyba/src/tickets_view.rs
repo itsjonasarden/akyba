@@ -246,7 +246,7 @@ impl TicketsView {
             )
             .tooltip(chrome::tip("Start an agent on this issue"))
             .on_click(cx.listener(move |this, _, window, cx| {
-                let agent = crate::agent_choice::current(cx);
+                let agent = crate::agents::agent_choice::current(cx);
                 // Another Mac's issue starts there, as its own panel would.
                 if let Some((key, repo, _)) = &this.linked {
                     let start = akyba_core::phone::protocol::FromPhone::StartTicket {

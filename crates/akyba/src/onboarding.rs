@@ -22,10 +22,10 @@ use akyba_core::agents::conversation::PaneView;
 use akyba_terminal::view::TerminalView;
 use gpui_kit::prelude::FluentBuilder as _;
 
-use crate::agent_setup::AgentJobs;
+use crate::agents::agent_setup::AgentJobs;
+use crate::agents::conversation_view::ConversationView;
 use crate::chrome;
 use crate::clone_view::{CloneView, Cloned};
-use crate::conversation_view::ConversationView;
 use crate::github_sign_in::{GitHubSignIn, SignedIn};
 use crate::quiet_job::Line;
 use crate::theme::TypeScale as _;
@@ -159,7 +159,7 @@ impl Setup {
             if window.is_window_active() {
                 crate::permissions::refresh(cx);
                 // As may an agent or gh have been, in a terminal.
-                crate::agent_choice::rescan_anew(cx);
+                crate::agents::agent_choice::rescan_anew(cx);
                 this.github.update(cx, GitHubSignIn::look_again);
             }
         });
@@ -183,7 +183,7 @@ impl Setup {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         Self::watch(cx);
-        crate::agent_choice::rescan(cx);
+        crate::agents::agent_choice::rescan(cx);
         Self {
             steps: (plan != Plan::Short).then(|| STEPS.to_vec()),
             ending: false,
@@ -227,7 +227,7 @@ impl Setup {
     /// allows. Until then, none.
     fn short_steps(&self, cx: &gpui_kit::App) -> Option<Vec<&'static str>> {
         use crate::permissions::Given;
-        let found = cx.try_global::<crate::agent_choice::Agents>()?.found.as_ref()?;
+        let found = cx.try_global::<crate::agents::agent_choice::Agents>()?.found.as_ref()?;
         let permissions = cx.try_global::<crate::permissions::Permissions>().filter(|given| given.read)?;
         let workspace = self.workspace.as_ref().and_then(WeakEntity::upgrade);
         let tracker = workspace.as_ref().is_some_and(|workspace| {
@@ -261,7 +261,7 @@ impl Setup {
                 let going = this.update(cx, |this, cx| {
                     // With a job running, its own looks do.
                     if this.current() == Some("agents") && !this.agents.read(cx).looks() {
-                        crate::agent_choice::rescan(cx);
+                        crate::agents::agent_choice::rescan(cx);
                     }
                     this.prepare_clone(cx);
                     cx.notify();
@@ -362,7 +362,7 @@ impl Setup {
                     |(terminal, output)| Some(cx.new(|cx| TerminalView::new(terminal, output, &home, cx))),
                 );
                 let conversation =
-                    cx.new(|cx| ConversationView::sample(crate::conversation_view::sample_turns(), window, cx));
+                    cx.new(|cx| ConversationView::sample(crate::agents::conversation_view::sample_turns(), window, cx));
                 (terminal, conversation)
             })
             .clone();
@@ -606,7 +606,7 @@ impl Render for Setup {
         // Going on is blue once the step has what it's for; with no agent ready or no repository
         // picked it still goes on, quieter.
         let done = match name {
-            "agents" => !crate::agent_choice::ready(cx).is_empty(),
+            "agents" => !crate::agents::agent_choice::ready(cx).is_empty(),
             "repo" => self.project.is_some(),
             "view" => self.view.is_some(),
             _ => true,

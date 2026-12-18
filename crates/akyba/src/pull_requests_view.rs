@@ -101,7 +101,7 @@ impl PullRequestsView {
                 if let (Some(number), Listed::Open(prs)) = (wanted, &this.pull_requests)
                     && let Some(pr) = prs.iter().find(|pr| pr.number == number).cloned()
                 {
-                    let agent = crate::agent_choice::current(cx);
+                    let agent = crate::agents::agent_choice::current(cx);
                     let _ =
                         this.workspace.update(cx, |workspace, cx| workspace.start_pull_request(pr, agent, window, cx));
                 }
@@ -160,7 +160,7 @@ impl PullRequestsView {
             && !self.linked.as_ref().is_some_and(|(_, panes)| panes.contains_key(&number))
             && !std::mem::replace(&mut self.started_for_spike, true)
         {
-            let agent = crate::agent_choice::current(cx);
+            let agent = crate::agents::agent_choice::current(cx);
             let workspace = self.workspace.clone();
             cx.defer(move |cx| {
                 if let Some(window) = cx.active_window().or_else(|| cx.windows().first().copied()) {
@@ -292,7 +292,7 @@ impl PullRequestsView {
         if self.linked.is_some() {
             let (workspace, picked) = (self.workspace.clone(), pr.clone());
             facts.push(crate::menu::Fact::new(mark("plus"), "Start in new group…").act(move |window, cx| {
-                let agent = crate::agent_choice::current(cx);
+                let agent = crate::agents::agent_choice::current(cx);
                 let _ = workspace.update(cx, |_, cx| {
                     Workspace::start_pull_request_in_new_remote_group(picked.clone(), agent, window, cx);
                 });
@@ -301,7 +301,7 @@ impl PullRequestsView {
         let here = self.linked.is_none();
         facts.extend(here.then(|| {
             crate::menu::Fact::new(mark("plus"), "Start in new group…").act(move |window, cx| {
-                let (pr, agent) = (picked.clone(), crate::agent_choice::current(cx));
+                let (pr, agent) = (picked.clone(), crate::agents::agent_choice::current(cx));
                 let _ = workspace.update(cx, |_, cx| {
                     Workspace::ask_group_name(
                         format!("#{} {}", pr.number, pr.title),
@@ -522,8 +522,8 @@ impl Render for PullRequestsView {
         if self.workspace.upgrade().is_none() {
             return div();
         }
-        let default = crate::agent_choice::current(cx);
-        let other = crate::agent_choice::ready(cx).into_iter().find(|agent| *agent != default);
+        let default = crate::agents::agent_choice::current(cx);
+        let other = crate::agents::agent_choice::ready(cx).into_iter().find(|agent| *agent != default);
         let search = self.searchable().then(|| self.search(window, cx));
         let query = search.as_ref().map(|search| search.read(cx).value().to_string()).unwrap_or_default();
         // To the card's inner edges, so a row's fill is; its rows are padded by as much.

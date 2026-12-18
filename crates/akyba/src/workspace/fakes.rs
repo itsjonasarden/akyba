@@ -115,7 +115,7 @@ impl Workspace {
         let Ok(wanted) = std::env::var("AKYBA_FAKE_LOGIN") else { return };
         let Some((name, how)) = wanted.split_once(':') else { return };
         let agent = Agent::Claude;
-        let Some(id) = crate::accounts::of(agent, &self.settings)
+        let Some(id) = crate::agents::accounts::of(agent, &self.settings)
             .into_iter()
             .find(|choice| choice.name == name)
             .map(|choice| choice.id)

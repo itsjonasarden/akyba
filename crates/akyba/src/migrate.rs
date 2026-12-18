@@ -13,7 +13,7 @@ pub fn from_saturn() {
         return;
     }
     move_settings_folder();
-    crate::status_line::point_here();
+    crate::agents::status_line::point_here();
     if let Some(home) = akyba_core::agents::Agent::Codex.home() {
         let _ = std::fs::remove_file(home.join("saturn.config.toml"));
     }

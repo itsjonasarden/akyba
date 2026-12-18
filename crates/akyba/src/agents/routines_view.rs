@@ -285,7 +285,7 @@ impl RoutinesView {
         let form = Form {
             days: Day::ALL.to_vec(),
             every: None,
-            agent: crate::agent_choice::current(cx),
+            agent: crate::agents::agent_choice::current(cx),
             account: None,
             // A spike shows it on (`AKYBA_AUTOMATIONS_FRESH=1`).
             fresh_worktree: std::env::var_os("AKYBA_AUTOMATIONS_FRESH").is_some(),
@@ -454,7 +454,7 @@ impl RoutinesView {
             None => Form {
                 days: Day::ALL.to_vec(),
                 every: None,
-                agent: crate::agent_choice::current(cx),
+                agent: crate::agents::agent_choice::current(cx),
                 account: None,
                 fresh_worktree: std::env::var_os("AKYBA_AUTOMATIONS_FRESH").is_some(),
                 // Another Mac's runs in one of its repositories.
@@ -1065,7 +1065,7 @@ impl RoutinesView {
 
     /// The agents ready on this Mac, as a dropdown, each by its mark and name.
     fn render_agents(&self, cx: &mut Context<Self>) -> AnyElement {
-        let ready = crate::agent_choice::ready(cx);
+        let ready = crate::agents::agent_choice::ready(cx);
         let values: Vec<chrome::Choice> = ready.iter().copied().map(chrome::Choice::agent).collect();
         let chosen = ready.iter().position(|agent| *agent == self.form.agent).unwrap_or(0);
         let view = cx.weak_entity();
@@ -1090,18 +1090,21 @@ impl RoutinesView {
     /// so you see which it is now), or one of them for good.
     fn render_accounts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         // Another Mac's accounts are its own, as it listed them.
-        let (accounts, default): (Vec<crate::accounts::Choice>, String) = if let Some(key) = self.on {
+        let (accounts, default): (Vec<crate::agents::accounts::Choice>, String) = if let Some(key) = self.on {
             let name = akyba_core::phone::protocol::agent_name(self.form.agent);
             let rows = crate::machines::get(key, cx)?.accounts.get(name)?.clone();
             let default = rows
                 .iter()
                 .find(|row| row.default)
                 .map_or_else(|| akyba_core::agents::accounts::MAIN.to_owned(), |row| row.id.clone());
-            (rows.into_iter().map(|row| crate::accounts::Choice { id: row.id, name: row.name }).collect(), default)
+            (
+                rows.into_iter().map(|row| crate::agents::accounts::Choice { id: row.id, name: row.name }).collect(),
+                default,
+            )
         } else {
             let settings = crate::settings::load();
-            let default = crate::accounts::default_for(self.form.agent, &settings);
-            (crate::accounts::of(self.form.agent, &settings), default)
+            let default = crate::agents::accounts::default_for(self.form.agent, &settings);
+            (crate::agents::accounts::of(self.form.agent, &settings), default)
         };
         if accounts.len() < 2 {
             return None;

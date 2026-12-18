@@ -1,21 +1,14 @@
 //! Akyba: a terminal grid for running many Claude Code agents side by side.
 
-mod accounts;
-mod agent_choice;
-mod agent_setup;
-mod agents_view;
+mod agents;
 mod app_view;
 mod assets;
-mod best_of_view;
 mod bonjour;
-mod broadcast_view;
 mod changes_view;
 mod chrome;
 mod cleanup_view;
 mod clickup;
 mod clone_view;
-mod context_view;
-mod conversation_view;
 mod dock;
 mod editor_view;
 mod files_view;
@@ -27,7 +20,6 @@ mod history_view;
 mod jira;
 mod keymap;
 mod languages;
-mod limits;
 mod lineage_view;
 mod linear;
 mod login;
@@ -53,14 +45,11 @@ mod pr_body_view;
 mod preview_view;
 mod problems_view;
 mod pull_requests_view;
-mod queue_view;
 mod quiet_job;
 mod references_view;
 mod review_comments;
-mod routines_view;
 mod schema_view;
 mod session;
-mod sessions_view;
 mod settings;
 mod settings_devices;
 mod settings_view;
@@ -68,9 +57,6 @@ mod simulator;
 mod simulator_view;
 mod spike;
 mod status_bar;
-mod status_line;
-mod teach_view;
-mod team_view;
 mod theme;
 mod this_mac;
 mod ticket_picker;
@@ -79,7 +65,6 @@ mod tour;
 mod tracker;
 mod unsaved;
 mod updates;
-mod usage;
 mod workspace;
 mod worktrees_view;
 
@@ -287,8 +272,8 @@ pub fn menus() -> Vec<Menu> {
 
 fn main() {
     // Claude Code runs Akyba for its status line: print it and go, without a window.
-    if std::env::args().nth(1).as_deref() == Some(status_line::ARGUMENT) {
-        status_line::print();
+    if std::env::args().nth(1).as_deref() == Some(agents::status_line::ARGUMENT) {
+        agents::status_line::print();
         return;
     }
     std::thread::spawn(read_login_path);
@@ -325,12 +310,12 @@ fn main() {
         tour::find_xcode();
         theme::apply(&settings::load(), cx);
         theme::set_text_size(settings::load().text_size, cx);
-        agent_choice::start(cx);
+        agents::agent_choice::start(cx);
         // Simulators an Akyba that crashed made for its panes, deleted by their UDIDs.
         cx.background_spawn(async { simulator::clean_leftovers() }).detach();
-        usage::start(cx);
-        accounts::watch_identities(cx);
-        routines_view::start(cx);
+        agents::usage::start(cx);
+        agents::accounts::watch_identities(cx);
+        agents::routines_view::start(cx);
         this_mac::start(cx);
         phone::start(settings::load().phone, cx);
         machines::init(cx);

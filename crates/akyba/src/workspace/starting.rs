@@ -159,7 +159,7 @@ impl Workspace {
                 if made && let Some(setup) = self.setup_for(tab, &dir, cx) {
                     command = format!("{setup} && {command}");
                 }
-                crate::routines_view::ran_in(routine.id.clone(), due, dir.clone(), cx);
+                crate::agents::routines_view::ran_in(routine.id.clone(), due, dir.clone(), cx);
                 fresh_at = Some((dir, base));
             }
             self.routine_tabs.insert(tab, (routine.id.clone(), due, false, fresh_at));
@@ -183,8 +183,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         // A session Akyba didn't see start on an added account ran on the main one.
-        let account =
-            crate::accounts::account_of_session(id).unwrap_or_else(|| akyba_core::agents::accounts::MAIN.to_owned());
+        let account = crate::agents::accounts::account_of_session(id)
+            .unwrap_or_else(|| akyba_core::agents::accounts::MAIN.to_owned());
         self.resume_session_on(folder, agent, id, Some(account), window, cx);
     }
 
@@ -406,7 +406,7 @@ impl Workspace {
             }
             self.go_to_tab(tab, window, cx);
         } else {
-            let agent = crate::agent_choice::current(cx);
+            let agent = crate::agents::agent_choice::current(cx);
             self.opening_for = Some((agent, None));
             let Some(tab) = self.spawn_terminal(&checkout, window, cx) else { return };
             if self.layout.is_empty() {

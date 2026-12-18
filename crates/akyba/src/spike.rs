@@ -272,7 +272,7 @@ fn show_machine_repo(window: &mut Window, cx: &mut Context<Workspace>) {
 fn report_perf() {
     let (frames, spent) = akyba_terminal::element::stats::take();
     eprintln!("perf: {frames} terminal frames, {:.1} ms laying them out", spent.as_secs_f64() * 1000.);
-    let (frames, spent, longest) = crate::conversation_view::stats::take();
+    let (frames, spent, longest) = crate::agents::conversation_view::stats::take();
     if frames > 0 {
         let each = spent.as_secs_f64() * 1000. / f64::from(u32::try_from(frames).unwrap_or(u32::MAX));
         eprintln!(
@@ -321,7 +321,7 @@ pub fn start(workspace: &Workspace, window: &mut Window, cx: &mut Context<Worksp
         cx.defer_in(window, |workspace, window, cx| {
             let folder = workspace.root().to_owned();
             let repos = workspace.repos().to_vec();
-            crate::routines_view::open(cx.weak_entity(), folder, repos, window, cx);
+            crate::agents::routines_view::open(cx.weak_entity(), folder, repos, window, cx);
         });
     }
     if std::env::var_os("AKYBA_LINEAGE").is_some() {
@@ -654,7 +654,7 @@ fn start_named_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
                     workspace.toggle_also_in(&repo, cx);
                 }
             }
-            let agent = crate::agent_choice::current(cx);
+            let agent = crate::agents::agent_choice::current(cx);
             workspace.start_named(&name, Some(agent), window, cx);
         });
     })
@@ -671,7 +671,7 @@ fn team_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
         let _ = workspace.update_in(cx, |workspace, window, cx| {
             let title = workspace.team(TabId(1)).map(|team| team.name.clone());
             match title {
-                Some(title) => crate::team_view::open(cx.weak_entity(), TabId(1), title, window, cx),
+                Some(title) => crate::agents::team_view::open(cx.weak_entity(), TabId(1), title, window, cx),
                 None => eprintln!("AKYBA_TEAM: the first pane leads no team"),
             }
         });

@@ -132,14 +132,14 @@ pub fn session_percent(cx: &App) -> Option<f64> {
 /// carry on, when somebody can.
 fn warn(settings: &crate::settings::Settings, cx: &mut App) {
     let now = unix_now();
-    let standings = crate::limits::standings(settings, cx);
+    let standings = crate::agents::limits::standings(settings, cx);
     for standing in &standings {
         let agent = standing.agent;
         let agent_name = if agent == Agent::Claude { String::new() } else { format!("{} ", agent.name()) };
-        let account = crate::accounts::shown_name(agent, &standing.account, settings)
+        let account = crate::agents::accounts::shown_name(agent, &standing.account, settings)
             .map(|name| format!("{name} "))
             .unwrap_or_default();
-        let whose = crate::limits::whose(agent, &standing.account, cx);
+        let whose = crate::agents::limits::whose(agent, &standing.account, cx);
         let next = limits::who_can(agent, &standing.account, false, &standings, limits::Why::Near, now);
         let next = next.first().map(|next| format!(" You can continue in {}.", next.name)).unwrap_or_default();
         for limit in standing.limits.iter().flatten() {
@@ -233,7 +233,7 @@ fn added_accounts() -> Vec<(Agent, String, std::path::PathBuf)> {
         .accounts
         .iter()
         .filter_map(|account| {
-            let folder = crate::accounts::folder(account.agent, &account.id, &settings)?;
+            let folder = crate::agents::accounts::folder(account.agent, &account.id, &settings)?;
             Some((account.agent, account.id.clone(), folder))
         })
         .collect()
@@ -272,7 +272,7 @@ fn read(now: bool, directly: bool, cx: &mut App) {
                 // What a status line was handed, unless by a session on a login the account left.
                 let handed = |id: &str, folder: Option<&std::path::Path>| {
                     let old = old.get(&(Agent::Claude, id.to_owned()));
-                    crate::status_line::recent_plan_limits(folder, now)
+                    crate::agents::status_line::recent_plan_limits(folder, now)
                         .filter(|(handed, _)| old.is_none_or(|old| !limits::same_windows(old, handed)))
                         .map(|(limits, at)| (Some(limits), at))
                 };
@@ -327,7 +327,7 @@ fn read(now: bool, directly: bool, cx: &mut App) {
             usage.antigravity = antigravity;
             let settings = crate::settings::load();
             // Accounts removed since go; those not asked this time keep what they said.
-            usage.accounts.retain(|(agent, id), _| crate::accounts::find(*agent, id, &settings).is_some());
+            usage.accounts.retain(|(agent, id), _| crate::agents::accounts::find(*agent, id, &settings).is_some());
             for (account, limits) in others {
                 if let Some((limits, at)) = limits {
                     usage.read.insert(account.clone(), at);
@@ -453,8 +453,8 @@ impl Plan {
 pub fn plans(settings: &crate::settings::Settings, cx: &App) -> Vec<Plan> {
     let mut plans = Vec::new();
     for agent in Agent::ALL {
-        let accounts = crate::accounts::of(agent, settings);
-        let logins: Vec<_> = accounts.iter().map(|one| crate::accounts::identity(agent, &one.id, cx)).collect();
+        let accounts = crate::agents::accounts::of(agent, settings);
+        let logins: Vec<_> = accounts.iter().map(|one| crate::agents::accounts::identity(agent, &one.id, cx)).collect();
         for group in akyba_core::machines::identity::together(&logins) {
             let group: Vec<_> = group.into_iter().map(|at| &accounts[at]).collect();
             let Some(limits) = group.iter().find_map(|one| limits_of(agent, &one.id, cx)) else { continue };
@@ -465,7 +465,7 @@ pub fn plans(settings: &crate::settings::Settings, cx: &App) -> Vec<Plan> {
                 account: group[0].id.clone(),
                 name: several.then(|| akyba_core::machines::identity::shared_name(&names)),
                 also: group[1..].iter().map(|one| one.id.clone()).collect(),
-                email: several.then(|| crate::accounts::email(agent, &group[0].id, cx)).flatten(),
+                email: several.then(|| crate::agents::accounts::email(agent, &group[0].id, cx)).flatten(),
                 limits,
             });
         }
@@ -553,7 +553,7 @@ pub fn card(agent: Agent, plans: &[Plan], on: Option<&str>) -> impl IntoElement 
         .text_color(white(0.62))
         .child(crate::chrome::agent_mark(agent, akyba_design::icon::SM, white(0.62)))
         .child(name);
-    crate::agents_view::surface("usage")
+    crate::agents::agents_view::surface("usage")
         .w(px(akyba_design::size::ROW * 10.))
         .gap(len(space::SPACE_3))
         .cursor_pointer()

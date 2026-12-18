@@ -285,7 +285,7 @@ impl ChangesView {
         let count = conflicts.files.len();
         let title = if count == 1 { "Conflicts in 1 file".to_owned() } else { format!("Conflicts in {count} files") };
         let orange = theme::color(color::ORANGE);
-        let agent = crate::agent_choice::current(cx);
+        let agent = crate::agents::agent_choice::current(cx);
         let message = conflicts.message();
         // The mark sits on the title's line, left of it; the words and the button start where the
         // title does.

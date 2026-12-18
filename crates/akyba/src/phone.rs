@@ -1135,7 +1135,7 @@ impl Phones {
                 let agent = agent
                     .as_deref()
                     .and_then(protocol::agent_named)
-                    .unwrap_or_else(|| crate::agent_choice::current(cx));
+                    .unwrap_or_else(|| crate::agents::agent_choice::current(cx));
                 pick_account(&repo, agent, account, cx);
                 start_pull_request(Rc::clone(&self.server), client, &repo, number, agent, group, cx);
                 return;
@@ -1194,7 +1194,7 @@ impl Phones {
                 let agent = agent
                     .as_deref()
                     .and_then(protocol::agent_named)
-                    .unwrap_or_else(|| crate::agent_choice::current(cx));
+                    .unwrap_or_else(|| crate::agents::agent_choice::current(cx));
                 pick_account(&repo, agent, account, cx);
                 match start_ticket(Path::new(&repo), &key, agent, cx) {
                     Some(pane) => {
@@ -1213,7 +1213,7 @@ impl Phones {
                 let agent = agent
                     .as_deref()
                     .and_then(protocol::agent_named)
-                    .unwrap_or_else(|| crate::agent_choice::current(cx));
+                    .unwrap_or_else(|| crate::agents::agent_choice::current(cx));
                 pick_account(&repo, agent, account, cx);
                 match start_named(Path::new(&repo), &name, agent, cx) {
                     Some(pane) => {
@@ -1789,7 +1789,7 @@ fn list_json(cx: &App) -> Option<String> {
             let group = workspace.phone_group_of(pane.tab).map(|group| group.to_string_lossy().into_owned());
             // Which account its agent runs on, once that agent has more than one to tell apart.
             let account = workspace.account_in(pane.tab).and_then(|(agent, id)| {
-                let name = crate::accounts::shown_name(agent, &id, workspace.settings())?;
+                let name = crate::agents::accounts::shown_name(agent, &id, workspace.settings())?;
                 Some(protocol::Account { id, name })
             });
             protocol::Pane {
@@ -1808,10 +1808,10 @@ fn list_json(cx: &App) -> Option<String> {
             }
         }));
     }
-    let ready = crate::agent_choice::ready(cx);
+    let ready = crate::agents::agent_choice::ready(cx);
     let accounts = accounts_rows(&ready);
     let agents = ready.into_iter().map(protocol::agent_name).collect();
-    let default_agent = protocol::agent_name(crate::agent_choice::current(cx));
+    let default_agent = protocol::agent_name(crate::agents::agent_choice::current(cx));
     serde_json::to_string(&ToPhone::Panes { repos, panes, agents, default_agent, accounts }).ok()
 }
 
@@ -2115,8 +2115,8 @@ fn automations(server: Rc<Server>, client: ClientId, pause: Option<(String, bool
     cx.spawn(async move |cx| {
         let (book, found) = cx
             .background_spawn(async move {
-                let Some((id, on)) = pause else { return (crate::routines_view::read_book(), true) };
-                crate::routines_view::change_book(|book| {
+                let Some((id, on)) = pause else { return (crate::agents::routines_view::read_book(), true) };
+                crate::agents::routines_view::change_book(|book| {
                     let found =
                         book.routines.iter_mut().find(|routine| routine.id == id).map(|routine| routine.on = on);
                     (book.clone(), found.is_some())
@@ -2171,14 +2171,16 @@ fn automation_rows(book: &akyba_core::agents::routines::Book, cx: &App) -> Vec<p
 /// Runs an automation now, as its Run now does, and answers with the pane it opened.
 fn run_automation(server: Rc<Server>, client: ClientId, id: String, cx: &mut App) {
     cx.spawn(async move |cx| {
-        let book = cx.background_spawn(async { crate::routines_view::read_book() }).await;
+        let book = cx.background_spawn(async { crate::agents::routines_view::read_book() }).await;
         cx.update(|cx| {
             let message = match book.routine(&id).cloned() {
                 None => ToPhone::Failed { message: "That automation isn't there any more.".into() },
-                Some(routine) => match crate::routines_view::run_routine(routine, crate::worktrees_view::now(), cx) {
-                    Some((window, tab)) => ToPhone::Opened { pane: pane_id(window, tab) },
-                    None => ToPhone::Failed { message: "Akyba has no window open to run it in.".into() },
-                },
+                Some(routine) => {
+                    match crate::agents::routines_view::run_routine(routine, crate::worktrees_view::now(), cx) {
+                        Some((window, tab)) => ToPhone::Opened { pane: pane_id(window, tab) },
+                        None => ToPhone::Failed { message: "Akyba has no window open to run it in.".into() },
+                    }
+                }
             };
             send_json(&server, client, &message);
         });
@@ -2250,11 +2252,11 @@ fn accounts_rows(
     ready
         .iter()
         .filter_map(|agent| {
-            let accounts = crate::accounts::of(*agent, &settings);
+            let accounts = crate::agents::accounts::of(*agent, &settings);
             if accounts.len() < 2 {
                 return None;
             }
-            let default = crate::accounts::default_for(*agent, &settings);
+            let default = crate::agents::accounts::default_for(*agent, &settings);
             let rows = accounts
                 .into_iter()
                 .map(|choice| protocol::AccountRow { default: choice.id == default, id: choice.id, name: choice.name })
@@ -2631,9 +2633,9 @@ fn automation_book(server: Rc<Server>, client: ClientId, change: Option<BookChan
         let book = cx
             .background_spawn(async move {
                 if let Some(change) = change {
-                    crate::routines_view::change_book(change);
+                    crate::agents::routines_view::change_book(change);
                 }
-                crate::routines_view::read_book()
+                crate::agents::routines_view::read_book()
             })
             .await;
         cx.update(|cx| {
@@ -2678,7 +2680,7 @@ fn watch_usage(server: Rc<Server>, client: ClientId, cx: &mut App) -> Task<()> {
         loop {
             let plans = cx.update(|cx| {
                 let settings = crate::settings::load();
-                crate::usage::plans(&settings, cx)
+                crate::agents::usage::plans(&settings, cx)
                     .into_iter()
                     .map(|plan| akyba_core::agents::usage::Plan {
                         agent: protocol::agent_name(plan.agent).to_owned(),

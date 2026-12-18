@@ -594,11 +594,11 @@ pub struct Workspace {
     keyboard_in: Option<TabId>,
     /// Panes in conversation mode, as they show: the conversation of each pane in front whose
     /// agent shows it, followed while it shows.
-    conversations: HashMap<TabId, Entity<crate::conversation_view::ConversationView>>,
+    conversations: HashMap<TabId, Entity<crate::agents::conversation_view::ConversationView>>,
     /// Panes switched by hand (their ⋯, ⌥⌘T) to the other view than the setting's.
     switched: HashSet<TabId>,
     /// A linked Mac's panes showing their conversation, by the Mac's key and the pane's id there.
-    remote_conversations: HashMap<(u64, String), Entity<crate::conversation_view::ConversationView>>,
+    remote_conversations: HashMap<(u64, String), Entity<crate::agents::conversation_view::ConversationView>>,
     /// How far the grid has scrolled sideways, when its panes are wider together than the window.
     grid_scroll: ScrollHandle,
     /// Where the title bar's tabs are scrolled to, when there are more than fit.
@@ -1653,7 +1653,7 @@ fn team_unread_chip(cell: CellId, tab: TabId, team: &Team, cx: &mut Context<Work
             .tooltip(crate::chrome::tip_saying(tip))
             .on_click(cx.listener(move |this: &mut Workspace, _, window, cx| {
                 let title = this.teams.get(&tab).map(|team| team.name.clone()).unwrap_or_default();
-                crate::team_view::open(cx.weak_entity(), tab, title, window, cx);
+                crate::agents::team_view::open(cx.weak_entity(), tab, title, window, cx);
             }))
     })
 }
@@ -2473,7 +2473,7 @@ impl Workspace {
         let Some(tab) = self.layout.cell(cell).map(|cell| cell.active) else { return facts };
         // The account the agent runs on, once the agent has more than one to tell apart.
         if let Some((agent, account)) = self.account_in(tab)
-            && let Some(name) = crate::accounts::shown_name(agent, &account, &self.settings)
+            && let Some(name) = crate::agents::accounts::shown_name(agent, &account, &self.settings)
         {
             let mark = chrome::agent_mark(agent, icon::SM, theme::color(color::INK_MUTED));
             facts.push(menu::Fact::new(mark, name).detail(format!("The {} account it runs on", agent.name())));
@@ -2558,7 +2558,7 @@ impl Workspace {
             }
             let (workspace, title) = (cx.weak_entity(), team.name.clone());
             facts.push(menu::Fact::new(faint("users"), words).open(move |window, cx| {
-                crate::team_view::open(workspace.clone(), tab, title.clone(), window, cx);
+                crate::agents::team_view::open(workspace.clone(), tab, title.clone(), window, cx);
             }));
         }
         if let Some((_, number)) = checkout.and_then(|checkout| best_of::attempt_of(&checkout.branch)) {
@@ -2640,10 +2640,10 @@ impl Workspace {
         }
         // Codex's status line lives in Akyba's Codex profile; the next Codex session shows it.
         if self.settings.codex_status_line != codex_status_line {
-            cx.background_spawn(async { crate::agent_choice::install_codex_profile() }).detach();
+            cx.background_spawn(async { crate::agents::agent_choice::install_codex_profile() }).detach();
         }
         if self.settings.antigravity_simulator_tools != antigravity_tools {
-            crate::agent_choice::set_antigravity_tools(self.settings.antigravity_simulator_tools, cx);
+            crate::agents::agent_choice::set_antigravity_tools(self.settings.antigravity_simulator_tools, cx);
         }
         if self.settings.appearance != appearance || self.settings.theme != look {
             theme::apply(&self.settings, cx);
@@ -2813,7 +2813,7 @@ impl Workspace {
     /// The next agent that asks for you, after the one in front: this Mac's panes, then each linked
     /// Mac's, round again.
     fn next_attention(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::queue_view::At;
+        use crate::agents::queue_view::At;
         let mut order: Vec<(At, bool)> =
             self.all_tabs().into_iter().map(|tab| (At::Here(tab), self.tab_state(tab, cx).asks_for_you())).collect();
         if let Some(machines) = cx.try_global::<crate::machines::Machines>() {
@@ -2961,17 +2961,17 @@ impl Workspace {
             Some((_, repo)) => PathBuf::from(repo),
             None => git::main_worktree(&self.project).unwrap_or_else(|| self.project.clone()),
         };
-        crate::best_of_view::start(cx.weak_entity(), &repo, window, cx);
+        crate::agents::best_of_view::start(cx.weak_entity(), &repo, window, cx);
     }
 
     /// Compare attempts for the repo showing; a linked Mac's are read there.
     fn compare_attempts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((key, repo)) = self.remote.clone() {
-            crate::best_of_view::compare_linked(cx.weak_entity(), key, repo, window, cx);
+            crate::agents::best_of_view::compare_linked(cx.weak_entity(), key, repo, window, cx);
             return;
         }
         let repo = git::main_worktree(&self.project).unwrap_or_else(|| self.project.clone());
-        crate::best_of_view::compare(cx.weak_entity(), repo, window, cx);
+        crate::agents::best_of_view::compare(cx.weak_entity(), repo, window, cx);
     }
 
     /// The palettes, and the views the command palette opens by name.
@@ -3099,7 +3099,7 @@ impl Workspace {
                 cx.listener(|this, _: &TeachRepo, window, cx| {
                     let checkout = this.focused_checkout(cx);
                     let asked = this.layout.focused_tab().map(|tab| this.typed_prompts(tab)).unwrap_or_default();
-                    crate::teach_view::open(cx.weak_entity(), checkout, asked, window, cx);
+                    crate::agents::teach_view::open(cx.weak_entity(), checkout, asked, window, cx);
                 }),
             )
             .offer(
@@ -3118,8 +3118,8 @@ impl Workspace {
                         .layout
                         .focused_tab()
                         .and_then(|tab| this.agent_in(tab))
-                        .unwrap_or_else(|| crate::agent_choice::current(cx));
-                    crate::context_view::open(cx.weak_entity(), checkout, &folder, agent, window, cx);
+                        .unwrap_or_else(|| crate::agents::agent_choice::current(cx));
+                    crate::agents::context_view::open(cx.weak_entity(), checkout, &folder, agent, window, cx);
                 }),
             )
             .offer(
@@ -3136,27 +3136,27 @@ impl Workspace {
                 cx.listener(|this, _: &ShowRoutines, window, cx| {
                     let folder = this.focused_checkout(cx);
                     let repos = this.repos().to_vec();
-                    crate::routines_view::open(cx.weak_entity(), folder, repos, window, cx);
+                    crate::agents::routines_view::open(cx.weak_entity(), folder, repos, window, cx);
                 }),
             )
             .offer(
                 linked,
                 cx.listener(|this, _: &SearchSessions, window, cx| {
                     let open = this.sessions.iter().map(|(tab, (_, id))| (id.clone(), *tab)).collect();
-                    crate::sessions_view::open(cx.weak_entity(), open, window, cx);
+                    crate::agents::sessions_view::open(cx.weak_entity(), open, window, cx);
                 }),
             )
             .offer(
                 linked,
                 cx.listener(|this, _: &SendToSeveral, window, cx| {
                     let panes = this.broadcast_panes(cx);
-                    crate::broadcast_view::open(cx.weak_entity(), panes, window, cx);
+                    crate::agents::broadcast_view::open(cx.weak_entity(), panes, window, cx);
                 }),
             )
             .offer(
                 linked,
                 cx.listener(|_, _: &ShowWaiting, window, cx| {
-                    crate::queue_view::open(cx.weak_entity(), window, cx);
+                    crate::agents::queue_view::open(cx.weak_entity(), window, cx);
                 }),
             )
             .offer(linked, cx.listener(|this, _: &ShowLineage, _, cx| this.show_lineage(cx)))
