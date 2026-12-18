@@ -11,16 +11,18 @@ import Testing
         nonisolated let events: AsyncStream<Socket.Event>
         private let continuation: AsyncStream<Socket.Event>.Continuation
         private let panes: [Pane]
+        private let chats: Bool
         private(set) var heard: [PhoneMessage] = []
 
-        init(panes: [Pane]) {
+        init(panes: [Pane], chats: Bool = false) {
             self.panes = panes
+            self.chats = chats
             (events, continuation) = AsyncStream.makeStream(of: Socket.Event.self)
         }
 
         func open() {
             continuation.yield(.opened)
-            continuation.yield(.message(.welcome(mac: "Studio", machine: nil)))
+            continuation.yield(.message(.welcome(mac: "Studio", machine: nil, followsChats: chats)))
             continuation.yield(.message(.panes(repos: [], panes: panes, agents: nil, defaultAgent: nil)))
         }
 
@@ -32,6 +34,14 @@ import Testing
         /// The panes whose newest page was asked for, in order.
         var asked: [String] {
             heard.compactMap { if case .conversation(let pane, nil, nil) = $0 { pane } else { nil } }
+        }
+
+        /// The panes followed with `chats`, in order.
+        var followed: [ChatsPane] {
+            heard.flatMap { message -> [ChatsPane] in
+                guard case .chats(true, let panes) = message else { return [] }
+                return panes
+            }
         }
     }
 
@@ -86,5 +96,38 @@ import Testing
         #expect(session.conversations["1"]?.turns.map(\.id) == ["u1"])
         #expect(session.conversations["2"] == nil)
         session.stop()
+    }
+
+    @Test func aMacThatTakesChatsFollowsEveryPaneFromWhatThePhoneHas() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "chats-\(UUID().uuidString)")
+        let cache = ConversationCache(folder: folder)
+        await cache.save(Self.page("1"), repo: "/code/acme-web", mac: mac.id)
+        let link = ListingMac(panes: Self.panes(3), chats: true)
+        let session = session(link, cache: cache)
+        session.start()
+        try await until { await !link.followed.isEmpty }
+        // In one message, the one that needs you first; pane 1 from the turn it has, the others whole.
+        #expect(await link.followed == [ChatsPane(pane: "3", since: nil), ChatsPane(pane: "1", since: "u1"), ChatsPane(pane: "2", since: nil)])
+        #expect(await link.asked.isEmpty)
+        // A new turn on a pane that isn't open reaches it, and a page for one the phone lacked.
+        await link.say(.chatUpdate(pane: "1", turns: [.init(id: "a1-0", who: .agent, text: "Fixed.", at: nil)], agents: nil, model: nil, context: nil))
+        await link.say(.chat(Self.page("2")))
+        try await until { session.conversations["1"]?.turns.count == 2 && session.conversations["2"] != nil }
+        #expect(session.conversations["1"]?.turns.map(\.id) == ["u1", "a1-0"])
+        #expect(session.conversations["2"]?.turns.map(\.id) == ["u1"])
+        session.stop()
+    }
+
+    @Test func followsFromTheTurnBeforeAToolStillRunning() {
+        func turn(_ id: String, _ status: Conversation.Turn.Status? = nil) -> Conversation.Turn {
+            var turn = Conversation.Turn(id: id, who: status == nil ? .agent : .tool, text: id, at: nil)
+            turn.status = status
+            return turn
+        }
+        let page = { (turns: [Conversation.Turn]) in Conversation(pane: "1", agent: .claude, turns: turns, earlier: nil, truncatedTurns: []) }
+        #expect(MacSession.since(page([turn("u1"), turn("a1-0", .ok), turn("a1-1")])) == "a1-1")
+        #expect(MacSession.since(page([turn("u1"), turn("a1-0", .running), turn("a1-1", .ok)])) == "u1")
+        #expect(MacSession.since(page([turn("a1-0", .running)])) == nil)
+        #expect(MacSession.since(page([])) == nil)
     }
 }

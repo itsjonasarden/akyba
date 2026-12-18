@@ -602,6 +602,7 @@ mod tests {
             exact: false,
             move_group: true,
             pong: true,
+            chats: true,
         })
         .expect("json");
         assert_eq!(

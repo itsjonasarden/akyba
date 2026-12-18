@@ -35,6 +35,7 @@ struct ProtocolTests {
         let read = { (json: String) in try JSONDecoder().decode(MacMessage.self, from: Data(json.utf8)) }
         #expect(try read(#"{"type":"welcome","mac":"Studio"}"#) == .welcome(mac: "Studio"))
         #expect(try read(#"{"type":"welcome","mac":"Studio","pong":true}"#) == .welcome(mac: "Studio", answersPings: true))
+        #expect(try read(#"{"type":"welcome","mac":"Studio","pong":true,"chats":true}"#) == .welcome(mac: "Studio", answersPings: true, followsChats: true))
         #expect(try read(#"{"type":"paired","token":"ab12"}"#) == .paired(token: "ab12"))
         #expect(try read(#"{"type":"unpaired"}"#) == .unpaired)
         #expect(try read(#"{"type":"attached","pane":"1-2","cols":44,"rows":30,"yours":true}"#)
@@ -53,6 +54,9 @@ struct ProtocolTests {
         #expect(try write(.attach(pane: "1-2", cols: 44, rows: 30)) == #"{"cols":44,"pane":"1-2","rows":30,"type":"attach"}"#)
         #expect(try write(.fixCI(pane: "1-2")) == #"{"pane":"1-2","type":"fix_ci"}"#)
         #expect(try write(.newPane(repo: "/code/acme-web", agent: .codex)) == #"{"agent":"codex","repo":"\/code\/acme-web","type":"new_pane"}"#)
+        #expect(try write(.chats(follow: true, panes: [ChatsPane(pane: "1-2", since: "a4-0"), ChatsPane(pane: "1-3", since: nil)]))
+            == #"{"follow":true,"panes":[{"pane":"1-2","since":"a4-0"},{"pane":"1-3"}],"type":"chats"}"#)
+        #expect(try write(.chats(follow: false, panes: [])) == #"{"follow":false,"type":"chats"}"#)
     }
 
     @Test func writesMessagesWithTheirFilesInOrder() throws {

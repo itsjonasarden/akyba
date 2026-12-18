@@ -101,8 +101,10 @@ pub(crate) fn conversation_file(session: &SessionFile) -> Option<(PathBuf, Agent
     }
 }
 
-/// How many Claude sessions keep their turns read, for the phone to open again quickly.
-const KEPT_SESSIONS: usize = 8;
+/// How many Claude sessions keep their turns read, for the phone to open again quickly: enough
+/// for every pane a phone follows without having it open (`chats`), which would otherwise read a
+/// long transcript whole again each time it grows.
+const KEPT_SESSIONS: usize = 32;
 
 /// Claude sessions as last read, by file, with when each was last asked for: a long session is read
 /// whole once, then only what's appended to it. Each has a lock of its own, so reading one doesn't
@@ -407,17 +409,42 @@ pub fn image(
 
 /// How often a followed conversation's file is looked at.
 const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+/// How often the conversation of a pane that isn't open on the phone is looked at: a new turn
+/// there can wait a moment more, and a phone may follow every pane on the Mac this way.
+const QUIET_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// How a pane is followed for a phone that doesn't have it open (`chats`).
+pub struct Quiet {
+    /// The turn the phone has the conversation up to: only those after it are sent at first.
+    pub since: Option<String>,
+    /// How long to wait before the first look, so a phone's many panes are read a few at a time.
+    pub after: std::time::Duration,
+    /// Whether the phone has the pane open meanwhile, and follows it in full: then that sends the
+    /// turns, and this only keeps up with what was sent.
+    pub muted: Box<dyn Fn(&App) -> bool>,
+}
+
+/// The turns after `since`, when the conversation has that turn and no more than a page after it:
+/// what a phone that has the conversation up to `since` lacks.
+fn after(turns: &[conversation::Turn], since: &str) -> Option<Vec<conversation::Turn>> {
+    let at = turns.iter().position(|turn| turn.id == since)?;
+    let newer = &turns[at + 1..];
+    (newer.len() <= conversation::PAGE).then(|| newer.to_vec())
+}
 
 /// Follows a pane's conversation for a phone: the newest page now (as `chat`), then, whenever its
 /// file changes, the turns that are new or changed (`chat_update`). `session` says where the
 /// pane's conversation is now: asked again until it has one, so following a pane before its agent
-/// starts works. Dropping the task stops it.
+/// starts works. `quiet`, for a pane that isn't open on the phone, sends only what comes after the
+/// turn the phone has, and nothing while the phone follows the pane in full. Dropping the task
+/// stops it.
 pub fn follow(
     server: Rc<Server>,
     client: ClientId,
     pane: String,
     agent: Option<Agent>,
     session: impl Fn(&App) -> Option<SessionFile> + 'static,
+    quiet: Option<Quiet>,
     cx: &mut App,
 ) -> gpui_kit::Task<()> {
     cx.spawn(async move |cx| {
@@ -425,7 +452,12 @@ pub fn follow(
         let mut watch = Watch::default();
         let mut sent: Option<std::collections::HashMap<String, conversation::Turn>> = None;
         let mut shown: (Status, Vec<Subagent>) = (Status::default(), Vec::new());
+        let every = if quiet.is_some() { QUIET_EVERY } else { FOLLOW_EVERY };
+        if let Some(quiet) = &quiet {
+            cx.background_executor().timer(quiet.after).await;
+        }
         loop {
+            let muted = quiet.as_ref().is_some_and(|quiet| cx.update(|cx| (quiet.muted)(cx)));
             if file.is_none()
                 && let Some(found) = cx.update(|cx| session(cx))
             {
@@ -440,22 +472,32 @@ pub fn follow(
                 .await;
             watch = back;
             match (&mut sent, looked) {
+                // A pane the phone hasn't open waits for its session: an empty page would take the
+                // place of what the phone has.
+                (None, None) if quiet.is_some() => {}
                 (sent @ None, looked) => {
-                    // The first look: the newest page, whatever there is yet.
+                    // The first look: the newest page, whatever there is yet, or only what the
+                    // phone lacks.
                     let looked = looked.unwrap_or_default();
                     let turns = looked.turns.unwrap_or_default();
-                    let all: std::collections::HashMap<String, conversation::Turn> = turns
-                        .iter()
-                        .cloned()
-                        .map(|turn| conversation::trimmed(turn).0)
-                        .map(|turn| (turn.id.clone(), turn))
-                        .collect();
-                    let newest = conversation::page(turns, None);
-                    *sent = Some(all);
-                    send(
-                        &server,
-                        client,
-                        &ToPhone::Chat {
+                    let trimmed: Vec<conversation::Turn> =
+                        turns.iter().cloned().map(|turn| conversation::trimmed(turn).0).collect();
+                    let newer = quiet
+                        .as_ref()
+                        .and_then(|quiet| quiet.since.as_deref())
+                        .and_then(|since| after(&trimmed, since));
+                    *sent = Some(trimmed.into_iter().map(|turn| (turn.id.clone(), turn)).collect());
+                    let message = if let Some(newer) = newer {
+                        ToPhone::ChatUpdate {
+                            pane: pane.clone(),
+                            turns: newer,
+                            model: looked.status.model.clone(),
+                            context: looked.status.context,
+                            agents: Some(looked.agents.clone()),
+                        }
+                    } else {
+                        let newest = conversation::page(turns, None);
+                        ToPhone::Chat {
                             pane: pane.clone(),
                             agent: agent_name(agent),
                             turns: newest.turns,
@@ -464,8 +506,11 @@ pub fn follow(
                             model: looked.status.model.clone(),
                             context: looked.status.context,
                             agents: looked.agents.clone(),
-                        },
-                    );
+                        }
+                    };
+                    if !muted {
+                        send(&server, client, &message);
+                    }
                     shown = (looked.status, looked.agents);
                 }
                 (Some(sent), Some(looked)) => {
@@ -481,7 +526,7 @@ pub fn follow(
                     }
                     let status = (looked.status != shown.0).then(|| looked.status.clone());
                     let agents = (looked.agents != shown.1).then(|| looked.agents.clone());
-                    if !updates.is_empty() || status.is_some() || agents.is_some() {
+                    if !muted && (!updates.is_empty() || status.is_some() || agents.is_some()) {
                         send(
                             &server,
                             client,
@@ -498,7 +543,7 @@ pub fn follow(
                 }
                 (Some(_), None) => {}
             }
-            cx.background_executor().timer(FOLLOW_EVERY).await;
+            cx.background_executor().timer(every).await;
         }
     })
 }
@@ -548,5 +593,43 @@ impl Watch {
             turns
         });
         Some(Looked { turns, status: crate::phone_agents::status_with(path, self.model.as_deref()), agents })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use akyba_core::phone::conversation::{self, Turn};
+
+    fn turns(count: usize) -> Vec<Turn> {
+        (0..count)
+            .map(|index| Turn {
+                id: format!("u{index}"),
+                who: "you",
+                text: format!("Turn {index}"),
+                at: None,
+                images: Vec::new(),
+                call: None,
+                agent: None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sends_only_the_turns_after_the_one_the_phone_has() {
+        let all = turns(5);
+        let since = all[2].id.clone();
+        let newer = super::after(&all, &since).expect("it has that turn");
+        assert_eq!(
+            newer.iter().map(|turn| turn.id.clone()).collect::<Vec<_>>(),
+            vec![all[3].id.clone(), all[4].id.clone()]
+        );
+        assert_eq!(super::after(&all, &all[4].id), Some(Vec::new()), "nothing new");
+    }
+
+    #[test]
+    fn sends_the_newest_page_instead_when_the_phone_is_far_behind_or_lost() {
+        let all = turns(conversation::PAGE + 5);
+        assert_eq!(super::after(&all, &all[0].id), None, "more than a page after it");
+        assert_eq!(super::after(&all, "a-turn-from-another-session"), None);
     }
 }

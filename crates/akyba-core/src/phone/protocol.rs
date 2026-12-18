@@ -177,6 +177,16 @@ pub enum FromPhone {
     /// Follows a pane's conversation live (`follow: true`): the newest page now, then each turn
     /// that's new or changed. `false`, or detaching the pane, stops it.
     Chat { pane: String, follow: bool },
+    /// Follows the conversations of the panes named, though they aren't open on the phone, so each
+    /// is there before it's opened: for each, what the phone lacks at once (the turns after
+    /// `since`, or the newest page as `chat`), then each turn that's new or changed as
+    /// `chat_update`. Sent again, it adds the panes it names; `follow: false` stops them all. Only
+    /// for a Mac whose `welcome` says `chats`.
+    Chats {
+        follow: bool,
+        #[serde(default)]
+        panes: Vec<ChatsPane>,
+    },
     /// A file the conversation names, to open: relative to the pane's worktree, or absolute.
     File {
         pane: String,
@@ -330,6 +340,17 @@ pub enum DiffScope {
     Branch,
 }
 
+/// A pane whose conversation a phone follows without having it open (`chats`), and the turn it
+/// has the conversation up to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatsPane {
+    pub pane: String,
+    /// The phone has every turn up to this one: only those after it are sent. Without it, or when
+    /// the conversation has no such turn, the newest page is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
+}
+
 /// What Akyba tells a phone.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -352,6 +373,9 @@ pub enum ToPhone {
         /// for a connection that's gone; left out by older Akybas, which drop it.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         pong: bool,
+        /// Whether it takes `chats`, following panes that aren't open; left out by older Akybas.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        chats: bool,
     },
     /// The person at the Mac allowed the phone: its token, to keep and show every time.
     Paired { token: String },
@@ -1191,6 +1215,25 @@ mod tests {
     }
 
     #[test]
+    fn reads_chats() {
+        let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
+        assert_eq!(
+            read(r#"{"type":"chats","follow":true,"panes":[{"pane":"1-2","since":"a4-0"},{"pane":"1-3"}]}"#),
+            Some(FromPhone::Chats {
+                follow: true,
+                panes: vec![
+                    ChatsPane { pane: "1-2".into(), since: Some("a4-0".into()) },
+                    ChatsPane { pane: "1-3".into(), since: None }
+                ]
+            })
+        );
+        assert_eq!(
+            read(r#"{"type":"chats","follow":false}"#),
+            Some(FromPhone::Chats { follow: false, panes: Vec::new() })
+        );
+    }
+
+    #[test]
     fn reads_what_phones_send() {
         let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
         assert_eq!(read(r#"{"type":"list"}"#), Some(FromPhone::List));
@@ -1366,7 +1409,8 @@ mod tests {
                 machine: None,
                 exact: false,
                 move_group: false,
-                pong: false
+                pong: false,
+                chats: false
             })
             .expect("serialises"),
             r#"{"type":"welcome","mac":"Studio"}"#
@@ -1377,10 +1421,11 @@ mod tests {
                 machine: None,
                 exact: false,
                 move_group: false,
-                pong: true
+                pong: true,
+                chats: true
             })
             .expect("serialises"),
-            r#"{"type":"welcome","mac":"Studio","pong":true}"#
+            r#"{"type":"welcome","mac":"Studio","pong":true,"chats":true}"#
         );
         let machine = super::super::stats::Machine {
             id: "a1b2c3d4e5f60718".into(),
@@ -1393,7 +1438,8 @@ mod tests {
                 machine: Some(machine),
                 exact: false,
                 move_group: false,
-                pong: false
+                pong: false,
+                chats: false
             })
             .expect("serialises"),
             r#"{"type":"welcome","mac":"Studio","machine":{"id":"a1b2c3d4e5f60718","model":"Mac mini","os":"macOS 26.1"}}"#

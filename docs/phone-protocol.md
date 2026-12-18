@@ -665,6 +665,33 @@ Following a pane whose agent hasn't started yet works: the page is empty, and tu
 there's a session. Earlier pages are still asked for with `conversation` and `before`. Answering
 and writing stay as they are: `choose` and `answer` for what `waiting` offers, `paste` to write.
 
+### Every pane's conversation
+
+So any pane opens at once, a phone can follow the conversations of panes it doesn't have open, when
+`welcome` says `"chats": true`:
+
+```json
+{
+  "type": "chats",
+  "follow": true,
+  "panes": [{ "pane": "4294967297-2", "since": "a4-0" }, { "pane": "4294967297-3" }]
+}
+```
+
+1. For each pane, in the order given (the first few at once, the next a moment later), what the
+   phone lacks: with `since`, the turn it has the conversation up to, a `chat_update` with the turns
+   after it (none when nothing's new), and `model`, `context` and `agents`; without `since`, or
+   when the conversation has no such turn or more than a page after it, the newest page as `chat`.
+2. Then, as for a followed pane, a `chat_update` with the turns that are new or changed, looked
+   for every second. While the phone follows the same pane with `chat`, that sends them instead.
+
+- A phone sends as `since` its newest turn, or the one before the oldest tool call it has still
+  `running`, so that call's result comes too. A pane with no session yet waits for one.
+- Sent again, `chats` adds the panes it names (a pane that came since); a pane that closes stops by
+  itself. `{"type":"chats","follow":false}`, or the connection closing, stops them all.
+- Older Akybas leave `chats` out of `welcome` and ignore the message; ask each pane's newest page
+  with `conversation` there.
+
 ## Model, context and subagents
 
 A Claude Code pane's model and how full its context is, as its status line shows them

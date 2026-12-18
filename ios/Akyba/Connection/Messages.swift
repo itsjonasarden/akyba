@@ -50,6 +50,9 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     case conversation(pane: String, before: String?, agent: String? = nil)
     /// Follows a pane's conversation as it grows, or stops.
     case chat(pane: String, follow: Bool)
+    /// Follows the conversations of panes that aren't open, each from the turn the phone has it up
+    /// to; or, with `follow` false, stops them all. Only to a Mac whose `welcome` said `chats`.
+    case chats(follow: Bool, panes: [ChatsPane])
     /// One file the conversation names, to open.
     case file(pane: String, path: String, offset: Int? = nil, length: Int? = nil)
     /// The slash commands a pane's agent knows.
@@ -88,11 +91,26 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     case here
 }
 
+/// A pane whose conversation the phone follows without having it open, and the turn it has the
+/// conversation up to: the Mac sends only what comes after it, or the newest page without one.
+nonisolated struct ChatsPane: Equatable, Sendable, Encodable {
+    let pane: String
+    let since: String?
+
+    private enum CodingKeys: String, CodingKey { case pane, since }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(pane, forKey: .pane)
+        try container.encodeIfPresent(since, forKey: .since)
+    }
+}
+
 nonisolated extension PhoneMessage: Encodable {
     private enum Keys: String, CodingKey {
         case type, token, name, pane, cols, rows, text, allow, check, repo, agent
         case submit, group, number, on, account, to
-        case device, activity, key, scope, path, before, code, follow, udid, watch, width, id, upload, uploads, mime, size, insert, sha256, offset, length
+        case device, activity, key, scope, path, before, code, follow, udid, watch, width, id, upload, uploads, mime, size, insert, sha256, offset, length, panes
         case activityStart = "activity_start"
     }
 
@@ -220,6 +238,10 @@ nonisolated extension PhoneMessage: Encodable {
             try container.encode("chat", forKey: .type)
             try container.encode(pane, forKey: .pane)
             try container.encode(follow, forKey: .follow)
+        case .chats(let follow, let panes):
+            try container.encode("chats", forKey: .type)
+            try container.encode(follow, forKey: .follow)
+            if !panes.isEmpty { try container.encode(panes, forKey: .panes) }
         case .file(let pane, let path, let offset, let length):
             try container.encode("file", forKey: .type)
             try container.encode(pane, forKey: .pane)
@@ -298,8 +320,8 @@ nonisolated enum MacMessage: Equatable, Sendable {
     /// The Mac's name, and which machine it is when it says.
     /// `movesGroups`: the Mac takes `move_group`; older ones don't say, and their groups stay put.
     /// `answersPings`: the Mac answers a ping (`pong`), so one left unanswered means the connection
-    /// is gone; older ones drop pings.
-    case welcome(mac: String, machine: Machine? = nil, movesGroups: Bool = false, answersPings: Bool = false)
+    /// is gone; older ones drop pings. `followsChats`: it takes `chats`.
+    case welcome(mac: String, machine: Machine? = nil, movesGroups: Bool = false, answersPings: Bool = false, followsChats: Bool = false)
     case paired(token: String)
     case refused
     case unpaired
@@ -342,7 +364,7 @@ nonisolated extension MacMessage: Decodable {
         case type, mac, token, repos, panes, pane, cols, rows, yours, message, agents, machine, accounts
         case defaultAgent = "default_agent"
         case moveGroup = "move_group"
-        case pong
+        case pong, chats
     }
 
     init(from decoder: Decoder) throws {
@@ -351,7 +373,8 @@ nonisolated extension MacMessage: Decodable {
         case "welcome":
             self = .welcome(mac: try container.decode(String.self, forKey: .mac), machine: try? container.decodeIfPresent(Machine.self, forKey: .machine),
                             movesGroups: (try? container.decodeIfPresent(Bool.self, forKey: .moveGroup)) ?? false,
-                            answersPings: (try? container.decodeIfPresent(Bool.self, forKey: .pong)) ?? false)
+                            answersPings: (try? container.decodeIfPresent(Bool.self, forKey: .pong)) ?? false,
+                            followsChats: (try? container.decodeIfPresent(Bool.self, forKey: .chats)) ?? false)
         case "paired":
             self = .paired(token: try container.decode(String.self, forKey: .token))
         case "refused":

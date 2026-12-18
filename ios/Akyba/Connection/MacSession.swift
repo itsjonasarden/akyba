@@ -122,8 +122,15 @@ final class MacSession {
     /// Panes whose newest page is to be asked for ahead of opening, in turn, and those asked.
     @ObservationIgnored private var ahead: [String] = []
     @ObservationIgnored private var askedAhead: Set<String> = []
-    /// Whether this connection has listed what to ask for ahead.
+    /// Whether this connection has listed what to ask for ahead, and has asked.
     @ObservationIgnored private var lookedAhead = false
+    @ObservationIgnored private var aheadReady = false
+    /// The panes read ahead or followed on this connection, so a pane that comes later is too.
+    @ObservationIgnored private var aheadSeen: Set<String> = []
+    /// Whether the Mac takes `chats`: then every pane's conversation is followed, not only read once.
+    @ObservationIgnored private var followsChats = false
+    /// Panes whose conversation grew since it was last kept on the phone.
+    @ObservationIgnored private var unsaved: Set<String> = []
     /// What the cache held for this Mac when the session started, by pane, until the Mac lists its
     /// panes and the ones still there show it (`adoptKept`).
     @ObservationIgnored private var cached: [String: ConversationCache.Entry] = [:]
@@ -323,15 +330,18 @@ final class MacSession {
 
     private func handle(_ message: MacMessage) {
         switch message {
-        case .welcome(let name, let machine, let movesGroups, let answersPings):
+        case .welcome(let name, let machine, let movesGroups, let answersPings, let followsChats):
             macName = name
             self.movesGroups = movesGroups
+            self.followsChats = followsChats
             if answersPings, let socket { Task { await socket.answersPings() } }
             named?(name)
             self.machine = machine
             status = .connected
             Timing.connected()
             lookedAhead = false
+            aheadReady = false
+            aheadSeen = []
             ahead = []
             askedAhead = []
             if statsWatchers > 0 { send(.stats(watch: true)) }
@@ -371,9 +381,12 @@ final class MacSession {
                 Task { [weak self, cache, id = mac.id] in
                     let recent = await cache.recent(of: id)
                     guard let self else { return }
-                    self.ahead = MacSession.readAhead(self.panes, recent: recent)
-                    self.askAhead()
+                    self.aheadReady = true
+                    self.readAhead(MacSession.readAhead(self.panes, recent: recent))
                 }
+            } else if aheadReady {
+                // Panes that came since, as they come.
+                readAhead(MacSession.readAhead(panes, recent: []))
             }
             #if DEBUG
             if let forced = Scripted.defaultAgent { self.defaultAgent = forced }
@@ -419,7 +432,7 @@ final class MacSession {
                 keep(page)
                 guard !(ahead && following.contains(page.pane)) else { return }
                 conversations[page.pane] = MacSession.merged(conversations[page.pane], with: page, keepingLive: true)
-                Timing.turnsShown(fresh: true)
+                if following.contains(page.pane) { Timing.turnsShown(fresh: true) }
                 return
             }
             var joined = MacSession.joined(conversations[page.pane], before: page)
@@ -430,12 +443,16 @@ final class MacSession {
             }
             conversations[page.pane] = joined
         case .chat(let page):
+            // A followed pane's page, or one the Mac sends for a pane that isn't open (`chats`).
             conversations[page.pane] = MacSession.merged(conversations[page.pane], with: page)
             keep(page)
-            Timing.turnsShown(fresh: true)
+            if following.contains(page.pane) { Timing.turnsShown(fresh: true) }
         case .chatUpdate(let pane, let turns, let agents, let model, let context):
             if var known = conversations[pane] {
-                if !turns.isEmpty { known = known.upserting(turns) }
+                if !turns.isEmpty {
+                    known = known.upserting(turns)
+                    unsaved.insert(pane)
+                }
                 if let agents { known.agents = agents }
                 if let model { known.model = model }
                 if let context { known.context = context }
@@ -517,6 +534,28 @@ final class MacSession {
         return order.filter { seen.insert($0).inserted }
     }
 
+    /// Has the conversations of these panes on the phone before they're opened, in this order: a Mac
+    /// that takes `chats` follows them all, sending each what the phone lacks and then what's new;
+    /// an older one is asked for each pane's newest page.
+    private func readAhead(_ order: [String]) {
+        let fresh = order.filter { aheadSeen.insert($0).inserted }
+        guard !fresh.isEmpty else { return }
+        guard followsChats else {
+            ahead += fresh
+            return askAhead()
+        }
+        send(.chats(follow: true, panes: fresh.map { ChatsPane(pane: $0, since: conversations[$0].flatMap(MacSession.since)) }))
+    }
+
+    /// The turn the phone has a conversation up to, for the Mac to send only what comes after it:
+    /// the newest, or the one before the oldest tool call still running, whose result is yet to
+    /// come. Nil, for the newest page instead, when there's nothing to go on.
+    nonisolated static func since(_ conversation: Conversation) -> String? {
+        let turns = conversation.turns
+        guard let running = turns.firstIndex(where: { $0.status == .running }) else { return turns.last?.id }
+        return running > 0 ? turns[running - 1].id : nil
+    }
+
     /// Asks for the next pages ahead, a few at a time (`Constants.aheadAtOnce`), so the Mac reads
     /// only a few transcripts at once and a pane opened meanwhile isn't kept waiting behind them; a
     /// pane that's open has its own.
@@ -574,6 +613,7 @@ final class MacSession {
         following.remove(pane)
         // As it is now, with what came since its page.
         if let shown = conversations[pane] { keep(shown) }
+        unsaved.remove(pane)
         send(.chat(pane: pane, follow: false))
     }
 
@@ -761,9 +801,14 @@ final class MacSession {
         send(.registerPush(device: device, activity: activity, activityStart: activityStart, key: key?.base64EncodedString()))
     }
 
-    /// The app went to the background: the Mac pushes to it from now on.
+    /// The app went to the background: the Mac pushes to it from now on. What came for panes that
+    /// aren't open is kept, for the next launch to start from.
     func away() {
         send(.away)
+        for pane in unsaved {
+            if let conversation = conversations[pane] { keep(conversation) }
+        }
+        unsaved = []
     }
 
     func here() {

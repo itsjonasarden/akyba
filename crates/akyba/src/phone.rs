@@ -382,7 +382,8 @@ fn serve(cx: &mut App) -> Status {
         last_list: RefCell::default(),
         away: RefCell::default(),
         pushes: RefCell::default(),
-        follows: RefCell::default(),
+        follows: Rc::default(),
+        quiet: RefCell::default(),
         simulators: RefCell::default(),
         controls: RefCell::default(),
         uploads: RefCell::default(),
@@ -539,6 +540,9 @@ pub struct Asking {
     pub at: i64,
 }
 
+/// Conversations followed for phones, by phone and pane; dropping one stops it.
+type Follows = HashMap<(ClientId, String), Task<()>>;
+
 /// The server, the phones on it, and who watches what.
 struct Phones {
     server: Rc<Server>,
@@ -567,7 +571,10 @@ struct Phones {
     /// What pushes need to remember between looks.
     pushes: RefCell<Pushes>,
     /// The conversations phones follow live, by phone and pane; dropping one stops it.
-    follows: RefCell<HashMap<(ClientId, String), Task<()>>>,
+    follows: Rc<RefCell<Follows>>,
+    /// The conversations phones follow without having their panes open (`chats`), by phone and
+    /// pane; quiet while the phone follows the same pane in `follows`. Dropping one stops it.
+    quiet: RefCell<HashMap<(ClientId, String), Task<()>>>,
     /// The simulators phones watch, by phone and simulator; dropping one stops its frames.
     simulators: RefCell<HashMap<(ClientId, String), Task<()>>>,
     /// Files coming from phones, by phone and upload; dropping one stops it.
@@ -651,6 +658,7 @@ impl Phones {
         tell_settings(cx);
         self.watching.borrow_mut().retain(|(phone, _)| *phone != client);
         self.follows.borrow_mut().retain(|(phone, _), _| *phone != client);
+        self.quiet.borrow_mut().retain(|(phone, _), _| *phone != client);
         self.simulators.borrow_mut().retain(|(phone, _), _| *phone != client);
         self.uploads.borrow_mut().retain(|(phone, _), _| *phone != client);
         self.watch_stats(client, false, cx);
@@ -742,7 +750,14 @@ impl Phones {
         });
         self.send(
             client,
-            &ToPhone::Welcome { mac: self.mac.clone(), machine, exact: true, move_group: true, pong: true },
+            &ToPhone::Welcome {
+                mac: self.mac.clone(),
+                machine,
+                exact: true,
+                move_group: true,
+                pong: true,
+                chats: true,
+            },
         );
         if let Some(json) = list_json(cx) {
             self.server.send_text(client, json);
@@ -1154,6 +1169,7 @@ impl Phones {
                 crate::phone_data::diff(Rc::clone(&self.server), client, pane, folder, path, scope, cx);
             }
             FromPhone::Chat { pane, follow } => self.follow_chat(client, pane, follow, cx),
+            FromPhone::Chats { follow, panes } => self.follow_chats(client, follow, panes, cx),
             FromPhone::Simulators => crate::phone_sim::simulators(Rc::clone(&self.server), client, cx),
             FromPhone::Sim { udid, watch, width } => self.watch_simulator(client, udid, watch, width, cx),
             FromPhone::SimInput { udid, input } => self.touch_simulator(client, udid, &input, cx),
@@ -1421,9 +1437,44 @@ impl Phones {
             pane,
             agent,
             move |cx| reading(&looked_up, cx).1,
+            None,
             cx,
         );
         self.follows.borrow_mut().insert(key, task);
+    }
+
+    /// Follows the conversations of the panes a phone names without their panes being open there
+    /// (`chats`), each sending what the phone lacks and then what's new; or stops them all. The
+    /// first looks are spread out, a few at a time, in the phone's order.
+    fn follow_chats(&self, client: ClientId, follow: bool, panes: Vec<protocol::ChatsPane>, cx: &mut App) {
+        /// Panes looked at together, and the wait before the next few.
+        const AT_ONCE: usize = 3;
+        const APART: Duration = Duration::from_millis(250);
+        if !follow {
+            self.quiet.borrow_mut().retain(|(phone, _), _| *phone != client);
+            return;
+        }
+        for (index, protocol::ChatsPane { pane, since }) in panes.into_iter().enumerate() {
+            let Some(agent) = find(&pane, cx).and_then(|(_, _, found)| found.agent) else { continue };
+            let key = (client, pane.clone());
+            let (follows, open) = (Rc::clone(&self.follows), key.clone());
+            let quiet = crate::phone_data::Quiet {
+                since,
+                after: APART * u32::try_from(index / AT_ONCE).unwrap_or(u32::MAX),
+                muted: Box::new(move |_| follows.borrow().contains_key(&open)),
+            };
+            let looked_up = pane.clone();
+            let task = crate::phone_data::follow(
+                Rc::clone(&self.server),
+                client,
+                pane,
+                Some(agent),
+                move |cx| reading(&looked_up, cx).1,
+                Some(quiet),
+                cx,
+            );
+            self.quiet.borrow_mut().insert(key, task);
+        }
     }
 
     /// Keeps where a phone's pushes go. Each field given replaces the one kept; an empty one is
@@ -1590,6 +1641,16 @@ impl Phones {
             self.server.send_text(*client, json.clone());
         }
         *self.last_list.borrow_mut() = Some(json);
+        // A pane that closed is followed no more.
+        if !self.quiet.borrow().is_empty() {
+            let open: HashSet<String> = workspace::all()
+                .into_iter()
+                .flat_map(|(window, workspace)| {
+                    workspace.read(cx).phone_panes(cx).into_iter().map(move |pane| pane_id(window, pane.tab))
+                })
+                .collect();
+            self.quiet.borrow_mut().retain(|(_, pane), _| open.contains(pane));
+        }
     }
 
     /// Sizes the pane for a phone: the program redraws for it, and the Mac shows it at that size.
