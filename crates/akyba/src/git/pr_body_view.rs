@@ -44,7 +44,7 @@ impl PrBodyView {
         let template = pr_body::template(&checkout);
         let reading = checkout.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let body = cx.background_spawn(async move { crate::github::pr_body(&reading, number) }).await;
+            let body = cx.background_spawn(async move { crate::git::github::pr_body(&reading, number) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // An empty description starts from the template, as GitHub's own form does.
                 let start = match body.filter(|body| !body.trim().is_empty()) {
@@ -67,7 +67,8 @@ impl PrBodyView {
         self.said = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let done = cx.background_spawn(async move { crate::github::set_pr_body(&checkout, number, &body) }).await;
+            let done =
+                cx.background_spawn(async move { crate::git::github::set_pr_body(&checkout, number, &body) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.saving = false;
                 this.said = Some(done.map(|()| format!("Saved to #{number} on GitHub.")));

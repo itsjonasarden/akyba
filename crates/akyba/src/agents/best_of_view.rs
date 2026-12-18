@@ -314,7 +314,7 @@ impl CompareView {
                             .text_color(theme::color(color::INK))
                             .child(file.path.clone()),
                     )
-                    .child(crate::changes_view::stats(file.added, file.removed))
+                    .child(crate::git::changes_view::stats(file.added, file.removed))
                     .on_click(move |_, window, cx| {
                         // Another Mac's attempt's files stay there.
                         if !linked {
@@ -404,7 +404,7 @@ impl CompareView {
                     .flex()
                     .items_center()
                     .gap(len(space::SPACE_2))
-                    .child(crate::changes_view::stats(outcome.added(), outcome.removed()))
+                    .child(crate::git::changes_view::stats(outcome.added(), outcome.removed()))
                     .child(div().text_scale(text::META).text_color(theme::color(color::INK_MUTED)).child(summary)),
             )
             .child(list)

@@ -240,7 +240,7 @@ fn your_device(index: usize, device: &Device) -> Row {
 /// What the page shows now.
 fn page(on: bool, cx: &App) -> Page {
     let state = cx.try_global::<PhoneState>();
-    let now = crate::worktrees_view::now();
+    let now = crate::git::worktrees_view::now();
     let allowed: Vec<Device> = state
         .map(PhoneState::allowed)
         .unwrap_or_default()

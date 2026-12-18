@@ -403,7 +403,7 @@ fn job_rows(width: f32, cx: &gpui_kit::App) -> impl IntoElement {
     let cancel = |line: Line| line.quiet("job-row-cancel", "Cancel", |_, _| {});
     let code = |copied| {
         cancel(Line::new(GITHUB, "Enter this code on GitHub. It continues by itself."))
-            .code("4F7K-92QX", crate::github_sign_in::code_button(copied, cx))
+            .code("4F7K-92QX", crate::git::github_sign_in::code_button(copied, cx))
     };
     let log = ["Downloading Antigravity 1.4.2", "Checking the download", "The download is damaged."].map(str::to_owned);
     let failed = |words: &'static str, log: &'static str| {

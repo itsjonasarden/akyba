@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use crate::agents::agent_setup::AgentJobs;
 use crate::chrome;
-use crate::github_sign_in::{GitHubSignIn, SignedIn};
+use crate::git::github_sign_in::{GitHubSignIn, SignedIn};
 use crate::keymap::{self, SHORTCUTS, Shortcut};
 use crate::settings::{AgentCommands, AppearanceSetting, Settings, TEXT_SIZES};
 use crate::theme::TypeScale as _;

@@ -496,7 +496,7 @@ pub(crate) fn read_rows(repo: &Path, pane_folders: &[PathBuf]) -> Vec<Row> {
     let base = worktrees::default_branch(repo);
     let (programs, pull_requests, details) = std::thread::scope(|scope| {
         let programs = scope.spawn(|| worktrees::programs_in(&folders));
-        let pull_requests = scope.spawn(|| crate::github::pull_requests_by_branch(repo));
+        let pull_requests = scope.spawn(|| crate::git::github::pull_requests_by_branch(repo));
         let mut details = Vec::with_capacity(list.len());
         for chunk in list.chunks(8) {
             let reading: Vec<_> =

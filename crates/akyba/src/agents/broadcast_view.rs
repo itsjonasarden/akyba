@@ -155,7 +155,7 @@ impl BroadcastView {
             .px(len(space::SPACE_2))
             .py(len(space::SPACE_1))
             .rounded(theme::corner(radius::RADIUS_SM))
-            .child(crate::changes_view::checkbox(
+            .child(crate::git::changes_view::checkbox(
                 ("broadcast-check", index),
                 if picked { Staged::Yes } else { Staged::No },
             ))

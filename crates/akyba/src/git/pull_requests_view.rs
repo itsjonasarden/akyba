@@ -78,8 +78,8 @@ impl PullRequestsView {
             // A repo with no remote on GitHub has no pull requests to ask for: its section hides.
             let found = cx
                 .background_spawn(async move {
-                    crate::github::has_github_remote(&asked)
-                        .then(|| crate::github::open_pull_requests(&asked))
+                    crate::git::github::has_github_remote(&asked)
+                        .then(|| crate::git::github::open_pull_requests(&asked))
                         .flatten()
                 })
                 .await;
@@ -232,7 +232,7 @@ fn ago(seconds: i64) -> String {
     match seconds {
         ..3_600 => format!("{} min ago", (seconds / 60).max(1)),
         3_600..86_400 => format!("{} h ago", seconds / 3_600),
-        _ => crate::worktrees_view::ago(seconds),
+        _ => crate::git::worktrees_view::ago(seconds),
     }
 }
 

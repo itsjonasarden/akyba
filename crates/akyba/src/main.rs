@@ -4,19 +4,14 @@ mod agents;
 mod app_view;
 mod assets;
 mod bonjour;
-mod changes_view;
 mod chrome;
-mod cleanup_view;
 mod clickup;
-mod clone_view;
 mod dock;
 mod editor_view;
 mod files_view;
 mod gallery_view;
-mod github;
-mod github_sign_in;
+mod git;
 mod help;
-mod history_view;
 mod jira;
 mod keymap;
 mod languages;
@@ -41,13 +36,10 @@ mod phone_files;
 mod phone_sim;
 mod phone_upload;
 mod pictures_view;
-mod pr_body_view;
 mod preview_view;
 mod problems_view;
-mod pull_requests_view;
 mod quiet_job;
 mod references_view;
-mod review_comments;
 mod schema_view;
 mod session;
 mod settings;
@@ -66,7 +58,6 @@ mod tracker;
 mod unsaved;
 mod updates;
 mod workspace;
-mod worktrees_view;
 
 use std::borrow::Cow;
 
@@ -131,7 +122,7 @@ fn bind_keys(cx: &mut App) {
     ticket_picker::bind_keys(cx);
     editor_view::bind_keys(cx);
     files_view::bind_keys(cx);
-    changes_view::bind_keys(cx);
+    git::changes_view::bind_keys(cx);
     // Copy, paste and quit are macOS's own and stay where they are; the rest the user can change.
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),

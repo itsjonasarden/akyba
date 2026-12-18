@@ -372,7 +372,7 @@ impl Workspace {
         }
         cx.background_spawn(async move {
             for worktree in &others {
-                let _ = crate::worktrees_view::archive_now(&repo, worktree);
+                let _ = crate::git::worktrees_view::archive_now(&repo, worktree);
             }
         })
         .detach();

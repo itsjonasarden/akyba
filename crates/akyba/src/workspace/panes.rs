@@ -13,7 +13,7 @@ impl Workspace {
         let mut furnish = None;
         if let Some(agent) = agent {
             self.started.insert(tab, agent);
-            self.started_at.insert(tab, crate::worktrees_view::now());
+            self.started_at.insert(tab, crate::git::worktrees_view::now());
             // On the account the pane was opened for, already in its shell's environment; in a
             // pane Akyba didn't open for it, on the account New agent picked or the agent's
             // default, set for this command alone. The folder is made ready first, off the main
@@ -656,7 +656,7 @@ impl Workspace {
                         if let Some(agent) = program.as_deref().and_then(Agent::of_program) {
                             this.started.insert(tab, agent);
                             // Typed by hand a moment ago, at most.
-                            this.started_at.insert(tab, crate::worktrees_view::now() - 60);
+                            this.started_at.insert(tab, crate::git::worktrees_view::now() - 60);
                             this.read_codex_title(tab, cx);
                         }
                     });

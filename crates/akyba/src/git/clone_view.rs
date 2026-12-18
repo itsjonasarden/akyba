@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 
 use crate::chrome;
-use crate::github_sign_in::{GitHubSignIn, SignedIn};
+use crate::git::github_sign_in::{GitHubSignIn, SignedIn};
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 
@@ -211,7 +211,7 @@ impl CloneView {
         cx.spawn(async move |this, cx| {
             let mut all: Vec<Repo> = Vec::new();
             for page in 1..=github_repos::PAGES {
-                let read = cx.background_spawn(async move { crate::github::repositories(page) }).await;
+                let read = cx.background_spawn(async move { crate::git::github::repositories(page) }).await;
                 let (listing, more) = match read {
                     Ok(repos) => {
                         let more = repos.len() >= github_repos::PAGE && page < github_repos::PAGES;
@@ -263,7 +263,7 @@ impl CloneView {
             let into = target.clone();
             let cloned = cx
                 .background_spawn(async move {
-                    crate::github::clone(&full, &into, |percent| {
+                    crate::git::github::clone(&full, &into, |percent| {
                         let _ = far.try_send(percent);
                     })
                 })

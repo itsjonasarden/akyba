@@ -133,7 +133,7 @@ pub fn run_routine(routine: Routine, due: i64, cx: &mut App) -> Option<(AnyWindo
         opened
     };
     let started = opened.is_some();
-    let now = crate::worktrees_view::now();
+    let now = crate::git::worktrees_view::now();
     cx.background_spawn(async move {
         change_book(|book| {
             if started {
@@ -829,7 +829,7 @@ impl RoutinesView {
                     // busy with the click until it's done.
                     let run = run.clone();
                     cx.defer(move |cx| {
-                        let _ = run_routine(run, crate::worktrees_view::now(), cx);
+                        let _ = run_routine(run, crate::git::worktrees_view::now(), cx);
                     });
                 }))
                 .child(self.render_menu(routine, cx));
@@ -847,7 +847,7 @@ impl RoutinesView {
             Some(Selected::Automation(id)) => self.routine(id).cloned(),
             _ => None,
         };
-        let now = crate::worktrees_view::now();
+        let now = crate::git::worktrees_view::now();
         let header = self.render_header(routine.as_ref(), cx);
         let mut rows = div().flex().flex_col().gap(len(space::SPACE_1));
         rows = rows.child(slab("What the agent is asked", None, Textarea::new(&self.prompt).into_any_element(), true));

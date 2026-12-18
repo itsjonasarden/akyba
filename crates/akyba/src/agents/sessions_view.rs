@@ -312,7 +312,7 @@ fn when(modified: std::time::SystemTime) -> String {
         ..60 => "just now".to_owned(),
         60..3_600 => format!("{} min ago", seconds / 60),
         3_600..86_400 => format!("{} h ago", seconds / 3_600),
-        _ => crate::worktrees_view::ago(seconds),
+        _ => crate::git::worktrees_view::ago(seconds),
     }
 }
 

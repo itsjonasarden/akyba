@@ -118,9 +118,10 @@ impl Kind {
         match self {
             Self::ClickUp => crate::clickup::token().map(|token| Arc::new(crate::clickup::ClickUp { token }) as _),
             // Signed in with gh is connected; nothing of Akyba's is saved.
-            Self::GitHub => {
-                crate::github::GitHubIssues.account().is_ok().then(|| Arc::new(crate::github::GitHubIssues) as _)
-            }
+            Self::GitHub => crate::git::github::GitHubIssues
+                .account()
+                .is_ok()
+                .then(|| Arc::new(crate::git::github::GitHubIssues) as _),
             Self::Jira => crate::jira::saved().map(|jira| Arc::new(jira) as _),
             Self::Linear => crate::linear::saved().map(|linear| Arc::new(linear) as _),
             Self::None | Self::MadeUp => None,

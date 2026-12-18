@@ -138,7 +138,7 @@ pub struct Allowed {
 impl PhoneState {
     /// The pairing code to show now, made when first asked and again once used or expired.
     pub fn pairing_code(&self) -> Option<String> {
-        self.code.borrow_mut().current(crate::worktrees_view::now()).map(str::to_owned)
+        self.code.borrow_mut().current(crate::git::worktrees_view::now()).map(str::to_owned)
     }
 
     /// The link the QR code in Settings holds, while phones can reach this Mac on the tailnet.
@@ -408,7 +408,7 @@ fn serve(cx: &mut App) -> Status {
                 listing.push_tick(cx);
                 listing.advertise(cx);
                 // A QR code showing an expired code is drawn again, with the next one.
-                if listing.code.borrow_mut().expire(crate::worktrees_view::now()) {
+                if listing.code.borrow_mut().expire(crate::git::worktrees_view::now()) {
                     cx.refresh_windows();
                 }
             });
@@ -704,7 +704,7 @@ impl Phones {
         {
             let mut devices = self.devices.borrow_mut();
             let Some(device) = devices.device_mut(device) else { return };
-            device.last_here = Some(crate::worktrees_view::now());
+            device.last_here = Some(crate::git::worktrees_view::now());
         }
         save_devices(&self.devices.borrow(), cx);
     }
@@ -903,7 +903,7 @@ impl Phones {
         }
         // The code from Settings' QR code is the person at the Mac saying yes ahead of time. A wrong
         // or old one asks as usual, and the phone isn't told why.
-        if code.is_some_and(|code| self.code.borrow_mut().redeem(code, crate::worktrees_view::now())) {
+        if code.is_some_and(|code| self.code.borrow_mut().redeem(code, crate::git::worktrees_view::now())) {
             return self.allow(client, &pairing::clean_name(name), kind, cx);
         }
         if self.asking.borrow().is_some() {
@@ -918,7 +918,7 @@ impl Phones {
             return self.send(client, &ToPhone::Failed { message: "Akyba has no window open to ask in.".into() });
         };
         self.question.set(Some(question));
-        *self.asking.borrow_mut() = Some(Asking { client, name, kind, at: crate::worktrees_view::now() });
+        *self.asking.borrow_mut() = Some(Asking { client, name, kind, at: crate::git::worktrees_view::now() });
         tell_settings(cx);
         spike_answer(client, cx);
     }
@@ -969,7 +969,7 @@ impl Phones {
 
     /// Allows a phone: its token, kept as a hash; Settings lists it; it's welcomed.
     fn allow(&self, client: ClientId, name: &str, kind: pairing::DeviceKind, cx: &mut App) {
-        let now = crate::worktrees_view::now();
+        let now = crate::git::worktrees_view::now();
         let token = self.devices.borrow_mut().allow(name, kind, now);
         let Some(token) = token else {
             return self
@@ -1779,7 +1779,8 @@ fn list_json(cx: &App) -> Option<String> {
                     .map(|(key, name)| protocol::GroupRow { id: key.to_string_lossy().into_owned(), name })
                     .collect();
                 // The phone hides a repo's pull requests too when it isn't on GitHub.
-                let pull_requests = crate::github::known_ready() && crate::github::on_github(repo) != Some(false);
+                let pull_requests =
+                    crate::git::github::known_ready() && crate::git::github::on_github(repo) != Some(false);
                 repos.push(protocol::Repo { id, name, tracker, groups, pull_requests });
             }
         }
@@ -2079,7 +2080,7 @@ fn holding_group(group: &Path, cx: &App) -> Option<(AnyWindowHandle, Entity<Work
 /// Reads a repo's open pull requests off the main thread and sends them, each with the pane
 /// already on it.
 fn pull_requests(server: Rc<Server>, client: ClientId, repo: String, cx: &mut App) {
-    if !crate::github::known_ready() {
+    if !crate::git::github::known_ready() {
         let error =
             Some("To see pull requests, sign in to GitHub on the Mac, in Akyba's Settings → Integrations.".to_owned());
         send_json(&server, client, &ToPhone::PullRequests { repo, items: Vec::new(), error });
@@ -2087,7 +2088,7 @@ fn pull_requests(server: Rc<Server>, client: ClientId, repo: String, cx: &mut Ap
     }
     let root = PathBuf::from(&repo);
     cx.spawn(async move |cx| {
-        let listed = cx.background_spawn(async move { crate::github::open_pull_requests(&root) }).await;
+        let listed = cx.background_spawn(async move { crate::git::github::open_pull_requests(&root) }).await;
         cx.update(|cx| {
             let Some(listed) = listed else {
                 let error = Some("GitHub didn't answer.".to_owned());
@@ -2140,7 +2141,7 @@ fn automations(server: Rc<Server>, client: ClientId, pause: Option<(String, bool
 
 /// The automations as a phone lists them, each with its newest run and the pane that run opened.
 fn automation_rows(book: &akyba_core::agents::routines::Book, cx: &App) -> Vec<protocol::AutomationRow> {
-    let now = crate::worktrees_view::now();
+    let now = crate::git::worktrees_view::now();
     let open = workspace::all();
     book.routines
         .iter()
@@ -2176,7 +2177,7 @@ fn run_automation(server: Rc<Server>, client: ClientId, id: String, cx: &mut App
             let message = match book.routine(&id).cloned() {
                 None => ToPhone::Failed { message: "That automation isn't there any more.".into() },
                 Some(routine) => {
-                    match crate::agents::routines_view::run_routine(routine, crate::worktrees_view::now(), cx) {
+                    match crate::agents::routines_view::run_routine(routine, crate::git::worktrees_view::now(), cx) {
                         Some((window, tab)) => ToPhone::Opened { pane: pane_id(window, tab) },
                         None => ToPhone::Failed { message: "Akyba has no window open to run it in.".into() },
                     }
@@ -2203,7 +2204,7 @@ fn start_pull_request(
     cx.spawn(async move |cx| {
         let listed = {
             let root = root.clone();
-            cx.background_spawn(async move { crate::github::open_pull_requests(&root) }).await
+            cx.background_spawn(async move { crate::git::github::open_pull_requests(&root) }).await
         };
         cx.update(|cx| {
             let failed = |message: &str| ToPhone::Failed { message: message.to_owned() };

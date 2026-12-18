@@ -45,13 +45,13 @@ use gpui_kit::{
     Task, Window, actions, div, point, prelude::FluentBuilder as _, px, relative,
 };
 
-use crate::changes_view::{ChangesEvent, ChangesView};
 use crate::chrome;
 use crate::clickup;
 use crate::editor_view::{CloseFile, EditorView};
 use crate::files_view::{FilesEvent, FilesView};
+use crate::git::changes_view::{ChangesEvent, ChangesView};
+use crate::git::review_comments::{SendToAgent, Touched};
 use crate::menu;
-use crate::review_comments::{SendToAgent, Touched};
 use crate::session::{self, SavedGrid, SavedGroup, SavedPage, SavedTab};
 use crate::settings::{self, AppearanceSetting, Panels, Settings};
 use crate::status_bar::StatusBar;
@@ -60,7 +60,7 @@ use crate::theme::{self, len};
 use crate::tickets_view::TicketsView;
 use crate::tracker;
 use crate::unsaved::{self, Unsaved};
-use crate::{dock, github, menu_bar, notify, palette, settings_view, ticket_picker};
+use crate::{dock, git::github, menu_bar, notify, palette, settings_view, ticket_picker};
 use akyba_core::tracker::linked_actions::{self, Meant};
 use akyba_design::icon;
 use akyba_design::text;
@@ -762,7 +762,7 @@ pub struct Workspace {
     /// Where a right click on the repo's tab or on Files opened the repo's actions.
     repo_menu_at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
     /// The Pull requests section, made once gh is known to be signed in, for the repo selected then.
-    pull_requests_view: Option<Entity<crate::pull_requests_view::PullRequestsView>>,
+    pull_requests_view: Option<Entity<crate::git::pull_requests_view::PullRequestsView>>,
     /// A linked Mac's repo showing in place of this Mac's, by the machine's key and the repo's id
     /// there (Machines).
     remote: Option<(u64, String)>,
@@ -791,7 +791,7 @@ struct LinkedRoot {
     files: Entity<FilesView>,
     changes: Entity<ChangesView>,
     editor: Entity<EditorView>,
-    pull_requests: Entity<crate::pull_requests_view::PullRequestsView>,
+    pull_requests: Entity<crate::git::pull_requests_view::PullRequestsView>,
     /// The branch checked out there, once its git state has said.
     branch: Option<String>,
     _events: [Subscription; 5],

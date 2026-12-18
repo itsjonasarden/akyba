@@ -866,7 +866,7 @@ impl Workspace {
         let counted = cx.observe_in(&editor, window, |this, _, window, cx| this.count_unsaved(window, cx));
         let workspace = cx.weak_entity();
         let pull_requests =
-            cx.new(|cx| crate::pull_requests_view::PullRequestsView::linked(workspace, machine, root, cx));
+            cx.new(|cx| crate::git::pull_requests_view::PullRequestsView::linked(workspace, machine, root, cx));
         let heard = crate::machines::listen(machine, root, cx);
         let of = root.to_owned();
         let news = cx.spawn_in(window, async move |this, cx| {

@@ -8,7 +8,7 @@ impl Workspace {
     pub(super) fn render_pull_requests_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         // Hidden while `gh` isn't signed in, and for a repo with no remote on GitHub.
         let view = self.pull_requests_view.clone().filter(|view| {
-            crate::github::known_ready() && crate::github::on_github(&view.read(cx).repo) != Some(false)
+            crate::git::github::known_ready() && crate::git::github::on_github(&view.read(cx).repo) != Some(false)
         })?;
         Some(self.pull_requests_section(view, cx))
     }
@@ -16,7 +16,7 @@ impl Workspace {
     /// The Pull requests section around a list: this Mac's repo's, or a linked Mac's.
     pub(super) fn pull_requests_section(
         &self,
-        view: Entity<crate::pull_requests_view::PullRequestsView>,
+        view: Entity<crate::git::pull_requests_view::PullRequestsView>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let count = view.read(cx).count();
@@ -111,14 +111,14 @@ impl Workspace {
     /// Makes the Pull requests tab again when it shows another repo's (or none yet).
     pub(super) fn refresh_pull_requests_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Made as soon as gh is known to be signed in, so the tab's count shows before it's opened.
-        if !crate::github::known_ready()
+        if !crate::git::github::known_ready()
             || self.pull_requests_view.as_ref().is_some_and(|view| view.read(cx).repo == self.project)
         {
             return;
         }
         let (workspace, repo) = (cx.weak_entity(), self.project.clone());
         self.pull_requests_view =
-            Some(cx.new(|cx| crate::pull_requests_view::PullRequestsView::new(workspace, repo, window, cx)));
+            Some(cx.new(|cx| crate::git::pull_requests_view::PullRequestsView::new(workspace, repo, window, cx)));
     }
 
     /// The pane already working on `pr`: one named after it, or on its branch.
@@ -163,7 +163,8 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let fetched = {
                 let (repo, branch) = (repo.clone(), branch.clone());
-                cx.background_spawn(async move { crate::github::fetch_pull_request(&repo, pr.number, &branch) }).await
+                cx.background_spawn(async move { crate::git::github::fetch_pull_request(&repo, pr.number, &branch) })
+                    .await
             };
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Err(why) = fetched {
@@ -303,7 +304,7 @@ impl Workspace {
             return;
         };
         let checkout = self.focused_checkout(cx);
-        crate::pr_body_view::open(cx.weak_entity(), checkout, number, window, cx);
+        crate::git::pr_body_view::open(cx.weak_entity(), checkout, number, window, cx);
     }
 
     /// Runs every check of the focused pane's checkout (for spikes).

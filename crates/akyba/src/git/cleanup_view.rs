@@ -15,10 +15,10 @@ use gpui_kit::{
 };
 
 use crate::chrome;
+use crate::git::worktrees_view::{Row, folder_name, read_rows};
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 use crate::workspace::Workspace;
-use crate::worktrees_view::{Row, folder_name, read_rows};
 use akyba_core::git::Staged;
 use akyba_design::text;
 
@@ -131,7 +131,7 @@ impl CleanupView {
         cx.notify();
         let repo = self.repo.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let said = cx.background_spawn(async move { crate::worktrees_view::remove_all(&repo, &going) }).await;
+            let said = cx.background_spawn(async move { crate::git::worktrees_view::remove_all(&repo, &going) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.removing = false;
                 this.said = Some(said);
@@ -151,7 +151,7 @@ impl CleanupView {
         let detail = [
             row.worktree.branch.clone(),
             row.pull_request.as_ref().map(|pr| format!("#{} {}", pr.number, pr.title)),
-            row.last_commit.map(|time| format!("last change {}", crate::worktrees_view::ago(now - time))),
+            row.last_commit.map(|time| format!("last change {}", crate::git::worktrees_view::ago(now - time))),
         ]
         .into_iter()
         .flatten()
@@ -165,7 +165,7 @@ impl CleanupView {
             .px(len(space::SPACE_3))
             .py(len(space::SPACE_2))
             .cursor_pointer()
-            .child(crate::changes_view::checkbox(
+            .child(crate::git::changes_view::checkbox(
                 ("cleanup-pick", index),
                 if picked { Staged::Yes } else { Staged::No },
             ))
@@ -227,7 +227,7 @@ impl Render for CleanupView {
                 ))
                 .into_any_element();
         }
-        let now = crate::worktrees_view::now();
+        let now = crate::git::worktrees_view::now();
         let mut list = div().id("cleanup-list").flex().flex_col().max_h(px(440.)).overflow_y_scroll();
         for (index, row) in rows.iter().enumerate() {
             list = list.child(self.render_row(index, row, now, cx));

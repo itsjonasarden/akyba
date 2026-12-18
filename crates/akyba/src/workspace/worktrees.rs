@@ -197,14 +197,14 @@ impl Workspace {
     pub(super) fn show_worktrees(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let repo = git::main_worktree(&self.project).unwrap_or_else(|| self.project.clone());
         let pane_folders = self.terminals.values().map(|view| view.read(cx).cwd.clone()).collect();
-        crate::worktrees_view::open(cx.weak_entity(), repo, pane_folders, window, cx);
+        crate::git::worktrees_view::open(cx.weak_entity(), repo, pane_folders, window, cx);
     }
 
     /// Opens Clean up worktrees for this repository: the finished ones, to remove together.
     pub fn clean_up_worktrees(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let repo = git::main_worktree(&self.project).unwrap_or_else(|| self.project.clone());
         let pane_folders = self.terminals.values().map(|view| view.read(cx).cwd.clone()).collect();
-        crate::cleanup_view::open(cx.weak_entity(), repo, pane_folders, window, cx);
+        crate::git::cleanup_view::open(cx.weak_entity(), repo, pane_folders, window, cx);
     }
 
     /// Writes the focused checkout's guessed recipe to `.akyba/worktree.json`, to adjust and commit,
@@ -252,7 +252,7 @@ impl Workspace {
             let (checkouts, pull_requests, notes) = cx
                 .background_spawn(async move {
                     // Whether gh is signed in, asked once, so the Pull requests tab knows to show.
-                    crate::github::ready();
+                    crate::git::github::ready();
                     let read = read_checkouts(tabs);
                     // Uploads from the phone went into the worktree once; they live in Akyba's
                     // cache now, so any left there go.
@@ -354,7 +354,7 @@ impl Workspace {
                 Some((session, label))
             })
             .collect();
-        let now = crate::worktrees_view::now();
+        let now = crate::git::worktrees_view::now();
         cx.background_spawn(async move {
             let _ = std::fs::write(path, akyba_core::grid::status_line::shares_file(&shares, now));
         })

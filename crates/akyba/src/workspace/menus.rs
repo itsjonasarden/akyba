@@ -121,7 +121,7 @@ impl Workspace {
     pub(super) fn menu_items(&self, which: OpenMenu, cx: &gpui_kit::App) -> Vec<menu::Item> {
         let tab = |cell: CellId| self.layout.cell(cell).map(|cell| cell.active);
         match which {
-            OpenMenu::NewAgent => new_agent_menu(crate::github::known_ready()),
+            OpenMenu::NewAgent => new_agent_menu(crate::git::github::known_ready()),
             OpenMenu::Pane(cell) => self.menu_for_pane(cell, cx),
             OpenMenu::RemotePane(_) => self.menu_for_remote_pane(),
             // Another Mac's repo: what can be done there; its worktrees, history and diagrams are
