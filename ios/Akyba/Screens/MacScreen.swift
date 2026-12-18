@@ -770,8 +770,8 @@ private struct GroupMarks: View {
             ForEach(Self.counts(panes), id: \.state) { state, count in
                 HStack(spacing: Spacing.chip) {
                     StateMark(state: state)
-                    // A widest digit's width per slot: Rajdhani's digits aren't one width, so a 1
-                    // and a 3 (or a 12) would leave the marks after them out of line, line to line.
+                    // A widest digit's width per slot, whatever widths the face gives its digits, so
+                    // a 1 and a 12 leave the marks after them in line, line to line.
                     Text(verbatim: String(count))
                         .frame(width: digitWidth * CGFloat(digits), alignment: .leading)
                 }
@@ -831,11 +831,8 @@ struct PaneRow: View {
             .framesScreen()
         }
         .padding(.leading, nested ? Spacing.nested : 0)
-        // Rajdhani's line box holds more room above its capitals than its plain words need below,
-        // so equal padding looks taller on top: give the bottom the difference.
         .padding(.horizontal, Spacing.edge)
-        .padding(.top, 11)
-        .padding(.bottom, 13)
+        .padding(.vertical, 12)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(accessibility))

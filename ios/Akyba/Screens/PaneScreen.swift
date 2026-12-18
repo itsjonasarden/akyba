@@ -1043,10 +1043,9 @@ private struct LimitStrip: View {
             }
         }
         .padding(.horizontal, Spacing.edge)
-        // Rajdhani's line holds more room above its capitals, as in a row (`PaneRow`); a button's
-        // edge sits as far from the foot as from the sides.
-        .padding(.top, 11)
-        .padding(.bottom, limit.to.isEmpty ? 13 : Spacing.edge)
+        // A button's edge sits as far from the foot as from the sides.
+        .padding(.top, 12)
+        .padding(.bottom, limit.to.isEmpty ? 12 : Spacing.edge)
         .panel()
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { left = $0 }
     }

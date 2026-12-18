@@ -380,7 +380,7 @@ struct MarkdownText: View {
         if legibility == .bold {
             for run in attributed.runs where run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true && run.inlinePresentationIntent?.contains(.code) != true {
                 attributed[run.range].inlinePresentationIntent = nil
-                attributed[run.range].font = .custom(theme.boldFontName, size: style.size, relativeTo: style.relativeTo)
+                attributed[run.range].font = .custom(theme.strongFontName, size: style.size, relativeTo: style.relativeTo)
             }
         }
         for run in attributed.runs where run.link != nil {

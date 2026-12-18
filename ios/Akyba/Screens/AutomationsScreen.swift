@@ -124,8 +124,7 @@ private struct AutomationRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, Spacing.edge)
-        .padding(.top, 11)
-        .padding(.bottom, 13)
+        .padding(.vertical, 12)
         .accessibilityElement(children: .combine)
     }
 }

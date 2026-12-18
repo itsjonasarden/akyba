@@ -117,8 +117,8 @@ private struct Value: View {
 }
 
 /// A value whose width holds while its digits change, as on the Mac: each digit in a slot as wide as
-/// the widest (Rajdhani has no tabular figures), and each of a pair of rates ("Read 5.4 MB/s   Write
-/// 2.2 MB/s") in a slot for the longest rate.
+/// the widest (whatever widths the face gives its digits), and each of a pair of rates ("Read 5.4
+/// MB/s   Write 2.2 MB/s") in a slot for the longest rate.
 private struct Figures: View {
     @Environment(\.theme) private var theme
     let value: String

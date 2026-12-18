@@ -169,9 +169,9 @@ private enum Ink {
 }
 
 extension Font {
-    /// Rajdhani, as in the app.
+    /// Oxanium, as in the app: Regular for text, Medium for names.
     static func akyba(_ size: CGFloat, strong: Bool = false) -> Font {
-        .custom(strong ? "Rajdhani-SemiBold" : "Rajdhani-Medium", size: size)
+        .custom(strong ? "Oxanium-Medium" : "Oxanium-Regular", size: size)
     }
 }
 

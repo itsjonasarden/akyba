@@ -126,8 +126,7 @@ private struct TicketRow: View {
             }
         }
         .padding(.horizontal, Spacing.edge)
-        .padding(.top, 11)
-        .padding(.bottom, 13)
+        .padding(.vertical, 12)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }

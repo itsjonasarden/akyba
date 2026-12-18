@@ -232,7 +232,7 @@ struct Counts: View {
         line {
             ForEach(counts.filter { $0.1 > 0 }, id: \.0) { state, count, words in
                 // The square stands on the words' baseline, as tall as their capitals, so it reads as
-                // centred on the letters rather than on Rajdhani's taller line box.
+                // centred on the letters rather than on the font's taller line box.
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     StateMark(state: state)
                         .alignmentGuide(.firstTextBaseline) { $0[.bottom] }
@@ -414,7 +414,7 @@ private struct Welcome<Actions: View>: View {
     let words: String
     @ViewBuilder let actions: Actions
 
-    private static var light: String { "Rajdhani-Light" }
+    private static var light: String { "Oxanium-Light" }
 
     var body: some View {
         let wide = sizeClass == .regular

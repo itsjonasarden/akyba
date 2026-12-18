@@ -21,10 +21,34 @@ enum Theme: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// Rajdhani: 500 for text, 600 for names and controls, 700 one step up for Bold Text.
-    var fontName: String { "Rajdhani-Medium" }
-    var strongFontName: String { "Rajdhani-SemiBold" }
-    var boldFontName: String { "Rajdhani-Bold" }
+    /// Oxanium, the Mac's face, at a weight of the type scale: 300 light, 400 text, 500 names and
+    /// controls, 600 titles and key words, 700 one step up from 600 for Bold Text.
+    func fontName(weight: Int) -> String {
+        switch weight {
+        case ..<350: "Oxanium-Light"
+        case ..<450: "Oxanium-Regular"
+        case ..<550: "Oxanium-Medium"
+        case ..<650: "Oxanium-SemiBold"
+        default: "Oxanium-Bold"
+        }
+    }
+
+    /// Running text.
+    var fontName: String { fontName(weight: 400) }
+    /// Key words, and bold in running text: a clear step over it that isn't heavy.
+    var strongFontName: String { fontName(weight: 600) }
+
+    /// Oxanium's letter spacing at `weight`, in ems, from design/tokens.json (`type.tracking`):
+    /// measured to keep its letters as far apart, for their counters, at every weight.
+    static func tracking(weight: Int) -> CGFloat {
+        switch weight {
+        case ..<350: 0.01
+        case ..<450: 0
+        case ..<550: -0.01
+        case ..<650: -0.02
+        default: -0.03
+        }
+    }
     var monoFontName: String { "JetBrainsMonoRoman-Regular" }}
 
 extension Palette {
@@ -105,30 +129,58 @@ extension EnvironmentValues {
     }
 }
 
-/// Akyba's type scale on the phone. Each size follows Dynamic Type from the text style it sits on.
+/// Akyba's type scale on the phone, as `phone.type` in design/tokens.json gives it, in Oxanium, the
+/// Mac's face. Each size follows Dynamic Type from the text style it sits on.
 enum TextStyle {
-    /// A screen's name: 20, semibold.
+    /// A screen's name: 19, semibold.
     case title
-    /// A pane's or Mac's name in a row: 17, semibold.
+    /// A pane's or Mac's name in a row: 16, medium.
     case name
-    /// Running text, buttons' words: 16.
+    /// Running text, buttons' words: 15.
     case body
-    /// Second lines, details: 14.
+    /// Second lines, details: 13.
     case secondary
-    /// A group's label, in capitals: 13.
+    /// A group's label, in capitals: 12, medium.
     case label
-    /// A screen's one message: 24, semibold.
+    /// A screen's one message: 22, semibold.
     case headline
 
     var size: CGFloat {
         switch self {
-        case .headline: 24
-        case .title: 20
-        case .name: 17
-        case .body: 16
-        case .secondary: 14
-        case .label: 13
+        case .headline: 22
+        case .title: 19
+        case .name: 16
+        case .body: 15
+        case .secondary: 13
+        case .label: 12
         }
+    }
+
+    /// From one baseline to the next, on the 4-point grid: the gap between lines kept in proportion
+    /// to Oxanium's x-height, wider for running text than for names and titles.
+    var lineHeight: CGFloat {
+        switch self {
+        case .headline: 28
+        case .title: 24
+        case .name: 20
+        case .body: 24
+        case .secondary: 20
+        case .label: 16
+        }
+    }
+
+    var weight: Int {
+        switch self {
+        case .headline, .title: 600
+        case .name, .label: 500
+        case .body, .secondary: 400
+        }
+    }
+
+    /// Space after each letter, in ems: Oxanium's at the style's weight, as on the Mac, and more for
+    /// capitals.
+    var tracking: CGFloat {
+        self == .label ? 0.05 : Theme.tracking(weight: weight)
     }
 
     var relativeTo: Font.TextStyle {
@@ -141,13 +193,6 @@ enum TextStyle {
         case .label: .footnote
         }
     }
-
-    var strong: Bool {
-        switch self {
-        case .headline, .title, .name: true
-        case .body, .secondary, .label: false
-        }
-    }
 }
 
 private struct TextStyleModifier: ViewModifier {
@@ -157,16 +202,24 @@ private struct TextStyleModifier: ViewModifier {
     let strong: Bool?
 
     func body(content: Content) -> some View {
-        let isStrong = strong ?? style.strong
-        // Bold Text makes Rajdhani one weight heavier; custom fonts don't follow it by themselves.
-        let name = switch (isStrong, legibility == .bold) {
-        case (true, true): theme.boldFontName
-        case (true, false), (false, true): theme.strongFontName
-        case (false, false): theme.fontName
-        }
-        let text = content.font(.custom(name, size: style.size, relativeTo: style.relativeTo))
+        let weight = strong.map { $0 ? max(style.weight, 500) : 400 } ?? style.weight
+        // Bold Text makes the face one weight heavier; custom fonts don't follow it by themselves.
+        let name = theme.fontName(weight: legibility == .bold ? weight + 100 : weight)
+        let font = UIFont(name: name, size: style.size)
+        // The line's height is the style's; SwiftUI adds the difference between lines only.
+        let natural = font?.lineHeight ?? style.size
+        // SwiftUI centres a line on the font's ascent and descent; Oxanium's capitals then sit
+        // above the middle of a row or a button. Moving the words down by the difference, and
+        // their baseline with them, centres them on their capitals, as on the Mac.
+        let lower = font.map { ($0.capHeight - $0.ascender - $0.descender) / 2 } ?? 0
+        let text = content
+            .font(.custom(name, size: style.size, relativeTo: style.relativeTo))
+            .tracking(style.tracking * style.size)
+            .lineSpacing(max(0, style.lineHeight - natural))
+            .padding(.top, lower)
+            .padding(.bottom, -lower)
         if style == .label {
-            return AnyView(text.textCase(.uppercase).tracking(1))
+            return AnyView(text.textCase(.uppercase))
         }
         return AnyView(text)
     }

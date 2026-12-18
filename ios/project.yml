@@ -35,7 +35,7 @@ targets:
       - path: ../crates/akyba/assets/fonts
         buildPhase: resources
         includes:
-          - 'Rajdhani-*.ttf'
+          - 'Oxanium-*.ttf'
           - 'JetBrainsMono-*.ttf'
     dependencies:
       - package: SwiftTerm
@@ -68,10 +68,11 @@ targets:
         UIAppFonts:
           - JetBrainsMono-Regular.ttf
           - JetBrainsMono-Bold.ttf
-          - Rajdhani-Light.ttf
-          - Rajdhani-Medium.ttf
-          - Rajdhani-SemiBold.ttf
-          - Rajdhani-Bold.ttf
+          - Oxanium-Light.ttf
+          - Oxanium-Regular.ttf
+          - Oxanium-Medium.ttf
+          - Oxanium-SemiBold.ttf
+          - Oxanium-Bold.ttf
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -114,10 +115,9 @@ targets:
       - path: ../crates/akyba/assets/fonts
         buildPhase: resources
         includes:
-          - 'Rajdhani-*.ttf'
+          - 'Oxanium-Regular.ttf'
+          - 'Oxanium-Medium.ttf'
           - 'JetBrainsMono-Regular.ttf'
-        excludes:
-          - 'Rajdhani-Light.ttf'
     info:
       path: Widgets/Info.plist
       properties:
@@ -125,9 +125,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UIAppFonts:
-          - Rajdhani-Medium.ttf
-          - Rajdhani-SemiBold.ttf
-          - Rajdhani-Bold.ttf
+          - Oxanium-Regular.ttf
+          - Oxanium-Medium.ttf
           - JetBrainsMono-Regular.ttf
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
