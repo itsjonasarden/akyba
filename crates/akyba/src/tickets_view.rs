@@ -460,7 +460,7 @@ impl TicketsView {
                         )
                     }),
             )
-            .when(connected, |panel| panel.child(chrome::search_field(&self.search)))
+            .when(connected, |panel| panel.child(chrome::panel_search_field(&self.search)))
             .children(problem.map(|problem| chrome::problem(problem).px(len(space::SPACE_2)).text_scale(text::META)))
             .children(note.map(|note| {
                 div()
@@ -534,9 +534,9 @@ impl Render for TicketsView {
                     .child(div().flex_1().min_w_0().children(head))
                     .when(connected, |row| row.child(filter_button).child(refresh)),
             )
-            // The search on a line of its own, as wide as the list's rows: the same inset from the
-            // card on both sides, its words where the title's and the headings' are.
-            .when(connected, |panel| panel.child(chrome::search_field(&self.search)))
+            // The search on a line of its own, its edges where the title's and the headings' words
+            // start, with as much room on the right.
+            .when(connected, |panel| panel.child(chrome::panel_search_field(&self.search)))
             .when(connected && self.filtering, |panel| panel.child(self.render_filters(&all, &filter, cx)))
             .children(problem.map(|problem| chrome::problem(problem).px(len(space::SPACE_2)).text_scale(text::META)))
             .children(note.map(|note| {

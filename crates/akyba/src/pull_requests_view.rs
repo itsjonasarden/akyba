@@ -592,7 +592,7 @@ impl Render for PullRequestsView {
                         cx.stop_propagation();
                     }
                 }))
-                .child(chrome::search_field(&search))
+                .child(chrome::panel_search_field(&search))
         });
         div().size_full().flex().flex_col().gap(len(space::SPACE_1)).children(field).child(list).children(menu)
     }

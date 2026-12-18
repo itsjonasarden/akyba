@@ -1062,6 +1062,13 @@ pub fn search_field(state: &gpui_kit::Entity<gpui_kit::component::input::InputSt
         .child(div().flex_1().min_w_0().child(field))
 }
 
+/// A list's search field in a panel or a sidebar section (Your issues, Pull requests): the search
+/// field set in by the content's own inset, so its edges line up with the title, the headings and
+/// the rows' words on the left and leave the same room on the right.
+pub fn panel_search_field(state: &gpui_kit::Entity<gpui_kit::component::input::InputState>) -> gpui_kit::Div {
+    search_field(state).mx(len(space::SPACE_2))
+}
+
 /// A search field's words, bare: no magnifier, no fill and no padding of their own, so they start
 /// at the padding of whatever holds them, as every search field's do.
 pub fn search_input(
