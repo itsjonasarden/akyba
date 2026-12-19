@@ -53,7 +53,7 @@ use crate::git::changes_view::{ChangesEvent, ChangesView};
 use crate::git::review_comments::{SendToAgent, Touched};
 use crate::settings::{self, AppearanceSetting, Panels, Settings};
 use crate::shell::menu;
-use crate::shell::session::{self, SavedGrid, SavedGroup, SavedPage, SavedTab};
+use crate::shell::session::{self, ClosedRepo, SavedGrid, SavedGroup, SavedPage, SavedTab};
 use crate::shell::status_bar::StatusBar;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
@@ -1405,6 +1405,43 @@ pub fn may_close(workspace: &Entity<Workspace>, window: &mut Window, cx: &mut gp
     false
 }
 
+/// Asks before closing a repository in a window, in Akyba's own dialog: `title` the question
+/// ("Close acme-web?"), `line` what happens to its panes when it has any, then Cancel and Close
+/// project. Return closes it, as Close project does; Escape cancels.
+fn ask_close_project(
+    title: String,
+    line: Option<String>,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+    confirmed: impl Fn(&mut Window, &mut gpui_kit::App) + 'static,
+) {
+    use gpui_kit::component::WindowExt as _;
+    let confirmed = std::rc::Rc::new(confirmed);
+    window.open_dialog(cx, move |dialog, _, _| {
+        let (on_click, on_return) = (confirmed.clone(), confirmed.clone());
+        let words = div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).children(line.clone());
+        let buttons = div().flex().justify_end().child(chrome::button_group(
+            space::SPACE_3,
+            [
+                chrome::button("close-project-cancel", "Cancel", false)
+                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                chrome::button("close-project", "Close project", true).on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    on_click(window, cx);
+                }),
+            ],
+        ));
+        let above = if line.is_some() { chrome::Above::Words } else { chrome::Above::Edge };
+        let content = chrome::over_buttons(words, above, buttons);
+        chrome::question(dialog, title.clone(), akyba_design::size::DIALOG_SMALL, content).on_ok(
+            move |_, window, cx| {
+                on_return(window, cx);
+                true
+            },
+        )
+    });
+}
+
 /// Quits, asking first while agents work (Settings → General → Ask before quitting while agents work).
 fn quit_asking_agents(cx: &mut gpui_kit::App) {
     let working: usize = WORKING.with_borrow(|working| working.values().sum());
@@ -2329,11 +2366,44 @@ impl Workspace {
         .offer(linked, cx.listener(|this, _: &ShowPullRequests, window, cx| this.show_pull_requests(window, cx)))
     }
 
-    /// Takes a repo out of the window's list, asking first about files of its with unsaved changes.
+    /// Takes a repo out of the window's list, once asked: its panes close, and come back when it's
+    /// opened again. Files of its with unsaved changes are asked about next.
     fn close_project(&mut self, project: &Path, window: &mut Window, cx: &mut Context<Self>) {
         if self.projects.len() < 2 {
             return;
         }
+        let name = project
+            .file_name()
+            .map_or_else(|| project.display().to_string(), |name| name.to_string_lossy().into_owned());
+        let panes: usize = self
+            .groups_of(project)
+            .iter()
+            .filter_map(|group| self.grid_of_group(group))
+            .map(|grid| grid.tabs().count())
+            .sum();
+        let line = match panes {
+            0 => None,
+            1 => Some("Its pane closes and comes back when you open it again.".to_owned()),
+            count => Some(format!("Its {count} panes close and come back when you open it again.")),
+        };
+        let (workspace, project) = (cx.weak_entity(), project.to_owned());
+        ask_close_project(format!("Close {name}?"), line, window, cx, move |window, cx| {
+            let _ = workspace.update(cx, |this, cx| this.close_project_asked(&project, window, cx));
+        });
+    }
+
+    /// Asks to close the repo whose folder is named `name`, as its tab's ✕ does (for spikes:
+    /// `AKYBA_CLOSE_REPO`).
+    pub(crate) fn ask_to_close_repo(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let found =
+            self.projects.iter().find(|project| project.file_name().is_some_and(|known| known == name)).cloned();
+        if let Some(project) = found {
+            self.close_project(&project, window, cx);
+        }
+    }
+
+    /// Closes a repo once asked, asking first about files of its with unsaved changes.
+    fn close_project_asked(&mut self, project: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let files: Vec<Unsaved> = self
             .groups_of(project)
             .iter()
@@ -2351,11 +2421,53 @@ impl Workspace {
         unsaved::ask(files, self.settings.format_on_save, close, window, cx);
     }
 
-    /// Adds a repo to the window (or selects it, if it's here already).
+    /// A group's grid: the one showing, or one put aside.
+    fn grid_of_group(&self, group: &Path) -> Option<&Layout> {
+        if self.page == group { Some(&self.layout) } else { self.pages.get(group) }
+    }
+
+    /// Adds a repo to the window (or selects it, if it's here already). One closed here before
+    /// opens with its panes as they were, their agents' sessions resumed, as a start brings them back.
     pub fn add_project(&mut self, project: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         settings::remember_project(&project);
+        if self.projects.contains(&project) {
+            self.select_project(project, window, cx);
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            let taken = project.clone();
+            let closed = cx.background_spawn(async move { session::take_closed(&taken) }).await;
+            let _ = this.update_in(cx, |this, window, cx| this.open_repo_with(project, closed, window, cx));
+        })
+        .detach();
+    }
+
+    /// Adds a repo to the window with the panes it had when it closed, if any.
+    pub(crate) fn open_repo_with(
+        &mut self,
+        project: PathBuf,
+        closed: Option<ClosedRepo>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.projects.contains(&project) {
             self.projects.push(project.clone());
+        }
+        if let Some(closed) = closed {
+            for group in closed.groups {
+                if !self.groups.iter().any(|known| known.key == group.key) {
+                    self.groups.push(Group { key: group.key, repo: group.repo, name: group.name });
+                }
+            }
+            for page in closed.pages {
+                let tabs = self.restore_tabs(&page.tabs, &project, window, cx);
+                if !tabs.is_empty() {
+                    self.pages.insert(page.project.clone(), Layout::from_shape(&page.shape, &tabs));
+                }
+            }
+            if let Some(shown) = closed.shown {
+                self.last_group.insert(project.clone(), shown);
+            }
         }
         self.select_project(project, window, cx);
         if self.layout.is_empty() {
@@ -2364,13 +2476,35 @@ impl Workspace {
         self.save_session(cx);
     }
 
-    /// Takes a repo out of the window's list. Its panes join the grid showing, still running.
+    /// Takes a repo out of the window's list. Its panes close, their shells and agents stopped,
+    /// and are kept for when it's opened again.
     fn remove_project(&mut self, project: &Path, window: &mut Window, cx: &mut Context<Self>) {
         if self.projects.len() < 2 {
             return;
         }
-        let showing = self.repo_of_group(&self.page) == project;
         let tasks = self.groups_of(project);
+        let kept = ClosedRepo {
+            pages: tasks
+                .iter()
+                .filter_map(|group| Some((group, self.grid_of_group(group)?)))
+                .filter(|(_, grid)| !grid.is_empty())
+                .map(|(group, grid)| SavedPage {
+                    project: group.clone(),
+                    shape: grid.shape(),
+                    tabs: self.saved_tabs(grid, project, cx),
+                })
+                .collect(),
+            groups: self
+                .groups
+                .iter()
+                .filter(|group| group.repo == project)
+                .map(|group| SavedGroup { key: group.key.clone(), repo: group.repo.clone(), name: group.name.clone() })
+                .collect(),
+            shown: self.last_group.get(project).cloned(),
+        };
+        let closing: Vec<TabId> =
+            tasks.iter().filter_map(|group| self.grid_of_group(group)).flat_map(Layout::tabs).collect();
+        let showing = self.repo_of_group(&self.page) == project;
         self.projects.retain(|p| p != project);
         self.groups.retain(|group| group.repo != project);
         if showing || self.project == project {
@@ -2380,13 +2514,18 @@ impl Workspace {
         for task in tasks {
             // Its open files close with it.
             self.editors.remove(&task);
-            if let Some(left) = self.pages.remove(&task) {
-                for tab in left.tabs() {
-                    self.layout.add_tab(tab, None);
-                }
+            self.pages.remove(&task);
+        }
+        // Each pane goes when its shell reports the exit.
+        for tab in closing {
+            if let Some(view) = self.terminals.get(&tab) {
+                view.update(cx, |view, _| view.kill());
             }
         }
+        let project = project.to_owned();
+        cx.background_spawn(async move { session::keep_closed(&project, kept) }).detach();
         self.after_layout_change(window, cx);
+        self.save_session(cx);
     }
 
     /// Reads the team each pane's session leads, off the main thread.

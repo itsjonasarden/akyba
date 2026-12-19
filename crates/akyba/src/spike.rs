@@ -16,7 +16,7 @@
 //! - `AKYBA_PICK=src/a.ts,README.md` picks those files in Files, or in Changes with
 //!   `AKYBA_SIDEBAR_TAB=changes`; `AKYBA_PICK_MENU=1` opens the right click's menu on them.
 //! - `AKYBA_MORE_REPOS=a:b` adds more repos to the window, as ⌘O would (`AKYBA_SHOW_REPO=a`
-//!   clicks that repo's tab after 3 seconds); `AKYBA_FAKE_AGENTS=1`
+//!   clicks that repo's tab after 3 seconds; `AKYBA_CLOSE_REPO=a` asks to close it; `AKYBA_ADD_REPO=path` adds one as ⌘O does, its closed panes and all); `AKYBA_FAKE_AGENTS=1`
 //!   gives the panes made-up agents and pull requests (`AKYBA_FAKE_AGENTS_AFTER=3` after 3 seconds;
 //!   `AKYBA_FAKE_CONVERSATION=<transcript.jsonl>` a made-up Claude session each, for conversation mode, several comma-separated taken in turn
 //!   (`codex:<…/rollout-<id>.jsonl>` a Codex one, under the Codex home; `antigravity:<transcript.jsonl>` an Antigravity one);
@@ -225,6 +225,24 @@ pub fn placement(index: usize, panes: usize) -> Placement {
     }
 }
 
+/// Asks to close a repo (`AKYBA_CLOSE_REPO`), or adds one with the panes it had when it closed
+/// (`AKYBA_ADD_REPO`).
+fn close_or_add_repo(window: &mut Window, cx: &mut Context<Workspace>) {
+    if let Some(path) = std::env::var_os("AKYBA_ADD_REPO") {
+        // As ⌘O adds it, with the panes it had when it was closed.
+        let path = std::path::PathBuf::from(path);
+        cx.defer_in(window, move |workspace, window, cx| workspace.add_project(path, window, cx));
+    }
+    if let Ok(name) = std::env::var("AKYBA_CLOSE_REPO") {
+        // After the repos are in the window.
+        cx.spawn_in(window, async move |workspace, cx| {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            let _ = workspace.update_in(cx, |workspace, window, cx| workspace.ask_to_close_repo(&name, window, cx));
+        })
+        .detach();
+    }
+}
+
 /// Clicks the tab of the repo `AKYBA_SHOW_REPO` names, later than the panes' made-up states, so
 /// the repo left behind shows what waits in it.
 fn show_repo(window: &mut Window, cx: &mut Context<Workspace>) {
@@ -353,13 +371,14 @@ pub fn start(workspace: &Workspace, window: &mut Window, cx: &mut Context<Worksp
     if let Some(paths) = std::env::var_os("AKYBA_MORE_REPOS") {
         // Repos added after the first, `:`-separated, as ⌘O would add them.
         for path in std::env::split_paths(&paths) {
-            cx.defer_in(window, move |workspace, window, cx| workspace.add_project(path, window, cx));
+            cx.defer_in(window, move |workspace, window, cx| workspace.open_repo_with(path, None, window, cx));
         }
         // The first repo stays selected, as if the others were added earlier.
         let first = workspace.project_path().to_owned();
         cx.defer_in(window, move |workspace, window, cx| workspace.select_project(first, window, cx));
     }
     show_repo(window, cx);
+    close_or_add_repo(window, cx);
     if let Some((line, character)) =
         std::env::var("AKYBA_LSP_PROBE").ok().and_then(|at| at.split_once(':').map(|(l, c)| (l.parse(), c.parse())))
         && let (Ok(line), Ok(character)) = (line, character)

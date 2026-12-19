@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use akyba_core::agents::Agent;
 use akyba_core::grid::layout::Shape;
+pub use akyba_core::grid::saved::{ClosedRepo, ClosedRepos, SavedGroup, SavedPage, SavedTab};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -30,43 +31,32 @@ pub struct SavedGrid {
     pub groups: Vec<SavedGroup>,
 }
 
-/// A group of panes: where its grid is kept, its repo, its name.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SavedGroup {
-    pub key: PathBuf,
-    pub repo: PathBuf,
-    pub name: String,
+/// Where closed repositories keep their panes until they're opened again (`ClosedRepos`).
+fn closed_file() -> Option<PathBuf> {
+    crate::settings::data_dir().map(|dir| dir.join("closed.json"))
 }
 
-/// One repo's own grid, put aside while another repo showed.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SavedPage {
-    pub project: PathBuf,
-    pub shape: Shape,
-    pub tabs: Vec<SavedTab>,
+/// One change to `closed.json` at a time: a repo closed and opened again at once mustn't lose its
+/// panes between the two.
+static CLOSED: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Keeps a closed repo's panes for when it's opened again. Off the main thread.
+pub fn keep_closed(project: &Path, panes: ClosedRepo) {
+    let _held = CLOSED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(file) = closed_file() else { return };
+    let mut closed = ClosedRepos::load(&file);
+    closed.closed(project, panes);
+    let _ = closed.save(&file);
 }
 
-impl SavedPage {
-    fn fits(&self) -> bool {
-        !self.tabs.is_empty() && self.shape.tab_count() == self.tabs.len()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SavedTab {
-    pub cwd: PathBuf,
-    /// A name typed by hand for the tab.
-    #[serde(default)]
-    pub name: Option<String>,
-    /// The agent's session that was running in it, offered for resuming.
-    #[serde(default, alias = "claude_session")]
-    pub session: Option<String>,
-    /// Whose session it is; grids saved before Codex knew only Claude Code.
-    #[serde(default)]
-    pub agent: Option<Agent>,
-    /// The account it ran on, by its id; missing, the agent's main one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub account: Option<String>,
+/// The panes a repo had when it closed, taken as it opens again. Off the main thread.
+pub fn take_closed(project: &Path) -> Option<ClosedRepo> {
+    let _held = CLOSED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let file = closed_file()?;
+    let mut closed = ClosedRepos::load(&file);
+    let panes = closed.reopened(project)?;
+    let _ = closed.save(&file);
+    Some(panes)
 }
 
 fn file() -> Option<PathBuf> {

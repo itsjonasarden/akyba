@@ -229,7 +229,10 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - Several repositories in one window, as tabs in the title bar (the + after them, or ⌘O, adds one). Each
   repository has its own groups and open files, as a browser tab has its own page: click a repository and its terminals and files show,
   while the others' keep running out of sight. A repository whose agent waits for you shows a dot on its
-  tab, and ⇧⌘A goes to it. More tabs than fit scroll, the one showing in view; in a narrow window
+  tab, and ⇧⌘A goes to it. A tab's ✕ closes its repository here, after asking ("Close acme-web?"): its
+  panes close, their agents stopped, and when you open it again they come back as they were (their
+  grids, groups and agents' sessions, resumed for Claude Code, Codex and Antigravity alike, as at a start).
+  Closed again, it keeps the latest. More tabs than fit scroll, the one showing in view; in a narrow window
   the counts beside New agent shorten to their numbers. The branch it's on is at the bottom right, with what waits to be pushed
   and pulled.
 - The sidebar's header names the repository and, under it, its branch; the name's tooltip says
