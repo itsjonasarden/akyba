@@ -1797,7 +1797,7 @@ impl SettingsView {
                         icon::MD,
                         theme::color(if selected { color::INK } else { color::INK_MUTED }),
                     ))
-                    .child(section.name())
+                    .child(chrome::row_words(div()).child(section.name()))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.show(section, cx);
                         this.search.update(cx, |search, cx| search.set_value("", window, cx));

@@ -1763,7 +1763,9 @@ fn line_mark(selected: bool) -> gpui_kit::Hsla {
 
 /// A line's name, in a list's row-name ink, with a faint tag after it ("paused", "not saved").
 fn line_name(name: String, selected: bool, tag: Option<&'static str>) -> gpui_kit::Div {
-    chrome::name_with_tag(name, tag.map(SharedString::from)).flex_1().text_color(chrome::row_name(selected))
+    chrome::row_words(chrome::name_with_tag(name, tag.map(SharedString::from)))
+        .flex_1()
+        .text_color(chrome::row_name(selected))
 }
 
 /// The Mac the automations under it run on: its mark and name, a label and not a button, so

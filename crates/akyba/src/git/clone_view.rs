@@ -291,15 +291,17 @@ impl CloneView {
             .h(px(size::ROW))
             // Its words under the field's, rather than a menu's inset.
             .px(len(space::SPACE_1) + len(space::SPACE_0) - px(1.))
-            .children(what.map(|what| div().flex_none().text_color(theme::color(color::INK_MUTED)).child(what)))
+            .children(what.map(|what| {
+                chrome::row_words(div()).flex_none().text_color(theme::color(color::INK_MUTED)).child(what)
+            }))
             .child(
-                div()
+                chrome::row_words(div())
                     .flex_none()
                     .font_weight(theme::name_weight())
                     .text_color(chrome::row_name(selected))
                     .child(repo.name.clone()),
             )
-            .child(div().flex_1().min_w_0().truncate().text_color(faint).child(repo.owner.clone()))
+            .child(chrome::row_words(div().flex_1().min_w_0().truncate()).text_color(faint).child(repo.owner.clone()))
             .when(repo.private, |row| row.child(chrome::icon("lock", icon::SM, faint)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();

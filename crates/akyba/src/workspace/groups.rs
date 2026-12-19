@@ -499,7 +499,7 @@ impl Workspace {
                         theme::color(color::INK_MUTED),
                     ))
                     .relative()
-                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    .child(chrome::row_words(div().flex_1().min_w_0().truncate()).child(name))
                     // The agents' states, each with its count, at the right of every row; a group's
                     // ⋯ takes their place under the pointer, and while its menu is open.
                     .child(

@@ -677,7 +677,7 @@ impl ChangesView {
             .when(!selected, |row| row.hover(|s| s.bg(theme::fill_hover())))
             .child(chrome::icon(icon, icon::MD, theme::color(icon_color)))
             .child(
-                div()
+                chrome::row_words(div())
                     .flex()
                     .flex_1()
                     .min_w_0()

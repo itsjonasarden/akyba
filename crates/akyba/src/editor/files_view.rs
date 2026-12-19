@@ -714,7 +714,7 @@ impl FilesView {
                 ))
             }))
             .child(render_icon(icon, if quiet { chrome::row_quiet() } else { theme::color(color::INK_MUTED) }))
-            .child(div().flex_1().min_w_0().truncate().child(row.name.clone()))
+            .child(chrome::row_words(div().flex_1().min_w_0().truncate()).child(row.name.clone()))
             .children(state.map(|state| {
                 div()
                     .flex_none()

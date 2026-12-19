@@ -476,7 +476,7 @@ pub fn lines_with(
                         chrome::icon(icon, icon::MD, theme::color(color::INK_MUTED)).into_any_element()
                     })
                 })
-                .child(div().flex_1().child(label))
+                .child(chrome::row_words(div().flex_1()).child(label))
                 // Its shortcut, as macOS menus show it, so the keys are learned by using the menu.
                 .children(shortcut(action.as_ref(), cx).map(chrome::menu_shortcut))
                 .when(icon == CHECK, |line| line.child(chrome::menu_check()))

@@ -575,7 +575,7 @@ impl Workspace {
                         theme::color(color::INK_MUTED),
                     ))
                     .relative()
-                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    .child(chrome::row_words(div().flex_1().min_w_0().truncate()).child(name))
                     .child(
                         div()
                             .flex()

@@ -974,7 +974,7 @@ pub fn dropdown_row_with(
         // A row's name, never quieter: that would read as one that can't be picked.
         .text_color(row_name(chosen))
         .children(mark)
-        .child(div().min_w_0().truncate().child(value.into()))
+        .child(row_words(div().min_w_0().truncate()).child(value.into()))
         // Over the row's right padding, so whatever a caller adds after the words stays before it.
         .children(chosen.then(|| {
             div()
@@ -1925,6 +1925,16 @@ pub fn menu_row(id: impl Into<ElementId>, picked: bool) -> gpui_kit::Stateful<gp
     picked_fill(menu_line(id).cursor_pointer(), picked)
 }
 
+/// A row's words, lifted a point over where the text system sets them. Lines centre on the
+/// capitals (`gpui_kit::FamilyTuning`), which leaves lowercase words, most of what a row says, low
+/// in its fill: at 2x, 23px from the fill's top to the x-height and 20px from the baseline to its
+/// foot. A point up, the x-height sits in the middle, as the eye reads a row's middle. Only the
+/// words move: an icon beside them stays centred on the row. Every row a row high (files, groups,
+/// menus, dropdowns, Settings' list) sets its words through this, so they all sit alike.
+pub fn row_words<E: gpui_kit::Styled>(words: E) -> E {
+    words.relative().top(px(-1.)) // off-scale: the gap between the capitals' middle and the x-height's
+}
+
 /// A `menu_row` that is only read (a fact about the work with nothing to open): laid out the
 /// same, but nothing lights under the pointer, as nothing happens on a click.
 pub fn menu_line(id: impl Into<ElementId>) -> gpui_kit::Stateful<gpui_kit::Div> {
@@ -1961,7 +1971,7 @@ pub fn menu_separator() -> gpui_kit::Div {
 
 /// A menu line's shortcut at its right end, as macOS menus show it (⇧⌘N).
 pub fn menu_shortcut(keys: impl Into<SharedString>) -> gpui_kit::Div {
-    div()
+    row_words(div())
         .flex_none()
         .pl(len(space::SPACE_4))
         .text_scale(text::META)
