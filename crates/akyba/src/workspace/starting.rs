@@ -153,7 +153,8 @@ impl Workspace {
         }
         if there {
             let mut fresh_at = None;
-            let mut command = routine.agent.start(Some(&routine.prompt), settings::shell_quote);
+            let mut command =
+                routine.agent.start_on(routine.model.as_deref(), Some(&routine.prompt), settings::shell_quote);
             if let Some((dir, made, base)) = fresh {
                 // A worktree made just now is set up first, as a ticket's is.
                 if made && let Some(setup) = self.setup_for(tab, &dir, cx) {

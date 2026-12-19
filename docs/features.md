@@ -136,7 +136,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   ("paused" after it when so, its last run's time and its filled square at its end, none when there's nothing to tell, the schedule in its tooltip, its ⋯ under the pointer),
   under the name of the Mac it runs on when more than one Mac has some (a Mac with none isn't named; with none anywhere, the dialog says what an automation is), and New automation at the foot, and shows the one picked on the right, under its name (which stays put while the form scrolls), each change saved as it's made: its name, the Mac it runs on (Runs on,
   while another Mac is linked), what the agent is
-  asked, which agent (of those ready), its repository, its schedule with the next run, and "Run in a
+  asked, which agent (of those ready), its model (the agent's default, or one of its own: Claude Code's Fable, Opus, Sonnet and Haiku, Codex's as its `/model` lists them, Antigravity's as `agy models` does; the run starts the agent with `--model`), its repository, its schedule with the next run, and "Run in a
   fresh worktree". Run now (blue after a missed run) and its ⋯ (Pause, Duplicate, Open the last run, Delete) sit by its
   name, and its own runs under it, each with its square and what became of it (running, finished, needs
   you, failed, missed, or closed before it finished), with Open while a run's pane is open. While Akyba is open it

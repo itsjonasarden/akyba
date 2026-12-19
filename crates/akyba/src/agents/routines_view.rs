@@ -10,6 +10,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use akyba_core::agents::Agent;
+use akyba_core::agents::models;
 use akyba_core::agents::routines::{self, Book, Day, Routine, Run, Schedule};
 use akyba_core::phone::remote::AutomationsThere;
 use akyba_design::{color, icon, space};
@@ -257,6 +258,8 @@ struct Form {
     agent: Agent,
     /// The agent's account, by its id; none, its default when it runs.
     account: Option<String>,
+    /// The model it starts on, by its id; none, the agent's default.
+    model: Option<String>,
     fresh_worktree: bool,
     folder: PathBuf,
 }
@@ -299,6 +302,8 @@ pub struct RoutinesView {
     _machines: Subscription,
     /// The linked Macs asked for their automations.
     asked: Vec<u64>,
+    /// Each agent's models, as far as they've been read (`load_models`).
+    models: Vec<(Agent, Vec<models::Model>)>,
 }
 
 impl RoutinesView {
@@ -346,6 +351,7 @@ impl RoutinesView {
             every: None,
             agent: crate::agents::agent_choice::current(cx),
             account: None,
+            model: None,
             // A spike shows it on (`AKYBA_AUTOMATIONS_FRESH=1`).
             fresh_worktree: std::env::var_os("AKYBA_AUTOMATIONS_FRESH").is_some(),
             folder: folder.clone(),
@@ -379,9 +385,11 @@ impl RoutinesView {
                 cx.notify();
             }),
             asked: Vec::new(),
+            models: vec![(Agent::Claude, models::claude())],
         };
         let mut view = view;
         view.ask_linked(cx);
+        Self::load_models(cx);
         Self::reload(window, cx);
         Self::spike_linked(window, cx);
         view
@@ -419,6 +427,37 @@ impl RoutinesView {
             })
             .detach();
         }
+    }
+
+    /// Reads the models of the agents ready on this Mac that keep a list (Codex's file, Antigravity's
+    /// `agy models`), off the main thread; Claude Code's are its aliases, there from the start.
+    fn load_models(cx: &mut Context<Self>) {
+        let ready = crate::agents::agent_choice::ready(cx);
+        let (codex, antigravity) = (ready.contains(&Agent::Codex), ready.contains(&Agent::Antigravity));
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_spawn(async move {
+                    let mut read = Vec::new();
+                    if codex {
+                        let cache = models::codex_cache().and_then(|file| std::fs::read_to_string(file).ok());
+                        read.push((Agent::Codex, models::codex(&cache.unwrap_or_default())));
+                    }
+                    if antigravity {
+                        let listing = std::process::Command::new(Agent::Antigravity.program())
+                            .arg("models")
+                            .output()
+                            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
+                        read.push((Agent::Antigravity, models::antigravity(&listing.unwrap_or_default())));
+                    }
+                    read
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.models.extend(read);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Asks each linked Mac for its automations, once, as it links, so they show under its name.
@@ -517,6 +556,7 @@ impl RoutinesView {
                 every: routine.schedule.every,
                 agent: routine.agent,
                 account: routine.account.clone(),
+                model: routine.model.clone(),
                 fresh_worktree: routine.fresh_worktree,
                 folder: routine.folder.clone(),
             },
@@ -525,6 +565,7 @@ impl RoutinesView {
                 every: None,
                 agent: crate::agents::agent_choice::current(cx),
                 account: None,
+                model: None,
                 fresh_worktree: std::env::var_os("AKYBA_AUTOMATIONS_FRESH").is_some(),
                 // Another Mac's runs in one of its repositories.
                 folder: match self.on {
@@ -591,6 +632,7 @@ impl RoutinesView {
             routine.schedule = schedule;
             routine.agent = form.agent;
             routine.account = form.account;
+            routine.model = form.model;
             routine.fresh_worktree = form.fresh_worktree;
             routine.folder = form.folder;
         };
@@ -645,6 +687,7 @@ impl RoutinesView {
             agent: self.form.agent,
             fresh_worktree: self.form.fresh_worktree,
             account: self.form.account.clone(),
+            model: self.form.model.clone(),
         };
         self.selected = Some(Selected::Automation(id));
         self.change(move |book| book.routines.push(routine), window, cx);
@@ -1050,6 +1093,7 @@ impl RoutinesView {
         rows = rows.children(self.render_runs_on(cx).map(|macs| slab("Runs on", None, macs, false)));
         rows = rows.child(slab("What the agent is asked", None, Textarea::new(&self.prompt).into_any_element(), true));
         rows = rows.child(slab("Agent", None, self.render_agents(cx), false));
+        rows = rows.child(slab("Model", None, self.render_models(cx), false));
         rows = rows.children(self.render_accounts(cx).map(|accounts| slab("Account", None, accounts, false)));
         rows = rows.child(slab("Repository", None, self.render_repos(cx), false));
         let next = if routine.as_ref().is_some_and(|routine| !routine.on) {
@@ -1065,6 +1109,7 @@ impl RoutinesView {
                 agent: self.form.agent,
                 fresh_worktree: false,
                 account: None,
+                model: None,
             };
             routines::next_time(&probe, now).map_or_else(String::new, |next| {
                 let label = routines::local_label(next);
@@ -1310,15 +1355,45 @@ impl RoutinesView {
             let _ = view.update(cx, |this, cx| {
                 this.set(
                     |form| {
-                        // Accounts are the agent's own: another agent starts on its default.
+                        // Accounts and models are the agent's own: another agent starts on its
+                        // defaults.
                         if form.agent != agent {
                             form.account = None;
+                            form.model = None;
                         }
                         form.agent = agent;
                     },
                     cx,
                 );
             });
+        })
+    }
+
+    /// The model the agent starts on, as a dropdown: its default, then the agent's own models
+    /// (`akyba_core::agents::models`). One saved that the list no longer has stays, by its id.
+    fn render_models(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut models = self
+            .models
+            .iter()
+            .find(|(agent, _)| *agent == self.form.agent)
+            .map(|(_, models)| models.clone())
+            .unwrap_or_default();
+        if let Some(saved) = &self.form.model
+            && !models.iter().any(|model| model.id == *saved)
+        {
+            let name = models::name_of(&models, saved);
+            models.push(models::Model { id: saved.clone(), name });
+        }
+        let ids: Vec<Option<String>> =
+            std::iter::once(None).chain(models.iter().map(|model| Some(model.id.clone()))).collect();
+        let values: Vec<chrome::Choice> = std::iter::once(chrome::Choice::new("Agent's default"))
+            .chain(models.into_iter().map(|model| chrome::Choice::new(model.name)))
+            .collect();
+        let chosen = ids.iter().position(|id| *id == self.form.model).unwrap_or(0);
+        let view = cx.weak_entity();
+        chrome::choice("automation-model", &values, chosen, None, move |index, _, cx| {
+            let id = ids[index].clone();
+            let _ = view.update(cx, |this, cx| this.set(|form| form.model = id, cx));
         })
     }
 

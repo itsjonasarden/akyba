@@ -15,6 +15,7 @@ pub mod conversation;
 pub mod instructions;
 pub mod limit_switch;
 pub mod limits;
+pub mod models;
 pub mod past_sessions;
 pub mod prompts;
 pub mod routines;
@@ -79,11 +80,22 @@ impl Agent {
     /// quoted for the shell by `quote`.
     #[must_use]
     pub fn start(self, prompt: Option<&str>, quote: impl Fn(&str) -> String) -> String {
+        self.start_on(None, prompt, quote)
+    }
+
+    /// The same, on `model` (one of `models::of`'s ids) when one is chosen, else the agent's
+    /// default. All three take `--model` before the first message.
+    #[must_use]
+    pub fn start_on(self, model: Option<&str>, prompt: Option<&str>, quote: impl Fn(&str) -> String) -> String {
+        let program = match model.map(str::trim).filter(|model| !model.is_empty()) {
+            Some(model) => format!("{} --model {}", self.program(), quote(model)),
+            None => self.program().to_owned(),
+        };
         match (self, prompt) {
             // Antigravity takes a first message that keeps the session open with `-i`.
-            (Self::Antigravity, Some(prompt)) => format!("agy -i {}", quote(prompt)),
-            (_, Some(prompt)) => format!("{} {}", self.program(), quote(prompt)),
-            (_, None) => self.program().to_owned(),
+            (Self::Antigravity, Some(prompt)) => format!("{program} -i {}", quote(prompt)),
+            (_, Some(prompt)) => format!("{program} {}", quote(prompt)),
+            (_, None) => program,
         }
     }
 
