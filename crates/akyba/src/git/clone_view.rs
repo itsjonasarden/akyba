@@ -286,18 +286,11 @@ impl CloneView {
     fn row(&self, index: usize, repo: &Repo, what: Option<&'static str>, cx: &Context<Self>) -> AnyElement {
         let (full, faint) = (repo.full(), theme::color(color::INK_FAINT));
         let selected = self.selected == Some(index);
-        div()
-            .id(("clone-repository", index))
-            .flex()
-            .flex_none()
-            .items_center()
+        chrome::menu_row(("clone-repository", index), selected)
             .gap(len(space::SPACE_2))
             .h(px(size::ROW))
-            .px(len(space::SPACE_1))
-            .text_scale(text::LABEL)
-            .cursor_pointer()
-            .when(selected, |row| row.bg(theme::fill_pressed()))
-            .when(!selected, |row| row.hover(|s| s.bg(theme::fill_hover())))
+            // Its words under the field's, rather than a menu's inset.
+            .px(len(space::SPACE_1) + len(space::SPACE_0) - px(1.))
             .children(what.map(|what| div().flex_none().text_color(theme::color(color::INK_MUTED)).child(what)))
             .child(
                 div()

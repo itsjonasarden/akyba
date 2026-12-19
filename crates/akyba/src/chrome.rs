@@ -8,7 +8,9 @@
 //! which is where its drawing goes.
 
 use akyba_core::agents::state::AgentState;
-use akyba_design::{Buttons, Choices, Corners, EmptyAreas, Icons, Look, Selection, Switch, Tabs, color, radius, space};
+use akyba_design::{
+    Buttons, Choices, Corners, EmptyAreas, Icons, Look, Menus, Selection, Switch, Tabs, color, radius, space,
+};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     Action, AnyElement, AnyView, App, AppContext as _, ElementId, FontWeight, InteractiveElement as _, IntoElement,
@@ -840,8 +842,8 @@ pub fn dropdown_list_sized(
 ) -> AnyElement {
     // Esc closes the list alone, not the dialog it's drawn over.
     let dismiss: crate::shell::menu::Close = std::rc::Rc::new(dismiss);
-    // No padding of its own: its rows meet edge to edge and one under another, so a row's fill
-    // runs the list's full width, as a group row's does the sidebar's. The search keeps an inset.
+    // Its rows meet one under another and run to the edge's inner side (`menu_list`), so a row's
+    // fill runs the list's full width, as a group row's does the sidebar's. The search keeps an inset.
     let list = floating(div())
         .id(id)
         .flex()
@@ -857,9 +859,9 @@ pub fn dropdown_list_sized(
                 .id((id, 1_usize))
                 .flex()
                 .flex_col()
-                .max_h(px(akyba_design::size::ROW * 7.))
+                .max_h(px(akyba_design::size::ROW * 7.) + px(2.))
                 .overflow_y_scroll()
-                .children(rows),
+                .child(menu_list().children(rows)),
         );
     div()
         .absolute()
@@ -891,8 +893,6 @@ pub fn field_list(
         .id(id)
         .child(crate::shell::menu::mark_open(&dismiss))
         .w(crate::shell::menu::width_over(id))
-        // Its rows keep off its edge, and with their own SPACE_1 have their words under the field's.
-        .p(len(space::SPACE_0))
         .occlude()
         .on_mouse_down_out(move |_, window, cx| dismiss(window, cx))
         .child(
@@ -900,10 +900,10 @@ pub fn field_list(
                 .id((id, 1_usize))
                 .flex()
                 .flex_col()
-                .max_h(px(akyba_design::size::ROW * FIELD_LIST_ROWS))
+                .max_h(px(akyba_design::size::ROW * FIELD_LIST_ROWS) + px(2.))
                 .overflow_y_scroll()
                 .track_scroll(scroll)
-                .children(rows),
+                .child(menu_list().children(rows)),
         )
         .child(crate::shell::menu::measure_hung(id));
     let (point, anchor) = if up {
@@ -942,20 +942,9 @@ pub fn dropdown_row_with(
     value: impl Into<SharedString>,
     chosen: bool,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let row = div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_start()
+    // The check, its mark and its words a step closer than a menu's icon and words.
+    menu_row(id, chosen)
         .gap(len(space::SPACE_2))
-        .h(len(CONTROL_HEIGHT))
-        // The list has no padding, so the row keeps the words where the list's inset put them.
-        .px(len(space::SPACE_1) + len(space::SPACE_2))
-        .cursor_pointer()
-        .text_scale(text::LABEL)
-        .font_weight(FontWeight::NORMAL);
-    picked_fill(row, chosen)
         // A row's name, never quieter: that would read as one that can't be picked.
         .text_color(row_name(chosen))
         // The check's column is there on every line, so the words line up whichever is chosen.
@@ -1863,6 +1852,69 @@ pub fn group_list(
             .mb(px(0.) - len(space::SPACE_1))
             .children(rows)
     }))
+}
+
+/// The lines of anything that floats with lines to pick from: a menu, a right click's menu, a
+/// dropdown's values, what a search field finds. One pixel in from the floating card's edge, so a
+/// line's fill runs to the edge's inner side and the edge stays one stroke.
+pub fn menu_list() -> gpui_kit::Div {
+    let Menus::Fill = look().menus;
+    div().flex().flex_col().flex_none().p(px(1.))
+}
+
+/// How far a menu line's icon and words sit from the floating card's outer edge.
+pub const MENU_INSET: f32 = space::SPACE_1 + space::SPACE_2;
+
+/// A line of a `menu_list`, the one look every menu, dropdown and search list shares, as the file
+/// tree's rows: no stroke, no inset, no corner, a fill running the list's full width, fainter
+/// under the pointer and stronger on the line that's picked or the keyboard is on (`picked`). At
+/// least a control high, for a two-line entry taller; its icon and words `MENU_INSET` in.
+pub fn menu_row(id: impl Into<ElementId>, picked: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let Menus::Fill = look().menus;
+    picked_fill(menu_line(id).cursor_pointer(), picked)
+}
+
+/// A `menu_row` that is only read (a fact about the work with nothing to open): laid out the
+/// same, but nothing lights under the pointer, as nothing happens on a click.
+pub fn menu_line(id: impl Into<ElementId>) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(len(space::SPACE_3))
+        .min_h(len(CONTROL_HEIGHT))
+        // The list's 1px is part of the inset.
+        .px(len(MENU_INSET) - px(1.))
+        .text_scale(text::LABEL)
+        .font_weight(FontWeight::NORMAL)
+}
+
+/// A section's title in a menu ("This work", "Add to group"): small faint words over its lines,
+/// in line with their words.
+pub fn menu_label(words: impl Into<SharedString>) -> gpui_kit::Div {
+    div()
+        .px(len(MENU_INSET) - px(1.))
+        .pt(len(space::SPACE_2))
+        .pb(len(space::SPACE_0))
+        .text_scale(text::META)
+        .text_color(theme::color(color::INK_FAINT))
+        .child(words.into())
+}
+
+/// The line between a menu's groups of lines, from its words' left edge to as far in on the right.
+pub fn menu_separator() -> gpui_kit::Div {
+    div().flex_none().h(px(1.)).mx(len(MENU_INSET) - px(1.)).my(len(space::SPACE_1)).bg(line::inside())
+}
+
+/// A menu line's shortcut at its right end, as macOS menus show it (⇧⌘N).
+pub fn menu_shortcut(keys: impl Into<SharedString>) -> gpui_kit::Div {
+    div()
+        .flex_none()
+        .pl(len(space::SPACE_4))
+        .text_scale(text::META)
+        .text_color(theme::color(color::INK_FAINT))
+        .child(keys.into())
 }
 
 /// A line you pick from a list (a group, a dropdown's value, a day): no stroke, a fill under the

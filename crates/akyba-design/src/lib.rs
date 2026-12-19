@@ -134,11 +134,13 @@ pub enum Buttons {
     Outline,
 }
 
-/// How a menu marks the line under the pointer.
+/// How a menu, a dropdown's list or a search field's list marks the line under the pointer and the
+/// one picked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Menus {
-    /// The line under the pointer is outlined.
-    Outline,
+    /// A fill running the list's full width, as the file tree's rows: fainter under the pointer,
+    /// stronger on the line picked or the keyboard is on. No outline.
+    Fill,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

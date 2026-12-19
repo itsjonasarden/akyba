@@ -165,3 +165,38 @@ fn no_view_asks_which_theme_is_on() {
         breaks(|_, line| line.contains("look().id") || line.contains("\"cyberdeck\"") || line.contains("cyberdeck()"));
     assert!(found.is_empty(), "ask `chrome::look()` for the version to draw:\n{}", found.join("\n"));
 }
+
+#[test]
+fn menu_lines_are_filled_never_outlined() {
+    // Every menu, submenu, dropdown and search list draws its lines with `chrome::menu_row` in a
+    // `chrome::menu_list`: a fill running the list's width, never an outline round the line under
+    // the pointer or the one picked. Outlines (`hover_outline`, `selection`) are for buttons, fields
+    // and tracks, drawn in chrome.rs alone, and never inside its menu components.
+    let outlines = ["hover_outline(", "selection()"];
+    let by_views = breaks(|file, line| file != "chrome.rs" && outlines.iter().any(|outline| line.contains(outline)));
+    assert!(
+        by_views.is_empty(),
+        "a line in a list or menu takes `chrome::menu_row`, not an outline:\n{}",
+        by_views.join("\n")
+    );
+    let menu_parts = ["fn menu_", "fn dropdown_row", "fn dropdown_list", "fn field_list", "fn picked_fill"];
+    let mut part = String::new();
+    let mut in_components = Vec::new();
+    for (file, number, line) in lines().into_iter().filter(|(file, _, _)| file == "chrome.rs") {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("pub fn ") || trimmed.starts_with("fn ") {
+            part = trimmed.to_owned();
+        }
+        let in_menu = menu_parts.iter().any(|name| part.contains(name));
+        let draws_an_outline = outlines.iter().any(|outline| line.contains(outline)) || line.contains(".border_1()");
+        if in_menu && draws_an_outline {
+            in_components.push(format!("{file}:{number}: {}", line.trim()));
+        }
+    }
+    assert!(in_components.is_empty(), "the menu components draw fills, not outlines:\n{}", in_components.join("\n"));
+    // The menus' own file draws no line of its own: each goes through `chrome::menu_row`.
+    let by_hand = breaks(|file, line| {
+        file == "menu.rs" && (line.contains(".hover(") || line.contains(".rounded(theme::corner(radius::RADIUS_SM))"))
+    });
+    assert!(by_hand.is_empty(), "draw a menu's line with `chrome::menu_row`:\n{}", by_hand.join("\n"));
+}

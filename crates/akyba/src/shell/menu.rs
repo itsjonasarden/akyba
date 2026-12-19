@@ -4,9 +4,8 @@
 
 use akyba_design::{color, radius, space};
 use gpui_kit::{
-    Action, Anchor, AnyElement, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    SharedString, StatefulInteractiveElement as _, Styled as _, anchored, canvas, deferred, div,
-    prelude::FluentBuilder as _, px,
+    Action, Anchor, AnyElement, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString,
+    StatefulInteractiveElement as _, Styled as _, anchored, canvas, deferred, div, px,
 };
 
 use crate::chrome;
@@ -38,21 +37,11 @@ pub struct Fact {
     pub open: Option<Open>,
     /// A section's title among the facts (`Fact::heading`), not a fact.
     pub heading: bool,
-    /// A choice to make (`Fact::act`), lit under the pointer as a menu's actions are, rather than
-    /// a fact about the work outlined.
-    pub choice: bool,
 }
 
 impl Fact {
     pub fn new(mark: impl IntoElement, words: impl Into<SharedString>) -> Self {
-        Self {
-            mark: mark.into_any_element(),
-            words: words.into(),
-            detail: None,
-            open: None,
-            heading: false,
-            choice: false,
-        }
+        Self { mark: mark.into_any_element(), words: words.into(), detail: None, open: None, heading: false }
     }
 
     /// A section's title among the facts, as "This work" is above them all.
@@ -70,7 +59,7 @@ impl Fact {
     /// menu's actions are.
     #[must_use]
     pub fn act(self, act: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static) -> Self {
-        Self { choice: true, ..self.open(act) }
+        self.open(act)
     }
 
     #[must_use]
@@ -357,75 +346,39 @@ pub fn lines(
     lines_with(id, None, Vec::new(), items, pick, dismiss, cx)
 }
 
-/// A section's label: small words above its lines.
-fn section_label(words: &'static str) -> impl IntoElement {
-    div()
-        .px(len(space::SPACE_2))
-        .pt(len(space::SPACE_1))
-        .pb(len(space::SPACE_0))
-        .text_scale(text::META)
-        .text_color(theme::color(color::INK_FAINT))
-        .child(words)
-}
-
-/// A fact's line: its mark, its words and second line; outlined under the pointer when it opens
-/// something.
+/// A fact's line: its mark, its words and second line, drawn as every menu line is
+/// (`chrome::menu_row`): a fill under the pointer when it opens or chooses something.
 fn fact_line(index: usize, fact: Fact, close: Close) -> AnyElement {
-    let Fact { mark, words, detail, open, heading, choice } = fact;
+    let Fact { mark, words, detail, open, heading } = fact;
     if heading {
-        return div()
-            .px(len(space::SPACE_2))
-            .pt(len(space::SPACE_2))
-            .pb(len(space::SPACE_0))
-            .text_scale(text::META)
-            .text_color(theme::color(color::INK_FAINT))
-            .child(words)
-            .into_any_element();
+        return chrome::menu_label(words).into_any_element();
     }
-    // The mark centred on the words, as a menu item's icon is: on the one line, or between the two
-    // of a fact with a second line.
-    let line = div()
-        .id(("menu-fact", index))
+    let words = div()
+        .flex_1()
+        .min_w_0()
         .flex()
-        .items_center()
-        .gap(len(space::SPACE_3))
-        .min_h(len(chrome::CONTROL_HEIGHT))
-        .px(len(space::SPACE_2))
-        .py(len(space::SPACE_2))
-        .text_scale(text::LABEL)
-        .child(div().flex().flex_none().items_center().child(mark))
-        .child(
+        .flex_col()
+        // Each line as tall as its letters, so a name and its second line read as one.
+        .child(div().line_height(px(text::LABEL.size)).text_color(chrome::row_name(false)).child(words))
+        .children(detail.map(|detail| {
             div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                // Each line as tall as its letters, so a name and its second line read as one.
-                .child(div().line_height(px(text::LABEL.size)).text_color(chrome::row_name(false)).child(words))
-                .children(detail.map(|detail| {
-                    div()
-                        .mt(px(2.)) // off-scale: the tight gap between a name and its second line
-                        .text_scale(text::META)
-                        .line_height(px(text::META.size))
-                        .text_color(theme::color(color::INK_MUTED))
-                        .child(detail)
-                })),
-        );
+                .mt(px(2.)) // off-scale: the tight gap between a name and its second line
+                .text_scale(text::META)
+                .line_height(px(text::META.size))
+                .text_color(theme::color(color::INK_MUTED))
+                .child(detail)
+        }));
+    // The mark centred on the words, as a menu item's icon is: on the one line, or between the two
+    // of a fact with a second line. Only read, nothing lights under the pointer.
+    let line = match &open {
+        Some(_) => chrome::menu_row(("menu-fact", index), false),
+        None => chrome::menu_line(("menu-fact", index)),
+    }
+    .py(len(space::SPACE_2))
+    .child(div().flex().flex_none().items_center().child(mark))
+    .child(words);
     match open {
-        Some(open) if choice => line
-            .cursor_pointer()
-            .rounded(theme::corner(radius::RADIUS_SM))
-            .hover(|s| s.bg(theme::fill_hover()))
-            .on_click(move |_, window, cx| {
-                open(window, cx);
-                close(window, cx);
-            })
-            .into_any_element(),
         Some(open) => line
-            .cursor_pointer()
-            .relative()
-            .group("menu-fact")
-            .child(chrome::hover_outline("menu-fact"))
             .on_click(move |_, window, cx| {
                 open(window, cx);
                 close(window, cx);
@@ -460,44 +413,25 @@ pub fn lines_with(
         .rounded(theme::corner(radius::RADIUS_MD))
         .occlude()
         .on_mouse_down_out(move |_, window, cx| outside(window, cx));
-    let mut list = div().flex().flex_col().flex_none().p(len(space::SPACE_1));
+    let mut list = chrome::menu_list();
     if !facts.is_empty() {
-        list = list.children(label.map(section_label));
+        list = list.children(label.map(chrome::menu_label));
         for (index, fact) in facts.into_iter().enumerate() {
             list = list.child(fact_line(index, fact, dismiss.clone()));
         }
         // A line between the facts and the actions, only when actions follow.
         if !items.is_empty() {
-            list = list.child(
-                div().h(px(1.)).mx(len(space::SPACE_2)).my(len(space::SPACE_1)).bg(crate::chrome::line::inside()),
-            );
+            list = list.child(chrome::menu_separator());
         }
     }
     for (index, item) in items.into_iter().enumerate() {
         let Some((icon, label, action)) = item else {
-            list = list.child(
-                div().h(px(1.)).mx(len(space::SPACE_2)).my(len(space::SPACE_1)).bg(crate::chrome::line::inside()),
-            );
+            list = list.child(chrome::menu_separator());
             continue;
         };
         let pick = pick.clone();
         list = list.child(
-            div()
-                .id(("menu-item", index))
-                .flex()
-                .items_center()
-                .gap(len(space::SPACE_3))
-                .h(len(chrome::CONTROL_HEIGHT))
-                .px(len(space::SPACE_2))
-                .rounded(theme::corner(radius::RADIUS_SM))
-                .cursor_pointer()
-                .map(|line| {
-                    // As a choice list: the line under the pointer outlined.
-                    let akyba_design::Menus::Outline = chrome::look().menus;
-                    line.relative().group("menu-line").child(chrome::hover_outline("menu-line"))
-                })
-                .text_scale(text::LABEL)
-                .font_weight(FontWeight::NORMAL)
+            chrome::menu_row(("menu-item", index), false)
                 .text_color(theme::color(color::INK))
                 // An empty icon keeps the line's words in step with the others (an unpicked choice beside a
                 // picked one's check).
@@ -508,13 +442,7 @@ pub fn lines_with(
                 })
                 .child(div().flex_1().child(label))
                 // Its shortcut, as macOS menus show it, so the keys are learned by using the menu.
-                .children(shortcut(action.as_ref(), cx).map(|keys| {
-                    div()
-                        .pl(len(space::SPACE_4))
-                        .text_scale(text::META)
-                        .text_color(theme::color(color::INK_FAINT))
-                        .child(keys)
-                }))
+                .children(shortcut(action.as_ref(), cx).map(chrome::menu_shortcut))
                 .on_click(move |_, window, cx| pick(action.boxed_clone(), window, cx)),
         );
     }
