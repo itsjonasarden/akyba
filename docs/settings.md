@@ -68,12 +68,13 @@ panels (sidebar, editor, issues) were showing, so Akyba opens with the same ones
 - **Devices** (off until you press Connect): your iPhone, iPad and other Macs. Connect signs this Mac in
   to Tailscale in the browser; then there's a switch, and the account, with Sign out at the foot of the
   page. Your other Macs on the account are listed with Add, devices asking to be let in with Allow, and
-  every device linked or allowed with its state and Remove. Show code opens the QR code an iPhone or iPad
-  scans; Copy link and Paste link do the same between Macs. Quiet while you're here: your phone stays
-  silent while you use this Mac, and each agent notifies once, until you look. It sets how long this Mac
-  goes untouched (no key, click or pointer move, in any app) before your phone is notified again: 1,
-  5 (the default), 15 or 30 minutes, or Even while here; a locked or sleeping Mac counts as away at
-  once. Search finds it by phone, iPhone, iPad, Mac, Tailscale, remote, link or notifications. Also
-  in the menu bar: Akyba → Devices….
+  every device linked or allowed with its state and Remove. Add an iPhone or iPad opens the QR code it
+  scans (Show code); Add a Mac and Paste a link from another Mac (Copy link, Paste link) do the same
+  between Macs. Notify the phone after: your phone stays silent while you use this Mac, and each agent
+  notifies once, until you look. It sets how long this Mac goes untouched (no key, click or pointer
+  move, in any app) before your phone is notified again: 1 minute away, 5 minutes away (the default),
+  15 or 30 minutes away, or Right away; a locked or sleeping Mac counts as away at once. Search finds
+  it by phone, iPhone, iPad, Mac, Tailscale, remote, link or notifications. Also in the menu bar:
+  Akyba → Devices….
 - **Keyboard shortcuts**: click one and press the keys you want; a shortcut that had them gives them
   up.

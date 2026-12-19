@@ -29,7 +29,7 @@ impl SettingsView {
         rows.extend(page.devices.iter().enumerate().map(|(index, device)| your_device(index, device)));
         if page.can_add() {
             rows.push(self.add_a_phone(made_up, cx));
-            rows.push(self.add_a_mac(page.another_mac(), cx));
+            rows.push(self.add_a_mac(devices::ANOTHER_MAC, cx));
             rows.push(link_from_a_mac());
         }
         if matches!(page.connection, Connection::On { .. }) {
@@ -80,7 +80,7 @@ impl SettingsView {
                 cx.notify();
             }),
         );
-        let row = Row::new(Section::Devices, "iPhone or iPad", "Scan a code with its camera.", button)
+        let row = Row::new(Section::Devices, "Add an iPhone or iPad", "", button)
             .icon(Kind::Phone.icon())
             .under("Add another");
         // A code is made only while one shows: every section's rows are built for search, and a search
@@ -111,19 +111,25 @@ impl SettingsView {
                 this.link_copied = true;
                 cx.notify();
             }));
-        Row::new(Section::Devices, "Mac", how, copy).icon(Kind::Mac.icon()).under("Add another")
+        Row::new(Section::Devices, "Add a Mac", how, copy).icon(Kind::Mac.icon()).under("Add another")
     }
 
     /// How long this Mac goes untouched before your phone hears of your agents again: while you use
-    /// it, you see them here.
+    /// it, you see them here. The title is a sentence the choice finishes.
     fn quiet_at_the_mac(&self, settings: &Settings) -> Row {
         Row::new(
             Section::Devices,
-            "Quiet while you're here",
-            "Your phone stays silent while you use this Mac. Each agent notifies once, until you look.",
+            "Notify the phone after",
+            "",
             self.choice(
                 "devices-quiet",
-                &[("1 minute", 1), ("5 minutes", 5), ("15 minutes", 15), ("30 minutes", 30), ("Even while here", 0)],
+                &[
+                    ("1 minute away", 1),
+                    ("5 minutes away", 5),
+                    ("15 minutes away", 15),
+                    ("30 minutes away", 30),
+                    ("Right away", 0),
+                ],
                 settings.phone_quiet_minutes,
                 |settings, minutes| settings.phone_quiet_minutes = minutes,
             ),
@@ -134,8 +140,7 @@ impl SettingsView {
 
     /// The account, to sign out of, at the foot: seldom needed, and away from the switch.
     fn account(&self, account: &str) -> Row {
-        let words = "Sign out to use another account on this Mac.";
-        Row::new(Section::Devices, account.to_owned(), words, self.sign_out_button())
+        Row::new(Section::Devices, account.to_owned(), "", self.sign_out_button())
             .icon("user")
             .under("Tailscale account")
     }
@@ -164,15 +169,15 @@ impl SettingsView {
 fn left_behind(name: &str) -> Row {
     let open = chrome::row_button("devices-admin", "Open page", false)
         .on_click(|_, _, cx| cx.open_url("https://login.tailscale.com/admin/machines"));
-    Row::new(Section::Devices, "Signed out on this Mac only", devices::left_behind(name), open).icon("triangle-alert")
+    Row::new(Section::Devices, "Finish signing out in Tailscale", devices::left_behind(name), open)
+        .icon("triangle-alert")
 }
 
 /// The other way round: a link another Mac copied.
 fn link_from_a_mac() -> Row {
     let paste =
         chrome::row_button("devices-paste", "Paste link", false).on_click(|_, window, cx| paste_link(window, cx));
-    let words = "It lets this Mac in without pressing Allow there.";
-    Row::new(Section::Devices, "A link from another Mac", words, paste).icon("link-2").under("Add another")
+    Row::new(Section::Devices, "Paste a link from another Mac", "", paste).icon("link-2").under("Add another")
 }
 
 /// A row's two buttons, side by side.
@@ -447,8 +452,7 @@ fn qr_code(squares: akyba_core::phone::add::Squares) -> impl IntoElement {
 fn paste_link(window: &mut Window, cx: &mut App) {
     crate::editor::files_view::ask_name(
         "Add a Mac",
-        "Press Copy link in Settings → Devices on the other Mac, and paste it here. It lets this Mac in without anyone pressing Allow there."
-            .to_owned(),
+        "Paste the link from Copy link on the other Mac.".to_owned(),
         String::new(),
         "Add",
         window,

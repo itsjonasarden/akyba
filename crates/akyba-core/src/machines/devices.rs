@@ -68,9 +68,7 @@ pub enum Wait {
 impl Connection {
     pub fn words(&self) -> String {
         match self {
-            Self::New => "See this Mac's agents on your iPhone, iPad and other Macs, and answer them from there. \
-                          Connect opens your browser to sign in to Tailscale."
-                .into(),
+            Self::New => "Signs in to Tailscale in your browser.".into(),
             Self::Connecting(Wait::Start) => "Starting Tailscale…".into(),
             Self::Connecting(Wait::Slow) => "Tailscale is taking long to start. Check that this Mac is online.".into(),
             Self::Connecting(Wait::Approval) => {
@@ -78,17 +76,11 @@ impl Connection {
             }
             Self::Connecting(Wait::SignOut) => "Signing out of Tailscale…".into(),
             Self::Connecting(Wait::SignIn) => "Waiting for you to sign in to Tailscale in your browser.".into(),
-            Self::On { account: Some(account) } => {
-                format!("Signed in as {account}. Use the same account on every device.")
-            }
-            Self::On { account: None } => "Use the same account on every device.".into(),
-            Self::SignedOut => "Signed out of Tailscale, so your devices can't connect. \
-                                Connect opens your browser to sign in again."
-                .into(),
-            Self::Off => "Off. Your devices can't reach this Mac, and it can't reach your other Macs.".into(),
-            Self::WantsLogs => "This account's network only takes devices that send Tailscale their logs, and \
-                                Akyba's stay on this Mac. Sign out to use another account."
-                .into(),
+            // The account itself is the row at the foot of the page.
+            Self::On { .. } => "Use this account on your other devices too.".into(),
+            Self::SignedOut => "Signed out. Your devices can't reach this Mac.".into(),
+            Self::Off => "Your devices can't reach this Mac.".into(),
+            Self::WantsLogs => "This network needs Tailscale logs. Use another account.".into(),
             Self::Failed(why) => format!("Your devices can't connect right now: {why}."),
         }
     }
@@ -117,7 +109,7 @@ pub enum Ask {
 impl Found {
     pub fn words(&self) -> String {
         match &self.ask {
-            Ask::Not => "Add it to see its agents here. Press Allow there once.".into(),
+            Ask::Not => "You'll press Allow there once.".into(),
             Ask::Waiting => format!("Waiting for you to press Allow in Akyba on {}.", self.name),
             Ask::Refused => "It doesn't allow this Mac.".into(),
             Ask::Away(why) => format!("Away. {why}"),
@@ -241,7 +233,7 @@ impl Device {
     /// Its line: where it stands, or for one found too what adding it gives, then how that goes.
     pub fn words(&self) -> String {
         match &self.found {
-            Some(Found { ask: Ask::Not, .. }) => "Allowed here. Add it to see its agents too.".into(),
+            Some(Found { ask: Ask::Not, .. }) => "Allowed here.".into(),
             Some(found) => found.words(),
             None => self.state.words(),
         }
@@ -280,16 +272,6 @@ impl Page {
     /// Whether devices can be added now: only this Mac connected can show a code or a link.
     pub fn can_add(&self) -> bool {
         matches!(self.connection, Connection::On { .. })
-    }
-
-    /// How to add another Mac: in full until there's one, then in short.
-    pub fn another_mac(&self) -> &'static str {
-        if self.devices.iter().any(|device| device.kind == Kind::Mac) {
-            "Press Connect in Settings → Devices there."
-        } else {
-            "Open Settings → Devices in Akyba there and press Connect. It shows up here by itself. \
-             Or paste this Mac's link there."
-        }
     }
 }
 
@@ -344,12 +326,12 @@ pub fn to_add(
 pub const SIGN_OUT_COST: &str = "Your devices can't reach this Mac, and it can't reach your other Macs, until you \
                                  connect again. They stay on this page, and reach it again on the same account.";
 
+/// How to add another Mac: Connect there, and it shows up here by itself.
+pub const ANOTHER_MAC: &str = "Press Connect in Akyba there. It shows up here.";
+
 /// How to finish a sign-out Tailscale couldn't be told of, by hand.
 pub fn left_behind(name: &str) -> String {
-    format!(
-        "Tailscale couldn't be reached to tell it. To finish, remove {name} there: \
-         Machines, the ⋯ beside it, Remove."
-    )
+    format!("Remove {name} under Machines.")
 }
 
 /// The linked Macs and the devices allowed in, one row each: a Mac that's both is one row, its
@@ -486,7 +468,7 @@ mod tests {
         let mut others = vec![found("studio", Ask::Not), found("attic", Ask::Not)];
         let rows = merge(Vec::new(), vec![at("studio")], &mut others);
         assert_eq!((rows.len(), others.len()), (1, 1), "found once, in its own row");
-        assert_eq!(rows[0].words(), "Allowed here. Add it to see its agents too.");
+        assert_eq!(rows[0].words(), "Allowed here.");
         assert_eq!(others[0].name, "attic");
         // While it's being added, the row says how that goes.
         let rows = merge(Vec::new(), vec![at("studio")], &mut vec![found("studio", Ask::Waiting)]);
@@ -571,7 +553,7 @@ mod tests {
     }
 
     #[test]
-    fn says_how_to_add_a_mac_in_full_only_the_first_time() {
+    fn devices_are_added_only_while_this_mac_is_connected() {
         let mut page = Page {
             connection: Connection::On { account: None },
             left_behind: None,
@@ -579,9 +561,7 @@ mod tests {
             asking: Vec::new(),
             devices: vec![device("Sam's iPhone", Kind::Phone, None, &["a"])],
         };
-        assert!(page.can_add() && page.another_mac().contains("paste this Mac's link"));
-        page.devices.push(device("Studio", Kind::Mac, Some(1), &[]));
-        assert!(!page.another_mac().contains("paste"));
+        assert!(page.can_add());
         page.connection = Connection::Off;
         assert!(!page.can_add());
     }

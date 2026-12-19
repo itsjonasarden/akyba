@@ -405,7 +405,8 @@ account there, so use the same account on every device.
   with what its agents do, or when it was last here. Remove asks first, and for a Mac that's both it
   does both: its agents leave this Mac and it stops seeing this Mac's. A Mac that's only allowed in
   has Add as well, to see its agents here too.
-- **Add another**: a QR code for an iPhone or iPad, or a link to paste on another Mac. Both let one
+- **Add another**: Add an iPhone or iPad shows a QR code to scan, Add a Mac a link to paste on the
+  other Mac. Both let one
   device in without pressing Allow, work for ten minutes, and are kept only in memory.
 
 The account is at the foot of the page, with Sign out. It takes this Mac off your Tailscale account; if
