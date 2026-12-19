@@ -18,7 +18,7 @@ panels (sidebar, editor, issues) were showing, so Akyba opens with the same ones
   its own (only in the installed app); and a sound when an agent needs you (one of macOS's own, off
   by default, with a button to hear it).
 - **Permissions**: each macOS permission Akyba uses or works better with, whether it's given, why it
-  helps and Open System Settings on its page: notifications (Allow while never asked), Full Disk
+  helps (where that isn't plain from its name) and Open System Settings on its page: notifications (Allow while never asked), Full Disk
   Access (agents read and write anywhere without macOS asking for each folder), the local network
   (asked the first time Akyba looks for your other Macs; it's in Privacy & Security, under Local Network) and Developer Tools (optional: macOS lists
   only apps added with +, so its button also shows Akyba.app in Finder to drag in). Read again

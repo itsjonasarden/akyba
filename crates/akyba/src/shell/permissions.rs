@@ -118,7 +118,7 @@ pub fn lines(cx: &App) -> Vec<Line> {
         Line {
             title: "Notifications",
             first_day: true,
-            detail: "So you hear when an agent needs you while Akyba is behind other windows.",
+            detail: "",
             control: match notifications {
                 Given::Yes => allowed(),
                 Given::NotAsked => control(
@@ -137,7 +137,7 @@ pub fn lines(cx: &App) -> Vec<Line> {
         Line {
             title: "Full Disk Access",
             first_day: true,
-            detail: "Agents read and write files anywhere, without macOS asking for each folder.",
+            detail: "Agents reach any folder without macOS asking.",
             control: if full_disk == Given::Yes {
                 allowed()
             } else {
@@ -148,13 +148,13 @@ pub fn lines(cx: &App) -> Vec<Line> {
             title: "Local network",
             first_day: false,
             // macOS 26 has no link to Local Network itself: the row says where it is.
-            detail: "Finds your other Macs and lets your phone find this one. macOS asks when it's first needed; after that it's in Privacy & Security, under Local Network.",
+            detail: "Finds your other Macs and devices. Privacy & Security → Local Network.",
             control: control(open("Local network", PRIVACY)),
         },
         Line {
             title: "Developer Tools",
             first_day: false,
-            detail: "Optional: commands agents run start faster, as in Terminal. Add Akyba with +, then turn it on.",
+            detail: "Faster commands. Add Akyba with +, then turn it on.",
             control: if given.is_some_and(|given| given.developer_tools == Given::Yes) {
                 allowed()
             } else {

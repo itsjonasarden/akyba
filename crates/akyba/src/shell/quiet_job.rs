@@ -368,6 +368,8 @@ impl Line {
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme::color(color::INK))
             .child(self.title);
+        // A row whose name says it all has no sentence, and its name centres on the line.
+        let has_sentence = !self.sentence.is_empty();
         let sentence = if self.problem {
             chrome::problem(self.sentence).min_w_0()
         } else {
@@ -380,7 +382,12 @@ impl Line {
         let first = line()
             .gap(len(space::SPACE_4))
             .children(self.lead.map(|lead| div().flex_none().w(px(icon::MD)).child(lead)))
-            .child(chrome::slab_words().gap(len(space::SPACE_0)).child(title).child(sentence))
+            .child(
+                chrome::slab_words()
+                    .gap(len(space::SPACE_0))
+                    .child(title)
+                    .when(has_sentence, |words| words.child(sentence)),
+            )
             .child(
                 div()
                     .flex_none()
