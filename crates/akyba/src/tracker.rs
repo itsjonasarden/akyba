@@ -62,8 +62,8 @@ pub enum Connect {
     Token { create_at: &'static str },
     /// A site, an email and an API token, and the page that makes the token.
     Site { create_at: &'static str },
-    /// Signed in with a command-line tool that keeps the sign-in.
-    Cli { tool: &'static str },
+    /// Signed in with a command-line tool that keeps the sign-in (GitHub's `gh`).
+    Cli,
     /// Nothing to set up (the demo's made-up tickets).
     Nothing,
 }
@@ -112,7 +112,7 @@ impl Kind {
     pub fn connect(self) -> Connect {
         match self {
             Self::ClickUp => Connect::Token { create_at: "https://app.clickup.com/settings/apps" },
-            Self::GitHub => Connect::Cli { tool: "gh" },
+            Self::GitHub => Connect::Cli,
             Self::Jira => Connect::Site { create_at: "https://id.atlassian.com/manage-profile/security/api-tokens" },
             Self::Linear => Connect::Token { create_at: "https://linear.app/settings/account/security" },
             Self::None | Self::MadeUp => Connect::Nothing,

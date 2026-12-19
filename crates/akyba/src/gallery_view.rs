@@ -423,7 +423,7 @@ fn job_rows(width: f32, cx: &gpui_kit::App) -> impl IntoElement {
     };
     let agent = |sentence: &'static str| Line::new("Antigravity", sentence).lead(mark());
     let lines = [
-        Line::new(GITHUB, "Sign in with your browser.").control(button("Sign in")),
+        Line::new(GITHUB, "").control(button("Sign in")),
         Line::new(GITHUB, "Needs GitHub's command line tool.").control(button("Install")),
         cancel(Line::new(GITHUB, "Installing…")),
         Line::new(

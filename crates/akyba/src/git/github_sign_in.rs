@@ -289,7 +289,7 @@ impl GitHubSignIn {
             return Self::row(this, title, cx);
         }
         match github::sign_in() {
-            github::SignIn::As(login) => Line::new(title, format!("Signed in with gh as {login}."))
+            github::SignIn::As(login) => Line::new(title, format!("Signed in as {login}"))
                 .control(chrome::row_button("github-use", "Use", false).on_click(move |_, _, cx| connect(cx)))
                 .render(cx),
             github::SignIn::Unreachable => {
@@ -321,7 +321,7 @@ impl GitHubSignIn {
         } else {
             match state.standing() {
                 Gh::Missing => Line::new(title, "Needs GitHub's command line tool.").control(press("Install")),
-                Gh::SignedOut => Line::new(title, "Sign in with your browser.").control(press("Sign in")),
+                Gh::SignedOut => Line::new(title, "").control(press("Sign in")),
                 Gh::Unknown | Gh::Ready => Line::new(title, "Checking gh's sign-in…"),
             }
         };

@@ -1405,12 +1405,8 @@ impl SettingsView {
     /// A connected tracker's card: who it's connected to, and Disconnect.
     fn connected_card(&self, kind: tracker::Kind, connection: &Connection, status: &str) -> Row {
         let name = kind.name();
-        let who = connection.account.clone();
-        let account = match (who, kind.connect()) {
-            (Some(who), tracker::Connect::Cli { tool }) => format!("Signed in with {tool} as {who}."),
-            (Some(who), _) => format!("Connected to {who}."),
-            (None, _) => "Connected.".to_owned(),
-        };
+        // Who it's connected to is all the line says: the title already names the tracker.
+        let account = connection.account.clone().unwrap_or_else(|| "Connected.".to_owned());
         let disconnect = {
             let workspace = self.workspace.clone();
             chrome::row_button(SharedString::from(format!("disconnect-{name}")), "Disconnect", false).on_click(
@@ -1449,7 +1445,7 @@ impl SettingsView {
                 Row::new(
                     Section::Integrations,
                     name,
-                    format!("A personal token. Akyba keeps it only on this Mac. {status}"),
+                    format!("Kept only on this Mac. {status}"),
                     div()
                         .flex()
                         .items_center()
@@ -1483,7 +1479,7 @@ impl SettingsView {
                 Row::new(
                     Section::Integrations,
                     name,
-                    format!("Your site, email and an API token. Akyba keeps them only on this Mac. {status}"),
+                    format!("Kept only on this Mac. {status}"),
                     div()
                         .flex()
                         .items_center()
@@ -1497,7 +1493,7 @@ impl SettingsView {
                 .wide()
                 .problem(problem)
             }
-            tracker::Connect::Cli { .. } => {
+            tracker::Connect::Cli => {
                 let workspace = self.workspace.clone();
                 let connect = move |cx: &mut App| {
                     let _ = workspace.update(cx, |workspace, cx| workspace.check_tracker(kind, cx));

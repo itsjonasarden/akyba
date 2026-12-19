@@ -502,7 +502,7 @@ impl Setup {
             let control = if let Some(connection) = connection {
                 let who = connection.account.as_ref();
                 status(true, who.map_or_else(|| "Connected".to_owned(), |who| format!("Connected · {who}")))
-            } else if matches!(kind.connect(), crate::tracker::Connect::Cli { .. }) {
+            } else if matches!(kind.connect(), crate::tracker::Connect::Cli) {
                 // GitHub signs in right here, as in Settings.
                 let workspace = workspace.downgrade();
                 let connect = move |cx: &mut gpui_kit::App| {
@@ -526,13 +526,8 @@ impl Setup {
                     })
                     .into_any_element()
             };
-            let detail = match kind.connect() {
-                crate::tracker::Connect::Token { .. } => "With a personal token, kept only on this Mac.".to_owned(),
-                crate::tracker::Connect::Site { .. } => "With your site, email and an API token.".to_owned(),
-                crate::tracker::Connect::Cli { tool } => format!("Signed in with {tool}."),
-                crate::tracker::Connect::Nothing => "Made-up issues, to try Akyba with.".to_owned(),
-            };
-            rows = rows.child(row(kind.name(), detail, control, cx));
+            // Connect opens Settings → Integrations, which says what each needs.
+            rows = rows.child(row(kind.name(), "", control, cx));
         }
         rows.child(
             div()
