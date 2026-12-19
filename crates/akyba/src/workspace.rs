@@ -1405,7 +1405,7 @@ pub fn may_close(workspace: &Entity<Workspace>, window: &mut Window, cx: &mut gp
     false
 }
 
-/// Quits, asking first while agents work (Settings → General → Ask before quitting).
+/// Quits, asking first while agents work (Settings → General → Ask before quitting while agents work).
 fn quit_asking_agents(cx: &mut gpui_kit::App) {
     let working: usize = WORKING.with_borrow(|working| working.values().sum());
     if working == 0 || !crate::settings::load().ask_before_quitting {

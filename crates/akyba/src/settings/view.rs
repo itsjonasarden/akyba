@@ -241,16 +241,6 @@ impl Row {
     }
 }
 
-/// Which Akyba this is, and whether it looks for a newer one by itself.
-fn version_words(looks: bool) -> String {
-    let when = if looks {
-        "It looks for a new version once a day and offers it."
-    } else {
-        "It looks for a new version only when you ask."
-    };
-    format!("Akyba {}. {when}", env!("CARGO_PKG_VERSION"))
-}
-
 /// What a click on a row that folds does.
 type Toggle = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -541,7 +531,7 @@ impl SettingsView {
         Row::new(
             Section::General,
             "Sort panes by state",
-            "Each group's panes keep in order: needs you first, then your turn, working and idle. The pane you're typing in stays where it is.",
+            "Needs you first. The pane you're typing in stays put.",
             self.switch("sort-panes-by-state", settings.sort_panes_by_state, |settings, on| {
                 settings.sort_panes_by_state = on;
             }),
@@ -549,83 +539,89 @@ impl SettingsView {
     }
 
     fn general(&self, settings: &Settings) -> Vec<Row> {
-        let version = version_words(settings.check_for_updates);
-        let sound = SOUNDS.iter().position(|(_, name)| *name == settings.needs_you_sound.as_deref()).unwrap_or(0);
-        vec![
+        let mut rows = vec![
             Row::new(
                 Section::General,
                 "Open at login",
-                "Akyba opens when you log in to this Mac.",
+                "",
                 self.switch("open-at-login", settings.open_at_login, |settings, on| settings.open_at_login = on),
             ),
             Row::new(
                 Section::General,
-                "Reopen panes",
-                "A new window opens with the panes it had when Akyba last quit, each agent resumed.",
+                "Reopen panes and resume agents",
+                "",
                 self.switch("reopen-panes", settings.reopen_panes, |settings, on| settings.reopen_panes = on),
             ),
             self.sort_row(settings),
             Row::new(
                 Section::General,
-                "Ask before quitting",
-                "While an agent works, quitting asks first.",
+                "Ask before quitting while agents work",
+                "",
                 self.switch("ask-before-quitting", settings.ask_before_quitting, |settings, on| {
                     settings.ask_before_quitting = on;
                 }),
             ),
             Row::new(
                 Section::General,
-                "Keep the Mac awake",
-                "While an agent works, the Mac doesn't go to sleep. The display still may.",
+                "Keep the Mac awake while agents work",
+                "The display can still sleep.",
                 self.switch("keep-awake", settings.keep_awake, |settings, on| settings.keep_awake = on),
             ),
             Row::new(
                 Section::General,
-                "Dock badge",
-                "Akyba's Dock icon says how many agents need you.",
+                "Dock badge for agents that need you",
+                "",
                 self.switch("dock-badge", settings.dock_badge, |settings, on| settings.dock_badge = on),
             ),
             Row::new(
                 Section::General,
-                "Menu bar icon",
-                "Akyba in the menu bar, with how many agents are waiting for you, so you see it while Akyba is hidden. Its menu takes you to the next one.",
+                "Show in the menu bar",
+                "",
                 self.switch("menu-bar", settings.menu_bar, |settings, on| settings.menu_bar = on),
             ),
             Row::new(
                 Section::General,
-                "Share env files with worktrees",
-                "A worktree's .env files point at the main checkout's, so a value added in either is in both. So do CLAUDE.local.md and the commands you allowed Claude for good. A worktree's own different file is left alone.",
+                "Share .env files with worktrees",
+                "Linked, so a change in one is in both.",
                 self.switch("share-env-files", settings.share_env_files, |settings, on| settings.share_env_files = on),
             ),
             Row::new(
                 Section::General,
                 "Show hints",
-                "A short hint the first time you meet something new. Help → Take the tour shows the window again.",
+                "",
                 self.switch("show-hints", settings.show_hints, |settings, on| settings.show_hints = on),
             ),
             Row::new(
                 Section::General,
-                "Check for updates automatically",
-                "Once a day. A new version is offered, never installed without you.",
+                "Check for updates daily",
+                "",
                 self.switch("check-for-updates", settings.check_for_updates, |settings, on| {
                     settings.check_for_updates = on;
                 }),
             ),
             Row::new(
                 Section::General,
-                "Updates",
-                version,
+                format!("Akyba {}", env!("CARGO_PKG_VERSION")),
+                "",
                 chrome::button("check-updates", "Check now", false)
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::CheckForUpdates), cx)),
             ),
-            // Last, under their own heading: the iPhone's two switches, in the same words. macOS
-            // delivers notifications only to the installed app, so the first says so.
+        ];
+        rows.extend(self.notifications(settings));
+        rows
+    }
+
+    /// Last in General, under their own heading: the iPhone's two switches, in the same words, and
+    /// the sound. macOS delivers notifications only to the installed app, so the first says so.
+    fn notifications(&self, settings: &Settings) -> Vec<Row> {
+        let sound = SOUNDS.iter().position(|(_, name)| *name == settings.needs_you_sound.as_deref()).unwrap_or(0);
+        vec![
             Row::new(
                 Section::General,
                 "When an agent needs you",
                 "Only in the installed app.",
                 self.switch("notify-needs-you", settings.notify_needs_you, |settings, on| {
-                    settings.notify_needs_you = on
+                    settings.notify_needs_you = on;
                 }),
             )
             .under("Notifications"),
@@ -634,14 +630,14 @@ impl SettingsView {
                 "When it's your turn",
                 "",
                 self.switch("notify-your-turn", settings.notify_your_turn, |settings, on| {
-                    settings.notify_your_turn = on
+                    settings.notify_your_turn = on;
                 }),
             )
             .under("Notifications"),
             Row::new(
                 Section::General,
-                "Sound",
-                "Plays when an agent starts waiting for you and you're not looking at it.",
+                "Sound when an agent needs you",
+                "",
                 div()
                     .flex()
                     .items_center()

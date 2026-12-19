@@ -38,6 +38,11 @@ also reports its state to the terminal itself. Run `claude` in any other termina
 before. Akyba's status line (Settings, off to begin with) is the one thing that reaches other
 terminals, and only if you turn it on.
 
+Sharing `.env` files with worktrees (Settings → General) also links Claude Code's own local files,
+which git ignores: `CLAUDE.local.md` and the commands you allowed for good
+(`.claude/settings.local.json`). Only Claude's are linked so far; Codex's and Antigravity's local
+files stay in the worktree they were made in.
+
 ## Codex
 
 Codex reports its state in its terminal title (a turning spinner while it works,
