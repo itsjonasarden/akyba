@@ -784,16 +784,16 @@ impl SettingsView {
         vec![
             Row::new(
                 Section::Terminal,
-                "Scroll panes sideways",
-                "Panes keep a readable width, and with more in a row than fit, the grid scrolls sideways (two fingers on the trackpad, or Shift and the wheel). Off: every pane is squeezed into the window. The status bar's toggle turns it on and off.",
+                "Scroll panes sideways when they don't fit",
+                "Off squeezes every pane into the window.",
                 self.switch("scroll-grid", settings.terminal.scroll_grid, |settings, on| {
                     settings.terminal.scroll_grid = on;
                 }),
             ),
             Row::new(
                 Section::Terminal,
-                "Narrowest pane",
-                "How many characters wide a pane stays at least while the grid scrolls sideways.",
+                "Narrowest pane, in characters",
+                "",
                 self.choice(
                     "narrowest-pane",
                     &[("60 characters", 60), ("80 characters", 80), ("100 characters", 100), ("120 characters", 120)],
@@ -804,15 +804,15 @@ impl SettingsView {
             Row::new(
                 Section::Terminal,
                 "Copy on select",
-                "Selecting text copies it when you let go of the mouse.",
+                "",
                 self.switch("copy-on-select", settings.terminal.copy_on_select, |settings, on| {
                     settings.terminal.copy_on_select = on;
                 }),
             ),
             Row::new(
                 Section::Terminal,
-                "Option key as Meta",
-                "Option+key sends Escape and the key, as shells and editors expect for Alt (Option+B jumps back a word). Off: Option types what the keyboard layout puts on it, like @ or { on many layouts.",
+                "Use Option as Meta",
+                "On, Option can't type @ or { on many layouts.",
                 self.switch("option-as-meta", settings.terminal.option_as_meta, |settings, on| {
                     settings.terminal.option_as_meta = on;
                 }),

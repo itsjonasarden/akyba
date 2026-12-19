@@ -47,7 +47,7 @@ panels (sidebar, editor, issues) were showing, so Akyba opens with the same ones
   {url} filled in; empty sends none), and whether an issue gets its own worktree. Its last row,
   Forget this repository, asks first: its settings go and it leaves your recent repositories; its
   files aren't touched.
-- **Terminal**: Option as Meta (Option+B jumps a word back in the shell) instead of typing the
+- **Terminal**: using Option as Meta (Option+B jumps a word back in the shell) instead of typing the
   characters your keyboard layout puts on it; copy on select; scrolling panes sideways (on, or every pane squeezed
   into the window) and how narrow a pane may get before the grid scrolls (80 characters). Inside Claude Code, dragging selects
   in Claude itself and copies what you select; hold Shift or Option to select with Akyba instead.
