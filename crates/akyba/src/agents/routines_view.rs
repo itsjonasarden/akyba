@@ -1002,10 +1002,7 @@ impl RoutinesView {
         let view = cx.weak_entity();
         rows = rows.child(slab(
             "Run in a fresh worktree",
-            Some(
-                "Each run gets its own worktree, removed when its pane closes unless the run left work there."
-                    .to_owned(),
-            ),
+            Some("Removed when its pane closes, unless work is left.".to_owned()),
             chrome::switch("automation-fresh", self.form.fresh_worktree, move |on, _, cx| {
                 let on = *on;
                 let _ = view.update(cx, |this, cx| this.set(|form| form.fresh_worktree = on, cx));
@@ -1480,9 +1477,12 @@ impl RoutinesView {
             .justify_center()
             .gap(len(space::SPACE_4))
             .child(
-                div().max_w(px(520.)).text_center().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(
-                    "An automation starts an agent on a schedule, with the same prompt each time, while Akyba is open: a morning dependency check, a test sweep every few hours.",
-                ),
+                div()
+                    .max_w(px(520.))
+                    .text_center()
+                    .text_scale(text::BODY)
+                    .text_color(theme::color(color::INK_MUTED))
+                    .child("Start an agent on a schedule, while Akyba is open."),
             )
             .child(
                 chrome::button("automation-first", "New automation", true)
