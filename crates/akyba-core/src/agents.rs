@@ -254,9 +254,16 @@ pub fn with_own_command(command: &str, own: &str) -> String {
 
 /// What Codex's `notify` program gets as a turn ends (`agent-turn-complete`), as the hook input
 /// Akyba reads from Claude Code: a `Stop` with the session's id, its folder and its last answer.
+/// The turn Codex runs on the side to name a thread (its answer `{"title": …}`) is none of the
+/// session's: it has a thread of its own that keeps no rollout, and taken as the pane's session it
+/// hid the conversation from phones until the next real turn ended.
 #[must_use]
 pub fn codex_turn_as_hook(notification: &serde_json::Value) -> Option<serde_json::Value> {
     if notification.get("type").and_then(serde_json::Value::as_str) != Some("agent-turn-complete") {
+        return None;
+    }
+    let answer = notification.get("last-assistant-message").and_then(serde_json::Value::as_str).unwrap_or_default();
+    if names_the_thread(answer) {
         return None;
     }
     Some(serde_json::json!({
@@ -265,6 +272,13 @@ pub fn codex_turn_as_hook(notification: &serde_json::Value) -> Option<serde_json
         "cwd": notification.get("cwd"),
         "last_assistant_message": notification.get("last-assistant-message"),
     }))
+}
+
+/// Whether a Codex answer is its side request's name for the thread: a JSON object with a title and
+/// nothing else.
+fn names_the_thread(answer: &str) -> bool {
+    serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(answer.trim())
+        .is_ok_and(|object| object.len() == 1 && object.get("title").is_some_and(serde_json::Value::is_string))
 }
 
 /// The profile file `profile` with Akyba's simulator tools in it (`[mcp_servers.simulator]`), `mcp`
@@ -526,6 +540,29 @@ mod tests {
         assert_eq!(hook["session_id"], "019d7c54");
         assert_eq!(hook["last_assistant_message"], "Done: the tests pass.");
         assert_eq!(codex_turn_as_hook(&serde_json::json!({"type": "other"})), None);
+    }
+
+    #[test]
+    fn codex_naming_its_thread_is_no_turn_of_the_session() {
+        // As the agents test saw it: the turn ends, then the side request that names the thread
+        // ends on a thread of its own.
+        let turn = serde_json::json!({
+            "type": "agent-turn-complete", "thread-id": "01a28e45-8955", "turn-id": "1",
+            "cwd": "/code/acme-web", "last-assistant-message": "READY",
+        });
+        let naming = serde_json::json!({
+            "type": "agent-turn-complete", "thread-id": "01a28e46-0001", "turn-id": "1",
+            "cwd": "/code/acme-web", "last-assistant-message": "{\"title\":\"Reply with READY\"}",
+        });
+        assert_eq!(codex_turn_as_hook(&turn).expect("the turn")["session_id"], "01a28e45-8955");
+        assert_eq!(codex_turn_as_hook(&naming), None);
+        // An answer that is JSON with more in it, or that names a title in words, is still an answer.
+        for answer in [r#"{"title": "Fix", "body": "Done"}"#, "The title is ABC-123.", r#"{"title": 3}"#] {
+            let said = serde_json::json!({
+                "type": "agent-turn-complete", "thread-id": "01a28e45-8955", "last-assistant-message": answer,
+            });
+            assert!(codex_turn_as_hook(&said).is_some(), "{answer}");
+        }
     }
 
     #[test]
