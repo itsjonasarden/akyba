@@ -31,7 +31,7 @@ struct SettingsScreen: View {
                         Hairline()
                         SettingRow(title: String(localized: "When it's your turn")) { Switch(label: String(localized: "When it's your turn"), isOn: $notifyYourTurn) }
                         Hairline()
-                        SettingRow(title: String(localized: "Live Activity while agents work")) { Switch(label: String(localized: "Live Activity while agents work"), isOn: $liveActivity) }
+                        SettingRow(title: String(localized: "Live Activity")) { Switch(label: String(localized: "Live Activity"), isOn: $liveActivity) }
                     }
                     .panel()
 
