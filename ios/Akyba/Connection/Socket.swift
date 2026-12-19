@@ -2,6 +2,13 @@ import Foundation
 
 /// The WebSocket to one Mac: messages out, events in. It doesn't reconnect; its owner does.
 actor Socket {
+    private enum Constants {
+        /// How often the socket checks on the Mac.
+        static let heartbeat = Duration.seconds(10)
+        /// How long a Mac that answers pings has to answer one before the connection counts as gone.
+        static let pong = Duration.seconds(5)
+    }
+
     enum Event: Sendable {
         case opened
         case message(MacMessage)
@@ -40,50 +47,16 @@ actor Socket {
     /// one that fails, closes it, to be opened again.
     private func heartbeat() async {
         while !Task.isCancelled, task.state == .running {
-            try? await Task.sleep(for: .seconds(10))
+            try? await Task.sleep(for: Constants.heartbeat)
             guard task.state == .running else { return }
-            guard answered else {
-                task.sendPing { [weak self] error in
-                    guard error != nil, let self else { return }
-                    Task { await self.wentQuiet() }
-                }
-                continue
-            }
-            if await !pong(within: .seconds(5)) {
+            switch await Ping.send(on: task, within: Constants.pong) {
+            case .answered: continue
+            // An older Mac drops pings, so only a failed one says it's gone.
+            case .unanswered where !answered: continue
+            case .unanswered, .failed:
                 wentQuiet()
                 return
             }
-        }
-    }
-
-    /// Whether the Mac answers a ping within `within`. The ping's own handler may never be called
-    /// (the Mac's answer never comes), so the wait ends by the clock, not when the ping does.
-    private func pong(within: Duration) async -> Bool {
-        await withCheckedContinuation { done in
-            let answer = Answer(done)
-            task.sendPing { error in answer.give(error == nil) }
-            Task {
-                try? await Task.sleep(for: within)
-                answer.give(false)
-            }
-        }
-    }
-
-    /// The first of a ping's answer and its deadline; the other is ignored.
-    private final class Answer: @unchecked Sendable {
-        private let lock = NSLock()
-        private var waiting: CheckedContinuation<Bool, Never>?
-
-        init(_ waiting: CheckedContinuation<Bool, Never>) {
-            self.waiting = waiting
-        }
-
-        func give(_ answered: Bool) {
-            lock.lock()
-            let waiting = waiting
-            self.waiting = nil
-            lock.unlock()
-            waiting?.resume(returning: answered)
         }
     }
 
@@ -96,9 +69,7 @@ actor Socket {
 
     func pingFails() async -> Bool {
         guard task.state == .running else { return true }
-        return await withCheckedContinuation { done in
-            task.sendPing { error in done.resume(returning: error != nil) }
-        }
+        return await Ping.send(on: task, within: Constants.pong) == .failed
     }
 
     func send(_ message: PhoneMessage) async {

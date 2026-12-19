@@ -9,7 +9,7 @@ protocol MacLink: Actor {
     func close()
     /// Whether a ping finds the connection gone, as one iOS took away while the app was in the
     /// background does at once. A Mac doesn't have to answer pings, so an answer may never come;
-    /// this returns when one does, or when the ping fails.
+    /// this returns when one does, when the ping fails, or after a few seconds of neither.
     func pingFails() async -> Bool
     /// The Mac said it answers pings, so one it leaves unanswered means the connection is gone.
     func answersPings()
