@@ -965,10 +965,13 @@ impl RoutinesView {
         let header = self.render_header(routine.as_ref(), cx);
         let mut rows = div().flex().flex_col().gap(len(space::SPACE_1));
         // The name is a field like the others, in its own slab, as wide as the dropdowns under it.
+        // Its words start where theirs do: the field keeps 2 of its own inside its padding, so 6
+        // here lands them on the dropdowns' 8.
+        let name = chrome::input(&self.name).px(len(space::SPACE_2));
         rows = rows.child(slab(
             "Name",
             None,
-            div().flex_none().w(px(chrome::look().control_column)).child(chrome::input(&self.name)).into_any_element(),
+            div().flex_none().w(px(chrome::look().control_column)).child(name).into_any_element(),
             false,
         ));
         rows = rows.children(self.render_runs_on(cx).map(|macs| slab("Runs on", None, macs, false)));
