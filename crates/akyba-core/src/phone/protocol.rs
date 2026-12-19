@@ -1291,6 +1291,19 @@ mod tests {
     #[test]
     fn reads_a_phones_notification_switches() {
         let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
+        // A phone from before them sends none; a field the Mac doesn't know yet is passed over, as
+        // 0.7.1 passes over these.
+        assert_eq!(
+            read(r#"{"type":"register_push","device":"h1","from_later":true}"#),
+            Some(FromPhone::RegisterPush {
+                device: Some("h1".into()),
+                activity: None,
+                activity_start: None,
+                key: None,
+                needs_you: None,
+                your_turn: None,
+            })
+        );
         assert_eq!(
             read(r#"{"type":"register_push","needs_you":true,"your_turn":false}"#),
             Some(FromPhone::RegisterPush {

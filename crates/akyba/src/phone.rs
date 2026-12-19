@@ -1543,8 +1543,7 @@ impl Phones {
         {
             let mut devices = self.devices.borrow_mut();
             let Some(phone) = devices.device_mut(&id) else { return };
-            phone.push.needs_you = needs_you.unwrap_or(phone.push.needs_you);
-            phone.push.your_turn = your_turn.unwrap_or(phone.push.your_turn);
+            phone.push.choose(needs_you, your_turn);
         }
         save_devices(&self.devices.borrow(), cx);
     }

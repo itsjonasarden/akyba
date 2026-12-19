@@ -58,6 +58,13 @@ impl Default for Targets {
 }
 
 impl Targets {
+    /// Takes the phone's switches as it sent them: one it didn't send stays as it was, so a phone
+    /// too old to have them keeps both kinds on.
+    pub fn choose(&mut self, needs_you: Option<bool>, your_turn: Option<bool>) {
+        self.needs_you = needs_you.unwrap_or(self.needs_you);
+        self.your_turn = your_turn.unwrap_or(self.your_turn);
+    }
+
     /// Whether the phone wants an alert of `kind`, by its switch for it: a failed turn goes with
     /// needing you, as on the Mac.
     #[must_use]
@@ -278,6 +285,19 @@ pub fn open(key: &str, sealed: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_phone_that_sends_no_switches_gets_both_kinds() {
+        // A phone from before the switches (1.0.2) never sends them, and a phone saved by an older
+        // Mac has none in the file: both mean both kinds on.
+        let mut saved: Targets = serde_json::from_str(r#"{"device":"h1","key":"k"}"#).expect("reads");
+        saved.choose(None, None);
+        assert!(saved.needs_you && saved.your_turn);
+        saved.choose(None, Some(false));
+        assert!(saved.needs_you && !saved.your_turn, "one sent changes only that one");
+        saved.choose(None, None);
+        assert!(!saved.your_turn, "none sent keeps what was chosen");
+    }
 
     #[test]
     fn a_phone_gets_only_the_kinds_it_switched_on() {
