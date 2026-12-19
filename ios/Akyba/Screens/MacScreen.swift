@@ -335,7 +335,7 @@ extension MacScreen {
     @ViewBuilder private var content: some View {
         switch session.status {
         case .waitingForAllow:
-            Message(icon: "smartphone", tint: theme.palette.orange.color, title: String(localized: "Allow \(ThisDevice.name) on \(session.mac.name)"), words: String(localized: "Akyba on \(session.mac.name) is asking, in front of its other windows. You only do this once.")) {
+            Message(icon: "smartphone", tint: theme.palette.orange.color, title: String(localized: "Allow \(ThisDevice.name) on \(session.mac.name)"), words: String(localized: "Choose Allow on your Mac. Only once.")) {
                 Button(String(localized: "Cancel")) { dismiss() }.buttonStyle(.akyba)
             }
         case .refused:
@@ -345,7 +345,7 @@ extension MacScreen {
         default:
             // A repo with nothing running still shows, with its +, so an agent can start there.
             if nothingKnown, case .offline(let reason) = session.status {
-                Message(icon: "monitor", tint: theme.palette.inkFaint.color, title: String(localized: "Can't reach \(session.mac.name)"), words: session.unanswered ? String(localized: "Check that it's awake and Akyba is open, connected in Settings → Devices. Akyba keeps trying.") : reason) {
+                Message(icon: "monitor", tint: theme.palette.inkFaint.color, title: String(localized: "Can't reach \(session.mac.name)"), words: session.unanswered ? String(localized: "Check that it's awake with Akyba open.") : reason) {
                     if !session.unanswered, case .needsLogin(let url) = Tailnet.shared.state {
                         Button(String(localized: "Sign in to Tailscale")) { openURL(url) }.buttonStyle(.akybaPrimary)
                     } else {
@@ -627,7 +627,7 @@ private struct RepoCard: View {
         [
             .header(groupName),
             .item(.init(icon: "pencil", title: String(localized: "Rename")) { name(Naming(repo: repo.id, group: id, current: groupName)) }),
-            .item(.init(icon: "trash", title: String(localized: "Delete group"), detail: String(localized: "Its panes go to Ungrouped"), role: .destructive) { session.deleteGroup(id) }),
+            .item(.init(icon: "trash", title: String(localized: "Delete group"), detail: String(localized: "Its panes go to Ungrouped."), role: .destructive) { session.deleteGroup(id) }),
         ]
     }
 }

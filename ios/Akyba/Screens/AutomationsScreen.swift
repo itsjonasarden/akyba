@@ -16,7 +16,7 @@ struct AutomationsScreen: View {
                 VStack(alignment: .leading, spacing: Spacing.between) {
                     if let items = session.automations {
                         if items.isEmpty {
-                            Text("No automations on \(session.macName ?? session.mac.name) yet. Make one in Akyba on your Mac, under Automations.")
+                            Text("No automations on \(session.macName ?? session.mac.name). Make one in Akyba there.")
                                 .textStyle(.secondary)
                                 .foregroundStyle(theme.palette.inkFaint.color)
                         } else {

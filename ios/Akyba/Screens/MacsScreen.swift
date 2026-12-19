@@ -346,7 +346,7 @@ struct AddMacScreen: View {
                     }
                     .accessibilityHidden(true)
             }
-            Text("Scan the code in Settings → Devices on your Mac (Add a phone or iPad).")
+            Text("Scan the code in Settings → Devices on your Mac (Add an iPhone or iPad).")
                 .textStyle(.secondary)
                 .foregroundStyle(theme.palette.inkMuted.color)
                 .padding(.horizontal, Spacing.edge)

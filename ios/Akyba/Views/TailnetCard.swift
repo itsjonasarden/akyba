@@ -15,7 +15,9 @@ struct TailnetCard: View {
                 status
             }
             .framesScreen()
-            Text(words).textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
+            if let words {
+                Text(words).textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
+            }
             switch tailnet.state {
             case .needsLogin(let url):
                 Button(String(localized: "Sign in to Tailscale")) { openURL(url) }
@@ -51,16 +53,17 @@ struct TailnetCard: View {
         }
     }
 
-    private var words: String {
+    /// The line under the card's name; none once Connected says it all.
+    private var words: String? {
         switch tailnet.state {
         case .running:
-            String(localized: "\(ThisDevice.capitalized) is on your tailnet. Add your Mac below.")
+            nil
         case .needsApproval:
-            String(localized: "Signed in. Your tailnet asks an admin to approve \(ThisDevice.name) first, in Tailscale's admin console.")
+            String(localized: "An admin has to approve \(ThisDevice.name) first.")
         case .failed(let reason):
             String(localized: "Tailscale couldn't start: \(reason)")
         default:
-            String(localized: "Akyba reaches your Mac through Tailscale, built in. Sign in once with the account you used in Akyba on your Mac (Settings → Devices).")
+            String(localized: "Use the account your Mac uses in Akyba.")
         }
     }
 }

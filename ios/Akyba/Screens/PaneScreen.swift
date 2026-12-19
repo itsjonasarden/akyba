@@ -473,8 +473,8 @@ struct PaneScreen: View {
         let details = pane.details
         var entries: [Menus.Entry] = []
         var work: [Menus.Entry] = []
-        if let account = pane.account, let agent = pane.agent {
-            work.append(.info(title: account.name, words: String(localized: "The \(agent.displayName) account it runs on")))
+        if let account = pane.account, pane.agent != nil {
+            work.append(.info(title: String(localized: "\(account.name) account"), words: nil))
         }
         if let ticket = details.ticket {
             work.append(.item(.init(square: Color(hex: ticket.statusColor) ?? theme.palette.inkMuted.color, title: ticket.status, detail: ticket.key) { openURL(ticket.url) }))
@@ -513,7 +513,7 @@ struct PaneScreen: View {
         }
         // Closing stops what runs in it, on the Mac: it asks first, with what it costs.
         entries.append(.item(.init(icon: "x", title: String(localized: "Close the pane"), role: .destructive) {
-            menus.confirm(String(localized: "Close \(pane.name)?"), words: String(localized: "What runs in it stops on the Mac. Its files stay as they are."), action: String(localized: "Close")) {
+            menus.confirm(String(localized: "Close \(pane.name)?"), words: String(localized: "What runs in it stops on \(session.macName ?? session.mac.name). Its files stay."), action: String(localized: "Close")) {
                 session.closePane(pane.id)
             }
         }))
