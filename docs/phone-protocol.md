@@ -172,6 +172,11 @@ While the app isn't open, the Mac reaches the phone through Akyba's relay (`rela
   words (`{pane, kind, title, body}`) sealed with it, AES-256-GCM, nonce + ciphertext + tag in
   base64 (CryptoKit's `SealedBox(combined:)`). What Apple shows otherwise is only "An agent needs
   you." (or is done, or failed). `pane` and `kind` are in the clear.
+- A notification goes once per pane until the pane is seen (`attach`, `chat` with `follow`,
+  `paste`, `answer` or `choose` for it, or shown on the Mac), and once more when a finished pane then
+  needs you or fails; none while the person is at the Mac. The Mac sends the relay `collapse`, the
+  pane's id, beside `handle` and `payload`, and the relay passes it to Apple as `apns-collapse-id`,
+  so a pane's newest notification replaces its earlier one.
 - The Live Activity's `content-state` is `{needsYou, working, yourTurn, focus: {paneID, name, text,
 needsYou}}`, sent at once when something newly needs you, else at most every 10 seconds.
 

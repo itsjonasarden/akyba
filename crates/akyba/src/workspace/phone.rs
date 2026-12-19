@@ -139,6 +139,15 @@ impl Workspace {
         (folder, session)
     }
 
+    /// The panes drawn on screen now, which the person sees while they're at the Mac: none while a
+    /// linked Mac's repo shows, which hides this Mac's panes.
+    pub fn phone_shown_tabs(&self) -> Vec<TabId> {
+        if self.remote.is_some() {
+            return Vec::new();
+        }
+        self.layout.visible_tabs()
+    }
+
     pub fn phone_panes(&self, cx: &gpui_kit::App) -> Vec<PhonePane> {
         let mut panes = Vec::new();
         for (task, layout) in self.group_grids() {

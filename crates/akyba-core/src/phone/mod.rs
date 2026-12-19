@@ -13,6 +13,7 @@ pub mod folder;
 pub mod pairing;
 pub mod protocol;
 pub mod push;
+pub mod quiet;
 pub mod remote;
 pub mod repo_files;
 pub mod servers;

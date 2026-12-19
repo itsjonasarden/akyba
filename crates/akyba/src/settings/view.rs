@@ -81,7 +81,7 @@ impl Section {
     /// what people call what's in it.
     fn also(self) -> &'static str {
         match self {
-            Self::Devices => "phone iphone ipad other macs tailscale remote link",
+            Self::Devices => "phone iphone ipad other macs tailscale remote link notifications quiet",
             _ => "",
         }
     }
@@ -517,7 +517,7 @@ impl SettingsView {
     }
 
     /// A choice of a few values, as a dropdown (`chrome::choice`).
-    fn choice<T: Copy + PartialEq + 'static>(
+    pub(super) fn choice<T: Copy + PartialEq + 'static>(
         &self,
         id: &'static str,
         options: &[(&'static str, T)],

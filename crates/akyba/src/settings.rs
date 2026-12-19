@@ -85,6 +85,9 @@ pub struct Settings {
     pub share_env_files: bool,
     /// Phones on the person's Tailscale network may ask to use Akyba (Settings → Devices).
     pub phone: bool,
+    /// Minutes the Mac must go untouched before phones are notified again: while someone uses it,
+    /// they see their agents here (`akyba_core::phone::quiet`). Zero notifies even then.
+    pub phone_quiet_minutes: u16,
     /// The panels showing when Akyba last quit or one was shown or hidden; new windows open
     /// with the same.
     pub panels: Panels,
@@ -318,6 +321,10 @@ fn default_theme() -> String {
     akyba_design::DEFAULT_THEME.to_owned()
 }
 
+/// How long the Mac goes untouched before phones are notified again, unless Settings says otherwise:
+/// `akyba_core::phone::quiet::QUIET_AFTER`, in minutes.
+pub const PHONE_QUIET_MINUTES: u16 = 5;
+
 /// The text size terminals and files start at, and go back to with ⌘0.
 pub const TEXT_SIZE: u16 = 13;
 
@@ -359,6 +366,7 @@ impl Default for Settings {
             tracker: None,
             share_env_files: true,
             phone: false,
+            phone_quiet_minutes: PHONE_QUIET_MINUTES,
             panels: Panels::default(),
             agent: None,
             pane_view: akyba_core::agents::conversation::PaneView::Terminal,

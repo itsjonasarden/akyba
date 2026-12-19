@@ -128,6 +128,13 @@ pub fn alert_payload(key: &str, alert: &Alert, mac: &str) -> Option<Value> {
     }))
 }
 
+/// What makes a pane's notifications replace each other on the phone, rather than pile up: Apple
+/// shows only the newest with the same collapse id. The pane's id; none past the 64 bytes Apple
+/// takes, which a pane's id never reaches.
+pub fn collapse_id(alert: &Alert) -> Option<&str> {
+    Some(alert.pane.as_str()).filter(|pane| !pane.is_empty() && pane.len() <= 64)
+}
+
 /// The Live Activity's state, as the app's `AgentsActivity.ContentState` reads it.
 pub fn activity_state(panes: &[PaneView]) -> Value {
     let needing: Vec<&PaneView> =
@@ -331,6 +338,20 @@ mod tests {
             None
         );
         assert_eq!(alert_payload("not a key", &alert, "Studio"), None);
+    }
+
+    #[test]
+    fn a_panes_notifications_replace_each_other() {
+        let alert = |pane: &str| Alert {
+            pane: pane.into(),
+            kind: "your_turn",
+            title: "ABC-1 is done".into(),
+            body: String::new(),
+            answerable: false,
+        };
+        assert_eq!(collapse_id(&alert("4294967297-12")), Some("4294967297-12"), "the pane's id");
+        assert_eq!(collapse_id(&alert("")), None);
+        assert_eq!(collapse_id(&alert(&"9".repeat(65))), None, "longer than Apple takes");
     }
 
     /// The same sealed words the iPhone app's tests open (`PushTests`): one format on both sides.

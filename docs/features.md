@@ -421,7 +421,12 @@ size; types and pastes into it; allows or refuses an agent's permission; sends f
 check to the agent with one tap; and opens new terminals and agents. When the app isn't open, the phone hears when an agent needs you, finishes or fails, with the
 words sealed so only the phone reads them, and a Live Activity on the Lock Screen and in the Dynamic
 Island counts the agents that need you, work and have their turn, with No and Yes there when one asks
-for a permission. While a phone has a pane open,
+for a permission. Each pane notifies once until you look at it (open it or its conversation on the
+phone, type or answer there, or have it on screen at the Mac), and once more only if, finished, it then
+asks you something or fails; its newest notification takes the place of the one before. While you use
+the Mac, the phone stays quiet: it hears again once the Mac has gone untouched for five minutes
+(Settings → Devices), or at once when the Mac is locked or asleep. The Live Activity keeps up either
+way. The same holds for Claude Code, Codex and Antigravity. While a phone has a pane open,
 the agent draws for the phone's width, and the pane shows a
 phone mark here; when the phone goes to the background or closes it, the pane is the Mac's size again.
 A pane opens at once onto its conversation as the phone last saw it, kept on the phone (the newest

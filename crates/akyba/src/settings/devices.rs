@@ -32,6 +32,9 @@ impl SettingsView {
             rows.push(self.add_a_mac(page.another_mac(), cx));
             rows.push(link_from_a_mac());
         }
+        if matches!(page.connection, Connection::On { .. }) {
+            rows.push(self.quiet_at_the_mac(settings));
+        }
         if let Connection::On { account: Some(account) } = &page.connection {
             rows.push(self.account(account));
         }
@@ -109,6 +112,23 @@ impl SettingsView {
                 cx.notify();
             }));
         Row::new(Section::Devices, "Mac", how, copy).icon(Kind::Mac.icon()).under("Add another")
+    }
+
+    /// How long this Mac goes untouched before your phone hears of your agents again: while you use
+    /// it, you see them here.
+    fn quiet_at_the_mac(&self, settings: &Settings) -> Row {
+        Row::new(
+            Section::Devices,
+            "Quiet while you're here",
+            "Your phone isn't notified while you use this Mac, until it has gone untouched this long; locked or asleep, at once. Each agent notifies once until you look at it.",
+            self.choice(
+                "devices-quiet",
+                &[("1 minute", 1), ("5 minutes", 5), ("15 minutes", 15), ("30 minutes", 30), ("Even while here", 0)],
+                settings.phone_quiet_minutes,
+                |settings, minutes| settings.phone_quiet_minutes = minutes,
+            ),
+        )
+        .under("Notifications")
     }
 
     /// The account, to sign out of, at the foot: seldom needed, and away from the switch.

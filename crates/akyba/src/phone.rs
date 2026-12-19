@@ -10,6 +10,7 @@ pub mod agents;
 pub mod bonjour;
 pub mod data;
 pub mod files;
+pub mod presence;
 pub mod simulators;
 pub mod upload;
 
@@ -23,8 +24,8 @@ use std::time::Duration;
 use akyba_core::grid::layout::TabId;
 use akyba_core::phone::pairing::{self, Devices};
 use akyba_core::phone::protocol::{self, FromPhone, ToPhone};
-use akyba_core::phone::push;
 use akyba_core::phone::stats::{self, Machine, Report, Stats};
+use akyba_core::phone::{push, quiet};
 use akyba_phone::{ClientId, Event, Server};
 use akyba_terminal::terminal::GridSize;
 use akyba_terminal::view::{Tap, TerminalView};
@@ -610,10 +611,12 @@ struct StatsWatch {
     task: Option<Task<()>>,
 }
 
-/// What pushes remember: each pane's state when last looked at, and each phone's Live Activity.
+/// What pushes remember: each pane's state when last looked at, which panes have notified since
+/// someone saw them, and each phone's Live Activity.
 #[derive(Default)]
 struct Pushes {
     before: HashMap<String, akyba_core::agents::state::AgentState>,
+    unseen: quiet::Unseen,
     pacers: HashMap<String, push::Pacer>,
     /// Phones whose Live Activity this Mac started while the app was closed, until the app
     /// registers the activity's own handle.
@@ -1011,7 +1014,10 @@ impl Phones {
                     self.server.send_text(client, json);
                 }
             }
-            FromPhone::Attach { pane, cols, rows } => self.attach(client, pane, GridSize { cols, rows }, cx),
+            FromPhone::Attach { pane, cols, rows } => {
+                self.seen(&pane);
+                self.attach(client, pane, GridSize { cols, rows }, cx);
+            }
             FromPhone::Detach { pane } => {
                 self.follows.borrow_mut().remove(&(client, pane.clone()));
                 self.release(client, &pane, cx);
@@ -1023,8 +1029,12 @@ impl Phones {
                 }
             }
             FromPhone::Release { pane } => self.release(client, &pane, cx),
-            FromPhone::Paste { pane, text, submit, uploads } => self.paste(client, pane, text, submit, &uploads, cx),
+            FromPhone::Paste { pane, text, submit, uploads } => {
+                self.seen(&pane);
+                self.paste(client, pane, text, submit, &uploads, cx);
+            }
             FromPhone::Answer { pane, allow } => {
+                self.seen(&pane);
                 let answered = find(&pane, cx).is_some_and(|(_, workspace, found)| {
                     workspace.update(cx, |workspace, cx| workspace.answer_permission(found.tab, allow, cx))
                 });
@@ -1033,6 +1043,7 @@ impl Phones {
                 }
             }
             FromPhone::Choose { pane, key } => {
+                self.seen(&pane);
                 let chosen = find(&pane, cx).is_some_and(|(_, workspace, found)| {
                     workspace.update(cx, |workspace, cx| workspace.choose(found.tab, &key, cx))
                 });
@@ -1439,6 +1450,7 @@ impl Phones {
             self.follows.borrow_mut().remove(&key);
             return;
         }
+        self.seen(&pane);
         let agent = find(&pane, cx).and_then(|(_, _, found)| found.agent);
         let looked_up = pane.clone();
         let task = crate::phone::data::follow(
@@ -1530,7 +1542,9 @@ impl Phones {
         self.devices.borrow().devices.iter().filter(|device| !here.contains(&device.id)).cloned().collect()
     }
 
-    /// Looks at the panes, and pushes what changed to phones that aren't here.
+    /// Looks at the panes, and pushes what changed to phones that aren't here. Notifications go
+    /// only while the person is away from the Mac, and once per pane until someone has seen it
+    /// (`quiet`); the Live Activity keeps up either way.
     fn push_tick(self: &Rc<Self>, cx: &mut App) {
         let Some(relay) = relay_url() else { return };
         let views = pane_views(cx);
@@ -1539,19 +1553,21 @@ impl Phones {
             let mut pushes = self.pushes.borrow_mut();
             let alerts = push::alerts(&pushes.before, &views);
             pushes.before = views.iter().map(|view| (view.id.clone(), view.state)).collect();
+            pushes.unseen.keep_only(|pane| views.iter().any(|view| view.id == pane));
             alerts
         };
+        // The Mac is asked whether anyone is at it only when the answer can change something: an
+        // alert to hold back, or a pane waiting to be seen.
+        let asks = !alerts.is_empty() || !self.pushes.borrow().unseen.is_empty();
+        let at_the_mac = asks && quiet::at_the_mac(crate::phone::presence::now(), quiet_after(cx));
+        self.mark_seen(at_the_mac, cx);
+        if !at_the_mac {
+            self.send_alerts(&relay, alerts, cx);
+        }
         let state = push::activity_state(&views);
         let seconds =
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
         for phone in self.absent_phones() {
-            if let Some(handle) = &phone.push.device {
-                for alert in &alerts {
-                    if let Some(payload) = push::alert_payload(&phone.push.key, alert, &self.mac) {
-                        self.send_push(&relay, &phone.id, handle.clone(), &payload, cx);
-                    }
-                }
-            }
             let activity = if let Some(handle) = &phone.push.activity {
                 let mut pushes = self.pushes.borrow_mut();
                 let pacer = pushes.pacers.entry(phone.id.clone()).or_default();
@@ -1568,34 +1584,94 @@ impl Phones {
                 None
             };
             if let Some((handle, payload)) = activity {
-                self.send_push(&relay, &phone.id, handle, &payload, cx);
+                self.send_push(&relay, &phone.id, handle, &payload, None, cx);
             }
         }
     }
 
-    /// Pushes one notification to the phones that aren't here.
+    /// A phone opened, followed, typed in or answered a pane: its next alert may go out.
+    fn seen(&self, pane: &str) {
+        self.pushes.borrow_mut().unseen.seen(pane);
+    }
+
+    /// Clears the panes seen since the last look: those a phone has open with its app in front,
+    /// and, while the person is at the Mac, those its window in front shows.
+    fn mark_seen(&self, at_the_mac: bool, cx: &App) {
+        if self.pushes.borrow().unseen.is_empty() {
+            return;
+        }
+        let mut seen: Vec<String> = {
+            let trusted = self.trusted.borrow();
+            let away = self.away.borrow();
+            let here = |client: &ClientId| trusted.contains_key(client) && !away.contains(client);
+            let watching = self.watching.borrow();
+            let follows = self.follows.borrow();
+            watching
+                .iter()
+                .chain(follows.keys())
+                .filter(|(client, _)| here(client))
+                .map(|(_, pane)| pane.clone())
+                .collect()
+        };
+        if at_the_mac {
+            seen.extend(shown_on_mac(cx));
+        }
+        let mut pushes = self.pushes.borrow_mut();
+        for pane in &seen {
+            pushes.unseen.seen(pane);
+        }
+    }
+
+    /// Pushes one notification to the phones that aren't here, as a pane's turn ending would be:
+    /// not while the person is at the Mac, and not again for a pane that already told them.
     fn push_alert(self: &Rc<Self>, alert: &push::Alert, cx: &mut App) {
         let Some(relay) = relay_url() else { return };
-        for phone in self.absent_phones() {
-            if let Some(handle) = &phone.push.device
-                && let Some(payload) = push::alert_payload(&phone.push.key, alert, &self.mac)
-            {
-                self.send_push(&relay, &phone.id, handle.clone(), &payload, cx);
+        if quiet::at_the_mac(crate::phone::presence::now(), quiet_after(cx)) {
+            return;
+        }
+        self.send_alerts(&relay, vec![alert.clone()], cx);
+    }
+
+    /// Sends the alerts that may go out (`quiet::Unseen`) to the phones that aren't here, each
+    /// replacing its pane's earlier notification on the phone.
+    fn send_alerts(self: &Rc<Self>, relay: &str, alerts: Vec<push::Alert>, cx: &mut App) {
+        if alerts.is_empty() {
+            return;
+        }
+        let phones: Vec<pairing::Device> =
+            self.absent_phones().into_iter().filter(|phone| phone.push.device.is_some()).collect();
+        // No phone to tell: nothing counts as told.
+        if phones.is_empty() {
+            return;
+        }
+        let alerts = self.pushes.borrow_mut().unseen.pass(alerts);
+        for phone in &phones {
+            let Some(handle) = &phone.push.device else { continue };
+            for alert in &alerts {
+                if let Some(payload) = push::alert_payload(&phone.push.key, alert, &self.mac) {
+                    self.send_push(relay, &phone.id, handle.clone(), &payload, push::collapse_id(alert), cx);
+                }
             }
         }
     }
 
     /// Sends one push through the relay, off the main thread; forgets the handle when the relay
-    /// says the phone is gone.
+    /// says the phone is gone. `collapse`: the notification replaces the phone's earlier one with
+    /// the same id.
     fn send_push(
         self: &Rc<Self>,
         relay: &str,
         device: &str,
         handle: String,
         payload: &serde_json::Value,
+        collapse: Option<&str>,
         cx: &mut App,
     ) {
-        let body = serde_json::json!({ "handle": handle, "payload": payload }).to_string();
+        let mut body = serde_json::json!({ "handle": handle, "payload": payload });
+        if let Some(collapse) = collapse {
+            body["collapse"] = collapse.into();
+        }
+        let body = body.to_string();
         let url = format!("{relay}/push");
         let sending = cx.background_spawn(async move { post(&url, &body) });
         let (phones, device) = (Rc::clone(self), device.to_owned());
@@ -2566,6 +2642,25 @@ fn pane_views(cx: &App) -> Vec<push::PaneView> {
             })
         })
         .collect()
+}
+
+/// How long after the person last touched the Mac the phone hears again (Settings → Devices).
+fn quiet_after(cx: &App) -> Duration {
+    workspace::all().first().map_or(quiet::QUIET_AFTER, |(_, workspace)| {
+        Duration::from_secs(u64::from(workspace.read(cx).settings().phone_quiet_minutes) * 60)
+    })
+}
+
+/// The panes the Mac's window in front shows; none while another app is in front.
+fn shown_on_mac(cx: &App) -> Vec<String> {
+    let Some(active) = cx.active_window() else { return Vec::new() };
+    let mut shown = Vec::new();
+    for (window, workspace) in workspace::all() {
+        if window.window_id() == active.window_id() {
+            shown.extend(workspace.read(cx).phone_shown_tabs().into_iter().map(|tab| pane_id(window, tab)));
+        }
+    }
+    shown
 }
 
 /// POSTs JSON; the status, or `None` when the relay couldn't be reached.
