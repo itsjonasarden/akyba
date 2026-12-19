@@ -168,9 +168,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   Each agent can start with your own alias instead (`cdsk`, in Settings → Agents). A pane shows its
   work (issue, pull request, preview, comments) in its header only while an agent runs in it.
 
-| ![Automations: Morning check on weekdays at 09:00, in a fresh worktree, with two runs and a missed one](images/automations.png) | ![An account at its limit: the pane offers to continue on another](images/accounts.png) |
-| :-----------------------------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------: |
-|                                                         **Automations**                                                         |                                  **Several accounts**                                   |
+| ![Automations: Morning check on weekdays at 09:00, in a fresh worktree, with a run and a missed one](images/automations.png) | ![An account at its limit: the pane offers to continue on another](images/accounts.png) |
+| :--------------------------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------: |
+|                                                       **Automations**                                                        |                                  **Several accounts**                                   |
 
 ## Terminals
 
