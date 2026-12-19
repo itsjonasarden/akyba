@@ -335,7 +335,7 @@ fn tracks() -> impl IntoElement {
         )
         // Several things each on or off: a schedule's days, weekdays on.
         .child(
-            chrome::track().children(
+            chrome::chip_row().children(
                 ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
                     .into_iter()
                     .enumerate()

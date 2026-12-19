@@ -1327,8 +1327,8 @@ impl RoutinesView {
     /// time: once at it, or every few hours from it until midnight or until the end of a window
     /// ("Every hour", 08:00 to 17:00), which may cross midnight.
     fn render_schedule(&self, cx: &mut Context<Self>) -> AnyElement {
-        // The days are toggle chips in a track, as controls that belong together are.
-        let mut days = chrome::track();
+        // The days are toggle chips side by side, starting where the schedule's words do.
+        let mut days = chrome::chip_row();
         for day in Day::ALL {
             let on = self.form.days.contains(&day);
             days = days.child(

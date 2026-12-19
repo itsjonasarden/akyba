@@ -606,18 +606,34 @@ pub fn words_with_code(words: impl Into<SharedString>) -> gpui_kit::StyledText {
         .with_font_family_overrides(code.into_iter().map(|range| (range, SharedString::from(akyba_design::font::MONO))))
 }
 
-/// One of several things that are each on or off, side by side in a `track` (a schedule's days):
-/// a track item as wide as it is tall, so a row of them reads as one control. On is pressed (the
-/// selection's ink outline round its faint fill, ink words); off is bare, its words muted until the
-/// pointer is on it, as every track item's are. Measured: 28 by 28, 2 apart, the track's 4 round
-/// them, so a week is 216 by 36. A choice of one value is a dropdown instead (`choice`), and a
-/// single on or off a `switch`.
+/// One of several things that are each on or off, side by side in a `chip_row` (a schedule's
+/// days): a square as tall as a control, its words centred, so every one is as wide as the next.
+/// Drawn as a group row is: no stroke, a fill under the pointer, the stronger picked fill while on;
+/// off is plain words in the row's colour, not dimmed, as it can be picked. A choice of one value is
+/// a dropdown instead (`choice`), and a single on or off a `switch`.
 pub fn toggle_chip(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     on: bool,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    track_item(id, on).w(len(CONTROL_HEIGHT)).child(label.into())
+    let chip = div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(len(CONTROL_HEIGHT))
+        .cursor_pointer()
+        .text_scale(text::LABEL)
+        .font_weight(theme::weight(text::LABEL))
+        .text_color(row_name(on));
+    picked_fill(chip, on).child(label.into())
+}
+
+/// Toggle chips side by side, 2 apart, with no padding or ground of their own, so the first starts
+/// where the words and fields above and below it do.
+pub fn chip_row() -> gpui_kit::Div {
+    div().flex().flex_none().items_center().gap(len(space::SPACE_0))
 }
 
 /// The selection, under a selected item's children: an outline in ink round a faint fill, as a
