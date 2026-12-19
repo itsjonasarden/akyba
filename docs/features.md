@@ -212,6 +212,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   have been still for two seconds and never moves anything while you drag or a menu is open; the
   pane you're typing in stays where it is, and the iPhone lists the panes in the same order. New agent
   starts in the group showing, or in a new group named after the work.
+- **The sidebar's sections share its height**: Groups grows with its groups, up to two fifths of the
+  room under the header; Files or Changes take two fifths at least; Pull requests up to a fifth. A
+  section that needs less leaves the rest to the others, and a longer one scrolls.
 - **Pull requests**, under the files when `gh` is signed in (folded until you open it) (also New agent's arrow →
   From a pull request, and Repository → Pull Requests): the repository's open pull requests. Each
   shows its state as every place does (open green, red once its checks fail; draft grey), its checks

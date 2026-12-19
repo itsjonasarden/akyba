@@ -464,7 +464,7 @@ impl Workspace {
     /// with its agents' states and how many panes it has. Picking one shows its panes alone; under
     /// the pointer, a group's ⋯ renames or deletes it (its panes go to Ungrouped), and a group
     /// is dragged to another place in the list.
-    pub(super) fn render_groups(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_groups(&self, most: Option<Pixels>, cx: &mut Context<Self>) -> AnyElement {
         let mut rows = Vec::new();
         let groups: Vec<(PathBuf, Vec<AgentState>)> = self
             .groups_of(&self.project)
@@ -529,7 +529,22 @@ impl Workspace {
                 .child(div().flex_1())
                 .child(add)
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_section("groups", cx)));
-        chrome::group_list(header, open.then_some(rows)).into_any_element()
+        let probe = self.sidebar_room.probe(sidebar_room::Section::Groups);
+        chrome::group_list(header, open.then_some(rows), most, probe).into_any_element()
+    }
+
+    /// How tall the sidebar's list of groups would be whole: none while it's folded.
+    pub(super) fn groups_want(&self, cx: &gpui_kit::App) -> f32 {
+        if !self.section_open("groups") {
+            return 0.;
+        }
+        let count = match &self.remote {
+            Some((key, repo)) => crate::machines::get(*key, cx).map_or(0, |machine| {
+                1 + machine.repos.iter().find(|known| known.id == *repo).map_or(0, |known| known.groups.len())
+            }),
+            None => self.groups_of(&self.project).len(),
+        };
+        chrome::group_list_height(count)
     }
 
     /// Asks for a group's new name.

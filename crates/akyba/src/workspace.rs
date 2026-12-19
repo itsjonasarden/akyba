@@ -83,6 +83,7 @@ mod phone;
 mod pull_requests;
 mod remote;
 mod right_panel;
+mod sidebar_room;
 mod starting;
 mod tickets;
 mod titlebar;
@@ -731,6 +732,8 @@ pub struct Workspace {
     waits: HashMap<TabId, Waiting>,
     /// The button menu that's open, if one is.
     open_menu: Option<OpenMenu>,
+    /// The height the sidebar's growing sections had last frame, shared out again each frame.
+    sidebar_room: sidebar_room::SidebarRoom,
     /// The menu a click outside just closed, and when: the click that closes a menu by landing on
     /// its own button must not open it again.
     menu_dismissed: Option<(OpenMenu, Instant)>,
@@ -2032,6 +2035,7 @@ impl Workspace {
             tallies: Some(HashMap::new()),
             waits: HashMap::new(),
             open_menu: None,
+            sidebar_room: sidebar_room::SidebarRoom::default(),
             menu_dismissed: None,
             menu_group: None,
             review_notes: HashMap::new(),
@@ -2714,6 +2718,64 @@ impl Workspace {
             .map(|cell| cell.id)
     }
 
+    /// The sidebar: the folder's header, its groups, the files or changes, then the pull requests
+    /// under them when gh is signed in. Another Mac's repo shows its panes there instead: its files
+    /// stay on that Mac.
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let switch = self.render_sidebar_switch(cx);
+        let heights = self.sidebar_heights(cx);
+        let most_groups = heights.map(|heights| sidebar_room::at_most(heights.groups));
+        let most_pull_requests = heights.map(|heights| sidebar_room::at_most(heights.pull_requests));
+        let files_probe = self.sidebar_room.probe(sidebar_room::Section::Files);
+        if let (Some((machine, repo)), Some(linked)) = (&self.remote, &self.linked) {
+            let content = match self.sidebar_tab {
+                SidebarTab::Files => linked.files.clone().into_any_element(),
+                SidebarTab::Changes => linked.changes.clone().into_any_element(),
+            };
+            let header = self.render_remote_header(*machine, repo, cx);
+            let groups = self.render_remote_groups(*machine, repo, most_groups, cx);
+            let below = self.pull_requests_section(linked.pull_requests.clone(), most_pull_requests, cx);
+            return chrome::sidebar(header, groups, switch, Some(content), Some(below), files_probe);
+        }
+        let root = self.current_root();
+        let content = match self.sidebar_tab {
+            SidebarTab::Files => root.files.clone().into_any_element(),
+            SidebarTab::Changes => root.changes.clone().into_any_element(),
+        };
+        // The tour's groups stop lights them alone.
+        let groups =
+            div().relative().child(self.render_groups(most_groups, cx)).child(crate::shell::tour::target("groups"));
+        let header = self.render_sidebar_header(cx);
+        let below = self.render_pull_requests_section(most_pull_requests, cx);
+        chrome::sidebar(header, groups, switch, Some(content), below, files_probe)
+    }
+
+    /// The most the sidebar's groups, files and pull requests are each given this frame: they share
+    /// the room the sidebar has left, each up to its share (`akyba_core::sidebar`), out of what they
+    /// had together last frame. The files fill whatever they're given.
+    fn sidebar_heights(&self, cx: &gpui_kit::App) -> Option<akyba_core::sidebar::Sections> {
+        let shown_pull_requests = match &self.linked {
+            Some(linked) if self.remote.is_some() => Some(linked.pull_requests.clone()),
+            _ => self.shown_pull_requests(cx),
+        };
+        let pull_requests_want = shown_pull_requests
+            .as_ref()
+            .filter(|_| self.section_open("pull-requests"))
+            .map_or(0., |view| Self::pull_requests_want(view, None, cx));
+        if pull_requests_want == 0. {
+            self.sidebar_room.forget(sidebar_room::Section::PullRequests);
+        }
+        let groups_want = self.groups_want(cx);
+        if groups_want == 0. {
+            self.sidebar_room.forget(sidebar_room::Section::Groups);
+        }
+        self.sidebar_room.heights(akyba_core::sidebar::Sections {
+            groups: groups_want,
+            files: f32::INFINITY,
+            pull_requests: pull_requests_want,
+        })
+    }
+
     /// Sidebar | (editor / grid) | tickets, with draggable dividers. The panels stay in the same
     /// place in the tree when toggled, so terminals never restart. A maximised pane covers them all.
     fn render_workbench(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2731,31 +2793,7 @@ impl Workspace {
         } else {
             self.render_grid(cx)
         };
-        let switch = self.render_sidebar_switch(cx);
-        let root = self.current_root();
-        let (files, changes) = (root.files.clone(), root.changes.clone());
-        // The tour's groups stop lights them alone.
-        let groups = div().relative().child(self.render_groups(cx)).child(crate::shell::tour::target("groups"));
-        let content = match self.sidebar_tab {
-            SidebarTab::Files => files.into_any_element(),
-            SidebarTab::Changes => changes.into_any_element(),
-        };
-        let header = self.render_sidebar_header(cx);
-        // The folder's files or changes, then the pull requests under them when gh is signed in.
-        // Another Mac's repo shows its panes there instead: its files stay on that Mac.
-        let sidebar = match (&self.remote, &self.linked) {
-            (Some((machine, repo)), Some(linked)) => {
-                let content = match self.sidebar_tab {
-                    SidebarTab::Files => linked.files.clone().into_any_element(),
-                    SidebarTab::Changes => linked.changes.clone().into_any_element(),
-                };
-                let header = self.render_remote_header(*machine, repo, cx);
-                let groups = self.render_remote_groups(*machine, repo, cx);
-                let below = self.pull_requests_section(linked.pull_requests.clone(), cx);
-                chrome::sidebar(header, groups, switch, Some(content), Some(below))
-            }
-            _ => chrome::sidebar(header, groups, switch, Some(content), self.render_pull_requests_section(cx)),
-        };
+        let sidebar = self.render_sidebar(cx);
         let work = div().size_full().when(panels.sidebar, |main| main.pl(half_gap)).child(
             v_resizable("main")
                 .with_state(&self.panel_sizes.editor)

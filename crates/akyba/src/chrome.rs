@@ -1606,6 +1606,7 @@ pub fn sidebar(
     switch: impl IntoElement,
     content: Option<AnyElement>,
     below: Option<AnyElement>,
+    probe: impl IntoElement,
 ) -> AnyElement {
     // How far under the content its box reaches: to the line over the section under it, or to the
     // card's inner edge (its padding less its 1px edge).
@@ -1630,7 +1631,9 @@ pub fn sidebar(
                     .pt(len(space::SPACE_1))
                     .mb(px(0.) - foot)
                     .pb(foot)
-                    .child(content),
+                    .child(content)
+                    // Measures what the files are given, for the sidebar's share of its room.
+                    .child(probe),
             ),
             // Folded, the files leave their room to what's under them.
             None => card.child(div().flex_1()),
@@ -1822,17 +1825,35 @@ pub fn fold_chevron(open: bool) -> impl IntoElement {
 /// words as under them.
 pub const GROUP_REACH: (f32, f32) = (space::SPACE_0, space::SPACE_0);
 
-/// The repo's groups under their header: a row each when open, scrolling past eight.
-pub fn group_list(header: impl IntoElement, rows: Option<Vec<gpui_kit::Stateful<gpui_kit::Div>>>) -> impl IntoElement {
+/// How tall the list of `count` groups is whole: a row each, as tall as the file tree's, and the
+/// room its first and last rows take on (`GROUP_REACH`).
+pub fn group_list_height(count: usize) -> f32 {
+    if count == 0 {
+        return 0.;
+    }
+    let count = f32::from(u16::try_from(count).unwrap_or(u16::MAX));
+    akyba_design::size::ROW * count + GROUP_REACH.0 + GROUP_REACH.1
+}
+
+/// The repo's groups under their header: a row each when open, as tall as it's given (`most`, the
+/// sidebar's share for it) and scrolling past that; eight rows before the sidebar has measured its
+/// room. `probe` measures the list for that share.
+pub fn group_list(
+    header: impl IntoElement,
+    rows: Option<Vec<gpui_kit::Stateful<gpui_kit::Div>>>,
+    most: Option<Pixels>,
+    probe: impl IntoElement,
+) -> impl IntoElement {
     div().flex().flex_col().gap(len(space::SPACE_0)).child(header).children(rows.map(|rows| {
         div()
             .id("groups")
+            .relative()
             .flex()
             .flex_col()
-            // Apart enough that a picked row and the one under the pointer never touch.
-            .gap(len(space::SPACE_1))
-            .max_h(px(akyba_design::size::ROW * 8.))
+            // Rows touch, as the file tree's do, so a group's row is as tall as a file's.
+            .max_h(most.unwrap_or_else(|| px(group_list_height(8))))
             .overflow_y_scroll()
+            .child(probe)
             .map(card_list)
             // Its box reaches the header above and the line under it; the first and last rows take
             // that room on (`group_row_ends`), so their fills reach them and nothing moves. Under
@@ -1867,6 +1888,9 @@ pub fn group_row(
     div()
         .id(id)
         .flex()
+        // A row keeps its height in a list that scrolls, as a file's does, rather than squeezing
+        // to fit.
+        .flex_none()
         .items_center()
         .gap(len(space::SPACE_2))
         .h(px(akyba_design::size::ROW) + above + below)

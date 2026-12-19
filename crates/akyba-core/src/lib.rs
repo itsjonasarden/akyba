@@ -12,5 +12,6 @@ pub mod machines;
 pub mod onboarding;
 pub mod phone;
 pub mod program_status;
+pub mod sidebar;
 pub mod tracker;
 pub mod whats_new;

@@ -529,7 +529,13 @@ impl Workspace {
     /// A linked Mac's repo's groups, as this Mac's are drawn: Ungrouped and each group, the agents'
     /// states and how many panes; a click shows the group's panes. New, Rename and Delete change
     /// them there.
-    pub(super) fn render_remote_groups(&self, key: u64, repo: &str, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_remote_groups(
+        &self,
+        key: u64,
+        repo: &str,
+        most: Option<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(machine) = crate::machines::get(key, cx) else { return div().into_any_element() };
         let panes: Vec<akyba_core::phone::remote::Pane> =
             machine.panes.iter().filter(|pane| pane.repo == repo).cloned().collect();
@@ -600,7 +606,8 @@ impl Workspace {
                 .child(div().flex_1())
                 .child(add)
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_section("groups", cx)));
-        chrome::group_list(header, open.then_some(rows)).into_any_element()
+        let probe = self.sidebar_room.probe(sidebar_room::Section::Groups);
+        chrome::group_list(header, open.then_some(rows), most, probe).into_any_element()
     }
 
     /// For a spike: gives the linked repo's first pane the keyboard (`focus`), or opens its ⋯.

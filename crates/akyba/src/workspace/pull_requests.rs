@@ -4,40 +4,77 @@ use super::*;
 
 impl Workspace {
     /// The repo's open pull requests under the files, foldable: a header (a chevron, "Pull requests"
-    /// and the count) that folds it, and the list, as tall as its pull requests up to eight.
-    pub(super) fn render_pull_requests_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // Hidden while `gh` isn't signed in, and for a repo with no remote on GitHub.
-        let view = self.pull_requests_view.clone().filter(|view| {
+    /// and the count) that folds it, and the list, as tall as its pull requests up to the sidebar's
+    /// share for it (`most`).
+    pub(super) fn render_pull_requests_section(
+        &self,
+        most: Option<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let view = self.shown_pull_requests(cx)?;
+        Some(self.pull_requests_section(view, most, cx))
+    }
+
+    /// This Mac's repo's pull requests, when the sidebar shows them: hidden while `gh` isn't
+    /// signed in, and for a repo with no remote on GitHub.
+    pub(super) fn shown_pull_requests(
+        &self,
+        cx: &gpui_kit::App,
+    ) -> Option<Entity<crate::git::pull_requests_view::PullRequestsView>> {
+        self.pull_requests_view.clone().filter(|view| {
             crate::git::github::known_ready() && crate::git::github::on_github(&view.read(cx).repo) != Some(false)
-        })?;
-        Some(self.pull_requests_section(view, cx))
+        })
+    }
+
+    /// How tall a pull requests list would be whole: a pull request is its title and a line under
+    /// it, and the search over the list takes a control's height and the gaps over and under it.
+    /// It follows every open pull request, not what the search found, so the sidebar doesn't move
+    /// as it's typed. Before the sidebar has measured its room, eight at most.
+    pub(super) fn pull_requests_want(
+        view: &Entity<crate::git::pull_requests_view::PullRequestsView>,
+        most: Option<usize>,
+        cx: &gpui_kit::App,
+    ) -> f32 {
+        let count = view.read(cx).count().unwrap_or(1).max(1).min(most.unwrap_or(usize::MAX));
+        let rows = f32::from(u16::try_from(count).unwrap_or(u16::MAX));
+        let search =
+            if view.read(cx).searchable() { chrome::CONTROL_HEIGHT + 2. * akyba_design::space::SPACE_1 } else { 0. };
+        akyba_design::size::ROW * 2. * rows + search
     }
 
     /// The Pull requests section around a list: this Mac's repo's, or a linked Mac's.
     pub(super) fn pull_requests_section(
         &self,
         view: Entity<crate::git::pull_requests_view::PullRequestsView>,
+        most: Option<Pixels>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let count = view.read(cx).count();
         let open = self.section_open("pull-requests");
-        // A pull request is its title and a line under it.
-        let rows = f32::from(u8::try_from(count.unwrap_or(1).clamp(1, 8)).unwrap_or(8));
-        // The search over the list takes a control's height and the gaps over and under it, so the rows keep
-        // their room; the height follows every open pull request, not what the search found, so
-        // the sidebar doesn't move as it's typed.
-        let search =
-            if view.read(cx).searchable() { chrome::CONTROL_HEIGHT + 2. * akyba_design::space::SPACE_1 } else { 0. };
+        let height = match most {
+            Some(most) => px(Self::pull_requests_want(&view, None, cx).min(f32::from(most))),
+            None => px(Self::pull_requests_want(&view, Some(8), cx)),
+        };
         let header =
             chrome::section_header("pull-requests-section", open, "Pull requests", chrome::row_name(false), count)
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_section("pull-requests", cx)));
+        if !open {
+            self.sidebar_room.forget(sidebar_room::Section::PullRequests);
+        }
         div()
             .flex()
             .flex_none()
             .flex_col()
             .child(header)
             .when(open, |section| {
-                section.child(div().flex_none().h(px(akyba_design::size::ROW * 2. * rows + search)).child(view))
+                section.child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .h(height)
+                        .child(view)
+                        .child(self.sidebar_room.probe(sidebar_room::Section::PullRequests)),
+                )
             })
             .into_any_element()
     }
