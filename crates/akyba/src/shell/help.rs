@@ -7,7 +7,7 @@ use akyba_design::{color, space, text};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Window, actions, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, actions, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::chrome;
@@ -88,53 +88,81 @@ fn open(url: &str) {
 /// What's new in this version: its release notes, read from GitHub.
 pub struct WhatsNew {
     /// `None` while they're read; empty when they couldn't be.
-    lines: Option<Vec<String>>,
+    sections: Option<Vec<whats_new::Section>>,
 }
 
 impl WhatsNew {
     fn new(cx: &mut Context<Self>) -> Self {
         cx.spawn(async move |this, cx| {
-            let lines = cx.background_spawn(async move { release_notes(VERSION) }).await;
+            let sections = cx.background_spawn(async move { release_notes(VERSION) }).await;
             let _ = this.update(cx, |this, cx| {
-                this.lines = Some(lines);
+                this.sections = Some(sections);
                 cx.notify();
             });
         })
         .detach();
-        Self { lines: None }
+        Self { sections: None }
     }
 }
 
 /// A version's release notes, from its GitHub release (public: no sign-in).
-fn release_notes(version: &str) -> Vec<String> {
+fn release_notes(version: &str) -> Vec<whats_new::Section> {
     let url = format!("https://api.github.com/repos/itsjonasarden/akyba/releases/tags/v{version}");
     let output = std::process::Command::new("curl").args(["-fsSL", "--max-time", "10", &url]).output();
     output
         .ok()
         .filter(|output| output.status.success())
         .and_then(|output| serde_json::from_slice::<serde_json::Value>(&output.stdout).ok())
-        .and_then(|release| release.get("body").and_then(serde_json::Value::as_str).map(whats_new::lines))
+        .and_then(|release| release.get("body").and_then(serde_json::Value::as_str).map(whats_new::sections))
         .unwrap_or_default()
+}
+
+/// A line of the notes: its strong words in ink at the names' weight, the rest in body ink, a list
+/// item with a faint mark before it.
+fn note_line(line: &whats_new::Line) -> gpui_kit::AnyElement {
+    let strong = gpui_kit::HighlightStyle {
+        color: Some(theme::color(color::INK)),
+        font_weight: Some(theme::weight(text::SUBTITLE)),
+        ..Default::default()
+    };
+    let words = gpui_kit::StyledText::new(line.words.clone())
+        .with_highlights(line.strong.iter().map(|range| (range.clone(), strong)));
+    div()
+        .flex()
+        .items_start()
+        .gap(len(space::SPACE_2))
+        .text_scale(text::BODY)
+        .text_color(theme::color(color::INK_BODY))
+        .when(line.item, |row| row.child(div().flex_none().text_color(theme::color(color::INK_FAINT)).child("·")))
+        .child(div().flex_1().min_w_0().child(words))
+        .into_any_element()
+}
+
+/// A part of the notes: its heading, then its lines.
+fn note_section(section: &whats_new::Section) -> gpui_kit::AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(len(space::SPACE_2))
+        .children(section.title.clone().map(|title| {
+            div()
+                .text_scale(text::SUBTITLE)
+                .font_weight(theme::weight(text::SUBTITLE))
+                .text_color(theme::color(color::INK))
+                .child(title)
+        }))
+        .children(section.lines.iter().map(note_line))
+        .into_any_element()
 }
 
 impl Render for WhatsNew {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let line = |words: String| {
-            div()
-                .flex()
-                .items_start()
-                .gap(len(space::SPACE_2))
-                .text_scale(text::LABEL)
-                .text_color(theme::color(color::INK))
-                .child(div().flex_none().text_color(theme::color(color::INK_FAINT)).child("·"))
-                .child(div().flex_1().min_w_0().child(words))
-        };
         let quiet = |words: &str| {
             div().text_scale(text::LABEL).text_color(theme::color(color::INK_MUTED)).child(words.to_owned())
         };
-        let body = match &self.lines {
+        let body = match &self.sections {
             None => quiet("Reading the release notes…").into_any_element(),
-            Some(lines) if lines.is_empty() => div()
+            Some(sections) if sections.is_empty() => div()
                 .flex()
                 .flex_col()
                 .items_start()
@@ -144,20 +172,20 @@ impl Render for WhatsNew {
                     open(&format!("{REPO}/releases/tag/v{VERSION}"));
                 }))
                 .into_any_element(),
-            Some(lines) => div()
+            Some(sections) => div()
                 .id("whats-new-lines")
                 .flex()
                 .flex_col()
-                .gap(len(space::SPACE_2))
-                .max_h(chrome::dialog_room(window, px(420.)))
+                .gap(len(space::SPACE_5))
+                .max_h(chrome::dialog_room(window, px(480.)))
                 .overflow_y_scroll()
-                .children(lines.iter().cloned().map(line))
+                .children(sections.iter().map(note_section))
                 .into_any_element(),
         };
         div()
             .flex()
             .flex_col()
-            .gap(len(space::SPACE_3))
+            .gap(len(space::SPACE_4))
             .child(
                 div()
                     .text_scale(text::META)
