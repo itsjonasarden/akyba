@@ -502,7 +502,9 @@ pub fn said(from: &str, limit: &str, used: Option<u8>, resets: Option<&str>) -> 
         None => format!("{from} hit its {limit}."),
     };
     match resets {
-        Some(resets) => format!("{what} It resets {resets}."),
+        // The time keeps to its words: a narrow pane wraps before "Friday at 02:00", never inside it,
+        // so "02:00." can't end up on a line of its own.
+        Some(resets) => format!("{what} It resets {}.", resets.replace(' ', "\u{a0}")),
         None => what,
     }
 }
@@ -709,7 +711,7 @@ mod tests {
         assert_eq!(said(at(22, 2)), "22 Dec at 02:00");
         assert_eq!(
             super::said("Main", "weekly limit", Some(90), Some("Friday at 02:00")),
-            "Main has used 90% of its weekly limit. It resets Friday at 02:00."
+            "Main has used 90% of its weekly limit. It resets Friday\u{a0}at\u{a0}02:00."
         );
         assert_eq!(super::said("Main", "weekly limit", None, None), "Main hit its weekly limit.");
     }
