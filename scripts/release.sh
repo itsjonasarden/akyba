@@ -47,8 +47,8 @@ git tag "$tag"
 pnpm dist:dmg
 sparkle=$(sh scripts/sparkle.sh)
 
-# What changed: written for people in docs/releases/<version>.md when it's there (headings and
-# items); else the commit subjects since the last release, features and fixes. The same words go
+# What changed: written for people in docs/releases/<version>.md when it's there (Markdown,
+# made into HTML for the update window); else the commit subjects since the last release, features and fixes. The same words go
 # to the GitHub release and to the update window installed copies show.
 if [ -f "docs/releases/$version.md" ]; then
   markdown=$(cat "docs/releases/$version.md")
