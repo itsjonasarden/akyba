@@ -1,5 +1,5 @@
 //! Automations ("routines" in the code): agents Akyba starts on a schedule
-//! (`akyba_core::agents::routines`). The dialog lists them on the left, as Settings lists its sections; the
+//! (`akyba_core::agents::routines`). The dialog lists them on the left under a search, as Settings lists its sections; the
 //! one picked is edited on the right, each change saved as it's made, with its own runs under it.
 //! An automation opens a pane in its repository, named after it, and starts its agent with its
 //! prompt; a run whose time passed while Akyba was closed shows as missed, to run by hand. The
@@ -247,10 +247,6 @@ enum MenuAt {
     Line(Option<u64>, String),
 }
 
-/// What a line of the list takes on above and below its own height: nothing, as the list's rows
-/// meet no header or rule that their fills should reach.
-const LINE_ENDS: (gpui_kit::Pixels, gpui_kit::Pixels) = (px(0.), px(0.));
-
 /// The picked automation's settings that aren't typed.
 #[derive(Clone)]
 struct Form {
@@ -289,7 +285,11 @@ pub struct RoutinesView {
     /// The repository dropdown is open, and what's typed to find one in it.
     repos_open: bool,
     repo_search: Entity<InputState>,
-    _edits: [Subscription; 5],
+    /// What's typed to find an automation by its name, over the list.
+    search: Entity<InputState>,
+    list_scroll: gpui_kit::ScrollHandle,
+    detail_scroll: gpui_kit::ScrollHandle,
+    _edits: [Subscription; 6],
     /// The Mac the selected automation (or the draft) is on: none for this one, else a linked
     /// Mac's key (Machines).
     on: Option<u64>,
@@ -331,12 +331,15 @@ impl RoutinesView {
             }
         };
         let search = cx.subscribe(&repo_search, |_, _, _: &InputEvent, cx| cx.notify());
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder("Search automations"));
+        let found = cx.subscribe(&find, |_, _, _: &InputEvent, cx| cx.notify());
         let edits = [
             cx.subscribe(&name, move |this, _, event: &InputEvent, cx| edited(this, event, cx)),
             cx.subscribe(&prompt, move |this, _, event: &InputEvent, cx| edited(this, event, cx)),
             cx.subscribe(&at, move |this, _, event: &InputEvent, cx| edited(this, event, cx)),
             cx.subscribe(&until, move |this, _, event: &InputEvent, cx| edited(this, event, cx)),
             search,
+            found,
         ];
         let form = Form {
             days: Day::ALL.to_vec(),
@@ -364,6 +367,9 @@ impl RoutinesView {
             // A spike shows it open (`AKYBA_AUTOMATIONS_REPOS=1`).
             repos_open: std::env::var_os("AKYBA_AUTOMATIONS_REPOS").is_some(),
             repo_search,
+            search: find,
+            list_scroll: gpui_kit::ScrollHandle::new(),
+            detail_scroll: gpui_kit::ScrollHandle::new(),
             _edits: edits,
             on: None,
             linked: linked_books(cx),
@@ -377,8 +383,13 @@ impl RoutinesView {
         let mut view = view;
         view.ask_linked(cx);
         Self::reload(window, cx);
-        // A spike picks a linked Mac's first automation once it's there (`AKYBA_AUTOMATION_LINKED=pick`),
-        // and pauses it too with `pause`.
+        Self::spike_linked(window, cx);
+        view
+    }
+
+    /// A spike picks a linked Mac's first automation once it's there (`AKYBA_AUTOMATION_LINKED=pick`),
+    /// and pauses it too with `pause`.
+    fn spike_linked(window: &mut Window, cx: &mut Context<Self>) {
         if let Ok(what) = std::env::var("AKYBA_AUTOMATION_LINKED") {
             cx.spawn_in(window, async move |this, cx| {
                 for _ in 0..80 {
@@ -408,7 +419,6 @@ impl RoutinesView {
             })
             .detach();
         }
-        view
     }
 
     /// Asks each linked Mac for its automations, once, as it links, so they show under its name.
@@ -693,9 +703,9 @@ impl RoutinesView {
         cx.notify();
     }
 
-    /// A line of the list on the left, drawn as the sidebar draws a group: the agent's mark, the
+    /// A line of the list on the left, drawn as Settings draws its sections: the agent's mark, the
     /// name ("paused" after it while it's off), its last run's time and state square at its end, and
-    /// under the pointer its ⋯ over those. Its schedule and repository are in its tooltip.
+    /// under the pointer its ⋯ in their place. Its schedule and repository are in its tooltip.
     fn render_item(
         &self,
         index: usize,
@@ -710,26 +720,42 @@ impl RoutinesView {
         let hover = SharedString::from(format!("automation-line-{line_id}"));
         let at = MenuAt::Line(on, routine.id.clone());
         let open = self.menu.as_ref() == Some(&at);
-        let more = chrome::group_row_end(hover.clone(), selected, LINE_ENDS)
-            .when(open, gpui_kit::Styled::visible)
-            .child(self.render_menu(("automation-line-menu", line_id), routine, at, cx));
-        list_row(("automation", line_id), selected, hover.clone())
-            // Its menu open, it stays lit as under the pointer.
-            .when(open && !selected, |row| row.bg(theme::fill_hover()))
-            .tooltip(chrome::tip_saying(format!("{} · {}", routine.schedule.describe(), folder_name(&routine.folder))))
-            .child(chrome::agent_mark(routine.agent, icon::SM, theme::color(color::INK_MUTED)))
-            .child(line_name(routine.name.clone(), selected, (!routine.on).then_some("paused")))
-            // What its last run did, at the end of the line; its ⋯ takes the place under the pointer.
+        // What its last run did, at the end of the line; its ⋯ takes that place under the pointer
+        // and while its menu is open. The place is a control wide, so the ⋯ never covers the name.
+        let end = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .h_full()
+            .min_w(len(chrome::CONTROL_HEIGHT))
+            .items_center()
+            .justify_end()
             .child(
                 div()
                     .flex()
-                    .flex_none()
                     .items_center()
-                    .group_hover(hover, gpui_kit::Styled::invisible)
+                    .group_hover(hover.clone(), gpui_kit::Styled::invisible)
                     .when(open, gpui_kit::Styled::invisible)
                     .children(last.map(|run| last_run_mark(&run))),
             )
-            .child(more)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .flex()
+                    .items_center()
+                    .invisible()
+                    .group_hover(hover.clone(), gpui_kit::Styled::visible)
+                    .when(open, gpui_kit::Styled::visible)
+                    .child(self.render_menu(("automation-line-menu", line_id), routine, at, cx)),
+            );
+        list_row(("automation", line_id), selected, hover)
+            .tooltip(chrome::tip_saying(format!("{} · {}", routine.schedule.describe(), folder_name(&routine.folder))))
+            .child(chrome::agent_mark(routine.agent, icon::MD, line_mark(selected)))
+            .child(line_name(routine.name.clone(), selected, (!routine.on).then_some("paused")))
+            .child(end)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.on = on;
                 this.select(Some(Selected::Automation(id.clone())), window, cx);
@@ -737,52 +763,84 @@ impl RoutinesView {
             .into_any_element()
     }
 
-    /// The list on the left, on a card as the sidebar is: this Mac's automations, then each linked
-    /// Mac's under its name (this Mac's under "This Mac" too, once there are others), and New
-    /// automation at the foot, its own line under the card's rule.
+    /// Whether a name is among those the search asks for: all of them while it's empty.
+    fn found(&self, name: &str, cx: &App) -> bool {
+        let typed = self.search.read(cx).value().trim().to_lowercase();
+        typed.is_empty() || name.to_lowercase().contains(&typed)
+    }
+
+    /// The left side, as Settings' is: a search on top, then this Mac's automations, then each
+    /// linked Mac's under its name (this Mac's under "This Mac" too, once another's are listed),
+    /// and New automation at the foot, under a rule.
     fn render_list(&self, book: &Book, cx: &mut Context<Self>) -> AnyElement {
-        let mut list = div()
-            .id("automations-list")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            // Apart enough that a picked line and the one under the pointer never touch.
-            .gap(len(space::SPACE_1))
-            .map(chrome::card_list);
+        let mut list = div().flex().flex_col().gap(len(space::SPACE_0));
+        let mine: Vec<(usize, &Routine)> =
+            book.routines.iter().enumerate().filter(|(_, routine)| self.found(&routine.name, cx)).collect();
         // A Mac's name heads its automations only when it has some, and this Mac's only when
         // another Mac's are listed too: with one Mac's, there's nothing to tell apart.
         let drafting_here = self.on.is_none() && self.selected == Some(Selected::Draft);
-        let others_shown = self.linked.iter().any(|(key, _, there)| self.shows_linked(*key, there));
-        if others_shown && (!book.routines.is_empty() || drafting_here) {
+        let others: Vec<_> = self.linked.iter().filter(|(key, _, there)| self.shows_linked(*key, there, cx)).collect();
+        if !others.is_empty() && (!mine.is_empty() || drafting_here) {
             list = list.child(mac_header("This Mac".to_owned()));
         }
-        for (index, routine) in book.routines.iter().enumerate() {
+        let anything = !mine.is_empty() || drafting_here || !others.is_empty();
+        for (index, routine) in mine {
             list = list.child(self.render_item(index, routine, (None, book), cx));
         }
-        if self.on.is_none() && self.selected == Some(Selected::Draft) {
+        if drafting_here {
             list = list.child(self.render_draft_line("automation-draft", cx));
         }
-        for (key, name, there) in self.linked.iter().filter(|(key, _, there)| self.shows_linked(*key, there)) {
+        for (key, name, there) in others {
             list = list.child(self.render_linked(*key, name, there, cx));
         }
-        // The foot's line takes on the room between the rule and the card's edge, so its fill and
-        // click reach both and no gap sits above or below it.
-        let new = chrome::group_row("automation-new", false, (len(space::SPACE_1), len(space::SPACE_1)))
-            .child(chrome::icon("plus", icon::SM, theme::color(color::INK_MUTED)))
+        if !anything {
+            list = list.child(
+                div()
+                    .px(len(space::SPACE_2))
+                    .text_scale(text::LABEL)
+                    .text_color(theme::color(color::INK_MUTED))
+                    .child("No automation matches."),
+            );
+        }
+        let new = list_row("automation-new", false, SharedString::from("automation-new-line"))
+            .child(chrome::icon("plus", icon::MD, theme::color(color::INK_MUTED)))
             .child(div().flex_1().min_w_0().truncate().child("New automation"))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.on = None;
                 this.select(Some(Selected::Draft), window, cx);
             }));
-        chrome::panel()
+        div()
             .flex_none()
-            .w(px(236.))
-            .h_full()
-            .child(list)
-            .child(chrome::section_line().mt(len(space::SPACE_1)))
-            .child(div().flex().flex_col().map(chrome::card_list).child(new))
+            .w(px(196.))
+            .flex()
+            .flex_col()
+            .gap(len(space::SPACE_3))
+            .child(chrome::search_field(&self.search))
+            .child(
+                // In a small window the list scrolls, as Settings' sections do.
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .id("automations-list")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.list_scroll)
+                            .child(list),
+                    )
+                    .children(chrome::more_below(&self.list_scroll)),
+            )
+            // Apart from the list as Settings' groups are: a faint line, the row's full width.
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(len(space::SPACE_2))
+                    .child(div().h(px(1.)).bg(chrome::line::inside()))
+                    .child(new),
+            )
             .into_any_element()
     }
 
@@ -791,28 +849,33 @@ impl RoutinesView {
         let typed = self.name.read(cx).value().trim().to_owned();
         let name = if typed.is_empty() { "New automation".to_owned() } else { typed };
         list_row(id, true, SharedString::from("automation-draft-line"))
-            .child(chrome::agent_mark(self.form.agent, icon::SM, theme::color(color::INK_MUTED)))
+            .child(chrome::agent_mark(self.form.agent, icon::MD, line_mark(true)))
             .child(line_name(name, true, Some("not saved")))
             .into_any_element()
     }
 
-    /// Whether a linked Mac has anything to list: an automation, one this Mac can't read, or the
-    /// draft, there.
-    fn shows_linked(&self, key: u64, there: &AutomationsThere) -> bool {
-        !there.book.routines.is_empty()
-            || !there.unreadable.is_empty()
+    /// Whether a linked Mac has anything to list: an automation the search finds, one this Mac
+    /// can't read, or the draft, there.
+    fn shows_linked(&self, key: u64, there: &AutomationsThere, cx: &App) -> bool {
+        there.book.routines.iter().any(|routine| self.found(&routine.name, cx))
+            || there.unreadable.iter().any(|unreadable| self.found(&unreadable.name, cx))
             || (self.on == Some(key) && self.selected == Some(Selected::Draft))
     }
 
     /// A linked Mac's automations under its name, as this Mac's are listed, then a draft there.
     fn render_linked(&self, key: u64, name: &str, there: &AutomationsThere, cx: &mut Context<Self>) -> AnyElement {
         let book = &there.book;
-        let mut section = div().flex().flex_col().gap(len(space::SPACE_1)).child(mac_header(name.to_owned()));
+        let mut section = div().flex().flex_col().gap(len(space::SPACE_0)).child(mac_header(name.to_owned()));
         for (index, routine) in book.routines.iter().enumerate() {
-            section = section.child(self.render_item(index, routine, (Some(key), book), cx));
+            if self.found(&routine.name, cx) {
+                section = section.child(self.render_item(index, routine, (Some(key), book), cx));
+            }
         }
         // Those whose schedule this Mac can't read: listed in that Mac's words, opened read-only.
         for (index, unreadable) in there.unreadable.iter().enumerate() {
+            if !self.found(&unreadable.name, cx) {
+                continue;
+            }
             let selected = self.on == Some(key) && self.selected == Some(Selected::Unreadable(unreadable.id.clone()));
             let id = unreadable.id.clone();
             let line_id = index + usize::try_from(key % 1000).unwrap_or(0) * 1000;
@@ -827,7 +890,7 @@ impl RoutinesView {
                     unreadable.described,
                     folder_name(Path::new(&unreadable.folder))
                 )))
-                .child(chrome::icon("calendar-clock", icon::SM, theme::color(color::INK_MUTED)))
+                .child(chrome::icon("calendar-clock", icon::MD, line_mark(selected)))
                 .child(line_name(unreadable.name.clone(), selected, (!unreadable.on).then_some("paused")))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.on = Some(key);
@@ -924,6 +987,7 @@ impl RoutinesView {
     fn render_header(&self, routine: Option<&Routine>, cx: &mut Context<Self>) -> AnyElement {
         let typed = self.name.read(cx).value().trim().to_owned();
         let title = if typed.is_empty() { "New automation".to_owned() } else { typed };
+        // As Settings titles a section.
         let mut header =
             div().flex().flex_none().items_center().gap(len(space::SPACE_3)).pb(len(space::SPACE_2)).child(
                 div()
@@ -931,7 +995,7 @@ impl RoutinesView {
                     .min_w_0()
                     .truncate()
                     .text_scale(text::TITLE)
-                    .font_weight(FontWeight::MEDIUM)
+                    .line_height(px(text::TITLE.line_height))
                     .child(title),
             );
         if let Some(routine) = routine {
@@ -1018,14 +1082,17 @@ impl RoutinesView {
             }),
             false,
         ));
-        // Its settings scroll under the title, which stays.
+        // Its settings scroll under the title, which stays. They clip at their edges: a few points
+        // of room on the left, taken back by the margin, keep a focused field's ring whole.
         let mut detail = div()
             .id("automation-detail")
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .flex()
             .flex_col()
             .overflow_y_scroll()
+            .track_scroll(&self.detail_scroll)
+            .ml(len(-space::SPACE_1))
+            .pl(len(space::SPACE_1))
             .child(rows)
             .children(
                 self.problem
@@ -1036,27 +1103,40 @@ impl RoutinesView {
             detail = detail.child(self.render_runs(routine, cx));
         }
         if draft {
-            detail = detail.child(chrome::over_buttons(
-                div(),
-                chrome::Above::Edge,
-                div().flex().justify_end().child(chrome::button_group(
-                    space::SPACE_3,
-                    [
-                        chrome::button("automation-cancel", "Cancel", false).on_click(cx.listener(
-                            |this, _, window, cx| {
-                                this.on = None;
-                                let first =
-                                    this.book.as_ref().and_then(|book| book.routines.first()).map(|r| r.id.clone());
-                                this.select(first.map(Selected::Automation), window, cx);
-                            },
-                        )),
-                        chrome::button("automation-add", "Add automation", true)
-                            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
-                    ],
-                )),
-            ));
+            detail = detail.child(Self::render_draft_buttons(cx));
         }
-        div().flex_1().min_w_0().min_h_0().flex().flex_col().child(header).child(detail).into_any_element()
+        div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(div().relative().flex_1().min_h_0().child(detail).children(chrome::more_below(&self.detail_scroll)))
+            .into_any_element()
+    }
+
+    /// The draft's Cancel and Add automation, at the foot of its form.
+    fn render_draft_buttons(cx: &mut Context<Self>) -> AnyElement {
+        chrome::over_buttons(
+            div(),
+            chrome::Above::Edge,
+            div().flex().justify_end().child(chrome::button_group(
+                space::SPACE_3,
+                [
+                    chrome::button("automation-cancel", "Cancel", false).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.on = None;
+                            let first = this.book.as_ref().and_then(|book| book.routines.first()).map(|r| r.id.clone());
+                            this.select(first.map(Selected::Automation), window, cx);
+                        },
+                    )),
+                    chrome::button("automation-add", "Add automation", true)
+                        .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
+                ],
+            )),
+        )
+        .into_any_element()
     }
 
     /// A linked Mac's automation this Mac can't read: its name and schedule in that Mac's words,
@@ -1526,8 +1606,9 @@ impl RoutinesView {
 }
 
 impl Render for RoutinesView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let frame = div().flex().w_full().h(px(560.));
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // As tall as Settings, or what a small window has room for.
+        let frame = div().flex().w_full().h(chrome::dialog_room(window, px(540.)));
         let Some(book) = self.book.clone() else {
             return frame
                 .child(
@@ -1547,6 +1628,7 @@ impl Render for RoutinesView {
         frame
             .gap(len(space::SPACE_5))
             .child(self.render_list(&book, cx))
+            .child(div().w(px(1.)).h_full().bg(chrome::line::inside()))
             .child(self.render_detail(cx))
             .into_any_element()
     }
@@ -1582,15 +1664,20 @@ fn last_run_mark(run: &Run) -> gpui_kit::Div {
         .children(chrome::run_mark(run.state().mark()))
 }
 
-/// A line of the list on the left: the sidebar's group row (`chrome::group_row`), so it has the
-/// Groups' height, icon column, fills to the card's inner edges and ⋯ under the pointer. `hover`
-/// names its hover group, for what shows only under the pointer.
+/// A line of the list on the left: Settings' section row (`chrome::list_item`), so it has their
+/// height, padding, selection and hover. `hover` names its hover group, for what shows only under
+/// the pointer.
 fn list_row(
     id: impl Into<gpui_kit::ElementId>,
     selected: bool,
     hover: SharedString,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    chrome::group_row(id, selected, LINE_ENDS).relative().group(hover)
+    chrome::list_item(id, selected).justify_start().px(len(space::SPACE_2)).group(hover)
+}
+
+/// A line's mark, in ink on the picked line, as Settings' section icons are.
+fn line_mark(selected: bool) -> gpui_kit::Hsla {
+    theme::color(if selected { color::INK } else { color::INK_MUTED })
 }
 
 /// A line's name, in a list's row-name ink, with a faint tag after it ("paused", "not saved").
@@ -1607,11 +1694,12 @@ fn mac_header(name: String) -> gpui_kit::Div {
         .items_center()
         .gap(len(space::SPACE_2))
         .h(len(chrome::CONTROL_HEIGHT))
-        .px(chrome::card_row_inset(space::SPACE_2))
+        // off-scale: a line's padding and its clear 1px edge (`chrome::list_item`), so the marks line up.
+        .px(len(space::SPACE_2) + px(1.))
         .text_scale(text::LABEL)
         .font_weight(theme::weight(text::LABEL))
         .text_color(theme::color(color::INK_MUTED))
-        .child(chrome::icon("monitor", icon::SM, theme::color(color::INK_MUTED)))
+        .child(chrome::icon("monitor", icon::MD, theme::color(color::INK_MUTED)))
         .child(div().min_w_0().truncate().child(name))
 }
 
@@ -1697,7 +1785,9 @@ pub fn open(workspace: WeakEntity<Workspace>, folder: PathBuf, repos: Vec<PathBu
     })
     .detach();
     let view = cx.new(|cx| RoutinesView::new(workspace, folder, repos, window, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
+    // The search has the keyboard, as Settings' has.
+    let search = view.read(cx).search.clone();
+    chrome::open_dialog_at(&search, window, cx, move |dialog, _, _| {
         chrome::dialog(dialog, "Automations", akyba_design::size::DIALOG_LARGE, view.clone())
     });
 }
