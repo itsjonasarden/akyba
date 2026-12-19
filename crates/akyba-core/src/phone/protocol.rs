@@ -1018,13 +1018,13 @@ impl Waiting {
     /// What a pane waits for, as phones and conversation mode show it: what its hooks said, with
     /// the answers on its `screen`; else, when a selector is on the screen without a hook having
     /// said so (a question, a plan to approve, an older plugin, a subagent asking after the turn
-    /// ended), that question and its answers.
+    /// ended, a picker you opened with `/model`), that question and its answers.
     #[must_use]
-    pub fn for_pane(waiting: Option<&waiting::Waiting>, needs_you: bool, screen: &[String]) -> Option<Self> {
-        // A pane that needs you while its last word was a turn's end has been asked something since
-        // (a subagent's permission, after the main agent's turn ended): the screen says what.
-        let stale = needs_you
-            && matches!(waiting, Some(waiting::Waiting::Done(_) | waiting::Waiting::Failed(_)))
+    pub fn for_pane(waiting: Option<&waiting::Waiting>, screen: &[String]) -> Option<Self> {
+        // A pane whose last word was a turn's end and that shows a selector now has been asked
+        // something since: a subagent's permission after the main agent's turn ended, or a picker
+        // you opened while it waited for a message. The screen says what, whether or not it rings.
+        let stale = matches!(waiting, Some(waiting::Waiting::Done(_) | waiting::Waiting::Failed(_)))
             && crate::agents::choices::selector(screen).is_some();
         if let Some(waiting) = waiting.filter(|_| !stale) {
             return Some(Self::of(waiting).with_choices(screen));
@@ -1084,6 +1084,33 @@ pub fn unframe(frame: &[u8]) -> Option<(&str, &[u8])> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picker_opened_after_a_turn_ended_is_a_question_for_every_agent() {
+        use crate::agents::choices::tests::{
+            ANTIGRAVITY_MODEL_PICKER, CLAUDE_MODEL_PICKER, CODEX_EFFORT_PICKER, CODEX_MODEL_PICKER,
+        };
+        let lines = |screen: &str| screen.lines().map(str::to_owned).collect::<Vec<_>>();
+        let ended = waiting::Waiting::Done(Some("Fixed the badge.".into()));
+        for picker in [CLAUDE_MODEL_PICKER, CODEX_MODEL_PICKER, CODEX_EFFORT_PICKER, ANTIGRAVITY_MODEL_PICKER] {
+            for before in [Some(&ended), Some(&waiting::Waiting::Done(None)), None] {
+                let shown = Waiting::for_pane(before, &lines(picker)).expect("the picker");
+                assert_eq!(shown.kind, "question", "{picker}");
+                assert!(shown.choices.len() >= 2, "{picker}");
+                assert!(
+                    shown.choices.iter().any(|choice| choice.label.contains('✔') || choice.label.contains("(current)")),
+                    "{picker}"
+                );
+            }
+        }
+        // Once it's closed, the turn's end shows again.
+        let idle = lines("⏺ Fixed the badge.\n\n╭────╮\n│ > │\n╰────╯\n  ? for shortcuts");
+        assert_eq!(Waiting::for_pane(Some(&ended), &idle).map(|shown| shown.kind), Some("done"));
+        // A permission its hook asked for keeps its words, with the answers on screen.
+        let permission = waiting::Waiting::Permission { tool: "Bash".into(), detail: "pnpm test".into() };
+        let asked = lines("Do you want to proceed?\n❯ 1. Yes\n  2. No");
+        assert_eq!(Waiting::for_pane(Some(&permission), &asked).map(|shown| shown.kind), Some("permission"));
+    }
 
     #[test]
     fn reads_pairing_from_phones_and_macs() {

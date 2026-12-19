@@ -160,7 +160,7 @@ pub fn ask_for(
     screen: &[String],
 ) -> Ask {
     if needs_you || failed {
-        return ask(protocol::Waiting::for_pane(waiting, needs_you, screen), needs_you, failed);
+        return ask(protocol::Waiting::for_pane(waiting, screen), needs_you, failed);
     }
     crate::agents::choices::selector(screen).map_or(Ask::Nothing, |(text, choices)| Ask::Question {
         text,

@@ -1907,8 +1907,7 @@ fn list_json(cx: &App) -> Option<String> {
 /// approve, an older plugin, a subagent asking after the turn ended), that question and its answers.
 fn waiting_for(pane: &PhonePane, cx: &App) -> Option<protocol::Waiting> {
     let screen = pane.view.read(cx).terminal().screen_text();
-    let needs_you = pane.view.read(cx).state == akyba_core::agents::state::AgentState::NeedsYou;
-    protocol::Waiting::for_pane(pane.waiting.as_ref(), needs_you, &screen)
+    protocol::Waiting::for_pane(pane.waiting.as_ref(), &screen)
 }
 
 /// The dev servers a pane runs, where a phone opens them: only while the tailnet runs.
