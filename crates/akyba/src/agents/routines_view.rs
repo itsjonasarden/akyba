@@ -1018,15 +1018,14 @@ impl RoutinesView {
             }),
             false,
         ));
+        // Its settings scroll under the title, which stays.
         let mut detail = div()
             .id("automation-detail")
             .flex_1()
-            .min_w_0()
             .min_h_0()
             .flex()
             .flex_col()
             .overflow_y_scroll()
-            .child(header)
             .child(rows)
             .children(
                 self.problem
@@ -1057,7 +1056,7 @@ impl RoutinesView {
                 )),
             ));
         }
-        detail.into_any_element()
+        div().flex_1().min_w_0().min_h_0().flex().flex_col().child(header).child(detail).into_any_element()
     }
 
     /// A linked Mac's automation this Mac can't read: its name and schedule in that Mac's words,
