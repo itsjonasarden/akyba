@@ -1273,7 +1273,8 @@ impl RoutinesView {
     /// Its days, as a toggle each (all on to begin with), then how often on those days and the
     /// time: once at it, or every few hours from it until midnight.
     fn render_schedule(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut days = div().flex().items_center().gap(len(space::SPACE_1));
+        // The days are toggle chips in a track, as controls that belong together are.
+        let mut days = chrome::track();
         for day in Day::ALL {
             let on = self.form.days.contains(&day);
             days = days.child(

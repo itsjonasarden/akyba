@@ -128,8 +128,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   newest first, found by what you asked in it, its title, its folder or its branch. Pick one to
   resume it, with its own agent, in a new pane in its folder, or to go to the pane it's open in.
 - **Automations** (the calendar beside New agent, with an orange dot when one missed its last run;
-  also the arrow beside New agent): agents on a schedule: on the days you pick (Mo to Su, each a
-  toggle), once at a time or every 1, 2, 3 or 6 hours from that time until midnight. The dialog lists them on the left, on a card, as the sidebar lists groups: each by its agent's mark and name
+  also the arrow beside New agent): agents on a schedule: on the days you pick (Mo to Su, toggles side by
+  side in one track), once at a time or every 1, 2, 3 or 6 hours from that time until midnight. The dialog lists them on the left, on a card, as the sidebar lists groups: each by its agent's mark and name
   ("paused" after it when so, "missed" at its end when its last run was, the schedule in its tooltip, its ⋯ under the pointer),
   under the name of the Mac it runs on once another is linked, and New automation at the foot, and shows the one picked on the right, under its name, each change saved as it's made: its name, the Mac it runs on (Runs on,
   while another Mac is linked), what the agent is

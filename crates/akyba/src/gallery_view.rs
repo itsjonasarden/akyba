@@ -333,6 +333,15 @@ fn tracks() -> impl IntoElement {
                 .child(chrome::track_item("one", true).px(len(space::SPACE_3)).child("Unified"))
                 .child(chrome::track_item("two", false).px(len(space::SPACE_3)).child("Split")),
         )
+        // Several things each on or off: a schedule's days, weekdays on.
+        .child(
+            chrome::track().children(
+                ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, day)| chrome::toggle_chip(("gallery-day", index), day, index < 5)),
+            ),
+        )
         // An agent picked from a dropdown, by its mark and name, as every place that picks one.
         .child(chrome::choice(
             "gallery-agent",

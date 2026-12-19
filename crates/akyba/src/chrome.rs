@@ -589,38 +589,18 @@ pub fn words_with_code(words: impl Into<SharedString>) -> gpui_kit::StyledText {
         .with_font_family_overrides(code.into_iter().map(|range| (range, SharedString::from(akyba_design::font::MONO))))
 }
 
-/// One of several things that are each on or off (a schedule's days): a square as tall as a
-/// control, so a row of them reads as one control. On is the selection's ink outline and fill with
-/// ink words; off is the control's outline, bare, with muted words.
+/// One of several things that are each on or off, side by side in a `track` (a schedule's days):
+/// a track item as wide as it is tall, so a row of them reads as one control. On is pressed (the
+/// selection's ink outline round its faint fill, ink words); off is bare, its words muted until the
+/// pointer is on it, as every track item's are. Measured: 28 by 28, 2 apart, the track's 4 round
+/// them, so a week is 216 by 36. A choice of one value is a dropdown instead (`choice`), and a
+/// single on or off a `switch`.
 pub fn toggle_chip(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     on: bool,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(len(CONTROL_HEIGHT))
-        .border_1()
-        .border_color(line::control())
-        .cursor_pointer()
-        .text_scale(text::LABEL)
-        .font_weight(theme::weight(text::LABEL))
-        .map(|chip| {
-            if on {
-                // The selection's stroke and fill, as a dropdown's chosen row has, so on reads at a glance.
-                chip.border_color(theme::color(color::INK))
-                    .bg(theme::tone(tone::CONTROL))
-                    .text_color(theme::color(color::INK))
-            } else {
-                chip.text_color(theme::color(color::INK_MUTED))
-                    .hover(|s| s.bg(theme::fill_hover()).text_color(theme::color(color::INK)))
-            }
-        })
-        .child(label.into())
+    track_item(id, on).w(len(CONTROL_HEIGHT)).child(label.into())
 }
 
 /// The selection, under a selected item's children: an outline in ink round a faint fill, as a
