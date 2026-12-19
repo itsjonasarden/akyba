@@ -113,7 +113,8 @@ pub fn selector(screen: &[String]) -> Option<(String, Vec<Choice>)> {
 /// A list of answers without numbers, as Claude Code asks whether to trust a folder: "❯ No, exit"
 /// over "  Yes, I trust this folder", the key hint under it. It counts only with that hint ("enter to
 /// confirm", or Antigravity's "enter Select" under its model picker), so the ❯ of the prompt where
-/// you type never does. No question is read for it.
+/// you type never does. No question is read for it. A notice that typing goes past ("type to
+/// continue", as Codex offers its yearly recap) asks nothing: a message sent from the phone dismisses it.
 fn unnumbered(bottom: &[String]) -> Option<(String, Vec<Choice>)> {
     let hint = bottom.iter().rposition(|line| {
         let line = line.to_lowercase();
@@ -122,6 +123,9 @@ fn unnumbered(bottom: &[String]) -> Option<(String, Vec<Choice>)> {
             || line.contains("to select")
             || (line.contains("enter") && ["confirm", "continue", "select"].iter().any(|word| line.contains(word)))
     })?;
+    if bottom[hint].to_lowercase().contains("type to continue") {
+        return None;
+    }
     let cursor = bottom[..hint].iter().rposition(|line| on_cursor(line))?;
     // The answers: the lines around the cursor, up to a blank line on either side.
     let start = bottom[..cursor].iter().rposition(|line| unboxed(line).is_empty()).map_or(0, |at| at + 1);
@@ -420,6 +424,9 @@ Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back
             // The cursor starts on it, so picking it is Return alone: nothing changes.
             assert_eq!(found[in_use].bytes(), b"\r", "{agent}");
         }
+        // Codex's notice under its prompt, which typing goes past, asks nothing.
+        let recap = "  Your 2026 Codex Recap\n\n› Watch now\n  Don’t ask again for 2026\n\n  ↑↓ choose · enter select · esc dismiss · type to continue\n\n› Ask Codex to do anything\n  GPT-6.2-Sol medium · /code/acme-web";
+        assert!(selector(&screen(recap)).is_none());
         // Without its key hint, Antigravity's list is no picker: its prompt has a > too.
         let without_hint = ANTIGRAVITY_MODEL_PICKER.replace("enter Select", "");
         assert!(selector(&screen(&without_hint)).is_none());
