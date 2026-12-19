@@ -23,7 +23,7 @@ panels (sidebar, editor, issues) were showing, so Akyba opens with the same ones
   (asked the first time Akyba looks for your other Macs; it's in Privacy & Security, under Local Network) and Developer Tools (optional: macOS lists
   only apps added with +, so its button also shows Akyba.app in Finder to drag in). Read again
   whenever Akyba comes to the front.
-- **Appearance**: System, Light or Dark; the text size of terminals and files; the plans' limits in the status bar. Akyba has one theme, Cyberdeck; the theme row shows up here once there's more than one to choose from.
+- **Appearance**: System, Light or Dark; the text size in terminals and files; plan limits in the status bar. Akyba has one theme, Cyberdeck; the theme row shows up here once there's more than one to choose from.
 - **Agents**: how agents show, for every pane and agent: their terminal, or their conversation,
   formatted, with a message box (⌥⌘T switches one pane). Which agents Akyba found (Claude Code, Codex, Antigravity: installed and logged in), with Install or Log in for one that isn't, and which one
   new agents start. Akyba's status line under Claude Code's prompt (model, context, the task list's

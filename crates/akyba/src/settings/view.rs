@@ -678,7 +678,7 @@ impl SettingsView {
             Row::new(
                 Section::Appearance,
                 "Theme",
-                akyba_design::look().description,
+                "",
                 self.choice(
                     "theme",
                     &akyba_design::THEMES
@@ -695,7 +695,7 @@ impl SettingsView {
             Row::new(
                 Section::Appearance,
                 "Appearance",
-                "Light or dark, or whichever macOS is in.",
+                "",
                 self.choice(
                     "appearance",
                     &[
@@ -707,26 +707,21 @@ impl SettingsView {
                     |settings, value| settings.appearance = value,
                 ),
             ),
+            Row::new(Section::Appearance, "Text size in terminals and files", "", {
+                // A dropdown of the sizes; ⌘+ and ⌘− step through them too.
+                let sizes: Vec<SharedString> = TEXT_SIZES.map(|size| size.to_string().into()).collect();
+                let current = usize::from(size.saturating_sub(*TEXT_SIZES.start()));
+                let workspace = self.workspace.clone();
+                let sizes: Vec<chrome::Choice> = sizes.into_iter().map(chrome::Choice::new).collect();
+                chrome::choice("text-size", &sizes, current, None, move |index, _, cx| {
+                    let by = i16::try_from(index).unwrap_or(0) - i16::try_from(current).unwrap_or(0);
+                    let _ = workspace.update(cx, |workspace, cx| workspace.change_text_size(Some(by), cx));
+                })
+            }),
             Row::new(
                 Section::Appearance,
-                "Text size",
-                "Of terminals and files, in points. ⌘+ and ⌘− change it, ⌘0 goes back to 13.",
-                {
-                    // A dropdown of the sizes; ⌘+ and ⌘− step through them too.
-                    let sizes: Vec<SharedString> = TEXT_SIZES.map(|size| size.to_string().into()).collect();
-                    let current = usize::from(size.saturating_sub(*TEXT_SIZES.start()));
-                    let workspace = self.workspace.clone();
-                    let sizes: Vec<chrome::Choice> = sizes.into_iter().map(chrome::Choice::new).collect();
-                    chrome::choice("text-size", &sizes, current, None, move |index, _, cx| {
-                        let by = i16::try_from(index).unwrap_or(0) - i16::try_from(current).unwrap_or(0);
-                        let _ = workspace.update(cx, |workspace, cx| workspace.change_text_size(Some(by), cx));
-                    })
-                },
-            ),
-            Row::new(
-                Section::Appearance,
-                "Plan usage",
-                "Your Claude, Codex and Antigravity plans' limits in the status bar: the session, the week, and a model's own week.",
+                "Plan limits in the status bar",
+                "",
                 self.switch("show-usage", settings.show_usage, |settings, on| settings.show_usage = on),
             ),
         ];
