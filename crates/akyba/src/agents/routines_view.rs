@@ -711,8 +711,7 @@ impl RoutinesView {
             .into_any_element()
     }
 
-    /// A linked Mac's automations under its name, as this Mac's are listed, then a draft there and
-    /// New automation on it.
+    /// A linked Mac's automations under its name, as this Mac's are listed, then a draft there.
     fn render_linked(&self, key: u64, name: &str, there: &AutomationsThere, cx: &mut Context<Self>) -> AnyElement {
         let book = &there.book;
         let mut section = div().flex().flex_col().child(
@@ -749,36 +748,81 @@ impl RoutinesView {
                 })),
             );
         }
+        // A draft whose Runs on is this Mac shows under it.
         if self.on == Some(key) && self.selected == Some(Selected::Draft) {
             section = section.child(list_line(
                 ("automation-draft-on", key),
                 true,
-                format!("New automation on {name}"),
+                "New automation".to_owned(),
                 "Not saved yet".to_owned(),
                 None,
             ));
         }
-        section
-            .child(
-                div()
-                    .id(("automation-new-on", key))
-                    .flex()
-                    .items_center()
-                    .gap(len(space::SPACE_2))
-                    .h(len(chrome::CONTROL_HEIGHT))
-                    .px(len(space::SPACE_3))
-                    .cursor_pointer()
-                    .text_scale(text::META)
-                    .text_color(theme::color(color::INK_MUTED))
-                    .hover(|style| style.text_color(theme::color(color::INK)))
-                    .child(chrome::icon("plus", icon::XS, theme::color(color::INK_MUTED)))
-                    .child(format!("New automation on {name}"))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.on = Some(key);
-                        this.select(Some(Selected::Draft), window, cx);
-                    })),
-            )
-            .into_any_element()
+        section.into_any_element()
+    }
+
+    /// The Macs an automation can run on: this one, then each linked Mac, by key and name.
+    fn macs(&self) -> Vec<(Option<u64>, String)> {
+        std::iter::once((None, "This Mac".to_owned()))
+            .chain(self.linked.iter().map(|(key, name, _)| (Some(*key), name.clone())))
+            .collect()
+    }
+
+    /// Runs on: which Mac the automation (or the draft) is on, as a dropdown; there only while a
+    /// Mac is linked, since with this one alone there's nothing to choose.
+    fn render_runs_on(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let macs = self.macs();
+        if macs.len() < 2 {
+            return None;
+        }
+        let values: Vec<chrome::Choice> = macs.iter().map(|(_, name)| chrome::Choice::new(name.clone())).collect();
+        let chosen = macs.iter().position(|(key, _)| *key == self.on).unwrap_or(0);
+        let view = cx.weak_entity();
+        Some(chrome::choice("automation-runs-on", &values, chosen, None, move |index, window, cx| {
+            let target = macs[index].0;
+            let _ = view.update(cx, |this, cx| this.move_to(target, window, cx));
+        }))
+    }
+
+    /// Puts the draft, or the picked automation, on another Mac (`None`: this one). Its repository
+    /// stays when that Mac has the same folder, else it's that Mac's first. A saved one is added
+    /// there and deleted here, with its runs: they were this Mac's.
+    fn move_to(&mut self, target: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
+        if target == self.on {
+            return;
+        }
+        let repos = match target {
+            Some(key) => self.repos_on(key, cx),
+            None => self.repos.clone(),
+        };
+        if !repos.contains(&self.form.folder) {
+            let first = repos.into_iter().next();
+            self.form.folder = match target {
+                Some(_) => first.unwrap_or_default(),
+                None => first.unwrap_or_else(|| self.folder.clone()),
+            };
+        }
+        self.repos_open = false;
+        let Some(Selected::Automation(id)) = self.selected.clone() else {
+            // A draft just goes; Add puts it on the Mac it's on.
+            self.on = target;
+            cx.notify();
+            return;
+        };
+        let Some(mut routine) = self.routine(&id).cloned() else { return };
+        routine.folder = self.form.folder.clone();
+        let gone = id.clone();
+        self.change(
+            move |book| {
+                book.routines.retain(|routine| routine.id != gone);
+                book.runs.retain(|run| run.routine != gone);
+            },
+            window,
+            cx,
+        );
+        self.on = target;
+        self.change(move |book| book.routines.push(routine), window, cx);
+        cx.notify();
     }
 
     /// The pane a linked Mac's automation's last run still has open there.
@@ -855,6 +899,7 @@ impl RoutinesView {
             div().flex_none().w(px(chrome::look().control_column)).child(chrome::input(&self.name)).into_any_element(),
             false,
         ));
+        rows = rows.children(self.render_runs_on(cx).map(|macs| slab("Runs on", None, macs, false)));
         rows = rows.child(slab("What the agent is asked", None, Textarea::new(&self.prompt).into_any_element(), true));
         rows = rows.child(slab("Agent", None, self.render_agents(cx), false));
         rows = rows.children(self.render_accounts(cx).map(|accounts| slab("Account", None, accounts, false)));
