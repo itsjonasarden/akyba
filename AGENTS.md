@@ -55,6 +55,23 @@ pnpm health           # format check, clippy, tests, unused dependencies, licenc
 - **`vendor/` holds GPUI with Akyba's patches.** Change it only when there's no other way, mark the
   change "Akyba's patch", and list it in `vendor/README.md`. Its formatting stays upstream's.
 
+## Rules and skills for agents
+
+`.claude/` holds what a coding agent loads while it works here, kept short and pointing back to
+this file and the docs rather than repeating them:
+
+- **Rules** (`.claude/rules`), loaded by the files they govern: `ui.md` (the visual checklist,
+  measured at 2x in light and dark), `testing.md` (which tests to write, and how to know one can
+  fail), `phone-protocol.md`, and the iPhone's rules in `ios/`.
+- **Skills** (`.claude/skills`): `see-akyba` (the one way to look at a change, Mac and iPhone),
+  `audit-ui`, `audit-refactor`, `audit-qa`, and `/correct`, which turns a mistake made twice into a
+  check.
+- **Agents** (`.claude/agents`): `auditor` and `qa-runner`, read-only reviewers that never saw the
+  work.
+
+A rule lives in one place. When a mistake keeps coming back, it becomes a check (`/correct`), not
+another line.
+
 ## The design
 
 Akyba has a design system, and the code follows it. Full rules in
