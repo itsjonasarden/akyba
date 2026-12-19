@@ -899,7 +899,9 @@ them as its own.
 (`{routines: [{id, name, folder, prompt, schedule, on, agent, fresh_worktree?, account?}], runs,
 checked}`), schedule included, so both Macs read it the same way. `described` is each automation's schedule in
 the Mac's own words, by its id: a Mac that can't read a newer schedule's shape shows that,
-read-only, and never saves the automation back. `open` is the pane each one's last run still has
+read-only, and never saves the automation back. A schedule with a window is kept as
+`{days, every, between: [from, until]}`, with no `at`, so a Mac from before windows reads it as such
+a newer shape rather than as one that runs until midnight. `open` is the pane each one's last run still has
 open, by its id. `run_automation` and
 `pause_automation` work as for the phone.
 

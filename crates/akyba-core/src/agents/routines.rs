@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Datelike as _, Duration, NaiveTime, TimeZone, Weekday};
+use chrono::{DateTime, Datelike as _, Days, Duration, NaiveTime, TimeZone, Timelike as _, Weekday};
 use serde::{Deserialize, Serialize};
 
 /// A run this much later than its time is missed, not started: a routine for nine in the morning
@@ -59,22 +59,29 @@ impl Day {
     }
 }
 
-/// When a routine runs: on its days, at a time, or every few hours from that time until midnight.
-/// Kept as `{"days": ["mon", …], "at": "09:00", "every": 2}` (`every` left out for once a day); the
-/// first shape (`{"kind": "daily", "at", "weekdays"}`, `{"kind": "every", "hours"}`) still reads.
+/// When a routine runs: on its days, at a time, or every few hours from that time until midnight
+/// or until the end of its window (`until`). Kept as `{"days": ["mon", …], "at": "09:00", "every": 2}`
+/// (`every` left out for once a day); with a window as `{"days", "every", "between": ["08:00",
+/// "17:00"]}`, without `at`, so an Akyba from before windows can't read it as one that runs until
+/// midnight (a linked Mac lists it as one it can't read, in this Mac's words). The first shape
+/// (`{"kind": "daily", "at", "weekdays"}`, `{"kind": "every", "hours"}`) still reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "StoredSchedule")]
+#[serde(from = "StoredSchedule", into = "WrittenSchedule")]
 pub struct Schedule {
-    /// The days it runs on, Monday first.
+    /// The days it runs on, Monday first. A window that crosses midnight belongs to the day it
+    /// starts on: Monday's 22:00 to 04:00 runs on into Tuesday morning.
     pub days: Vec<Day>,
     /// Its time (`09:00`), or its first time of the day when it runs every few hours.
     pub at: String,
-    /// Every this many hours from `at` until midnight; `None` runs once a day, at `at`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Every this many hours from `at`; `None` runs once a day, at `at`.
     pub every: Option<u32>,
+    /// The end of the window it runs every few hours in: its last time is at or before this one.
+    /// At or before `at`, the window crosses midnight and ends the next morning. `None` runs until
+    /// midnight; once a day it means nothing.
+    pub until: Option<String>,
 }
 
-/// A schedule as `routines.json` may hold it: as now, or in its first shape.
+/// A schedule as `routines.json` may hold it: as now, with a window, or in its first shape.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum StoredSchedule {
@@ -84,7 +91,35 @@ enum StoredSchedule {
         #[serde(default)]
         every: Option<u32>,
     },
+    Window {
+        days: Vec<Day>,
+        between: [String; 2],
+        #[serde(default)]
+        every: Option<u32>,
+    },
     First(FirstSchedule),
+}
+
+/// A schedule as it's written: `at`, or `between` in its place when it has a window.
+#[derive(Serialize)]
+struct WrittenSchedule {
+    days: Vec<Day>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    every: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    between: Option<[String; 2]>,
+}
+
+impl From<Schedule> for WrittenSchedule {
+    fn from(schedule: Schedule) -> Self {
+        let Schedule { days, at, every, until } = schedule;
+        match until.filter(|_| every.is_some()) {
+            Some(until) => Self { days, at: None, every, between: Some([at, until]) },
+            None => Self { days, at: Some(at), every, between: None },
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -103,23 +138,32 @@ enum FirstSchedule {
 impl From<StoredSchedule> for Schedule {
     fn from(stored: StoredSchedule) -> Self {
         match stored {
-            StoredSchedule::Now { days, at, every } => Self { days, at, every },
-            StoredSchedule::First(FirstSchedule::Daily { at, weekdays }) => {
-                Self { days: if weekdays { Day::ALL[..5].to_vec() } else { Day::ALL.to_vec() }, at, every: None }
+            StoredSchedule::Now { days, at, every } => Self { days, at, every, until: None },
+            StoredSchedule::Window { days, between: [at, until], every } => {
+                Self { days, at, until: every.map(|_| until), every }
             }
+            StoredSchedule::First(FirstSchedule::Daily { at, weekdays }) => Self {
+                days: if weekdays { Day::ALL[..5].to_vec() } else { Day::ALL.to_vec() },
+                at,
+                every: None,
+                until: None,
+            },
             // Counted from midnight, as it was.
             StoredSchedule::First(FirstSchedule::Every { hours }) => {
-                Self { days: Day::ALL.to_vec(), at: "00:00".to_owned(), every: Some(hours) }
+                Self { days: Day::ALL.to_vec(), at: "00:00".to_owned(), every: Some(hours), until: None }
             }
         }
     }
 }
 
+/// Minutes in a day.
+const DAY_MINUTES: u32 = 24 * 60;
+
 impl Schedule {
     /// Once a day at `at`, every day.
     #[must_use]
     pub fn daily(at: &str) -> Self {
-        Self { days: Day::ALL.to_vec(), at: at.to_owned(), every: None }
+        Self { days: Day::ALL.to_vec(), at: at.to_owned(), every: None, until: None }
     }
 
     /// Its days in words: "Every day", "Weekdays", "Weekends", or "Mon, Wed, Fri".
@@ -138,7 +182,7 @@ impl Schedule {
     }
 
     /// The schedule in words: "Every day at 09:00", "Weekdays at 09:00", "Mon, Thu at 18:00",
-    /// "Every 2 hours", "Weekdays, every hour from 08:00".
+    /// "Every 2 hours", "Weekdays, every hour from 08:00", "Every hour from 08:00 to 17:00".
     #[must_use]
     pub fn describe(&self) -> String {
         let days = self.days_in_words();
@@ -146,58 +190,86 @@ impl Schedule {
             None => format!("{days} at {}", self.at),
             Some(hours) => {
                 let every = if hours == 1 { "every hour".to_owned() } else { format!("every {hours} hours") };
-                let from = parse_time(&self.at)
-                    .filter(|time| *time != NaiveTime::MIN)
-                    .map(|_| format!(" from {}", self.at))
-                    .unwrap_or_default();
+                let span = match &self.until {
+                    Some(until) => format!(" from {} to {until}", self.at),
+                    None => parse_time(&self.at)
+                        .filter(|time| *time != NaiveTime::MIN)
+                        .map(|_| format!(" from {}", self.at))
+                        .unwrap_or_default(),
+                };
                 if days == "Every day" {
                     let mut words = every;
                     words[..1].make_ascii_uppercase();
-                    format!("{words}{from}")
+                    format!("{words}{span}")
                 } else {
-                    format!("{days}, {every}{from}")
+                    format!("{days}, {every}{span}")
                 }
             }
         }
     }
 
-    /// Whether it can ever run: a day, a time that reads, and every 1 to 24 hours.
+    /// What keeps it from ever running, in words for its form; `None` when it can run.
     #[must_use]
-    pub fn is_valid(&self) -> bool {
-        !self.days.is_empty()
-            && parse_time(&self.at).is_some()
-            && self.every.is_none_or(|hours| (1..=24).contains(&hours))
-    }
-
-    /// Its times on one of its days: `at`, or every few hours from `at` until midnight.
-    fn clock(&self) -> Vec<NaiveTime> {
-        let Some(first) = parse_time(&self.at) else { return Vec::new() };
-        match self.every {
-            None => vec![first],
-            Some(hours) if (1..=24).contains(&hours) => {
-                let step = Duration::hours(i64::from(hours));
-                std::iter::successors(Some(first), |time| {
-                    let (next, wrapped) = time.overflowing_add_signed(step);
-                    (wrapped == 0).then_some(next)
-                })
-                .collect()
-            }
-            Some(_) => Vec::new(),
+    pub fn problem(&self) -> Option<&'static str> {
+        if self.days.is_empty() {
+            return Some("Pick a day for it to run on.");
+        }
+        let Some(first) = parse_time(&self.at) else {
+            return Some("The time reads as hours and minutes, like 09:00.");
+        };
+        let hours = self.every?;
+        if !(1..=24).contains(&hours) {
+            return Some("It runs every 1 to 24 hours.");
+        }
+        match self.until.as_deref().map(parse_time) {
+            Some(None) => Some("The window's end reads as hours and minutes, like 17:00."),
+            Some(Some(end)) if end == first => Some("The window ends where it starts: pick another end."),
+            _ => None,
         }
     }
 
-    /// Its times after `after`, up to and including `until`, in order.
+    /// Whether it can ever run: a day, a time that reads, every 1 to 24 hours, and a window, when
+    /// it has one, that ends at a time that reads and isn't its start.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        self.problem().is_none()
+    }
+
+    /// Its times on one of its days, in minutes from that day's midnight: `at`, or every few hours
+    /// from `at` until midnight or through the end of its window. A window that ends at or before
+    /// it starts crosses midnight, so its last times are past `DAY_MINUTES`: the next morning's.
+    fn clock(&self) -> Vec<u32> {
+        if !self.is_valid() {
+            return Vec::new();
+        }
+        let Some(first) = parse_time(&self.at).map(minutes) else { return Vec::new() };
+        let Some(hours) = self.every else { return vec![first] };
+        let last = match self.until.as_deref().and_then(parse_time).map(minutes) {
+            // Until midnight, not at it: midnight is the next day's.
+            None => DAY_MINUTES - 1,
+            Some(end) if end > first => end,
+            Some(end) => end + DAY_MINUTES,
+        };
+        (first..=last).step_by(usize::try_from(hours * 60).unwrap_or(usize::MAX)).collect()
+    }
+
+    /// Its times after `after`, up to and including `until`, in order. They're wall-clock times:
+    /// one the clocks skip (the spring change) is left out that day, and one they repeat (the
+    /// autumn change) runs once, the first time it comes.
     #[must_use]
     pub fn times<Tz: TimeZone>(&self, after: &DateTime<Tz>, until: &DateTime<Tz>) -> Vec<DateTime<Tz>> {
         let zone = after.timezone();
         let clock = self.clock();
         let mut times = Vec::new();
-        let mut day = after.date_naive();
+        // The day before too: a window that crosses midnight runs on into this one.
+        let mut day = after.date_naive().pred_opt().unwrap_or_else(|| after.date_naive());
         while day <= until.date_naive() {
             if self.days.contains(&Day::of(day.weekday())) {
-                for time in &clock {
-                    // A time the clocks skip (the spring change) is left out that day.
-                    if let Some(at) = zone.from_local_datetime(&day.and_time(*time)).earliest()
+                for minute in &clock {
+                    let date = day.checked_add_days(Days::new(u64::from(minute / DAY_MINUTES)));
+                    let time = NaiveTime::from_num_seconds_from_midnight_opt((minute % DAY_MINUTES) * 60, 0);
+                    let (Some(date), Some(time)) = (date, time) else { continue };
+                    if let Some(at) = zone.from_local_datetime(&date.and_time(time)).earliest()
                         && at > *after
                         && at <= *until
                     {
@@ -208,6 +280,7 @@ impl Schedule {
             let Some(next) = day.succ_opt() else { break };
             day = next;
         }
+        times.sort();
         times
     }
 
@@ -241,6 +314,11 @@ pub fn check_now(book: &mut Book) -> Vec<(String, i64)> {
 /// `9:00` or `09:00`, a time of day.
 fn parse_time(at: &str) -> Option<NaiveTime> {
     NaiveTime::parse_from_str(at.trim(), "%H:%M").ok()
+}
+
+/// A time of day in minutes from midnight.
+fn minutes(time: NaiveTime) -> u32 {
+    time.num_seconds_from_midnight() / 60
 }
 
 /// An agent Akyba starts on a schedule.
@@ -463,7 +541,223 @@ mod tests {
     }
 
     fn days(days: &[Day], at: &str, every: Option<u32>) -> Schedule {
-        Schedule { days: days.to_vec(), at: at.to_owned(), every }
+        Schedule { days: days.to_vec(), at: at.to_owned(), every, until: None }
+    }
+
+    fn window(days: &[Day], every: u32, from: &str, until: &str) -> Schedule {
+        Schedule { days: days.to_vec(), at: from.to_owned(), every: Some(every), until: Some(until.to_owned()) }
+    }
+
+    fn rfc(times: &[DateTime<FixedOffset>]) -> Vec<String> {
+        times.iter().map(DateTime::to_rfc3339).collect()
+    }
+
+    /// A zone with summer time, as Central Europe's: an hour ahead of UTC, two from 01:00 UTC on
+    /// 29 March 2026 (02:00 local goes to 03:00) to 01:00 UTC on 25 October 2026 (03:00 local goes
+    /// back to 02:00). Both changes fall on a Sunday.
+    #[derive(Debug, Clone, Copy)]
+    struct Summer;
+
+    impl Summer {
+        fn offset_at(utc: &chrono::NaiveDateTime) -> FixedOffset {
+            let change = |month, day| {
+                chrono::NaiveDate::from_ymd_opt(2026, month, day).and_then(|date| date.and_hms_opt(1, 0, 0))
+            };
+            let summer = change(3, 29).is_some_and(|spring| *utc >= spring)
+                && change(10, 25).is_some_and(|autumn| *utc < autumn);
+            FixedOffset::east_opt(if summer { 2 * 3600 } else { 3600 }).expect("an offset")
+        }
+    }
+
+    impl TimeZone for Summer {
+        type Offset = FixedOffset;
+
+        fn from_offset(_: &FixedOffset) -> Self {
+            Self
+        }
+
+        fn offset_from_local_date(&self, local: &chrono::NaiveDate) -> chrono::offset::MappedLocalTime<FixedOffset> {
+            self.offset_from_local_datetime(&local.and_time(NaiveTime::MIN))
+        }
+
+        /// The offsets that read `local` back as itself: none in the hour the clocks skip, both
+        /// in the hour they repeat, the earlier moment (summer's) first.
+        fn offset_from_local_datetime(
+            &self,
+            local: &chrono::NaiveDateTime,
+        ) -> chrono::offset::MappedLocalTime<FixedOffset> {
+            let fits: Vec<FixedOffset> = [2, 1]
+                .into_iter()
+                .filter_map(|hours| FixedOffset::east_opt(hours * 3600))
+                .filter(|offset| {
+                    Self::offset_at(&(*local - Duration::seconds(i64::from(offset.local_minus_utc())))) == *offset
+                })
+                .collect();
+            match fits.as_slice() {
+                [one] => chrono::offset::MappedLocalTime::Single(*one),
+                [earlier, later] => chrono::offset::MappedLocalTime::Ambiguous(*earlier, *later),
+                _ => chrono::offset::MappedLocalTime::None,
+            }
+        }
+
+        fn offset_from_utc_date(&self, utc: &chrono::NaiveDate) -> FixedOffset {
+            Self::offset_at(&utc.and_time(NaiveTime::MIN))
+        }
+
+        fn offset_from_utc_datetime(&self, utc: &chrono::NaiveDateTime) -> FixedOffset {
+            Self::offset_at(utc)
+        }
+    }
+
+    fn summer(text: &str) -> DateTime<Summer> {
+        at(text).with_timezone(&Summer)
+    }
+
+    #[test]
+    fn runs_every_few_hours_through_its_window() {
+        // Weekdays, every hour from 08:00 to 17:00: ten runs on Monday 19 October, 17:00 the last.
+        let hourly = window(&Day::ALL[..5], 1, "08:00", "17:00");
+        let monday = hourly.times(&at("2026-10-19T00:00:00+00:00"), &at("2026-10-19T23:59:00+00:00"));
+        assert_eq!(monday.len(), 10);
+        assert_eq!(monday.first().map(DateTime::to_rfc3339).as_deref(), Some("2026-10-19T08:00:00+00:00"));
+        assert_eq!(monday.last().map(DateTime::to_rfc3339).as_deref(), Some("2026-10-19T17:00:00+00:00"));
+        // Every 2 hours: the window's end needn't be one of its times.
+        let every_two = window(&Day::ALL[..5], 2, "08:00", "17:00");
+        let times = every_two.times(&at("2026-10-19T00:00:00+00:00"), &at("2026-10-19T23:59:00+00:00"));
+        assert_eq!(
+            rfc(&times),
+            [
+                "2026-10-19T08:00:00+00:00",
+                "2026-10-19T10:00:00+00:00",
+                "2026-10-19T12:00:00+00:00",
+                "2026-10-19T14:00:00+00:00",
+                "2026-10-19T16:00:00+00:00",
+            ]
+        );
+        // Past the window's end, the next is the next day's start; past Friday's, Monday's.
+        assert_eq!(hourly.next(&at("2026-10-19T17:00:00+00:00")), Some(at("2026-10-20T08:00:00+00:00")));
+        assert_eq!(hourly.next(&at("2026-10-19T16:59:00+00:00")), Some(at("2026-10-19T17:00:00+00:00")));
+        assert_eq!(hourly.next(&at("2026-10-23T17:30:00+00:00")), Some(at("2026-10-26T08:00:00+00:00")));
+        // Before midnight and just after it, still the next morning's start.
+        assert_eq!(hourly.next(&at("2026-10-19T23:59:00+00:00")), Some(at("2026-10-20T08:00:00+00:00")));
+        assert_eq!(hourly.next(&at("2026-10-20T00:00:00+00:00")), Some(at("2026-10-20T08:00:00+00:00")));
+    }
+
+    #[test]
+    fn a_window_that_crosses_midnight_belongs_to_the_day_it_starts() {
+        // Mondays, every 2 hours from 22:00 to 04:00: Monday night into Tuesday morning, and
+        // nothing on Tuesday night, which isn't one of its days.
+        let night = window(&[Day::Mon], 2, "22:00", "04:00");
+        let times = night.times(&at("2026-10-19T00:00:00+00:00"), &at("2026-10-26T00:00:00+00:00"));
+        assert_eq!(
+            rfc(&times),
+            [
+                "2026-10-19T22:00:00+00:00",
+                "2026-10-20T00:00:00+00:00",
+                "2026-10-20T02:00:00+00:00",
+                "2026-10-20T04:00:00+00:00",
+            ]
+        );
+        // Looked at from Tuesday, after midnight: Monday's window still has runs to come.
+        assert_eq!(night.next(&at("2026-10-20T01:00:00+00:00")), Some(at("2026-10-20T02:00:00+00:00")));
+        assert_eq!(night.next(&at("2026-10-20T04:00:00+00:00")), Some(at("2026-10-26T22:00:00+00:00")));
+        assert_eq!(night.describe(), "Mon, every 2 hours from 22:00 to 04:00");
+    }
+
+    #[test]
+    fn a_window_runs_on_the_wall_clock_when_the_clocks_change() {
+        // Every hour from 00:00 to 05:00. In spring 02:00 doesn't exist: five runs, 03:00 an hour
+        // after 01:00.
+        let early = window(&Day::ALL, 1, "00:00", "05:00");
+        let spring = early.times(&summer("2026-03-28T23:30:00+01:00"), &summer("2026-03-29T12:00:00+02:00"));
+        assert_eq!(
+            spring.iter().map(DateTime::to_rfc3339).collect::<Vec<_>>(),
+            [
+                "2026-03-29T00:00:00+01:00",
+                "2026-03-29T01:00:00+01:00",
+                "2026-03-29T03:00:00+02:00",
+                "2026-03-29T04:00:00+02:00",
+                "2026-03-29T05:00:00+02:00",
+            ]
+        );
+        // In autumn 02:00 comes twice: it runs once, the first time.
+        let autumn = early.times(&summer("2026-10-24T23:30:00+02:00"), &summer("2026-10-25T12:00:00+01:00"));
+        assert_eq!(
+            autumn.iter().map(DateTime::to_rfc3339).collect::<Vec<_>>(),
+            [
+                "2026-10-25T00:00:00+02:00",
+                "2026-10-25T01:00:00+02:00",
+                "2026-10-25T02:00:00+02:00",
+                "2026-10-25T03:00:00+01:00",
+                "2026-10-25T04:00:00+01:00",
+                "2026-10-25T05:00:00+01:00",
+            ]
+        );
+        // The next run from the evening before the spring change, and across the skipped hour.
+        assert_eq!(
+            early.next(&summer("2026-03-28T23:30:00+01:00")).as_ref().map(DateTime::to_rfc3339).as_deref(),
+            Some("2026-03-29T00:00:00+01:00")
+        );
+        assert_eq!(
+            early.next(&summer("2026-03-29T01:30:00+01:00")).as_ref().map(DateTime::to_rfc3339).as_deref(),
+            Some("2026-03-29T03:00:00+02:00")
+        );
+        // Once a day at a time the clocks skip: no run that day, the next day's instead.
+        let skipped = Schedule::daily("02:30");
+        assert_eq!(
+            skipped.next(&summer("2026-03-29T00:00:00+01:00")).as_ref().map(DateTime::to_rfc3339).as_deref(),
+            Some("2026-03-30T02:30:00+02:00")
+        );
+    }
+
+    #[test]
+    fn a_schedule_without_days_or_with_a_window_that_cant_end_never_runs() {
+        let none = Schedule { days: Vec::new(), ..window(&Day::ALL, 1, "08:00", "17:00") };
+        assert_eq!(none.problem(), Some("Pick a day for it to run on."));
+        assert_eq!(none.next(&at("2026-10-19T00:00:00+00:00")), None);
+        assert!(none.times(&at("2026-10-19T00:00:00+00:00"), &at("2026-10-26T00:00:00+00:00")).is_empty());
+        let closed = window(&Day::ALL, 1, "08:00", "08:00");
+        assert_eq!(closed.problem(), Some("The window ends where it starts: pick another end."));
+        assert_eq!(closed.next(&at("2026-10-19T00:00:00+00:00")), None);
+        assert!(window(&Day::ALL, 1, "08:00", "five").problem().is_some());
+        assert!(window(&Day::ALL, 1, "08:00", "17:00").is_valid());
+        // Once a day, a window means nothing.
+        let once = Schedule { every: None, ..window(&Day::ALL[..5], 1, "09:00", "09:00") };
+        assert!(once.is_valid());
+        assert_eq!(once.describe(), "Weekdays at 09:00");
+    }
+
+    #[test]
+    fn keeps_a_window_where_an_older_akyba_cant_mistake_it() {
+        let hourly = window(&Day::ALL[..5], 1, "08:00", "17:00");
+        let json = serde_json::to_string(&hourly).expect("written");
+        assert_eq!(json, r#"{"days":["mon","tue","wed","thu","fri"],"every":1,"between":["08:00","17:00"]}"#);
+        // Without `at`, which every Akyba before windows needs, so none of them runs it all day.
+        assert!(!json.contains(r#""at""#));
+        assert_eq!(serde_json::from_str::<Schedule>(&json).expect("read"), hourly);
+        assert_eq!(hourly.describe(), "Weekdays, every hour from 08:00 to 17:00");
+        assert_eq!(window(&Day::ALL, 3, "06:00", "18:00").describe(), "Every 3 hours from 06:00 to 18:00");
+        // Once a day, a window isn't kept.
+        let once = Schedule { every: None, ..hourly };
+        assert_eq!(
+            serde_json::to_string(&once).expect("written"),
+            r#"{"days":["mon","tue","wed","thu","fri"],"at":"08:00"}"#
+        );
+    }
+
+    #[test]
+    fn starts_the_last_run_of_a_window_and_nothing_after_it() {
+        let mut book = Book::default();
+        book.routines.push(routine("sweep", window(&Day::ALL[..5], 1, "08:00", "17:00")));
+        assert_eq!(book.check(&at("2026-10-19T16:50:00+00:00")), Vec::new());
+        // 17:00 is the window's last run.
+        let due = book.check(&at("2026-10-19T17:05:00+00:00"));
+        assert_eq!(due, [("sweep".to_owned(), at("2026-10-19T17:00:00+00:00").timestamp())]);
+        // Through the evening and the night, nothing is due and nothing is missed.
+        assert_eq!(book.check(&at("2026-10-20T07:55:00+00:00")), Vec::new());
+        assert!(book.runs.is_empty());
+        let due = book.check(&at("2026-10-20T08:01:00+00:00"));
+        assert_eq!(due, [("sweep".to_owned(), at("2026-10-20T08:00:00+00:00").timestamp())]);
     }
 
     #[test]

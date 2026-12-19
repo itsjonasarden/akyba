@@ -173,7 +173,8 @@ pub fn tie_session(routine: String, due: i64, session: String, cx: &mut App) {
     cx.background_spawn(async move { change_book(|book| book.tie_session(&routine, due, &session)) }).detach();
 }
 
-/// How often on a day it runs: once at its time, or every few hours from it until midnight.
+/// How often on a day it runs: once at its time, or every few hours from it until midnight or the
+/// end of its window.
 const OFTEN: [Option<u32>; 5] = [None, Some(1), Some(2), Some(3), Some(6)];
 
 /// The words for how often it runs, in its dropdown.
@@ -237,6 +238,8 @@ pub struct RoutinesView {
     name: Entity<InputState>,
     prompt: Entity<TextareaState>,
     at: Entity<InputState>,
+    /// The end of the window it runs every few hours in; empty runs until midnight.
+    until: Entity<InputState>,
     form: Form,
     /// Set while the fields are filled from a pick, so filling them isn't saved as an edit.
     filling: bool,
@@ -247,7 +250,7 @@ pub struct RoutinesView {
     /// The repository dropdown is open, and what's typed to find one in it.
     repos_open: bool,
     repo_search: Entity<InputState>,
-    _edits: [Subscription; 4],
+    _edits: [Subscription; 5],
     /// The Mac the selected automation (or the draft) is on: none for this one, else a linked
     /// Mac's key (Machines).
     on: Option<u64>,
@@ -280,6 +283,8 @@ impl RoutinesView {
                 .auto_grow(3, 8)
         });
         let at = cx.new(|cx| InputState::new(window, cx).default_value("09:00"));
+        // Left empty, it runs until midnight, as an automation from before windows does.
+        let until = cx.new(|cx| InputState::new(window, cx).placeholder("24:00"));
         let repo_search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a repository"));
         let edited = |this: &mut Self, event: &InputEvent, cx: &mut Context<Self>| {
             if matches!(event, InputEvent::Change) {
@@ -291,6 +296,7 @@ impl RoutinesView {
             cx.subscribe(&name, move |this, _, event: &InputEvent, cx| edited(this, event, cx)),
             cx.subscribe(&prompt, move |this, _, event: &InputEvent, cx| edited(this, event, cx)),
             cx.subscribe(&at, move |this, _, event: &InputEvent, cx| edited(this, event, cx)),
+            cx.subscribe(&until, move |this, _, event: &InputEvent, cx| edited(this, event, cx)),
             search,
         ];
         let form = Form {
@@ -311,6 +317,7 @@ impl RoutinesView {
             name,
             prompt,
             at,
+            until,
             form,
             filling: false,
             problem: None,
@@ -453,6 +460,8 @@ impl RoutinesView {
         self.name.update(cx, |input, cx| input.set_value(name, window, cx));
         self.prompt.update(cx, |input, cx| input.set_value(prompt, window, cx));
         self.at.update(cx, |input, cx| input.set_value(at, window, cx));
+        let until = routine.as_ref().and_then(|routine| routine.schedule.until.clone()).unwrap_or_default();
+        self.until.update(cx, |input, cx| input.set_value(until, window, cx));
         self.form = match &routine {
             Some(routine) => Form {
                 days: routine.schedule.days.clone(),
@@ -490,7 +499,10 @@ impl RoutinesView {
         let at = self.at.read(cx).value().trim().to_owned();
         // Monday first, however they were picked.
         let days = Day::ALL.into_iter().filter(|day| self.form.days.contains(day)).collect();
-        Schedule { days, at, every: self.form.every }
+        // Its window's end, every few hours: empty, or midnight written as 24:00, runs until midnight.
+        let until = self.until.read(cx).value().trim().to_owned();
+        let until = (self.form.every.is_some() && !until.is_empty() && until != "24:00").then_some(until);
+        Schedule { days, at, every: self.form.every, until }
     }
 
     /// What's wrong with the fields, if anything.
@@ -499,12 +511,8 @@ impl RoutinesView {
             Some("Give it a name.")
         } else if self.prompt.read(cx).value().trim().is_empty() {
             Some("Say what the agent is asked.")
-        } else if self.form.days.is_empty() {
-            Some("Pick a day for it to run on.")
-        } else if !self.schedule(cx).is_valid() {
-            Some("The time reads as hours and minutes, like 09:00.")
         } else {
-            None
+            self.schedule(cx).problem()
         }
     }
 
@@ -1271,7 +1279,8 @@ impl RoutinesView {
     }
 
     /// Its days, as a toggle each (all on to begin with), then how often on those days and the
-    /// time: once at it, or every few hours from it until midnight.
+    /// time: once at it, or every few hours from it until midnight or until the end of a window
+    /// ("Every hour", 08:00 to 17:00), which may cross midnight.
     fn render_schedule(&self, cx: &mut Context<Self>) -> AnyElement {
         // The days are toggle chips in a track, as controls that belong together are.
         let mut days = chrome::track();
@@ -1320,7 +1329,13 @@ impl RoutinesView {
                     .items_center()
                     .gap(len(space::SPACE_2))
                     .child(how)
-                    .child(div().w(px(72.)).child(chrome::input(&self.at))),
+                    .child(div().w(px(72.)).child(chrome::input(&self.at)))
+                    // Every few hours, within a window: from its time to this one (empty: midnight).
+                    .when(self.form.every.is_some(), |times| {
+                        times
+                            .child(div().text_scale(text::LABEL).text_color(theme::color(color::INK_MUTED)).child("to"))
+                            .child(div().w(px(72.)).child(chrome::input(&self.until)))
+                    }),
             )
             .into_any_element()
     }
