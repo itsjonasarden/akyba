@@ -120,7 +120,7 @@ impl SettingsView {
         Row::new(
             Section::Devices,
             "Quiet while you're here",
-            "Your phone isn't notified while you use this Mac, until it has gone untouched this long; locked or asleep, at once. Each agent notifies once until you look at it.",
+            "Your phone stays silent while you use this Mac. Each agent notifies once, until you look.",
             self.choice(
                 "devices-quiet",
                 &[("1 minute", 1), ("5 minutes", 5), ("15 minutes", 15), ("30 minutes", 30), ("Even while here", 0)],
