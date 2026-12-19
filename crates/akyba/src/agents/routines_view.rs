@@ -13,9 +13,8 @@ use akyba_core::agents::Agent;
 use akyba_core::agents::routines::{self, Book, Day, Routine, Run, Schedule};
 use akyba_core::phone::remote::AutomationsThere;
 use akyba_design::{color, icon, space};
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::{
     Action, AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity,
@@ -262,7 +261,7 @@ impl RoutinesView {
                 repos.push(known);
             }
         }
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name this automation"));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. Morning dependency check"));
         let prompt = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder("e.g. Update outdated packages and run the tests")
@@ -795,22 +794,20 @@ impl RoutinesView {
             .unwrap_or_default()
     }
 
-    /// The name, typed in place, and for a saved automation Run now (primary when its last run was
-    /// missed) and its ⋯.
+    /// The title: the name as typed in its field, or "New automation" until it has one; for a saved
+    /// automation Run now (primary when its last run was missed) and its ⋯.
     fn render_header(&self, routine: Option<&Routine>, cx: &mut Context<Self>) -> AnyElement {
+        let typed = self.name.read(cx).value().trim().to_owned();
+        let title = if typed.is_empty() { "New automation".to_owned() } else { typed };
         let mut header =
             div().flex().flex_none().items_center().gap(len(space::SPACE_3)).pb(len(space::SPACE_2)).child(
                 div()
                     .flex_1()
                     .min_w_0()
+                    .truncate()
                     .text_scale(text::TITLE)
                     .font_weight(FontWeight::MEDIUM)
-                    // The title's size: an input sets its own, in steps of 7/8 of what it's given.
-                    .child(
-                        Input::new(&self.name)
-                            .appearance(false)
-                            .with_size(gpui_kit::component::Size::Size(px(text::TITLE.size / 0.875))),
-                    ),
+                    .child(title),
             );
         if let Some(routine) = routine {
             let missed = last_run(self.book_here(), &routine.id).is_some_and(|run| run.ran.is_none());
@@ -837,7 +834,8 @@ impl RoutinesView {
         header.into_any_element()
     }
 
-    /// The picked automation, or the draft: its name, Run now and ⋯, its settings, its runs.
+    /// The picked automation, or the draft: its title, Run now and ⋯, its settings (its name first),
+    /// its runs.
     fn render_detail(&self, cx: &mut Context<Self>) -> AnyElement {
         if let (Some(key), Some(Selected::Unreadable(id))) = (self.on, &self.selected) {
             return self.render_unreadable(key, id);
@@ -850,6 +848,13 @@ impl RoutinesView {
         let now = crate::git::worktrees_view::now();
         let header = self.render_header(routine.as_ref(), cx);
         let mut rows = div().flex().flex_col().gap(len(space::SPACE_1));
+        // The name is a field like the others, in its own slab, as wide as the dropdowns under it.
+        rows = rows.child(slab(
+            "Name",
+            None,
+            div().flex_none().w(px(chrome::look().control_column)).child(chrome::input(&self.name)).into_any_element(),
+            false,
+        ));
         rows = rows.child(slab("What the agent is asked", None, Textarea::new(&self.prompt).into_any_element(), true));
         rows = rows.child(slab("Agent", None, self.render_agents(cx), false));
         rows = rows.children(self.render_accounts(cx).map(|accounts| slab("Account", None, accounts, false)));

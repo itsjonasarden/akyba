@@ -130,7 +130,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - **Automations** (the calendar beside New agent, with an orange dot when one missed its last run;
   also the arrow beside New agent): agents on a schedule: on the days you pick (Mo to Su, each a
   toggle), once at a time or every 1, 2, 3 or 6 hours from that time until midnight. The dialog lists them on the left ("missed" when the last run was, "paused" when
-  so) and shows the one picked on the right, each change saved as it's made: what the agent is
+  so) and shows the one picked on the right, under its name, each change saved as it's made: its name, what the agent is
   asked, which agent (of those ready), its repository, its schedule with the next run, and "Run in a
   fresh worktree". Run now (blue after a missed run) and its ⋯ (Pause, Duplicate, Open the last run, Delete) sit by its
   name, and its own runs under it, with Open while a run's pane is open. While Akyba is open it
