@@ -31,7 +31,7 @@ struct SettingsScreen: View {
                         Hairline()
                         SettingRow(title: String(localized: "When it's your turn")) { Switch(label: String(localized: "When it's your turn"), isOn: $notifyYourTurn) }
                         Hairline()
-                        SettingRow(title: String(localized: "Live Activity"), detail: String(localized: "While agents work")) { Switch(label: String(localized: "Live Activity"), isOn: $liveActivity) }
+                        SettingRow(title: String(localized: "Live Activity while agents work")) { Switch(label: String(localized: "Live Activity while agents work"), isOn: $liveActivity) }
                     }
                     .panel()
 
@@ -40,7 +40,7 @@ struct SettingsScreen: View {
                         VStack(spacing: 0) {
                             ForEach(Array(macs.macs.enumerated()), id: \.element.id) { index, mac in
                                 if index > 0 { Hairline() }
-                                SettingRow(title: mac.name, detail: mac.isDemo ? String(localized: "Made-up agents, inside the app") : mac.address) {
+                                SettingRow(title: mac.name, detail: mac.isDemo ? String(localized: "Demo") : mac.address) {
                                     Button(String(localized: "Remove")) {
                                         menus.confirm(String(localized: "Remove \(mac.name)?"), words: String(localized: "\(ThisDevice.capitalized) forgets it. To come back, \(mac.name) has to allow \(ThisDevice.name) again."), action: String(localized: "Remove")) {
                                             macs.remove(mac)
@@ -57,7 +57,7 @@ struct SettingsScreen: View {
                     VStack(spacing: 0) {
                         // Back to the Macs, where the list opens the first one and the tour starts on it.
                         Button { tourDone = false; dismiss() } label: {
-                            SettingRow(title: String(localized: "Take the tour"), detail: String(localized: "Shows you around a Mac's page")) {
+                            SettingRow(title: String(localized: "Take the tour")) {
                                 RowChevron(size: IconSize.inline)
                             }
                             .contentShape(Rectangle())
@@ -67,7 +67,7 @@ struct SettingsScreen: View {
                             Hairline()
                             // Akyba with made-up agents, for a look without a Mac at hand.
                             Button { macs.addDemo(); dismiss() } label: {
-                                SettingRow(title: String(localized: "Try the demo Mac"), detail: String(localized: "Made-up agents, inside the app")) {
+                                SettingRow(title: String(localized: "Try the demo Mac")) {
                                     RowChevron(size: IconSize.inline)
                                 }
                                 .contentShape(Rectangle())
@@ -79,9 +79,9 @@ struct SettingsScreen: View {
 
                     SectionLabel(text: String(localized: "About")).padding(.top, Spacing.edge)
                     VStack(spacing: 0) {
-                        LinkRow(title: String(localized: "Support"), detail: String(localized: "Help, and how to reach us"), url: Self.support)
+                        LinkRow(title: String(localized: "Help and support"), url: Self.support)
                         Hairline()
-                        LinkRow(title: String(localized: "Privacy policy"), detail: String(localized: "What stays on your devices, and what your agents send"), url: Self.privacyPolicy)
+                        LinkRow(title: String(localized: "Privacy policy"), url: Self.privacyPolicy)
                         Hairline()
                         SettingRow(title: String(localized: "Version"), detail: nil) {
                             Text(verbatim: Self.version).textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
@@ -117,12 +117,11 @@ private struct LinkRow: View {
     @Environment(\.theme) private var theme
     @Environment(\.openURL) private var openURL
     let title: String
-    let detail: String
     let url: URL
 
     var body: some View {
         Button { openURL(url) } label: {
-            SettingRow(title: title, detail: detail) {
+            SettingRow(title: title) {
                 AkybaIcon(name: "external-link", size: IconSize.inline).foregroundStyle(theme.palette.inkFaint.color)
             }
             .contentShape(Rectangle())
