@@ -471,7 +471,6 @@ impl Workspace {
         &self,
         index: usize,
         (hover, selected): (&gpui_kit::SharedString, bool),
-        ends: (gpui_kit::Pixels, gpui_kit::Pixels),
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let which = OpenMenu::Group(index);
@@ -482,7 +481,7 @@ impl Workspace {
                 cx.stop_propagation();
                 this.toggle_menu(which, cx);
             }));
-        chrome::group_row_end(hover.clone(), selected, ends)
+        chrome::group_row_end(hover.clone(), selected)
             .when(open, gpui_kit::Styled::visible)
             .child(self.with_menu(which, button, cx))
     }
@@ -557,16 +556,14 @@ impl Workspace {
             })
             .collect();
         let digits = akyba_core::agents::state::count_digits(groups.iter().map(|(_, _, states)| states.as_slice()));
-        let count = groups.len();
         for (index, (group, name, states)) in groups.into_iter().enumerate() {
             let ungrouped = group.is_none();
             let selected = self.remote_group == group;
             let hover = gpui_kit::SharedString::from(format!("remote-group-{index}"));
             let open = self.open_menu == Some(OpenMenu::Group(index));
-            let ends = chrome::group_row_ends(index, count);
-            let actions = group.as_ref().map(|_| self.group_more(index, (&hover, selected), ends, cx));
+            let actions = group.as_ref().map(|_| self.group_more(index, (&hover, selected), cx));
             let picked = group.clone();
-            let row = chrome::group_row(("remote-group", index), selected, ends);
+            let row = chrome::group_row(("remote-group", index), selected);
             rows.push(
                 self.draggable_group(row, index, &name, cx)
                     // Its menu open, it stays lit as under the pointer.

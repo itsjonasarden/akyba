@@ -713,11 +713,11 @@ pub fn tab_close(group: SharedString, close: impl IntoElement) -> gpui_kit::Div 
 }
 
 /// The end of a group's row while the pointer is on it, for its ⋯, over its marks.
-pub fn group_row_end(group: SharedString, selected: bool, (above, below): (Pixels, Pixels)) -> gpui_kit::Div {
+pub fn group_row_end(group: SharedString, selected: bool) -> gpui_kit::Div {
     let fill = if selected { theme::fill_pressed() } else { theme::fill_hover() };
     let ground = theme::color(color::SURFACE).blend(fill);
     // Padded as its row is (`group_row`), so its buttons sit in the middle of the row's words.
-    over_end(group, CONTROL_HEIGHT, ground, 0.).pr(card_row_inset(space::SPACE_1)).pt(above).pb(below)
+    over_end(group, CONTROL_HEIGHT, ground, 0.).pr(card_row_inset(space::SPACE_1))
 }
 
 /// A place for buttons over the end of a tab or row, `width` wide, there only while the pointer is
@@ -1870,19 +1870,10 @@ pub fn fold_chevron(open: bool) -> impl IntoElement {
     icon(if open { "chevron-down" } else { "chevron-right" }, icon::SM, theme::color(color::INK_FAINT))
 }
 
-/// How far the first group row's fill reaches up to the Groups header, and the last one's down to
-/// the line under the list: the same room each way, so a row alone (Ungrouped) has as much over its
-/// words as under them.
-pub const GROUP_REACH: (f32, f32) = (space::SPACE_0, space::SPACE_0);
-
-/// How tall the list of `count` groups is whole: a row each, as tall as the file tree's, and the
-/// room its first and last rows take on (`GROUP_REACH`).
+/// How tall the list of `count` groups is whole: a row each, as tall as the file tree's.
 pub fn group_list_height(count: usize) -> f32 {
-    if count == 0 {
-        return 0.;
-    }
     let count = f32::from(u16::try_from(count).unwrap_or(u16::MAX));
-    akyba_design::size::ROW * count + GROUP_REACH.0 + GROUP_REACH.1
+    akyba_design::size::ROW * count
 }
 
 /// The repo's groups under their header: a row each when open, as tall as it's given (`most`, the
@@ -1905,12 +1896,11 @@ pub fn group_list(
             .overflow_y_scroll()
             .child(probe)
             .map(card_list)
-            // Its box reaches the header above and the line under it; the first and last rows take
-            // that room on (`group_row_ends`), so their fills reach them and nothing moves. Under
-            // it, the sidebar's gap between sections is taken up whole: the line then sits as far
-            // under the last row as the header over the first.
-            .mt(px(0.) - len(GROUP_REACH.0))
-            .mb(px(0.) - len(space::SPACE_1))
+            // Every row is a row high with its words in its middle, the first and last too: the
+            // room over the first (the gap under the header) and under the last stays the list's,
+            // the same 2px each way, so no row's fill is taller on one side of its words. The
+            // sidebar's gap under it is taken in to that.
+            .mb(len(space::SPACE_0) - len(space::SPACE_1))
             .children(rows)
     }))
 }
@@ -1985,20 +1975,10 @@ pub fn picked_fill(item: gpui_kit::Stateful<gpui_kit::Div>, picked: bool) -> gpu
     if picked { item.bg(theme::fill_pressed()) } else { item.hover(|s| s.bg(theme::fill_hover())) }
 }
 
-/// The room the `index`th of `count` group rows takes on above and below its own: the first row
-/// the gap under the Groups header, the last the gap over the line under the list (`GROUP_REACH`).
-pub fn group_row_ends(index: usize, count: usize) -> (Pixels, Pixels) {
-    (if index == 0 { len(GROUP_REACH.0) } else { px(0.) }, if index + 1 == count { len(GROUP_REACH.1) } else { px(0.) })
-}
-
 /// A group in the sidebar's list: its mark, its name, and on its right its agents' states and pane
-/// count. Picked, it's pressed, as a tab is; the rest show the pointer. `ends`: the room it takes on
-/// above and below (`group_row_ends`), padded so its words stay put.
-pub fn group_row(
-    id: impl Into<gpui_kit::ElementId>,
-    selected: bool,
-    (above, below): (Pixels, Pixels),
-) -> gpui_kit::Stateful<gpui_kit::Div> {
+/// count. Picked, it's pressed, as a tab is; the rest show the pointer. A row high, as a file's
+/// row is, its words in the middle of its fill whether it's first, last or between.
+pub fn group_row(id: impl Into<gpui_kit::ElementId>, selected: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
     div()
         .id(id)
         .flex()
@@ -2007,9 +1987,7 @@ pub fn group_row(
         .flex_none()
         .items_center()
         .gap(len(space::SPACE_2))
-        .h(px(akyba_design::size::ROW) + above + below)
-        .pt(above)
-        .pb(below)
+        .h(px(akyba_design::size::ROW))
         .px(card_row_inset(space::SPACE_2))
         .rounded(theme::corner(radius::RADIUS_SM))
         .cursor_pointer()

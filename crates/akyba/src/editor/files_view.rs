@@ -758,7 +758,7 @@ impl FilesView {
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.click(&row, event.modifiers(), window, cx);
             }));
-        if index == 0 { first_row(entry) } else { entry.into_any_element() }
+        entry.into_any_element()
     }
 }
 
@@ -800,18 +800,6 @@ fn badge_color(state: FileState) -> akyba_design::Token {
         FileState::Added | FileState::Untracked => color::TERM_GREEN,
         FileState::Deleted | FileState::Conflicted => color::RED,
     }
-}
-
-/// The first row, taking on the room the list keeps above it, up to the tabs' line, padded so its
-/// words stay put: its fill, hover, click and drops cover that room too. The list's rows are all one
-/// height, so it takes the room from inside a box of that height rather than growing.
-fn first_row(entry: gpui_kit::Stateful<gpui_kit::Div>) -> AnyElement {
-    let above = len(space::SPACE_1);
-    div()
-        .relative()
-        .h(px(ROW_HEIGHT))
-        .child(entry.absolute().left_0().right_0().top(px(0.) - above).h(px(ROW_HEIGHT) + above).pt(above))
-        .into_any_element()
 }
 
 /// Files or folders being dragged to another folder: the one under the pointer, or every picked
@@ -947,9 +935,9 @@ impl Render for FilesView {
                 // up with the tabs.
                 .flex_1()
                 .map(chrome::card_list)
-                // Up to the tabs' line, with that much room before the first row (which it takes on:
-                // `first_row`), and down to the line or edge under the files, so the last row reaches
-                // it.
+                // Up to the tabs' line, with that much room before the first row, which stays the
+                // list's: every row is a row high with its words in its middle, the first too, as in
+                // the groups. Down to the line or edge under the files.
                 .mt(px(0.) - len(space::SPACE_1))
                 .pt(len(space::SPACE_1))
                 .mb(px(0.) - len(space::SPACE_1)),

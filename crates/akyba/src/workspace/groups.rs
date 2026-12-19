@@ -477,7 +477,6 @@ impl Workspace {
             })
             .collect();
         let digits = akyba_core::agents::state::count_digits(groups.iter().map(|(_, states)| states.as_slice()));
-        let count = groups.len();
         for (index, (group, states)) in groups.into_iter().enumerate() {
             let selected = group == self.page;
             let ungrouped = group == self.project;
@@ -486,10 +485,9 @@ impl Workspace {
             let hover = gpui_kit::SharedString::from(format!("group-{index}"));
             let open = self.open_menu == Some(OpenMenu::Group(index));
             // Ungrouped's ⋯ holds only Sort panes by state.
-            let ends = chrome::group_row_ends(index, count);
-            let actions = Some(self.group_more(index, (&hover, selected), ends, cx));
+            let actions = Some(self.group_more(index, (&hover, selected), cx));
             let picked = group.clone();
-            let row = chrome::group_row(("group", index), selected, ends);
+            let row = chrome::group_row(("group", index), selected);
             rows.push(
                 self.draggable_group(row, index, &name, cx)
                     // Its menu open, it stays lit as under the pointer.
