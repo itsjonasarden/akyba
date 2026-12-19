@@ -1369,29 +1369,37 @@ impl RoutinesView {
         let time = chrome::text_width("00:00", text::LABEL, weight, cx) + len(space::SPACE_3 * 2. + space::SPACE_0);
         let field =
             |state: &Entity<InputState>| div().flex_none().w(time).child(chrome::input(state).px(len(space::SPACE_2)));
-        // Days, how often and the times in one line, wrapping only when even that line alone
-        // is wider than the slab.
+        // The days on the left, how often and the times flush right, ending where the dropdowns
+        // above do; the line takes the slab's width. When it's too narrow for both, the times'
+        // group wraps under the days and still keeps to the right (its left margin is auto).
         div()
             .flex()
-            .flex_none()
+            .flex_grow(1.)
             .flex_wrap()
             .items_center()
             .gap(len(space::SPACE_3))
             .child(days)
-            .child(how)
             .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(len(space::SPACE_2))
-                    .child(field(&self.at))
-                    // Every few hours, within a window: from its time to this one (empty: midnight).
-                    .when(self.form.every.is_some(), |times| {
-                        times
-                            .child(div().text_scale(text::LABEL).text_color(theme::color(color::INK_MUTED)).child("to"))
-                            .child(field(&self.until))
-                    }),
+                div().flex().flex_none().ml_auto().items_center().gap(len(space::SPACE_3)).child(how).child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(len(space::SPACE_2))
+                        .child(field(&self.at))
+                        // Every few hours, within a window: from its time to this one (empty:
+                        // midnight).
+                        .when(self.form.every.is_some(), |times| {
+                            times
+                                .child(
+                                    div()
+                                        .text_scale(text::LABEL)
+                                        .text_color(theme::color(color::INK_MUTED))
+                                        .child("to"),
+                                )
+                                .child(field(&self.until))
+                        }),
+                ),
             )
             .into_any_element()
     }
