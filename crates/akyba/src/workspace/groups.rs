@@ -377,7 +377,7 @@ impl Workspace {
         let then = std::rc::Rc::new(then);
         crate::editor::files_view::ask_name(
             "New group",
-            "Panes from any branch can share a group.".to_owned(),
+            String::new(),
             initial,
             "Create group",
             window,

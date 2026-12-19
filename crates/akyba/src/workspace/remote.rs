@@ -764,7 +764,7 @@ impl Workspace {
         };
         chrome::confirm(
             title,
-            format!("What runs in it stops on {name}. Its files stay there as they are."),
+            format!("What runs in it stops on {name}. Its files stay."),
             "Close",
             move |_, cx| {
                 crate::machines::tell(

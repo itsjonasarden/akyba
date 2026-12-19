@@ -2104,7 +2104,7 @@ fn rename_account(
     let (workspace, id) = (workspace.clone(), id.to_owned());
     crate::editor::files_view::ask_name(
         "Rename account",
-        format!("What this {} account is called wherever it shows.", agent.name()),
+        String::new(),
         name.to_owned(),
         "Rename",
         window,
