@@ -112,14 +112,15 @@ pub fn selector(screen: &[String]) -> Option<(String, Vec<Choice>)> {
 
 /// A list of answers without numbers, as Claude Code asks whether to trust a folder: "❯ No, exit"
 /// over "  Yes, I trust this folder", the key hint under it. It counts only with that hint ("enter to
-/// confirm"), so the ❯ of the prompt where you type never does. No question is read for it.
+/// confirm", or Antigravity's "enter Select" under its model picker), so the ❯ of the prompt where
+/// you type never does. No question is read for it.
 fn unnumbered(bottom: &[String]) -> Option<(String, Vec<Choice>)> {
     let hint = bottom.iter().rposition(|line| {
         let line = line.to_lowercase();
         line.contains("enter to")
             || line.contains("to confirm")
             || line.contains("to select")
-            || (line.contains("enter") && (line.contains("confirm") || line.contains("continue")))
+            || (line.contains("enter") && ["confirm", "continue", "select"].iter().any(|word| line.contains(word)))
     })?;
     let cursor = bottom[..hint].iter().rposition(|line| on_cursor(line))?;
     // The answers: the lines around the cursor, up to a blank line on either side.
@@ -195,7 +196,7 @@ fn split_hint(words: &str) -> (String, Option<String>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn screen(text: &str) -> Vec<String> {
@@ -348,6 +349,80 @@ mod tests {
         assert_eq!(choices(&screen("Step 1 of 3\n2025. a year")), []);
         let found = choices(&screen("1. old\n2. list\n\n1. Yes\n2. No"));
         assert_eq!(found.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Yes", "No"]);
+    }
+
+    /// Each agent's `/model` picker as it draws it at 100 columns, the model in use marked.
+    pub(crate) const CLAUDE_MODEL_PICKER: &str = "  Select model
+  Your pick is the default for new sessions. For other models, use --model.
+
+    1.  Default (recommended)  Opus 5.5 · For complex work and everyday tasks
+  ❯ 2.  Opus 5.5 ✔             For complex work and everyday tasks
+    3.  Fable 5.2              For your toughest challenges
+    4.  Sonnet 5.5             Most efficient for simpler tasks
+    5.  Haiku 5.5              Fastest for quick answers
+    ▸   More models
+
+  ◐ Medium effort (default) ←/→ to adjust
+
+  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel";
+    pub(crate) const CODEX_MODEL_PICKER: &str = "  Select Model and Effort
+
+
+  1. GPT-6.3-Astra          Our most capable and intuitive model.
+  2. GPT-6.2-Astra          Previous generation model for complex coding and professional work.
+› 3. GPT-6.2-Sol (current)  Fast, go-to model for coding and everyday work.
+  4. GPT-6.1 Terra          Efficient model that excels at visual understanding and computer use.
+  5. GPT-6.1-Sol            Previous generation model for coding and everyday work.
+↓
+  enter select · esc back";
+    /// Codex asks for the reasoning level next, the one in use marked again.
+    pub(crate) const CODEX_EFFORT_PICKER: &str = "  Select Reasoning Level for GPT-6.2-Sol
+
+
+  1. Low (default)     Fast responses with lighter reasoning
+› 2. Medium (current)  Balances speed and reasoning depth for everyday tasks
+  3. High              Greater reasoning depth for complex problems
+  4. Extra high        Extra high reasoning depth for complex problems
+
+  enter default · s session · esc back";
+    pub(crate) const ANTIGRAVITY_MODEL_PICKER: &str = "Switch Model
+
+  Search:
+          ────────────────────
+
+> Gemini Helium     (current)
+  Gemini Hydrogen
+  Claude Opus 5.5
+  Claude Sonnet 5.5
+
+  Effort  ◂      ●━━━━━━━━━━●━━━━━━━━━━◉──────────○      ▸
+                low      medium      high       xhigh
+
+Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back
+
+                                                                         auto · Gemini Helium · high";
+
+    #[test]
+    fn reads_every_agents_model_picker_and_the_model_in_use() {
+        for (agent, picker, count, current) in [
+            ("Claude Code", CLAUDE_MODEL_PICKER, 5, 1),
+            ("Codex", CODEX_MODEL_PICKER, 5, 2),
+            ("Codex's reasoning level", CODEX_EFFORT_PICKER, 4, 1),
+            ("Antigravity", ANTIGRAVITY_MODEL_PICKER, 4, 0),
+        ] {
+            let (_, found) = selector(&screen(picker)).unwrap_or_else(|| panic!("{agent}'s picker"));
+            assert_eq!(found.len(), count, "{agent}: {found:?}");
+            let in_use = found
+                .iter()
+                .position(|choice| choice.label.contains('✔') || choice.label.contains("(current)"))
+                .unwrap_or_else(|| panic!("{agent} marks the model in use"));
+            assert_eq!(in_use, current, "{agent}");
+            // The cursor starts on it, so picking it is Return alone: nothing changes.
+            assert_eq!(found[in_use].bytes(), b"\r", "{agent}");
+        }
+        // Without its key hint, Antigravity's list is no picker: its prompt has a > too.
+        let without_hint = ANTIGRAVITY_MODEL_PICKER.replace("enter Select", "");
+        assert!(selector(&screen(&without_hint)).is_none());
     }
 
     #[test]
