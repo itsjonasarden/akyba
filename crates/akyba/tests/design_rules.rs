@@ -171,7 +171,8 @@ fn menu_lines_are_filled_never_outlined() {
     // Every menu, submenu, dropdown and search list draws its lines with `chrome::menu_row` in a
     // `chrome::menu_list`: a fill running the list's width, never an outline round the line under
     // the pointer or the one picked. Outlines (`hover_outline`, `selection`) are for buttons, fields
-    // and tracks, drawn in chrome.rs alone, and never inside its menu components.
+    // and tracks, drawn in chrome.rs alone, and never inside its menu components or a list's row
+    // (`list_item`: Settings' sections, the automations).
     let outlines = ["hover_outline(", "selection()"];
     let by_views = breaks(|file, line| file != "chrome.rs" && outlines.iter().any(|outline| line.contains(outline)));
     assert!(
@@ -179,7 +180,8 @@ fn menu_lines_are_filled_never_outlined() {
         "a line in a list or menu takes `chrome::menu_row`, not an outline:\n{}",
         by_views.join("\n")
     );
-    let menu_parts = ["fn menu_", "fn dropdown_row", "fn dropdown_list", "fn field_list", "fn picked_fill"];
+    let menu_parts =
+        ["fn menu_", "fn dropdown_row", "fn dropdown_list", "fn field_list", "fn picked_fill", "fn list_item"];
     let mut part = String::new();
     let mut in_components = Vec::new();
     for (file, number, line) in lines().into_iter().filter(|(file, _, _)| file == "chrome.rs") {

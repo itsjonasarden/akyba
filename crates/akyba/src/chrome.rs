@@ -562,10 +562,13 @@ pub fn track_button_width(words: &'static str, cx: &App) -> Pixels {
     px(icon::SM + space::SPACE_2 * 3.) + text_width(words, text::LABEL, theme::weight(text::LABEL), cx)
 }
 
-/// A row of a list that picks one (Settings' sections): a track item whose hover also fills, as
-/// hovered rows do elsewhere, since brighter words alone read as disabled. One hover style: GPUI
-/// allows one per element.
+/// A row of a list that picks one (Settings' sections, the automations): drawn as the file tree's
+/// rows and every menu line are, a fill running the list's width, the stronger one on the row
+/// picked and a fainter one under the pointer, never an outline. Its words brighten under the
+/// pointer too, since brighter words alone would read as disabled. One hover style: GPUI allows
+/// one per element.
 pub fn list_item(id: impl Into<ElementId>, selected: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let Menus::Fill = look().menus;
     let item = div()
         .id(id)
         .flex()
@@ -574,16 +577,14 @@ pub fn list_item(id: impl Into<ElementId>, selected: bool) -> gpui_kit::Stateful
         .gap(len(space::SPACE_2))
         .h(len(CONTROL_HEIGHT))
         .min_w(len(CONTROL_HEIGHT))
-        .rounded(theme::corner(radius::RADIUS_SM))
         .text_scale(text::LABEL)
         .font_weight(theme::weight(text::LABEL))
-        .cursor_pointer()
-        .map(|item| raised(item, selected));
+        .cursor_pointer();
     if selected {
-        item.relative().child(selection()).text_color(theme::color(color::INK))
+        item.bg(theme::fill_pressed()).text_color(theme::color(color::INK))
     } else {
         item.text_color(theme::color(color::INK_MUTED))
-            .hover(|style| style.bg(theme::tone(tone::HOVER)).text_color(theme::color(color::INK)))
+            .hover(|style| style.bg(theme::fill_hover()).text_color(theme::color(color::INK)))
     }
 }
 
