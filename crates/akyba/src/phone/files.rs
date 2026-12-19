@@ -117,7 +117,7 @@ pub fn apply(server: Rc<Server>, client: ClientId, root: &str, op: Op, path: Str
     let done = cx.background_spawn(async move {
         let target = repo_files::apply(&folder, op, &path, to.as_deref())?;
         if op == Op::Delete {
-            crate::editor::files_view::trash(&target);
+            let _ = crate::editor::files_view::trash(&target);
         }
         Ok::<_, Refused>(())
     });
@@ -195,7 +195,7 @@ pub fn stage_or_revert(
                         .collect();
                     for path in &untracked {
                         if let Ok(real) = repo_files::resolve(&folder, path, true) {
-                            crate::editor::files_view::trash(&real);
+                            let _ = crate::editor::files_view::trash(&real);
                         }
                     }
                     let tracked: Vec<String> = paths.iter().filter(|path| !untracked.contains(path)).cloned().collect();

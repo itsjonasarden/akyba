@@ -51,7 +51,9 @@ pub fn decided(action: &str) -> Option<OnLinked> {
         | "ShowRepoInFinder" | "RunCheck" | "EditPrBody" | "SendFailedChecks" | "SendReviewComments"
         | "OpenPullRequest" | "ShowPictures" | "ChooseSimulator" | "ShowPreview" | "ShowContext" | "TeachRepo"
         // A linked Mac's panes show their terminals.
-        | "SwitchPaneView" => {
+        | "SwitchPaneView"
+        // What's done to a linked Mac's files is done there, out of reach of this Mac's undo.
+        | "UndoFileChange" | "RedoFileChange" => {
             OnLinked::Off
         }
         _ => return None,

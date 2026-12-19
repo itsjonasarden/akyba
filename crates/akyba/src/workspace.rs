@@ -3049,6 +3049,20 @@ impl Workspace {
                     this.ask_new(true, window, cx);
                 }),
             )
+            // The menu bar's Undo and Redo of a file change, wherever the keyboard is: the tree of
+            // the repository that shows.
+            .offer(
+                linked,
+                cx.listener(|this, _: &crate::editor::files_view::UndoFileChange, _, cx| {
+                    this.undo_file_change(false, cx);
+                }),
+            )
+            .offer(
+                linked,
+                cx.listener(|this, _: &crate::editor::files_view::RedoFileChange, _, cx| {
+                    this.undo_file_change(true, cx);
+                }),
+            )
             .offer(linked, cx.listener(|this, _: &EditPrBody, window, cx| this.edit_pr_body(window, cx)))
             .offer(
                 linked,

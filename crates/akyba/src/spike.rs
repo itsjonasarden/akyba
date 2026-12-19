@@ -12,6 +12,7 @@
 //!   `AKYBA_REVIEW_WRITE=12` opens a comment's box on its line 12;
 //!   `AKYBA_REVIEW_SELECT=12` picks line 12, which shows its +; `AKYBA_REVIEW_SHOW_REVERT=1` shows
 //!   each change's Revert).
+//! - `AKYBA_FILES_UNDO_GONE=1` undoes a made-up rename whose file has gone, so Files says why it can't.
 //! - `AKYBA_PICK=src/a.ts,README.md` picks those files in Files, or in Changes with
 //!   `AKYBA_SIDEBAR_TAB=changes`; `AKYBA_PICK_MENU=1` opens the right click's menu on them.
 //! - `AKYBA_MORE_REPOS=a:b` adds more repos to the window, as ⌘O would (`AKYBA_SHOW_REPO=a`

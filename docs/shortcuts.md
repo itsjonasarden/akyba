@@ -69,6 +69,8 @@ shortcuts.
 | ⌘-click | Add a file to the picked ones, or not |
 | ⇧-click | Pick every file from the last one     |
 | Esc     | Pick none                             |
+| ⌘Z      | Undo the last change made in Files    |
+| ⇧⌘Z     | Redo it                               |
 
 ## In a review
 

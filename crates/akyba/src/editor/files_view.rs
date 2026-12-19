@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use akyba_core::files::icon::{FileIcon, file_icon};
+use akyba_core::files::undo::{self, Change, History, Step};
 use akyba_core::files::{self, FileTree, Ignored, Row};
 use akyba_core::git::{self, FileState};
 use akyba_core::grid::selection::Selection;
@@ -39,7 +40,20 @@ const INDENT: f32 = 14.0;
 /// thousand files refreshes once.
 const SETTLE: Duration = Duration::from_millis(150);
 
-actions!(files, [NewFile, NewFolder, ShowInFinder, RenameEntry, TrashEntry, CopyPaths, ClearSelection]);
+actions!(
+    files,
+    [
+        NewFile,
+        NewFolder,
+        ShowInFinder,
+        RenameEntry,
+        TrashEntry,
+        CopyPaths,
+        ClearSelection,
+        UndoFileChange,
+        RedoFileChange
+    ]
+);
 
 /// "Show in Finder" on files and folders, as a menu's line: the repository's menu says the same.
 pub fn show_in_finder_item() -> (&'static str, &'static str, Box<dyn Action>) {
@@ -75,9 +89,14 @@ fn linked_state(state: &str) -> FileState {
     }
 }
 
-/// Esc picks no files, while the tree has the keyboard.
+/// Esc picks no files, and ⌘Z and ⇧⌘Z undo and redo what was done to them, while the tree has the
+/// keyboard: elsewhere those keys are the editor's and the terminal's.
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("escape", ClearSelection, Some("Files"))]);
+    cx.bind_keys([
+        KeyBinding::new("escape", ClearSelection, Some("Files")),
+        KeyBinding::new("cmd-z", UndoFileChange, Some("Files")),
+        KeyBinding::new("cmd-shift-z", RedoFileChange, Some("Files")),
+    ]);
 }
 
 pub enum FilesEvent {
@@ -105,6 +124,10 @@ pub struct FilesView {
     /// Another Mac's root this tree shows, by the machine's key and the root's path there
     /// (Machines): its listings come through the link, and what's done to it goes back there.
     linked: Option<(u64, String)>,
+    /// What was done to this Mac's files from the tree, to undo and redo.
+    history: History,
+    /// Why the last undo or redo couldn't happen, under the tree until the next one.
+    problem: Option<String>,
 }
 
 impl EventEmitter<FilesEvent> for FilesView {}
@@ -154,8 +177,16 @@ impl FilesView {
             focus: cx.focus_handle(),
             _watcher: watcher,
             linked: None,
+            history: History::default(),
+            problem: None,
         };
         view.refresh_git(Vec::new(), cx);
+        // A spike shows what an undo that can't happen says (`AKYBA_FILES_UNDO_GONE=1`): a rename whose
+        // file has gone since.
+        if std::env::var_os("AKYBA_FILES_UNDO_GONE").is_some() {
+            view.history.record(vec![Change::Moved { from: root.join("notes-draft.md"), to: root.join("notes.md") }]);
+            view.undo_or_redo(false, cx);
+        }
         view
     }
 
@@ -172,6 +203,8 @@ impl FilesView {
             focus: cx.focus_handle(),
             _watcher: None,
             linked: Some((machine, root.to_owned())),
+            history: History::default(),
+            problem: None,
         };
         view.reflow(cx);
         view
@@ -383,8 +416,13 @@ impl FilesView {
                         }
                     })
                     .await;
-                if done.is_ok() && !is_dir {
-                    let _ = files.update(cx, |_, cx| cx.emit(FilesEvent::Open(path)));
+                if done.is_ok() {
+                    let _ = files.update(cx, |this, cx| {
+                        this.did(vec![Change::Made { path: path.clone(), folder: is_dir, trashed: None }], cx);
+                        if !is_dir {
+                            cx.emit(FilesEvent::Open(path));
+                        }
+                    });
                 }
             })
             .detach();
@@ -392,8 +430,45 @@ impl FilesView {
         });
     }
 
+    /// Notes what was just done to the files, so ⌘Z undoes it.
+    fn did(&mut self, step: Step, cx: &mut Context<Self>) {
+        self.history.record(step);
+        self.problem = None;
+        cx.notify();
+    }
+
+    /// Undoes the last thing done to the files from the tree (`redo`: does it again), off the main
+    /// thread. When the files have changed since, so it can't be, the tree says why under it.
+    pub fn undo_or_redo(&mut self, redo: bool, cx: &mut Context<Self>) {
+        let step = if redo { self.history.take_redo() } else { self.history.take_undo() };
+        let Some(step) = step else { return };
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_spawn(
+                    async move { if redo { undo::redo(&step, &trash) } else { undo::undo(&step, &trash) } },
+                )
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match done {
+                    Ok(step) if redo => this.history.redid(step),
+                    Ok(step) => this.history.undid(step),
+                    Err(why) => {
+                        let what = if redo { "redo" } else { "undo" };
+                        this.problem = Some(format!("Couldn't {what} it: {why}."));
+                        cx.notify();
+                        return;
+                    }
+                }
+                this.problem = None;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn ask_rename(from: PathBuf, linked: Option<(u64, String)>, window: &mut Window, cx: &mut Context<Self>) {
         let name = from.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let files = cx.weak_entity();
         ask_name("Rename", name.clone(), name, "Rename", window, cx, move |name, _, cx| {
             let to = files::renamed(&from, &name)?;
             if let Some((machine, root)) = &linked {
@@ -403,9 +478,12 @@ impl FilesView {
                 crate::machines::tell(*machine, &op, cx);
                 return Ok(());
             }
-            let from = from.clone();
-            cx.background_spawn(async move {
-                let _ = std::fs::rename(from, to);
+            let (from, files) = (from.clone(), files.clone());
+            cx.spawn(async move |cx| {
+                let step = vec![Change::Moved { from: from.clone(), to: to.clone() }];
+                if cx.background_spawn(async move { std::fs::rename(from, to) }).await.is_ok() {
+                    let _ = files.update(cx, |this, cx| this.did(step, cx));
+                }
             })
             .detach();
             Ok(())
@@ -438,6 +516,7 @@ impl FilesView {
         } else {
             "You can put them back from the Trash."
         };
+        let files = cx.weak_entity();
         chrome::confirm(
             title,
             cost,
@@ -456,10 +535,18 @@ impl FilesView {
                     }
                     return;
                 }
-                cx.background_spawn(async move {
-                    for path in &paths {
-                        trash(path);
-                    }
+                let files = files.clone();
+                cx.spawn(async move |cx| {
+                    // Each one's place in the Trash, so ⌘Z puts it back from there.
+                    let step: Step = cx
+                        .background_spawn(async move {
+                            paths
+                                .into_iter()
+                                .filter_map(|path| trash(&path).ok().map(|at| Change::Trashed { path, at }))
+                                .collect()
+                        })
+                        .await;
+                    let _ = files.update(cx, |this, cx| this.did(step, cx));
                 })
                 .detach();
             },
@@ -474,19 +561,25 @@ impl FilesView {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
 
-    /// Moves each of `paths` into `folder`, those that may go there.
+    /// Moves each of `paths` into `folder`, those that may go there, off the main thread: one step
+    /// for ⌘Z to undo.
     fn move_all_into(paths: &[PathBuf], folder: &Path, cx: &mut Context<Self>) {
-        for path in paths {
-            Self::move_into(path, folder, cx);
+        let moves: Vec<(PathBuf, PathBuf)> =
+            paths.iter().filter_map(|from| files::moved_into(from, folder).ok().map(|to| (from.clone(), to))).collect();
+        if moves.is_empty() {
+            return;
         }
-    }
-
-    /// Moves `from` into `folder`, when it may go there.
-    fn move_into(from: &Path, folder: &Path, cx: &mut Context<Self>) {
-        let Ok(to) = files::moved_into(from, folder) else { return };
-        let from = from.to_owned();
-        cx.background_spawn(async move {
-            let _ = std::fs::rename(from, to);
+        cx.spawn(async move |this, cx| {
+            let step: Step = cx
+                .background_spawn(async move {
+                    moves
+                        .into_iter()
+                        .filter(|(from, to)| std::fs::rename(from, to).is_ok())
+                        .map(|(from, to)| Change::Moved { from, to })
+                        .collect()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| this.did(step, cx));
         })
         .detach();
     }
@@ -801,11 +894,18 @@ pub fn ask_name(
     });
 }
 
-/// Moves `path` to the Trash, as Finder does.
-pub fn trash(path: &Path) {
+/// Moves `path` to the Trash, as Finder does, and answers where in the Trash it went (a name may
+/// change there, when the Trash has one already), so it can be put back.
+pub fn trash(path: &Path) -> Result<PathBuf, String> {
     use objc2_foundation::{NSFileManager, NSString, NSURL};
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
-    let _ = NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&url, None);
+    let mut went = None;
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, Some(&mut went))
+        .map_err(|error| error.localizedDescription().to_string())?;
+    went.and_then(|url| url.path())
+        .map(|path| PathBuf::from(path.to_string()))
+        .ok_or_else(|| "the Trash didn't say where it went".to_owned())
 }
 
 impl Render for FilesView {
@@ -819,6 +919,8 @@ impl Render for FilesView {
                 this.picked.clear();
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &UndoFileChange, _, cx| this.undo_or_redo(false, cx)))
+            .on_action(cx.listener(|this, _: &RedoFileChange, _, cx| this.undo_or_redo(true, cx)))
             .size_full()
             .flex()
             .flex_col()
@@ -852,6 +954,13 @@ impl Render for FilesView {
                 .pt(len(space::SPACE_1))
                 .mb(px(0.) - len(space::SPACE_1)),
             )
+            .children(self.problem.clone().map(|problem| {
+                chrome::problem(problem)
+                    .flex_none()
+                    .pt(len(space::SPACE_2))
+                    .px(len(space::SPACE_2))
+                    .text_scale(text::META)
+            }))
             .children(self.render_menu(cx))
     }
 }

@@ -266,6 +266,10 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   it selected; drag a file or folder onto another folder to move it.
   ⌘-click and ⇧-click pick several, as in Finder (⌘ adds or takes one away, ⇧ picks a run, Esc picks
   none): a right click on one of them and a drag then act on them all (Show in Finder, Copy paths, Move to Trash), with one question before trashing.
+  ⌘Z undoes what was last done there (made, renamed, moved, or moved to the Trash, which puts it
+  back from the Trash), ⇧⌘Z redoes it, and Edit → Undo File Change does it wherever the keyboard
+  is; when the file has changed or moved since, nothing is touched and the tree says why. A linked
+  Mac's tree has no undo.
 - Syntax highlighting for about 60 languages, saved with your project's own formatter (Prettier,
   Biome, oxfmt or rustfmt).
 - Files an agent changes reload by themselves; if you have unsaved edits, Akyba asks first.

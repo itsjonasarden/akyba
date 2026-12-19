@@ -462,7 +462,7 @@ impl ChangesView {
                     let outcome = cx
                         .background_spawn(async move {
                             for path in &untracked {
-                                crate::editor::files_view::trash(&repo.join(path));
+                                let _ = crate::editor::files_view::trash(&repo.join(path));
                             }
                             git::discard(&repo, &tracked)
                         })

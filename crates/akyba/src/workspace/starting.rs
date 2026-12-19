@@ -458,6 +458,13 @@ impl Workspace {
     }
 
     /// A new file or folder in the sidebar's tree, beside what's selected there.
+    /// Undoes (`redo`: redoes) the last change made from the tree of the repository that shows.
+    pub(super) fn undo_file_change(&mut self, redo: bool, cx: &mut Context<Self>) {
+        if let Some(views) = self.roots.get(&self.root) {
+            views.files.update(cx, |files, cx| files.undo_or_redo(redo, cx));
+        }
+    }
+
     pub(super) fn ask_new(&mut self, is_dir: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(linked) = &self.linked {
             linked.files.clone().update(cx, |files, cx| files.ask_new(None, is_dir, window, cx));
