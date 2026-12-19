@@ -18,14 +18,19 @@ const ANY_INPUT: u32 = u32::MAX;
 /// `kCFStringEncodingUTF8`.
 const UTF8: u32 = 0x0800_0100;
 
-#[expect(unsafe_code, reason = "CoreGraphics' and CoreFoundation's C functions, which no dependency of Akyba binds")]
+// One block per framework: a second `#[link]` on the same block is a duplicated attribute.
+#[expect(unsafe_code, reason = "CoreGraphics' C functions, which no dependency of Akyba binds")]
 #[link(name = "CoreGraphics", kind = "framework")]
-#[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
     fn CGSessionCopyCurrentDictionary() -> *const c_void;
     fn CGMainDisplayID() -> u32;
     fn CGDisplayIsAsleep(display: u32) -> u32;
+}
+
+#[expect(unsafe_code, reason = "CoreFoundation's C functions, which no dependency of Akyba binds")]
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
     fn CFDictionaryGetValue(dictionary: *const c_void, key: *const c_void) -> *const c_void;
     fn CFStringCreateWithCString(allocator: *const c_void, text: *const c_char, encoding: u32) -> *const c_void;
     fn CFGetTypeID(object: *const c_void) -> usize;

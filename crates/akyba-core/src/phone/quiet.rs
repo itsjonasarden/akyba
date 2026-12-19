@@ -77,7 +77,7 @@ impl Unseen {
 
 /// How long since the person last touched the Mac before the phone hears again, unless Settings
 /// says otherwise.
-pub const QUIET_AFTER: Duration = Duration::from_secs(5 * 60);
+pub const QUIET_AFTER: Duration = Duration::from_mins(5);
 
 /// What the Mac says about the person in front of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,15 +142,15 @@ mod tests {
         let mut unseen = Unseen::default();
         unseen.pass(vec![alert("2", "your_turn")]);
         assert_eq!(panes(&unseen.pass(vec![alert("2", "failed")])), [("2", "failed")], "a failure after a finish");
-        assert!(unseen.pass(vec![alert("2", "needs_you")]).is_empty());
+        assert!(unseen.pass(vec![alert("2", "needs_you")]).is_empty(), "nor a permission after it");
     }
 
     #[test]
     fn an_urgent_pane_never_steps_down() {
         let mut unseen = Unseen::default();
         unseen.pass(vec![alert("1", "needs_you")]);
-        assert!(unseen.pass(vec![alert("1", "your_turn")]).is_empty());
-        assert!(unseen.pass(vec![alert("1", "failed")]).is_empty());
+        assert!(unseen.pass(vec![alert("1", "your_turn")]).is_empty(), "a finished turn after a permission");
+        assert!(unseen.pass(vec![alert("1", "failed")]).is_empty(), "a failure after a permission");
         unseen.seen("1");
         assert_eq!(panes(&unseen.pass(vec![alert("1", "failed")])), [("1", "failed")]);
     }
@@ -179,28 +179,28 @@ mod tests {
         assert!(unseen.is_empty());
     }
 
-    fn presence(idle_seconds: u64, locked: bool, asleep: bool) -> Option<Presence> {
-        Some(Presence { idle: Duration::from_secs(idle_seconds), locked, asleep })
+    fn presence(idle_seconds: u64, locked: bool, asleep: bool) -> Presence {
+        Presence { idle: Duration::from_secs(idle_seconds), locked, asleep }
     }
 
     #[test]
     fn at_the_mac_while_it_was_touched_lately() {
-        assert!(at_the_mac(presence(0, false, false), QUIET_AFTER), "typing now");
-        assert!(at_the_mac(presence(299, false, false), QUIET_AFTER), "a moment under five minutes");
-        assert!(!at_the_mac(presence(300, false, false), QUIET_AFTER), "five minutes untouched: away");
-        assert!(!at_the_mac(presence(4 * 3600, false, false), QUIET_AFTER), "an afternoon away");
-        assert!(at_the_mac(presence(600, false, false), Duration::from_secs(15 * 60)), "a longer setting");
+        assert!(at_the_mac(Some(presence(0, false, false)), QUIET_AFTER), "typing now");
+        assert!(at_the_mac(Some(presence(299, false, false)), QUIET_AFTER), "a moment under five minutes");
+        assert!(!at_the_mac(Some(presence(300, false, false)), QUIET_AFTER), "five minutes untouched: away");
+        assert!(!at_the_mac(Some(presence(4 * 3600, false, false)), QUIET_AFTER), "an afternoon away");
+        assert!(at_the_mac(Some(presence(600, false, false)), Duration::from_mins(15)), "a longer setting");
     }
 
     #[test]
     fn locked_or_asleep_is_away_at_once() {
-        assert!(!at_the_mac(presence(1, true, false), QUIET_AFTER), "locked a second ago");
-        assert!(!at_the_mac(presence(1, false, true), QUIET_AFTER), "the display asleep");
+        assert!(!at_the_mac(Some(presence(1, true, false)), QUIET_AFTER), "locked a second ago");
+        assert!(!at_the_mac(Some(presence(1, false, true)), QUIET_AFTER), "the display asleep");
     }
 
     #[test]
     fn not_knowing_or_a_zero_setting_counts_as_away() {
         assert!(!at_the_mac(None, QUIET_AFTER));
-        assert!(!at_the_mac(presence(0, false, false), Duration::ZERO));
+        assert!(!at_the_mac(Some(presence(0, false, false)), Duration::ZERO));
     }
 }
