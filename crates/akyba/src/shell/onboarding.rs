@@ -60,12 +60,14 @@ pub fn mark_open(open: bool) {
     }
 }
 
-/// What shows as Akyba opens; a spike asks for setup on a step (`AKYBA_ONBOARDING=agents`).
+/// What shows as Akyba opens; a spike asks for setup on a step (`AKYBA_ONBOARDING=agents`), which is
+/// always the full setup's: the step is counted in `STEPS`, which the short setup's list is shorter
+/// than, so it would end setup before it showed.
 pub fn first_run() -> Plan {
-    match FIRST_RUN.get().copied().unwrap_or(Plan::Nothing) {
-        Plan::Nothing if spike_step().is_some() => Plan::Full,
-        plan => plan,
+    if spike_step().is_some() {
+        return Plan::Full;
     }
+    FIRST_RUN.get().copied().unwrap_or(Plan::Nothing)
 }
 
 /// The steps, in order.
