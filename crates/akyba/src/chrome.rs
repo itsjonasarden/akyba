@@ -1965,7 +1965,8 @@ pub fn menu_label(words: impl Into<SharedString>) -> gpui_kit::Div {
 
 /// The line between a menu's groups of lines, from its words' left edge to as far in on the right.
 pub fn menu_separator() -> gpui_kit::Div {
-    div().flex_none().h(px(1.)).mx(len(MENU_INSET) - px(1.)).my(len(space::SPACE_1)).bg(line::inside())
+    // No room above or below it: the rows on either side meet it, so their fills run up to the line.
+    div().flex_none().h(px(1.)).mx(len(MENU_INSET) - px(1.)).bg(line::inside())
 }
 
 /// A menu line's shortcut at its right end, as macOS menus show it (⇧⌘N).
