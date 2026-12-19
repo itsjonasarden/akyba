@@ -716,17 +716,18 @@ impl Book {
         }
     }
 
-    /// Whether a run was left at work or waiting when Akyba last quit.
+    /// Whether a run was left at work when Akyba last quit.
     #[must_use]
     pub fn has_open_runs(&self) -> bool {
-        self.runs.iter().any(|run| matches!(run.outcome, Some(Outcome::Running | Outcome::NeedsYou)))
+        self.runs.iter().any(|run| run.outcome == Some(Outcome::Running))
     }
 
-    /// Closes the runs left at work or waiting when Akyba last quit, at `now`: their panes are
-    /// gone, and nothing will say how they end.
+    /// Closes the runs left at work when Akyba last quit, at `now`: their panes are gone, and
+    /// nothing will say how they end. A run left waiting for you still waits: its question was
+    /// never answered, so it stays orange rather than reading as done.
     pub fn close_open_runs(&mut self, now: i64) {
         for run in &mut self.runs {
-            if matches!(run.outcome, Some(Outcome::Running | Outcome::NeedsYou)) {
+            if run.outcome == Some(Outcome::Running) {
                 run.outcome = Some(Outcome::Closed);
                 run.changed = Some(now);
             }
@@ -1145,6 +1146,13 @@ mod tests {
         book.close_open_runs(5000);
         assert!(!book.has_open_runs());
         assert_eq!(state(&book), Some(RunState::Closed));
+        // Left waiting for you when Akyba quit: still waiting when it starts again, so the title
+        // bar's button stays orange rather than showing an older finished run.
+        book.started("deps", 6000, 6001);
+        assert!(book.note_outcome("deps", 6000, Outcome::NeedsYou, 6002));
+        book.close_open_runs(7000);
+        assert_eq!(state(&book), Some(RunState::NeedsYou));
+        assert_eq!(book.news().map(|news| news.state), Some(RunState::NeedsYou));
     }
 
     #[test]

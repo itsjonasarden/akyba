@@ -113,7 +113,7 @@ pub fn change_book<T>(change: impl FnOnce(&mut Book) -> T) -> Option<T> {
 /// `AKYBA_ROUTINES=1` asks.
 pub fn start(cx: &mut App) {
     // What runs did while Akyba was closed (missed ones), for the title bar, at once. Runs left at
-    // work or waiting when it quit are closed: their panes are gone.
+    // work when it quit are closed: their panes are gone. One left waiting for you still waits.
     cx.spawn(async move |cx| {
         cx.background_spawn(async {
             if read_book().has_open_runs() {
