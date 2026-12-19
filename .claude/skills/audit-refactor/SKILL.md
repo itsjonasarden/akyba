@@ -49,6 +49,10 @@ that can lose a value, `#[allow(clippy::…)]` without a line saying why, a `Str
 values is ours (an enum), `unsafe` outside the AppKit calls that say why. In Swift: force unwraps,
 `try!`, stringly typed APIs.
 
+**What leaves the process.** Logs, errors and crash reports never carry secrets, tokens, a pane's
+terminal contents, or a person's paths, repos or work. Flag a log line or an error message that
+interpolates one, on the Mac and the iPhone alike.
+
 **Dead code and complexity.** Unused items and parameters, commented-out code, unreachable branches;
 functions doing too much, deep nesting, long parameter lists, and the opposite, indirection that
 adds nothing.
