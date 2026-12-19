@@ -804,6 +804,11 @@ final class MacSession {
     }
 
     /// Where this Mac pushes to while the app isn't open, and the key that seals what it says.
+    /// The Live Activity again, after its switch changed: started if agents work, ended if off.
+    func refreshActivity() {
+        activity.update(mac: macName ?? mac.name, panes: panes)
+    }
+
     func registerPush(device: String?, activity: String?, activityStart: String?, key: Data?) {
         send(.registerPush(device: device, activity: activity, activityStart: activityStart, key: key?.base64EncodedString()))
     }

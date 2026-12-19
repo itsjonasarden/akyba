@@ -1,10 +1,39 @@
 import ActivityKit
 import Foundation
 
+/// Settings' Live Activity switch, as kept on the phone: on until turned off. Off, the phone starts
+/// none, ends a running one, and the Macs are told to forget its handles, so none starts or updates
+/// one while the app is closed.
+nonisolated enum LiveActivitySwitch {
+    static let key = "liveActivity"
+
+    static var isOn: Bool { read(UserDefaults.standard) }
+
+    static func read(_ defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: key) as? Bool ?? true
+    }
+}
+
 /// Keeps the agents' Live Activity in step with a Mac's panes while the app runs: started when an
-/// agent is working or waiting, updated as they change, ended when none is.
+/// agent is working or waiting, updated as they change, ended when none is or the switch is off.
 @MainActor
 final class ActivityController {
+    /// What to do with the Live Activity.
+    enum Step: Equatable {
+        case start, update, end, nothing
+    }
+
+    /// The step for an activity `running` or not, agents `active` or not, and the switch: off ends
+    /// one and starts none.
+    nonisolated static func step(running: Bool, active: Bool, switchedOn: Bool) -> Step {
+        switch (running, active && switchedOn) {
+        case (false, true): .start
+        case (true, true): .update
+        case (true, false): .end
+        case (false, false): .nothing
+        }
+    }
+
     private var activity: Activity<AgentsActivity>?
     /// Told the running activity's push token, so Macs can update it while the app is closed.
     weak var pushes: PushRegistrar?
@@ -15,8 +44,8 @@ final class ActivityController {
         let state = Self.state(for: panes)
         let active = state.needsYou + state.working + state.yourTurn > 0
         let content = ActivityContent(state: state, staleDate: nil)
-        switch (activity, active) {
-        case (nil, true):
+        switch Self.step(running: activity != nil, active: active, switchedOn: LiveActivitySwitch.isOn) {
+        case .start:
             // With a push token when the app may receive pushes; without, it still runs while
             // the app does.
             let attributes = AgentsActivity(mac: mac)
@@ -30,12 +59,14 @@ final class ActivityController {
                     }
                 }
             }
-        case (let current?, true):
-            Task { await current.update(content) }
-        case (let current?, false):
-            activity = nil
-            Task { await current.end(content, dismissalPolicy: .immediate) }
-        case (nil, false):
+        case .update:
+            if let current = activity { Task { await current.update(content) } }
+        case .end:
+            if let current = activity {
+                activity = nil
+                Task { await current.end(content, dismissalPolicy: .immediate) }
+            }
+        case .nothing:
             break
         }
     }

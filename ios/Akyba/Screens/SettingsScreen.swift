@@ -8,7 +8,7 @@ struct SettingsScreen: View {
     @AppStorage("appearance") private var appearance = Appearance.system.rawValue
     @AppStorage(NotificationSwitches.needsYouKey) private var notifyNeedsYou = true
     @AppStorage(NotificationSwitches.yourTurnKey) private var notifyYourTurn = true
-    @AppStorage("liveActivity") private var liveActivity = true
+    @AppStorage(LiveActivitySwitch.key) private var liveActivity = true
     @AppStorage("tourDone") private var tourDone = false
     @Environment(\.dismiss) private var dismiss
 
@@ -98,6 +98,7 @@ struct SettingsScreen: View {
         // The Macs choose what to push, so each hears a switch as it changes.
         .onChange(of: notifyNeedsYou) { AppDelegate.registrar?.notificationSwitchesChanged() }
         .onChange(of: notifyYourTurn) { AppDelegate.registrar?.notificationSwitchesChanged() }
+        .onChange(of: liveActivity) { AppDelegate.registrar?.liveActivitySwitchChanged() }
     }
 
     /// Where to get help.

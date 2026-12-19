@@ -52,8 +52,19 @@ final class PushRegistrar {
     /// A Mac connected: it gets every handle there is, and the key.
     func connected(_ session: MacSession) {
         if !sessions.contains(where: { $0 === session }) { sessions.append(session) }
-        session.registerPush(device: device, activity: nil, activityStart: activityStart, key: PushKey.current())
+        // With the Live Activity switched off, the Mac gets no handle to start one with.
+        session.registerPush(device: device, activity: nil, activityStart: LiveActivitySwitch.isOn ? activityStart : "", key: PushKey.current())
         session.sendNotificationSwitches(.current)
+    }
+
+    /// Settings' Live Activity switch changed: each Mac's activity starts or ends here, and the Macs
+    /// forget its handles (an empty one is forgotten) or get the one that starts it again.
+    func liveActivitySwitchChanged() {
+        let on = LiveActivitySwitch.isOn
+        for session in sessions {
+            session.refreshActivity()
+            session.registerPush(device: nil, activity: on ? nil : "", activityStart: on ? activityStart : "", key: nil)
+        }
     }
 
     /// Settings changed a notification switch: every Mac hears it, as the Macs choose what to push.
@@ -94,6 +105,7 @@ final class PushRegistrar {
                 let hex = token.map { String(format: "%02x", $0) }.joined()
                 guard let handle = await register(hex, kind: "activity-start") else { continue }
                 activityStart = handle
+                guard LiveActivitySwitch.isOn else { continue }
                 for session in sessions {
                     session.registerPush(device: nil, activity: nil, activityStart: handle, key: nil)
                 }
