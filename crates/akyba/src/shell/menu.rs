@@ -109,6 +109,9 @@ struct Place {
     button_width: Pixels,
     menu: Pixels,
     window: Pixels,
+    /// The top and foot of what it must stay inside: the dialog it's in, or else the window.
+    area_top: Pixels,
+    area_bottom: Pixels,
 }
 
 impl Place {
@@ -116,10 +119,34 @@ impl Place {
     /// it. Until it has been measured, it hangs down.
     fn up(self) -> bool {
         let gap = px(space::SPACE_2 + WINDOW_MARGIN);
-        let below = self.window - self.button_bottom - gap;
-        let above = self.button_top - gap;
+        let (above, below) = self.rooms(gap);
         self.menu > below && above > below
     }
+
+    /// The room over its button and under it, inside the dialog or window, less `gap`.
+    fn rooms(self, gap: Pixels) -> (Pixels, Pixels) {
+        (self.button_top - self.area_top - gap, self.area_bottom - self.button_bottom - gap)
+    }
+}
+
+thread_local! {
+    /// The top and foot of the dialog being drawn, while its content is, so what hangs in it stays
+    /// inside it rather than running over the window behind.
+    static FRAME: std::cell::Cell<Option<(Pixels, Pixels)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Laid first in a dialog's frame: notes its top and foot for the lists that hang in it.
+pub fn frame_start() -> impl IntoElement {
+    canvas(move |bounds, _, _| FRAME.set(Some((bounds.top(), bounds.bottom()))), |_, (), _, _| {})
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+}
+
+/// Laid last in a dialog's frame: what's drawn after it keeps within the window again.
+pub fn frame_end() -> impl IntoElement {
+    canvas(move |_, _, _| FRAME.set(None), |_, (), _, _| {}).absolute().size_0()
 }
 
 thread_local! {
@@ -180,12 +207,12 @@ pub fn mark_open(dismiss: &Close) -> impl gpui_kit::IntoElement {
 
 /// How tall a menu from the button `id` may be: the room over or under it, whichever is more. One
 /// with more lines scrolls.
-fn room(id: &'static str) -> Pixels {
+pub fn room(id: &'static str) -> Pixels {
     let window = WINDOW_HEIGHT.get();
     let place = PLACES.with_borrow(|places| places.get(id).copied()).filter(|place| place.window == window);
     place.map_or(window - px(2. * WINDOW_MARGIN), |place| {
-        let gap = px(space::SPACE_2 + WINDOW_MARGIN);
-        (window - place.button_bottom - gap).max(place.button_top - gap)
+        let (above, below) = place.rooms(px(space::SPACE_2 + WINDOW_MARGIN));
+        above.max(below)
     })
 }
 
@@ -230,6 +257,7 @@ pub fn measure_button(id: &'static str) -> impl IntoElement {
                 place.button_top = bounds.top();
                 place.button_bottom = bounds.bottom();
                 place.window = window.viewport_size().height;
+                (place.area_top, place.area_bottom) = FRAME.get().unwrap_or((px(0.), place.window));
                 std::mem::replace(&mut place.button_width, bounds.size.width) != bounds.size.width
             });
             if wider {

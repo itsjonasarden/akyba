@@ -824,7 +824,10 @@ pub fn dropdown_with(
 }
 
 /// A dropdown's open list, hung under it and drawn over a dialog: `search` on top when it's given
-/// (for a long list), then the values, scrolling past a few. A click outside closes it.
+/// (for a long list), then the values, scrolling past a few. It never leaves the dialog or window
+/// it's in: it stands on the field when there's more room over it, and scrolls sooner when neither
+/// side has room for it all. The field has to be `relative`, with this its child. A click outside
+/// closes it.
 pub fn dropdown_list(
     id: &'static str,
     search: Option<AnyElement>,
@@ -844,6 +847,11 @@ pub fn dropdown_list_sized(
 ) -> AnyElement {
     // Esc closes the list alone, not the dialog it's drawn over.
     let dismiss: crate::shell::menu::Close = std::rc::Rc::new(dismiss);
+    let up = crate::shell::menu::opens_up(id);
+    // Seven values, or fewer where the dialog or window has less room, past the search and the gap.
+    let searched = if search.is_some() { len(CONTROL_HEIGHT + 2. * space::SPACE_1) } else { px(0.) };
+    let tallest =
+        (px(akyba_design::size::ROW * 7.) + px(2.)).min(crate::shell::menu::room(id) - searched - len(space::SPACE_1));
     // Its rows meet one under another and run to the edge's inner side (`menu_list`), so a row's
     // fill runs the list's full width, as a group row's does the sidebar's. The search keeps an inset.
     let list = floating(div())
@@ -851,7 +859,6 @@ pub fn dropdown_list_sized(
         .flex()
         .flex_col()
         .w(width)
-        .mt(len(space::SPACE_1))
         .occlude()
         .child(crate::shell::menu::mark_open(&dismiss))
         .on_mouse_down_out(move |_, window, cx| dismiss(window, cx))
@@ -861,16 +868,29 @@ pub fn dropdown_list_sized(
                 .id((id, 1_usize))
                 .flex()
                 .flex_col()
-                .max_h(px(akyba_design::size::ROW * 7.) + px(2.))
+                .max_h(tallest)
                 .overflow_y_scroll()
                 .child(menu_list().children(rows)),
-        );
+        )
+        .child(crate::shell::menu::measure_hung(id));
+    let (point, anchor) = if up {
+        (div().absolute().bottom_full(), gpui_kit::Anchor::BottomLeft)
+    } else {
+        (div().absolute().top_full(), gpui_kit::Anchor::TopLeft)
+    };
+    // The gap from its field, on whichever side it hangs (a margin is lost on a list standing up).
+    let list = div().map(|gap| if up { gap.pb(len(space::SPACE_1)) } else { gap.pt(len(space::SPACE_1)) }).child(list);
     div()
         .absolute()
-        .top_full()
+        .top_0()
         .left_0()
+        .size_full()
+        .child(crate::shell::menu::measure_button(id))
         .child(
-            gpui_kit::deferred(gpui_kit::anchored().snap_to_window_with_margin(px(8.)).child(list)).with_priority(10),
+            point.left_0().child(
+                gpui_kit::deferred(gpui_kit::anchored().anchor(anchor).snap_to_window_with_margin(px(8.)).child(list))
+                    .with_priority(10),
+            ),
         )
         .into_any_element()
 }
@@ -1594,6 +1614,8 @@ fn dialog_frame(
         .font_weight(theme::text_weight())
         .gap(len(space::SPACE_3))
         .p(len(space::SPACE_5))
+        // What hangs in it (a dropdown's list) stays inside it: its edges noted before its content.
+        .child(crate::shell::menu::frame_start())
         .child(surface(line::control(), dialog_surface(), 1.))
         .child(
             div()
@@ -1603,7 +1625,8 @@ fn dialog_frame(
                 .child(div().text_scale(text::SUBTITLE).font_weight(theme::name_weight()).child(title.into()))
                 .children(close),
         )
-        .child(content);
+        .child(content)
+        .child(crate::shell::menu::frame_end());
     // gpui-kit's frame stays, bare: its padding, fill and edge give way to Akyba's.
     dialog
         .close_button(false)
