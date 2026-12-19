@@ -128,6 +128,7 @@ impl SettingsView {
                 |settings, minutes| settings.phone_quiet_minutes = minutes,
             ),
         )
+        .icon("moon")
         .under("Notifications")
     }
 
