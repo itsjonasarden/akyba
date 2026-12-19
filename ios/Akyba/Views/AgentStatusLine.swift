@@ -118,10 +118,12 @@ struct SubagentSummary: View {
             AkybaIcon(name: "bot", size: IconSize.inline)
                 .foregroundStyle(tint)
             VStack(alignment: .leading, spacing: 4) {
+                // One line, cut at its end as the line under it is, so every card stands as tall.
                 Text(agent.description.isEmpty ? agent.type : agent.description)
                     .textStyle(.body)
                     .foregroundStyle(theme.palette.ink.color)
-                    .lineLimit(2)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 HStack(spacing: Spacing.between) {
                     if !agent.type.isEmpty, !agent.description.isEmpty {
                         Text(agent.type)
