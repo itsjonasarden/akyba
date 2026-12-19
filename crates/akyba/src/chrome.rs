@@ -824,18 +824,18 @@ pub fn dropdown_list_sized(
 ) -> AnyElement {
     // Esc closes the list alone, not the dialog it's drawn over.
     let dismiss: crate::shell::menu::Close = std::rc::Rc::new(dismiss);
+    // No padding of its own: its rows meet edge to edge and one under another, so a row's fill
+    // runs the list's full width, as a group row's does the sidebar's. The search keeps an inset.
     let list = floating(div())
         .id(id)
         .flex()
         .flex_col()
-        .gap(len(space::SPACE_1))
         .w(width)
         .mt(len(space::SPACE_1))
-        .p(len(space::SPACE_1))
         .occlude()
         .child(crate::shell::menu::mark_open(&dismiss))
         .on_mouse_down_out(move |_, window, cx| dismiss(window, cx))
-        .children(search)
+        .children(search.map(|search| div().p(len(space::SPACE_1)).child(search)))
         .child(
             div()
                 .id((id, 1_usize))
@@ -910,7 +910,7 @@ pub fn field_list(
         .into_any_element()
 }
 
-/// A value in a dropdown's list, the chosen one checked and outlined as the line you're on.
+/// A value in a dropdown's list, the chosen one checked and filled as a picked group is.
 pub fn dropdown_row(
     id: impl Into<ElementId>,
     value: impl Into<SharedString>,
@@ -926,11 +926,20 @@ pub fn dropdown_row_with(
     value: impl Into<SharedString>,
     chosen: bool,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    track_item(id, chosen)
+    let row = div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
         .justify_start()
         .gap(len(space::SPACE_2))
-        .px(len(space::SPACE_2))
-        .font_weight(FontWeight::NORMAL)
+        .h(len(CONTROL_HEIGHT))
+        // The list has no padding, so the row keeps the words where the list's inset put them.
+        .px(len(space::SPACE_1) + len(space::SPACE_2))
+        .cursor_pointer()
+        .text_scale(text::LABEL)
+        .font_weight(FontWeight::NORMAL);
+    picked_fill(row, chosen)
         // A row's name, never quieter: that would read as one that can't be picked.
         .text_color(row_name(chosen))
         // The check's column is there on every line, so the words line up whichever is chosen.
@@ -1817,6 +1826,12 @@ pub fn group_list(header: impl IntoElement, rows: Option<Vec<gpui_kit::Stateful<
     }))
 }
 
+/// A line you pick from a list (a group, a dropdown's value, a day): no stroke, a fill under the
+/// pointer and a stronger one while it's picked, as the sidebar's groups are.
+pub fn picked_fill(item: gpui_kit::Stateful<gpui_kit::Div>, picked: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
+    if picked { item.bg(theme::fill_pressed()) } else { item.hover(|s| s.bg(theme::fill_hover())) }
+}
+
 /// The room the `index`th of `count` group rows takes on above and below its own: the first row
 /// the gap under the Groups header, the last the gap over the line under the list (`GROUP_REACH`).
 pub fn group_row_ends(index: usize, count: usize) -> (Pixels, Pixels) {
@@ -1844,7 +1859,7 @@ pub fn group_row(
         .cursor_pointer()
         .text_scale(text::LABEL)
         .font_weight(theme::weight(text::LABEL))
-        .map(|row| if selected { row.bg(theme::fill_pressed()) } else { row.hover(|s| s.bg(theme::fill_hover())) })
+        .map(|row| picked_fill(row, selected))
         .text_color(row_name(selected))
 }
 
