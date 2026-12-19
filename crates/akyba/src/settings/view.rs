@@ -735,13 +735,13 @@ impl SettingsView {
             Row::new(
                 Section::Editor,
                 "Format on save",
-                "Saving a file runs the project's own formatter on it (oxfmt, Prettier, Biome or rustfmt), only when the project has a config for one and has it installed.",
+                "Only when the project has its formatter set up.",
                 self.switch("format-on-save", settings.format_on_save, |settings, on| settings.format_on_save = on),
             ),
             Row::new(
                 Section::Editor,
                 "Tab width",
-                "How many columns Tab indents by. The project's formatter has the last word when it saves.",
+                "",
                 self.choice(
                     "tab-size",
                     &[("2 spaces", 2), ("4 spaces", 4), ("8 spaces", 8)],
@@ -754,25 +754,25 @@ impl SettingsView {
             Row::new(
                 Section::Editor,
                 "Wrap long lines",
-                "Lines longer than the panel wrap onto the next row instead of running off to the right.",
+                "",
                 self.switch("soft-wrap", editor.soft_wrap, |settings, on| settings.editor.soft_wrap = on),
             ),
             Row::new(
                 Section::Editor,
                 "Line numbers",
-                "Numbers down the left edge of a file.",
+                "",
                 self.switch("line-numbers", editor.line_numbers, |settings, on| settings.editor.line_numbers = on),
             ),
             Row::new(
                 Section::Editor,
                 "Indent guides",
-                "A faint line down each level of indentation.",
+                "",
                 self.switch("indent-guides", editor.indent_guides, |settings, on| settings.editor.indent_guides = on),
             ),
             Row::new(
                 Section::Editor,
                 "Show whitespace",
-                "Spaces and tabs as faint dots and arrows.",
+                "",
                 self.switch("show-whitespace", editor.show_whitespace, |settings, on| {
                     settings.editor.show_whitespace = on;
                 }),
