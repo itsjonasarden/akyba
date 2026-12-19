@@ -431,9 +431,22 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Repo {
-        let command = cx.new(|cx| InputState::new(window, cx).default_value(settings.ticket_command));
-        let codex_command = cx.new(|cx| InputState::new(window, cx).default_value(settings.codex_command));
-        let antigravity_command = cx.new(|cx| InputState::new(window, cx).default_value(settings.antigravity_command));
+        // An example in each, for while it's empty: one that gives the agent a first message.
+        let command = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("claude -n {issue} \"/start {issue}\"")
+                .default_value(settings.ticket_command)
+        });
+        let codex_command = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("codex \"Work on {issue}: {title}\"")
+                .default_value(settings.codex_command)
+        });
+        let antigravity_command = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("agy -i \"Work on {issue}: {title}\"")
+                .default_value(settings.antigravity_command)
+        });
         // A box that wraps and grows, so the whole message shows.
         let pull_request_message = cx.new(|cx| {
             gpui_kit::component::input::TextareaState::new(window, cx)
@@ -1334,13 +1347,14 @@ impl SettingsView {
                 Section::Repos,
                 // A tracker called "GitHub Issues" says issues already.
                 format!("Only this repository's {} issues", name.trim_end_matches(" Issues")),
-                "An issue from another repository can't start work here, so the repository shows its own. Off shows every issue assigned to you.",
+                "",
                 chrome::switch("scope-this-repo", !scope.everywhere, {
                     let (workspace, project, scope) = (self.workspace.clone(), project.to_path_buf(), scope.clone());
                     move |on: &bool, _, cx| {
                         let scope = Scope { everywhere: !*on, ..scope.clone() };
                         let project = project.clone();
-                        let _ = workspace.update(cx, |workspace, cx| workspace.set_ticket_scope(project, kind, scope, cx));
+                        let _ =
+                            workspace.update(cx, |workspace, cx| workspace.set_ticket_scope(project, kind, scope, cx));
                     }
                 }),
             ));
@@ -1362,8 +1376,8 @@ impl SettingsView {
             rows.push(
                 Row::new(
                     Section::Repos,
-                    format!("{name}: keep to these {groups}"),
-                    "With none chosen, everything assigned to you shows.",
+                    format!("{name}: only these {groups}"),
+                    "None chosen shows everything assigned to you.",
                     div().flex().flex_wrap().gap(len(space::SPACE_1)).children(chips),
                 )
                 .wide(),
@@ -1372,8 +1386,8 @@ impl SettingsView {
         if connected.has_sprints() {
             rows.push(Row::new(
                 Section::Repos,
-                format!("{name}: open {} only", connected.sprint_name()),
-                format!("Only what's in a {} running now.", connected.sprint_name()),
+                format!("{name}: current {} only", connected.sprint_name()),
+                "",
                 chrome::switch(sprint_switch(kind), scope.current_only, {
                     let (workspace, project, scope) = (self.workspace.clone(), project.to_path_buf(), scope.clone());
                     move |on: &bool, _, cx| {
@@ -1566,7 +1580,7 @@ impl SettingsView {
             rows.push(Row::new(
                 Section::Repos,
                 "Forget this repository",
-                "Its settings are removed and it leaves your recent repositories; its files stay.",
+                "",
                 chrome::danger_button(SharedString::from(format!("forget-repository-{index}")), "Forget")
                     .on_click(move |_, window, cx| forget(window, cx)),
             ));
@@ -1598,35 +1612,30 @@ impl SettingsView {
         inside.extend([
             Row::new(
                 Section::Repos,
-                "Starting Claude Code on an issue",
-                "Runs in the new pane. {issue} becomes the issue's id (ABC-123), {title} its title. To have the agent start straight away, give it a first message: claude -n {issue} \"/start {issue}\". The older {ticket} works too. ⇧⌘I starts an agent on one of your issues.",
+                "Command for Claude Code on an issue",
+                "{issue} and {title} are filled in.",
                 crate::chrome::input(&repo.command),
             )
             .wide(),
             Row::new(
                 Section::Repos,
-                "Starting Codex on an issue",
-                "The same for Codex, which has no flag to name its session: codex \"Work on {issue}: {title}\".",
+                "Command for Codex on an issue",
+                "{issue} and {title} are filled in.",
                 crate::chrome::input(&repo.codex_command),
             )
             .wide(),
             Row::new(
                 Section::Repos,
-                "Starting Antigravity on an issue",
-                "The same for Antigravity: agy -i \"Work on {issue}: {title}\".",
+                "Command for Antigravity on an issue",
+                "{issue} and {title} are filled in.",
                 crate::chrome::input(&repo.antigravity_command),
             )
             .wide(),
+            Row::new(Section::Repos, "A worktree per issue", "Turn off if the command makes its own.", worktree),
             Row::new(
                 Section::Repos,
-                "A worktree per issue",
-                "Akyba makes a git worktree next to the project, on a branch named after the issue, and opens the pane there. Off when the command sets up its own.",
-                worktree,
-            ),
-            Row::new(
-                Section::Repos,
-                "When starting a pull request",
-                "The first message the agent gets, whichever agent it is. {number}, {title}, {branch} and {url} become the pull request's. Empty starts it with no message.",
+                "First message on a pull request",
+                "{number}, {title}, {branch} and {url} are filled in.",
                 gpui_kit::component::input::Textarea::new(&repo.pull_request_message),
             )
             .wide(),

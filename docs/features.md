@@ -503,7 +503,7 @@ tracker and New agent names each issue's tracker; the same key in two trackers s
 open issues, by project and issue type, the square blue while one is in progress). GitHub Issues uses the account `gh` is already signed in to (Settings and setup name it; Use turns it on, or Sign in signs it in there) and shows
 the open issues assigned to you in every repository; an issue's branch is its number and title
 (`12-filter-on-every-list-page`). Each repository can keep to its own issues in each tracker (Settings → Integrations): Jira's
-projects and only the open sprint, Linear's teams and only the open cycle, ClickUp's spaces, and on GitHub the repository's own issues, which is
+projects and only the current sprint, Linear's teams and only the current cycle, ClickUp's spaces, and on GitHub the repository's own issues, which is
 where it starts; with nothing chosen, everything assigned to you shows. Pick
 one, and Akyba opens a pane (in its own worktree if you like) and starts your agent on it. Without a
 tracker, New agent starts work you name, and the rest doesn't show up.

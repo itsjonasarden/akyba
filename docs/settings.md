@@ -43,8 +43,9 @@ panels (sidebar, editor, issues) were showing, so Akyba opens with the same ones
   a repository's name to unfold its settings: which issues it keeps to in each connected tracker,
   the commands an issue starts, one for each agent (`claude -n {issue}` and `codex` by default;
   `claude -n {issue} "/start {issue}"` sends the agent a first message, so it starts working at
-  once), the first message an agent started on a pull request gets ({number}, {title}, {branch} and
-  {url} filled in; empty sends none), and whether an issue gets its own worktree. Its last row,
+  once, and is each field's example while it's empty), the first message on a pull request
+  ({number}, {title}, {branch} and {url} filled in; empty sends none), and whether an issue gets its
+  own worktree (off when the command makes its own). Its last row,
   Forget this repository, asks first: its settings go and it leaves your recent repositories; its
   files aren't touched.
 - **Terminal**: using Option as Meta (Option+B jumps a word back in the shell) instead of typing the
