@@ -17,7 +17,7 @@
         margin: 0;
         width: 640px;
         height: 440px;
-        background: #0b0c0e;
+        background: #09090a;
         overflow: hidden;
         font-family:
           'Oxanium',
@@ -32,16 +32,17 @@
   </head>
   <body>
     <svg width="640" height="440" viewBox="0 0 640 440">
-      <!-- A thin frame round each item, top right corner cut, and under each name a mid-grey tag. -->
-      <g fill="none" stroke="#2c3036" stroke-width="2">
-        <path d="M90 60 H232 L250 78 V250 H90 Z" />
-        <path d="M390 60 H532 L550 78 V250 H390 Z" />
-        <path d="M225 286 H403 L415 298 V424 H225 Z" />
+      <!-- Each item on a card as the app draws one: square, the surface's grey, a 1pt edge of white
+           at the edge tone (16%) on the ground; under each name a square mid-grey tag. -->
+      <g fill="#101011" stroke="#ffffff" stroke-opacity="0.16" stroke-width="1">
+        <rect x="90.5" y="60.5" width="159" height="189" />
+        <rect x="390.5" y="60.5" width="159" height="189" />
+        <rect x="225.5" y="286.5" width="189" height="137" />
       </g>
-      <g fill="#6f737a">
-        <path d="M120 189 H212 L220 197 V217 H120 Z" />
-        <path d="M420 189 H512 L520 197 V217 H420 Z" />
-        <path d="M240 391 H392 L400 399 V419 H240 Z" />
+      <g fill="#707070">
+        <rect x="120" y="189" width="100" height="28" />
+        <rect x="420" y="189" width="100" height="28" />
+        <rect x="240" y="391" width="160" height="28" />
       </g>
       <!-- Drag from one to the other. -->
       <path d="M272 150 H352" stroke="#3d9bff" stroke-width="3" />
@@ -50,7 +51,7 @@
         x="320"
         y="186"
         text-anchor="middle"
-        fill="#9aa0a8"
+        fill="#8c8c8c"
         font-size="13"
         font-weight="500"
         letter-spacing="0.4"
