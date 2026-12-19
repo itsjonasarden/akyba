@@ -976,16 +976,40 @@ pub fn dropdown_row_with(
 pub struct Choice {
     pub label: SharedString,
     pub agent: Option<akyba_core::agents::Agent>,
+    /// The section it's listed under in a long list (a model's family): a label over the first
+    /// value of each.
+    pub section: Option<SharedString>,
 }
 
 impl Choice {
     pub fn new(label: impl Into<SharedString>) -> Self {
-        Self { label: label.into(), agent: None }
+        Self { label: label.into(), agent: None, section: None }
     }
 
     pub fn agent(agent: akyba_core::agents::Agent) -> Self {
-        Self { label: agent.name().into(), agent: Some(agent) }
+        Self { label: agent.name().into(), agent: Some(agent), section: None }
     }
+
+    /// The same, listed under `section`.
+    #[must_use]
+    pub fn in_section(self, section: impl Into<SharedString>) -> Self {
+        Self { section: Some(section.into()), ..self }
+    }
+}
+
+/// A section's label in a choice's list: small faint words over its first value, lined up with
+/// the values' words (past the column their check sits in), as a menu labels its sections.
+fn choice_section(words: SharedString) -> AnyElement {
+    div()
+        .flex_none()
+        .pl(len(space::SPACE_1 + space::SPACE_2 + icon::SM + space::SPACE_2))
+        .pr(len(space::SPACE_1 + space::SPACE_2))
+        .pt(len(space::SPACE_2))
+        .pb(len(space::SPACE_0))
+        .text_scale(text::META)
+        .text_color(theme::color(color::INK_FAINT))
+        .child(words)
+        .into_any_element()
 }
 
 /// The open choice, and the one a click outside just closed with when.
@@ -1039,9 +1063,15 @@ pub fn choice(
     let rows = values
         .iter()
         .enumerate()
-        .map(|(index, value)| {
+        .flat_map(|(index, value)| {
             let pick = pick.clone();
-            dropdown_row_with(
+            // A section's label over the first of its values.
+            let starts = value
+                .section
+                .as_ref()
+                .filter(|section| index == 0 || values[index - 1].section.as_ref() != Some(*section));
+            let label = starts.cloned().map(choice_section);
+            let row = dropdown_row_with(
                 ElementId::NamedInteger(id.clone(), index as u64),
                 mark(value.agent, color::INK),
                 value.label.clone(),
@@ -1052,7 +1082,8 @@ pub fn choice(
                 pick(index, window, cx);
                 window.refresh();
             })
-            .into_any_element()
+            .into_any_element();
+            label.into_iter().chain([row])
         })
         .collect();
     let closed = id.clone();

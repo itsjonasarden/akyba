@@ -1369,8 +1369,9 @@ impl RoutinesView {
         })
     }
 
-    /// The model the agent starts on, as a dropdown: its default, then the agent's own models
-    /// (`akyba_core::agents::models`). One saved that the list no longer has stays, by its id.
+    /// The model the agent starts on, as a dropdown: its default, then the agent's own models with
+    /// their versions, newest first under each family (`akyba_core::agents::models`). One saved
+    /// that the list no longer has stays, by its id.
     fn render_models(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut models = self
             .models
@@ -1381,13 +1382,18 @@ impl RoutinesView {
         if let Some(saved) = &self.form.model
             && !models.iter().any(|model| model.id == *saved)
         {
+            // Right under the default, outside the families: the list doesn't have it any more.
             let name = models::name_of(&models, saved);
-            models.push(models::Model { id: saved.clone(), name });
+            models.insert(0, models::Model { id: saved.clone(), name, family: String::new() });
         }
         let ids: Vec<Option<String>> =
             std::iter::once(None).chain(models.iter().map(|model| Some(model.id.clone()))).collect();
         let values: Vec<chrome::Choice> = std::iter::once(chrome::Choice::new("Agent's default"))
-            .chain(models.into_iter().map(|model| chrome::Choice::new(model.name)))
+            // Each under its family, when the agent's list is long enough to need them.
+            .chain(models.into_iter().map(|model| {
+                let choice = chrome::Choice::new(model.name);
+                if model.family.is_empty() { choice } else { choice.in_section(model.family) }
+            }))
             .collect();
         let chosen = ids.iter().position(|id| *id == self.form.model).unwrap_or(0);
         let view = cx.weak_entity();
