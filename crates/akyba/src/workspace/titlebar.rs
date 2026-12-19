@@ -204,8 +204,9 @@ impl Workspace {
     }
 
     /// Automations, beside New agent: their way in from the window. While runs did something since
-    /// it was last opened, it carries the square of the one that matters most, as a pane's agent
-    /// would show it (failed red, waiting for you or missed orange, at work blue, finished green),
+    /// it was last opened, it carries a small filled square in the colour of the one that matters
+    /// most, over the icon's corner (failed red, waiting for you or missed orange, at work blue,
+    /// finished green),
     /// and its tooltip says which and when. Opening Automations clears it.
     pub(super) fn render_automations_button(cx: &mut Context<Self>) -> impl IntoElement {
         let news = crate::agents::routines_view::news();
@@ -218,13 +219,17 @@ impl Workspace {
             .relative()
             .size(len(titlebar_control()))
             .tooltip(chrome::tip_saying_for(tip, ShowRoutines))
-            .children(news.map(|news| {
-                // In the button's top right corner, clear of the icon.
+            .children(news.and_then(|news| chrome::run_mark(news.state.mark())).map(|mark| {
+                // Over the icon's top right corner, parted from it by a hairline in the title bar's
+                // colour: the 12 icon sits 10 in from the button's corner, so the mark and its
+                // ring, 8 square, sit 6 in to centre on the icon's corner.
                 div()
                     .absolute()
-                    .top(len(space::SPACE_0))
-                    .right(len(space::SPACE_0))
-                    .child(chrome::state_mark(news.state.mark()))
+                    .top(len(space::SPACE_2))
+                    .right(len(space::SPACE_2))
+                    .p(px(1.)) // off-scale: the ring is one pixel, as an edge is.
+                    .bg(theme::color(color::GROUND))
+                    .child(mark)
             }))
             .on_click(cx.listener(|this, _, window, cx| {
                 let folder = this.focused_checkout(cx);

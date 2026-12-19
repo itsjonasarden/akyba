@@ -338,6 +338,14 @@ pub fn state_mark(state: AgentState) -> gpui_kit::Div {
     }
 }
 
+/// What became of an automation's run, as a small square filled in its state's colour: on the
+/// title bar's Automations button and beside a run's time. Filled whatever the state, since an
+/// outlined square that small reads as a checkbox; none for a run with nothing to tell (idle).
+pub fn run_mark(state: AgentState) -> Option<gpui_kit::Div> {
+    let news = !matches!(state, AgentState::Idle | AgentState::Shell);
+    news.then(|| pill(div().flex_none().size(px(akyba_design::size::DOT))).bg(state_color(state)))
+}
+
 /// A surface, laid under an element's children: `fill` inside a `width` edge of `edge` (no edge
 /// at 0), square as the theme draws every corner. A layer of its own rather than the element's
 /// border, so the edge sits inside the element's padding and takes no room from what it holds.

@@ -1455,7 +1455,13 @@ impl RoutinesView {
                             .items_center()
                             .gap(len(space::SPACE_2))
                             .text_color(theme::color(color::INK_BODY))
-                            .child(chrome::state_mark(run.state().mark()))
+                            // A slot as wide as the mark, so the words line up with or without one.
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(akyba_design::size::DOT))
+                                    .children(chrome::run_mark(run.state().mark())),
+                            )
                             .child(run.state().words()),
                     )
                     .children(action),
@@ -1526,7 +1532,7 @@ fn last_run<'a>(book: Option<&'a Book>, id: &str) -> Option<&'a Run> {
 }
 
 /// A run's time and its state's square, at the end of its automation's line: the time faint, as a
-/// list's times are, the square as a pane's agent would show it.
+/// list's times are, the square filled in its state's colour (none when there's nothing to tell).
 fn last_run_mark(run: &Run) -> gpui_kit::Div {
     let now = crate::git::worktrees_view::now();
     div()
@@ -1539,7 +1545,7 @@ fn last_run_mark(run: &Run) -> gpui_kit::Div {
                 .text_color(theme::color(color::INK_FAINT))
                 .child(routines::short_local_label(run.ran.unwrap_or(run.due), now)),
         )
-        .child(chrome::state_mark(run.state().mark()))
+        .children(chrome::run_mark(run.state().mark()))
 }
 
 /// A line of the list on the left: the sidebar's group row (`chrome::group_row`), so it has the
