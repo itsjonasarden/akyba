@@ -536,7 +536,7 @@ impl Setup {
                 .pt(len(space::SPACE_2))
                 .text_scale(text::META)
                 .text_color(theme::color(color::INK_MUTED))
-                .child(crate::shell::tour::words("You can connect one later in {Settings > Integrations}.")),
+                .child(crate::shell::tour::words("Or later, in {Settings > Integrations}.")),
         )
         .into_any_element()
     }
