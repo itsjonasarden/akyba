@@ -381,7 +381,7 @@ impl Workspace {
             .find(|(_, workspace)| cx.entity() == *workspace)
             .map(|(window, _)| crate::phone::pane_id(window, tab))
             .unwrap_or_default();
-        let (name, notify) = (self.tab_name(tab, cx), self.settings.notifications);
+        let (name, notify) = (self.tab_name(tab, cx), self.settings.notify_needs_you);
         let gathered = &mut cx.default_global::<Moves>().gathered;
         // One that moved on again before anyone was told is told of once, with where it is now.
         if let Some((_, _, before)) = gathered.iter_mut().find(|(_, known, _)| *known == pane) {

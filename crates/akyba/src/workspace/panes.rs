@@ -553,7 +553,7 @@ impl Workspace {
                 // Once per change: Claude repeats its report while it waits, and a notification
                 // posted again pops back in, so banners would jump with every report.
                 let fresh = shown.is_some_and(|state| self.called.entry(tab).or_default().heard(state));
-                if fresh && !window.is_window_active() && self.settings.notifications {
+                if fresh && !window.is_window_active() && shown.is_some_and(|state| self.settings.notifies(state)) {
                     self.notify_about(tab, cx);
                 }
                 // The sound chosen in Settings → General, when an agent starts waiting for you.

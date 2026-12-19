@@ -581,36 +581,6 @@ impl SettingsView {
             ),
             Row::new(
                 Section::General,
-                "Notifications",
-                "When an agent needs you or finishes while Akyba is in the background, macOS shows a notification. Only in Akyba.app.",
-                self.switch("notifications", settings.notifications, |settings, on| settings.notifications = on),
-            ),
-            Row::new(
-                Section::General,
-                "Sound",
-                "Plays when an agent starts waiting for you and you're not looking at it.",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(len(space::SPACE_1))
-                    .child(
-                        chrome::icon_button("play-sound", "volume-2", true).tooltip(chrome::tip("Play it")).on_click(
-                            move |_, _, _| {
-                                if let Some(name) = SOUNDS[sound].1 {
-                                    play_sound(name);
-                                }
-                            },
-                        ),
-                    )
-                    .child(self.choice(
-                        "needs-you-sound",
-                        &SOUNDS.iter().enumerate().map(|(index, (label, _))| (*label, index)).collect::<Vec<_>>(),
-                        sound,
-                        |settings, index| settings.needs_you_sound = SOUNDS[index].1.map(str::to_owned),
-                    )),
-            ),
-            Row::new(
-                Section::General,
                 "Dock badge",
                 "Akyba's Dock icon says how many agents need you.",
                 self.switch("dock-badge", settings.dock_badge, |settings, on| settings.dock_badge = on),
@@ -648,6 +618,51 @@ impl SettingsView {
                 chrome::button("check-updates", "Check now", false)
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::CheckForUpdates), cx)),
             ),
+            // Last, under their own heading: the iPhone's two switches, in the same words. macOS
+            // delivers notifications only to the installed app, so the first says so.
+            Row::new(
+                Section::General,
+                "When an agent needs you",
+                "Only in the installed app.",
+                self.switch("notify-needs-you", settings.notify_needs_you, |settings, on| {
+                    settings.notify_needs_you = on
+                }),
+            )
+            .under("Notifications"),
+            Row::new(
+                Section::General,
+                "When it's your turn",
+                "",
+                self.switch("notify-your-turn", settings.notify_your_turn, |settings, on| {
+                    settings.notify_your_turn = on
+                }),
+            )
+            .under("Notifications"),
+            Row::new(
+                Section::General,
+                "Sound",
+                "Plays when an agent starts waiting for you and you're not looking at it.",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(len(space::SPACE_1))
+                    .child(
+                        chrome::icon_button("play-sound", "volume-2", true).tooltip(chrome::tip("Play it")).on_click(
+                            move |_, _, _| {
+                                if let Some(name) = SOUNDS[sound].1 {
+                                    play_sound(name);
+                                }
+                            },
+                        ),
+                    )
+                    .child(self.choice(
+                        "needs-you-sound",
+                        &SOUNDS.iter().enumerate().map(|(index, (label, _))| (*label, index)).collect::<Vec<_>>(),
+                        sound,
+                        |settings, index| settings.needs_you_sound = SOUNDS[index].1.map(str::to_owned),
+                    )),
+            )
+            .under("Notifications"),
         ]
     }
 

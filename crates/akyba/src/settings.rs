@@ -26,8 +26,13 @@ pub struct Settings {
     pub rename_sessions_from_commands: bool,
     /// Saving a file runs the project's own formatter on it, when the project has one.
     pub format_on_save: bool,
-    /// A notification when an agent needs you or finishes while Akyba is in the background.
-    pub notifications: bool,
+    /// A notification when an agent needs you (or its turn failed) while Akyba is in the background.
+    pub notify_needs_you: bool,
+    /// A notification when an agent finishes its turn while Akyba is in the background.
+    pub notify_your_turn: bool,
+    /// The one switch both kinds had before they were split: read once into the two.
+    #[serde(skip_serializing)]
+    notifications: Option<bool>,
     /// Akyba's item in the menu bar, with how many agents are waiting for you.
     pub menu_bar: bool,
     /// Akyba opens when you log in to the Mac.
@@ -339,7 +344,9 @@ impl Default for Settings {
             name_tabs_after_sessions: true,
             rename_sessions_from_commands: true,
             format_on_save: true,
-            notifications: true,
+            notify_needs_you: true,
+            notify_your_turn: true,
+            notifications: None,
             menu_bar: true,
             open_at_login: false,
             reopen_panes: true,
@@ -445,6 +452,11 @@ pub fn load() -> Settings {
 
 /// Settings written by an older Akyba, in today's terms.
 fn upgrade(mut settings: Settings) -> Settings {
+    // Before needs-you and your-turn notifications were apart: both follow the one switch.
+    if let Some(on) = settings.notifications.take() {
+        settings.notify_needs_you = on;
+        settings.notify_your_turn = on;
+    }
     // Before several trackers: the one chosen becomes the list, and None an empty one.
     if let Some(kind) = settings.tracker.take()
         && settings.trackers.is_none()
@@ -463,6 +475,17 @@ fn upgrade(mut settings: Settings) -> Settings {
 }
 
 impl Settings {
+    /// Whether macOS is to tell of an agent that's come to `state`, by the switch for its kind
+    /// (Settings → General): needing you, its turn failing among them, or its turn done.
+    pub fn notifies(&self, state: akyba_core::agents::state::AgentState) -> bool {
+        use akyba_core::agents::state::AgentState;
+        match state {
+            AgentState::NeedsYou | AgentState::Error => self.notify_needs_you,
+            AgentState::YourTurn => self.notify_your_turn,
+            AgentState::Shell | AgentState::Idle | AgentState::Working => false,
+        }
+    }
+
     /// How `project` starts agents on tickets.
     pub fn project(&self, project: &Path) -> ProjectSettings {
         self.projects.get(project).cloned().unwrap_or_default()
@@ -581,6 +604,26 @@ mod tests {
         // draws in the default (akyba-design's an_unknown_theme_is_the_default_one).
         let chosen: Settings = serde_json::from_str(r#"{"theme": "saturn"}"#).expect("loads");
         assert!(!akyba_design::THEMES.iter().any(|theme| theme.id == chosen.theme));
+    }
+
+    #[test]
+    fn the_one_notifications_switch_becomes_both() {
+        use akyba_core::agents::state::AgentState;
+        let read = |json: &str| upgrade(serde_json::from_str::<Settings>(json).expect("reads"));
+        let off = read(r#"{"notifications": false}"#);
+        assert!(!off.notify_needs_you && !off.notify_your_turn, "off stays off for both");
+        let on = read(r#"{"notifications": true, "notify_your_turn": false}"#);
+        assert!(on.notify_needs_you && on.notify_your_turn, "the old switch decides both");
+        let fresh = read("{}");
+        assert!(fresh.notify_needs_you && fresh.notify_your_turn);
+        assert!(!serde_json::to_string(&off).expect("saves").contains("\"notifications\""));
+        let only_needs_you = read(r#"{"notify_your_turn": false}"#);
+        assert!(only_needs_you.notifies(AgentState::NeedsYou));
+        assert!(only_needs_you.notifies(AgentState::Error), "a failed turn needs you too");
+        assert!(!only_needs_you.notifies(AgentState::YourTurn));
+        assert!(!fresh.notifies(AgentState::Working));
+        let only_your_turn = read(r#"{"notify_needs_you": false}"#);
+        assert!(only_your_turn.notifies(AgentState::YourTurn) && !only_your_turn.notifies(AgentState::NeedsYou));
     }
 
     #[test]

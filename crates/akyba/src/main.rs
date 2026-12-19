@@ -268,7 +268,8 @@ fn main() {
         machines::init(cx);
         workspace::apply_app_settings(&settings::load(), cx);
         // A first run asks in setup's Permissions, when it can say why.
-        if settings::load().notifications
+        let wanted = settings::load();
+        if (wanted.notify_needs_you || wanted.notify_your_turn)
             && !spike::is_automated()
             && shell::onboarding::first_run() == akyba_core::onboarding::Plan::Nothing
         {

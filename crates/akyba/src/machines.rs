@@ -664,13 +664,14 @@ fn heard(key: u64, message: FromMac, cx: &mut App) {
 }
 
 /// A macOS notification for each of the other Mac's panes that newly needs the person, named
-/// with the Mac, while Akyba is in the background and notifications are on: as for this Mac's.
+/// with the Mac, while Akyba is in the background and its kind's notifications are on: as for this Mac's.
 fn tell_person(key: u64, calls: &[(String, AgentState)], cx: &App) {
-    if calls.is_empty() || cx.active_window().is_some() || !settings::load().notifications {
+    let settings = settings::load();
+    if calls.is_empty() || cx.active_window().is_some() {
         return;
     }
     let Some(machine) = machine(key, cx) else { return };
-    for (id, state) in calls {
+    for (id, state) in calls.iter().filter(|(_, state)| settings.notifies(*state)) {
         let Some(pane) = machine.panes.iter().find(|pane| pane.id == *id) else { continue };
         let on = &machine.saved.name;
         let (title, fallback, sound) = match state {
