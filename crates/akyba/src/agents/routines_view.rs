@@ -228,9 +228,6 @@ fn often_words(every: Option<u32>) -> String {
     }
 }
 
-/// The schedule's dropdown: wide enough for "Every 6 hours", with the time field beside it.
-const SCHEDULE_WIDTH: f32 = 148.;
-
 actions!(automations, [PauseAutomation, DuplicateAutomation, OpenLastRun, DeleteAutomation]);
 
 /// What the right side shows: an automation, by its id, or one being drafted.
@@ -998,7 +995,7 @@ impl RoutinesView {
                 if draft { format!("First run: {label}") } else { format!("Next: {label}") }
             })
         };
-        rows = rows.child(slab("Schedule", Some(next), self.render_schedule(cx), true));
+        rows = rows.child(wrapping_slab("Schedule", Some(next), self.render_schedule(cx)));
         let view = cx.weak_entity();
         rows = rows.child(slab(
             "Run in a fresh worktree",
@@ -1354,29 +1351,46 @@ impl RoutinesView {
         let view = cx.weak_entity();
         let chosen = often.iter().position(|every| *every == self.form.every).unwrap_or(0);
         let words: Vec<chrome::Choice> = often.iter().map(|every| chrome::Choice::new(often_words(*every))).collect();
-        let how = chrome::choice("automation-often", &words, chosen, Some(px(SCHEDULE_WIDTH)), move |index, _, cx| {
+        // The dropdown as wide as its longest choice: its words, then its padding, gap and chevron
+        // (`chrome::dropdown`), and 4 to spare, as the words' measure runs a little under what
+        // they take drawn and a word cut to an ellipsis would hide the choice.
+        let weight = theme::weight(text::LABEL);
+        let longest = words
+            .iter()
+            .map(|word| chrome::text_width(&word.label, text::LABEL, weight, cx))
+            .fold(px(0.), gpui_kit::Pixels::max);
+        let width = longest + len(space::SPACE_3 * 2. + space::SPACE_2 + icon::SM + space::SPACE_1);
+        let how = chrome::choice("automation-often", &words, chosen, Some(width), move |index, _, cx| {
             let every = often[index];
             let _ = view.update(cx, |this, cx| this.set(|form| form.every = every, cx));
         });
+        // A time field just wide enough for "00:00": its words inset 8 a side, as the name's are,
+        // and room for the caret.
+        let time = chrome::text_width("00:00", text::LABEL, weight, cx) + len(space::SPACE_3 * 2. + space::SPACE_0);
+        let field =
+            |state: &Entity<InputState>| div().flex_none().w(time).child(chrome::input(state).px(len(space::SPACE_2)));
+        // Days, how often and the times in one line, wrapping only when even that line alone
+        // is wider than the slab.
         div()
             .flex()
+            .flex_none()
             .flex_wrap()
             .items_center()
-            .justify_between()
             .gap(len(space::SPACE_3))
             .child(days)
+            .child(how)
             .child(
                 div()
                     .flex()
+                    .flex_none()
                     .items_center()
                     .gap(len(space::SPACE_2))
-                    .child(how)
-                    .child(div().w(px(72.)).child(chrome::input(&self.at)))
+                    .child(field(&self.at))
                     // Every few hours, within a window: from its time to this one (empty: midnight).
                     .when(self.form.every.is_some(), |times| {
                         times
                             .child(div().text_scale(text::LABEL).text_color(theme::color(color::INK_MUTED)).child("to"))
-                            .child(div().w(px(72.)).child(chrome::input(&self.until)))
+                            .child(field(&self.until))
                     }),
             )
             .into_any_element()
@@ -1584,7 +1598,42 @@ fn mac_header(name: String) -> gpui_kit::Div {
 /// A setting on the right, as Settings draws its rows: its title (and a line under it) on the left
 /// and its control on the right, or under them when `wide`.
 fn slab(title: &'static str, detail: Option<String>, control: AnyElement, wide: bool) -> AnyElement {
-    let words = chrome::slab_words()
+    let words = slab_title(title, detail);
+    let line = chrome::slab(false);
+    if wide {
+        line.flex().flex_col().gap(len(space::SPACE_2)).child(words).child(control).into_any_element()
+    } else {
+        line.flex()
+            .items_center()
+            .justify_between()
+            .gap(len(space::SPACE_6))
+            .child(words)
+            .child(control)
+            .into_any_element()
+    }
+}
+
+/// A slab whose controls sit on its right in one line, as the others' do, and wrap under its
+/// words, on their left edge, when the dialog is too narrow for both: never clipped.
+fn wrapping_slab(title: &'static str, detail: Option<String>, control: AnyElement) -> AnyElement {
+    // The words keep their own width (no basis of 0), so the controls go under them rather than
+    // squeezing them, and grow into what's left so the controls end on the right.
+    let words = slab_title(title, detail).flex_none().flex_grow(1.);
+    chrome::slab(false)
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap_x(len(space::SPACE_6))
+        .gap_y(len(space::SPACE_3))
+        .child(words)
+        .child(control)
+        .into_any_element()
+}
+
+/// A slab's title, and the line under it when there is one.
+fn slab_title(title: &'static str, detail: Option<String>) -> gpui_kit::Div {
+    chrome::slab_words()
         .child(
             div()
                 .text_scale(text::LABEL)
@@ -1598,19 +1647,7 @@ fn slab(title: &'static str, detail: Option<String>, control: AnyElement, wide: 
                 .line_height(px(text::META.line_height))
                 .text_color(theme::color(color::INK_MUTED))
                 .child(detail)
-        }));
-    let line = chrome::slab(false);
-    if wide {
-        line.flex().flex_col().gap(len(space::SPACE_2)).child(words).child(control).into_any_element()
-    } else {
-        line.flex()
-            .items_center()
-            .justify_between()
-            .gap(len(space::SPACE_6))
-            .child(words)
-            .child(control)
-            .into_any_element()
-    }
+        }))
 }
 
 /// Words that do something, quiet until the pointer is on them.

@@ -287,7 +287,7 @@ pub fn digit_width(style: akyba_design::TextStyle, cx: &App) -> Pixels {
 }
 
 /// How wide `words` are in the theme's face at `style`'s size and `weight`.
-pub fn text_width(words: &'static str, style: akyba_design::TextStyle, weight: FontWeight, cx: &App) -> Pixels {
+pub fn text_width(words: &str, style: akyba_design::TextStyle, weight: FontWeight, cx: &App) -> Pixels {
     let run = gpui_kit::TextRun {
         len: words.len(),
         font: gpui_kit::Font { weight, ..gpui_kit::font(look().sans) },
