@@ -34,20 +34,56 @@ const EVERY: Duration = Duration::from_secs(30);
 /// One change to the book at a time: the loop and the list both write it.
 static BOOK: Mutex<()> = Mutex::new(());
 
-/// Whether an automation that's on missed its last run, as the book last read said: the title
-/// bar's Automations button carries a dot then.
-static MISSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// What runs did since Automations was last opened, as the book last read said: the title bar's
+/// Automations button carries its square then (`Book::news`).
+static NEWS: Mutex<Option<routines::News>> = Mutex::new(None);
 
-/// Whether an automation that's on missed its last run.
-pub fn missed() -> bool {
-    MISSED.load(std::sync::atomic::Ordering::Relaxed)
+/// How each run's agent was last heard to be doing, by the run's automation and time: a pane
+/// reports its state again and again, and the book is written only when it changes.
+static HEARD: Mutex<Vec<(String, i64, routines::Outcome)>> = Mutex::new(Vec::new());
+
+/// What runs did since Automations was last opened, the one that matters most.
+pub fn news() -> Option<routines::News> {
+    NEWS.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
-fn note_missed(book: &Book) {
-    let missed = book.routines.iter().filter(|routine| routine.on).any(|routine| {
-        book.runs.iter().rev().find(|run| run.routine == routine.id).is_some_and(|run| run.ran.is_none())
-    });
-    MISSED.store(missed, std::sync::atomic::Ordering::Relaxed);
+fn note_news(book: &Book) {
+    *NEWS.lock().unwrap_or_else(PoisonError::into_inner) = book.news();
+}
+
+/// Notes how a run's agent is doing, from its pane's state, once per change, for its line in
+/// Automations and the title bar's button. It's the pane's state, so it's the same for Claude
+/// Code, Codex and Antigravity. The pane's own notifications are untouched: this adds none.
+pub fn note_run(routine: String, due: i64, state: akyba_core::agents::state::AgentState, cx: &mut App) {
+    let Some(outcome) = routines::Outcome::of(state) else { return };
+    {
+        let mut heard = HEARD.lock().unwrap_or_else(PoisonError::into_inner);
+        if heard.iter().any(|(known, at, said)| *known == routine && *at == due && *said == outcome) {
+            return;
+        }
+        heard.retain(|(known, at, _)| !(*known == routine && *at == due));
+        heard.push((routine.clone(), due, outcome));
+        // Only the latest runs' are worth keeping.
+        let extra = heard.len().saturating_sub(64);
+        heard.drain(..extra);
+    }
+    let now = crate::git::worktrees_view::now();
+    cx.spawn(async move |cx| {
+        cx.background_spawn(async move { change_book(|book| book.note_outcome(&routine, due, outcome, now)) }).await;
+        cx.update(App::refresh_windows);
+    })
+    .detach();
+}
+
+/// Notes that a run's pane closed: a run still at work or waiting is closed, one that finished or
+/// failed stays so.
+pub fn run_closed(routine: String, due: i64, cx: &mut App) {
+    let now = crate::git::worktrees_view::now();
+    cx.spawn(async move |cx| {
+        cx.background_spawn(async move { change_book(|book| book.closed(&routine, due, now)) }).await;
+        cx.update(App::refresh_windows);
+    })
+    .detach();
 }
 
 fn book_file() -> Option<PathBuf> {
@@ -58,7 +94,7 @@ fn book_file() -> Option<PathBuf> {
 pub fn read_book() -> Book {
     let _held = BOOK.lock().unwrap_or_else(PoisonError::into_inner);
     let book = book_file().map(|file| Book::load(&file)).unwrap_or_default();
-    note_missed(&book);
+    note_news(&book);
     book
 }
 
@@ -69,16 +105,22 @@ pub fn change_book<T>(change: impl FnOnce(&mut Book) -> T) -> Option<T> {
     let mut book = Book::load(&file);
     let result = change(&mut book);
     let _ = book.save(&file);
-    note_missed(&book);
+    note_news(&book);
     Some(result)
 }
 
 /// Starts looking at the schedule, for as long as Akyba runs. Automated runs don't, unless
 /// `AKYBA_ROUTINES=1` asks.
 pub fn start(cx: &mut App) {
-    // Whether one was missed while Akyba was closed, for the title bar, at once.
+    // What runs did while Akyba was closed (missed ones), for the title bar, at once. Runs left at
+    // work or waiting when it quit are closed: their panes are gone.
     cx.spawn(async move |cx| {
-        cx.background_spawn(async { read_book() }).await;
+        cx.background_spawn(async {
+            if read_book().has_open_runs() {
+                change_book(|book| book.close_open_runs(crate::git::worktrees_view::now()));
+            }
+        })
+        .await;
         cx.update(App::refresh_windows);
     })
     .detach();
@@ -138,7 +180,7 @@ pub fn run_routine(routine: Routine, due: i64, cx: &mut App) -> Option<(AnyWindo
             if started {
                 book.started(&routine.id, due, now);
             } else {
-                book.runs.push(Run { routine: routine.id.clone(), due, ran: None, session: None, worktree: None });
+                book.runs.push(Run::missed(&routine.id, due));
             }
         })
     })
@@ -655,8 +697,8 @@ impl RoutinesView {
     }
 
     /// A line of the list on the left, drawn as the sidebar draws a group: the agent's mark, the
-    /// name ("paused" after it while it's off), "missed" at its end while its last run was, and
-    /// under the pointer its ⋯ over that. Its schedule and repository are in its tooltip.
+    /// name ("paused" after it while it's off), its last run's time and state square at its end, and
+    /// under the pointer its ⋯ over those. Its schedule and repository are in its tooltip.
     fn render_item(
         &self,
         index: usize,
@@ -665,7 +707,7 @@ impl RoutinesView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let selected = self.on == on && self.selected == Some(Selected::Automation(routine.id.clone()));
-        let missed = routine.on && last_run(Some(book), &routine.id).is_some_and(|run| run.ran.is_none());
+        let last = last_run(Some(book), &routine.id).cloned();
         let id = routine.id.clone();
         let line_id = on.map_or(index, |key| index + 1000 * usize::try_from(key % 1000).unwrap_or(0) + 1000);
         let hover = SharedString::from(format!("automation-line-{line_id}"));
@@ -688,7 +730,7 @@ impl RoutinesView {
                     .items_center()
                     .group_hover(hover, gpui_kit::Styled::invisible)
                     .when(open, gpui_kit::Styled::invisible)
-                    .children(missed.then(|| signal_words("missed", color::ORANGE))),
+                    .children(last.map(|run| last_run_mark(&run))),
             )
             .child(more)
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -1340,7 +1382,8 @@ impl RoutinesView {
             .into_any_element()
     }
 
-    /// The automation's own runs, newest first: when, how it went, and its pane while it's open.
+    /// The automation's own runs, newest first: when, how it went (its square and words: running,
+    /// finished, needs you, failed, missed, closed), and its pane while it's open.
     fn render_runs(&self, routine: &Routine, cx: &mut Context<Self>) -> AnyElement {
         let runs: Vec<Run> = self
             .book_here()
@@ -1366,10 +1409,6 @@ impl RoutinesView {
         }
         for (index, run) in runs.into_iter().enumerate() {
             let pane = workspace.as_ref().and_then(|workspace| workspace.read(cx).pane_of_run(&routine.id, run.due));
-            let (what, ink) = match run.ran {
-                Some(_) => ("Ran", color::INK_BODY),
-                None => ("Missed: Akyba wasn't open", color::ORANGE),
-            };
             let action = match (pane, &run.session) {
                 (Some(tab), _) => {
                     let workspace = self.workspace.clone();
@@ -1405,7 +1444,17 @@ impl RoutinesView {
                             .text_color(theme::color(color::INK_MUTED))
                             .child(routines::local_label(run.due)),
                     )
-                    .child(signal_words(what, ink).flex_1())
+                    // What became of it: its state's square, then its words in ink.
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .gap(len(space::SPACE_2))
+                            .text_color(theme::color(color::INK_BODY))
+                            .child(chrome::state_mark(run.state().mark()))
+                            .child(run.state().words()),
+                    )
                     .children(action),
             );
         }
@@ -1473,17 +1522,21 @@ fn last_run<'a>(book: Option<&'a Book>, id: &str) -> Option<&'a Run> {
     book?.runs.iter().rev().find(|run| run.routine == id)
 }
 
-/// Words in their colour. A missed run's orange is taken by the words in dark; in light they stay ink
-/// with an orange mark before them, as the machine card's levels have.
-fn signal_words(words: &'static str, ink: akyba_design::Token) -> gpui_kit::Div {
-    let marked = ink == color::ORANGE && theme::marks_only();
+/// A run's time and its state's square, at the end of its automation's line: the time faint, as a
+/// list's times are, the square as a pane's agent would show it.
+fn last_run_mark(run: &Run) -> gpui_kit::Div {
+    let now = crate::git::worktrees_view::now();
     div()
         .flex()
         .items_center()
-        .gap(len(space::SPACE_1))
-        .text_color(theme::color(if marked { color::INK } else { ink }))
-        .when(marked, |line| line.child(div().flex_none().size(px(6.)).bg(theme::color(ink))))
-        .child(words)
+        .gap(len(space::SPACE_2))
+        .child(
+            div()
+                .text_scale(text::META)
+                .text_color(theme::color(color::INK_FAINT))
+                .child(routines::short_local_label(run.ran.unwrap_or(run.due), now)),
+        )
+        .child(chrome::state_mark(run.state().mark()))
 }
 
 /// A line of the list on the left: the sidebar's group row (`chrome::group_row`), so it has the
@@ -1569,6 +1622,14 @@ fn folder_name(path: &Path) -> String {
 /// Opens Automations; new ones run in `folder` to begin with, and `repos` are the repositories to
 /// pick from.
 pub fn open(workspace: WeakEntity<Workspace>, folder: PathBuf, repos: Vec<PathBuf>, window: &mut Window, cx: &mut App) {
+    // Opening it sees what the runs did: the title bar's button loses its square until more happens.
+    *NEWS.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    let seen = crate::git::worktrees_view::now();
+    cx.spawn(async move |cx| {
+        cx.background_spawn(async move { change_book(|book| book.seen = seen) }).await;
+        cx.update(App::refresh_windows);
+    })
+    .detach();
     let view = cx.new(|cx| RoutinesView::new(workspace, folder, repos, window, cx));
     window.open_dialog(cx, move |dialog, _, _| {
         chrome::dialog(dialog, "Automations", akyba_design::size::DIALOG_LARGE, view.clone())

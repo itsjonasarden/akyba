@@ -49,11 +49,20 @@ pub fn tip_for<A: Action + Clone>(
     text: &'static str,
     action: A,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    tip_saying_for(text, action)
+}
+
+/// `tip_for` in words made at run time (what the automations did, on their button).
+pub fn tip_saying_for<A: Action + Clone>(
+    words: impl Into<SharedString>,
+    action: A,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let words = words.into();
     move |window, cx| {
         if crate::shell::menu::is_open(window) {
             return no_tip(cx);
         }
-        Tooltip::new(text).action(&action, None).build(window, cx)
+        Tooltip::new(words.clone()).action(&action, None).build(window, cx)
     }
 }
 

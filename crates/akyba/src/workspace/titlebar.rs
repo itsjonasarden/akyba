@@ -203,29 +203,29 @@ impl Workspace {
             )
     }
 
-    /// Automations, beside New agent: their way in from the window, with an orange dot while one
-    /// that's on missed its last run (Akyba wasn't open), as the dialog's list says "missed".
+    /// Automations, beside New agent: their way in from the window. While runs did something since
+    /// it was last opened, it carries the square of the one that matters most, as a pane's agent
+    /// would show it (failed red, waiting for you or missed orange, at work blue, finished green),
+    /// and its tooltip says which and when. Opening Automations clears it.
     pub(super) fn render_automations_button(cx: &mut Context<Self>) -> impl IntoElement {
-        let missed = crate::agents::routines_view::missed();
+        let news = crate::agents::routines_view::news();
+        let now = crate::git::worktrees_view::now();
+        let tip = news.as_ref().map_or_else(
+            || "Automations".to_owned(),
+            |news| news.words(|at| akyba_core::agents::routines::short_local_label(at, now)),
+        );
         chrome::icon_button("automations", "calendar-clock", true)
             .relative()
             .size(len(titlebar_control()))
-            .tooltip(chrome::tip_for(
-                if missed { "Automations: one missed its last run" } else { "Automations" },
-                ShowRoutines,
-            ))
-            .when(missed, |button| {
-                button.child(
-                    chrome::pill(
-                        div()
-                            .absolute()
-                            .top(len(space::SPACE_1))
-                            .right(len(space::SPACE_1))
-                            .size(px(akyba_design::size::DOT)),
-                    )
-                    .bg(state_color(AgentState::NeedsYou)),
-                )
-            })
+            .tooltip(chrome::tip_saying_for(tip, ShowRoutines))
+            .children(news.map(|news| {
+                // In the button's top right corner, clear of the icon.
+                div()
+                    .absolute()
+                    .top(len(space::SPACE_0))
+                    .right(len(space::SPACE_0))
+                    .child(chrome::state_mark(news.state.mark()))
+            }))
             .on_click(cx.listener(|this, _, window, cx| {
                 let folder = this.focused_checkout(cx);
                 let repos = this.repos().to_vec();

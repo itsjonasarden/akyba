@@ -414,6 +414,194 @@ pub struct Run {
     /// The Claude session it started, once known, to resume.
     #[serde(default)]
     pub session: Option<String>,
+    /// How it's going, as its pane's agent last said; none for a run from before Akyba kept it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<Outcome>,
+    /// When `outcome` last changed, in seconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<i64>,
+}
+
+/// How a run that started is going, from its pane's agent: the same for every agent, since it's
+/// read from the pane's state (Claude Code's and Antigravity's hooks, Codex's turns and title).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Outcome {
+    /// Its agent is at work, or about to start.
+    Running,
+    /// Its agent finished its turn.
+    Finished,
+    /// Its agent waits for you: a question or a permission.
+    NeedsYou,
+    /// Its agent stopped on an error.
+    Failed,
+    /// Its pane closed, or Akyba quit, while its agent was at work or waiting.
+    Closed,
+}
+
+impl Outcome {
+    /// What a pane's state says of its run; nothing for a state that changes nothing (idle: a
+    /// finished turn that's been looked at, or a shell).
+    #[must_use]
+    pub fn of(state: crate::agents::state::AgentState) -> Option<Self> {
+        use crate::agents::state::AgentState;
+        match state {
+            AgentState::Working => Some(Self::Running),
+            AgentState::YourTurn => Some(Self::Finished),
+            AgentState::NeedsYou => Some(Self::NeedsYou),
+            AgentState::Error => Some(Self::Failed),
+            AgentState::Idle | AgentState::Shell => None,
+        }
+    }
+}
+
+/// What became of a run, as the list, its runs and the title bar's button show it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunState {
+    /// Its time passed while Akyba was closed.
+    Missed,
+    /// It started; nothing was heard of it since (a run from before Akyba kept how it went).
+    Ran,
+    Running,
+    Finished,
+    NeedsYou,
+    Failed,
+    Closed,
+}
+
+impl RunState {
+    /// The agent state whose square shows it, so a run looks as a pane would: at work blue, finished
+    /// green, waiting for you (or missed, to run by hand) orange, failed red, the rest idle.
+    #[must_use]
+    pub fn mark(self) -> crate::agents::state::AgentState {
+        use crate::agents::state::AgentState;
+        match self {
+            Self::Running => AgentState::Working,
+            Self::Finished => AgentState::YourTurn,
+            Self::NeedsYou | Self::Missed => AgentState::NeedsYou,
+            Self::Failed => AgentState::Error,
+            Self::Ran | Self::Closed => AgentState::Idle,
+        }
+    }
+
+    /// Its words in a run's line: "Finished", "Missed: Akyba wasn't open".
+    #[must_use]
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Missed => "Missed: Akyba wasn't open",
+            Self::Ran => "Ran",
+            Self::Running => "Running",
+            Self::Finished => "Finished",
+            Self::NeedsYou => "Needs you",
+            Self::Failed => "Failed",
+            Self::Closed => "Closed before it finished",
+        }
+    }
+
+    /// How much it matters on the title bar's button, most first; `None` for what isn't news.
+    fn weight(self) -> Option<u8> {
+        match self {
+            Self::Failed => Some(4),
+            Self::NeedsYou | Self::Missed => Some(3),
+            Self::Running => Some(2),
+            Self::Finished => Some(1),
+            Self::Ran | Self::Closed => None,
+        }
+    }
+}
+
+impl Run {
+    /// A run whose time passed with nothing started.
+    #[must_use]
+    pub fn missed(routine: &str, due: i64) -> Self {
+        Self {
+            routine: routine.to_owned(),
+            due,
+            ran: None,
+            session: None,
+            worktree: None,
+            outcome: None,
+            changed: None,
+        }
+    }
+
+    /// What became of it.
+    #[must_use]
+    pub fn state(&self) -> RunState {
+        match (self.ran, self.outcome) {
+            (None, _) => RunState::Missed,
+            (Some(_), None) => RunState::Ran,
+            (Some(_), Some(Outcome::Running)) => RunState::Running,
+            (Some(_), Some(Outcome::Finished)) => RunState::Finished,
+            (Some(_), Some(Outcome::NeedsYou)) => RunState::NeedsYou,
+            (Some(_), Some(Outcome::Failed)) => RunState::Failed,
+            (Some(_), Some(Outcome::Closed)) => RunState::Closed,
+        }
+    }
+
+    /// When it last did something: its outcome's change, else its start, else its time.
+    #[must_use]
+    pub fn when(&self) -> i64 {
+        self.changed.or(self.ran).unwrap_or(self.due)
+    }
+}
+
+/// The run that matters most of those that did something since Automations was last opened, for
+/// the title bar's button: its automation's name, what became of it and when, and how many other
+/// runs did something too.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct News {
+    pub name: String,
+    pub state: RunState,
+    pub when: i64,
+    pub others: usize,
+}
+
+impl News {
+    /// The button's tooltip: "Dependency update finished at 09:00", with ", and 2 more" when other
+    /// runs did something too. `time` writes a moment as the Mac's clock shows it.
+    #[must_use]
+    pub fn words(&self, time: impl Fn(i64) -> String) -> String {
+        let (name, at) = (&self.name, time(self.when));
+        let what = match self.state {
+            RunState::Running => format!("{name} is running, since {at}"),
+            RunState::Finished => format!("{name} finished at {at}"),
+            RunState::NeedsYou => format!("{name} needs you, since {at}"),
+            RunState::Failed => format!("{name} failed at {at}"),
+            RunState::Missed => format!("{name} missed its run at {at}: Akyba wasn't open"),
+            RunState::Ran | RunState::Closed => format!("{name} ran at {at}"),
+        };
+        match self.others {
+            0 => what,
+            others => format!("{what}, and {others} more"),
+        }
+    }
+}
+
+/// A moment for a short line, as the clock in `now`'s zone shows it: "09:00" today, "Mon 09:00"
+/// within the week before, "Mon 12 Oct" before that.
+#[must_use]
+pub fn short_label<Tz: TimeZone>(at: &DateTime<Tz>, now: &DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let days = now.date_naive().signed_duration_since(at.date_naive()).num_days();
+    let format = match days {
+        0 => "%H:%M",
+        1..=6 => "%a %H:%M",
+        _ => "%a %-d %b",
+    };
+    at.format(format).to_string()
+}
+
+/// `short_label` on this Mac's clock, for seconds since 1970.
+#[must_use]
+pub fn short_local_label(seconds: i64, now: i64) -> String {
+    let local = |seconds| DateTime::from_timestamp(seconds, 0).map(|at| at.with_timezone(&chrono::Local));
+    match (local(seconds), local(now)) {
+        (Some(at), Some(now)) => short_label(&at, &now),
+        _ => String::new(),
+    }
 }
 
 /// The routines and their runs.
@@ -427,6 +615,10 @@ pub struct Book {
     /// When what was due was last looked at; runs due after it haven't been seen yet.
     #[serde(default)]
     pub checked: i64,
+    /// When Automations was last opened: what runs did before it has been seen, and the title
+    /// bar's button shows only what came after.
+    #[serde(default)]
+    pub seen: i64,
 }
 
 impl Book {
@@ -476,7 +668,7 @@ impl Book {
                 if index + 1 == times.len() && now_seconds - due <= GRACE {
                     start.push((routine.id.clone(), due));
                 } else {
-                    self.runs.push(Run { routine: routine.id.clone(), due, ran: None, session: None, worktree: None });
+                    self.runs.push(Run::missed(&routine.id, due));
                 }
             }
         }
@@ -484,10 +676,76 @@ impl Book {
         start
     }
 
-    /// Writes down that a routine started, for its time `due`, at `now`.
+    /// Writes down that a routine started, for its time `due`, at `now`: running, until its
+    /// pane's agent says otherwise.
     pub fn started(&mut self, routine: &str, due: i64, now: i64) {
-        self.runs.push(Run { routine: routine.to_owned(), due, ran: Some(now), session: None, worktree: None });
+        self.runs.push(Run {
+            ran: Some(now),
+            outcome: Some(Outcome::Running),
+            changed: Some(now),
+            ..Run::missed(routine, due)
+        });
         self.trim();
+    }
+
+    /// Notes how the run of `routine` due at `due` is going, at `now`. Answers whether that
+    /// changed anything.
+    pub fn note_outcome(&mut self, routine: &str, due: i64, outcome: Outcome, now: i64) -> bool {
+        let Some(run) = self.runs.iter_mut().rev().find(|run| run.routine == routine && run.due == due) else {
+            return false;
+        };
+        if run.ran.is_none() || run.outcome == Some(outcome) {
+            return false;
+        }
+        run.outcome = Some(outcome);
+        run.changed = Some(now);
+        true
+    }
+
+    /// Notes that the run of `routine` due at `due` lost its pane at `now`: closed, unless its
+    /// agent had finished or failed.
+    pub fn closed(&mut self, routine: &str, due: i64, now: i64) {
+        let open = self
+            .runs
+            .iter()
+            .rev()
+            .find(|run| run.routine == routine && run.due == due)
+            .is_some_and(|run| matches!(run.outcome, Some(Outcome::Running | Outcome::NeedsYou)));
+        if open {
+            self.note_outcome(routine, due, Outcome::Closed, now);
+        }
+    }
+
+    /// Whether a run was left at work or waiting when Akyba last quit.
+    #[must_use]
+    pub fn has_open_runs(&self) -> bool {
+        self.runs.iter().any(|run| matches!(run.outcome, Some(Outcome::Running | Outcome::NeedsYou)))
+    }
+
+    /// Closes the runs left at work or waiting when Akyba last quit, at `now`: their panes are
+    /// gone, and nothing will say how they end.
+    pub fn close_open_runs(&mut self, now: i64) {
+        for run in &mut self.runs {
+            if matches!(run.outcome, Some(Outcome::Running | Outcome::NeedsYou)) {
+                run.outcome = Some(Outcome::Closed);
+                run.changed = Some(now);
+            }
+        }
+    }
+
+    /// What the title bar's button shows: the run that did something since `seen` that matters
+    /// most (failed, then waiting for you or missed, then at work, then finished; the newest of
+    /// those), with how many others did something. Runs of automations since deleted don't count.
+    #[must_use]
+    pub fn news(&self) -> Option<News> {
+        let fresh: Vec<(&Run, &Routine, u8)> = self
+            .runs
+            .iter()
+            .filter(|run| run.when() > self.seen)
+            .filter_map(|run| Some((run, self.routine(&run.routine)?, run.state().weight()?)))
+            .collect();
+        let (run, routine, _) = fresh.iter().max_by_key(|(run, _, weight)| (*weight, run.when()))?;
+        Some(News { name: routine.name.clone(), state: run.state(), when: run.when(), others: fresh.len() - 1 })
     }
 
     /// Ties the run of `routine` due at `due` to the Claude session it started.
@@ -848,6 +1106,93 @@ mod tests {
             book.runs.last().and_then(|run| run.session.as_deref()),
             Some("0b6f7c2e-1a2b-4c3d-9e8f-001122334455")
         );
+    }
+
+    #[test]
+    fn a_run_goes_as_its_pane_says_and_closes_with_it() {
+        use crate::agents::state::AgentState;
+        let mut book = Book::default();
+        book.routines.push(routine("deps", Schedule::daily("09:00")));
+        book.started("deps", 900, 905);
+        let state = |book: &Book| book.runs.last().map(Run::state);
+        assert_eq!(state(&book), Some(RunState::Running));
+        // Each agent's pane says the same states, so this holds for all three.
+        assert!(book.note_outcome("deps", 900, Outcome::NeedsYou, 960));
+        assert_eq!(state(&book), Some(RunState::NeedsYou));
+        assert!(!book.note_outcome("deps", 900, Outcome::NeedsYou, 990));
+        assert_eq!(book.runs.last().and_then(|run| run.changed), Some(960));
+        assert_eq!(Outcome::of(AgentState::YourTurn), Some(Outcome::Finished));
+        assert_eq!(Outcome::of(AgentState::Idle), None);
+        assert!(book.note_outcome("deps", 900, Outcome::Finished, 1000));
+        // Closing a finished run's pane leaves it finished; one at work is closed.
+        book.closed("deps", 900, 1100);
+        assert_eq!(state(&book), Some(RunState::Finished));
+        book.started("deps", 2000, 2001);
+        book.closed("deps", 2000, 2100);
+        assert_eq!(state(&book), Some(RunState::Closed));
+        // A missed run has no outcome to note.
+        book.runs.push(Run::missed("deps", 3000));
+        assert!(!book.note_outcome("deps", 3000, Outcome::Running, 3001));
+        // A run from before outcomes were kept reads as one that ran.
+        let old: Run = serde_json::from_str(r#"{"routine":"deps","due":1,"ran":2}"#).expect("a run");
+        assert_eq!(old.state(), RunState::Ran);
+        // Left at work when Akyba quit: closed when it starts again.
+        book.started("deps", 4000, 4001);
+        assert!(book.has_open_runs());
+        book.close_open_runs(5000);
+        assert!(!book.has_open_runs());
+        assert_eq!(state(&book), Some(RunState::Closed));
+    }
+
+    #[test]
+    fn the_button_shows_what_matters_most_since_automations_was_opened() {
+        let mut book = Book::default();
+        book.routines
+            .push(Routine { name: "Dependency update".to_owned(), ..routine("deps", Schedule::daily("09:00")) });
+        book.routines.push(Routine { name: "Test sweep".to_owned(), ..routine("tests", Schedule::daily("10:00")) });
+        assert_eq!(book.news(), None);
+        book.started("deps", 900, 900);
+        book.note_outcome("deps", 900, Outcome::Finished, 1000);
+        let news = book.news().expect("news");
+        assert_eq!(
+            (news.name.as_str(), news.state, news.when, news.others),
+            ("Dependency update", RunState::Finished, 1000, 0)
+        );
+        assert_eq!(news.words(|at| format!("@{at}")), "Dependency update finished at @1000");
+        // One at work matters more than one that finished.
+        book.started("tests", 1100, 1100);
+        let news = book.news().expect("news");
+        assert_eq!((news.name.as_str(), news.state, news.others), ("Test sweep", RunState::Running, 1));
+        assert_eq!(news.words(|at| format!("@{at}")), "Test sweep is running, since @1100, and 1 more");
+        // One that failed, more than either.
+        book.note_outcome("deps", 900, Outcome::Failed, 1200);
+        assert_eq!(book.news().map(|news| news.state), Some(RunState::Failed));
+        // Opening Automations clears it; what happens after shows again.
+        book.seen = 1300;
+        assert_eq!(book.news(), None);
+        book.note_outcome("tests", 1100, Outcome::NeedsYou, 1400);
+        assert_eq!(book.news().map(|news| (news.state, news.others)), Some((RunState::NeedsYou, 0)));
+        // A missed run waits for you too, to run by hand; a closed one isn't news.
+        book.seen = 1500;
+        book.runs.push(Run::missed("deps", 1600));
+        assert_eq!(
+            book.news().map(|news| news.words(|at| format!("@{at}"))).as_deref(),
+            Some("Dependency update missed its run at @1600: Akyba wasn't open")
+        );
+        book.seen = 1700;
+        book.started("tests", 1800, 1800);
+        book.closed("tests", 1800, 1900);
+        assert_eq!(book.news(), None);
+        assert_eq!(RunState::Missed.mark(), crate::agents::state::AgentState::NeedsYou);
+        assert_eq!(RunState::Finished.mark(), crate::agents::state::AgentState::YourTurn);
+    }
+
+    #[test]
+    fn a_short_label_says_the_day_only_when_it_isnt_today() {
+        let now = at("2026-10-21T15:00:00+02:00");
+        assert_eq!(short_label(&at("2026-10-21T09:00:00+02:00"), &now), "09:00");
+        assert_eq!(short_label(&at("2026-10-19T09:00:00+02:00"), &now), "Mon 09:00");
+        assert_eq!(short_label(&at("2026-10-12T09:00:00+02:00"), &now), "Mon 12 Oct");
     }
 
     #[test]

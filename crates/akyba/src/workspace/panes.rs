@@ -529,6 +529,13 @@ impl Workspace {
         match event {
             TerminalViewEvent::Exited => self.forget(tab, window, cx),
             TerminalViewEvent::StateChanged => {
+                // An automation's run: how its agent is doing, for Automations and its title-bar
+                // button. Its notifications are the pane's own, below; this adds none.
+                if let (Some((routine, due, ..)), Some(view)) = (self.routine_tabs.get(&tab), self.terminals.get(&tab))
+                {
+                    let (routine, due, state) = (routine.clone(), *due, view.read(cx).state);
+                    crate::agents::routines_view::note_run(routine, due, state, cx);
+                }
                 if self.heard_of_limit(tab, cx) {
                     return cx.notify();
                 }
@@ -783,8 +790,12 @@ impl Workspace {
         self.started.remove(&tab);
         self.started_at.remove(&tab);
         self.program_checked.remove(&tab);
-        if let Some((_, _, _, Some((dir, base)))) = self.routine_tabs.remove(&tab) {
-            crate::agents::routines_view::tidy(dir, base, cx);
+        if let Some((routine, due, _, fresh)) = self.routine_tabs.remove(&tab) {
+            // A run whose pane closes while its agent works or waits is closed, not finished.
+            crate::agents::routines_view::run_closed(routine, due, cx);
+            if let Some((dir, base)) = fresh {
+                crate::agents::routines_view::tidy(dir, base, cx);
+            }
         }
         self.teams.remove(&tab);
         self.links.remove(&tab);
