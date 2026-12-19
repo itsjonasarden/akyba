@@ -12,8 +12,8 @@ use akyba_core::grid::layout::TabId;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
-    App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
-    Styled as _, WeakEntity, Window, div, px,
+    App, InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+    WeakEntity, Window, div, px,
 };
 
 use crate::chrome;
@@ -128,7 +128,7 @@ fn render_row(workspace: &WeakEntity<Workspace>, row: Row) -> impl IntoElement {
                         // split the name from where it works.
                         .line_height(px(text::LABEL.line_height))
                         .child(
-                            div().font_weight(FontWeight::MEDIUM).text_color(chrome::row_name(false)).child(row.name),
+                            div().font_weight(theme::name_weight()).text_color(chrome::row_name(false)).child(row.name),
                         )
                         .children(what.map(|what| div().text_color(theme::color(color::INK_MUTED)).child(what))),
                 )

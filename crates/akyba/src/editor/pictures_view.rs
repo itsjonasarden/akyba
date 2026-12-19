@@ -12,8 +12,8 @@ use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::{
-    AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px,
 };
 
 use crate::chrome;
@@ -258,7 +258,7 @@ impl Render for PicturesView {
                 div()
                     .flex()
                     .items_center()
-                    .child(div().flex_1().text_scale(text::LABEL).font_weight(FontWeight::MEDIUM).child("Sets"))
+                    .child(div().flex_1().text_scale(text::LABEL).font_weight(theme::name_weight()).child("Sets"))
                     .child(chrome::button("open-pictures", "Open folder", false).on_click(move |_, _, _| {
                         let _ = std::fs::create_dir_all(&root);
                         let _ = std::process::Command::new("open").arg(&root).spawn();

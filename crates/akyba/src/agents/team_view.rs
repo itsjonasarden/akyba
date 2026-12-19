@@ -7,7 +7,7 @@ use akyba_core::grid::layout::TabId;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
-    App, AppContext as _, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    App, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
 };
 
@@ -58,7 +58,7 @@ impl Render for TeamView {
                     .rounded(theme::corner(radius::RADIUS_XS))
                     .bg(theme::fill_control())
                     .text_scale(text::META)
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(theme::name_weight())
                     .text_color(theme::color(color::INK))
                     .child(if lead { format!("{} (lead)", member.name) } else { member.name.clone() }),
             );
@@ -132,7 +132,7 @@ fn message_row(message: &Message) -> impl IntoElement {
                 .text_scale(text::META)
                 .child(
                     div()
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(theme::name_weight())
                         .text_color(theme::color(color::INK))
                         .child(format!("{} → {}", message.from, message.to)),
                 )
@@ -155,7 +155,7 @@ fn heading(text: &str) -> impl IntoElement {
         .pb(len(space::SPACE_1))
         .px(len(space::SPACE_2))
         .text_scale(text::MICRO)
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(theme::name_weight())
         .text_color(theme::color(color::INK_FAINT))
         .child(text.to_uppercase())
 }

@@ -437,7 +437,7 @@ impl Workspace {
             .rounded(theme::corner(radius::RADIUS_SM))
             .cursor_pointer()
             .text_scale(text::META)
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(crate::theme::name_weight())
             .text_color(theme::color(color::INK_MUTED))
             .hover(|s| s.bg(theme::fill_hover()))
             .when(self.open_menu == Some(which), |chip| chip.bg(theme::fill_pressed()))

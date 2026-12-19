@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use akyba_design::{color, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
-    AppContext as _, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
 };
 
@@ -179,7 +179,7 @@ impl CleanupView {
                         div()
                             .truncate()
                             .text_scale(text::BODY)
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(theme::name_weight())
                             .text_color(chrome::row_name(false))
                             .child(folder_name(&path)),
                     )

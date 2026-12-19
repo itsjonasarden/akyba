@@ -7,9 +7,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use akyba_core::git::graph::{self as git_graph, Commit, Row, Span};
 use akyba_design::{color, radius, space};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Bounds, Context, EventEmitter, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathBuilder, Pixels, Render, StatefulInteractiveElement as _, Styled as _, Window,
-    canvas, div, fill, point, prelude::FluentBuilder as _, px, size, uniform_list,
+    AnyElement, App, AppContext as _, Bounds, Context, EventEmitter, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathBuilder, Pixels, Render, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
+    fill, point, prelude::FluentBuilder as _, px, size, uniform_list,
 };
 
 use crate::theme::TypeScale as _;
@@ -173,7 +173,7 @@ fn ref_chip(name: &str) -> impl IntoElement {
         .bg(if head { theme::color(color::BLUE_VIVID).opacity(0.14) } else { theme::fill_hover() })
         .font_family(akyba_design::font::MONO)
         .text_scale(text::MICRO)
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(theme::name_weight())
         .text_color(if head { theme::word(color::BLUE) } else { theme::color(color::INK_MUTED) })
         .max_w(px(220.))
         .truncate()

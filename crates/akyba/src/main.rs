@@ -59,13 +59,14 @@ pub fn read_login_path() {
 
 /// One static file per weight the design system uses: GPUI draws a variable font only at its
 /// default weight. JetBrains Mono is instanced from its variable font with fontTools; Oxanium, the
-/// interface font, is the project's own static release, unchanged (300 to 700), and one instance of
-/// its variable font at 450 for buttons (`scripts/fonts/oxanium-450.py`). Both are OFL 1.1 with no
-/// Reserved Font Name.
-const FONTS: [&[u8]; 8] = [
+/// interface font, is the project's own static release, unchanged (300 to 700), and two instances of
+/// its variable font, 350 for running text and 450 for names (`scripts/fonts/oxanium-instance.py`).
+/// Both are OFL 1.1 with no Reserved Font Name.
+const FONTS: [&[u8]; 9] = [
     include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
     include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf"),
     include_bytes!("../assets/fonts/Oxanium-Light.ttf"),
+    include_bytes!("../assets/fonts/Oxanium-Text350.ttf"),
     include_bytes!("../assets/fonts/Oxanium-Regular.ttf"),
     include_bytes!("../assets/fonts/Oxanium-Button450.ttf"),
     include_bytes!("../assets/fonts/Oxanium-Medium.ttf"),

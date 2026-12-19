@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use akyba_design::{color, radius, space};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, ClickEvent, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    AppContext as _, ClickEvent, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
@@ -193,7 +193,7 @@ impl AppView {
                         .child(
                             div()
                                 .text_scale(text::SUBTITLE)
-                                .font_weight(FontWeight::MEDIUM)
+                                .font_weight(theme::name_weight())
                                 .text_color(theme::color(color::INK))
                                 .truncate()
                                 .child(name),
@@ -221,6 +221,8 @@ impl AppView {
             .flex()
             .flex_col()
             .font_family(akyba_design::look().sans)
+            // Every line at the text weight unless it says otherwise: GPUI would draw it at 400.
+            .font_weight(theme::text_weight())
             .track_focus(&self.focus)
             .key_context("Welcome")
             .on_action(cx.listener(|_, _: &OpenProject, window, cx| Self::pick_folder(window, cx)))

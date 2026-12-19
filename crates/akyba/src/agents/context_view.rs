@@ -11,8 +11,8 @@ use akyba_core::agents::instructions::{self, Kind, Repeat, Source};
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
-    App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
-    Styled as _, WeakEntity, Window, div, px,
+    App, InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+    WeakEntity, Window, div, px,
 };
 
 use crate::chrome;
@@ -82,7 +82,7 @@ fn heading(text: &str) -> impl IntoElement {
         .pb(len(space::SPACE_1))
         .px(len(space::SPACE_2))
         .text_scale(text::MICRO)
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(theme::name_weight())
         .text_color(theme::color(color::INK_FAINT))
         .child(text.to_uppercase())
 }

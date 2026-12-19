@@ -634,7 +634,7 @@ impl Render for Setup {
                                 div()
                                     .text_scale(text::TITLE)
                                     .line_height(px(text::TITLE.line_height))
-                                    .font_weight(FontWeight::MEDIUM)
+                                    .font_weight(theme::name_weight())
                                     .text_color(theme::color(color::INK))
                                     .child(title),
                             )
@@ -695,6 +695,7 @@ impl Setup {
             .size_full()
             .overflow_hidden()
             .font_family(akyba_design::look().sans)
+            .font_weight(theme::text_weight())
             .track_focus(&self.focus)
             .key_context("Setup")
             .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
@@ -730,7 +731,7 @@ impl Setup {
             .mt(capitals - baseline)
             .text_size(px(size))
             .line_height(line)
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(theme::name_weight())
             .whitespace_nowrap()
             .text_color(theme::color(color::INK))
             .child(
@@ -738,11 +739,11 @@ impl Setup {
                     .ml(-starts('R', FontWeight::LIGHT))
                     .child(gpui_kit::StyledText::new("Run many").with_highlights([(0.."Run ".len(), light)])),
             )
-            .child(div().ml(-starts('c', FontWeight::MEDIUM)).child("coding agents."));
+            .child(div().ml(-starts('c', theme::name_weight())).child("coding agents."));
         let lead = px(text::LEAD.line_height);
         let under = lead
             - chrome::baseline_and_caps(text::LEAD, lead, cx).0
-            - chrome::letter_edges('y', px(text::LEAD.size), FontWeight::NORMAL, cx).1;
+            - chrome::letter_edges('y', px(text::LEAD.size), theme::text_weight(), cx).1;
         let rest = div()
             .flex()
             .flex_col()

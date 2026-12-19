@@ -49,8 +49,8 @@ Every crop passes all of these before it goes to anyone; the report says which w
    value is a dropdown, never a segmented track or ◁ ▷ arrows.
 9. **Buttons with an icon are optically balanced**: the text side gets more room than the icon
    side (the icon side about 0.75-0.8 of the text side, measured on ink), the icon on the capitals.
-10. **Weights**: 400 for text, 450 for every control (the primary too: its blue sets it apart),
-    500 for names and a headline's key words, nothing above 500. Tracking and line heights come
+10. **Weights**: 350 for text, 400 for every control (the primary too: its blue sets it apart),
+    450 for names and a headline's key words, nothing above 450. Tracking and line heights come
     from the tokens, never set by hand.
 11. **Colour has a job**: blue working and the primary action, orange needs you, green your turn,
     red an error with words. Everything else is neutral. No glossy rims, glows or ornament.

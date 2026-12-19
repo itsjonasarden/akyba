@@ -6,8 +6,7 @@
 use akyba_design::{color, icon, radius, shadow, space, text, tone};
 use gpui_kit::component::input::InputState;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _, Render, Styled as _,
-    Window, div, px,
+    AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Window, div, px,
 };
 
 use crate::chrome;
@@ -533,7 +532,7 @@ impl Render for GalleryView {
                     .items_baseline()
                     .gap(len(space::SPACE_3))
                     .px(len(space::SPACE_2))
-                    .child(div().text_scale(text::TITLE).font_weight(FontWeight::MEDIUM).child(look.name))
+                    .child(div().text_scale(text::TITLE).font_weight(theme::name_weight()).child(look.name))
                     .child(
                         div().text_scale(text::META).text_color(theme::color(color::INK_MUTED)).child(look.description),
                     ),

@@ -88,8 +88,8 @@ Akyba has a design system, and the code follows it. Full rules in
   in a `chrome::track`. A component draws the version its theme asks for, so a new theme is one
   more entry in `design/tokens.json`; see the design system.
 - **Density:** controls are 28px tall (`chrome::CONTROL_HEIGHT`), cards 4px apart, padded 4px.
-  Weights 400 for text, 450 for every button, the primary one too; 500 for names and headlines' key
-  words; nothing above 500.
+  Weights 350 for text, 400 for every button, the primary one too; 450 for names and headlines' key
+  words; nothing above 450 (`theme::text_weight`, `theme::weight(text::LABEL)`, `theme::name_weight`).
 - **Icon buttons have a tooltip** saying what they do: `chrome::tip(..)`, or `chrome::tip_for(..,
 Action)` when a shortcut does the same, so the shortcut shows. A button that says what it does
   in words needs one only for its shortcut: no glyph or shortcut is drawn in a button. One tooltip per element (GPUI panics on two).

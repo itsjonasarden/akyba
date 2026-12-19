@@ -13,9 +13,9 @@ use akyba_design::{color, radius, space};
 use gpui_kit::component::diff::{Diff, DiffFile, DiffLinePosition, DiffLineRange, DiffMode, DiffState};
 use gpui_kit::component::input::{Editor, EditorState, InputEvent, InputState};
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, EntityId, EventEmitter, FontWeight, InteractiveElement as _,
-    IntoElement, MouseButton, ObjectFit, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Subscription, Task, Window, div, img, prelude::FluentBuilder as _, px,
+    AnyElement, AppContext as _, Context, Entity, EntityId, EventEmitter, InteractiveElement as _, IntoElement,
+    MouseButton, ObjectFit, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    Subscription, Task, Window, div, img, prelude::FluentBuilder as _, px,
 };
 
 use crate::chrome;
@@ -2167,7 +2167,7 @@ fn render_file_header(
                 div()
                     .flex()
                     .child(div().text_color(theme::color(color::INK_MUTED)).child(folder))
-                    .child(div().text_color(theme::color(color::INK)).font_weight(FontWeight::MEDIUM).child(name)),
+                    .child(div().text_color(theme::color(color::INK)).font_weight(theme::name_weight()).child(name)),
             ),
         )
         .child(
@@ -2465,7 +2465,7 @@ impl Render for EditorView {
                             .child(
                                 div()
                                     .text_scale(text::SUBTITLE)
-                                    .font_weight(FontWeight::MEDIUM)
+                                    .font_weight(theme::name_weight())
                                     .text_color(theme::color(color::INK))
                                     .child("No file open"),
                             )

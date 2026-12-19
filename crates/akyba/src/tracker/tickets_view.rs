@@ -9,8 +9,8 @@ use akyba_core::tracker::{self, Due, Filter, Ticket};
 use akyba_design::{color, radius, space};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
 
@@ -99,7 +99,7 @@ impl TicketsView {
                     .child(
                         div()
                             .text_scale(text::MICRO)
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(theme::name_weight())
                             .text_color(theme::color(color::INK_FAINT))
                             .child(title.to_uppercase()),
                     )
@@ -356,7 +356,7 @@ impl TicketsView {
                     .pb(len(space::SPACE_1))
                     .px(chrome::card_row_inset(space::SPACE_2))
                     .text_scale(text::MICRO)
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(theme::name_weight())
                     .text_color(theme::color(color::INK_MUTED))
                     .child(status.to_uppercase())
                     .child(div().text_color(theme::color(color::INK_FAINT)).child(group.len().to_string())),

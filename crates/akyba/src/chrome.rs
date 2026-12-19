@@ -227,7 +227,7 @@ pub fn ui_path(items: &[&str]) -> gpui_kit::Div {
             "⋯" => path.child(icon_cap("ellipsis")),
             "+" => path.child(icon_cap("plus")),
             words => path.child(
-                div().font_weight(FontWeight::MEDIUM).text_color(theme::color(color::INK)).child((*words).to_owned()),
+                div().font_weight(theme::name_weight()).text_color(theme::color(color::INK)).child((*words).to_owned()),
             ),
         };
     }
@@ -285,7 +285,7 @@ pub fn letter_start(words: &str, size: f32, font: &gpui_kit::Font, cx: &App) -> 
 /// digit, so counts line up from row to row whatever their digits, in a face whose 1 is narrower
 /// than its 3 as much as in one whose digits are one width.
 pub fn digit_width(style: akyba_design::TextStyle, cx: &App) -> Pixels {
-    digit_width_at(style, FontWeight::NORMAL, cx)
+    digit_width_at(style, theme::text_weight(), cx)
 }
 
 /// How wide `words` are in the theme's face at `style`'s size and `weight`.
@@ -473,8 +473,9 @@ pub fn raised<E: gpui_kit::Styled>(item: E, pressed: bool) -> E {
 /// usage card and dialogs stand on, a step up from the cards under it in both appearances, with a
 /// control's edge, so it reads over whatever is beneath.
 pub fn floating(element: gpui_kit::Div) -> gpui_kit::Div {
-    // A stronger edge than a panel's, since it floats.
-    element.relative().child(surface(line::control(), floating_surface(), 1.))
+    // A stronger edge than a panel's, since it floats. It's drawn out of its view's tree (over
+    // everything), so it sets the text weight its view would have given it.
+    element.relative().font_weight(theme::text_weight()).child(surface(line::control(), floating_surface(), 1.))
 }
 
 /// The one surface everything that floats is drawn on.
@@ -761,7 +762,7 @@ pub fn clear_button(field: &gpui_kit::Entity<gpui_kit::component::input::InputSt
 /// A small word after a name ("Default", "paused"): the name's own size, on its baseline, in faint
 /// ink, so it reads as part of that line. Put it in a row that aligns by baseline.
 pub fn tag(words: impl Into<SharedString>) -> gpui_kit::Div {
-    div().flex_none().font_weight(FontWeight::NORMAL).text_color(theme::color(color::INK_FAINT)).child(words.into())
+    div().flex_none().font_weight(theme::text_weight()).text_color(theme::color(color::INK_FAINT)).child(words.into())
 }
 
 /// A name with its tag after it, on one baseline.
@@ -1505,7 +1506,7 @@ pub fn headline(light: &str, bold: &str, size: f32) -> impl IntoElement {
         .line_height(px(size * 1.1))
         .text_color(theme::color(color::INK))
         .child(div().font_weight(FontWeight::LIGHT).child(light.to_owned()))
-        .child(div().font_weight(FontWeight::MEDIUM).child(bold.to_owned()))
+        .child(div().font_weight(theme::name_weight()).child(bold.to_owned()))
 }
 
 /// A dialog's own surface: solid, a step up from the cards.
@@ -1561,10 +1562,12 @@ fn dialog_frame(
     content: impl IntoElement,
 ) -> gpui_kit::component::dialog::Dialog {
     let dialog = dialog.entrance(gpui_kit::component::dialog::DialogEntrance::None).w(px(width));
+    // A dialog stands over the window's view, not in it, so it sets the text weight itself.
     let frame = div()
         .relative()
         .flex()
         .flex_col()
+        .font_weight(theme::text_weight())
         .gap(len(space::SPACE_3))
         .p(len(space::SPACE_5))
         .child(surface(line::control(), dialog_surface(), 1.))
@@ -1573,7 +1576,7 @@ fn dialog_frame(
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().text_scale(text::SUBTITLE).font_weight(FontWeight::MEDIUM).child(title.into()))
+                .child(div().text_scale(text::SUBTITLE).font_weight(theme::name_weight()).child(title.into()))
                 .children(close),
         )
         .child(content);
@@ -1714,7 +1717,7 @@ pub fn sidebar_header_tagged(
                     div()
                         .text_scale(text::SUBTITLE)
                         .line_height(px(16.))
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(theme::name_weight())
                         .text_color(theme::color(color::INK))
                         .child(name),
                 )
@@ -1887,7 +1890,7 @@ pub fn menu_line(id: impl Into<ElementId>) -> gpui_kit::Stateful<gpui_kit::Div> 
         // The list's 1px is part of the inset.
         .px(len(MENU_INSET) - px(1.))
         .text_scale(text::LABEL)
-        .font_weight(FontWeight::NORMAL)
+        .font_weight(theme::text_weight())
 }
 
 /// A section's title in a menu ("This work", "Add to group"): small faint words over its lines,

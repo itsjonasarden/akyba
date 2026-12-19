@@ -457,8 +457,9 @@ mod tests {
     fn the_type_scale_comes_from_the_tokens() {
         assert!((text::LABEL.size - 12.0).abs() < f32::EPSILON);
         // Every button a touch firmer than the words, the primary one too: its colour sets it apart.
-        assert_eq!(text::LABEL.weight, 450);
-        assert_eq!(text::ACTION.weight, 450);
+        assert_eq!(text::LABEL.weight, 400);
+        assert_eq!(text::ACTION.weight, 400);
+        const { assert!(text::BODY.weight < text::LABEL.weight && text::LABEL.weight < text::SUBTITLE.weight) };
         const { assert!(text::META.size < text::BODY.size) };
     }
 

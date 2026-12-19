@@ -14,7 +14,7 @@ use akyba_core::agents::limits::{self, Marks};
 use akyba_core::agents::usage::{self, Limit};
 use akyba_design::space;
 use gpui_kit::{
-    App, AppContext as _, Bounds, FontWeight, Global, Hsla, IntoElement, ParentElement as _, PathBuilder, Pixels,
+    App, AppContext as _, Bounds, Global, Hsla, IntoElement, ParentElement as _, PathBuilder, Pixels,
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point, px,
 };
 
@@ -588,7 +588,7 @@ pub fn card(agent: Agent, plans: &[Plan], on: Option<&str>) -> impl IntoElement 
                         .gap(len(space::SPACE_2))
                         .text_scale(text::LABEL)
                         .text_color(white(1.))
-                        .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(name))
+                        .child(div().flex_none().font_weight(crate::theme::name_weight()).child(name))
                         .children(
                             (!plan.also.is_empty())
                                 .then(|| div().flex_none().text_color(white(0.62)).child("· same login")),
@@ -636,7 +636,7 @@ pub fn limit_rows(limits: &[Limit]) -> impl IntoElement {
                                 .text_color(white(0.5))
                                 .child(format!("resets {}", resets(limit))),
                         )
-                        .child(div().font_weight(FontWeight::MEDIUM).child(format!("{:.0}%", limit.percent))),
+                        .child(div().font_weight(crate::theme::name_weight()).child(format!("{:.0}%", limit.percent))),
                 )
                 .child(limit_meter(limit.percent)),
         );

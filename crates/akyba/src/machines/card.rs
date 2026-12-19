@@ -4,7 +4,7 @@
 
 use akyba_core::phone::stats::{Level, Reading, Stats, Thermal};
 use akyba_design::{color, icon, space, text};
-use gpui_kit::{App, FontWeight, Hsla, IntoElement, ParentElement as _, Pixels, Styled as _, div, px};
+use gpui_kit::{App, Hsla, IntoElement, ParentElement as _, Pixels, Styled as _, div, px};
 
 use crate::machines::Machine;
 use crate::machines::this_mac::ThisMac;
@@ -182,7 +182,7 @@ fn line(
                 .flex()
                 .items_start()
                 .gap(len(space::SPACE_1))
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(theme::name_weight())
                 .text_color(value_ink)
                 // A level's colour as a mark before the words, in light mode, for a reading with no
                 // icon to carry it; centred on the capitals, hanging beside the value.
@@ -274,8 +274,8 @@ impl Set {
         let height = px(text::LABEL.line_height);
         let (label_baseline, caps) = crate::chrome::baseline_and_caps(text::LABEL, height, cx);
         let (detail_baseline, _) = crate::chrome::baseline_and_caps(text::MICRO, height, cx);
-        let digit = crate::chrome::digit_width_at(text::LABEL, FontWeight::MEDIUM, cx);
-        let rest = crate::chrome::text_width(". MB/s", text::LABEL, FontWeight::MEDIUM, cx);
+        let digit = crate::chrome::digit_width_at(text::LABEL, theme::name_weight(), cx);
+        let rest = crate::chrome::text_width(". MB/s", text::LABEL, theme::name_weight(), cx);
         Self {
             label_baseline,
             detail_baseline,

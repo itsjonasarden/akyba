@@ -11,9 +11,9 @@ use akyba_core::editor::schema::{self, FRAME_TITLE, Frame, HEADER_HEIGHT, Key, P
 use akyba_design::{color, radius, space};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Bounds, Context, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, PathBuilder, PinchEvent, Pixels, Point, Render,
-    ScrollEvent, StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div, point,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, ParentElement as _, PathBuilder, PinchEvent, Pixels, Point, Render, ScrollEvent,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div, point,
     prelude::FluentBuilder as _, px,
 };
 
@@ -179,13 +179,13 @@ impl SchemaView {
                     .items_center()
                     .gap(px(8. * z))
                     .text_size(px(text::SUBTITLE.size * z))
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(theme::name_weight())
                     .text_color(theme::color(color::INK_MUTED))
                     .child(frame.name.clone())
                     .child(
                         div()
                             .text_size(px(text::META.size * z))
-                            .font_weight(FontWeight::NORMAL)
+                            .font_weight(theme::text_weight())
                             .text_color(theme::color(color::INK_FAINT))
                             .child(match frame.tables {
                                 1 => "1 table".to_owned(),
@@ -305,7 +305,7 @@ impl SchemaView {
                             .min_w_0()
                             .truncate()
                             .text_size(px(text::LABEL.size * z))
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(theme::name_weight())
                             .text_color(theme::color(color::INK))
                             .child(table.name.clone()),
                     ),

@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 use akyba_design::{color, space, text};
 use gpui_kit::{
-    AnyElement, App, Bounds, FontWeight, InteractiveElement as _, IntoElement, ParentElement, Pixels,
+    AnyElement, App, Bounds, InteractiveElement as _, IntoElement, ParentElement, Pixels,
     StatefulInteractiveElement as _, Styled, Window, WindowId, canvas, div, px,
 };
 
@@ -652,7 +652,7 @@ fn callout(title: &'static str, body: &'static str, at: Option<(usize, usize, Sh
                 .child(
                     div()
                         .text_scale(text::SUBTITLE)
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(theme::name_weight())
                         .text_color(theme::color(color::INK))
                         .child(title),
                 )

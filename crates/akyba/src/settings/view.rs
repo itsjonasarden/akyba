@@ -6,7 +6,7 @@ use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity,
     Window, div, prelude::FluentBuilder as _, px,
 };
@@ -1699,7 +1699,7 @@ impl SettingsView {
                 )
             }))
             .map(|line| match open {
-                Some(_) => line.font_weight(FontWeight::MEDIUM).child(title),
+                Some(_) => line.font_weight(theme::name_weight()).child(title),
                 None => line
                     .text_color(theme::color(color::INK_MUTED))
                     .hover(|style| style.text_color(theme::color(color::INK)))
@@ -1722,7 +1722,7 @@ impl SettingsView {
                 chrome::name_with_tag(row.title, row.badge)
                     .text_scale(text::LABEL)
                     .line_height(px(text::LABEL.line_height))
-                    .font_weight(FontWeight::MEDIUM),
+                    .font_weight(theme::name_weight()),
             )
             .when(!row.detail.is_empty() && !row.compact, |words| {
                 words.child(
@@ -1815,7 +1815,7 @@ fn heading(text: &str, first: bool) -> impl IntoElement {
         .pt(len(if first { space::SPACE_1 } else { space::SPACE_4 }))
         .pb(len(space::SPACE_1))
         .text_scale(text::MICRO)
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(theme::name_weight())
         .text_color(theme::color(color::INK_FAINT))
         .child(text.to_uppercase())
 }

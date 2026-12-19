@@ -12,7 +12,7 @@ use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::{
-    AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
 };
 
@@ -132,7 +132,7 @@ impl Render for TeachView {
                             .flex_none()
                             .w(px(80.))
                             .text_scale(text::MICRO)
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(theme::name_weight())
                             .text_color(theme::color(if *correction { color::AMBER_TEXT } else { color::INK_FAINT }))
                             .child(if *correction { "Correction" } else { "Prompt" }),
                     )

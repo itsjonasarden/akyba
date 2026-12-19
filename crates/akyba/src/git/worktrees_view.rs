@@ -14,7 +14,7 @@ use akyba_core::git::worktrees::{self, Archived, Archives, Merged, Worktree};
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
-    AppContext as _, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
 };
 
@@ -269,7 +269,7 @@ impl WorktreesView {
                     .child(
                         div()
                             .text_scale(text::BODY)
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(theme::name_weight())
                             .text_color(theme::color(color::INK_MUTED))
                             .truncate()
                             .child(folder_name(&archived.path)),
@@ -384,7 +384,7 @@ impl WorktreesView {
                     .child(
                         div()
                             .text_scale(text::BODY)
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(theme::name_weight())
                             .text_color(chrome::row_name(false))
                             .truncate()
                             .child(folder_name(&row.worktree.path)),
@@ -444,7 +444,7 @@ impl Render for WorktreesView {
                     .pb(len(space::SPACE_1))
                     .px(len(space::SPACE_3))
                     .text_scale(text::MICRO)
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(theme::name_weight())
                     .text_color(theme::color(color::INK_FAINT))
                     .child("ARCHIVED"),
             );

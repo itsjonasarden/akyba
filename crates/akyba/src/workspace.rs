@@ -40,9 +40,9 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::{
     Action, AnyElement, AppContext as _, Bounds, ClickEvent, Context, CursorStyle, DragMoveEvent, Entity, FocusHandle,
-    Focusable as _, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    PathPromptOptions, Pixels, Point, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Task, Window, actions, div, point, prelude::FluentBuilder as _, px, relative,
+    Focusable as _, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, PathPromptOptions, Pixels,
+    Point, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, actions,
+    div, point, prelude::FluentBuilder as _, px, relative,
 };
 
 use crate::chrome;
@@ -1481,7 +1481,7 @@ fn ticket_chip(cell: CellId, ticket: &Ticket) -> impl IntoElement {
         .rounded(theme::corner(radius::RADIUS_SM))
         .cursor_pointer()
         .text_scale(text::META)
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(theme::name_weight())
         .text_color(theme::color(color::INK_MUTED))
         .hover(|s| s.bg(theme::fill_hover()))
         .child(ticket_picker::status_dot(ticket))
@@ -1569,7 +1569,7 @@ fn pull_request_chip(cell: CellId, pr: &PullRequest, pressed: bool) -> gpui_kit:
         .rounded(theme::corner(radius::RADIUS_SM))
         .cursor_pointer()
         .text_scale(text::META)
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(theme::name_weight())
         .text_color(theme::color(color::INK_MUTED))
         .hover(|s| s.bg(theme::fill_hover()))
         .when(pressed, |chip| chip.bg(theme::fill_pressed()))
@@ -1650,7 +1650,7 @@ fn team_unread_chip(cell: CellId, tab: TabId, team: &Team, cx: &mut Context<Work
             .px(len(space::SPACE_2))
             .rounded(theme::corner(radius::RADIUS_SM))
             .text_scale(text::META)
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(theme::name_weight())
             .text_color(theme::word(color::BLUE))
             .cursor_pointer()
             .hover(|s| s.bg(theme::fill_hover()))
@@ -1686,7 +1686,7 @@ fn overlap_chip(cell: CellId, others: &[(PathBuf, Vec<String>)]) -> impl IntoEle
         .h(len(TAB_HEIGHT))
         .px(len(space::SPACE_2))
         .text_scale(text::META)
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(theme::name_weight())
         .text_color(theme::color(color::INK_MUTED))
         .child(chrome::icon("triangle-alert", icon::SM, theme::color(color::AMBER_TEXT)))
         .child(count.to_string())
@@ -3257,6 +3257,8 @@ impl Render for Workspace {
             // bar's card sets the space below.
             .text_color(theme::color(color::INK))
             .font_family(akyba_design::look().sans)
+            // Every line at the text weight unless it says otherwise: GPUI would draw it at 400.
+            .font_weight(theme::text_weight())
             .track_focus(&self.focus)
             .key_context("Workspace")
             .map(|element| Self::palette_actions(element, linked, cx))

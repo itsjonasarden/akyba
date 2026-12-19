@@ -16,9 +16,9 @@ use akyba_design::{color, icon, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::{
-    Action, AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    WeakEntity, Window, actions, div, prelude::FluentBuilder as _, px,
+    Action, AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity,
+    Window, actions, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::chrome;
@@ -919,7 +919,7 @@ impl RoutinesView {
                     .min_w_0()
                     .truncate()
                     .text_scale(text::TITLE)
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(theme::name_weight())
                     .child(title),
             );
         if let Some(routine) = routine {
@@ -1078,7 +1078,7 @@ impl RoutinesView {
                             .min_w_0()
                             .truncate()
                             .text_scale(text::TITLE)
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(theme::name_weight())
                             .child(unreadable.name.clone()),
                     )
                     .child(chrome::button("automation-run", "Run now", false).on_click(move |_, _, cx| {
@@ -1416,7 +1416,7 @@ impl RoutinesView {
             div()
                 .pb(len(space::SPACE_1))
                 .text_scale(text::MICRO)
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(theme::name_weight())
                 .text_color(theme::color(color::INK_FAINT))
                 .child("RUNS"),
         );
@@ -1646,7 +1646,7 @@ fn slab_title(title: &'static str, detail: Option<String>) -> gpui_kit::Div {
             div()
                 .text_scale(text::LABEL)
                 .line_height(px(text::LABEL.line_height))
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(theme::name_weight())
                 .child(title),
         )
         .children(detail.filter(|detail| !detail.is_empty()).map(|detail| {

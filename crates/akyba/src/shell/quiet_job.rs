@@ -358,14 +358,14 @@ impl Line {
     /// What goes in the row's slab.
     pub fn render(self, cx: &App) -> AnyElement {
         // How far the name's first letter stands in from its box, for the code to start where it does.
-        let medium = gpui_kit::Font { weight: FontWeight::MEDIUM, ..gpui_kit::font(chrome::look().sans) };
+        let medium = gpui_kit::Font { weight: theme::name_weight(), ..gpui_kit::font(chrome::look().sans) };
         let title_start = chrome::letter_start(&self.title, text::LABEL.size, &medium, cx);
         let inset = if self.lead.is_some() { icon::MD + space::SPACE_4 } else { 0. };
         let title = div()
             .truncate()
             .text_scale(text::LABEL)
             .line_height(px(text::LABEL.line_height))
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(theme::name_weight())
             .text_color(theme::color(color::INK))
             .child(self.title);
         // A row whose name says it all has no sentence, and its name centres on the line.

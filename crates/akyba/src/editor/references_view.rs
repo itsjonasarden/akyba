@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use akyba_core::editor::lsp;
 use akyba_design::{color, radius, space};
 use gpui_kit::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
 };
 use lsp_types::{Location, Position};
@@ -134,7 +134,7 @@ impl Render for ReferencesView {
                     .pb(len(space::SPACE_1))
                     .text_scale(text::LABEL)
                     .child(chrome::icon("file-code", icon::SM, theme::color(color::INK_FAINT)))
-                    .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::color(color::INK)).child(name))
+                    .child(div().font_weight(theme::name_weight()).text_color(theme::color(color::INK)).child(name))
                     .child(div().min_w_0().truncate().text_color(theme::color(color::INK_FAINT)).child(folder))
                     .child(
                         div()
@@ -157,7 +157,7 @@ impl Render for ReferencesView {
                     .px(len(space::SPACE_4))
                     .py(len(space::SPACE_3))
                     .text_scale(text::BODY)
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(theme::name_weight())
                     .text_color(theme::color(color::INK))
                     .child(headline),
             )

@@ -17,8 +17,8 @@ use akyba_design::{color, radius, space};
 use gpui_kit::component::diff::{DiffFile, DiffFileStatus};
 use gpui_kit::{
     Action, AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, ElementId, EventEmitter, FocusHandle,
-    FontWeight, InteractiveElement as _, IntoElement, KeyBinding, Modifiers, MouseButton, MouseDownEvent,
-    ParentElement as _, Pixels, Point, Render, StatefulInteractiveElement as _, Styled as _, Window, actions, div,
+    InteractiveElement as _, IntoElement, KeyBinding, Modifiers, MouseButton, MouseDownEvent, ParentElement as _,
+    Pixels, Point, Render, StatefulInteractiveElement as _, Styled as _, Window, actions, div,
     prelude::FluentBuilder as _, px, uniform_list,
 };
 
@@ -314,7 +314,7 @@ impl ChangesView {
                         .flex_none()
                         .text_scale(text::LABEL)
                         .line_height(px(text::LABEL.line_height))
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(theme::name_weight())
                         .text_color(theme::word(color::ORANGE))
                         .child(chrome::icon("git-merge", icon::SM, orange))
                         .child(title),
@@ -611,7 +611,7 @@ impl ChangesView {
             .pr(chrome::card_row_inset(space::SPACE_3))
             .cursor_pointer()
             .text_scale(text::META)
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(theme::name_weight())
             .text_color(theme::color(color::INK_MUTED))
             .child(chrome::icon(
                 if collapsed { "chevron-right" } else { "chevron-down" },

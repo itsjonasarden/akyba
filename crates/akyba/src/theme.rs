@@ -275,6 +275,18 @@ pub trait TypeScale: gpui_kit::Styled + Sized {
 
 impl<T: gpui_kit::Styled> TypeScale for T {}
 
+/// The weight of running text (`text::BODY`'s): what every line is drawn at unless it says
+/// otherwise, and what a line of a menu or a list is.
+pub fn text_weight() -> gpui_kit::FontWeight {
+    weight(akyba_design::text::BODY)
+}
+
+/// The weight of a name (`text::SUBTITLE`'s): a card's, an agent's or a project's, a title's, and
+/// a headline's key words. The heaviest the interface draws.
+pub fn name_weight() -> gpui_kit::FontWeight {
+    weight(akyba_design::text::SUBTITLE)
+}
+
 /// A style's weight from the tokens, for the views that set a role's weight: a control's (`text::LABEL`)
 /// or the primary action's (`text::ACTION`), both 450.
 pub fn weight(style: akyba_design::TextStyle) -> gpui_kit::FontWeight {
