@@ -30,22 +30,18 @@ const STOPS: [Stop; 11] = [
     Stop {
         target: Some("tabs"),
         title: "Your repositories",
-        body: "Each tab is a repository. Your other Macs' repositories follow, after the divider.",
+        body: "Your other Macs' repositories follow, after the divider.",
     },
-    Stop {
-        target: Some("sidebar"),
-        title: "The sidebar",
-        body: "The repository's Files and Changes, and your pull requests at the foot.",
-    },
+    Stop { target: Some("sidebar"), title: "Files and changes", body: "Your pull requests are at the foot." },
     Stop {
         target: Some("groups"),
-        title: "Groups",
-        body: "Groups keep a task's panes together. {+} makes one; a pane's {⋯ > Add to group} puts it in one. ⌃⌘↑ and ⌃⌘↓ switch between them.",
+        title: "Keep a task's panes together",
+        body: "{+} makes a group; a pane's {⋯ > Add to group} puts it in one. ⌃⌘↑ and ⌃⌘↓ switch between groups.",
     },
     Stop {
         target: Some("new-agent"),
         title: "New agent",
-        body: "Starts an agent on a task (⇧⌘N), one of your issues or one you type. The arrow beside it holds Best of N and more.",
+        body: "On one of your issues or a task you type (⇧⌘N). The arrow beside it holds Best of N and more.",
     },
     Stop {
         target: Some("pane"),
@@ -55,7 +51,7 @@ const STOPS: [Stop; 11] = [
     Stop {
         target: Some("counts"),
         title: "Who needs you",
-        body: "How many agents need you, wait for your turn or work, on every Mac. Click one to go there; ⇧⌘A jumps to the next.",
+        body: "Counted on every Mac. Click one to go there; ⇧⌘A jumps to the next agent that needs you.",
     },
     Stop {
         target: Some("automations"),
@@ -65,12 +61,12 @@ const STOPS: [Stop; 11] = [
     Stop {
         target: Some("issues"),
         title: "Your issues",
-        body: "Your issues from your tracker. Click one to start an agent on it, in a worktree of its own. ⌘I shows or hides this panel.",
+        body: "Click one to start an agent on it, in a worktree of its own. ⌘I shows or hides this panel.",
     },
     Stop {
         target: Some("pane-menu"),
         title: "A simulator for your app",
-        body: "Building an iPhone app? Give a pane a simulator from its {⋯}. Its agent can tap and type in it, and you watch it live in the side panel.",
+        body: "A pane's {⋯} gives it one. Its agent taps and types in it; you watch it live in the side panel.",
     },
     Stop {
         target: Some("status-bar"),
@@ -241,7 +237,7 @@ const HINTS: [(&str, &str, &str); 2] = [
     (
         "needs-you",
         "An agent needs you",
-        "It's waiting for your answer, in its pane. ⇧⌘A jumps to the next agent that needs you, wherever it is.",
+        "Answer in its pane. ⇧⌘A jumps to the next agent that needs you, wherever it is.",
     ),
     (
         "pull-request",
