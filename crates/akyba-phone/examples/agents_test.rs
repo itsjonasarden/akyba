@@ -915,11 +915,24 @@ impl Run<'_> {
         }
     }
 
+    /// Starts the agent on an issue from the repo's list, as the phone's Issues does: one that no pane
+    /// works on yet, so each agent gets a new pane of its own.
     fn ticket(&mut self) -> Result<(), Outcome> {
         let repo = self.repo.to_string_lossy().to_string();
+        self.phone.inbox.retain(|message| message["type"] != "tickets");
+        self.phone.send(&json!({"type": "tickets", "repo": repo}));
+        let key = self
+            .phone
+            .wait_for(Duration::from_secs(30), |phone| {
+                let at = phone.inbox.iter().position(|message| message["type"] == "tickets")?;
+                let tickets = phone.inbox.remove(at);
+                let free = tickets["tickets"].as_array()?.iter().find(|ticket| ticket["pane"].is_null())?.clone();
+                free["key"].as_str().map(str::to_owned)
+            })
+            .ok_or_else(|| Outcome::Fail("no issue without a pane in the repo's list".into()))?;
         let before: Vec<String> =
             self.phone.panes.iter().filter_map(|pane| pane["id"].as_str()).map(str::to_owned).collect();
-        self.phone.send(&json!({"type": "start_ticket", "repo": repo, "key": "ABC-224", "agent": self.agent}));
+        self.phone.send(&json!({"type": "start_ticket", "repo": repo, "key": key, "agent": self.agent}));
         let agent = self.agent;
         let pane = self
             .phone
@@ -930,7 +943,7 @@ impl Run<'_> {
                     .find(|pane| {
                         !before.iter().any(|id| pane["id"] == id.as_str())
                             && pane["agent"] == agent
-                            && pane["details"]["ticket"]["key"] == "ABC-224"
+                            && pane["details"]["ticket"]["key"] == key.as_str()
                     })
                     .and_then(|pane| pane["id"].as_str())
                     .map(str::to_owned)
