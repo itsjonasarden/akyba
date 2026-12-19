@@ -2481,7 +2481,7 @@ impl Workspace {
             && let Some(name) = crate::agents::accounts::shown_name(agent, &account, &self.settings)
         {
             let mark = chrome::agent_mark(agent, icon::SM, theme::color(color::INK_MUTED));
-            facts.push(menu::Fact::new(mark, name).detail(format!("The {} account it runs on", agent.name())));
+            facts.push(menu::Fact::new(mark, format!("{name} account")));
         }
         if let Some(ticket) = self.ticket_of(tab, cx) {
             facts.push(
@@ -2546,9 +2546,9 @@ impl Workspace {
             facts.push(
                 menu::Fact::new(
                     chrome::icon("triangle-alert", icon::SM, theme::color(color::AMBER_TEXT)),
-                    format!("{count} shared file{s}"),
+                    format!("{count} file{s} also changed in {}", names.join(", ")),
                 )
-                .detail(format!("Also changed in {}: they'll meet at merge time", names.join(", "))),
+                .detail("May conflict at merge."),
             );
         }
         if let Some(team) = self.teams.get(&tab) {
@@ -2566,22 +2566,27 @@ impl Workspace {
                 crate::agents::team_view::open(workspace.clone(), tab, title.clone(), window, cx);
             }));
         }
-        if let Some((_, number)) = checkout.and_then(|checkout| best_of::attempt_of(&checkout.branch)) {
+        if let Some((stem, number)) = checkout.and_then(|checkout| best_of::attempt_of(&checkout.branch)) {
+            // Of the attempts open here: the highest number among them, as they're numbered from 1.
+            let total = self
+                .checkouts
+                .values()
+                .filter_map(|other| best_of::attempt_of(&other.branch))
+                .filter(|(other, _)| *other == stem)
+                .map(|(_, other)| other)
+                .max()
+                .unwrap_or(number)
+                .max(number);
             facts.push(
-                menu::Fact::new(faint("git-fork"), format!("Attempt {number}"))
-                    .detail("One of several agents on the same task")
+                menu::Fact::new(faint("git-fork"), format!("Attempt {number} of {total}"))
                     .open(|window, cx| window.dispatch_action(Box::new(CompareAttempts), cx)),
             );
         }
         for (folder, repo) in self.links.get(&tab).into_iter().flatten() {
             let (workspace, folder) = (cx.weak_entity(), folder.clone());
-            facts.push(
-                menu::Fact::new(faint("link-2"), repo.clone()).detail("The same work in another repository").open(
-                    move |window, cx| {
-                        let _ = workspace.update(cx, |this, cx| this.go_to_folder(&folder, window, cx));
-                    },
-                ),
-            );
+            facts.push(menu::Fact::new(faint("link-2"), format!("Also in {repo}")).open(move |window, cx| {
+                let _ = workspace.update(cx, |this, cx| this.go_to_folder(&folder, window, cx));
+            }));
         }
         for server in self.servers.get(&tab).into_iter().flatten() {
             let url = format!("http://localhost:{}", server.port);

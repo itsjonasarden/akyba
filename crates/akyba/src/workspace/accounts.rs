@@ -460,19 +460,12 @@ impl Workspace {
             .iter()
             .map(|choice| {
                 let (id, workspace) = (choice.id.clone(), cx.weak_entity());
-                let detail = if choice.resumes {
-                    match offer.used {
-                        Some(used) => format!("{} has used {used}% of its {}", offer.from, offer.limit),
-                        None => format!("{} hit its {}", offer.from, offer.limit),
-                    }
-                } else {
-                    "A new conversation, from this folder's changes".to_owned()
-                };
-                menu::Fact::new(faint("square-arrow-right"), format!("Continue in {}", choice.name)).detail(detail).act(
-                    move |window, cx| {
-                        let _ = workspace.update(cx, |this, cx| this.continue_on(tab, &id, window, cx));
-                    },
-                )
+                // Only a move that loses the conversation says so: the rest go on where they were.
+                let fact = menu::Fact::new(faint("square-arrow-right"), format!("Continue in {}", choice.name));
+                let fact = if choice.resumes { fact } else { fact.detail("Starts a new conversation.") };
+                fact.act(move |window, cx| {
+                    let _ = workspace.update(cx, |this, cx| this.continue_on(tab, &id, window, cx));
+                })
             })
             .collect()
     }

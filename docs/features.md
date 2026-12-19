@@ -120,7 +120,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   it, and a busy one (a server, a build) is left alone.
 - **Best of N** (the arrow beside New agent): one task given to two to four agents at once, each in a
   worktree of its own (branches `<task>-try-1`, `-try-2`…), each Claude Code or Codex as you choose:
-  the two can take on the same task. **Compare attempts** (an attempt's pane says which attempt it is in its ⋯:
+  the two can take on the same task. **Compare attempts** (an attempt's pane says which attempt it is in its ⋯, "Attempt 2 of 3":
   click it there) lays them side by side: who made each, the files each changed with their lines, its
   commits, and whether its agent is still at it. Keep one, and the others' panes close and their
   worktrees are archived (Worktrees can restore them).
@@ -175,7 +175,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 ## Terminals
 
 - Every terminal is a pane of its own, with its session's name at the top; there are no tabs
-  inside panes. Closing a pane where an agent runs asks first, saying what stops. Each pane's ⋯ starts with "This work": its issue, its pull request with the checks in
+  inside panes. Closing a pane where an agent runs asks first, saying what stops. Each pane's ⋯ starts with "This work": the account it runs on ("Work account", once its agent has more than one), its issue, its pull request with the checks in
   words, the preview, review comments, files other worktrees also change, its team, its attempt, the
   same work in other repositories, its servers and the checks run there, each opening what it names. Then
   it opens a new terminal or agent and holds what else applies to the pane, with ✕ beside it to

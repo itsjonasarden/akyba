@@ -592,7 +592,7 @@ impl Workspace {
             None => facts.push(menu::Fact::new(faint("smartphone"), "Looking for simulators…")),
             Some(booted) if booted.is_empty() => facts.push(
                 menu::Fact::new(faint("smartphone"), "No simulator is running")
-                    .detail("Start one in Xcode or Simulator, then choose it here"),
+                    .detail("Start one in Simulator, then pick it here."),
             ),
             Some(booted) => {
                 for (machine, simulator) in booted {
@@ -618,14 +618,14 @@ impl Workspace {
         let making = self.making_simulator.contains(&tab);
         facts.push(
             menu::Fact::new(faint("square-plus"), if making { "Making a simulator…" } else { "New simulator" })
-                .detail("A fresh iPhone, deleted when the pane closes")
+                .detail("Deleted when the pane closes.")
                 .act(move |_, cx| {
                     let _ = workspace.update(cx, |this, cx| this.new_simulator(tab, cx));
                 }),
         );
         let mark = if chosen.is_none() { tick().into_any_element() } else { faint("circle-x").into_any_element() };
         let workspace = cx.weak_entity();
-        facts.push(menu::Fact::new(mark, "None").detail("The agent can't touch a simulator").act(move |_, cx| {
+        facts.push(menu::Fact::new(mark, "No simulator").act(move |_, cx| {
             let _ = workspace.update(cx, |this, cx| this.set_simulator(tab, None, cx));
         }));
         facts
