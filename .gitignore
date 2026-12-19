@@ -7,3 +7,6 @@ target/
 
 # Local notes, never committed.
 notes/
+
+# Wrangler's local cache, from deploying the relay.
+relay/.wrangler/
