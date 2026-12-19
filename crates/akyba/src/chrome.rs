@@ -1818,9 +1818,9 @@ pub fn fold_chevron(open: bool) -> impl IntoElement {
 }
 
 /// How far the first group row's fill reaches up to the Groups header, and the last one's down to
-/// the line under the list: the room between them (the list's gap under its header, the sidebar's
-/// between its sections).
-pub const GROUP_REACH: (f32, f32) = (space::SPACE_0, space::SPACE_1);
+/// the line under the list: the same room each way, so a row alone (Ungrouped) has as much over its
+/// words as under them.
+pub const GROUP_REACH: (f32, f32) = (space::SPACE_0, space::SPACE_0);
 
 /// The repo's groups under their header: a row each when open, scrolling past eight.
 pub fn group_list(header: impl IntoElement, rows: Option<Vec<gpui_kit::Stateful<gpui_kit::Div>>>) -> impl IntoElement {
@@ -1835,9 +1835,11 @@ pub fn group_list(header: impl IntoElement, rows: Option<Vec<gpui_kit::Stateful<
             .overflow_y_scroll()
             .map(card_list)
             // Its box reaches the header above and the line under it; the first and last rows take
-            // that room on (`group_row_ends`), so their fills reach them and nothing moves.
+            // that room on (`group_row_ends`), so their fills reach them and nothing moves. Under
+            // it, the sidebar's gap between sections is taken up whole: the line then sits as far
+            // under the last row as the header over the first.
             .mt(px(0.) - len(GROUP_REACH.0))
-            .mb(px(0.) - len(GROUP_REACH.1))
+            .mb(px(0.) - len(space::SPACE_1))
             .children(rows)
     }))
 }
