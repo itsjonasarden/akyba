@@ -140,7 +140,7 @@ the phone drives them: it starts a spike Akyba (its own settings, a port of its 
 a made-up repo in a temp folder, and runs each scenario (start, idle, reply, permission, picker, message,
 conversation, subagent, picture, file, changes, name, scroll, ticket) with small prompts. It prints a
 table of pass, fail and not supported, keeps its logs in the temp folder, and exits non-zero on a
-failure. It spends real tokens, so it isn't part of `pnpm health`; run it after changing how
+failure. When it ends it takes the temp folder out of each agent's trusted folders, and nothing else. It spends real tokens, so it isn't part of `pnpm health`; run it after changing how
 Akyba starts, reads or answers an agent. A scenario an agent can't do is marked in
 `crates/akyba-phone/examples/agents_test.rs` (`unsupported`), not left to fail.
 

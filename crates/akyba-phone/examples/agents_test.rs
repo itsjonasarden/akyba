@@ -17,6 +17,9 @@ use sha2::Digest as _;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 
+#[path = "agents_test/trust.rs"]
+mod trust;
+
 /// The agents the matrix knows, by their protocol names.
 const AGENTS: [&str; 3] = ["claude", "codex", "antigravity"];
 
@@ -1049,6 +1052,13 @@ fn main() {
 fn run(binary: &Path, agents: &[&str], only: Option<&[String]>) -> Result<bool, String> {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
     let root = std::env::temp_dir().join(format!("akyba-agents-test-{stamp}"));
+    let configs = trust::Configs::of_this_user();
+    if let Some(configs) = &configs {
+        configs.forget(&trust::any_run(&std::env::temp_dir()));
+    }
+    // Dropped on every way out of here, a failure or a panic too, so the agents' configs never
+    // keep trusting this run's folder.
+    let _forget = Forget { configs, root: root.clone() };
     let repo = made_up_repo(&root)?;
     let port = free_port()?;
     eprintln!("Akyba on [::1]:{port}, over {}; logs in {}", repo.display(), root.display());
@@ -1108,6 +1118,20 @@ fn run(binary: &Path, agents: &[&str], only: Option<&[String]>) -> Result<bool, 
     let table = result?;
     print_table(&table);
     Ok(table.iter().any(|(_, outcomes)| outcomes.iter().any(|outcome| matches!(outcome, Outcome::Fail(_)))))
+}
+
+/// Takes the run's folder out of the agents' trusted folders when the run ends.
+struct Forget {
+    configs: Option<trust::Configs>,
+    root: PathBuf,
+}
+
+impl Drop for Forget {
+    fn drop(&mut self) {
+        if let Some(configs) = &self.configs {
+            configs.forget(&trust::within(&self.root));
+        }
+    }
 }
 
 fn print_table(table: &[(&str, Vec<Outcome>)]) {
