@@ -179,8 +179,9 @@ mod tests {
 
     #[test]
     fn a_wrong_or_missing_checksum_installs_nothing() {
+        // The first digit flipped, so the wrong sum is never the right one by chance.
         let wrongs: [fn(&str) -> String; 2] =
-            [|sum| format!("0{}", &sum[1..]).replacen("00", "01", 1), |_| String::new()];
+            [|sum| format!("{}{}", if sum.starts_with('0') { '1' } else { '0' }, &sum[1..]), |_| String::new()];
         for wrong in wrongs {
             let folder = tempfile::tempdir().expect("a folder");
             let home = tempfile::tempdir().expect("a home");
