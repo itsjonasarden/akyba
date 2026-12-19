@@ -64,8 +64,9 @@ this file and the docs rather than repeating them:
   measured at 2x in light and dark), `testing.md` (which tests to write, and how to know one can
   fail), `phone-protocol.md`, and the iPhone's rules in `ios/`.
 - **Skills** (`.claude/skills`): `see-akyba` (the one way to look at a change, Mac and iPhone),
-  `audit-ui`, `audit-refactor`, `audit-qa`, and `/correct`, which turns a mistake made twice into a
-  check.
+  `audit-ui`, `audit-refactor`, `audit-qa`, `docs-check`, `parity-check` (every agent alike),
+  `phone-crashes`, `release-check`, and two only a person starts: `/release` and `/correct`, which
+  turns a mistake made twice into a check.
 - **Agents** (`.claude/agents`): `auditor` and `qa-runner`, read-only reviewers that never saw the
   work.
 
