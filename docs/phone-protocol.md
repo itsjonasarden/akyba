@@ -160,11 +160,11 @@ with `unpaired`. Binary frames are ignored.
 
 While the app isn't open, the Mac reaches the phone through Akyba's relay (`relay/`) and Apple.
 
-| Phone sends                                                   | What happens                                                                                                |
-| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `register_push` `{device?, activity?, activity_start?, key?}` | the relay's handles and the push key, kept for the phone; a field left out stays, an empty one is forgotten |
-| `away`                                                        | the app went to the background: push to it from now on                                                      |
-| `here`                                                        | the app is in front again                                                                                   |
+| Phone sends                                                                           | What happens                                                                                                                                                                                                                                                        |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `register_push` `{device?, activity?, activity_start?, key?, needs_you?, your_turn?}` | the relay's handles and the push key, kept for the phone; a field left out stays, an empty one is forgotten. `needs_you` and `your_turn` are the phone's notification switches (on until sent off): the Mac pushes only those kinds, a failed turn with `needs_you` |
+| `away`                                                                                | the app went to the background: push to it from now on                                                                                                                                                                                                              |
+| `here`                                                                                | the app is in front again                                                                                                                                                                                                                                           |
 
 - A handle comes from the relay's `POST /register` `{token, environment, kind}` (`kind`: `device`,
   `activity` or `activity-start`); it's the push token sealed with the relay's secret.

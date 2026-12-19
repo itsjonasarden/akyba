@@ -1000,8 +1000,9 @@ impl Phones {
             // Handled before a phone is trusted.
             FromPhone::Hello { .. } | FromPhone::Pair { .. } => {}
             FromPhone::Machine { id, host } => self.is_machine(client, id, host, cx),
-            FromPhone::RegisterPush { device, activity, activity_start, key } => {
+            FromPhone::RegisterPush { device, activity, activity_start, key, needs_you, your_turn } => {
                 self.register_push(client, device, activity, activity_start, key, cx);
+                self.choose_alerts(client, needs_you, your_turn, cx);
             }
             FromPhone::Away => {
                 self.away.borrow_mut().insert(client);
@@ -1533,6 +1534,21 @@ impl Phones {
         save_devices(&self.devices.borrow(), cx);
     }
 
+    /// Keeps which notifications a phone wants, by its own switches; a switch it didn't send stays.
+    fn choose_alerts(&self, client: ClientId, needs_you: Option<bool>, your_turn: Option<bool>, cx: &App) {
+        if needs_you.is_none() && your_turn.is_none() {
+            return;
+        }
+        let Some(id) = self.trusted.borrow().get(&client).cloned() else { return };
+        {
+            let mut devices = self.devices.borrow_mut();
+            let Some(phone) = devices.device_mut(&id) else { return };
+            phone.push.needs_you = needs_you.unwrap_or(phone.push.needs_you);
+            phone.push.your_turn = your_turn.unwrap_or(phone.push.your_turn);
+        }
+        save_devices(&self.devices.borrow(), cx);
+    }
+
     /// Phones that should hear by push: allowed, registered, and not here with the app in front.
     fn absent_phones(&self) -> Vec<pairing::Device> {
         let trusted = self.trusted.borrow();
@@ -1647,7 +1663,8 @@ impl Phones {
         let alerts = self.pushes.borrow_mut().unseen.pass(alerts);
         for phone in &phones {
             let Some(handle) = &phone.push.device else { continue };
-            for alert in &alerts {
+            // Only the kinds the phone switched on.
+            for alert in alerts.iter().filter(|alert| phone.push.wants(alert.kind)) {
                 if let Some(payload) = push::alert_payload(&phone.push.key, alert, &self.mac) {
                     self.send_push(relay, &phone.id, handle.clone(), &payload, push::collapse_id(alert), cx);
                 }

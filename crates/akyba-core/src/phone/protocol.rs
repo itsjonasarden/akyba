@@ -53,6 +53,11 @@ pub enum FromPhone {
         activity_start: Option<String>,
         #[serde(default)]
         key: Option<String>,
+        /// The phone's notification switches: when an agent needs you, when it's your turn.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        needs_you: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        your_turn: Option<bool>,
     },
     /// The app went to the background: push to it as if it weren't connected.
     Away,
@@ -1284,6 +1289,22 @@ mod tests {
     }
 
     #[test]
+    fn reads_a_phones_notification_switches() {
+        let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
+        assert_eq!(
+            read(r#"{"type":"register_push","needs_you":true,"your_turn":false}"#),
+            Some(FromPhone::RegisterPush {
+                device: None,
+                activity: None,
+                activity_start: None,
+                key: None,
+                needs_you: Some(true),
+                your_turn: Some(false),
+            })
+        );
+    }
+
+    #[test]
     fn reads_what_phones_send() {
         let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
         assert_eq!(read(r#"{"type":"list"}"#), Some(FromPhone::List));
@@ -1294,7 +1315,9 @@ mod tests {
                 device: Some("h1".into()),
                 activity: None,
                 activity_start: None,
-                key: Some("k".into())
+                key: Some("k".into()),
+                needs_you: None,
+                your_turn: None,
             })
         );
         assert_eq!(read(r#"{"type":"hello","token":"ab12"}"#), Some(FromPhone::Hello { token: "ab12".into() }));

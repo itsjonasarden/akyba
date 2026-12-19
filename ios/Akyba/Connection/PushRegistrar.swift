@@ -53,6 +53,14 @@ final class PushRegistrar {
     func connected(_ session: MacSession) {
         if !sessions.contains(where: { $0 === session }) { sessions.append(session) }
         session.registerPush(device: device, activity: nil, activityStart: activityStart, key: PushKey.current())
+        session.sendNotificationSwitches(.current)
+    }
+
+    /// Settings changed a notification switch: every Mac hears it, as the Macs choose what to push.
+    func notificationSwitchesChanged() {
+        for session in sessions {
+            session.sendNotificationSwitches(.current)
+        }
     }
 
     func registered(token: Data) {
@@ -105,6 +113,26 @@ final class PushRegistrar {
             return nil
         }
         return answer["handle"]
+    }
+}
+
+/// The phone's notification switches (Settings → Notifications), as kept on the phone. Both are on
+/// until turned off. The Macs push only the kinds switched on: a notification can't be held back
+/// once it reaches the phone.
+nonisolated struct NotificationSwitches: Equatable {
+    static let needsYouKey = "notifyNeedsYou"
+    static let yourTurnKey = "notifyYourTurn"
+
+    var needsYou: Bool
+    var yourTurn: Bool
+
+    static var current: Self { read(UserDefaults.standard) }
+
+    static func read(_ defaults: UserDefaults) -> Self {
+        Self(
+            needsYou: defaults.object(forKey: needsYouKey) as? Bool ?? true,
+            yourTurn: defaults.object(forKey: yourTurnKey) as? Bool ?? true
+        )
     }
 }
 

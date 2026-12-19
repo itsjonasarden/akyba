@@ -808,6 +808,11 @@ final class MacSession {
         send(.registerPush(device: device, activity: activity, activityStart: activityStart, key: key?.base64EncodedString()))
     }
 
+    /// Which notifications this Mac pushes: the kinds Settings switched on.
+    func sendNotificationSwitches(_ switches: NotificationSwitches) {
+        send(.notificationSwitches(needsYou: switches.needsYou, yourTurn: switches.yourTurn))
+    }
+
     /// The app went to the background: the Mac pushes to it from now on. What came for panes that
     /// aren't open is kept, for the next launch to start from.
     func away() {

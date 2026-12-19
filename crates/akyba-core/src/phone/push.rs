@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::agents::state::AgentState;
 
 /// Where a phone's pushes go, as it registered them: the relay's handles and its key.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Targets {
     /// Notifications.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -32,6 +32,38 @@ pub struct Targets {
     /// The key notifications are sealed with, 32 bytes in base64.
     #[serde(default)]
     pub key: String,
+    /// The phone's own switches (Settings → Notifications there): notifications when an agent needs
+    /// you, its turn failing among them, and when it's your turn. On until the phone says.
+    #[serde(default = "on")]
+    pub needs_you: bool,
+    #[serde(default = "on")]
+    pub your_turn: bool,
+}
+
+fn on() -> bool {
+    true
+}
+
+impl Default for Targets {
+    fn default() -> Self {
+        Self {
+            device: None,
+            activity: None,
+            activity_start: None,
+            key: String::new(),
+            needs_you: true,
+            your_turn: true,
+        }
+    }
+}
+
+impl Targets {
+    /// Whether the phone wants an alert of `kind`, by its switch for it: a failed turn goes with
+    /// needing you, as on the Mac.
+    #[must_use]
+    pub fn wants(&self, kind: &str) -> bool {
+        if kind == "your_turn" { self.your_turn } else { self.needs_you }
+    }
 }
 
 /// A pane as pushes see it.
@@ -246,6 +278,18 @@ pub fn open(key: &str, sealed: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_phone_gets_only_the_kinds_it_switched_on() {
+        let before: Targets = serde_json::from_str(r#"{"device":"h1","key":"k"}"#).expect("reads");
+        assert!(before.wants("needs_you") && before.wants("your_turn") && before.wants("failed"), "on until it says");
+        let only_needs_you = Targets { your_turn: false, ..before.clone() };
+        assert!(only_needs_you.wants("needs_you") && only_needs_you.wants("failed"));
+        assert!(!only_needs_you.wants("your_turn"));
+        let only_your_turn = Targets { needs_you: false, ..before };
+        assert!(only_your_turn.wants("your_turn"));
+        assert!(!only_your_turn.wants("needs_you") && !only_your_turn.wants("failed"));
+    }
 
     fn pane(id: &str, state: AgentState, waiting: Option<&str>) -> PaneView {
         PaneView {

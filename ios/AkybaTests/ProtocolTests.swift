@@ -265,6 +265,26 @@ struct ProtocolTests {
         #expect(object == ["type": "register_push", "device": "h1", "activity_start": "h2", "key": "k"])
     }
 
+    /// The Mac reads these as `register_push`'s `needs_you` and `your_turn` (protocol.rs's
+    /// reads_what_phones_send) and pushes only the kinds switched on.
+    @Test func writesNotificationSwitches() throws {
+        let data = try JSONEncoder().encode(PhoneMessage.notificationSwitches(needsYou: true, yourTurn: false))
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["type"] as? String == "register_push")
+        #expect(object["needs_you"] as? Bool == true)
+        #expect(object["your_turn"] as? Bool == false)
+        #expect(object.count == 3)
+    }
+
+    @Test func notificationSwitchesAreOnUntilTurnedOff() throws {
+        let defaults = try #require(UserDefaults(suiteName: "notification-switches-test"))
+        defaults.removePersistentDomain(forName: "notification-switches-test")
+        #expect(NotificationSwitches.read(defaults) == NotificationSwitches(needsYou: true, yourTurn: true))
+        defaults.set(false, forKey: NotificationSwitches.yourTurnKey)
+        #expect(NotificationSwitches.read(defaults) == NotificationSwitches(needsYou: true, yourTurn: false))
+        defaults.removePersistentDomain(forName: "notification-switches-test")
+    }
+
     /// Sealed by the same AES-GCM format the Mac uses (crates/akyba-core/src/phone/push.rs opens
     /// this very string in its tests).
     @Test func opensWhatTheMacSealed() throws {
