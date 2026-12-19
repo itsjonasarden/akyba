@@ -1,3 +1,12 @@
+---
+description: How the iPhone app's views and screens are built: structure, navigation, previews, looks.
+paths:
+  - 'ios/Akyba/Screens/**'
+  - 'ios/Akyba/Views/**'
+  - 'ios/Akyba/Design/**'
+  - 'ios/Widgets/**'
+---
+
 # Views
 
 - A small piece of UI is a `…View`. Something pushed onto a navigation stack is a `…Screen`, with

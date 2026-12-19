@@ -1,3 +1,10 @@
+---
+description: Secrets and safety in the iPhone app: the token, the Keychain, logs, the only way in.
+paths:
+  - 'ios/Akyba/Connection/**'
+  - 'ios/Notifications/**'
+---
+
 # Secrets and safety
 
 The app can type into shells on someone's Mac. Treat it like that.

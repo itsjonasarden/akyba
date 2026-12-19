@@ -1,3 +1,9 @@
+---
+description: The iPhone app's general rules: iOS 18, Swift 6, the checklist and how to finish. Loaded with any of the iPhone app's code.
+paths:
+  - 'ios/**'
+---
+
 # General
 
 - iOS 18 and later, Swift 6 language mode with strict concurrency. Guard anything newer with

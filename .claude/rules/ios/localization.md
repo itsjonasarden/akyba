@@ -1,3 +1,10 @@
+---
+description: Words people see in the iPhone app: localizable, interpolated, in Akyba's voice.
+paths:
+  - 'ios/**/*.swift'
+  - 'ios/**/*.xcstrings'
+---
+
 # Words people see
 
 - Every string a person sees is localizable: SwiftUI's own `Text("…")` and `String(localized:)`,

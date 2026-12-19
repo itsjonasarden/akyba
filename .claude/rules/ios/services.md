@@ -1,3 +1,9 @@
+---
+description: Services in the iPhone app: a protocol and an implementation, passed in, with their own errors.
+paths:
+  - 'ios/Akyba/Connection/**'
+---
+
 # Services
 
 - Something that talks to the outside (the connection to the Mac, the Keychain, notifications) is

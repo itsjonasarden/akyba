@@ -1,3 +1,10 @@
+---
+description: Concurrency in the iPhone app: the main actor, tasks tied to their screen, cancellation, the connection actor.
+paths:
+  - 'ios/Akyba/Connection/**'
+  - 'ios/Akyba/Screens/**'
+---
+
 # Concurrency
 
 - UI state is changed on the main actor. Models are `@MainActor`.

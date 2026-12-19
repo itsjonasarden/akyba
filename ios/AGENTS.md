@@ -7,16 +7,20 @@ what's particular to Swift and iOS.
 
 ## Rules to load
 
-Always read [general.md](ai-rules/general.md). Then load what the task touches, and only that:
+The rules live in [.claude/rules/ios](../.claude/rules/ios), and Claude Code loads each one by itself
+when a file it governs is opened. Another agent reads [general.md](../.claude/rules/ios/general.md),
+then what the task touches, and only that:
 
-| Task                                        | Rules                                                                                      |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Swift code of any kind                      | [coding-style.md](ai-rules/coding-style.md)                                                |
-| Views and screens                           | [view.md](ai-rules/view.md), [view-model.md](ai-rules/view-model.md)                       |
-| Networking, the connection, async work      | [swift-concurrency.md](ai-rules/swift-concurrency.md), [services.md](ai-rules/services.md) |
-| Tests                                       | [testing.md](ai-rules/testing.md)                                                          |
-| Words people see                            | [localization.md](ai-rules/localization.md)                                                |
-| Tokens, the Keychain, logs, anything secret | [security.md](ai-rules/security.md)                                                        |
+| Task                                        | Rules                                                                                                              |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Swift code of any kind                      | [coding-style.md](../.claude/rules/ios/coding-style.md)                                                            |
+| Views and screens                           | [view.md](../.claude/rules/ios/view.md), [view-model.md](../.claude/rules/ios/view-model.md)                       |
+| Networking, the connection, async work      | [swift-concurrency.md](../.claude/rules/ios/swift-concurrency.md), [services.md](../.claude/rules/ios/services.md) |
+| Tests                                       | [testing.md](../.claude/rules/ios/testing.md)                                                                      |
+| Words people see                            | [localization.md](../.claude/rules/ios/localization.md)                                                            |
+| Tokens, the Keychain, logs, anything secret | [security.md](../.claude/rules/ios/security.md)                                                                    |
+| Anything you can see                        | [ui.md](../.claude/rules/ui.md), shared with the Mac                                                               |
+| The connection's messages                   | [phone-protocol.md](../.claude/rules/phone-protocol.md)                                                            |
 
 ## Building and running
 

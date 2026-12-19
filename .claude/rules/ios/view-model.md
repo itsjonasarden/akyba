@@ -1,3 +1,10 @@
+---
+description: How a screen's model is written and handed down.
+paths:
+  - 'ios/Akyba/Screens/**'
+  - 'ios/Akyba/Views/**'
+---
+
 # Screen models
 
 - Every screen has a model, `XScreen.Model`, in `XScreen+Model.swift` next to it:

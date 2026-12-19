@@ -1,3 +1,9 @@
+---
+description: How Swift in the iPhone app is written: names, files, constants, comments.
+paths:
+  - 'ios/**/*.swift'
+---
+
 # Coding style
 
 - Four spaces, lines up to about 120 characters. Formatting follows the project's formatter once

@@ -1,4 +1,14 @@
+---
+description: What's particular to the iPhone app's tests; the testing rules in ../testing.md hold too.
+paths:
+  - 'ios/AkybaTests/**'
+  - 'ios/AkybaUITests/**'
+---
+
 # Testing
+
+The rules in [../testing.md](../testing.md) hold here: which tests to write, hollow tests, proving a
+test can fail. These add what's particular to Swift.
 
 - Swift Testing (`import Testing`), in a test target that mirrors the app's folders.
 - Tests are independent and deterministic: no network, no real Mac, no clock you don't control.
