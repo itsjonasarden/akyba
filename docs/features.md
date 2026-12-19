@@ -155,8 +155,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - macOS notifies you while Akyba is in the background, and a small Akyba in the menu bar shows how
   many are waiting.
 - **Your plans' limits** in the status bar, Claude's, Codex's and Antigravity's: each agent's mark and
-  its limit nearest its end (orange from 80%, red once reached); point at one for its card, each window
-  with when it resets. With several accounts, the card has each account's, and the bar shows the
+  its limit nearest its end (orange from 80%, red from 95%); point at one for its card, each window
+  with when it resets and a meter in the same colours. With several accounts, the card has each account's, and the bar shows the
   focused pane's account and any other near its limit. Asked of each agent; offline, they aren't shown. With Akyba's status line on, Claude's come from
   what its sessions are already given, so Akyba asks Anthropic for them far less often.
   At 90% and 95% of a limit, a notification says so, and which account or agent you could continue in. With Akyba's status line on (Settings, off to

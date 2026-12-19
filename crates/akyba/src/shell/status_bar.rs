@@ -169,7 +169,7 @@ impl StatusBar {
     }
 
     /// Each agent's plan, its limit nearest its end, as the agent's mark and a percentage: quiet,
-    /// orange from 80%, red once reached. With several accounts, the one shown is the focused pane's
+    /// orange from 80%, red from 95%. With several accounts, the one shown is the focused pane's
     /// (else the default), named, and any other near its limit shows beside it. Pointing at one
     /// shows the agent's card above it, every account's plan in it.
     fn render_usage(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -207,7 +207,7 @@ impl StatusBar {
                 .unwrap_or_default();
             for plan in &mine {
                 let Some(limit) = crate::agents::usage::most_used(&plan.limits) else { continue };
-                if plan.account != shown && limit.percent < 80. {
+                if plan.account != shown && limit.percent < akyba_core::agents::usage::NEAR {
                     continue;
                 }
                 items.push(self.usage_item(plan, limit.percent, (&mine, on.as_deref()), cx));
@@ -226,13 +226,7 @@ impl StatusBar {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let agent = plan.agent;
-        let ink = theme::color(if percent >= 100. {
-            color::RED
-        } else if percent >= 80. {
-            color::ORANGE
-        } else {
-            color::INK_MUTED
-        });
+        let ink = crate::agents::usage::limit_color(percent, theme::color(color::INK_MUTED));
         let key = (agent, plan.account.clone());
         let open = self.usage_open.as_ref() == Some(&key);
         let card = open.then(|| {

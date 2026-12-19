@@ -176,6 +176,35 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
+/// How near a plan is to one of its limits. It decides the limit's colour wherever Akyba shows it
+/// (the status bar's item, the plan cards' meters, a linked Mac's plans), so they never disagree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Nearness {
+    /// Below 80%: quiet.
+    Clear,
+    /// From 80%: orange, it needs you soon.
+    Near,
+    /// From 95%: red, the agent is about to stop, or has, on this account.
+    Critical,
+}
+
+/// Where a limit starts to count as near.
+pub const NEAR: f64 = 80.;
+
+/// Where a limit turns red: close enough to the end that it can stop mid-task.
+pub const CRITICAL: f64 = 95.;
+
+/// How near `percent` (0–100) of a limit is.
+pub fn nearness(percent: f64) -> Nearness {
+    if percent >= CRITICAL {
+        Nearness::Critical
+    } else if percent >= NEAR {
+        Nearness::Near
+    } else {
+        Nearness::Clear
+    }
+}
+
 /// When a window starts again, in words: "in 40 min", "in 2 h 10 min", "in 6 days".
 pub fn resets_in(resets_at: i64, now: i64) -> String {
     let minutes = u64::try_from(resets_at - now).unwrap_or(0).div_ceil(60);
@@ -195,6 +224,17 @@ mod tests {
     use super::*;
 
     const ANSWER: &str = r#"{"type":"control_response","response":{"subtype":"success","request_id":"akyba-usage","response":{"rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":8,"resets_at":"2026-10-19T11:40:00.492029+00:00"},"seven_day":{"utilization":11,"resets_at":"2026-10-25T13:00:00+00:00"},"limits":[{"kind":"session","percent":8,"resets_at":"2026-10-19T11:40:00.492029+00:00","scope":null},{"kind":"weekly_all","percent":11,"resets_at":"2026-10-25T13:00:00.492055+00:00","scope":null},{"kind":"weekly_scoped","percent":0,"resets_at":"2026-10-25T13:00:00+00:00","scope":{"model":{"id":null,"display_name":"Fable"},"surface":null}}]}}}}"#;
+
+    #[test]
+    fn a_limit_is_near_from_80_and_critical_from_95() {
+        assert_eq!(nearness(0.), Nearness::Clear);
+        assert_eq!(nearness(79.9), Nearness::Clear);
+        assert_eq!(nearness(80.), Nearness::Near);
+        assert_eq!(nearness(94.9), Nearness::Near);
+        assert_eq!(nearness(95.), Nearness::Critical);
+        assert_eq!(nearness(100.), Nearness::Critical);
+        assert_eq!(nearness(104.), Nearness::Critical);
+    }
 
     #[test]
     fn reads_the_session_the_week_and_a_models_week() {

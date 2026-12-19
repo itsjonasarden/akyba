@@ -382,9 +382,19 @@ fn white(alpha: f32) -> Hsla {
     crate::theme::color(akyba_design::color::INK).opacity(alpha)
 }
 
-/// The slanted meter: twenty low segments leaning like a run of slashes, the used ones lit,
-/// orange from 80%. Drawn, since GPUI's boxes can't lean.
-fn slants(percent: f64) -> gpui_kit::AnyElement {
+/// A limit's colour at `percent`, the one rule for the status bar's item and every meter in the
+/// plan cards: `quiet` below 80%, orange from 80%, red from 95%.
+pub(crate) fn limit_color(percent: f64, quiet: Hsla) -> Hsla {
+    match usage::nearness(percent) {
+        usage::Nearness::Clear => quiet,
+        usage::Nearness::Near => crate::theme::color(akyba_design::color::ORANGE),
+        usage::Nearness::Critical => crate::theme::color(akyba_design::color::RED),
+    }
+}
+
+/// The slanted meter: twenty low segments leaning like a run of slashes, the used ones lit in
+/// `on`. Drawn, since GPUI's boxes can't lean.
+fn slants(percent: f64, on: Hsla) -> gpui_kit::AnyElement {
     const SEGMENTS: u8 = 20;
     const HEIGHT: f32 = 4.;
     const GAP: f32 = 2.;
@@ -392,7 +402,6 @@ fn slants(percent: f64) -> gpui_kit::AnyElement {
     const LEAN: f32 = HEIGHT * 0.58;
     #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a share of 20 segments")]
     let lit = ((percent / 100.).clamp(0., 1.) * f64::from(SEGMENTS)).round() as u8;
-    let on = crate::theme::color(if percent >= 80. { akyba_design::color::ORANGE } else { akyba_design::color::INK });
     let off = crate::theme::tone(tone::RULE);
     canvas(
         |_, _, _| (),
@@ -419,10 +428,17 @@ fn slants(percent: f64) -> gpui_kit::AnyElement {
     .into_any_element()
 }
 
-/// A usage meter, as the theme draws meters.
+/// A meter of a Mac's readings or a clone's progress, as the theme draws meters: orange from 80%.
 pub(crate) fn meter(percent: f64) -> gpui_kit::AnyElement {
     let akyba_design::Meters::Slants = crate::chrome::look().meters;
-    slants(percent)
+    let on = crate::theme::color(if percent >= 80. { akyba_design::color::ORANGE } else { akyba_design::color::INK });
+    slants(percent, on)
+}
+
+/// A plan limit's meter, coloured as the status bar colours its item: red from 95%.
+fn limit_meter(percent: f64) -> gpui_kit::AnyElement {
+    let akyba_design::Meters::Slants = crate::chrome::look().meters;
+    slants(percent, limit_color(percent, crate::theme::color(akyba_design::color::INK)))
 }
 
 /// One account's plan with limits to show.
@@ -622,7 +638,7 @@ pub fn limit_rows(limits: &[Limit]) -> impl IntoElement {
                         )
                         .child(div().font_weight(FontWeight::MEDIUM).child(format!("{:.0}%", limit.percent))),
                 )
-                .child(meter(limit.percent)),
+                .child(limit_meter(limit.percent)),
         );
     }
     rows
