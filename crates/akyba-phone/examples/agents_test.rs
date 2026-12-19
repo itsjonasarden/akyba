@@ -867,9 +867,11 @@ impl Run<'_> {
     }
 
     /// Quits Akyba and starts it again: the agent's pane comes back, its session resumed, with
-    /// what was said before it.
+    /// what was said before it: the last prompt, which the newest page of a long session holds.
     fn resume(&mut self) -> Result<(), Outcome> {
-        self.pane()?;
+        let before = self.pane()?;
+        let said = self.phone.said(&before, "you").into_iter().rev().find(|text| !text.trim().is_empty());
+        let said = said.unwrap_or_else(|| "READY".to_owned());
         *self.phone = self.spike.restart().map_err(Outcome::Fail)?;
         let agent = self.agent;
         let pane = self
@@ -889,7 +891,7 @@ impl Run<'_> {
             if state == "needs_you" {
                 phone.answer_waiting(&pane);
             }
-            phone.said(&pane, "you").iter().any(|text| text.contains("READY")).then_some(())
+            phone.said(&pane, "you").contains(&said).then_some(())
         });
         self.pane = Some(pane);
         back.ok_or_else(|| Outcome::Fail("the pane came back without its conversation".into()))
