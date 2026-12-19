@@ -433,7 +433,8 @@ for a permission. Each pane notifies once until you look at it (open it or its c
 phone, type or answer there, or have it on screen at the Mac), and once more only if, finished, it then
 asks you something or fails; its newest notification takes the place of the one before. The phone's
 own switches (Settings → Notifications: when an agent needs you, a failed turn too, and when it's your
-turn) tell the Mac which of them to send. While you use
+turn) tell the Mac which of them to send, and its Live Activity switch starts or ends the Live
+Activity. While you use
 the Mac, the phone stays quiet: it hears again once the Mac has gone untouched for five minutes
 (Settings → Devices), or at once when the Mac is locked or asleep. The Live Activity keeps up either
 way. The same holds for Claude Code, Codex and Antigravity. While a phone has a pane open,
