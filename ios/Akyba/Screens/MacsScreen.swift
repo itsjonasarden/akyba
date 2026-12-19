@@ -39,7 +39,7 @@ struct MacsScreen: View {
                 .padding(.bottom, Spacing.between)
 
                 if macs.macs.isEmpty {
-                    Welcome(words: String(localized: "Press Connect in Settings → Devices in Akyba on your Mac, then add it here. Your Mac asks you to allow \(ThisDevice.name) once.")) {
+                    Welcome(words: String(localized: "Press Connect in Settings → Devices in Akyba on your Mac, then add it here.")) {
                         Button(String(localized: "Add a Mac")) { model.path.append(Route.addMac) }
                             .buttonStyle(.akybaPrimary)
                         // For trying it without a Mac at hand: a made-up one inside the app.
@@ -346,7 +346,7 @@ struct AddMacScreen: View {
                     }
                     .accessibilityHidden(true)
             }
-            Text("Scan the code in Settings → Devices on your Mac (Add an iPhone or iPad).")
+            Text("On your Mac: Settings → Devices, Add an iPhone or iPad.")
                 .textStyle(.secondary)
                 .foregroundStyle(theme.palette.inkMuted.color)
                 .padding(.horizontal, Spacing.edge)
@@ -369,7 +369,7 @@ struct AddMacScreen: View {
     @ViewBuilder private var yourMacs: some View {
         if unsaved.isEmpty {
             Text(tailnet.macs.isEmpty
-                ? String(localized: "No Mac on your tailnet is connected yet. On your Mac: Settings → Devices, Connect.")
+                ? String(localized: "No Mac is connected yet. On your Mac, press Connect in Settings → Devices.")
                 : String(localized: "Every Mac on your tailnet is added."))
                 .textStyle(.secondary)
                 .foregroundStyle(theme.palette.inkFaint.color)
