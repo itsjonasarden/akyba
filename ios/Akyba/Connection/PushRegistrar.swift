@@ -142,24 +142,38 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         Task { @MainActor in Self.registrar?.registered(token: deviceToken) }
     }
 
-    /// A tap on a notification opens its pane; Yes or No on it answers the agent.
+    /// A tap on a notification opens its pane; Yes or No on it answers the agent. The handler is
+    /// called on the main thread: UIKit throws when it's called from anywhere else while the app is
+    /// in the background, as it is after Yes, and the async form of this method calls it from
+    /// wherever its task ended.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
         let info = response.notification.request.content.userInfo
-        guard let pane = info["pane"] as? String else { return }
+        let pane = info["pane"] as? String
         let mac = info["mac"] as? String
+        let action = response.actionIdentifier
+        // UIKit's handler isn't marked Sendable, but it's only called once, on the main actor.
+        nonisolated(unsafe) let finished = completionHandler
+        Task { @MainActor in
+            if let pane { await Self.respond(to: action, pane: pane, mac: mac) }
+            finished()
+        }
+    }
+
+    private static func respond(to action: String, pane: String, mac: String?) async {
         let request = PaneRequest(pane: pane, mac: mac)
-        switch response.actionIdentifier {
+        switch action {
         case Constants.yes:
             await Answering.answer(mac: mac ?? "", pane: pane, allow: true)
         case Constants.no:
             // No goes on in the app, in the pane, where the agent asks what to do instead.
             await Answering.answer(mac: mac ?? "", pane: pane, allow: false)
-            await MainActor.run { Self.open(request) }
+            open(request)
         default:
-            await MainActor.run { Self.open(request) }
+            open(request)
         }
     }
 
