@@ -751,7 +751,11 @@ impl RoutinesView {
             // Apart enough that a picked line and the one under the pointer never touch.
             .gap(len(space::SPACE_1))
             .map(chrome::card_list);
-        if !self.linked.is_empty() {
+        // A Mac's name heads its automations only when it has some, and this Mac's only when
+        // another Mac's are listed too: with one Mac's, there's nothing to tell apart.
+        let drafting_here = self.on.is_none() && self.selected == Some(Selected::Draft);
+        let others_shown = self.linked.iter().any(|(key, _, there)| self.shows_linked(*key, there));
+        if others_shown && (!book.routines.is_empty() || drafting_here) {
             list = list.child(mac_header("This Mac".to_owned()));
         }
         for (index, routine) in book.routines.iter().enumerate() {
@@ -760,7 +764,7 @@ impl RoutinesView {
         if self.on.is_none() && self.selected == Some(Selected::Draft) {
             list = list.child(self.render_draft_line("automation-draft", cx));
         }
-        for (key, name, there) in &self.linked {
+        for (key, name, there) in self.linked.iter().filter(|(key, _, there)| self.shows_linked(*key, there)) {
             list = list.child(self.render_linked(*key, name, there, cx));
         }
         // The foot's line takes on the room between the rule and the card's edge, so its fill and
@@ -790,6 +794,14 @@ impl RoutinesView {
             .child(chrome::agent_mark(self.form.agent, icon::SM, theme::color(color::INK_MUTED)))
             .child(line_name(name, true, Some("not saved")))
             .into_any_element()
+    }
+
+    /// Whether a linked Mac has anything to list: an automation, one this Mac can't read, or the
+    /// draft, there.
+    fn shows_linked(&self, key: u64, there: &AutomationsThere) -> bool {
+        !there.book.routines.is_empty()
+            || !there.unreadable.is_empty()
+            || (self.on == Some(key) && self.selected == Some(Selected::Draft))
     }
 
     /// A linked Mac's automations under its name, as this Mac's are listed, then a draft there.
@@ -1527,9 +1539,10 @@ impl Render for RoutinesView {
                 )
                 .into_any_element();
         };
-        let none_anywhere =
-            book.routines.is_empty() && self.linked.iter().all(|(_, _, there)| there.book.routines.is_empty());
-        if none_anywhere && self.linked.is_empty() && self.selected != Some(Selected::Draft) {
+        let none_anywhere = book.routines.is_empty()
+            && self.linked.iter().all(|(_, _, there)| there.book.routines.is_empty() && there.unreadable.is_empty());
+        // No automations on any Mac: what one is, rather than Macs' names over nothing.
+        if none_anywhere && self.selected != Some(Selected::Draft) {
             return frame.child(Self::render_empty(cx)).into_any_element();
         }
         frame
