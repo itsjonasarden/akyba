@@ -5,7 +5,7 @@
 use akyba_design::{color, radius, space};
 use gpui_kit::{
     Action, Anchor, AnyElement, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString,
-    StatefulInteractiveElement as _, Styled as _, anchored, canvas, deferred, div, px,
+    StatefulInteractiveElement as _, Styled as _, anchored, canvas, deferred, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::chrome;
@@ -14,9 +14,12 @@ use crate::theme::{self, len};
 use akyba_design::icon;
 use akyba_design::text;
 
-/// One line of a menu: an icon (empty for none), what it does, and the action that does it. `None`
-/// is a separator.
+/// One line of a menu: an icon (empty for none; `CHECK` for the picked one of a few choices, drawn
+/// at its right end), what it does, and the action that does it. `None` is a separator.
 pub type Item = Option<(&'static str, &'static str, Box<dyn Action>)>;
+
+/// The icon of the picked line among choices: a check at the line's right end, not an icon.
+pub const CHECK: &str = "check";
 
 /// What a click on a fact does: opens what it names (a ticket, a pull request, a log).
 pub type Open = Box<dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)>;
@@ -452,6 +455,9 @@ pub fn lines_with(
             list = list.child(chrome::menu_separator());
         }
     }
+    // A menu of choices alone (Unified or Side by side) keeps no icon column: its words start where
+    // a dropdown's do, and the picked one's check stands at the right end.
+    let choices_only = items.iter().flatten().all(|(icon, _, _)| icon.is_empty() || *icon == CHECK);
     for (index, item) in items.into_iter().enumerate() {
         let Some((icon, label, action)) = item else {
             list = list.child(chrome::menu_separator());
@@ -461,16 +467,19 @@ pub fn lines_with(
         list = list.child(
             chrome::menu_row(("menu-item", index), false)
                 .text_color(theme::color(color::INK))
-                // An empty icon keeps the line's words in step with the others (an unpicked choice beside a
-                // picked one's check).
-                .child(if icon.is_empty() {
-                    div().size(px(icon::MD)).flex_none().into_any_element()
-                } else {
-                    chrome::icon(icon, icon::MD, theme::color(color::INK_MUTED)).into_any_element()
+                // An empty icon, or a check (drawn at the right), keeps the line's words in step with
+                // the others' beside their icons.
+                .when(!choices_only, |line| {
+                    line.child(if icon.is_empty() || icon == CHECK {
+                        div().size(px(icon::MD)).flex_none().into_any_element()
+                    } else {
+                        chrome::icon(icon, icon::MD, theme::color(color::INK_MUTED)).into_any_element()
+                    })
                 })
                 .child(div().flex_1().child(label))
                 // Its shortcut, as macOS menus show it, so the keys are learned by using the menu.
                 .children(shortcut(action.as_ref(), cx).map(chrome::menu_shortcut))
+                .when(icon == CHECK, |line| line.child(chrome::menu_check()))
                 .on_click(move |_, window, cx| pick(action.boxed_clone(), window, cx)),
         );
     }

@@ -1995,8 +1995,8 @@ impl EditorView {
         let unified = review.state.read(cx).mode() == DiffMode::Unified;
         let focus = gpui_kit::Focusable::focus_handle(review.state.read(cx), cx);
         let items: Vec<crate::shell::menu::Item> = vec![
-            Some((if unified { "check" } else { "" }, "Unified", Box::new(ToggleDiffLayout))),
-            Some((if unified { "" } else { "check" }, "Side by side", Box::new(ToggleDiffLayout))),
+            Some((if unified { crate::shell::menu::CHECK } else { "" }, "Unified", Box::new(ToggleDiffLayout))),
+            Some((if unified { "" } else { crate::shell::menu::CHECK }, "Side by side", Box::new(ToggleDiffLayout))),
             None,
             // Only the layout picked has a mark; the rest line up with it.
             Some(("", "Fold all files", Box::new(FoldAllFiles))),

@@ -964,22 +964,33 @@ pub fn dropdown_row_with(
     value: impl Into<SharedString>,
     chosen: bool,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    // The check, its mark and its words a step closer than a menu's icon and words.
+    // Its mark and its words a step closer than a menu's icon and words, starting where a menu's
+    // words do: no column kept for the check, which stands at the row's right end instead.
     menu_row(id, chosen)
+        .relative()
         .gap(len(space::SPACE_2))
+        // Room for the check on every row, so a long value is cut at the same place on each.
+        .pr(len(MENU_INSET) - px(1.) + px(icon::SM) + len(space::SPACE_2))
         // A row's name, never quieter: that would read as one that can't be picked.
         .text_color(row_name(chosen))
-        // The check's column is there on every line, so the words line up whichever is chosen.
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .w(px(icon::SM))
-                .children(chosen.then(|| icon("check", icon::SM, theme::color(color::INK)))),
-        )
         .children(mark)
         .child(div().min_w_0().truncate().child(value.into()))
+        // Over the row's right padding, so whatever a caller adds after the words stays before it.
+        .children(chosen.then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right(len(MENU_INSET) - px(1.))
+                .flex()
+                .items_center()
+                .child(menu_check())
+        }))
+}
+
+/// The check on the picked line of a pick-one list or menu, at the line's right end.
+pub fn menu_check() -> impl IntoElement {
+    icon("check", icon::SM, theme::color(color::INK))
 }
 
 /// A value to choose in a `choice`: its words, and an agent's mark before them when it names one.
