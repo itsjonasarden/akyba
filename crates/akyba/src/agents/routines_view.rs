@@ -763,7 +763,9 @@ impl RoutinesView {
         for (key, name, there) in &self.linked {
             list = list.child(self.render_linked(*key, name, there, cx));
         }
-        let new = chrome::group_row("automation-new", false, LINE_ENDS)
+        // The foot's line takes on the room between the rule and the card's edge, so its fill and
+        // click reach both and no gap sits above or below it.
+        let new = chrome::group_row("automation-new", false, (len(space::SPACE_1), len(space::SPACE_1)))
             .child(chrome::icon("plus", icon::SM, theme::color(color::INK_MUTED)))
             .child(div().flex_1().min_w_0().truncate().child("New automation"))
             .on_click(cx.listener(|this, _, window, cx| {
@@ -774,10 +776,8 @@ impl RoutinesView {
             .flex_none()
             .w(px(236.))
             .h_full()
-            .gap(len(space::SPACE_1))
-            .pb(len(space::SPACE_1))
             .child(list)
-            .child(chrome::section_line())
+            .child(chrome::section_line().mt(len(space::SPACE_1)))
             .child(div().flex().flex_col().map(chrome::card_list).child(new))
             .into_any_element()
     }
