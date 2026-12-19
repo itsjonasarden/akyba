@@ -4,7 +4,7 @@
 they touch. Keep your own editor for the rest.
 
 **Does it change my Claude Code or Codex setup?** No. Akyba's plugin and Codex profile apply only to
-the sessions it starts. The Claude status line in Settings reaches other terminals, and only if you
+the sessions it starts. **Status line in Claude Code** (Settings → Agents) reaches other terminals, and only if you
 turn it on.
 
 **Which agents does it work with?** Claude Code, Codex and Antigravity (see
