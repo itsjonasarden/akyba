@@ -882,7 +882,7 @@ impl RoutinesView {
             return;
         };
         let Some(mut routine) = self.routine(&id).cloned() else { return };
-        routine.folder = self.form.folder.clone();
+        routine.folder.clone_from(&self.form.folder);
         let gone = id.clone();
         self.change(
             move |book| {

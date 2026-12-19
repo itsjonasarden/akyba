@@ -973,7 +973,10 @@ mod tests {
         let none = Schedule { days: Vec::new(), ..window(&Day::ALL, 1, "08:00", "17:00") };
         assert_eq!(none.problem(), Some("Pick a day for it to run on."));
         assert_eq!(none.next(&at("2026-10-19T00:00:00+00:00")), None);
-        assert!(none.times(&at("2026-10-19T00:00:00+00:00"), &at("2026-10-26T00:00:00+00:00")).is_empty());
+        assert!(
+            none.times(&at("2026-10-19T00:00:00+00:00"), &at("2026-10-26T00:00:00+00:00")).is_empty(),
+            "no times in a week"
+        );
         let closed = window(&Day::ALL, 1, "08:00", "08:00");
         assert_eq!(closed.problem(), Some("The window ends where it starts: pick another end."));
         assert_eq!(closed.next(&at("2026-10-19T00:00:00+00:00")), None);
@@ -1013,7 +1016,7 @@ mod tests {
         assert_eq!(due, [("sweep".to_owned(), at("2026-10-19T17:00:00+00:00").timestamp())]);
         // Through the evening and the night, nothing is due and nothing is missed.
         assert_eq!(book.check(&at("2026-10-20T07:55:00+00:00")), Vec::new());
-        assert!(book.runs.is_empty());
+        assert!(book.runs.is_empty(), "no run is waiting overnight");
         let due = book.check(&at("2026-10-20T08:01:00+00:00"));
         assert_eq!(due, [("sweep".to_owned(), at("2026-10-20T08:00:00+00:00").timestamp())]);
     }
