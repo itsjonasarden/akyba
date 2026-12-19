@@ -628,29 +628,58 @@ impl Run<'_> {
 
     /// A picker the agent draws (`/model`) reaches the phone as a question in the agent's own words,
     /// as conversation mode shows it, and is closed on the model already in use, so nothing changes.
+    /// One that asks again (Codex's reasoning level, after the model) is answered the same way.
     fn picker(&mut self) -> Result<(), Outcome> {
         let pane = self.pane()?;
         self.phone.say(&pane, "/model");
-        let choices = self.phone.wait_for(Duration::from_secs(30), |phone| {
-            let waiting = phone.pane(&pane)?["waiting"].clone();
+        let picked = self.pick_current(&pane);
+        if picked.is_err() {
+            // Whatever is still open would take the next scenario's prompt as its answer.
+            self.phone.send_bytes(&pane, b"\x1b");
+            let until = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < until {
+                self.phone.pump();
+            }
+        }
+        picked
+    }
+
+    /// Picks the answer marked as in use (✔, or "current") in each picker the pane shows, until it
+    /// shows none.
+    fn pick_current(&mut self, pane: &str) -> Result<(), Outcome> {
+        let question = |phone: &mut Phone| {
+            let waiting = phone.pane(pane)?["waiting"].clone();
             let choices = waiting["choices"].as_array()?.clone();
             (waiting["kind"] == "question" && choices.len() >= 2).then_some(choices)
-        });
-        let choices = choices.ok_or_else(|| Outcome::Fail("no picker with answers after /model".into()))?;
-        // The model in use is marked (✔, or "current"): picking it again changes nothing.
-        let current = choices.iter().find(|choice| {
-            let label = choice["label"].as_str().unwrap_or_default();
-            label.contains('✔') || label.to_lowercase().contains("current")
-        });
-        let key = current
-            .and_then(|choice| choice["key"].as_str())
-            .ok_or_else(|| Outcome::Fail("the picker marks no model as the one in use".into()))?
-            .to_owned();
-        self.phone.send(&json!({"type": "choose", "pane": pane, "key": key}));
-        let closed = self.phone.wait_for(Duration::from_secs(20), |phone| {
-            (phone.pane(&pane)?["waiting"]["kind"] != "question").then_some(())
-        });
-        closed.ok_or_else(|| Outcome::Fail("the picker stayed open".into()))
+        };
+        let mut choices = self
+            .phone
+            .wait_for(Duration::from_secs(30), question)
+            .ok_or_else(|| Outcome::Fail("no picker with answers after /model".into()))?;
+        // A model, and at most a second step; a third would be a picker that never closes.
+        for _ in 0..2 {
+            let current = choices.iter().find(|choice| {
+                let label = choice["label"].as_str().unwrap_or_default();
+                label.contains('✔') || label.to_lowercase().contains("current")
+            });
+            let key = current
+                .and_then(|choice| choice["key"].as_str())
+                .ok_or_else(|| Outcome::Fail("the picker marks no model as the one in use".into()))?
+                .to_owned();
+            self.phone.send(&json!({"type": "choose", "pane": pane, "key": key}));
+            // Closed, or another picker in its place.
+            let next = self.phone.wait_for(Duration::from_secs(20), |phone| match question(phone) {
+                None => Some(None),
+                Some(next) if next != choices => Some(Some(next)),
+                Some(_) => None,
+            });
+            match next {
+                Some(None) => return Ok(()),
+                Some(Some(next)) => choices = next,
+                None => break,
+            }
+        }
+        Err(Outcome::Fail("the picker stayed open".into()))
     }
 
     fn message(&mut self) -> Result<(), Outcome> {
