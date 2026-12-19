@@ -393,7 +393,7 @@ pub enum ToPhone {
         panes: Vec<Pane>,
         /// The agents this Mac can start (`claude`, `codex`), in the order its own menus offer them.
         agents: Vec<&'static str>,
-        /// The one a new agent is unless asked otherwise: Settings' "New agents start", else the
+        /// The one a new agent is unless asked otherwise: Settings' "Default agent", else the
         /// first one ready.
         default_agent: &'static str,
         /// Each agent's accounts, by the agent's name, when it has more than one: what a start may

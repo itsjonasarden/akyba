@@ -73,7 +73,7 @@ final class MacSession {
     private(set) var pullRequests: [String: PullRequestList] = [:]
     /// The agents installed on the Mac, in its order.
     private(set) var agents: [Agent] = Agent.allCases
-    /// The agent the Mac starts when nobody says which (Settings → New agents start).
+    /// The agent the Mac starts when nobody says which (Settings → Default agent).
     private(set) var defaultAgent: Agent = .claude
     /// The other ready agents, offered on a long press.
     var otherAgents: [Agent] { agents.filter { $0 != defaultAgent } }

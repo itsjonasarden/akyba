@@ -825,8 +825,8 @@ impl SettingsView {
         use akyba_core::agents::conversation::PaneView;
         Row::new(
             Section::Agents,
-            "Agents show",
-            "Their terminal, as the agent draws it, or their conversation, formatted, with a message box. ⌥⌘T switches one pane.",
+            "Show agents as",
+            "",
             self.choice(
                 "pane-view",
                 &[("Terminal", PaneView::Terminal), ("Conversation", PaneView::Conversation)],
@@ -838,14 +838,8 @@ impl SettingsView {
 
     /// Which agent new panes start, when there are two to pick from.
     fn new_agents_start(cx: &mut Context<Self>) -> Option<Row> {
-        crate::agents::agent_choice::switch("settings-agent", cx).map(|switch| {
-            Row::new(
-                Section::Agents,
-                "New agents start",
-                "New agent, Best of N and automations start this one, and remember what you pick there.",
-                switch,
-            )
-        })
+        crate::agents::agent_choice::switch("settings-agent", cx)
+            .map(|switch| Row::new(Section::Agents, "Default agent", "", switch))
     }
 
     /// How `agent` stands on this Mac, the first line under its heading, with Install or Log in.
@@ -862,7 +856,7 @@ impl SettingsView {
         Row::new(
             Section::Agents,
             "Switch accounts at a limit",
-            "An agent stopped by its account's limit goes on by itself in another of its accounts that has room. You're told each time.",
+            "",
             self.switch("switch-at-limit", settings.switch_at_limit, |settings, on| settings.switch_at_limit = on),
         )
     }
@@ -872,12 +866,7 @@ impl SettingsView {
             return Vec::new();
         }
         if !akyba_core::agents::accounts::can_add(agent) {
-            let row = Row::new(
-                Section::Agents,
-                "One account",
-                "Antigravity signs in once per Mac, so every Antigravity agent here runs on that account.",
-                div(),
-            );
+            let row = Row::new(Section::Agents, "One Antigravity account per Mac", "", div());
             return vec![row.under(agent.name())];
         }
         let mut rows: Vec<Row> = crate::agents::accounts::of(agent, settings)
@@ -917,7 +906,7 @@ impl SettingsView {
             (workspace.logging_in.contains_key(&key), workspace.just_logged_in.as_ref() == Some(&key))
         });
         let detail = match &login {
-            _ if waiting => "Waiting for you to log in, in its pane".to_owned(),
+            _ if waiting => "Log in in its pane".to_owned(),
             None => "Looking it up…".to_owned(),
             Some(Login::LoggedOut) => "Not logged in".to_owned(),
             Some(Login::As(None)) if just => format!("{} is logged in", account.name),
@@ -933,7 +922,7 @@ impl SettingsView {
             others => {
                 let others: Vec<&str> = others.iter().map(String::as_str).collect();
                 format!(
-                    "{detail} · same login as {}, so they share its limits",
+                    "{detail} · same login as {}: shares its limits",
                     akyba_core::machines::identity::shared_name(&others)
                 )
             }
@@ -1059,14 +1048,14 @@ impl SettingsView {
             Row::new(
                 Section::Agents,
                 "Start Codex with",
-                "What every Codex agent Akyba starts or resumes is started with: codex, or your own alias. Akyba types what it needs after it, its profile too (-p akyba), so it still hears what Codex does.",
+                "An alias works. Akyba adds its flags after it.",
                 crate::chrome::input(&self.start_codex),
             )
             .wide(),
             Row::new(
                 Section::Agents,
                 "Status line in Codex",
-                "Under Codex's prompt, in the Codex sessions Akyba starts: the model, the folder and branch, how full the context is, and the plan's limits. Your own Codex config isn't touched.",
+                "Only in Akyba. Your Codex config isn't changed.",
                 self.switch("codex-status-line", settings.codex_status_line, |settings, on| {
                     settings.codex_status_line = on;
                 }),
@@ -1113,14 +1102,14 @@ impl SettingsView {
             Row::new(
                 Section::Agents,
                 "Start Antigravity with",
-                "What every Antigravity agent Akyba starts or resumes is started with: agy, or your own alias. Akyba types what it needs after it, settings for that session only (--settings), so it hears what Antigravity does. Your own Antigravity settings aren't touched.",
+                "An alias works. Akyba adds its flags after it.",
                 crate::chrome::input(&self.start_antigravity),
             )
             .wide(),
             Row::new(
                 Section::Agents,
-                "Akyba's simulator tools in Antigravity",
-                "Adds Akyba's simulator tools to your Antigravity setup (agy mcp add akyba-simulator), so its agents can see and use the simulator chosen for their pane. They do nothing outside Akyba. Turning it off removes them.",
+                "Simulator tools in Antigravity",
+                "Adds them to your Antigravity setup. Off removes them.",
                 self.switch("antigravity-simulator-tools", settings.antigravity_simulator_tools, |settings, on| {
                     settings.antigravity_simulator_tools = on;
                 }),
@@ -1130,14 +1119,14 @@ impl SettingsView {
 
     fn claude(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
         let detail = format!(
-            "Under Claude Code's prompt, in Akyba and in any other terminal: the model, how full the context is, the step when Claude keeps a task list, and how much of the session's limit is used (in Akyba, with this session's part of it). Turning it on keeps the status line you had, to put back when you turn it off.{}",
+            "Changes it in every terminal. Yours comes back when off.{}",
             self.status_line_problem.as_ref().map(|problem| format!(" {problem}")).unwrap_or_default()
         );
         vec![
             Row::new(
                 Section::Agents,
                 "Start Claude Code with",
-                "What every Claude Code agent Akyba starts or resumes is started with: claude, or your own alias (cdsk, say). Akyba types what it needs after it, so a resumed session is cdsk --resume ….",
+                "An alias works. Akyba adds its flags after it.",
                 crate::chrome::input(&self.start_claude),
             )
             .wide(),
@@ -1145,21 +1134,25 @@ impl SettingsView {
                 Section::Agents,
                 "Status line in Claude Code",
                 detail,
-                chrome::switch("status-line", self.status_line, cx.listener(|this, on: &bool, _, cx| {
-                    match crate::agents::status_line::set_installed(*on) {
-                        Ok(()) => {
-                            this.status_line = *on;
-                            this.status_line_problem = None;
+                chrome::switch(
+                    "status-line",
+                    self.status_line,
+                    cx.listener(|this, on: &bool, _, cx| {
+                        match crate::agents::status_line::set_installed(*on) {
+                            Ok(()) => {
+                                this.status_line = *on;
+                                this.status_line_problem = None;
+                            }
+                            Err(problem) => this.status_line_problem = Some(problem),
                         }
-                        Err(problem) => this.status_line_problem = Some(problem),
-                    }
-                    cx.notify();
-                })),
+                        cx.notify();
+                    }),
+                ),
             ),
             Row::new(
                 Section::Agents,
                 "Name panes after Claude's session",
-                "A pane shows the session's name, from /rename or set automatically. Off: it shows its folder, or a name you gave it by double-clicking its title.",
+                "",
                 self.switch("name-tabs", settings.name_tabs_after_sessions, |settings, on| {
                     settings.name_tabs_after_sessions = on;
                 }),
@@ -1167,7 +1160,7 @@ impl SettingsView {
             Row::new(
                 Section::Agents,
                 "Name sessions after issues",
-                "A slash command whose first word is an issue, like /start abc-224, renames the session to ABC-224, as /rename would. A name you gave yourself is never replaced.",
+                "/start abc-224 names it ABC-224.",
                 self.switch("rename-sessions", settings.rename_sessions_from_commands, |settings, on| {
                     settings.rename_sessions_from_commands = on;
                 }),

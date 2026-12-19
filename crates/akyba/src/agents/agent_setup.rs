@@ -179,15 +179,11 @@ impl AgentJobs {
         let Some(job) = state.jobs.get(&agent) else {
             return match found(agent, cx) {
                 None => Line::new(title, "Looking for it…"),
-                Some(found) if found.ready() => {
-                    Line::new(title, "Installed and logged in.").control(status(true, "Ready"))
-                }
+                Some(found) if found.ready() => Line::new(title, "").control(status(true, "Ready")),
                 Some(found) if found.installed => {
-                    Line::new(title, "Installed, not logged in.").control(press("agent-action", "Log in", Doing::LogIn))
+                    Line::new(title, "Not logged in.").control(press("agent-action", "Log in", Doing::LogIn))
                 }
-                Some(_) => {
-                    Line::new(title, "Not on this Mac yet.").control(press("agent-action", "Install", Doing::Install))
-                }
+                Some(_) => Line::new(title, "").control(press("agent-action", "Install", Doing::Install)),
             };
         };
         let doing = job.doing();

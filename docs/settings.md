@@ -24,9 +24,9 @@ panels (sidebar, editor, issues) were showing, so Akyba opens with the same ones
   only apps added with +, so its button also shows Akyba.app in Finder to drag in). Read again
   whenever Akyba comes to the front.
 - **Appearance**: System, Light or Dark; the text size in terminals and files; plan limits in the status bar. Akyba has one theme, Cyberdeck; the theme row shows up here once there's more than one to choose from.
-- **Agents**: how agents show, for every pane and agent: their terminal, or their conversation,
-  formatted, with a message box (⌥⌘T switches one pane). Which agents Akyba found (Claude Code, Codex, Antigravity: installed and logged in), with Install or Log in for one that isn't, and which one
-  new agents start. Akyba's status line under Claude Code's prompt (model, context, the task list's
+- **Agents**: show agents as, for every pane and agent: their terminal, or their conversation,
+  formatted, with a message box (⌥⌘T switches one pane). Which agents Akyba found (Claude Code, Codex, Antigravity: installed and logged in), with Install or Log in for one that isn't, and the default agent (New agent, Best of N and
+  automations start it, and remember what you pick there). Akyba's status line under Claude Code's prompt (model, context, the task list's
   step, the session's limit), in Akyba and in any other terminal; turning it on keeps the one you
   had, to put back. What starts each agent, `claude` and `codex` or an alias of your own (`cdsk`, say):
   Akyba types what it needs after it, so a resumed session is `cdsk --resume …`. Codex's status line (its own items: model, folder, branch, context, limits), in
@@ -36,8 +36,8 @@ panels (sidebar, editor, issues) were showing, so Akyba opens with the same ones
   each is logged in as (its email, when the agent gives one), which hold the same login, which one new agents start on (Default), Rename and Remove, and Add account,
   which logs in to another one in a pane, sharing the main account's settings or not. Switch accounts
   at a limit (on): an agent stopped by its account's limit goes on by itself in another of its accounts
-  that has room; off, its pane only offers to. Akyba's
-  simulator tools in Antigravity (on): Akyba adds them to your own Antigravity setup once
+  that has room; off, its pane only offers to. One Antigravity account per Mac: it signs in once. Simulator tools
+  in Antigravity (on): Akyba adds them to your own Antigravity setup once
   (`agy mcp add akyba-simulator`), says so in the pane in front, and turning it off removes them.
 - **Repositories**: every repository Akyba has opened, the one open now first and unfolded. Click
   a repository's name to unfold its settings: which issues it keeps to in each connected tracker,
