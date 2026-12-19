@@ -115,8 +115,8 @@ mod tests {
     #[test]
     fn reads_the_working_folder_and_prompt_marks() {
         let mut tap = SignalTap::default();
-        let signals = tap.advance(b"\x1b]7;file://Mac.local/Users/jonas/My%20Code\x07\x1b]133;A\x07");
-        assert_eq!(signals, [Signal::Cwd(PathBuf::from("/Users/jonas/My Code")), Signal::PromptStart]);
+        let signals = tap.advance(b"\x1b]7;file://Mac.local/Users/sam/My%20Code\x07\x1b]133;A\x07");
+        assert_eq!(signals, [Signal::Cwd(PathBuf::from("/Users/sam/My Code")), Signal::PromptStart]);
     }
 
     #[test]

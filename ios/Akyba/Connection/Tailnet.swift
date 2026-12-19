@@ -260,7 +260,7 @@ nonisolated struct TailnetMac: Equatable, Identifiable, Sendable {
     let online: Bool
     var id: String { host }
 
-    /// "akyba-jonas-s-macbook-pro" reads as "Jonas's MacBook Pro": the node's name is the Mac's
+    /// "akyba-sam-s-macbook-pro" reads as "Sam's MacBook Pro": the node's name is the Mac's
     /// own, with its punctuation lost.
     static func name(from hostName: String) -> String {
         var words: [String] = []
