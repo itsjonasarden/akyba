@@ -13,6 +13,8 @@
 const LIMITS = {
   /** APNs refuses payloads over 4 KB; Live Activities get 4 KB too. */
   payloadBytes: 4096,
+  /** The longest collapse id APNs takes. */
+  collapseBytes: 64,
   /** Pushes a handle may get a minute, so a leaked handle can't flood a phone. */
   perMinute: 30,
 };
@@ -54,7 +56,7 @@ async function register(body, env) {
 
 /** A Mac's push for a handle, signed and sent to Apple. */
 async function push(body, env) {
-  const { handle, payload, priority } = body ?? {};
+  const { handle, payload, priority, collapse } = body ?? {};
   if (typeof handle !== 'string' || typeof payload !== 'object' || payload === null) {
     return answer(400, { error: 'handle and payload' });
   }
@@ -78,6 +80,16 @@ async function push(body, env) {
     'apns-priority': priority === 'low' ? '5' : '10',
     'content-type': 'application/json',
   };
+  // A notification with the same collapse id as one the phone shows replaces it: a pane's newest
+  // says all its earlier ones did. Macs from before it send none.
+  if (
+    !activity &&
+    typeof collapse === 'string' &&
+    collapse.length > 0 &&
+    new TextEncoder().encode(collapse).length <= LIMITS.collapseBytes
+  ) {
+    headers['apns-collapse-id'] = collapse;
+  }
   const host = env.APNS_HOST ?? HOSTS[target.e];
   const apple = await fetch(`${host}/3/device/${target.t}`, {
     method: 'POST',

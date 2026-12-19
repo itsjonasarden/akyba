@@ -69,6 +69,23 @@ test('sends an alert to Apple, signed, to the token behind the handle', async ()
   assert.ok(verified, 'the signature checks out');
 });
 
+test("passes a pane's collapse id, so its notifications replace each other", async () => {
+  sent = [];
+  appleAnswer = { status: 200, body: {} };
+  const handle = await handleFor();
+  await call('/push', { handle, payload: { aps: {} }, collapse: '4294967297-12' });
+  assert.equal(sent[0].init.headers['apns-collapse-id'], '4294967297-12');
+  await call('/push', { handle, payload: { aps: {} } });
+  assert.equal(sent[1].init.headers['apns-collapse-id'], undefined, 'none without one');
+  await call('/push', { handle, payload: { aps: {} }, collapse: 'x'.repeat(65) });
+  assert.equal(sent[2].init.headers['apns-collapse-id'], undefined, 'none past 64 bytes');
+  await call('/push', { handle, payload: { aps: {} }, collapse: 42 });
+  assert.equal(sent[3].init.headers['apns-collapse-id'], undefined, 'only a string');
+  const activity = await handleFor('activity');
+  await call('/push', { handle: activity, payload: { aps: {} }, collapse: '1-2' });
+  assert.equal(sent[4].init.headers['apns-collapse-id'], undefined, 'not for a live activity');
+});
+
 test('a live activity goes to its own topic', async () => {
   sent = [];
   const handle = await handleFor('activity');
