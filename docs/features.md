@@ -14,12 +14,12 @@ the menu bar lists them all. ⇧⌘P finds any of them by name.
   read and copy. A terminal shows there only while the command asks for something you have to type. How agents
   show: two cards side by side, a live terminal and a live conversation of the same made-up task;
   neither is picked for you, and Continue waits until you pick one (someone who used Akyba before
-  isn't asked and keeps the terminal). A repository: Open
+  isn't asked and keeps the terminal). Pick a repository: Open
   folder…, or Clone from GitHub, which searches your own repositories, your organisations' and the
   ones you collaborate on as you type, the latest pushed first, and takes any owner/repository or
   GitHub link too; it clones into `~/Developer`, showing how far it is, and the repository picked
   stands on top. It goes through GitHub's `gh`: not signed in, Sign in shows a one-time code
-  to enter on GitHub and goes on by itself; without `gh`, Install gets it and goes on to signing in. Your issues: connect a tracker, as
+  to enter on GitHub and goes on by itself; without `gh`, Install gets it and goes on to signing in. Connect your issues: a tracker, as
   Settings → Integrations does, or later. Permissions: Notifications and Full Disk Access, as
   Settings → Permissions shows them; it has the rest. Done
   opens the repository and starts the tour. Setup left unfinished comes back on the next start.

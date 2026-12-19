@@ -597,7 +597,9 @@ impl Render for Setup {
         let (number, shown) = akyba_core::onboarding::step_number(&steps, step, repository);
         let (title, lead, body) = self.step_content(name, window, cx);
         let last = akyba_core::onboarding::step_from(&steps, step + 1, repository).is_none();
-        let lead = div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(lead);
+        // A step whose title says it all has no line under it.
+        let lead = (!lead.is_empty())
+            .then(|| div().text_scale(text::BODY).text_color(theme::color(color::INK_MUTED)).child(lead));
         // Going on is blue once the step has what it's for; with no agent ready or no repository
         // picked it still goes on, quieter.
         let done = match name {
@@ -636,7 +638,7 @@ impl Render for Setup {
                             )
                             .child(chrome::step_count(number, shown)),
                     )
-                    .child(lead),
+                    .children(lead),
             )
             .child(body)
             // Nothing to go back to from the first step (the short setup has no welcome).
@@ -675,23 +677,11 @@ impl Setup {
         cx: &mut Context<Self>,
     ) -> (&'static str, &'static str, AnyElement) {
         match name {
-            "agents" => (
-                "Your agents",
-                "Akyba starts the agents on this Mac. One that's ready is enough to begin.",
-                self.render_agents(cx),
-            ),
-            "view" => (
-                "How agents show",
-                "Each pane can show its agent's terminal, or its conversation with a message box. You can switch any time.",
-                self.render_view(window, cx),
-            ),
-            "repo" => ("A repository", "Pick the folder you want your agents to work in.", self.render_repository(cx)),
-            "issues" => (
-                "Your issues",
-                "Connect where your tasks live, and start an agent on one in a click.",
-                self.render_issues(cx),
-            ),
-            _ => ("Permissions", "Neither is needed to start. Each makes something work better.", permission_rows(cx)),
+            "agents" => ("Your agents", "One ready agent is enough to begin.", self.render_agents(cx)),
+            "view" => ("How agents show", "You can switch any time.", self.render_view(window, cx)),
+            "repo" => ("Pick a repository", "", self.render_repository(cx)),
+            "issues" => ("Connect your issues", "", self.render_issues(cx)),
+            _ => ("Permissions", "Neither is needed to start.", permission_rows(cx)),
         }
     }
 
