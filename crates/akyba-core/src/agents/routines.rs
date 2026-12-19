@@ -343,6 +343,10 @@ pub struct Routine {
     /// The agent's account it runs on, by its id; none, the agent's default at the time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    /// The model the agent starts on, as its `--model` takes it (`agents::models`); none, the
+    /// agent's default. Routines made before Model have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// The work a run in a fresh worktree is named after: the routine's name and its local time, which
@@ -796,7 +800,23 @@ mod tests {
             agent: crate::agents::Agent::Claude,
             fresh_worktree: false,
             account: None,
+            model: None,
         }
+    }
+
+    #[test]
+    fn a_model_is_kept_and_one_saved_before_model_starts_on_the_default() {
+        let old = r#"{"id": "r1", "name": "Check", "folder": "/code/acme-web", "prompt": "Check",
+            "schedule": {"days": ["mon"], "at": "09:00"}, "agent": "codex"}"#;
+        let read: Routine = serde_json::from_str(old).expect("a routine from before Model");
+        assert_eq!(read.model, None);
+        // The default writes nothing, so an older Akyba reads the book as it did.
+        let written = serde_json::to_string(&read).expect("written");
+        assert!(!written.contains("model"));
+        let chosen = Routine { model: Some("gpt-6.2-sol".to_owned()), ..read };
+        let again: Routine =
+            serde_json::from_str(&serde_json::to_string(&chosen).expect("written")).expect("read back");
+        assert_eq!(again.model.as_deref(), Some("gpt-6.2-sol"));
     }
 
     fn days(days: &[Day], at: &str, every: Option<u32>) -> Schedule {

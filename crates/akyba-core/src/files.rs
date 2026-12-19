@@ -7,6 +7,7 @@ pub mod icon;
 pub mod pictures;
 pub mod sharp_icon;
 pub mod shown_path;
+pub mod undo;
 pub mod unsaved;
 
 use std::collections::{HashMap, HashSet};

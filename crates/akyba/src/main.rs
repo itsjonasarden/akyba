@@ -203,7 +203,13 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("Smaller Text", TextSmaller),
             MenuItem::action("Actual Size", TextReset),
         ]),
-        Menu::new("Edit").items([MenuItem::action("Copy", Copy), MenuItem::action("Paste", Paste)]),
+        Menu::new("Edit").items([
+            MenuItem::action("Undo File Change", akyba_files::UndoFileChange),
+            MenuItem::action("Redo File Change", akyba_files::RedoFileChange),
+            MenuItem::separator(),
+            MenuItem::action("Copy", Copy),
+            MenuItem::action("Paste", Paste),
+        ]),
         Menu::new("Help").items([
             MenuItem::action("Take the Tour", shell::help::TakeTour),
             MenuItem::action("Getting Started", shell::help::GettingStarted),

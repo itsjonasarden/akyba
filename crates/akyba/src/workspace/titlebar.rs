@@ -321,7 +321,7 @@ impl Workspace {
                             group,
                             chrome::close_square(("remove-repo", index))
                                 .tooltip(chrome::tip(
-                                    "Close this repository here (its terminals move to the one showing)",
+                                    "Close this repository here (its panes come back when you open it again)",
                                 ))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();

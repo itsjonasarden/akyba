@@ -132,11 +132,11 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   most: red failed, orange waiting for you or missed, blue at work, green
   finished, its tooltip saying which and when, "Dependency update finished at 09:00"; opening
   Automations clears it): agents on a schedule: on the days you pick (Mo to Su, toggles side by
-  side), once at a time or every 1, 2, 3 or 6 hours from that time until midnight, or until the end of a window ("Every hour", 08:00 to 17:00: 17:00 is its last run). A window that ends before it starts runs on past midnight, as part of the day it starts on; on the nights the clocks change, a time that doesn't exist is skipped and one that comes twice runs once. "Next" says when it runs next, window and all. The dialog lists them on the left, on a card, as the sidebar lists groups: each by its agent's mark and name
+  side), once at a time or every 1, 2, 3 or 6 hours from that time until midnight, or until the end of a window ("Every hour", 08:00 to 17:00: 17:00 is its last run). A window that ends before it starts runs on past midnight, as part of the day it starts on; on the nights the clocks change, a time that doesn't exist is skipped and one that comes twice runs once. "Next" says when it runs next, window and all. The dialog lists them on the left as Settings lists its sections, under a search that finds one by its name: each by its agent's mark and name
   ("paused" after it when so, its last run's time and its filled square at its end, none when there's nothing to tell, the schedule in its tooltip, its ⋯ under the pointer),
-  under the name of the Mac it runs on once another is linked, and New automation at the foot, and shows the one picked on the right, under its name, each change saved as it's made: its name, the Mac it runs on (Runs on,
+  under the name of the Mac it runs on when more than one Mac has some (a Mac with none isn't named; with none anywhere, the dialog says what an automation is), and New automation at the foot, and shows the one picked on the right, under its name (which stays put while the form scrolls), each change saved as it's made: its name, the Mac it runs on (Runs on,
   while another Mac is linked), what the agent is
-  asked, which agent (of those ready), its repository, its schedule with the next run, and "Run in a
+  asked, which agent (of those ready), its model (the agent's default, or one of its own by name and version, newest first under each family, older ones the agent still runs included: Claude Code's Opus, Sonnet, Haiku and Fable, Codex's from its model list, Antigravity's as `agy models` lists them; the run starts the agent with `--model` and the model's full id), its repository, its schedule with the next run, and "Run in a
   fresh worktree". Run now (blue after a missed run) and its ⋯ (Pause, Duplicate, Open the last run, Delete) sit by its
   name, and its own runs under it, each with its square and what became of it (running, finished, needs
   you, failed, missed, or closed before it finished), with Open while a run's pane is open. While Akyba is open it
@@ -232,7 +232,10 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - Several repositories in one window, as tabs in the title bar (the + after them, or ⌘O, adds one). Each
   repository has its own groups and open files, as a browser tab has its own page: click a repository and its terminals and files show,
   while the others' keep running out of sight. A repository whose agent waits for you shows a dot on its
-  tab, and ⇧⌘A goes to it. More tabs than fit scroll, the one showing in view; in a narrow window
+  tab, and ⇧⌘A goes to it. A tab's ✕ closes its repository here, after asking ("Close acme-web?"): its
+  panes close, their agents stopped, and when you open it again they come back as they were (their
+  grids, groups and agents' sessions, resumed for Claude Code, Codex and Antigravity alike, as at a start).
+  Closed again, it keeps the latest. More tabs than fit scroll, the one showing in view; in a narrow window
   the counts beside New agent shorten to their numbers. The branch it's on is at the bottom right, with what waits to be pushed
   and pulled.
 - The sidebar's header names the repository and, under it, its branch; the name's tooltip says
@@ -269,6 +272,10 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   it selected; drag a file or folder onto another folder to move it.
   ⌘-click and ⇧-click pick several, as in Finder (⌘ adds or takes one away, ⇧ picks a run, Esc picks
   none): a right click on one of them and a drag then act on them all (Show in Finder, Copy paths, Move to Trash), with one question before trashing.
+  ⌘Z undoes what was last done there (made, renamed, moved, or moved to the Trash, which puts it
+  back from the Trash), ⇧⌘Z redoes it, and Edit → Undo File Change does it wherever the keyboard
+  is; when the file has changed or moved since, nothing is touched and the tree says why. A linked
+  Mac's tree has no undo.
 - Syntax highlighting for about 60 languages, saved with your project's own formatter (Prettier,
   Biome, oxfmt or rustfmt).
 - Files an agent changes reload by themselves; if you have unsaved edits, Akyba asks first.
