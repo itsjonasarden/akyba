@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use akyba_design::{Token, color, radius, space};
+use akyba_design::{Token, color, space};
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
@@ -38,7 +38,7 @@ fn listed(problem: &Diagnostic) -> bool {
 
 /// A severity's icon and colour.
 pub fn mark(severity: DiagnosticSeverity) -> (&'static str, Token) {
-    if severity == DiagnosticSeverity::ERROR { ("circle-x", color::RED) } else { ("triangle-alert", color::AMBER_TEXT) }
+    if severity == DiagnosticSeverity::ERROR { ("circle-x", color::RED) } else { ("triangle-alert", color::ORANGE) }
 }
 
 pub struct ProblemsView {
@@ -81,11 +81,10 @@ impl ProblemsView {
             .id(gpui_kit::SharedString::from(format!("problem-{}-{index}", path.display())))
             .flex()
             .items_center()
-            .gap(len(space::SPACE_2))
-            .h(px(26.))
-            .mx(len(space::SPACE_2))
-            .px(len(space::SPACE_2))
-            .rounded(theme::corner(radius::RADIUS_SM))
+            // A 28 row across the view, its words 16 in, 8 from its mark.
+            .gap(len(space::SPACE_3))
+            .h(px(akyba_design::size::CONTROL))
+            .px(len(space::SPACE_5))
             .cursor_pointer()
             .text_scale(text::LABEL)
             .hover(|s| s.bg(theme::fill_hover()))
@@ -130,8 +129,8 @@ impl Render for ProblemsView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(len(space::SPACE_2))
-                    .px(len(space::SPACE_4))
+                    .gap(len(space::SPACE_3))
+                    .px(len(space::SPACE_5))
                     .pt(len(space::SPACE_3))
                     .pb(len(space::SPACE_1))
                     .text_scale(text::LABEL)
