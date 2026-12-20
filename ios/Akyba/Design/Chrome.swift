@@ -462,17 +462,27 @@ struct TrackLabel: View {
 
 // MARK: Text
 
-/// A group's label, in capitals, at the card's edge.
+/// The one small heading over a part of a list, as the playground's `heading` and the Mac's
+/// `chrome::heading`: capitals in the second grey at 450, at the card's edge, and how many it holds
+/// after it in the faint grey when `count` is given.
 struct SectionLabel: View {
     @Environment(\.theme) private var theme
     let text: String
+    var count: Int?
 
     var body: some View {
-        Text(text)
-            .textStyle(.label)
-            .foregroundStyle(theme.palette.inkFaint.color)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityAddTraits(.isHeader)
+        HStack(spacing: Spacing.between) {
+            Text(text)
+                .foregroundStyle(theme.palette.inkMuted.color)
+            if let count {
+                Text(verbatim: String(count))
+                    .foregroundStyle(theme.palette.inkFaint.color)
+            }
+        }
+        .textStyle(.label)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
