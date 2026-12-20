@@ -1742,7 +1742,7 @@ impl SettingsView {
         if let Some(own) = row.line {
             line.child(own).into_any_element()
         } else if row.wide {
-            line.flex().flex_col().gap(len(space::SPACE_2)).child(words).child(row.control).into_any_element()
+            line.flex().flex_col().gap(len(space::SPACE_3)).child(words).child(row.control).into_any_element()
         } else {
             // What's under the words starts where they do.
             let indent = if row.icon.is_some() { icon::LG + space::SPACE_4 } else { 0. };
@@ -1771,6 +1771,7 @@ impl SettingsView {
             );
             line.flex()
                 .flex_col()
+                .justify_center()
                 .gap(len(space::SPACE_4))
                 .child(first)
                 .children(row.below.map(|below| div().pl(len(indent)).child(below)))

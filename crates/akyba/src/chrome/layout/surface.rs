@@ -1,7 +1,7 @@
 //! The surfaces everything sits on: the window's panels and cards, wells, slabs, what floats, and
 //! the three greys a line is drawn in.
 
-use akyba_design::{Corners, color, space};
+use akyba_design::{Corners, color, size, space};
 use gpui_kit::{ParentElement as _, Styled as _, div, px};
 
 use crate::chrome::look;
@@ -94,9 +94,10 @@ pub fn ringed_panel(ring: Option<gpui_kit::Hsla>) -> gpui_kit::Div {
 /// go in `slab_words`, so the distance is to their letters rather than their line boxes.
 pub fn slab(compact: bool) -> gpui_kit::Div {
     let akyba_design::SettingRows::Slabs = look().setting_rows;
-    let padding = len(if compact { space::SPACE_2 } else { space::SPACE_4 });
-    // White on the panel in light mode, lighter as things rise; a faint wash in dark.
-    div().relative().py(padding).px(len(space::SPACE_4)).child(surface(
+    let padding = len(if compact { space::SPACE_2 } else { space::SPACE_3 });
+    // White on the panel in light mode, lighter as things rise; a faint wash in dark. At least
+    // a setting's height, so a row with a switch and one with two lines of words stand alike.
+    div().relative().min_h(px(size::SETTING_ROW)).py(padding).px(len(space::SPACE_4)).child(surface(
         gpui_kit::transparent_black(),
         theme::lifted(),
         0.,
