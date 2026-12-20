@@ -412,7 +412,7 @@ fn fact_line(index: usize, fact: Fact, close: Close) -> AnyElement {
         Some(_) => chrome::menu_row(("menu-fact", index), false),
         None => chrome::menu_line(("menu-fact", index)),
     }
-    .py(len(space::SPACE_2))
+    .py(len(space::SPACE_3))
     .child(div().flex().flex_none().items_center().child(mark))
     .child(words);
     match open {

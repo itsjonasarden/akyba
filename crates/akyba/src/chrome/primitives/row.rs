@@ -136,16 +136,20 @@ pub fn menu_line(id: impl Into<ElementId>) -> gpui_kit::Stateful<gpui_kit::Div> 
         .font_weight(theme::text_weight())
 }
 
-/// A section's title in a menu ("This work", "Add to group"): small faint words over its lines,
-/// in line with their words.
+/// A section's title in a menu ("This work", "Checks"): the small heading lists have, a line's
+/// height, in line with the lines' words.
 pub fn menu_label(words: impl Into<SharedString>) -> gpui_kit::Div {
+    let words: SharedString = words.into();
     div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(len(CONTROL_HEIGHT))
         .px(len(MENU_INSET) - px(1.))
-        .pt(len(space::SPACE_2))
-        .pb(len(space::SPACE_0))
-        .text_scale(text::META)
-        .text_color(theme::color(color::INK_FAINT))
-        .child(words.into())
+        .text_scale(text::MICRO)
+        .font_weight(theme::name_weight())
+        .text_color(theme::color(color::INK_MUTED))
+        .child(words.to_uppercase())
 }
 
 /// The line between a menu's groups of lines, from its words' left edge to as far in on the right.
