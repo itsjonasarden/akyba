@@ -630,7 +630,8 @@ impl Render for ConversationView {
             .size_full()
             .flex()
             .flex_col()
-            .gap(len(space::SPACE_2))
+            // The question card and the last turn sit 4 above the message box: the gap between cards.
+            .gap(len(space::SPACE_1))
             // Files dropped from Finder or a screenshot tool go with the next message, as a
             // terminal pane types them in; the pane lights up while they're over it.
             .drag_over::<gpui_kit::ExternalPaths>(|style, _, _, _| style.bg(theme::tone(tone::HOVER)))
@@ -1002,7 +1003,8 @@ impl ConversationView {
             }
             None => div().into_any_element(),
         };
-        div().pb(len(if last { space::SPACE_2 } else { space::SPACE_4 })).child(shown).into_any_element()
+        // The last row has no room of its own under it: the gap to the message box is the cards'.
+        div().when(!last, |row| row.pb(len(space::SPACE_4))).child(shown).into_any_element()
     }
 
     /// A run of steps: an icon and a line each, the first ones folded behind "N earlier steps".
@@ -1131,11 +1133,11 @@ impl ConversationView {
             }
             Ask::Permission { text, .. } => {
                 let yes = chrome::list_item("answer-yes", false)
-                    .px(len(space::SPACE_2))
+                    .px(len(space::SPACE_3))
                     .child("Yes")
                     .on_click(cx.listener(|this, _, window, cx| this.answer(None, true, window, cx)));
                 let no = chrome::list_item("answer-no", false)
-                    .px(len(space::SPACE_2))
+                    .px(len(space::SPACE_3))
                     .child("No")
                     .on_click(cx.listener(|this, _, window, cx| this.answer(None, false, window, cx)));
                 (
@@ -1143,9 +1145,10 @@ impl ConversationView {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(len(space::SPACE_3))
+                        .pb(len(space::SPACE_1))
                         .child(asked(text))
-                        .child(div().flex().flex_col().child(yes).child(no))
+                        .child(yes)
+                        .child(no)
                         .into_any_element(),
                 )
             }
@@ -1154,9 +1157,8 @@ impl ConversationView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(len(space::SPACE_1))
                     .child(asked(text))
-                    .child(said("Answer in the message box below."))
+                    .child(said("Answer in the message box below.").p(len(space::SPACE_3)))
                     .into_any_element(),
             ),
             Ask::Failed(words) => {
@@ -1172,23 +1174,15 @@ impl ConversationView {
                         .flex()
                         .flex_col()
                         .items_start()
-                        .gap(len(space::SPACE_3))
-                        .child(asked(words))
-                        .child(again)
+                        .child(asked(words).w_full())
+                        .child(div().p(len(space::SPACE_3)).child(again))
                         .into_any_element(),
                 )
             }
         };
-        // As tall as what it asks, under the conversation.
-        Some(
-            chrome::ringed_panel(chrome::glow_color(ring))
-                .h_auto()
-                .flex_none()
-                // One inset all round; the first row's words sit like the answers' below.
-                .p(len(space::SPACE_3))
-                .child(body)
-                .into_any_element(),
-        )
+        // As tall as what it asks, under the conversation. No padding of its own: the question is a
+        // bar across it and the answers fill to its edges, their words 8 in like the question's.
+        Some(chrome::ringed_panel(chrome::glow_color(ring)).h_auto().flex_none().p_0().child(body).into_any_element())
     }
 
     /// The question, then one answer a row in the agent's words.
@@ -1205,7 +1199,7 @@ impl ConversationView {
                     .text_color(theme::color(color::INK))
                     .h_auto()
                     .min_h(len(chrome::CONTROL_HEIGHT))
-                    .px(len(space::SPACE_2))
+                    .px(len(space::SPACE_3))
                     .py(len(space::SPACE_1))
                     .when(index == self.highlight, |row| {
                         row.bg(theme::tone(tone::HOVER)).text_color(theme::color(color::INK))
@@ -1217,8 +1211,9 @@ impl ConversationView {
         div()
             .flex()
             .flex_col()
-            // The question's words start where the answers' do.
-            .when(!text.is_empty(), |column| column.child(asked(text.to_owned()).px(len(space::SPACE_2))))
+            // 4 under the last answer, inside the card's edge.
+            .pb(len(space::SPACE_1))
+            .when(!text.is_empty(), |column| column.child(asked(text.to_owned())))
             .child(rows)
             .into_any_element()
     }
@@ -1411,16 +1406,19 @@ fn folded_screen(first: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// What's asked, in the ink and weight of a name, on a row as tall as an answer's, so its words sit
-/// as theirs do.
+/// What's asked: a bar across the card, as tall as a table's header, with a line under it, its
+/// words in ink at the weight of running text and 8 in, like the answers' under it.
 fn asked(words: String) -> gpui_kit::Div {
-    chrome::raised(div(), false)
+    div()
         .flex()
         .items_center()
-        .min_h(len(chrome::CONTROL_HEIGHT))
-        .py(len(space::SPACE_1))
+        .min_h(px(akyba_design::size::BAR))
+        .px(len(space::SPACE_3))
+        .py(len(space::SPACE_2))
+        .border_b_1()
+        .border_color(chrome::line::inside())
         .text_scale(text::LABEL)
-        .font_weight(theme::weight(text::LABEL))
+        .font_weight(theme::text_weight())
         .text_color(theme::color(color::INK))
         .child(words)
 }
