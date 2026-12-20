@@ -58,6 +58,9 @@
 //!   `AKYBA_AUTOMATIONS=1` opens Automations (`AKYBA_AUTOMATION_LINKED=pick|pause` picks a linked Mac's
 //!   first automation there, and pauses it), with "Run in a fresh worktree" on when
 //!   `AKYBA_AUTOMATIONS_FRESH=1`.
+//! - `AKYBA_ASSISTANTS=1` runs the assistants in an automated run (`AKYBA_USER_DATA`'s); `AKYBA_ASSISTANTS_OPEN=1`
+//!   opens Assistants, on a new one with `AKYBA_ASSISTANTS_DRAFT=1`, on the one at that place with
+//!   `AKYBA_ASSISTANT_PICK=2`, on its Connections with `AKYBA_ASSISTANT_TAB=connections`.
 //! - `AKYBA_HELP=1` opens the Help menu; `AKYBA_TAKE_TOUR=1` sends Help → Take the tour.
 //! - `AKYBA_LINK=akyba://add?…` with `AKYBA_LINK_TO=[::1]:7392` pastes another spike's link.
 //! - `AKYBA_GH=stand-in` uses the `gh` on the shell's `PATH`, which the run brings itself, and
@@ -343,6 +346,9 @@ pub fn start(workspace: &Workspace, window: &mut Window, cx: &mut Context<Worksp
             let repos = workspace.repos().to_vec();
             crate::agents::routines_view::open(cx.weak_entity(), folder, repos, window, cx);
         });
+    }
+    if std::env::var_os("AKYBA_ASSISTANTS_OPEN").is_some() {
+        cx.defer_in(window, |_, window, cx| crate::assistants::window::open(None, window, cx));
     }
     if std::env::var_os("AKYBA_LINEAGE").is_some() {
         open_lineage(cx);

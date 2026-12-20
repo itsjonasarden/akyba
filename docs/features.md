@@ -151,6 +151,22 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   of its own, named after the automation and its time (`morning-check-20261214-0900`) and set up as
   an issue's is; when its pane closes it's removed, unless the run left commits or uncommitted work
   there, and then a notification says it stays. Kept in `routines.json` beside the settings.
+- **Assistants** (the inbox beside Automations; also Agents → Assistants… in the menu bar, and the
+  arrow beside New agent): helpers that watch your mail, chat, tracker or calendar through MCP
+  servers, tell you at once only what can't wait, and gather the rest into a digest. The same on
+  Claude Code, Codex and Antigravity: the agent, its model, the model that sorts what comes in, and
+  the account are settings like the others. While one needs you, has news, works or can't read a
+  source, the inbox carries that state's square, its tooltip naming who. The window lists them on
+  the left, each by its persona's portrait, its name ("paused" after it when so) and its state's
+  square, and New assistant at the foot; the one picked is on the right, each change saved as it's
+  made. Settings: its persona, name, what it does (in your words, told on every run), agent, models
+  and account, its digest (days, every hour to once a day, from and until when), a daily status,
+  and quiet hours, in which only urgent news comes, or none. Connections: the MCP servers set up in
+  Claude Code, Codex or Antigravity, each given or not, with Sign in for one that signs in through
+  Akyba; what it watches (a tool of a server that only reads, looked at every 5 to 60 minutes,
+  without a model); and each tool's leave: Allow, Ask first or Off. A new one starts from one of
+  twelve personas (Yin, Spool, Ping, Cache, Tab, Socket, Byte, Relay, Reel, Chip, Amp, Null),
+  whose name and words it takes until you change them. Its ⋯ pauses or deletes it.
 - **Several repositories**: with more than one in the window, New agent's repository chip (in its
   field, beside the group) picks the one the work starts in. A pane in a worktree lists the same
   work's worktrees in the window's other repositories in its ⋯.

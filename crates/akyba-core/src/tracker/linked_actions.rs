@@ -38,7 +38,7 @@ pub fn decided(action: &str) -> Option<OnLinked> {
         "ToggleSidebar" | "ToggleEditor" | "ToggleTickets" | "TogglePullRequests" | "ToggleGridScroll" | "TextBigger"
         | "TextSmaller" | "TextReset" | "CommandPalette"
         // Every agent, on every Mac.
-        | "NextAttention" | "ShowWaiting" | "ToggleSortByState" | "SendToSeveral" | "ShowRoutines" | "SearchSessions" | "ShowSimulator"
+        | "NextAttention" | "ShowWaiting" | "ToggleSortByState" | "SendToSeveral" | "ShowRoutines" | "ShowAssistants" | "SearchSessions" | "ShowSimulator"
         // The simulator shown, this Mac's or a linked Mac's.
         | "SimulatorHome" | "SimulatorLock" | "SimulatorScreenshot" | "TypeIntoSimulator"
         // Akyba itself.

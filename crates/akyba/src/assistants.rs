@@ -3,9 +3,11 @@
 //! triage, the digest, the status, tasks); its runs' tool calls come back on a socket of their own;
 //! what needs the person becomes a Mac notification, and a push to their phone when they're away.
 //! The rest of the app reaches it through the functions here, as phones and linked Macs do
-//! (`phone/assistants.rs`); the views come with the new design system.
+//! (`phone/assistants.rs`). Its window is [`window`].
 
 pub mod http;
+pub mod sprites;
+pub mod window;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -14,12 +16,14 @@ use std::time::{Duration, Instant};
 
 use akyba_bridge::{Bridge, HookCall};
 use akyba_core::agents::Agent;
+use akyba_core::assistants::Assistant;
 use akyba_core::assistants::bundle::{Arriving, Part};
 use akyba_core::assistants::catalogue::{self, Places, Server, Transport};
 use akyba_core::assistants::connections::{self, Vault};
 use akyba_core::assistants::mcp::{self, Connection, Pool};
 use akyba_core::assistants::oauth::Client;
-use akyba_core::assistants::service::{Event, Service, Setup};
+use akyba_core::assistants::policy::Tool;
+use akyba_core::assistants::service::{Event, Row, Service, Setup};
 use gpui_kit::{App, AppContext as _, Global, Task};
 
 /// How often each assistant's due work runs.
@@ -98,6 +102,7 @@ pub fn start(cx: &mut App) {
         }
     })
     .detach();
+    refresh(cx);
     cx.spawn(async move |cx| {
         let mut read: Option<Instant> = None;
         loop {
@@ -118,6 +123,8 @@ pub fn start(cx: &mut App) {
                 })
                 .await;
             }
+            // Moods move with the clock too: asleep after hours, awake in the morning.
+            cx.update(refresh);
             cx.background_executor().timer(TICK_EVERY).await;
         }
     })
@@ -218,13 +225,106 @@ fn tell(events: &[Event], cx: &mut App) {
     }
     if !events.is_empty() {
         crate::phone::assistants_changed(events, cx);
-        cx.refresh_windows();
+        refresh(cx);
     }
 }
 
 /// The assistants' service, once started.
 pub fn service(cx: &App) -> Option<Arc<Service>> {
     cx.try_global::<Assistants>().map(|assistants| assistants.service.clone())
+}
+
+/// The assistants as the window and the corner show them, as last read.
+#[derive(Default)]
+pub struct Shown {
+    pub rows: Vec<Row>,
+    pub list: Vec<Assistant>,
+}
+
+impl Global for Shown {}
+
+/// Reads the assistants again, off the main thread, for whoever shows them; windows are drawn again
+/// once they're in.
+pub fn refresh(cx: &mut App) {
+    let Some(service) = service(cx) else { return };
+    let reading = cx.background_spawn(async move { (service.rows(now()), service.list()) });
+    cx.spawn(async move |cx| {
+        let (rows, list) = reading.await;
+        cx.update(|cx| {
+            cx.set_global(Shown { rows, list });
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+}
+
+/// The assistants as last read: none until they have been.
+pub fn shown(cx: &App) -> (&[Row], &[Assistant]) {
+    cx.try_global::<Shown>().map_or((&[], &[]), |shown| (shown.rows.as_slice(), shown.list.as_slice()))
+}
+
+/// Saves an assistant, or makes it when it has no id yet, with its instructions when given; `done`
+/// hears the assistant as saved, or why it couldn't be.
+pub fn save(
+    assistant: Assistant,
+    instructions: Option<String>,
+    done: impl FnOnce(Result<Assistant, String>, &mut App) + 'static,
+    cx: &mut App,
+) {
+    let Some(service) = service(cx) else { return done(Err("Assistants aren't running.".to_owned()), cx) };
+    let saving = cx.background_spawn(async move { service.put(assistant, instructions.as_deref(), now()) });
+    cx.spawn(async move |cx| {
+        let saved = saving.await;
+        cx.update(|cx| {
+            refresh(cx);
+            done(saved, cx);
+        });
+    })
+    .detach();
+}
+
+/// Deletes an assistant, its thread, rules and memory with it.
+pub fn delete(id: &str, cx: &mut App) {
+    let Some(service) = service(cx) else { return };
+    let id = id.to_owned();
+    let deleting = cx.background_spawn(async move { service.delete(&id) });
+    cx.spawn(async move |cx| {
+        if let Err(error) = deleting.await {
+            eprintln!("Assistants: couldn't delete one: {error}");
+        }
+        cx.update(refresh);
+    })
+    .detach();
+}
+
+/// An assistant's instructions, read off the main thread.
+pub fn instructions(id: &str, cx: &App) -> Task<String> {
+    let Some(service) = service(cx) else { return Task::ready(String::new()) };
+    let id = id.to_owned();
+    cx.background_spawn(async move { service.instructions(&id) })
+}
+
+/// A server's tools, as it lists them; it's started or reached for it when it isn't yet.
+pub fn tools(server: &str, cx: &App) -> Task<Result<Vec<Tool>, String>> {
+    use akyba_core::assistants::mcp::Upstream as _;
+    let Some(assistants) = cx.try_global::<Assistants>() else {
+        return Task::ready(Err("Assistants aren't running.".to_owned()));
+    };
+    let (pool, server) = (assistants.pool.clone(), server.to_owned());
+    cx.background_spawn(async move { pool.tools(&server) })
+}
+
+/// Which of `servers` that sign in with Akyba have a token, read off the main thread.
+pub fn signed_in(servers: Vec<Server>, cx: &App) -> Task<Vec<String>> {
+    let Some(assistants) = cx.try_global::<Assistants>() else { return Task::ready(Vec::new()) };
+    let vault = Vault::of(&assistants.data_dir);
+    cx.background_spawn(async move {
+        servers
+            .into_iter()
+            .filter(|server| server.auth == catalogue::Auth::Oauth && vault.load(server).token.is_some())
+            .map(|server| server.name)
+            .collect()
+    })
 }
 
 /// The MCP servers an assistant can be given, as last read.
@@ -377,7 +477,6 @@ pub fn import(text: String, cx: &App) -> Task<Result<(), String>> {
 }
 
 /// Signs in to a server that needs it, in the person's browser; `done` hears how it went.
-#[expect(dead_code, reason = "its button comes with the interface")]
 pub fn sign_in(server: &str, done: impl FnOnce(Result<(), String>, &mut App) + 'static, cx: &mut App) {
     let Some(found) = servers(cx).into_iter().find(|known| known.name == server) else {
         return done(Err(format!("There's no server {server}.")), cx);

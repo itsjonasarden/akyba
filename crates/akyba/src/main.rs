@@ -29,12 +29,12 @@ use crate::workspace::{
     BestOfN, ChooseSimulator, CleanUpWorktrees, CloseTab, CommandPalette, CompareAttempts, Copy, CopyRepoPath,
     CreateRecipe, DeleteGroup, EditPrBody, EvenOutPanes, GoToFile, NewTab, NextAttention, NextGroup, NextTab,
     OpenProject, OpenSettings, OpenTicketPicker, Paste, PreviousGroup, PreviousTab, RenameGroup, RunCheck, SaveFile,
-    SearchSessions, SendToSeveral, SetUpWorktree, ShowContext, ShowDevices, ShowHistory, ShowLineage, ShowPictures,
-    ShowPreview, ShowProblems, ShowPullRequests, ShowRepoInFinder, ShowRoutines, ShowSchema, ShowSimulator,
-    ShowWaiting, ShowWorktrees, SimulatorHome, SimulatorLock, SimulatorScreenshot, SplitDown, SplitRight, StartApp,
-    StartOnIssue, SwitchPaneView, TeachRepo, TextBigger, TextReset, TextSmaller, ToggleEditor, ToggleGridScroll,
-    ToggleMaximize, TogglePullRequests, ToggleSidebar, ToggleSortByState, ToggleTickets, TypeIntoSimulator,
-    UseConversations, UseTerminals,
+    SearchSessions, SendToSeveral, SetUpWorktree, ShowAssistants, ShowContext, ShowDevices, ShowHistory, ShowLineage,
+    ShowPictures, ShowPreview, ShowProblems, ShowPullRequests, ShowRepoInFinder, ShowRoutines, ShowSchema,
+    ShowSimulator, ShowWaiting, ShowWorktrees, SimulatorHome, SimulatorLock, SimulatorScreenshot, SplitDown,
+    SplitRight, StartApp, StartOnIssue, SwitchPaneView, TeachRepo, TextBigger, TextReset, TextSmaller, ToggleEditor,
+    ToggleGridScroll, ToggleMaximize, TogglePullRequests, ToggleSidebar, ToggleSortByState, ToggleTickets,
+    TypeIntoSimulator, UseConversations, UseTerminals,
 };
 
 actions!(akyba, [Quit, CheckForUpdates]);
@@ -149,6 +149,7 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::separator(),
             MenuItem::action("Search Sessions…", SearchSessions),
             MenuItem::action("Automations…", ShowRoutines),
+            MenuItem::action("Assistants…", ShowAssistants),
             MenuItem::separator(),
             MenuItem::action("Agents Waiting for You…", ShowWaiting),
         ]),

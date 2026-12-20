@@ -172,6 +172,7 @@ actions!(
         CompareAttempts,
         SearchSessions,
         ShowRoutines,
+        ShowAssistants,
         ShowPullRequests,
         NextGroup,
         PreviousGroup,
@@ -362,6 +363,7 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Compare attempts", "git-compare", Box::new(CompareAttempts)),
         ("Search sessions and resume one", "text-search", Box::new(SearchSessions)),
         ("Automations: agents on a schedule", "calendar-clock", Box::new(ShowRoutines)),
+        ("Assistants: they watch your sources and tell you what matters", "inbox", Box::new(ShowAssistants)),
         ("Show or hide the sidebar", "panel-left", Box::new(ToggleSidebar)),
         ("Show or hide the editor", "panel-top", Box::new(ToggleEditor)),
         ("Show or hide the side panel", "panel-right", Box::new(ToggleTickets)),
@@ -436,7 +438,7 @@ fn titlebar_control() -> f32 {
 const TRAFFIC_LIGHTS_WIDTH: f32 = 66.0;
 /// What the title bar needs beside the tabs and the counts: the window's buttons, the +, Automations,
 /// New agent with its arrow, and the gaps between them.
-const TITLEBAR_REST: f32 = 280.;
+const TITLEBAR_REST: f32 = 320.;
 /// About how wide one count is with its words ("1 needs you").
 const COUNT_WIDTH: f32 = 110.;
 
@@ -924,6 +926,7 @@ fn new_agent_menu(github: bool) -> Vec<menu::Item> {
         None,
         Some(("text-search", "Search sessions and resume one", Box::new(SearchSessions))),
         Some(("calendar-clock", "Automations: agents on a schedule", Box::new(ShowRoutines))),
+        Some(("inbox", "Assistants", Box::new(ShowAssistants))),
     ]
 }
 
@@ -3215,6 +3218,10 @@ impl Workspace {
             )
             .offer(linked, cx.listener(|this, _: &BestOfN, window, cx| this.best_of(window, cx)))
             .offer(linked, cx.listener(|this, _: &CompareAttempts, window, cx| this.compare_attempts(window, cx)))
+            .offer(
+                linked,
+                cx.listener(|_, _: &ShowAssistants, window, cx| crate::assistants::window::open(None, window, cx)),
+            )
             .offer(
                 linked,
                 cx.listener(|this, _: &ShowRoutines, window, cx| {

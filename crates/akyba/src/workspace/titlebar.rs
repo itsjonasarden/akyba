@@ -187,6 +187,7 @@ impl Workspace {
                     div().relative().flex_none().child(counts).child(crate::shell::tour::target("counts"))
                 }),
             )
+            .child(div().flex_none().child(Self::render_assistants_button(cx)))
             .child(
                 div()
                     .relative()
@@ -236,6 +237,49 @@ impl Workspace {
                 let repos = this.repos().to_vec();
                 crate::agents::routines_view::open(cx.weak_entity(), folder, repos, window, cx);
             }))
+    }
+
+    /// Assistants, beside Automations: their way in from the window. While one needs you, said
+    /// something unread, works or has a source failing, it carries that state's square over the
+    /// icon's corner, as Automations' button does, and its tooltip names who.
+    pub(super) fn render_assistants_button(cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = crate::assistants::shown(cx).0;
+        let order = [AgentState::Error, AgentState::NeedsYou, AgentState::YourTurn, AgentState::Working];
+        let most = order.into_iter().find_map(|state| {
+            let who: Vec<&str> = rows
+                .iter()
+                .filter(|row| crate::assistants::window::line_state(row) == Some(state))
+                .map(|row| row.name.as_str())
+                .collect();
+            (!who.is_empty()).then(|| (state, who.join(", ")))
+        });
+        let tip = most.as_ref().map_or_else(
+            || "Assistants".to_owned(),
+            |(state, who)| {
+                let what = match state {
+                    AgentState::Error => "can't read a source",
+                    AgentState::NeedsYou => "needs you",
+                    AgentState::YourTurn => "has news",
+                    _ => "is working",
+                };
+                format!("Assistants: {who} {what}")
+            },
+        );
+        chrome::icon_button("assistants", "inbox", true)
+            .relative()
+            .size(len(titlebar_control()))
+            .tooltip(chrome::tip_saying_for(tip, ShowAssistants))
+            .children(most.and_then(|(state, _)| chrome::run_mark(state)).map(|mark| {
+                // Where Automations' button carries its square.
+                div()
+                    .absolute()
+                    .top(len(space::SPACE_2))
+                    .right(len(space::SPACE_2))
+                    .p(px(1.)) // off-scale: the ring is one pixel, as an edge is.
+                    .bg(theme::color(color::GROUND))
+                    .child(mark)
+            }))
+            .on_click(|_, window, cx| crate::assistants::window::open(None, window, cx))
     }
 
     /// New terminals come from each pane's ⋯ (and ⌘N), repos from the ＋ after them. Starting an

@@ -98,7 +98,7 @@ imagesize = "0.14"
 gpui = { version = "=0.3.0", features = ["test-support"], optional = true }
 gpui_platform = { version = "=0.3.0", features = ["test-support"], optional = true }
 # Decodes the live simulator's frames into pixels GPUI draws at once (and PNG for captures).
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "gif"] }
 mdns-sd = "0.22.1"
 
 [dev-dependencies]

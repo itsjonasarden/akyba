@@ -11,10 +11,10 @@ use crate::workspace::{
     BestOfN, CloseTab, CommandPalette, CompareAttempts, CreateRecipe, EvenOutPanes, FocusDown, FocusLeft, FocusPane1,
     FocusPane2, FocusPane3, FocusPane4, FocusPane5, FocusPane6, FocusPane7, FocusPane8, FocusPane9, FocusRight,
     FocusUp, GoToFile, NewTab, NextAttention, NextGroup, NextTab, OpenProject, OpenSettings, OpenTicketPicker,
-    PreviousGroup, PreviousTab, SaveFile, SearchSessions, SendToSeveral, ShowHistory, ShowRoutines, ShowWorktrees,
-    SimulatorHome, SimulatorLock, SimulatorScreenshot, SplitDown, SplitRight, StartOnIssue, SwitchPaneView, TextBigger,
-    TextReset, TextSmaller, ToggleEditor, ToggleGridScroll, ToggleMaximize, TogglePullRequests, ToggleSidebar,
-    ToggleSortByState, ToggleTickets,
+    PreviousGroup, PreviousTab, SaveFile, SearchSessions, SendToSeveral, ShowAssistants, ShowHistory, ShowRoutines,
+    ShowWorktrees, SimulatorHome, SimulatorLock, SimulatorScreenshot, SplitDown, SplitRight, StartOnIssue,
+    SwitchPaneView, TextBigger, TextReset, TextSmaller, ToggleEditor, ToggleGridScroll, ToggleMaximize,
+    TogglePullRequests, ToggleSidebar, ToggleSortByState, ToggleTickets,
 };
 
 /// One shortcut a user can change.
@@ -94,6 +94,13 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!("history", "History", "No keys by default", [], ShowHistory),
     shortcut!("worktrees", "Worktrees", "No keys by default", [], ShowWorktrees),
     shortcut!("routines", "Automations: agents on a schedule", "No keys by default", [], ShowRoutines),
+    shortcut!(
+        "assistants",
+        "Assistants: they watch your sources and tell you what matters",
+        "No keys by default",
+        [],
+        ShowAssistants
+    ),
     shortcut!("worktree-recipe", "Create worktree recipe", "No keys by default", [], CreateRecipe),
     shortcut!("even-out", "Even out the panes", "No keys by default", [], EvenOutPanes),
     shortcut!("scroll-grid", "Scroll panes sideways, on or off", "No keys by default", [], ToggleGridScroll),
