@@ -1632,7 +1632,7 @@ impl SettingsView {
                 Section::Repos,
                 "First message on a pull request",
                 "{number}, {title}, {branch} and {url} are filled in.",
-                gpui_kit::component::input::Textarea::new(&repo.pull_request_message),
+                crate::chrome::text_area(&repo.pull_request_message, None),
             )
             .wide(),
         ]);
@@ -1911,7 +1911,7 @@ impl Render for SettingsView {
                 .pl(len(space::SPACE_1));
         let content =
             if searching { Self::render_found(content, rows, &query) } else { self.render_section(content, rows) };
-        let search = chrome::search_field(&self.search);
+        let search = chrome::input(&self.search);
         div()
             .flex()
             .w_full()

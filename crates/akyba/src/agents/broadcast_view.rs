@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use akyba_core::git::Staged;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::input::TextareaState;
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
@@ -115,7 +115,7 @@ impl Render for BroadcastView {
                 "Pick the panes, then write the message once. A pane with only a shell starts your agent with it.",
             ))
             .child(list)
-            .child(Textarea::new(&self.message).h(px(140.)))
+            .child(chrome::text_area(&self.message, Some(140.)))
             .child(
                 div()
                     .flex()

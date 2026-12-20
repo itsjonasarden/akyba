@@ -6,6 +6,8 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
+use gpui_kit::component::Sizable as _;
+
 use crate::chrome::primitives::icon::icon;
 use crate::chrome::{CONTROL_HEIGHT, hover_outline, line, look, surface};
 use crate::theme::TypeScale as _;
@@ -60,19 +62,12 @@ pub fn dropdown_with(
         .child(icon("chevron-down", icon::SM, theme::color(color::INK_MUTED)))
 }
 
-/// A search field: grey, as tall as every control, its words `SPACE_2` in from its edge and no
-/// magnifier before them, so they line up with a panel's title above (the title sits `SPACE_2` in
-/// from where the field starts).
+/// A search field: the quiet field with a magnifier before its words, as tall as every control.
 pub fn search_field(state: &gpui_kit::Entity<gpui_kit::component::input::InputState>) -> gpui_kit::Div {
-    let field = search_input(state);
-    div()
-        .flex()
-        .items_center()
-        .h(len(CONTROL_HEIGHT))
-        .px(len(space::SPACE_2))
-        .rounded(theme::corner(radius::RADIUS_SM))
-        .bg(theme::fill_control())
-        .child(div().flex_1().min_w_0().child(field))
+    quiet(
+        Some(icon("search", icon::SM, theme::color(color::INK_MUTED)).into_any_element()),
+        search_input(state).into_any_element(),
+    )
 }
 
 /// A list's search field in a panel or a sidebar section (Your issues, Pull requests): the search
@@ -82,18 +77,57 @@ pub fn panel_search_field(state: &gpui_kit::Entity<gpui_kit::component::input::I
     search_field(state).mx(len(space::SPACE_2))
 }
 
-/// A search field's words, bare: no magnifier, no fill and no padding of their own, so they start
-/// at the padding of whatever holds them, as every search field's do.
+/// A field's words, bare: no fill, outline or padding of their own, so they start at the padding of
+/// whatever holds them, as every field's do.
 pub fn search_input(
     state: &gpui_kit::Entity<gpui_kit::component::input::InputState>,
 ) -> gpui_kit::component::input::Input {
-    gpui_kit::Styled::px(gpui_kit::component::input::Input::new(state).appearance(false), px(0.))
+    gpui_kit::component::input::Input::new(state).appearance(false).px(px(0.)).text_scale(text::LABEL)
 }
 
-/// A text field as tall as every control, so it lines up with the button beside it.
-pub fn input(state: &gpui_kit::Entity<gpui_kit::component::input::InputState>) -> gpui_kit::component::input::Input {
-    // The style's height: `Input::h` sets only a multi-line field's.
-    gpui_kit::Styled::h(gpui_kit::component::input::Input::new(state), len(CONTROL_HEIGHT))
+/// A text field: a quiet fill as tall as every control, so it lines up with the button beside it,
+/// and no outline, not even while you type in it: the caret says where the keys go. Its words are
+/// a row's size (`text::LABEL`).
+pub fn input(state: &gpui_kit::Entity<gpui_kit::component::input::InputState>) -> gpui_kit::Div {
+    quiet(None, search_input(state).into_any_element())
+}
+
+/// A field of several lines (a task, a message, a pull request's description): the same quiet fill
+/// as a field, padded on every side, with no outline. `height` fixes how tall it is; without one it
+/// grows with its lines, as its state allows.
+pub fn text_area(
+    state: &gpui_kit::Entity<gpui_kit::component::input::TextareaState>,
+    height: Option<f32>,
+) -> gpui_kit::Div {
+    let words = gpui_kit::component::input::Textarea::new(state)
+        // The smallest size has no padding of its own: the area's padding places the words.
+        .with_size(gpui_kit::component::Size::XSmall)
+        .appearance(false)
+        .bordered(false)
+        .p_0()
+        .text_scale(text::LABEL)
+        .line_height(px(text::LABEL.line_height));
+    div()
+        .p(len(space::SPACE_3))
+        .bg(theme::fill_control())
+        .when_some(height, |area, height| area.h(px(height)))
+        .child(words.when(height.is_some(), gpui_kit::Styled::h_full))
+}
+
+/// The quiet fill every field is drawn on: a control's height, its words `SPACE_3` in (after the
+/// icon, when it has one), a little less room at the end for a button there.
+fn quiet(lead: Option<AnyElement>, words: AnyElement) -> gpui_kit::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(len(space::SPACE_3))
+        .h(len(CONTROL_HEIGHT))
+        .pl(len(space::SPACE_3))
+        .pr(len(space::SPACE_1))
+        .rounded(theme::corner(radius::RADIUS_SM))
+        .bg(theme::fill_control())
+        .children(lead)
+        .child(div().flex_1().min_w_0().child(words))
 }
 
 /// An on/off switch: the word, then a box two knobs wide whose square knob sits right and lit

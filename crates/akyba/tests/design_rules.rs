@@ -217,3 +217,25 @@ fn menu_lines_are_filled_never_outlined() {
     });
     assert!(by_hand.is_empty(), "draw a menu's line with `chrome::menu_row`:\n{}", by_hand.join("\n"));
 }
+
+#[test]
+fn fields_have_no_outline_when_focused() {
+    // A field and a text area are a quiet fill, and the caret says where the keys go: no outline
+    // round the one you type in (red only for one that's wrong). gpui-kit's own fields draw one,
+    // so views take `chrome::input`, `chrome::search_field` or `chrome::text_area`, or turn the
+    // library's look off on the line itself.
+    let lines = lines();
+    let found: Vec<String> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, (file, _, line))| {
+            !in_chrome(file) && (line.contains("Input::new(") || line.contains("Textarea::new("))
+        })
+        // The library's look turned off in the same call, on its line or the few after it.
+        .filter(|(at, _)| {
+            !lines[*at..lines.len().min(at + 4)].iter().any(|(_, _, line)| line.contains(".appearance(false)"))
+        })
+        .map(|(_, (file, number, line))| format!("{file}:{number}: {}", line.trim()))
+        .collect();
+    assert!(found.is_empty(), "write `chrome::input` or `chrome::text_area`:\n{}", found.join("\n"));
+}

@@ -403,7 +403,7 @@ impl Render for CloneView {
                 }
             }))
             .child(
-                chrome::search_field(&self.search)
+                chrome::input(&self.search)
                     .relative()
                     // A click in the field opens its list again.
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.list(true, cx)))

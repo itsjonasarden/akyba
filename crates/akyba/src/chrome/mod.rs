@@ -34,7 +34,9 @@ pub use layout::surface::{
 pub use primitives::button::{button, danger_button, large_button, primary_ink, quiet_button, row_action, row_button};
 pub use primitives::checkbox::checkbox;
 pub use primitives::chip::{chip, toggle_chip};
-pub use primitives::field::{dropdown, dropdown_with, input, panel_search_field, search_field, search_input, switch};
+pub use primitives::field::{
+    dropdown, dropdown_with, input, panel_search_field, search_field, search_input, switch, text_area,
+};
 pub use primitives::icon::{
     AGENT_MARK, agent_mark, icon, mark, mark_behind, pill, run_mark, state_color, state_mark, state_token,
 };

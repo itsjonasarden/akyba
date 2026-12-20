@@ -8,10 +8,10 @@ use std::path::PathBuf;
 use akyba_core::git::pr_body;
 use akyba_design::{color, space};
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::input::TextareaState;
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _,
-    Styled as _, WeakEntity, Window, div, px,
+    Styled as _, WeakEntity, Window, div,
 };
 
 use crate::chrome;
@@ -110,7 +110,7 @@ impl Render for PrBodyView {
             Some(Ok(said)) => Some(said.into_any_element()),
             None => warning.map(gpui_kit::IntoElement::into_any_element),
         };
-        div().flex().flex_col().gap(len(space::SPACE_3)).child(Textarea::new(&self.text).h(px(380.))).child(
+        div().flex().flex_col().gap(len(space::SPACE_3)).child(chrome::text_area(&self.text, Some(380.))).child(
             div()
                 .flex()
                 .items_center()

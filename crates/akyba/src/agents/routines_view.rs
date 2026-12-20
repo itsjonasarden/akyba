@@ -15,7 +15,7 @@ use akyba_core::agents::routines::{self, Book, Day, Routine, Run, Schedule};
 use akyba_core::phone::remote::AutomationsThere;
 use akyba_design::{color, icon, space};
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::{
     Action, AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity,
@@ -1091,7 +1091,12 @@ impl RoutinesView {
             false,
         ));
         rows = rows.children(self.render_runs_on(cx).map(|macs| slab("Runs on", None, macs, false)));
-        rows = rows.child(slab("What the agent is asked", None, Textarea::new(&self.prompt).into_any_element(), true));
+        rows = rows.child(slab(
+            "What the agent is asked",
+            None,
+            chrome::text_area(&self.prompt, None).into_any_element(),
+            true,
+        ));
         rows = rows.child(slab("Agent", None, self.render_agents(cx), false));
         rows = rows.child(slab("Model", None, self.render_models(cx), false));
         rows = rows.children(self.render_accounts(cx).map(|accounts| slab("Account", None, accounts, false)));

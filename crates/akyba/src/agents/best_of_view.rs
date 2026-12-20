@@ -12,7 +12,7 @@ use akyba_core::git::worktrees;
 use akyba_core::grid::layout::TabId;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::input::TextareaState;
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
@@ -179,7 +179,7 @@ impl Render for StartView {
                 "Each agent gets a worktree of {} and the same task. Compare attempts shows what each changed, side by side.",
                 self.repo_name
             )))
-            .child(Textarea::new(&self.task).h(px(140.)))
+            .child(chrome::text_area(&self.task, Some(140.)))
             .child(self.attempts(cx))
             .child(
                 div()

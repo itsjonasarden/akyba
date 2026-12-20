@@ -301,7 +301,7 @@ impl Render for SessionsView {
                 }
             }
         }
-        div().flex().flex_col().gap(len(space::SPACE_3)).child(crate::chrome::input(&self.query)).child(list)
+        div().flex().flex_col().gap(len(space::SPACE_3)).child(crate::chrome::search_field(&self.query)).child(list)
     }
 }
 
