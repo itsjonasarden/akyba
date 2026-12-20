@@ -151,8 +151,8 @@ pub enum SettingRows {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Meters {
-    /// Rows of low slanted segments, like a run of slashes.
-    Slants,
+    /// Rows of low straight segments.
+    Straight,
 }
 
 /// What an empty area (the grid with no terminal) shows behind its words.

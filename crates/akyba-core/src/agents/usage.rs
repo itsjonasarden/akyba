@@ -212,16 +212,19 @@ fn same_window(one: &Limit, other: &Limit) -> bool {
 /// (the status bar's item, the plan cards' meters, a linked Mac's plans), so they never disagree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Nearness {
-    /// Below 80%: quiet.
+    /// Below 90%: quiet.
     Clear,
-    /// From 80%: orange, it needs you soon.
+    /// From 90%: orange, it needs you soon.
     Near,
     /// From 95%: red, the agent is about to stop, or has, on this account.
     Critical,
 }
 
-/// Where a limit starts to count as near.
+/// Where a limit starts to count as near: from here another account is offered.
 pub const NEAR: f64 = 80.;
+
+/// Where a limit's meter and figure turn orange: late enough that orange means it soon stops.
+pub const WARNING: f64 = 90.;
 
 /// Where a limit turns red: close enough to the end that it can stop mid-task.
 pub const CRITICAL: f64 = 95.;
@@ -230,7 +233,7 @@ pub const CRITICAL: f64 = 95.;
 pub fn nearness(percent: f64) -> Nearness {
     if percent >= CRITICAL {
         Nearness::Critical
-    } else if percent >= NEAR {
+    } else if percent >= WARNING {
         Nearness::Near
     } else {
         Nearness::Clear
@@ -294,10 +297,10 @@ mod tests {
     }
 
     #[test]
-    fn a_limit_is_near_from_80_and_critical_from_95() {
+    fn a_limit_is_near_from_90_and_critical_from_95() {
         assert_eq!(nearness(0.), Nearness::Clear);
-        assert_eq!(nearness(79.9), Nearness::Clear);
-        assert_eq!(nearness(80.), Nearness::Near);
+        assert_eq!(nearness(89.9), Nearness::Clear);
+        assert_eq!(nearness(90.), Nearness::Near);
         assert_eq!(nearness(94.9), Nearness::Near);
         assert_eq!(nearness(95.), Nearness::Critical);
         assert_eq!(nearness(100.), Nearness::Critical);
