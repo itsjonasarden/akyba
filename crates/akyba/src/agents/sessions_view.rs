@@ -8,7 +8,7 @@ use std::sync::{LazyLock, Mutex};
 use akyba_core::agents::Agent;
 use akyba_core::agents::past_sessions::{Index, Session};
 use akyba_core::grid::layout::TabId;
-use akyba_design::{color, radius, space};
+use akyba_design::{color, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
@@ -200,56 +200,29 @@ impl SessionsView {
             (None, None) => ("Its folder is gone", false),
         };
         let snippet = session.snippet(query).map(|prompt| prompt.lines().next().unwrap_or_default().to_owned());
-        let row = div()
-            .id(("session", index))
+        // A two-line row: the title at a name's weight over where it ran and what was asked; when
+        // and what a click does at its end, grey, on the title's line: the row is what you click.
+        let name = div()
+            .font_weight(theme::name_weight())
+            .text_color(if usable { crate::chrome::row_name() } else { theme::color(color::INK_FAINT) })
+            .child(session.title.clone());
+        let detail = div()
             .flex()
-            .flex_col()
-            .gap(len(space::SPACE_0))
-            .px(len(space::SPACE_2))
-            .py(len(space::SPACE_1))
-            .rounded(theme::corner(radius::RADIUS_SM))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(len(space::SPACE_3))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_scale(text::LABEL)
-                            .font_weight(theme::weight(text::LABEL))
-                            .text_color(if usable { crate::chrome::row_name() } else { theme::color(color::INK_FAINT) })
-                            .child(session.title.clone()),
-                    )
-                    .child(
-                        div().flex_none().text_scale(text::META).text_color(theme::color(color::INK_FAINT)).child(when),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(110.))
-                            .text_right()
-                            .text_scale(text::META)
-                            .text_color(if pane.is_some() {
-                                theme::word(color::BLUE)
-                            } else {
-                                theme::color(color::INK_MUTED)
-                            })
-                            .child(what),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(len(space::SPACE_2))
-                    .text_scale(text::META)
-                    .child(div().flex_none().text_color(theme::color(color::INK_FAINT)).child(place.join(" · ")))
-                    .children(snippet.map(|snippet| {
-                        div().flex_1().min_w_0().truncate().text_color(theme::color(color::INK_MUTED)).child(snippet)
-                    })),
-            );
+            .min_w_0()
+            .gap(len(space::SPACE_2))
+            .child(div().flex_none().text_color(theme::color(color::INK_FAINT)).child(place.join(" · ")))
+            .children(snippet.map(|snippet| div().flex_1().min_w_0().truncate().child(snippet)));
+        let row = crate::chrome::two_line_row(("session", index), None, name, detail).child(
+            div()
+                .flex_none()
+                .self_start()
+                .flex()
+                .items_center()
+                .gap(len(space::SPACE_4))
+                .text_scale(text::META)
+                .child(div().text_color(theme::color(color::INK_FAINT)).child(when))
+                .child(div().w(px(110.)).text_right().text_color(theme::color(color::INK_MUTED)).child(what)),
+        );
         if !usable {
             return row;
         }
@@ -272,11 +245,12 @@ impl SessionsView {
 impl Render for SessionsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let query = self.query.read(cx).value().trim().to_owned();
-        let mut list = div().id("sessions").flex().flex_col().gap(len(space::SPACE_0)).h(px(480.)).overflow_y_scroll();
+        let mut list =
+            crate::chrome::dialog_list(div().id("sessions").flex().flex_col().h(px(480.)).overflow_y_scroll());
         let quiet = |text: String| {
             div()
                 .py(len(space::SPACE_3))
-                .px(len(space::SPACE_2))
+                .px(len(space::SPACE_5))
                 .text_scale(text::LABEL)
                 .text_color(theme::color(color::INK_MUTED))
                 .child(text)

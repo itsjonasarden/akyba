@@ -3,6 +3,7 @@
 
 pub mod choice;
 pub mod dialog;
+pub mod dialog_list;
 pub mod empty;
 pub mod pane;
 pub mod section;
