@@ -304,8 +304,11 @@ impl LineageView {
             .h(px(NODE_HEIGHT * z))
             .flex()
             .items_center()
-            .gap(px(8. * z))
-            .px(px(10. * z))
+            // The icon 16 from the box's left, top and bottom and from the words; the words end 8
+            // from the right.
+            .gap(px(16. * z))
+            .pl(px(16. * z))
+            .pr(px(8. * z))
             .rounded(px(akyba_design::corner(radius::RADIUS_SM) * z.max(0.5)))
             .bg(theme::color(color::SURFACE))
             .border_1()

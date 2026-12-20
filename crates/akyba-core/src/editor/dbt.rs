@@ -262,7 +262,8 @@ pub struct Placed {
 }
 
 pub const NODE_WIDTH: f32 = 220.;
-pub const NODE_HEIGHT: f32 = 44.;
+/// A node's icon (16) with 16 above and below it.
+pub const NODE_HEIGHT: f32 = 48.;
 const COLUMN_GAP: f32 = 96.;
 const ROW_GAP: f32 = 14.;
 
