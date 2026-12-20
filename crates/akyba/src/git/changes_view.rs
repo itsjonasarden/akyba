@@ -617,7 +617,8 @@ impl ChangesView {
                 icon::MD,
                 theme::color(color::INK_FAINT),
             ))
-            .child(div().flex_1().child(group.label()))
+            // The group's name is the one small heading, in capitals, as every list's parts are.
+            .child(chrome::heading(group.label(), None).p_0().flex_1())
             .child(
                 div()
                     .px(len(space::SPACE_2))
