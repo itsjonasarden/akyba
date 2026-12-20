@@ -11,6 +11,7 @@
 //! [`service`] ties them together for the app, which only adds a timer, a socket and the network.
 
 pub mod catalogue;
+pub mod connections;
 pub mod engine;
 pub mod frame;
 pub mod gateway;
@@ -180,6 +181,26 @@ pub fn new_id(taken: &[String], now: i64) -> String {
 }
 
 impl Assistant {
+    /// What keeps it from being saved, in words for the person; `None` when nothing does.
+    #[must_use]
+    pub fn problem(&self) -> Option<String> {
+        if self.name.trim().is_empty() {
+            return Some("An assistant needs a name.".to_owned());
+        }
+        let mut schedules = std::iter::once(&self.notify.digest)
+            .chain(&self.notify.status)
+            .chain(self.tasks.iter().map(|task| &task.schedule));
+        if let Some(problem) = schedules.find_map(Schedule::problem) {
+            return Some(problem.to_owned());
+        }
+        let times = self.notify.quiet_hours.iter().flatten();
+        if times.into_iter().any(|time| chrono::NaiveTime::parse_from_str(time, "%H:%M").is_err()) {
+            return Some("Quiet hours are two times, like 22:00 and 07:00.".to_owned());
+        }
+        let watched = self.sources.iter().find(|source| !self.servers.contains(&source.server));
+        watched.map(|source| format!("{} watches {}, which it hasn't been given.", source.label, source.server))
+    }
+
     /// A new assistant on `agent`, with nothing to watch yet.
     #[must_use]
     pub fn new(id: String, name: &str, agent: Agent, now: i64) -> Self {

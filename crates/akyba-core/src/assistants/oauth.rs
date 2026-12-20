@@ -2,7 +2,9 @@
 //! server's authorisation server from its protected-resource metadata, register Akyba as a client
 //! when it can, send the person to sign in in their browser with PKCE, and take the code back on a
 //! loopback address. This is the logic; the app makes the requests, opens the browser, listens on
-//! `127.0.0.1` and keeps the token in the Keychain. The agents' own tokens are never borrowed.
+//! `127.0.0.1` and keeps the token in its vault. The agents' own tokens are never borrowed. A
+//! service that doesn't let apps register themselves needs a client made in its console first
+//! ([`Client`]).
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -45,6 +47,63 @@ pub fn new_state() -> String {
     let mut bytes = [0u8; 16];
     let _ = getrandom::fill(&mut bytes);
     URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// Whether an address may be asked, or opened in the person's browser: over TLS, or on this Mac. A
+/// server names its own sign-in page, so `file://`, another app's scheme or plain HTTP must never
+/// get as far as `open`.
+#[must_use]
+pub fn is_safe(url: &str) -> bool {
+    let host = |rest: &str| rest.split(['/', '?', '#']).next().unwrap_or_default().to_owned();
+    if url.chars().any(|letter| letter.is_whitespace() || letter.is_control()) {
+        return false;
+    }
+    if let Some(rest) = url.strip_prefix("https://") {
+        return !host(rest).is_empty();
+    }
+    url.strip_prefix("http://").map(host).is_some_and(|host| {
+        // Whatever is before an @ is a login, not the host.
+        let name = host.strip_prefix("[::1]").or_else(|| host.strip_prefix("127.0.0.1"));
+        name.is_some_and(|rest| {
+            rest.is_empty() || rest.strip_prefix(':').is_some_and(|port| port.parse::<u16>().is_ok())
+        })
+    })
+}
+
+/// Who Akyba is to a service: what registering answered, or an app made by hand in the service's
+/// console. Some give a desktop app a "secret" too, which it must send though it can't keep it one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Client {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<String>,
+}
+
+impl Client {
+    /// The client a registration answered with.
+    #[must_use]
+    pub fn from_registration(answer: &Value) -> Option<Self> {
+        Some(Self {
+            id: answer.get("client_id")?.as_str()?.to_owned(),
+            secret: answer.get("client_secret").and_then(Value::as_str).map(str::to_owned),
+        })
+    }
+}
+
+/// What to ask to be allowed: what the connection says, else what the server's 401 asks for, else
+/// everything its metadata lists.
+#[must_use]
+pub fn scopes(chosen: &[String], www_authenticate: Option<&str>, resource_metadata: Option<&Value>) -> String {
+    if !chosen.is_empty() {
+        return chosen.join(" ");
+    }
+    if let Some((_, rest)) = www_authenticate.and_then(|header| header.split_once("scope=\"")) {
+        return rest.split('"').next().unwrap_or_default().to_owned();
+    }
+    resource_metadata
+        .and_then(|metadata| metadata.get("scopes_supported")?.as_array())
+        .map(|scopes| scopes.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "))
+        .unwrap_or_default()
 }
 
 /// `https://mcp.example.com/tracker/sse` as its origin and path.
@@ -99,9 +158,11 @@ pub struct Endpoints {
 }
 
 impl Endpoints {
+    /// What the metadata names; `None` without both, or with one Akyba mustn't go to.
     #[must_use]
     pub fn from_metadata(metadata: &Value) -> Option<Self> {
-        let field = |name: &str| metadata.get(name).and_then(Value::as_str).map(str::to_owned);
+        let field =
+            |name: &str| metadata.get(name).and_then(Value::as_str).filter(|url| is_safe(url)).map(str::to_owned);
         Some(Self {
             authorize: field("authorization_endpoint")?,
             token: field("token_endpoint")?,
@@ -178,8 +239,10 @@ pub fn authorize_url(
     redirect: &str,
     pkce: &Pkce,
     state: &str,
-    resource: &str,
+    (resource, scopes): (&str, &str),
 ) -> String {
+    // Google gives a refresh token only to who asks for one this way, and only on a new consent.
+    let google = endpoints.authorize.starts_with("https://accounts.google.com/");
     let query = form(&[
         ("response_type", "code"),
         ("client_id", client),
@@ -188,6 +251,9 @@ pub fn authorize_url(
         ("code_challenge_method", "S256"),
         ("state", state),
         ("resource", resource),
+        ("scope", scopes),
+        ("access_type", if google { "offline" } else { "" }),
+        ("prompt", if google { "consent" } else { "" }),
     ]);
     let joiner = if endpoints.authorize.contains('?') { '&' } else { '?' };
     format!("{}{joiner}{query}", endpoints.authorize)
@@ -195,12 +261,13 @@ pub fn authorize_url(
 
 /// The body that trades the code for a token.
 #[must_use]
-pub fn token_form(code: &str, pkce: &Pkce, client: &str, redirect: &str, resource: &str) -> String {
+pub fn token_form(code: &str, pkce: &Pkce, client: &Client, redirect: &str, resource: &str) -> String {
     form(&[
         ("grant_type", "authorization_code"),
         ("code", code),
         ("code_verifier", &pkce.verifier),
-        ("client_id", client),
+        ("client_id", &client.id),
+        ("client_secret", client.secret.as_deref().unwrap_or_default()),
         ("redirect_uri", redirect),
         ("resource", resource),
     ])
@@ -208,11 +275,17 @@ pub fn token_form(code: &str, pkce: &Pkce, client: &str, redirect: &str, resourc
 
 /// The body that refreshes a token.
 #[must_use]
-pub fn refresh_form(refresh: &str, client: &str, resource: &str) -> String {
-    form(&[("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", client), ("resource", resource)])
+pub fn refresh_form(refresh: &str, client: &Client, resource: &str) -> String {
+    form(&[
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh),
+        ("client_id", &client.id),
+        ("client_secret", client.secret.as_deref().unwrap_or_default()),
+        ("resource", resource),
+    ])
 }
 
-/// A server's sign-in as Akyba keeps it in the Keychain.
+/// A server's sign-in as Akyba keeps it in its vault.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Token {
     pub access: String,
@@ -221,19 +294,19 @@ pub struct Token {
     /// When the access token stops working, Unix seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<i64>,
-    pub client: String,
+    pub client: Client,
     pub token_endpoint: String,
 }
 
 impl Token {
     /// A token endpoint's answer, received at `now`.
     #[must_use]
-    pub fn from_answer(answer: &Value, client: &str, token_endpoint: &str, now: i64) -> Option<Self> {
+    pub fn from_answer(answer: &Value, client: &Client, token_endpoint: &str, now: i64) -> Option<Self> {
         Some(Self {
             access: answer.get("access_token")?.as_str()?.to_owned(),
             refresh: answer.get("refresh_token").and_then(Value::as_str).map(str::to_owned),
             expires_at: answer.get("expires_in").and_then(Value::as_i64).map(|seconds| now + seconds),
-            client: client.to_owned(),
+            client: client.clone(),
             token_endpoint: token_endpoint.to_owned(),
         })
     }
@@ -301,10 +374,11 @@ mod tests {
             "http://127.0.0.1:49152/callback",
             &pkce,
             "s1",
-            "https://mcp.example.com/tracker",
+            ("https://mcp.example.com/tracker", "read:tickets write:tickets"),
         );
         assert!(url.starts_with("https://auth.example.com/authorize?response_type=code&client_id=akyba-1&redirect_uri=http%3A%2F%2F127.0.0.1%3A49152%2Fcallback"), "{url}");
         assert!(url.contains("code_challenge_method=S256") && url.contains("state=s1"));
+        assert!(url.ends_with("scope=read%3Atickets%20write%3Atickets"), "{url}");
         assert_eq!(callback("GET /callback?code=abc%2F1&state=s1 HTTP/1.1", "s1"), Ok("abc/1".to_owned()));
         assert!(callback("GET /callback?code=abc&state=other HTTP/1.1", "s1").is_err(), "another request's answer");
         assert_eq!(
@@ -312,18 +386,57 @@ mod tests {
             Err("Not allowed".to_owned())
         );
         assert!(
-            token_form("abc", &pkce, "akyba-1", "http://127.0.0.1:49152/callback", "")
+            token_form("abc", &pkce, &client(), "http://127.0.0.1:49152/callback", "")
                 .contains("code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
         );
     }
 
+    fn client() -> Client {
+        Client { id: "akyba-1".into(), secret: None }
+    }
+
+    #[test]
+    fn a_server_cant_send_the_browser_or_a_token_anywhere_but_https() {
+        for good in ["https://auth.example.com/authorize", "http://127.0.0.1:8080/mcp", "http://[::1]:9/mcp"] {
+            assert!(is_safe(good), "{good}");
+        }
+        for bad in [
+            "http://auth.example.com/authorize",
+            "file:///Applications/Calculator.app",
+            "akyba://x",
+            "https://",
+            "http://127.0.0.1.example.net/",
+            "http://127.0.0.1:80@example.net/",
+            "https://a.example.com/ -a Terminal",
+            "",
+        ] {
+            assert!(!is_safe(bad), "{bad}");
+        }
+        let hostile = json!({"authorization_endpoint": "file:///bin/sh", "token_endpoint": "https://a.example.com/t"});
+        assert_eq!(Endpoints::from_metadata(&hostile), None);
+    }
+
+    #[test]
+    fn asks_for_the_connections_scopes_then_the_servers() {
+        let metadata = json!({"scopes_supported": ["read", "write"]});
+        let header = r#"Bearer scope="read", resource_metadata="https://mcp.example.com/x""#;
+        assert_eq!(scopes(&["mail.read".into()], Some(header), Some(&metadata)), "mail.read");
+        assert_eq!(scopes(&[], Some(header), Some(&metadata)), "read");
+        assert_eq!(scopes(&[], None, Some(&metadata)), "read write");
+        assert_eq!(scopes(&[], None, None), "");
+    }
+
     #[test]
     fn a_token_is_refreshed_a_minute_before_it_ends() {
-        let token =
-            Token::from_answer(&json!({"access_token": "a", "refresh_token": "r", "expires_in": 3600}), "c", "t", 1000)
-                .expect("a token");
+        let token = Token::from_answer(
+            &json!({"access_token": "a", "refresh_token": "r", "expires_in": 3600}),
+            &client(),
+            "t",
+            1000,
+        )
+        .expect("a token");
         assert!(!token.is_stale(1000 + 3600 - 61));
         assert!(token.is_stale(1000 + 3600 - 60));
-        assert!(Token::from_answer(&json!({"error": "invalid_grant"}), "c", "t", 0).is_none());
+        assert!(Token::from_answer(&json!({"error": "invalid_grant"}), &client(), "t", 0).is_none());
     }
 }

@@ -7,11 +7,12 @@
 //! ever written. Connections an agent's online account attaches can't be listed or gated, so they
 //! aren't here: a person adds such a server in Akyba instead.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::connections::{Vault, list_file};
 use super::home::read_json;
 
 /// How a server is reached.
@@ -36,7 +37,7 @@ pub enum Auth {
     None,
     /// A header from its config (a token).
     Header,
-    /// MCP's OAuth sign-in, done once in Akyba; the token is in the Keychain.
+    /// MCP's OAuth sign-in, done once in Akyba; the token is in the vault ([`super::connections`]).
     Oauth,
 }
 
@@ -54,6 +55,9 @@ pub struct Server {
     /// The names of its environment variables; their values are never kept.
     #[serde(default)]
     pub env_keys: Vec<String>,
+    /// What signing in asks to be allowed; empty for what the server itself says.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
     /// Its environment, read from its config for this session only.
     #[serde(skip)]
     pub env: Vec<(String, String)>,
@@ -63,13 +67,15 @@ pub struct Server {
 }
 
 impl Server {
-    fn new(name: &str, transport: Transport, from: &str) -> Self {
+    #[must_use]
+    pub fn new(name: &str, transport: Transport, from: &str) -> Self {
         Self {
             name: clean_name(name),
             transport,
             from: vec![from.to_owned()],
             auth: Auth::None,
             env_keys: Vec::new(),
+            scopes: Vec::new(),
             env: Vec::new(),
             headers: Vec::new(),
         }
@@ -90,7 +96,7 @@ impl Server {
     }
 
     /// What makes two entries the same server.
-    fn identity(&self) -> String {
+    pub(super) fn identity(&self) -> String {
         match &self.transport {
             Transport::Stdio { command, args } => format!("{command} {}", args.join(" ")),
             Transport::Http { url } => url.trim_end_matches('/').to_owned(),
@@ -253,15 +259,19 @@ fn is_akybas(name: &str) -> bool {
     name.starts_with("akyba") || name == crate::machines::simulator::SERVER
 }
 
-/// The servers added in Akyba (`connections.json` in its data folder).
+/// The servers added in Akyba (`connections.json` in its data folder), with the environment and
+/// headers its vault keeps for them.
 #[must_use]
-pub fn from_akyba(path: &Path) -> Vec<Server> {
-    let servers: Vec<Server> = read_json(path).unwrap_or_default();
+pub fn from_akyba(data_dir: &Path) -> Vec<Server> {
+    let servers: Vec<Server> = read_json(&list_file(data_dir)).unwrap_or_default();
+    let vault = Vault::of(data_dir);
     servers
         .into_iter()
         .map(|mut server| {
             server.name = clean_name(&server.name);
             server.from = vec!["Akyba".to_owned()];
+            let secrets = vault.load(&server);
+            (server.env, server.headers) = (secrets.env, secrets.headers);
             server
         })
         .collect()
@@ -293,21 +303,33 @@ pub fn merged(found: impl IntoIterator<Item = Vec<Server>>) -> Vec<Server> {
     servers
 }
 
-/// Every server: Akyba's own first, then Claude Code's (`~/.claude.json`), Codex's
-/// (`config.toml`) and what `agy mcp list` printed.
+/// Where the agents' setups are.
+#[derive(Debug, Clone, Default)]
+pub struct Places {
+    /// Each Claude Code account's `.claude.json`.
+    pub claude: Vec<PathBuf>,
+    /// Each Codex account's `config.toml`.
+    pub codex: Vec<PathBuf>,
+    /// The repositories open in Akyba, whose `.mcp.json` may name servers.
+    pub repositories: Vec<PathBuf>,
+    /// What `agy mcp list` printed, when it was asked.
+    pub antigravity: Option<String>,
+    /// Akyba's data folder, where its own connections are.
+    pub data_dir: PathBuf,
+}
+
+/// Every server: Akyba's own first, then Claude Code's, the open repositories', Codex's and
+/// Antigravity's. A setup that isn't there has none.
 #[must_use]
-pub fn read(
-    claude_json: Option<&str>,
-    codex_toml: Option<&str>,
-    agy_listing: Option<&str>,
-    akyba: &Path,
-) -> Vec<Server> {
-    merged([
-        from_akyba(akyba),
-        claude_json.map(from_claude).unwrap_or_default(),
-        codex_toml.map(from_codex).unwrap_or_default(),
-        agy_listing.map(from_antigravity).unwrap_or_default(),
-    ])
+pub fn read(places: &Places) -> Vec<Server> {
+    let text = |path: &PathBuf| std::fs::read_to_string(path).unwrap_or_default();
+    let folder = |path: &Path| path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut found = vec![from_akyba(&places.data_dir)];
+    found.extend(places.claude.iter().map(|path| from_claude(&text(path))));
+    found.extend(places.repositories.iter().map(|path| from_project(&text(&path.join(".mcp.json")), &folder(path))));
+    found.extend(places.codex.iter().map(|path| from_codex(&text(path))));
+    found.extend(places.antigravity.as_deref().map(from_antigravity));
+    merged(found)
 }
 
 #[cfg(test)]
@@ -353,11 +375,26 @@ command = "/Applications/Akyba.app/Contents/MacOS/akyba-mcp"
     #[test]
     fn lists_every_agents_servers_once_and_keeps_no_secret() {
         let dir = tempfile::tempdir().expect("a temp dir");
-        let own = dir.path().join("connections.json");
-        std::fs::write(&own, r#"[{"name": "team chat", "transport": {"type": "http", "url": "https://mcp.example.com/chat/"}, "auth": "oauth"}]"#)
+        std::fs::write(dir.path().join("connections.json"), r#"[{"name": "team chat", "transport": {"type": "http", "url": "https://mcp.example.com/chat/"}, "auth": "oauth"}]"#)
             .expect("written");
-        let servers = read(Some(CLAUDE), Some(CODEX), Some(AGY), &own);
-        assert_eq!(names(&servers), ["team_chat", "mail", "tracker", "db", "calendar"]);
+        let repository = dir.path().join("acme-api");
+        std::fs::create_dir_all(&repository).expect("a repository");
+        for (path, text) in [
+            (dir.path().join("claude.json"), CLAUDE),
+            (dir.path().join("config.toml"), CODEX),
+            (repository.join(".mcp.json"), r#"{"mcpServers": {"logs": {"command": "logs-mcp"}}}"#),
+        ] {
+            std::fs::write(path, text).expect("written");
+        }
+        let servers = read(&Places {
+            claude: vec![dir.path().join("claude.json"), dir.path().join("no-such-account.json")],
+            codex: vec![dir.path().join("config.toml")],
+            repositories: vec![repository],
+            antigravity: Some(AGY.to_owned()),
+            data_dir: dir.path().to_owned(),
+        });
+        assert_eq!(names(&servers), ["team_chat", "mail", "tracker", "db", "logs", "calendar"]);
+        assert_eq!(servers[4].from, ["Claude Code (acme-api)"], "an open repository's own");
         let chat = &servers[0];
         assert_eq!(chat.from, ["Akyba", "Antigravity"], "the same URL is one server");
         assert_eq!(chat.auth, Auth::Oauth);

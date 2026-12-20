@@ -1,7 +1,8 @@
 //! Where an assistant lives: a folder of its own under Akyba's data folder
 //! (`…/Akyba/assistants/asst-1797000000/`), outside every repository, so nothing is lost when a
 //! checkout goes. Settings, instructions, rules and memory are files a person could read; the
-//! thread only grows; secrets are never here (connections keep theirs in the Keychain).
+//! thread only grows; secrets are never here (connections keep theirs in a vault of their own,
+//! [`super::connections`]).
 //!
 //! Every file but the append-only ones is written whole and then renamed into place, so a crash
 //! or two writes close together never leave half a file.
@@ -100,10 +101,16 @@ impl Home {
         self.dir.join("log/calls.jsonl")
     }
 
-    /// The empty folder its runs start in, where the frame is written as `AGENTS.md`.
+    /// The empty folder its turns start in, where the frame is written as `AGENTS.md`.
     #[must_use]
     pub fn work(&self) -> PathBuf {
         self.dir.join("work")
+    }
+
+    /// Triage's own: it runs beside a turn, and each writes its frame where it starts.
+    #[must_use]
+    pub fn triage_work(&self) -> PathBuf {
+        self.dir.join("work-triage")
     }
 
     /// Its settings; `None` when the folder has none that read.
@@ -149,7 +156,19 @@ impl Home {
 pub struct Sessions {
     #[serde(default)]
     pub by_engine: BTreeMap<String, String>,
+    /// The newest thread message each session knows of; what came after is told to it on its next
+    /// turn.
+    #[serde(default)]
+    pub seen: BTreeMap<String, u64>,
+    /// How many turns in a row each session has failed.
+    #[serde(default)]
+    pub failures: BTreeMap<String, u32>,
 }
+
+/// After this many failed turns in a row a session is given up for a new one, which is told the
+/// thread so far. Once or twice is the network or a plan's limit; a session that can't go on would
+/// otherwise fail forever.
+const FAILURES: u32 = 3;
 
 impl Sessions {
     /// The key a session is kept under.
@@ -163,13 +182,28 @@ impl Sessions {
         self.by_engine.get(&Self::key(agent, account)).map(String::as_str)
     }
 
+    /// The session a turn that worked ran in.
     pub fn set(&mut self, agent: Agent, account: Option<&str>, session: &str) {
-        self.by_engine.insert(Self::key(agent, account), session.to_owned());
+        let key = Self::key(agent, account);
+        self.failures.remove(&key);
+        self.by_engine.insert(key, session.to_owned());
     }
 
     /// Forgets a session the agent no longer resumes, so the next turn starts a new one.
     pub fn forget(&mut self, agent: Agent, account: Option<&str>) {
-        self.by_engine.remove(&Self::key(agent, account));
+        let key = Self::key(agent, account);
+        self.by_engine.remove(&key);
+        self.seen.remove(&key);
+        self.failures.remove(&key);
+    }
+
+    /// Counts a failed turn; a session that keeps failing is forgotten.
+    pub fn failed(&mut self, agent: Agent, account: Option<&str>) {
+        let failures = self.failures.entry(Self::key(agent, account)).or_default();
+        *failures += 1;
+        if *failures >= FAILURES {
+            self.forget(agent, account);
+        }
     }
 }
 
@@ -232,6 +266,9 @@ pub fn write_json<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
     write_atomic(path, text.as_bytes())
 }
 
+/// Counts the writes, to name each one's temporary file.
+static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Writes `bytes` to a file beside `path` and renames it over `path`, so a reader sees the old
 /// file or the new one, never a mix.
 ///
@@ -242,7 +279,9 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         std::fs::create_dir_all(folder)?;
     }
     let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let temporary = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    // A name of its own for each write: two at once must not share a half-written file.
+    let write = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temporary = path.with_file_name(format!(".{name}.{}-{write}.tmp", std::process::id()));
     std::fs::write(&temporary, bytes)?;
     std::fs::rename(&temporary, path)
 }
