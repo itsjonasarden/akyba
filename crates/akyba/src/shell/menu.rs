@@ -127,9 +127,15 @@ impl Place {
         self.menu > below && above > below
     }
 
-    /// The room over its button and under it, inside the dialog or window, less `gap`.
+    /// The room over its button and under it, inside the dialog or window, less `gap`. A dialog
+    /// too short to hold a few lines either way (New agent before its rows) lets what hangs in it
+    /// run past its edge, over the window, rather than squeeze it into a sliver.
     fn rooms(self, gap: Pixels) -> (Pixels, Pixels) {
-        (self.button_top - self.area_top - gap, self.area_bottom - self.button_bottom - gap)
+        let inside = (self.button_top - self.area_top - gap, self.area_bottom - self.button_bottom - gap);
+        if inside.0.max(inside.1) >= px(akyba_design::size::ROW * 4.) {
+            return inside;
+        }
+        (self.button_top - gap, self.window - self.button_bottom - gap)
     }
 }
 
