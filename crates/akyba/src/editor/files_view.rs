@@ -868,7 +868,7 @@ pub fn ask_name(
             })
             .child(crate::chrome::input(&input))
             .children(wrong.map(|why| chrome::problem(why).pt(len(space::SPACE_2)).text_scale(text::LABEL)));
-        let content = chrome::over_buttons(
+        let content = chrome::over_buttons_near(
             field,
             chrome::Above::Edge,
             div().flex().justify_end().child(

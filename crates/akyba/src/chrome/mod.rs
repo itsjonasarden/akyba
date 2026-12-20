@@ -29,7 +29,7 @@ pub use blocks::steps::{step_count, step_footer};
 pub use layout::card_list::{card_bleed, card_list, card_row_inset, pane_gap, section_line};
 pub use layout::scroll::more_below;
 pub use layout::split::{dialog_room, resettable_resize_handle};
-pub use layout::stack::{Above, button_group, chip_row, over_buttons, tab_row};
+pub use layout::stack::{Above, button_group, chip_row, over_buttons, over_buttons_near, tab_row};
 pub use layout::surface::{
     card, dialog_surface, floating, floating_surface, glow_color, keyboard_ring, line, panel, ringed_panel, slab,
     slab_words, surface, well,

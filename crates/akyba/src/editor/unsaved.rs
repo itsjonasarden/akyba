@@ -100,7 +100,7 @@ pub fn ask(
                     .on_click(move |_, window, cx| save(&saved, window, cx)),
             ],
         );
-        let content = chrome::over_buttons(words, chrome::Above::Words, div().flex().justify_end().child(buttons));
+        let content = chrome::over_buttons_near(words, chrome::Above::Words, div().flex().justify_end().child(buttons));
         chrome::question(dialog, title, akyba_design::size::DIALOG_SMALL, content).on_ok(move |_, window, cx| {
             save(&on_return, window, cx);
             // It closes once they're saved.

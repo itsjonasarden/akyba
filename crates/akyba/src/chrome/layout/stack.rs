@@ -38,7 +38,18 @@ pub enum Above {
 /// `content` with its buttons under it, 24px of clear space between the two, so the buttons read as
 /// a group of their own. Every card and dialog with buttons at its foot is laid out by this.
 pub fn over_buttons(content: impl IntoElement, above: Above, buttons: impl IntoElement) -> gpui_kit::Div {
+    over_buttons_by(space::SPACE_6, content, above, buttons)
+}
+
+/// `over_buttons` in a small question (unsaved changes, a new name): its buttons 16 under what's
+/// above them, the gap every dialog's buttons keep.
+pub fn over_buttons_near(content: impl IntoElement, above: Above, buttons: impl IntoElement) -> gpui_kit::Div {
+    over_buttons_by(space::SPACE_5, content, above, buttons)
+}
+
+/// `content` over its buttons with `gap` of clear space between them, as you see it.
+fn over_buttons_by(gap: f32, content: impl IntoElement, above: Above, buttons: impl IntoElement) -> gpui_kit::Div {
     // off-scale: what a line of BODY holds under its descenders, taken off so 24px is what you see.
     let under_letters = if above == Above::Words { 5. } else { 0. };
-    div().flex().flex_col().child(content).child(div().pt(len(space::SPACE_6 - under_letters)).child(buttons))
+    div().flex().flex_col().child(content).child(div().pt(len(gap - under_letters)).child(buttons))
 }
