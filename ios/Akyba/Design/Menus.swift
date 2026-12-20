@@ -385,15 +385,16 @@ private struct Question: View {
     var body: some View {
         // Side by side, or one under the other at the sizes where their words wouldn't fit.
         let buttons = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: Spacing.between)) : AnyLayout(HStackLayout(spacing: Spacing.between))
-        VStack(alignment: .leading, spacing: Spacing.chip) {
-            Text(confirmation.title).textStyle(.name).foregroundStyle(theme.palette.ink.color)
-            Text(confirmation.words).textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
+        // The playground's dialog: its title at 19, what it means 16 under it in the second grey,
+        // and the buttons 16 under that.
+        VStack(alignment: .leading, spacing: Spacing.edge) {
+            Text(confirmation.title).textStyle(.title).foregroundStyle(theme.palette.ink.color)
+            Text(confirmation.words).textStyle(.body).foregroundStyle(theme.palette.inkMuted.color)
             buttons {
                 Button(String(localized: "Cancel"), action: cancel).buttonStyle(.akyba)
                 Button(confirmation.action, action: run)
                     .buttonStyle(confirmation.destructive ? .akybaDanger : .akybaPrimary)
             }
-            .padding(.top, Spacing.overButtons - Spacing.chip)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Spacing.edge)

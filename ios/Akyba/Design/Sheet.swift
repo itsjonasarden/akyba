@@ -353,8 +353,8 @@ private struct SheetPull: UIGestureRecognizerRepresentable {
 }
 
 /// A sheet's surface at the bottom of the screen: flush with its bottom edge, the raised fill running
-/// on under the home indicator while what it holds stays above it, square, with a control's edge
-/// where it meets what it dims. As wide as a phone; on an iPad's width no wider than its contents
+/// on under the home indicator while what it holds stays above it, square, with a card's edge where
+/// it meets what it dims. As wide as a phone; on an iPad's width no wider than its contents
 /// read well at, centred, with that edge down its sides too.
 private struct SheetSurface: ViewModifier {
     @Environment(\.theme) private var theme
@@ -368,7 +368,7 @@ private struct SheetSurface: ViewModifier {
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(theme.palette.surfaceRaised.color)
-                .overlay { Rectangle().strokeBorder(Color.tone(Line.control), lineWidth: 1).allowsHitTesting(false) }
+                .overlay { Rectangle().strokeBorder(Color.tone(Line.card), lineWidth: 1).allowsHitTesting(false) }
         } else {
             bottom(content)
         }
@@ -398,8 +398,9 @@ private struct SheetSurface: ViewModifier {
             .frame(maxWidth: narrow ? Size.sheetWidth : .infinity)
     }
 
+    /// A card's edge, dimmer than the controls on it, as the Mac's dialogs.
     private var edge: some View {
-        Rectangle().fill(Color.tone(Line.control))
+        Rectangle().fill(Color.tone(Line.card))
     }
 }
 
