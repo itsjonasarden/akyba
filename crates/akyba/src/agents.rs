@@ -9,6 +9,7 @@ pub mod broadcast_view;
 pub mod context_view;
 pub mod conversation_view;
 pub mod limits;
+pub mod nearing;
 pub mod queue_view;
 pub mod routines_view;
 pub mod sessions_view;

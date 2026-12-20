@@ -115,6 +115,12 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   their sessions. After those come the other agents you're logged in to that are below 90% of their own
   limits: they start a new conversation that reads the folder's changes, so that's always yours to
   pick. Not now puts it away in every pane on that account, until 95% and then until the limit resets.
+- **Near a limit, from the status bar**: at 90% of a limit and again at 95%, a card rises from the
+  account's item in the status bar, whatever the panes are doing: how much is used, when it resets,
+  Continue in another of the agent's accounts that has room (the others in the list beside it), and
+  Not now. Continue moves the account's panes there, each resuming its conversation, at once between
+  turns or as its turn ends, and new agents start there. With nowhere to go it says when the limit
+  resets, with OK.
 - **Send to several agents** (the arrow beside New agent): one message, typed into every pane you
   pick. Panes with an agent are picked to begin with; a pane with only a shell starts your agent with
   it, and a busy one (a server, a build) is left alone.

@@ -6,6 +6,7 @@
 //! Code, left open, goes on by itself when its limit resets.
 
 use akyba_core::agents::limit_switch::{self, Decision, Moved, Open, Spent, Stay, Stop, Wait};
+use akyba_core::agents::limits::Choice;
 use gpui_kit::{App, AsyncApp, Global};
 
 use super::*;
@@ -39,6 +40,9 @@ pub struct LimitMoves {
     moving: HashMap<TabId, Moved>,
     /// There, until the person has seen it, and since when.
     moved: HashMap<TabId, (Moved, Instant)>,
+    /// To move once their turn ends, as the status bar's card was answered: where to, by id and
+    /// name, and how much of the limit was used.
+    after_turn: HashMap<TabId, (Stop, String, String, u8)>,
     looking: bool,
 }
 
@@ -73,6 +77,9 @@ impl Workspace {
     /// Hears that `tab` changed what it shows. True when that's not to be told of now: its agent
     /// stopped at a limit and what becomes of it is being decided.
     pub(super) fn heard_of_limit(&mut self, tab: TabId, cx: &mut Context<Self>) -> bool {
+        if self.limit_moves.after_turn.contains_key(&tab) {
+            self.move_when_free(tab, cx);
+        }
         let Some(view) = self.terminals.get(&tab).cloned() else { return false };
         let state = view.read(cx).underlying();
         if view.read(cx).reported() == AgentState::Working {
@@ -176,6 +183,7 @@ impl Workspace {
         moves.held_back.remove(&tab);
         moves.moving.remove(&tab);
         moves.moved.remove(&tab);
+        moves.after_turn.remove(&tab);
     }
 
     /// The person used the pane, so its line has been seen.
@@ -283,7 +291,7 @@ impl Workspace {
                     {
                         cx.default_global::<Moves>().spent.stopped(from, now);
                     }
-                    self.move_to(tab, &stop, account, name, cx);
+                    self.move_to(tab, &stop, account, name, None, cx);
                 }
                 // One may have room later, as another window resets; until then its pane offers the rest.
                 Decision::Wait(_) | Decision::Stay(Stay::NoOne) => {}
@@ -301,7 +309,15 @@ impl Workspace {
     }
 
     /// Quits the agent in `tab` and resumes its session on `account`, in the same pane.
-    fn move_to(&mut self, tab: TabId, stop: &Stop, account: String, name: String, cx: &mut Context<Self>) {
+    fn move_to(
+        &mut self,
+        tab: TabId,
+        stop: &Stop,
+        account: String,
+        name: String,
+        used: Option<u8>,
+        cx: &mut Context<Self>,
+    ) {
         let agent = stop.agent;
         let (Some((_, session)), Some(view)) = (self.sessions.get(&tab).cloned(), self.terminals.get(&tab).cloned())
         else {
@@ -313,12 +329,21 @@ impl Workspace {
             from: crate::agents::limits::called(agent, &stop.account, &self.settings),
             limit: stop.hit.limit.clone(),
             to: name,
+            used,
         };
-        // What its screen still says of the limit is the account's it left.
-        self.limit_offers.left_behind.insert(tab, stop.hit.clone());
+        // What its screen still says of the limit is the account's it left. One that moved before its
+        // limit said none.
+        if used.is_none() {
+            self.limit_offers.left_behind.insert(tab, stop.hit.clone());
+        }
         self.limit_moves.moving.insert(tab, moved.clone());
         self.limit_moves.moved.remove(&tab);
-        let command = agent.resume_with(&session, limit_switch::GO_ON, settings::shell_quote);
+        // Cut off, it's told to go on; moved between turns, it waits for the person as it was.
+        let command = if used.is_some() {
+            session::resume_command(agent, &session).unwrap_or_default()
+        } else {
+            agent.resume_with(&session, limit_switch::GO_ON, settings::shell_quote)
+        };
         let command = crate::agents::agent_choice::as_typed(&command, cx);
         let folder = crate::agents::accounts::folder(agent, &account, &self.settings);
         let shell = std::env::var("SHELL").unwrap_or_default();
@@ -370,12 +395,56 @@ impl Workspace {
         .detach();
     }
 
+    /// Carries every pane of `agent` on `from` over to `to`, as the status bar's card was answered:
+    /// each resumes its session there, at once when it's between turns, else once its turn ends and
+    /// nothing it runs, asks or has typed would be lost. A pane with only a shell is left as it is.
+    pub fn move_near(&mut self, agent: Agent, from: &str, to: &Choice, limit: &str, used: u8, cx: &mut Context<Self>) {
+        let on =
+            |tab: &TabId| self.accounts.get(tab).map_or(akyba_core::agents::accounts::MAIN, String::as_str) == from;
+        let tabs: Vec<TabId> = self
+            .terminals
+            .keys()
+            .copied()
+            .filter(|tab| on(tab) && self.sessions.get(tab).is_some_and(|(of, _)| *of == agent))
+            .collect();
+        let at = crate::agents::usage::unix_now();
+        for tab in tabs {
+            let hit = limits::Hit { limit: limit.to_owned(), resets: None, plan: true };
+            let stop = Stop { agent, account: from.to_owned(), hit, at, session: true, open: None };
+            self.limit_moves.after_turn.insert(tab, (stop, to.account.clone(), to.name.clone(), used));
+            self.move_when_free(tab, cx);
+        }
+    }
+
+    /// Moves a pane waiting to (`move_near`) once its agent is between turns with nothing open.
+    fn move_when_free(&mut self, tab: TabId, cx: &mut Context<Self>) {
+        let Some(view) = self.terminals.get(&tab) else { return };
+        let state = view.read(cx).underlying();
+        if state == AgentState::Shell {
+            self.limit_moves.after_turn.remove(&tab);
+            return;
+        }
+        let busy = state == AgentState::Working
+            || self.open_in(tab, cx).is_some()
+            || self.limit_moves.moving.contains_key(&tab)
+            || self.limit_moves.stopped.contains_key(&tab);
+        if busy {
+            return;
+        }
+        let Some((stop, account, name, used)) = self.limit_moves.after_turn.remove(&tab) else { return };
+        self.move_to(tab, &stop, account, name, Some(used), cx);
+    }
+
     /// The pane went on: says so in it, and has the person told.
     fn arrived(&mut self, tab: TabId, moved: Moved, cx: &mut Context<Self>) {
         self.limit_moves.moving.remove(&tab);
         self.limit_moves.worked.insert(tab);
         self.limit_moves.moved.insert(tab, (moved.clone(), Instant::now()));
         cx.notify();
+        // Moved because the person picked it: nobody needs telling.
+        if moved.used.is_some() {
+            return;
+        }
         let pane = all()
             .into_iter()
             .find(|(_, workspace)| cx.entity() == *workspace)
@@ -422,7 +491,7 @@ impl Workspace {
 
     /// The move a phone is told of with `tab`, until it's been seen.
     pub(super) fn move_for_phone(&self, tab: TabId) -> Option<akyba_core::phone::protocol::LimitOffer> {
-        let (moved, _) = self.limit_moves.moved.get(&tab)?;
+        let (moved, _) = self.limit_moves.moved.get(&tab).filter(|(moved, _)| moved.used.is_none())?;
         let (from, limit) = moved.for_phone();
         Some(akyba_core::phone::protocol::LimitOffer { from, limit, used: None, resets: None, to: Vec::new() })
     }
@@ -464,7 +533,7 @@ impl Workspace {
 /// `moving` or `moved`.
 fn fake_move() -> Option<(String, bool)> {
     let moment = std::env::var("AKYBA_FAKE_MOVE").ok()?;
-    let moved = Moved { from: "Main".to_owned(), limit: "weekly limit".to_owned(), to: "Work".to_owned() };
+    let moved = Moved { from: "Main".to_owned(), limit: "weekly limit".to_owned(), to: "Work".to_owned(), used: None };
     Some(match moment.as_str() {
         "looking" => (limit_switch::looking(&moved.from, &moved.limit, false), false),
         "background" => (limit_switch::looking(&moved.from, &moved.limit, true), false),

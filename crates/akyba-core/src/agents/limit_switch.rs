@@ -115,8 +115,7 @@ impl Spent {
 
 /// Whose a limit is: the login's, so two accounts with one login stop together.
 fn whose(standing: &Standing) -> String {
-    let login = standing.login.as_ref().map(crate::machines::identity::Identity::key);
-    format!("{}/{}", standing.agent.program(), login.as_deref().unwrap_or(&standing.account))
+    limits::whose(standing)
 }
 
 /// What becomes of an agent that stopped, from what's known of every account now.
@@ -237,18 +236,21 @@ pub struct Moved {
     pub limit: String,
     /// The account it goes on in, by name.
     pub to: String,
+    /// How much of the limit was used, when it moved before reaching it (picked in the status bar's
+    /// card); none when the limit stopped it.
+    pub used: Option<u8>,
 }
 
 impl Moved {
     /// What its pane says, on the way and then until it's been seen.
     #[must_use]
     pub fn says(&self, there: bool) -> String {
-        let Self { from, limit, to } = self;
-        if there {
-            format!("{from} hit its {limit}. Continued in {to}.")
-        } else {
-            format!("{from} hit its {limit}. Continuing in {to}…")
-        }
+        let Self { from, limit, to, used } = self;
+        let what = match used {
+            Some(used) => format!("{from} is at {used}% of its {limit}"),
+            None => format!("{from} hit its {limit}"),
+        };
+        if there { format!("{what}. Continued in {to}.") } else { format!("{what}. Continuing in {to}…") }
     }
 
     /// The same for a phone, in the two fields it puts together itself: "Main" and "weekly limit.
@@ -542,7 +544,8 @@ mod tests {
     #[test]
     fn one_notification_tells_of_them_all() {
         let moved = |pane: &str, from: &str, to: &str| {
-            let moved = Moved { from: from.to_owned(), limit: "weekly limit".to_owned(), to: to.to_owned() };
+            let moved =
+                Moved { from: from.to_owned(), limit: "weekly limit".to_owned(), to: to.to_owned(), used: None };
             (pane.to_owned(), moved)
         };
         let said = |all: &[(String, Moved)]| told(all).expect("something moved");
@@ -568,5 +571,7 @@ mod tests {
         assert_eq!(one.says(true), "Main hit its weekly limit. Continued in Work.");
         let (from, limit) = one.for_phone();
         assert_eq!(format!("{from} hit its {limit}."), one.says(true), "as the phone puts it together");
+        let early = Moved { used: Some(91), ..one };
+        assert_eq!(early.says(true), "Main is at 91% of its weekly limit. Continued in Work.");
     }
 }

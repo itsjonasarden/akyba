@@ -65,6 +65,8 @@ pub struct StatusBar {
     this: WeakEntity<Self>,
     /// Whether the Help menu is open.
     help_open: bool,
+    /// Whether the near-limit card's other accounts are listed.
+    nearing_choosing: bool,
 }
 
 impl StatusBar {
@@ -98,6 +100,7 @@ impl StatusBar {
             this: cx.weak_entity(),
             // A spike opens it (`AKYBA_HELP=1`).
             help_open: std::env::var_os("AKYBA_HELP").is_some(),
+            nearing_choosing: false,
         };
         if bar.this_mac_open {
             crate::machines::this_mac::watch(true, cx);
@@ -189,6 +192,8 @@ impl StatusBar {
             Some((mac, plans)) => (Some(mac), plans),
             None => (None, crate::agents::usage::plans(&settings, cx)),
         };
+        // An account past 90% of a limit, or 95%, rises from its item until it's answered.
+        let nearing = if on.is_none() { crate::agents::nearing::now(&settings, cx) } else { None };
         let mut items = Vec::new();
         for agent in Agent::ALL {
             let mine: Vec<crate::agents::usage::Plan> =
@@ -210,7 +215,9 @@ impl StatusBar {
                 if plan.account != shown && limit.percent < akyba_core::agents::usage::NEAR {
                     continue;
                 }
-                items.push(self.usage_item(plan, limit.percent, (&mine, on.as_deref()), cx));
+                let told = nearing.as_ref().filter(|told| told.agent == agent && plan.covers(&told.account));
+                let told = told.map(|told| (told, crate::agents::limits::called(agent, &told.account, &settings)));
+                items.push(self.usage_item(plan, limit.percent, (&mine, on.as_deref()), told, cx));
             }
         }
         items
@@ -223,13 +230,25 @@ impl StatusBar {
         plan: &crate::agents::usage::Plan,
         percent: f64,
         (agent_plans, on): (&[crate::agents::usage::Plan], Option<&str>),
+        nearing: Option<(&akyba_core::agents::limits::Nearing, String)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let agent = plan.agent;
         let ink = crate::agents::usage::limit_color(percent, theme::color(color::INK_MUTED));
         let key = (agent, plan.account.clone());
         let open = self.usage_open.as_ref() == Some(&key);
-        let card = open.then(|| {
+        let this = self.this.clone();
+        let choose = move |open: bool, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                this.nearing_choosing = open;
+                cx.notify();
+            });
+        };
+        // The near-limit card stands where the plan's card would, which waits until it's answered.
+        let nearing = nearing.map(|(told, name)| {
+            Self::card_above(crate::agents::nearing::card(told, &name, self.nearing_choosing, choose, cx))
+        });
+        let card = (open && nearing.is_none()).then(|| {
             // Above the bar with a gap, its right edge on the item's, drawn over everything.
             // The item fills the bar, so its top is the bar's.
             div().absolute().top_0().right_0().child(
@@ -267,6 +286,7 @@ impl StatusBar {
                 cx.notify();
             }))
             .children(card)
+            .children(nearing)
             .into_any_element()
     }
 

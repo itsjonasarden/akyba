@@ -493,6 +493,70 @@ pub fn who_can(agent: Agent, account: &str, session: bool, all: &[Standing], why
     choices
 }
 
+/// Whose a limit is: its login's, so two accounts with one login are spoken of once and put away
+/// together; the account's while its login isn't known. The panes' offers use the same key.
+#[must_use]
+pub fn whose(standing: &Standing) -> String {
+    let login = standing.login.as_ref().map(Identity::key);
+    format!("{}/{}", standing.agent.program(), login.as_deref().unwrap_or(&standing.account))
+}
+
+/// An account past 90% of a limit, or past 95%, as the status bar tells of it: once at each mark in
+/// each window, until it's dealt with (carried on elsewhere, or put away).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Nearing {
+    pub agent: Agent,
+    pub account: String,
+    /// Its name, as Settings lists it.
+    pub name: String,
+    /// Whose the limit is (`whose`), to put it away by.
+    pub whose: String,
+    pub limit: Limit,
+    /// The mark it passed: 90 or 95.
+    pub mark: u8,
+    /// Where its agents can go on: its agent's other accounts with room, in the order Settings lists
+    /// them. Another agent can't take a running session over, so none is offered here.
+    pub to: Vec<Choice>,
+}
+
+/// The account to tell of now: of those past a mark nobody has dealt with, the one nearest its end.
+/// Two accounts with one login are one plan, told of once.
+#[must_use]
+pub fn nearing(all: &[Standing], put_away: &Marks, now: i64) -> Option<Nearing> {
+    let mut seen: Vec<String> = Vec::new();
+    all.iter()
+        .filter(|one| {
+            let whose = whose(one);
+            let first = !seen.contains(&whose);
+            seen.push(whose);
+            first
+        })
+        .filter_map(|one| {
+            let (limit, mark) = near(one.limits.as_deref()?, &whose(one), put_away, now)?;
+            Some((one, limit, mark))
+        })
+        .max_by(|(_, a, _), (_, b, _)| a.percent.total_cmp(&b.percent))
+        .map(|(one, limit, mark)| Nearing {
+            agent: one.agent,
+            account: one.account.clone(),
+            name: one.name.clone(),
+            whose: whose(one),
+            limit: limit.clone(),
+            mark,
+            to: who_can(one.agent, &one.account, true, all, Why::Near, now)
+                .into_iter()
+                .filter(|choice| choice.same_agent)
+                .collect(),
+        })
+}
+
+/// What the status bar's card says of a limit that's near: "Main is at 91% of its week".
+#[must_use]
+pub fn nearing_title(name: &str, limit: &Limit) -> String {
+    let which = if limit.label == "Week" { "week".to_owned() } else { words(&limit.label) };
+    format!("{name} is at {}% of its {which}", whole(limit.percent))
+}
+
 /// What a pane says over its offer: "Main has used 90% of its weekly limit. It resets Friday at
 /// 02:00.", or once it's reached "Main hit its weekly limit. …".
 #[must_use]
@@ -846,5 +910,33 @@ mod tests {
         let next = vec![Limit { resets_at: Some(NOW + 8 * 86_400), ..limit("Week", 90.) }];
         assert_eq!(found(&next, &put_away), Some(90), "the next window asks again");
         assert_eq!(found(&at(100.), &Marks::default()), None, "reached: that's said instead");
+    }
+    #[test]
+    fn the_status_bar_tells_of_a_limit_near_its_end_once_at_each_mark() {
+        let login = |email: &str| Identity::new(None, Some(email.to_owned()));
+        let mut all = vec![
+            standing(Agent::Claude, MAIN, "Main", 91.),
+            standing(Agent::Claude, "a1", "Work", 0.),
+            standing(Agent::Codex, MAIN, "Main", 10.),
+        ];
+        (all[0].login, all[1].login) = (login("main@example.com"), login("work@example.com"));
+        let mut put_away = Marks::default();
+        let told = nearing(&all, &put_away, NOW).expect("Main is past 90%");
+        assert_eq!((told.account.as_str(), told.mark), (MAIN, 90));
+        assert_eq!(nearing_title(&told.name, &told.limit), "Main is at 91% of its week");
+        assert_eq!(names(&told.to), ["Work"], "its own agent's account with room; Codex can't take a session over");
+        assert!(told.to[0].resumes, "the panes go on in the same conversations");
+        put_away.set(&told.whose, &told.limit, told.mark, NOW);
+        assert_eq!(nearing(&all, &put_away, NOW), None, "dealt with until 95%");
+        all[0].limits = Some(vec![limit("Session", 10.), limit("Week", 96.)]);
+        assert_eq!(nearing(&all, &put_away, NOW).map(|told| told.mark), Some(95));
+        // Work holds Main's login after all: the same plan, nowhere to go, still told of.
+        all[1].login = login("main@example.com");
+        let alone = nearing(&all, &Marks::default(), NOW).expect("still near");
+        assert_eq!((alone.account.as_str(), alone.to.len()), (MAIN, 0), "told of once, with nowhere to go");
+        all[0].limits = Some(vec![limit("Week", 60.)]);
+        all[1].login = login("work@example.com");
+        assert_eq!(nearing(&all, &Marks::default(), NOW), None, "nothing near");
+        assert_eq!(nearing_title("Work", &limit("Session", 95.)), "Work is at 95% of its 5-hour limit");
     }
 }
