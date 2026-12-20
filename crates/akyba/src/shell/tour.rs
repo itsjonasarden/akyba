@@ -1,5 +1,5 @@
 //! The tour of the window, after first run's setup and from Help → Take the tour: the window
-//! dims and one part at a time stays lit, outlined in blue, with a card beside it saying what it
+//! dims and one part at a time stays lit, outlined in ink (blue means an agent works), with a card beside it saying what it
 //! is. Parts say where they are with `target`, so the tour follows the window as it's laid out;
 //! a stop whose part isn't on screen (no tracker, no Xcode) is left out. And the two hints, for
 //! moments the tour can't show, each once.
@@ -414,7 +414,7 @@ fn lit_layer(card: AnyElement, lit: Option<(Bounds<Pixels>, Fit)>, view: gpui_ki
                     .top(bounds.top())
                     .w(bounds.size.width)
                     .h(bounds.size.height)
-                    .child(chrome::surface(theme::color(color::BLUE), gpui_kit::transparent_black(), 2.)),
+                    .child(chrome::surface(theme::color(color::INK), gpui_kit::transparent_black(), 2.)),
             );
         bounds
     });
@@ -500,7 +500,7 @@ fn placed(card: AnyElement, lit: Option<Bounds<Pixels>>, view: gpui_kit::Size<Pi
 }
 
 /// The card's arrow, on its edge facing the part, pointing at the part's middle (or as near as the
-/// card's edge reaches): the card's fill, edged in its blue.
+/// card's edge reaches): the card's fill, edged in its ink.
 fn arrow(side: Side, at: gpui_kit::Point<Pixels>) -> impl IntoElement {
     canvas(
         |_, _, _| (),
@@ -545,7 +545,7 @@ fn arrow(side: Side, at: gpui_kit::Point<Pixels>) -> impl IntoElement {
             edge.line_to(tip);
             edge.line_to(two);
             if let Ok(path) = edge.build() {
-                window.paint_path(path, theme::color(color::BLUE));
+                window.paint_path(path, theme::color(color::INK));
             }
         },
     )
@@ -640,7 +640,7 @@ fn callout(title: &'static str, body: &'static str, at: Option<(usize, usize, Sh
         .flex_col()
         .gap(len(space::SPACE_3))
         .p(len(space::SPACE_5))
-        .child(chrome::surface(theme::color(color::BLUE), chrome::floating_surface(), 1.))
+        .child(chrome::surface(theme::color(color::INK), chrome::floating_surface(), 1.))
         .child(
             // As setup's steps are: the title, where the tour is at the end of its line, and the ways
             // on at the foot. Esc ends it too.
