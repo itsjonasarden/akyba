@@ -268,7 +268,7 @@ private struct ToolRow: View {
                         .textSelection(.enabled)
                         .padding(Spacing.row)
                 }
-                .background(Color.tone(Tone.pressed))
+                .background(Fill.pressed)
             }
         }
         .accessibilityElement(children: .combine)
@@ -357,7 +357,7 @@ struct MarkdownText: View {
                     .foregroundStyle(theme.palette.inkBody.color)
                     .padding(Spacing.row)
             }
-            .background(Color.tone(Tone.pressed))
+            .background(Fill.pressed)
         case .rule:
             Hairline()
         }

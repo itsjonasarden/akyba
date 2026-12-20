@@ -59,7 +59,7 @@ private struct ContextBar: View {
     var body: some View {
         let fraction = min(max(used / 100, 0), 1)
         ZStack(alignment: .leading) {
-            Rectangle().fill(Color.tone(Tone.pressed))
+            Rectangle().fill(Fill.pressed)
             Rectangle()
                 .fill(used >= 95 ? theme.palette.red.color : used >= 90 ? theme.palette.orange.color : theme.palette.inkMuted.color)
                 .frame(width: 56 * fraction)
