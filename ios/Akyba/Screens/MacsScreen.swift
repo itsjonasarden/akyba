@@ -215,7 +215,9 @@ struct StatsLine: View {
     }
 }
 
-/// How many agents need you, have their turn, and work: each with its mark, in its colour.
+/// How many agents need you, have their turn, and work, as the playground's agent counts: each
+/// state's mark with its number 4 after it, in the row's grey; the mark carries the colour, the words
+/// are for VoiceOver.
 struct Counts: View {
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -228,17 +230,16 @@ struct Counts: View {
             (.yourTurn, panes.count { $0.state == .yourTurn }, String(localized: "your turn")),
             (.working, panes.count { $0.state == .working }, String(localized: "working")),
         ]
-        let line = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: Spacing.edge))
+        let line = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: Spacing.between))
         line {
             ForEach(counts.filter { $0.1 > 0 }, id: \.0) { state, count, words in
-                // The square stands on the words' baseline, as tall as their capitals, so it reads as
-                // centred on the letters rather than on the font's taller line box.
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(spacing: Spacing.chip) {
                     Mark(state: state)
-                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] }
-                    Text("\(count) \(words)")
+                    Text(verbatim: String(count))
                 }
-                .foregroundStyle(state.color(theme.palette))
+                .foregroundStyle(theme.palette.inkMuted.color)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text("\(count) \(words)"))
             }
             if counts.allSatisfy({ $0.1 == 0 }) {
                 Text("Nothing running").foregroundStyle(theme.palette.inkMuted.color)
