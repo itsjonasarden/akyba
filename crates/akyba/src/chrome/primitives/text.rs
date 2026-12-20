@@ -123,15 +123,16 @@ pub fn headline(light: &str, bold: &str, size: f32) -> impl IntoElement {
 }
 
 /// The name of a row in a list, whatever the list: a file, a group, an issue, a pull request, a
-/// session. It leads its row, over icons and second lines in `ink-muted`; the selected row's is ink.
-pub fn row_name(selected: bool) -> gpui_kit::Hsla {
-    theme::color(if selected { color::INK } else { color::INK_BODY })
+/// session. It leads its row, over icons and second lines in `ink-muted`: words you read are ink,
+/// the first of the three text greys, chosen or not; the row's fill says which is chosen.
+pub fn row_name() -> gpui_kit::Hsla {
+    theme::color(color::INK)
 }
 
-/// What steps back in a list on a panel's surface: a file git ignores, an issue's id. Its row takes
-/// `row_quiet_lit` under the pointer, as this is too weak to read on a fill.
+/// What steps back in a list: a file git ignores, an issue's id. The third text grey, the one for
+/// what's ignored or not there, which still reads on a hovered row.
 pub fn row_quiet() -> gpui_kit::Hsla {
-    theme::color(color::INK_QUIET)
+    theme::color(color::INK_FAINT)
 }
 
 /// `row_quiet` on a hovered row or a raised surface (a dialog, a menu).

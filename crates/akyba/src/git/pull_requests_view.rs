@@ -492,7 +492,7 @@ impl PullRequestsView {
                     div()
                         .min_w_0()
                         .text_scale(text::LABEL)
-                        .text_color(chrome::row_name(false))
+                        .text_color(chrome::row_name())
                         // Two lines at most, the second ending in … when the title is longer, so a
                         // narrow sidebar never cuts a word off at its edge.
                         .line_clamp(2)

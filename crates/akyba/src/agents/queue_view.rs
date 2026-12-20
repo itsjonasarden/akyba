@@ -127,9 +127,7 @@ fn render_row(workspace: &WeakEntity<Workspace>, row: Row) -> impl IntoElement {
                         // Tight to the lines under it: the body's own line height left a gap that
                         // split the name from where it works.
                         .line_height(px(text::LABEL.line_height))
-                        .child(
-                            div().font_weight(theme::name_weight()).text_color(chrome::row_name(false)).child(row.name),
-                        )
+                        .child(div().font_weight(theme::name_weight()).text_color(chrome::row_name()).child(row.name))
                         .children(what.map(|what| div().text_color(theme::color(color::INK_MUTED)).child(what))),
                 )
                 .children(detail.map(|detail| {

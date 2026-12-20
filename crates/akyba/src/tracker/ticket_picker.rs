@@ -458,7 +458,7 @@ fn name_row(workspace: &Entity<Workspace>, name: &str, alt: bool, top: bool, cx:
                 .flex_1()
                 .min_w_0()
                 .text_scale(text::BODY)
-                .text_color(crate::chrome::row_name(top))
+                .text_color(crate::chrome::row_name())
                 .truncate()
                 .child(format!("Start “{name}”")),
         )
@@ -525,7 +525,7 @@ fn row(workspace: &Entity<Workspace>, ticket: &Ticket, alt: bool, top: bool, cx:
                         .text_color(crate::chrome::row_quiet_lit())
                         .child(ticket.key().to_owned()),
                 )
-                .child(div().min_w_0().truncate().text_color(crate::chrome::row_name(top)).child(ticket.title.clone())),
+                .child(div().min_w_0().truncate().text_color(crate::chrome::row_name()).child(ticket.title.clone())),
         )
         .children(return_keys(top, cx))
         .on_click(move |event, window, cx| {

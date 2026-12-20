@@ -115,11 +115,7 @@ impl HistoryView {
                     .gap(len(space::SPACE_2))
                     .children(commit.refs.iter().map(|name| ref_chip(name)))
                     .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(crate::chrome::row_name(selected))
-                            .child(commit.subject.clone()),
+                        div().min_w_0().truncate().text_color(crate::chrome::row_name()).child(commit.subject.clone()),
                     ),
             )
             .child(

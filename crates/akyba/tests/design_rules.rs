@@ -144,7 +144,7 @@ fn a_lists_names_and_quiet_words_have_one_colour() {
     // steps back in it. Both, and the two inks they choose between, are named in chrome/ alone.
     let picks = ["color::INK_QUIET", "{ color::INK } else { color::INK_BODY }"];
     let found = breaks(|file, line| !in_chrome(file) && picks.iter().any(|pick| line.contains(pick)));
-    assert!(found.is_empty(), "write `chrome::row_name(selected)` or `chrome::row_quiet()`:\n{}", found.join("\n"));
+    assert!(found.is_empty(), "write `chrome::row_name()` or `chrome::row_quiet()`:\n{}", found.join("\n"));
     // Every list's rows are named by it.
     let lists = [
         "files_view.rs",

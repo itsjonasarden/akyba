@@ -59,6 +59,6 @@ pub fn toggle_chip(
         .cursor_pointer()
         .text_scale(text::LABEL)
         .font_weight(theme::weight(text::LABEL))
-        .text_color(row_name(on));
+        .text_color(row_name());
     picked_fill(chip, on).child(label.into())
 }

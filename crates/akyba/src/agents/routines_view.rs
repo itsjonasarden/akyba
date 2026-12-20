@@ -797,7 +797,7 @@ impl RoutinesView {
         list_row(("automation", line_id), selected, hover)
             .tooltip(chrome::tip_saying(format!("{} · {}", routine.schedule.describe(), folder_name(&routine.folder))))
             .child(chrome::agent_mark(routine.agent, icon::MD, line_mark(selected)))
-            .child(line_name(routine.name.clone(), selected, (!routine.on).then_some("paused")))
+            .child(line_name(routine.name.clone(), (!routine.on).then_some("paused")))
             .child(end)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.on = on;
@@ -893,7 +893,7 @@ impl RoutinesView {
         let name = if typed.is_empty() { "New automation".to_owned() } else { typed };
         list_row(id, true, SharedString::from("automation-draft-line"))
             .child(chrome::agent_mark(self.form.agent, icon::MD, line_mark(true)))
-            .child(line_name(name, true, Some("not saved")))
+            .child(line_name(name, Some("not saved")))
             .into_any_element()
     }
 
@@ -934,7 +934,7 @@ impl RoutinesView {
                     folder_name(Path::new(&unreadable.folder))
                 )))
                 .child(chrome::icon("calendar-clock", icon::MD, line_mark(selected)))
-                .child(line_name(unreadable.name.clone(), selected, (!unreadable.on).then_some("paused")))
+                .child(line_name(unreadable.name.clone(), (!unreadable.on).then_some("paused")))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.on = Some(key);
                     this.select(Some(Selected::Unreadable(id.clone())), window, cx);
@@ -1767,10 +1767,8 @@ fn line_mark(selected: bool) -> gpui_kit::Hsla {
 }
 
 /// A line's name, in a list's row-name ink, with a faint tag after it ("paused", "not saved").
-fn line_name(name: String, selected: bool, tag: Option<&'static str>) -> gpui_kit::Div {
-    chrome::row_words(chrome::name_with_tag(name, tag.map(SharedString::from)))
-        .flex_1()
-        .text_color(chrome::row_name(selected))
+fn line_name(name: String, tag: Option<&'static str>) -> gpui_kit::Div {
+    chrome::row_words(chrome::name_with_tag(name, tag.map(SharedString::from))).flex_1().text_color(chrome::row_name())
 }
 
 /// The Mac the automations under it run on: its mark and name, a label and not a button, so

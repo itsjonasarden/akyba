@@ -183,7 +183,7 @@ impl Palette {
             .when(selected, |line| line.bg(theme::fill_pressed()))
             .when(!selected, |line| line.hover(|s| s.bg(theme::fill_hover())))
             .child(chrome::icon(entry.icon, icon::MD, theme::color(color::INK_MUTED)))
-            .child(div().flex_none().text_color(chrome::row_name(selected)).child(entry.label.clone()))
+            .child(div().flex_none().text_color(chrome::row_name()).child(entry.label.clone()))
             .child(
                 div()
                     .flex_1()

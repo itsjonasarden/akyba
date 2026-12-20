@@ -200,7 +200,7 @@ impl TicketsView {
                         div()
                             .text_scale(text::LABEL)
                             .line_height(px(text::LABEL.line_height))
-                            .text_color(chrome::row_name(false))
+                            .text_color(chrome::row_name())
                             .child(ticket.title.clone()),
                     )
                     // The id small and quiet under the title, a step under its status's heading.

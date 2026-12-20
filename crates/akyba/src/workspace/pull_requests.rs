@@ -55,9 +55,8 @@ impl Workspace {
             Some(most) => px(Self::pull_requests_want(&view, None, cx).min(f32::from(most))),
             None => px(Self::pull_requests_want(&view, Some(8), cx)),
         };
-        let header =
-            chrome::section_header("pull-requests-section", open, "Pull requests", chrome::row_name(false), count)
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_section("pull-requests", cx)));
+        let header = chrome::section_header("pull-requests-section", open, "Pull requests", chrome::row_name(), count)
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_section("pull-requests", cx)));
         if !open {
             self.sidebar_room.forget(sidebar_room::Section::PullRequests);
         }

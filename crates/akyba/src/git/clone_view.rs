@@ -298,7 +298,7 @@ impl CloneView {
                 chrome::row_words(div())
                     .flex_none()
                     .font_weight(theme::name_weight())
-                    .text_color(chrome::row_name(selected))
+                    .text_color(chrome::row_name())
                     .child(repo.name.clone()),
             )
             .child(chrome::row_words(div().flex_1().min_w_0().truncate()).text_color(faint).child(repo.owner.clone()))

@@ -177,7 +177,7 @@ impl CleanupView {
                             .truncate()
                             .text_scale(text::BODY)
                             .font_weight(theme::name_weight())
-                            .text_color(chrome::row_name(false))
+                            .text_color(chrome::row_name())
                             .child(folder_name(&path)),
                     )
                     .child(

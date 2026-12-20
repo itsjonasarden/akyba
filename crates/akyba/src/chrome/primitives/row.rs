@@ -27,7 +27,8 @@ pub fn list_item(id: impl Into<ElementId>, selected: bool) -> gpui_kit::Stateful
         .flex()
         .flex_none()
         .items_center()
-        .gap(len(space::SPACE_2))
+        // Icon to words is 8, in every row.
+        .gap(len(space::SPACE_3))
         .h(len(CONTROL_HEIGHT))
         .min_w(len(CONTROL_HEIGHT))
         .text_scale(text::LABEL)
@@ -73,7 +74,7 @@ pub fn dropdown_row_with(
         // Room for the check on every row, so a long value is cut at the same place on each.
         .pr(len(MENU_INSET) - px(1.) + px(icon::SM) + len(space::SPACE_2))
         // A row's name, never quieter: that would read as one that can't be picked.
-        .text_color(row_name(chosen))
+        .text_color(row_name())
         .children(mark)
         .child(row_words(div().min_w_0().truncate()).child(value.into()))
         // Over the row's right padding, so whatever a caller adds after the words stays before it.
@@ -174,7 +175,8 @@ pub fn group_row(id: impl Into<gpui_kit::ElementId>, selected: bool) -> gpui_kit
         // to fit.
         .flex_none()
         .items_center()
-        .gap(len(space::SPACE_2))
+        // Icon to words is 8, in every row.
+        .gap(len(space::SPACE_3))
         .h(px(akyba_design::size::ROW))
         .px(card_row_inset(space::SPACE_2))
         .rounded(theme::corner(radius::RADIUS_SM))
@@ -182,5 +184,5 @@ pub fn group_row(id: impl Into<gpui_kit::ElementId>, selected: bool) -> gpui_kit
         .text_scale(text::LABEL)
         .font_weight(theme::weight(text::LABEL))
         .map(|row| picked_fill(row, selected))
-        .text_color(row_name(selected))
+        .text_color(row_name())
 }

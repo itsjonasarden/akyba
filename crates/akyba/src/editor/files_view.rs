@@ -679,7 +679,7 @@ impl FilesView {
         let name_color = match state {
             _ if quiet => chrome::row_quiet(),
             Some(FileState::Deleted) if !selected => theme::color(color::INK_FAINT),
-            _ => chrome::row_name(selected),
+            _ => chrome::row_name(),
         };
         let icon = match (row.is_dir, row.expanded) {
             (true, true) => FileIcon::Icon("folder-open"),
