@@ -188,7 +188,7 @@ fn lane_color(lane: usize) -> Hsla {
     theme::color(LANES[lane % LANES.len()])
 }
 
-/// One row of the graph: its lines between lanes, then the commit's dot.
+/// One row of the graph: its lines between lanes, then the commit's mark, a square as every mark is.
 fn graph(row: Row, width: f32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
@@ -205,13 +205,10 @@ fn graph(row: Row, width: f32) -> impl IntoElement {
             }
             let dot = px(4.);
             let centre = point(x(row.lane), middle);
-            window.paint_quad(
-                fill(
-                    Bounds::new(point(centre.x - dot, centre.y - dot), size(dot * 2., dot * 2.)),
-                    lane_color(row.lane),
-                )
-                .corner_radii(dot),
-            );
+            window.paint_quad(fill(
+                Bounds::new(point(centre.x - dot, centre.y - dot), size(dot * 2., dot * 2.)),
+                lane_color(row.lane),
+            ));
         },
     )
     .flex_none()
@@ -219,7 +216,8 @@ fn graph(row: Row, width: f32) -> impl IntoElement {
     .h_full()
 }
 
-/// A line between two lanes: straight down when it stays in its lane, else an S-curve.
+/// A line between two lanes: straight down when it stays in its lane, else down to halfway, across
+/// at a right angle and down again, square like the commit marks.
 fn draw_line(window: &mut Window, x1: Pixels, y1: Pixels, x2: Pixels, y2: Pixels, colour: Hsla) {
     let mut path = PathBuilder::stroke(px(1.5));
     path.move_to(point(x1, y1));
@@ -227,7 +225,9 @@ fn draw_line(window: &mut Window, x1: Pixels, y1: Pixels, x2: Pixels, y2: Pixels
         path.line_to(point(x2, y2));
     } else {
         let mid = (y1 + y2) / 2.;
-        path.cubic_bezier_to(point(x2, y2), point(x1, mid), point(x2, mid));
+        path.line_to(point(x1, mid));
+        path.line_to(point(x2, mid));
+        path.line_to(point(x2, y2));
     }
     if let Ok(path) = path.build() {
         window.paint_path(path, colour);
