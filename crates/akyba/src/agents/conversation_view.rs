@@ -730,7 +730,6 @@ enum Pick {
 }
 
 /// How tall a file's chip is, as the chips elsewhere (`chrome::chip`).
-const CHIP_HEIGHT: f32 = 24.; // off-scale: chrome::chip's height
 /// How tall the agent's screen shows in place: room for a login page or a menu of its own.
 const SCREEN_HEIGHT: f32 = 480.; // off-scale: most of a pane, then it scrolls
 /// The fewest lines it shows, so a prompt of one line still reads as a screen.
@@ -1228,12 +1227,11 @@ impl ConversationView {
     /// there's something to send), or stop while the agent works.
     fn render_composer(&self, working: bool, cx: &mut Context<Self>) -> AnyElement {
         let written = !self.composer.read(cx).value().trim().is_empty() || !self.attached.is_empty();
-        // The files to send, each a chip (a picture's own small thumbnail, its name, ×): its left edge on
-        // the paperclip's (the glyph's, centred in its button, less the room its drawing leaves), and
-        // as far from the box's top as from its side.
+        // The files to send, each a chip (a picture's own small thumbnail, its name, ×), 4 from the
+        // box's edges, as the buttons under them are.
         let attached = (!self.attached.is_empty()).then(|| {
-            let edge = space::SPACE_1 + (chrome::CONTROL_HEIGHT - icon::MD) / 2. + icon::MD / 12.;
-            let mut chips = div().flex().flex_wrap().gap(len(space::SPACE_1)).pl(px(edge)).pt(px(edge));
+            let mut chips =
+                div().flex().flex_wrap().gap(len(space::SPACE_1)).pl(len(space::SPACE_1)).pt(len(space::SPACE_1));
             for (index, path) in self.attached.iter().enumerate() {
                 let name = path
                     .file_name()
@@ -1245,11 +1243,8 @@ impl ConversationView {
                         .flex()
                         .items_center()
                         .gap(len(space::SPACE_1))
-                        .h(px(CHIP_HEIGHT))
-                        // As much room before what it holds as the × shows after it: the room round
-                        // its glyph in its square button, and the quarter of the glyph's own box the
-                        // cross leaves empty at each side.
-                        .pl(px((CHIP_HEIGHT - icon::XS) / 2. + icon::XS / 4.))
+                        .h(px(akyba_design::size::CHIP))
+                        .pl(len(space::SPACE_3))
                         .rounded(theme::corner(radius::RADIUS_SM))
                         .bg(theme::fill_control())
                         .text_scale(text::META)
@@ -1262,7 +1257,7 @@ impl ConversationView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .size(px(CHIP_HEIGHT))
+                                .size(px(akyba_design::size::CHIP))
                                 .rounded(theme::corner(radius::RADIUS_SM))
                                 .cursor_pointer()
                                 .hover(|style| style.bg(theme::fill_hover()))
