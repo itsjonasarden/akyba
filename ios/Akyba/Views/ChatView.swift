@@ -538,11 +538,16 @@ enum OpenedFiles {
     }
 }
 
-/// An edit's lines: removed on red, added on green, the rest plain, as the Mac's diff draws them.
+/// An edit's lines: removed on red, added on green, the rest plain, as the Mac's diff draws them:
+/// tinted in the terminal's green and red, 12% in dark and 18% in light, where the deep greens and
+/// reds read fainter on a pale card (the tokens' `diff-line`).
 private struct DiffLines: View {
     @Environment(\.theme) private var theme
+    @Environment(\.colorScheme) private var scheme
     let lines: [Conversation.Turn.DiffLine]
     @State private var width: CGFloat = 0
+
+    private var tint: Double { scheme == .dark ? 0.12 : 0.18 }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -551,8 +556,8 @@ private struct DiffLines: View {
                 Color.clear.frame(width: width, height: 0)
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     let (mark, tint, fill): (String, Color, Color) = switch line.kind {
-                    case .added: ("+", theme.palette.termGreen.color, theme.palette.termGreen.color.opacity(0.14))
-                    case .removed: ("−", theme.palette.termRed.color, theme.palette.termRed.color.opacity(0.14))
+                    case .added: ("+", theme.palette.termGreen.color, theme.palette.termGreen.color.opacity(tint))
+                    case .removed: ("−", theme.palette.red.color, theme.palette.termRed.color.opacity(tint))
                     case .context: (" ", theme.palette.inkMuted.color, .clear)
                     }
                     HStack(spacing: Spacing.between) {
@@ -568,8 +573,9 @@ private struct DiffLines: View {
             }
             .padding(.vertical, Spacing.chip)
         }
+        // On the card itself, as the Mac's diff, so its tints are the tokens' strengths and not
+        // darkened by a fill under them.
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .background(Color.tone(Tone.track))
     }
 }
 
