@@ -22,7 +22,7 @@ pub fn chip(
         .id(id)
         .flex()
         .items_center()
-        .h(px(24.))
+        .h(px(akyba_design::size::CHIP))
         .px(len(space::SPACE_2))
         .rounded(theme::corner(radius::RADIUS_SM))
         .cursor_pointer()
