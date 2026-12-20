@@ -10,15 +10,20 @@
 //! what it may do is [`policy`] and [`gateway`]; what it learns from you is [`learning`]; and
 //! [`service`] ties them together for the app, which only adds a timer, a socket and the network.
 
+pub mod catalogue;
 pub mod engine;
 pub mod frame;
+pub mod gateway;
 pub mod home;
 pub mod items;
 pub mod learning;
 pub mod log;
+pub mod mcp;
+pub mod oauth;
 pub mod policy;
 pub mod runner;
 pub mod schedule;
+pub mod service;
 pub mod thread;
 pub mod watch;
 
