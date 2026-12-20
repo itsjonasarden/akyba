@@ -1,0 +1,189 @@
+//! Assistants: helpers you make in Akyba that watch your sources (mail, chat, a tracker, a
+//! calendar) through MCP servers Akyba runs and gates, tell you at once only what is urgent, gather
+//! the rest into a digest, and talk with you in one continuous thread. Each runs headless on the
+//! agent you pick for it (Claude Code, Codex or Antigravity) and any model that agent offers, and
+//! acts only through Akyba's gateway, where every tool is allowed, held for you, or off.
+//!
+//! An assistant lives in its own folder under Akyba's data folder, outside every repository
+//! ([`home`]). What it is told on every run is built in [`frame`]; how each agent is run and read
+//! is [`engine`]; what it watches is fetched and split without a model ([`items`], [`watch`]);
+//! what it may do is [`policy`] and [`gateway`]; what it learns from you is [`learning`]; and
+//! [`service`] ties them together for the app, which only adds a timer, a socket and the network.
+
+pub mod home;
+pub mod learning;
+pub mod policy;
+pub mod thread;
+
+use serde::{Deserialize, Serialize};
+
+use crate::agents::Agent;
+use crate::agents::routines::{Day, Schedule};
+
+/// One assistant's settings, as `assistant.json` holds them. Its rules, memory, thread and the
+/// rest are files of their own beside it, so a long thread never rides along with the settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Assistant {
+    /// `asst-1797000000`, never reused.
+    pub id: String,
+    /// What it's called: "Spool". Editable.
+    pub name: String,
+    /// Which persona it wears; its art and default words come later, with the interface.
+    #[serde(default)]
+    pub persona: String,
+    /// What runs it.
+    #[serde(default)]
+    pub engine: Engine,
+    /// The linked Mac it runs on; `None` for this Mac, as an automation's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_on: Option<String>,
+    /// Off pauses everything it does on its own: watching, digests, status and tasks.
+    #[serde(default = "yes")]
+    pub on: bool,
+    /// What it watches.
+    #[serde(default)]
+    pub sources: Vec<Source>,
+    /// The MCP servers it may use, by their name in the catalogue.
+    #[serde(default)]
+    pub servers: Vec<String>,
+    /// Per tool: allowed, held for you, or off. A tool not listed gets its default from its hints.
+    #[serde(default)]
+    pub tools: Vec<policy::ToolPolicy>,
+    #[serde(default)]
+    pub notify: NotifyPolicy,
+    /// What it does on a schedule of its own.
+    #[serde(default)]
+    pub tasks: Vec<Task>,
+    /// When it was made, Unix seconds.
+    #[serde(default)]
+    pub created: i64,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// What runs an assistant: the agent, its account and the models it talks and sorts with. The
+/// same choices an automation has, with a second model for triage.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Engine {
+    pub agent: Agent,
+    /// The agent's account (`accounts.rs`); `None` for its main login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// The model it talks and works with; `None` for the agent's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The model that sorts what its sources bring; `None` for the agent's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub triage_model: Option<String>,
+}
+
+/// Something an assistant watches: one read tool of one server, called without a model every few
+/// minutes, whose answer is split into items and kept only when new.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Source {
+    pub id: String,
+    /// The server's name in the catalogue.
+    pub server: String,
+    /// A read tool that lists what's new: `search_messages`.
+    pub tool: String,
+    /// Its arguments, with placeholders filled on each call: `{since}` (Unix seconds),
+    /// `{since_iso}` and `{me}`.
+    #[serde(default)]
+    pub arguments: serde_json::Value,
+    /// How often, in minutes; never under [`watch::FLOOR_MINUTES`].
+    #[serde(default = "five")]
+    pub every_minutes: u32,
+    /// What it's called where items are shown: "Mail", "Chat".
+    pub label: String,
+    /// Where the items are in the answer, when splitting it as [`items::split`] does isn't enough:
+    /// a JSON pointer to the array (`/data/messages`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items_at: Option<String>,
+    /// The field that names an item, when it isn't one of [`items::ID_FIELDS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_field: Option<String>,
+}
+
+fn five() -> u32 {
+    5
+}
+
+/// When an assistant may tell you things.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotifyPolicy {
+    /// When the digest of what wasn't urgent is sent.
+    pub digest: Schedule,
+    /// The daily status, if it gives one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<Schedule>,
+    /// Hours (`["22:00", "07:00"]`) with nothing but urgent news, or nothing at all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_hours: Option<[String; 2]>,
+    /// In quiet hours, urgent news waits too.
+    #[serde(default)]
+    pub quiet_means_silent: bool,
+}
+
+impl Default for NotifyPolicy {
+    /// Every hour from 08:00 to 18:00 on weekdays, and a status at 09:00 on weekdays.
+    fn default() -> Self {
+        Self {
+            digest: Schedule {
+                days: Day::ALL[..5].to_vec(),
+                at: "08:00".to_owned(),
+                every: Some(1),
+                until: Some("18:00".to_owned()),
+            },
+            status: Some(Schedule { days: Day::ALL[..5].to_vec(), at: "09:00".to_owned(), every: None, until: None }),
+            quiet_hours: None,
+            quiet_means_silent: false,
+        }
+    }
+}
+
+/// Something an assistant does on a schedule of its own: an automation without a folder or a pane.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Task {
+    pub id: String,
+    pub name: String,
+    pub prompt: String,
+    pub schedule: Schedule,
+    #[serde(default = "yes")]
+    pub on: bool,
+}
+
+/// A new id for an assistant made at `now` (Unix seconds), not one of `taken`.
+#[must_use]
+pub fn new_id(taken: &[String], now: i64) -> String {
+    let mut seconds = now;
+    loop {
+        let id = format!("asst-{seconds}");
+        if !taken.contains(&id) {
+            return id;
+        }
+        seconds += 1;
+    }
+}
+
+impl Assistant {
+    /// A new assistant on `agent`, with nothing to watch yet.
+    #[must_use]
+    pub fn new(id: String, name: &str, agent: Agent, now: i64) -> Self {
+        Self {
+            id,
+            name: name.to_owned(),
+            persona: String::new(),
+            engine: Engine { agent, ..Engine::default() },
+            runs_on: None,
+            on: true,
+            sources: Vec::new(),
+            servers: Vec::new(),
+            tools: Vec::new(),
+            notify: NotifyPolicy::default(),
+            tasks: Vec::new(),
+            created: now,
+        }
+    }
+}

@@ -1,0 +1,206 @@
+//! An assistant's one continuous thread, Akyba's own (`thread.jsonl`), not an agent's transcript:
+//! the sessions underneath can be replaced without the thread changing. Messages only append; a
+//! card's later state (sent, dropped, allowed, expired) is a later line, so every device that reads
+//! the thread sees the same.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::home::{append_line, read_lines};
+
+/// Who said a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum From {
+    /// The person.
+    You,
+    /// The assistant.
+    Assistant,
+    /// Akyba itself: a run that failed, a status skipped, an action that expired.
+    Akyba,
+}
+
+/// One message.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Message {
+    /// Counts up from 1 in its thread.
+    pub id: u64,
+    /// Unix seconds.
+    pub at: i64,
+    pub from: From,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<Card>,
+    /// What a card's buttons last did; folded in from later lines when the thread is read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<CardState>,
+    /// The message this one answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<u64>,
+}
+
+/// Something in a message a person can act on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Card {
+    /// The digest: what came in, by source, and how much your rules kept out.
+    Brief { sections: Vec<BriefSection>, muted: usize },
+    /// One item that couldn't wait.
+    Urgent { source: String, title: String, why: String },
+    /// A reply it wrote for you; Send makes the held call, after any edit.
+    Draft { action: u64, to: String, text: String },
+    /// A tool call held for your yes.
+    Approval { action: u64, server: String, tool: String, arguments: Value, read_only: bool },
+    /// A rule or a fact it learned from your words; Undo turns it off.
+    Learned { rule: String, text: String, memory: bool },
+}
+
+/// One source's part of a digest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BriefSection {
+    pub source: String,
+    pub items: Vec<String>,
+}
+
+/// Where a card's buttons left it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CardState {
+    Sent,
+    Dropped,
+    Allowed,
+    Denied,
+    Expired,
+    Undone,
+    /// Put off: it shows again with the next digest.
+    Later,
+    /// The call was made and failed.
+    Failed,
+}
+
+/// A line of `thread.jsonl`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum Line {
+    Message(Message),
+    State { card: u64, state: CardState, at: i64 },
+}
+
+/// The thread in `path`.
+pub struct Thread {
+    path: PathBuf,
+}
+
+impl Thread {
+    #[must_use]
+    pub fn at(path: &Path) -> Self {
+        Self { path: path.to_owned() }
+    }
+
+    /// Every message, oldest first, with each card's latest state.
+    #[must_use]
+    pub fn messages(&self) -> Vec<Message> {
+        let mut messages: Vec<Message> = Vec::new();
+        for line in read_lines::<Line>(&self.path) {
+            match line {
+                Line::Message(message) => messages.push(message),
+                Line::State { card, state, .. } => {
+                    if let Some(message) = messages.iter_mut().rev().find(|message| message.id == card) {
+                        message.state = Some(state);
+                    }
+                }
+            }
+        }
+        messages
+    }
+
+    /// Appends a message and answers it with its id.
+    ///
+    /// # Errors
+    /// When the thread can't be written.
+    pub fn say(
+        &self,
+        from: From,
+        text: &str,
+        card: Option<Card>,
+        reply_to: Option<u64>,
+        at: i64,
+    ) -> std::io::Result<Message> {
+        let id = self.messages().last().map_or(1, |last| last.id + 1);
+        let message = Message { id, at, from, text: text.to_owned(), card, state: None, reply_to };
+        append_line(&self.path, &Line::Message(message.clone()))?;
+        Ok(message)
+    }
+
+    /// Notes a card's new state.
+    ///
+    /// # Errors
+    /// When the thread can't be written.
+    pub fn mark(&self, card: u64, state: CardState, at: i64) -> std::io::Result<()> {
+        append_line(&self.path, &Line::State { card, state, at })
+    }
+
+    /// A page of the thread, newest last: up to `most` messages before `before` (or the newest),
+    /// and whether there are older ones.
+    #[must_use]
+    pub fn page(&self, before: Option<u64>, most: usize) -> (Vec<Message>, bool) {
+        let mut messages = self.messages();
+        if let Some(before) = before {
+            messages.retain(|message| message.id < before);
+        }
+        let more = messages.len() > most;
+        let start = messages.len().saturating_sub(most);
+        (messages.split_off(start), more)
+    }
+
+    /// The message with a card for held action `action`.
+    #[must_use]
+    pub fn card_for_action(&self, action: u64) -> Option<Message> {
+        self.messages().into_iter().rev().find(|message| {
+            matches!(&message.card, Some(Card::Draft { action: id, .. } | Card::Approval { action: id, .. }) if *id == action)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_from_the_newest_back_with_card_states_folded_in() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let path = dir.path().join("thread.jsonl");
+        let thread = Thread::at(&path);
+        for number in 1..=5 {
+            thread.say(From::You, &format!("message {number}"), None, None, number).expect("said");
+        }
+        let card = Card::Approval {
+            action: 1,
+            server: "mail".into(),
+            tool: "send_reply".into(),
+            arguments: serde_json::json!({"to": "sam@example.com"}),
+            read_only: false,
+        };
+        let held = thread.say(From::Assistant, "May I send this?", Some(card), Some(5), 6).expect("said");
+        assert_eq!(held.id, 6);
+        thread.mark(6, CardState::Allowed, 7).expect("marked");
+        // A line cut short by a crash doesn't lose the thread.
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, b"{\"id\": 7, \"at\""))
+            .expect("a torn line");
+
+        let (newest, more) = thread.page(None, 2);
+        assert_eq!(newest.iter().map(|message| message.id).collect::<Vec<_>>(), [5, 6]);
+        assert!(more);
+        assert_eq!(newest[1].state, Some(CardState::Allowed));
+        let (older, more) = thread.page(Some(5), 10);
+        assert_eq!(older.len(), 4);
+        assert!(!more);
+        assert_eq!(thread.card_for_action(1).map(|message| message.id), Some(6));
+        assert_eq!(thread.say(From::Akyba, "after the tear", None, None, 8).expect("said").id, 7);
+    }
+}

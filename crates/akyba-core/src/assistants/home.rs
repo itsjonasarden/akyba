@@ -1,0 +1,332 @@
+//! Where an assistant lives: a folder of its own under Akyba's data folder
+//! (`…/Akyba/assistants/asst-1797000000/`), outside every repository, so nothing is lost when a
+//! checkout goes. Settings, instructions, rules and memory are files a person could read; the
+//! thread only grows; secrets are never here (connections keep theirs in the Keychain).
+//!
+//! Every file but the append-only ones is written whole and then renamed into place, so a crash
+//! or two writes close together never leave half a file.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::Assistant;
+use crate::agents::Agent;
+
+/// The folder all assistants live in, under Akyba's data folder.
+#[must_use]
+pub fn root(data_dir: &Path) -> PathBuf {
+    data_dir.join("assistants")
+}
+
+/// One assistant's folder and the files in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Home {
+    pub dir: PathBuf,
+}
+
+impl Home {
+    /// The home of assistant `id` under `root`.
+    #[must_use]
+    pub fn of(root: &Path, id: &str) -> Self {
+        Self { dir: root.join(id) }
+    }
+
+    #[must_use]
+    pub fn settings(&self) -> PathBuf {
+        self.dir.join("assistant.json")
+    }
+
+    #[must_use]
+    pub fn instructions(&self) -> PathBuf {
+        self.dir.join("instructions.md")
+    }
+
+    #[must_use]
+    pub fn rules(&self) -> PathBuf {
+        self.dir.join("rules.json")
+    }
+
+    #[must_use]
+    pub fn memory(&self) -> PathBuf {
+        self.dir.join("memory.md")
+    }
+
+    #[must_use]
+    pub fn cursors(&self) -> PathBuf {
+        self.dir.join("cursors.json")
+    }
+
+    /// New items waiting for triage.
+    #[must_use]
+    pub fn pending(&self) -> PathBuf {
+        self.dir.join("pending.jsonl")
+    }
+
+    /// Triaged items waiting for the digest.
+    #[must_use]
+    pub fn inbox(&self) -> PathBuf {
+        self.dir.join("inbox.jsonl")
+    }
+
+    #[must_use]
+    pub fn thread(&self) -> PathBuf {
+        self.dir.join("thread.jsonl")
+    }
+
+    #[must_use]
+    pub fn sessions(&self) -> PathBuf {
+        self.dir.join("sessions.json")
+    }
+
+    #[must_use]
+    pub fn actions(&self) -> PathBuf {
+        self.dir.join("actions.json")
+    }
+
+    #[must_use]
+    pub fn clock(&self) -> PathBuf {
+        self.dir.join("clock.json")
+    }
+
+    #[must_use]
+    pub fn runs(&self) -> PathBuf {
+        self.dir.join("log/runs.jsonl")
+    }
+
+    #[must_use]
+    pub fn calls(&self) -> PathBuf {
+        self.dir.join("log/calls.jsonl")
+    }
+
+    /// The empty folder its runs start in, where the frame is written as `AGENTS.md`.
+    #[must_use]
+    pub fn work(&self) -> PathBuf {
+        self.dir.join("work")
+    }
+
+    /// Its settings; `None` when the folder has none that read.
+    #[must_use]
+    pub fn load(&self) -> Option<Assistant> {
+        read_json(&self.settings())
+    }
+
+    /// # Errors
+    /// When the file can't be written.
+    pub fn save(&self, assistant: &Assistant) -> std::io::Result<()> {
+        write_json(&self.settings(), assistant)
+    }
+
+    /// Its instructions, in the person's words; empty when there are none yet.
+    #[must_use]
+    pub fn load_instructions(&self) -> String {
+        std::fs::read_to_string(self.instructions()).unwrap_or_default()
+    }
+
+    /// # Errors
+    /// When the file can't be written.
+    pub fn save_instructions(&self, text: &str) -> std::io::Result<()> {
+        write_atomic(&self.instructions(), text.as_bytes())
+    }
+
+    /// The agent sessions it talks in, so a conversation resumes.
+    #[must_use]
+    pub fn load_sessions(&self) -> Sessions {
+        read_json(&self.sessions()).unwrap_or_default()
+    }
+
+    /// # Errors
+    /// When the file can't be written.
+    pub fn save_sessions(&self, sessions: &Sessions) -> std::io::Result<()> {
+        write_json(&self.sessions(), sessions)
+    }
+}
+
+/// The agent sessions an assistant's thread runs on, one per agent and account (`claude/main`), so
+/// changing its engine starts a new session there and changing back resumes the old one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sessions {
+    #[serde(default)]
+    pub by_engine: BTreeMap<String, String>,
+}
+
+impl Sessions {
+    /// The key a session is kept under.
+    #[must_use]
+    pub fn key(agent: Agent, account: Option<&str>) -> String {
+        format!("{}/{}", agent.program(), account.unwrap_or(crate::agents::accounts::MAIN))
+    }
+
+    #[must_use]
+    pub fn get(&self, agent: Agent, account: Option<&str>) -> Option<&str> {
+        self.by_engine.get(&Self::key(agent, account)).map(String::as_str)
+    }
+
+    pub fn set(&mut self, agent: Agent, account: Option<&str>, session: &str) {
+        self.by_engine.insert(Self::key(agent, account), session.to_owned());
+    }
+
+    /// Forgets a session the agent no longer resumes, so the next turn starts a new one.
+    pub fn forget(&mut self, agent: Agent, account: Option<&str>) {
+        self.by_engine.remove(&Self::key(agent, account));
+    }
+}
+
+/// Every assistant under `root`, by id; folders whose settings don't read are left out.
+#[must_use]
+pub fn list(root: &Path) -> Vec<Assistant> {
+    let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
+    let mut found: Vec<Assistant> = entries
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| Home { dir: entry.path() }.load())
+        .collect();
+    found.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.id.cmp(&b.id)));
+    found
+}
+
+/// Makes the home of a new assistant: its settings, its instructions and its empty work folder.
+///
+/// # Errors
+/// When the folder or its files can't be written, or an assistant with that id is already there.
+pub fn create(root: &Path, assistant: &Assistant, instructions: &str) -> std::io::Result<Home> {
+    let home = Home::of(root, &assistant.id);
+    if home.settings().exists() {
+        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "an assistant with this id is there"));
+    }
+    std::fs::create_dir_all(home.work())?;
+    home.save(assistant)?;
+    home.save_instructions(instructions)?;
+    Ok(home)
+}
+
+/// Deletes an assistant's home whole.
+///
+/// # Errors
+/// When it can't be removed.
+pub fn delete(root: &Path, id: &str) -> std::io::Result<()> {
+    // An id is a folder name, never a path: nothing outside the root may go.
+    if id.is_empty() || id.contains('/') || id.contains("..") {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not an assistant's id"));
+    }
+    let home = Home::of(root, id);
+    match std::fs::remove_dir_all(&home.dir) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
+/// Reads a JSON file into `T`; `None` when it's missing or doesn't read.
+#[must_use]
+pub fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
+    std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok())
+}
+
+/// Writes `value` as JSON, whole, then into place.
+///
+/// # Errors
+/// When the file can't be written.
+pub fn write_json<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
+    let text = serde_json::to_string_pretty(value).map_err(std::io::Error::other)?;
+    write_atomic(path, text.as_bytes())
+}
+
+/// Writes `bytes` to a file beside `path` and renames it over `path`, so a reader sees the old
+/// file or the new one, never a mix.
+///
+/// # Errors
+/// When the file can't be written.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let temporary = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    std::fs::write(&temporary, bytes)?;
+    std::fs::rename(&temporary, path)
+}
+
+/// Appends one JSON line to `path`.
+///
+/// # Errors
+/// When the file can't be written.
+pub fn append_line<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
+    use std::io::Write as _;
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let line = serde_json::to_string(value).map_err(std::io::Error::other)?;
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    // A line a crash cut short gets its end first, so it costs only itself, not the next line too.
+    let torn = last_byte(path).is_some_and(|last| last != b'\n');
+    if torn {
+        writeln!(file)?;
+    }
+    writeln!(file, "{line}")
+}
+
+/// The last byte of a file, without reading the rest; `None` when it's empty or missing.
+fn last_byte(path: &Path) -> Option<u8> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    file.seek(SeekFrom::End(-1)).ok()?;
+    let mut byte = [0];
+    file.read_exact(&mut byte).ok()?;
+    Some(byte[0])
+}
+
+/// Every line of a JSON-lines file that reads as `T`; a line cut short by a crash is skipped.
+#[must_use]
+pub fn read_lines<T: for<'de> Deserialize<'de>>(path: &Path) -> Vec<T> {
+    std::fs::read_to_string(path)
+        .map(|text| text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_assistant_is_made_listed_reloaded_and_deleted_whole() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let root = root(dir.path());
+        let mut first = Assistant::new("asst-2".into(), "Spool", Agent::Codex, 2);
+        first.engine.triage_model = Some("gpt-6.2-sol".into());
+        let home = create(&root, &first, "Watch my mail for acme-web outages.").expect("made");
+        create(&root, &Assistant::new("asst-1".into(), "Yin", Agent::Claude, 1), "").expect("made");
+        assert!(home.work().is_dir(), "runs start in an empty folder of its own");
+        assert!(create(&root, &first, "").is_err(), "an id is never made twice");
+        std::fs::create_dir_all(root.join("stray")).expect("a folder with no settings");
+        let names: Vec<String> = list(&root).into_iter().map(|assistant| assistant.name).collect();
+        assert_eq!(names, ["Yin", "Spool"], "oldest first; a folder without settings isn't one");
+        assert_eq!(home.load(), Some(first));
+        assert_eq!(home.load_instructions(), "Watch my mail for acme-web outages.");
+        delete(&root, "asst-2").expect("deleted");
+        assert!(!home.dir.exists());
+        assert!(delete(&root, "../asst-1").is_err(), "never a path outside the root");
+        assert_eq!(list(&root).len(), 1);
+    }
+
+    #[test]
+    fn settings_from_before_a_field_was_added_still_read() {
+        let older = r#"{"id": "asst-9", "name": "Spool", "engine": {"agent": "antigravity"}}"#;
+        let assistant: Assistant = serde_json::from_str(older).expect("reads");
+        assert!(assistant.on, "on unless it says otherwise");
+        assert_eq!(assistant.notify, crate::assistants::NotifyPolicy::default());
+        assert_eq!(assistant.engine.agent, Agent::Antigravity);
+    }
+
+    #[test]
+    fn a_session_is_kept_per_agent_and_account() {
+        let mut sessions = Sessions::default();
+        sessions.set(Agent::Claude, None, "0b6f");
+        sessions.set(Agent::Claude, Some("3f9a1c"), "77aa");
+        assert_eq!(sessions.get(Agent::Claude, None), Some("0b6f"));
+        assert_eq!(sessions.get(Agent::Claude, Some("main")), Some("0b6f"), "no account is the main one");
+        assert_eq!(sessions.get(Agent::Codex, None), None);
+        sessions.forget(Agent::Claude, None);
+        assert_eq!(sessions.get(Agent::Claude, None), None);
+    }
+}

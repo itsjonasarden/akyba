@@ -3,6 +3,7 @@
 //! here is unit-tested.
 
 pub mod agents;
+pub mod assistants;
 pub mod editor;
 pub mod files;
 pub mod format;
