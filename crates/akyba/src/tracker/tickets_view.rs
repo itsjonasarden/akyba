@@ -90,16 +90,7 @@ impl TicketsView {
         let spaces = present(&mut tickets.iter().filter_map(|ticket| ticket.group.as_ref()), &filter.groups);
         let lists = present(&mut tickets.iter().filter_map(|ticket| ticket.list.as_ref()), &filter.lists);
         let tags = present(&mut tickets.iter().flat_map(|ticket| ticket.tags.iter()), &filter.tags);
-        let group = |title: &'static str, chips: Vec<AnyElement>| {
-            (!chips.is_empty()).then(|| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(len(space::SPACE_1))
-                    .child(chrome::heading(title, None).p_0())
-                    .child(div().flex().flex_wrap().gap(len(space::SPACE_1)).children(chips))
-            })
-        };
+        let group = |title: &'static str, chips: Vec<AnyElement>| (!chips.is_empty()).then_some((title, chips));
         let chips = |kind: &'static str,
                      values: Vec<String>,
                      chosen: &BTreeSet<String>,
@@ -129,6 +120,29 @@ impl TicketsView {
             })
             .collect();
         let count = filter.count();
+        let groups: Vec<(&'static str, Vec<AnyElement>)> = [
+            group("Status", chips("status", statuses, &filter.statuses, |filter| &mut filter.statuses)),
+            group("Priority", chips("priority", priorities, &filter.priorities, |filter| &mut filter.priorities)),
+            group("Due", due),
+            group(group_name, chips("space", spaces, &filter.groups, |filter| &mut filter.groups)),
+            group(list_name, chips("list", lists, &filter.lists, |filter| &mut filter.lists)),
+            group("Tags", chips("tag", tags, &filter.tags, |filter| &mut filter.tags)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        // Clear sits at the right of the first heading, quiet, and only while a filter is on: where
+        // the eye starts, without a row of its own under the chips.
+        let mut clear = (count > 0).then(|| {
+            div()
+                .id("filter-clear")
+                .text_scale(text::MICRO)
+                .text_color(theme::color(color::INK_MUTED))
+                .hover(|style| style.text_color(theme::color(color::INK)))
+                .cursor_pointer()
+                .child("Clear")
+                .on_click(cx.listener(|this, _, _, cx| this.change_filter(cx, |filter| *filter = Filter::default())))
+        });
         div()
             .flex()
             .flex_col()
@@ -137,29 +151,14 @@ impl TicketsView {
             .py(len(space::SPACE_2))
             .border_b_1()
             .border_color(crate::chrome::line::inside())
-            .children(group("Status", chips("status", statuses, &filter.statuses, |filter| &mut filter.statuses)))
-            .children(group(
-                "Priority",
-                chips("priority", priorities, &filter.priorities, |filter| &mut filter.priorities),
-            ))
-            .children(group("Due", due))
-            .children(group(group_name, chips("space", spaces, &filter.groups, |filter| &mut filter.groups)))
-            .children(group(list_name, chips("list", lists, &filter.lists, |filter| &mut filter.lists)))
-            .children(group("Tags", chips("tag", tags, &filter.tags, |filter| &mut filter.tags)))
-            .when(count > 0, |filters| {
-                filters.child(
-                    div()
-                        .id("filter-clear")
-                        .text_scale(text::META)
-                        .text_color(theme::word(color::BLUE))
-                        .hover(|style| style.text_color(theme::color(color::INK)))
-                        .cursor_pointer()
-                        .child("Clear filters")
-                        .on_click(
-                            cx.listener(|this, _, _, cx| this.change_filter(cx, |filter| *filter = Filter::default())),
-                        ),
-                )
-            })
+            .children(groups.into_iter().map(|(title, chips)| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(len(space::SPACE_1))
+                    .child(chrome::heading(title, None).p_0().justify_between().children(clear.take()))
+                    .child(div().flex().flex_wrap().gap(len(space::SPACE_1)).children(chips))
+            }))
     }
 
     fn render_ticket(
@@ -272,12 +271,12 @@ impl TicketsView {
                 button.child(
                     div()
                         .absolute()
-                        // On the button's corner, clear of the funnel it counts for.
-                        .top(px(-3.))
-                        .right(px(-3.))
-                        .min_w(px(14.))
-                        .h(px(14.))
-                        .px(px(3.)) // off-scale: a count badge, 14px, round
+                        // Inside the button's corner, 1 in, clear of the funnel it counts for.
+                        .top(px(1.))
+                        .right(px(1.))
+                        .min_w(px(12.))
+                        .h(px(12.))
+                        .px(px(2.)) // off-scale: a count badge, 12px
                         .map(crate::chrome::pill)
                         .flex()
                         .items_center()
