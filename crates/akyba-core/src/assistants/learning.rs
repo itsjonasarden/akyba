@@ -177,7 +177,7 @@ pub fn in_force(rules: &[Rule]) -> String {
 }
 
 /// One fact in `memory.md`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fact {
     /// `m1`, `m2`, …
     pub id: String,

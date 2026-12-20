@@ -41,6 +41,27 @@ pub struct Message {
     pub reply_to: Option<u64>,
 }
 
+impl Message {
+    /// A message another Mac sent. One with a card or a state this Akyba doesn't know keeps its
+    /// words without it, rather than being lost.
+    #[must_use]
+    pub fn from_json(value: &Value) -> Option<Self> {
+        serde_json::from_value(value.clone()).ok().or_else(|| {
+            let mut plain = value.as_object()?.clone();
+            plain.remove("card");
+            plain.remove("state");
+            serde_json::from_value(Value::Object(plain)).ok()
+        })
+    }
+}
+
+/// What changed between two looks at the newest of a thread: the messages that are new, and those
+/// whose card has another state.
+#[must_use]
+pub fn news(before: &[Message], after: &[Message]) -> Vec<Message> {
+    after.iter().filter(|message| !before.contains(message)).cloned().collect()
+}
+
 /// Something in a message a person can act on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -167,6 +188,27 @@ impl Thread {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_follows_a_thread_hears_what_is_new_and_what_changed() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let thread = Thread::at(&dir.path().join("thread.jsonl"));
+        thread.say(From::You, "hello", None, None, 1).expect("said");
+        let card = Card::Draft { action: 1, to: "Sam".into(), text: "On it.".into() };
+        thread.say(From::Assistant, "A draft", Some(card), None, 2).expect("said");
+        let before = thread.messages();
+        thread.mark(2, CardState::Sent, 3).expect("marked");
+        thread.say(From::Akyba, "Done: Sent.", None, None, 3).expect("said");
+        let news = news(&before, &thread.messages());
+        assert_eq!(
+            news.iter().map(|message| (message.id, message.state)).collect::<Vec<_>>(),
+            [(2, Some(CardState::Sent)), (3, None)]
+        );
+        // A newer Mac's card this one doesn't know.
+        let newer =
+            serde_json::json!({"id": 4, "at": 5, "from": "assistant", "text": "Look", "card": {"kind": "chart"}});
+        assert_eq!(Message::from_json(&newer).map(|message| (message.text, message.card)), Some(("Look".into(), None)));
+    }
 
     #[test]
     fn pages_from_the_newest_back_with_card_states_folded_in() {

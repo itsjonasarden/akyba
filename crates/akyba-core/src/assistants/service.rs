@@ -16,6 +16,7 @@ use chrono::{DateTime, Local, TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::bundle::Bundle;
 use super::engine::{self, Gateway, Request, RunKind, RunResult};
 use super::frame::{self, Parts, Verdict};
 use super::gateway::{self, Own, Route, RunContext};
@@ -27,7 +28,7 @@ use super::mcp::{self, Upstream};
 use super::policy::{self, ActionKind, ActionState, Tool};
 use super::schedule::{self, Clock, Due};
 use super::thread::{BriefSection, Card, CardState, From, Message, Thread};
-use super::{Assistant, watch};
+use super::{Assistant, is_id, watch};
 use crate::agents::{Agent, accounts};
 
 /// Where things are, for every assistant.
@@ -170,6 +171,10 @@ pub struct Service {
     listener: Mutex<Option<Box<dyn Fn() + Send>>>,
     /// What's still running from an earlier tick.
     busy: Mutex<HashSet<(String, Part)>>,
+    /// How many of the person's messages each assistant is answering.
+    answering: Mutex<HashMap<String, usize>>,
+    /// Those on their way to another Mac, and whether each was on.
+    leaving: Mutex<HashMap<String, bool>>,
     /// Who the person is, for sources' `{me}`.
     me: Mutex<String>,
     antigravity_ready: Mutex<bool>,
@@ -179,6 +184,32 @@ pub struct Service {
 struct Running {
     service: Arc<Service>,
     key: (String, Part),
+}
+
+/// Counts an answer under way, its message in the thread included, until it's dropped.
+struct Answering<'a> {
+    service: &'a Service,
+    id: &'a str,
+}
+
+impl<'a> Answering<'a> {
+    fn of(service: &'a Service, id: &'a str) -> Self {
+        *service.answering.lock().expect("not poisoned").entry(id.to_owned()).or_default() += 1;
+        Self { service, id }
+    }
+}
+
+impl Drop for Answering<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut answering) = self.service.answering.lock()
+            && let Some(count) = answering.get_mut(self.id)
+        {
+            *count -= 1;
+            if *count == 0 {
+                answering.remove(self.id);
+            }
+        }
+    }
 }
 
 impl Drop for Running {
@@ -265,6 +296,8 @@ impl Service {
             events: Mutex::new(Vec::new()),
             listener: Mutex::new(None),
             busy: Mutex::new(HashSet::new()),
+            answering: Mutex::new(HashMap::new()),
+            leaving: Mutex::new(HashMap::new()),
             me: Mutex::new(String::new()),
             antigravity_ready: Mutex::new(false),
         }
@@ -325,7 +358,7 @@ impl Service {
     /// One assistant.
     #[must_use]
     pub fn get(&self, id: &str) -> Option<Assistant> {
-        self.home(id).load()
+        is_id(id).then(|| self.home(id).load()).flatten()
     }
 
     /// Every assistant as the list shows it.
@@ -375,6 +408,122 @@ impl Service {
         let taken: Vec<String> = self.list().into_iter().map(|assistant| assistant.id).collect();
         let assistant = Assistant::new(super::new_id(&taken, now), name, agent, now);
         home::create(&self.setup.root, &assistant, instructions)?;
+        Ok(assistant)
+    }
+
+    /// Saves an assistant as another Mac edited it, or makes it when it has no id yet.
+    ///
+    /// # Errors
+    /// Why it can't be, in words for the person.
+    pub fn put(&self, mut assistant: Assistant, instructions: Option<&str>, now: i64) -> Result<Assistant, String> {
+        if assistant.id.is_empty() {
+            if let Some(problem) = assistant.problem() {
+                return Err(problem);
+            }
+            let taken: Vec<String> = self.list().into_iter().map(|assistant| assistant.id).collect();
+            assistant.id = super::new_id(&taken, now);
+            assistant.created = now;
+            home::create(&self.setup.root, &assistant, instructions.unwrap_or_default())
+                .map_err(|error| error.to_string())?;
+            self.changed(&assistant.id);
+            return Ok(assistant);
+        }
+        if self.get(&assistant.id).is_none() {
+            return Err("That assistant isn't there any more.".to_owned());
+        }
+        if let Some(instructions) = instructions {
+            self.set_instructions(&assistant.id, instructions).map_err(|error| error.to_string())?;
+        }
+        self.save(&assistant).map_err(|error| error.to_string())?;
+        Ok(assistant)
+    }
+
+    /// An assistant to give to someone else, as JSON: see [`Bundle::shared`].
+    ///
+    /// # Errors
+    /// When there's no such assistant, or it can't be read.
+    pub fn export(&self, id: &str) -> Result<String, String> {
+        let assistant = self.get(id).ok_or("There's no such assistant.")?;
+        let bundle = Bundle::shared(&self.home(id), assistant).map_err(|error| error.to_string())?;
+        serde_json::to_string_pretty(&bundle).map_err(|error| error.to_string())
+    }
+
+    /// Makes a new assistant of one someone else gave: see [`Bundle::adopt`].
+    ///
+    /// # Errors
+    /// Why it can't be, in words for the person.
+    pub fn import(&self, text: &str, now: i64) -> Result<Assistant, String> {
+        let taken: Vec<String> = self.list().into_iter().map(|assistant| assistant.id).collect();
+        let assistant = Bundle::read(text)?.adopt(&self.setup.root, &taken, now)?;
+        self.changed(&assistant.id);
+        Ok(assistant)
+    }
+
+    /// Packs an assistant to move to another Mac. It's paused here from now on, its work under way
+    /// finished first; then either [`Service::left`] or [`Service::stays`] ends the move. Blocks for as
+    /// long as a turn takes.
+    ///
+    /// # Errors
+    /// When there's no such assistant, it's leaving already, or it can't be packed.
+    pub fn leave(&self, id: &str) -> Result<Bundle, String> {
+        let assistant = self.get(id).ok_or("There's no such assistant.")?;
+        {
+            let mut leaving = self.leaving.lock().expect("not poisoned");
+            if leaving.contains_key(id) {
+                return Err(format!("{} is already on its way.", assistant.name));
+            }
+            leaving.insert(id.to_owned(), assistant.on);
+        }
+        let packed = self.save(&Assistant { on: false, ..assistant.clone() }).and_then(|()| {
+            while self.busy.lock().expect("not poisoned").iter().any(|(busy, _)| busy == id)
+                || self.answering.lock().expect("not poisoned").contains_key(id)
+            {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            self.with_files(id, |home| Bundle::whole(home, &assistant))
+        });
+        packed.map_err(|error| {
+            self.stays(id);
+            error.to_string()
+        })
+    }
+
+    /// The other Mac has it: it goes from here.
+    ///
+    /// # Errors
+    /// When it can't be removed.
+    pub fn left(&self, id: &str) -> std::io::Result<()> {
+        self.delete(id)?;
+        self.leaving.lock().expect("not poisoned").remove(id);
+        Ok(())
+    }
+
+    /// The move didn't happen: it goes on here as it was.
+    pub fn stays(&self, id: &str) {
+        let was_on = self.leaving.lock().expect("not poisoned").remove(id);
+        if let (Some(on), Some(assistant)) = (was_on, self.get(id)) {
+            let _ = self.save(&Assistant { on, ..assistant });
+        }
+    }
+
+    /// Nobody said how the move ended. It may be running on the other Mac, so here it stays paused
+    /// and says so, rather than both answering the same mail.
+    pub fn unsure_if_left(&self, id: &str, now: i64) {
+        self.leaving.lock().expect("not poisoned").remove(id);
+        if let Some(assistant) = self.get(id) {
+            let words =
+                "The other Mac didn't say whether I arrived, so I'm paused here. Turn me on here if I'm not there.";
+            self.note(&assistant, words, now);
+        }
+    }
+
+    /// Takes in an assistant from another Mac.
+    ///
+    /// # Errors
+    /// Why it can't be, in words for the person.
+    pub fn arrive(&self, bundle: &Bundle) -> Result<Assistant, String> {
+        let assistant = bundle.arrive(&self.setup.root)?;
+        self.changed(&assistant.id);
         Ok(assistant)
     }
 
@@ -467,6 +616,9 @@ impl Service {
         if self.get(id).is_none() {
             return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no such assistant"));
         }
+        if self.leaving.lock().expect("not poisoned").contains_key(id) {
+            return Err(std::io::Error::other("It's moving to another Mac; write to it there."));
+        }
         let message = self.with_files(id, |home| {
             let message = Thread::at(&home.thread()).say(From::You, text.trim(), None, reply_to, now)?;
             let mut clock: ReadClock = read_json(&home.clock()).unwrap_or_default();
@@ -481,6 +633,7 @@ impl Service {
     /// Answers the person's message with a turn, which may learn from its words.
     pub fn answer(&self, id: &str, message: &Message, now: i64) {
         let Some(assistant) = self.get(id) else { return };
+        let _answering = Answering::of(self, id);
         // What came of its held actions since its last turn, so it knows what was sent.
         let since = self.with_files(id, |home| {
             let mut actions = policy::load_actions(&home.actions());
@@ -1608,6 +1761,44 @@ mod tests {
             );
             assert_eq!(texts(&world).last().map(|(from, _)| *from), Some(From::Assistant), "{}", agent.name());
         }
+    }
+
+    #[test]
+    fn a_move_waits_for_its_turn_and_ends_on_one_mac_or_the_other() {
+        let (here, there) = (world(Agent::Claude), world(Agent::Claude));
+        let id = here.assistant.id.clone();
+        there.service.delete(&id).expect("only here");
+        turns_run(&here, &format!("sleep 0.5; cat '{}'", here.bin.join("turn.jsonl").display()));
+        let asked = here.service.say(&id, "Anything new?", None, 10).expect("said");
+        let answering = {
+            let (service, id) = (here.service.clone(), id.clone());
+            std::thread::spawn(move || service.answer(&id, &asked, 10))
+        };
+        while !here.service.rows(10)[0].working {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let bundle = here.service.leave(&id).expect("packed");
+        answering.join().expect("answered");
+        assert!(here.service.leave(&id).is_err(), "once at a time");
+        assert!(here.service.say(&id, "Still there?", None, 11).is_err(), "nothing said to it here is lost");
+        assert_eq!(here.service.get(&id).map(|assistant| assistant.on), Some(false));
+
+        // The other Mac says no: it goes on here.
+        here.service.stays(&id);
+        assert_eq!(here.service.get(&id).map(|assistant| assistant.on), Some(true));
+        // It says yes.
+        here.service.leave(&id).expect("packed again");
+        assert!(there.service.arrive(&bundle).expect("arrives").on, "on there, as it was here");
+        here.service.left(&id).expect("gone");
+        assert_eq!(here.service.rows(12), []);
+        assert!(texts(&there).last().is_some_and(|(_, text)| text.contains("ABC-123")), "with the turn's answer");
+        ask(&there, "Go on.", 20);
+        assert!(runs(&there)[0].contains("Anything new?"), "its new session is told the thread");
+        // Nobody says: paused, and it says so.
+        there.service.leave(&id).expect("packed");
+        there.service.unsure_if_left(&id, 30);
+        assert_eq!(there.service.get(&id).map(|assistant| assistant.on), Some(false));
+        assert!(texts(&there).last().is_some_and(|(from, text)| *from == From::Akyba && text.contains("paused here")));
     }
 
     #[test]

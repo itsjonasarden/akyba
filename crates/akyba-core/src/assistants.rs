@@ -10,6 +10,7 @@
 //! what it may do is [`policy`] and [`gateway`]; what it learns from you is [`learning`]; and
 //! [`service`] ties them together for the app, which only adds a timer, a socket and the network.
 
+pub mod bundle;
 pub mod catalogue;
 pub mod connections;
 pub mod engine;
@@ -178,6 +179,13 @@ pub fn new_id(taken: &[String], now: i64) -> String {
         }
         seconds += 1;
     }
+}
+
+/// Whether `id` is one [`new_id`] could have made. An id names a folder, and can come from another
+/// device, so nothing else ever becomes part of a path.
+#[must_use]
+pub fn is_id(id: &str) -> bool {
+    id.strip_prefix("asst-").is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 impl Assistant {

@@ -241,7 +241,7 @@ pub fn create(root: &Path, assistant: &Assistant, instructions: &str) -> std::io
 /// When it can't be removed.
 pub fn delete(root: &Path, id: &str) -> std::io::Result<()> {
     // An id is a folder name, never a path: nothing outside the root may go.
-    if id.is_empty() || id.contains('/') || id.contains("..") {
+    if !super::is_id(id) {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not an assistant's id"));
     }
     let home = Home::of(root, id);
