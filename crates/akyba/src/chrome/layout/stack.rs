@@ -1,0 +1,44 @@
+//! How controls are set side by side: rows of chips and tabs, a group of buttons, and buttons under
+//! what they act on.
+
+use akyba_design::{Tabs, space};
+use gpui_kit::{IntoElement, ParentElement as _, Styled as _, div};
+
+use crate::chrome::look;
+use crate::theme::len;
+
+/// Toggle chips side by side, 2 apart, with no padding or ground of their own, so the first starts
+/// where the words and fields above and below it do.
+pub fn chip_row() -> gpui_kit::Div {
+    div().flex().flex_none().items_center().gap(len(space::SPACE_0))
+}
+
+/// A row of tabs: bare, as each tab carries its own bar.
+pub fn tab_row() -> gpui_kit::Div {
+    let Tabs::Underline = look().tabs;
+    div().flex().flex_none().items_center().gap(len(space::SPACE_0))
+}
+
+/// Buttons that belong together (Back and Continue, Cancel and Remove), side by side, each as wide
+/// as the widest of them, its words centred: a grid of equal columns sized to the longest words.
+pub fn button_group(gap: f32, buttons: impl IntoIterator<Item = gpui_kit::Stateful<gpui_kit::Div>>) -> gpui_kit::Div {
+    let buttons: Vec<_> = buttons.into_iter().map(gpui_kit::Styled::justify_center).collect();
+    let columns = u16::try_from(buttons.len()).unwrap_or(u16::MAX);
+    div().grid().grid_cols_min_content(columns).gap(len(gap)).children(buttons)
+}
+
+/// What a card or dialog holds last above its buttons: words, whose line box has room of its own
+/// under the letters, or something with an edge (a field, a row).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Above {
+    Words,
+    Edge,
+}
+
+/// `content` with its buttons under it, 24px of clear space between the two, so the buttons read as
+/// a group of their own. Every card and dialog with buttons at its foot is laid out by this.
+pub fn over_buttons(content: impl IntoElement, above: Above, buttons: impl IntoElement) -> gpui_kit::Div {
+    // off-scale: what a line of BODY holds under its descenders, taken off so 24px is what you see.
+    let under_letters = if above == Above::Words { 5. } else { 0. };
+    div().flex().flex_col().child(content).child(div().pt(len(space::SPACE_6 - under_letters)).child(buttons))
+}

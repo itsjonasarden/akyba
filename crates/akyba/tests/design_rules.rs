@@ -1,29 +1,31 @@
 //! The design system's rules, checked over the app's code: sizes, spacing and corners come from
-//! the tokens, and no view asks which theme is on. `chrome.rs` (the components) and `theme.rs`
+//! the tokens, and no view asks which theme is on. `chrome/` (the components) and `theme.rs`
 //! (where tokens meet GPUI) draw the shapes themselves, so they may write a pixel where a shape
 //! needs one. Anywhere else, a value off the scale says why on its line, after `// off-scale:`.
 
 use std::path::Path;
 
 /// Every line of the app's code, with its file and line number. Files in folders count too, so a
-/// file moved into one doesn't slip out of the rules; they're named by their file name alone.
+/// file moved into one doesn't slip out of the rules; they're named by their path under `src`
+/// (`chrome/primitives/button.rs`), so two files of one name in different folders never mix.
 fn lines() -> Vec<(String, usize, String)> {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut lines = Vec::new();
-    read_folder(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut lines);
+    read_folder(&source, &source, &mut lines);
     lines
 }
 
-fn read_folder(folder: &Path, lines: &mut Vec<(String, usize, String)>) {
+fn read_folder(source: &Path, folder: &Path, lines: &mut Vec<(String, usize, String)>) {
     for entry in std::fs::read_dir(folder).expect("the app's source") {
         let path = entry.expect("a source file").path();
         if path.is_dir() {
-            read_folder(&path, lines);
+            read_folder(source, &path, lines);
             continue;
         }
         if path.extension().is_none_or(|extension| extension != "rs") {
             continue;
         }
-        let name = path.file_name().expect("a file name").to_string_lossy().into_owned();
+        let name = path.strip_prefix(source).expect("a file under src").to_string_lossy().into_owned();
         let text = std::fs::read_to_string(&path).expect("a readable source file");
         for (index, line) in text.lines().enumerate() {
             lines.push((name.clone(), index + 1, line.to_owned()));
@@ -57,8 +59,18 @@ fn breaks(rule: impl Fn(&str, &str) -> bool) -> Vec<String> {
         .collect()
 }
 
+/// Whether `file` holds the components, which draw the shapes and name the greys themselves.
+fn in_chrome(file: &str) -> bool {
+    file.starts_with("chrome/")
+}
+
+/// A file's name without its folders, for the rules about one kind of file wherever it is.
+fn file_name(file: &str) -> &str {
+    file.rsplit('/').next().unwrap_or(file)
+}
+
 fn draws_shapes(file: &str) -> bool {
-    file == "chrome.rs" || file == "theme.rs"
+    in_chrome(file) || file == "theme.rs"
 }
 
 #[test]
@@ -111,10 +123,10 @@ fn fills_and_strokes_come_in_the_tones() {
 #[test]
 fn every_line_is_one_of_the_three_greys() {
     // A stroke is `chrome::line::inside()`, `card()` or `control()` (or a state's colour): no
-    // line picks a tone of its own. chrome.rs names the three.
+    // line picks a tone of its own. chrome/ names the three.
     let strokes = ["border_color(theme::tone(", "surface(theme::tone(", ".bg(theme::separator())"];
     let found =
-        breaks(|file, line| file != "chrome.rs" && strokes.iter().any(|stroke| line.replace(' ', "").contains(stroke)));
+        breaks(|file, line| !in_chrome(file) && strokes.iter().any(|stroke| line.replace(' ', "").contains(stroke)));
     assert!(found.is_empty(), "write `chrome::line::inside()`, `card()` or `control()`:\n{}", found.join("\n"));
 }
 
@@ -129,9 +141,9 @@ fn colours_come_from_the_tokens() {
 #[test]
 fn a_lists_names_and_quiet_words_have_one_colour() {
     // A view never picks the greys itself: `chrome::row_name` leads a row, `chrome::row_quiet`
-    // steps back in it. Both, and the two inks they choose between, are named in chrome.rs alone.
+    // steps back in it. Both, and the two inks they choose between, are named in chrome/ alone.
     let picks = ["color::INK_QUIET", "{ color::INK } else { color::INK_BODY }"];
-    let found = breaks(|file, line| file != "chrome.rs" && picks.iter().any(|pick| line.contains(pick)));
+    let found = breaks(|file, line| !in_chrome(file) && picks.iter().any(|pick| line.contains(pick)));
     assert!(found.is_empty(), "write `chrome::row_name(selected)` or `chrome::row_quiet()`:\n{}", found.join("\n"));
     // Every list's rows are named by it.
     let lists = [
@@ -153,7 +165,9 @@ fn a_lists_names_and_quiet_words_have_one_colour() {
     let lines = lines();
     let without: Vec<&str> = lists
         .into_iter()
-        .filter(|list| !lines.iter().any(|(file, _, line)| file == list && line.contains("chrome::row_name(")))
+        .filter(|list| {
+            !lines.iter().any(|(file, _, line)| file_name(file) == *list && line.contains("chrome::row_name("))
+        })
         .collect();
     assert!(without.is_empty(), "these lists name their rows without `chrome::row_name`: {without:?}");
 }
@@ -171,10 +185,10 @@ fn menu_lines_are_filled_never_outlined() {
     // Every menu, submenu, dropdown and search list draws its lines with `chrome::menu_row` in a
     // `chrome::menu_list`: a fill running the list's width, never an outline round the line under
     // the pointer or the one picked. Outlines (`hover_outline`, `selection`) are for buttons, fields
-    // and tracks, drawn in chrome.rs alone, and never inside its menu components or a list's row
+    // and tracks, drawn in chrome/ alone, and never inside its menu components or a list's row
     // (`list_item`: Settings' sections, the automations).
     let outlines = ["hover_outline(", "selection()"];
-    let by_views = breaks(|file, line| file != "chrome.rs" && outlines.iter().any(|outline| line.contains(outline)));
+    let by_views = breaks(|file, line| !in_chrome(file) && outlines.iter().any(|outline| line.contains(outline)));
     assert!(
         by_views.is_empty(),
         "a line in a list or menu takes `chrome::menu_row`, not an outline:\n{}",
@@ -184,7 +198,7 @@ fn menu_lines_are_filled_never_outlined() {
         ["fn menu_", "fn dropdown_row", "fn dropdown_list", "fn field_list", "fn picked_fill", "fn list_item"];
     let mut part = String::new();
     let mut in_components = Vec::new();
-    for (file, number, line) in lines().into_iter().filter(|(file, _, _)| file == "chrome.rs") {
+    for (file, number, line) in lines().into_iter().filter(|(file, _, _)| in_chrome(file)) {
         let trimmed = line.trim_start();
         if trimmed.starts_with("pub fn ") || trimmed.starts_with("fn ") {
             part = trimmed.to_owned();
@@ -198,7 +212,8 @@ fn menu_lines_are_filled_never_outlined() {
     assert!(in_components.is_empty(), "the menu components draw fills, not outlines:\n{}", in_components.join("\n"));
     // The menus' own file draws no line of its own: each goes through `chrome::menu_row`.
     let by_hand = breaks(|file, line| {
-        file == "menu.rs" && (line.contains(".hover(") || line.contains(".rounded(theme::corner(radius::RADIUS_SM))"))
+        file == "shell/menu.rs"
+            && (line.contains(".hover(") || line.contains(".rounded(theme::corner(radius::RADIUS_SM))"))
     });
     assert!(by_hand.is_empty(), "draw a menu's line with `chrome::menu_row`:\n{}", by_hand.join("\n"));
 }

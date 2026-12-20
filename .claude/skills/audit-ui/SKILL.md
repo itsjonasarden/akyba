@@ -44,7 +44,7 @@ When no build is allowed, say the audit is code-only and INCONCLUSIVE for the pi
 - Every size, space, corner, tone and icon comes from the scales; anything off them says why after
   `// off-scale:`. `design_rules.rs` catches most of this in `pnpm health`; look for what it can't
   see (a value computed from a literal, a new helper that draws its own shape).
-- Views use the components in `chrome.rs` (on the phone, `Design/Chrome.swift`) and never ask
+- Views use the components in `chrome/` (on the phone, `Design/Chrome.swift`) and never ask
   which theme is on. A view that draws a button, a dropdown or a row of its own is a finding.
 - Colours come from tokens, never hex; a colour without a job is a finding.
 - Icon buttons have one tooltip (`chrome::tip`, or `tip_for` when a shortcut does the same).

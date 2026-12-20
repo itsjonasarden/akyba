@@ -24,9 +24,9 @@ lives; a duplicate usually means the author didn't know.
 
 - `akyba-core`: logic without UI (layout, agent states, git, imports, schemas, the LSP client, the
   phone protocol).
-- `crates/akyba/src/chrome.rs` and `theme.rs`: every component and every token's way into GPUI.
+- `crates/akyba/src/chrome/` (`layout`, `primitives`, `blocks`) and `theme.rs`: every component and every token's way into GPUI.
 - `akyba-terminal`: ptys, the terminal engine, Claude Code's signals.
-- On the phone: `ios/Akyba/Design` (components named after `chrome.rs`'s), `Connection` (services).
+- On the phone: `ios/Akyba/Design` (components named after `chrome`'s), `Connection` (services).
 - The same logic in Rust and Swift that should come from one place: the protocol, the tokens
   (`scripts/ios-tokens.mjs` generates them; nobody writes them twice).
 - The rule of three: extract when it's really repeated, not because it might be.
