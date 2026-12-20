@@ -880,7 +880,7 @@ impl RoutinesView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(len(space::SPACE_2))
+                    .gap(len(space::SPACE_1))
                     .child(div().h(px(1.)).bg(chrome::line::inside()))
                     .child(new),
             )
@@ -1087,7 +1087,8 @@ impl RoutinesView {
         rows = rows.child(slab(
             "Name",
             None,
-            div().flex_none().w(px(chrome::look().control_column)).child(name).into_any_element(),
+            // off-scale: a name of a few words fits without scrolling.
+            div().flex_none().w(px(240.)).child(name).into_any_element(),
             false,
         ));
         rows = rows.children(self.render_runs_on(cx).map(|macs| slab("Runs on", None, macs, false)));
@@ -1589,14 +1590,7 @@ impl RoutinesView {
             .map(|book| book.runs.iter().rev().filter(|run| run.routine == routine.id).take(20).cloned().collect())
             .unwrap_or_default();
         let workspace = self.workspace.upgrade();
-        let mut list = div().flex().flex_col().pt(len(space::SPACE_4)).child(
-            div()
-                .pb(len(space::SPACE_1))
-                .text_scale(text::MICRO)
-                .font_weight(theme::name_weight())
-                .text_color(theme::color(color::INK_FAINT))
-                .child("RUNS"),
-        );
+        let mut list = div().flex().flex_col().child(chrome::heading("Runs", None).px_0());
         if runs.is_empty() {
             list = list.child(
                 div()
@@ -1655,7 +1649,7 @@ impl RoutinesView {
                             .child(
                                 div()
                                     .flex_none()
-                                    .w(px(akyba_design::size::DOT))
+                                    .w(px(akyba_design::size::DOT_LARGE))
                                     .children(chrome::run_mark(run.state().mark())),
                             )
                             .child(run.state().words()),
@@ -1774,19 +1768,8 @@ fn line_name(name: String, tag: Option<&'static str>) -> gpui_kit::Div {
 /// The Mac the automations under it run on: its mark and name, a label and not a button, so
 /// nothing in it reacts to the pointer. Lined up with the lines' marks and names.
 fn mac_header(name: String) -> gpui_kit::Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(len(space::SPACE_2))
-        .h(len(chrome::CONTROL_HEIGHT))
-        // A line's padding (`chrome::list_item`), so the marks line up.
-        .px(len(space::SPACE_2))
-        .text_scale(text::LABEL)
-        .font_weight(theme::weight(text::LABEL))
-        .text_color(theme::color(color::INK_MUTED))
-        .child(chrome::icon("monitor", icon::MD, theme::color(color::INK_MUTED)))
-        .child(div().min_w_0().truncate().child(name))
+    // A small heading, in a line's padding (`chrome::list_item`) so it starts where the marks do.
+    chrome::heading(name, None).flex_none().px(len(space::SPACE_2))
 }
 
 /// A setting on the right, as Settings draws its rows: its title (and a line under it) on the left
@@ -1795,7 +1778,7 @@ fn slab(title: &'static str, detail: Option<String>, control: AnyElement, wide: 
     let words = slab_title(title, detail);
     let line = chrome::slab(false);
     if wide {
-        line.flex().flex_col().gap(len(space::SPACE_2)).child(words).child(control).into_any_element()
+        line.flex().flex_col().gap(len(space::SPACE_3)).child(words).child(control).into_any_element()
     } else {
         line.flex()
             .items_center()
@@ -1845,14 +1828,10 @@ fn slab_title(title: &'static str, detail: Option<String>) -> gpui_kit::Div {
 }
 
 /// Words that do something, quiet until the pointer is on them.
+/// What a click does to a run (Open, Resume): a quiet button, words in ink with a fill under the
+/// pointer, since blue would say an agent works.
 fn quiet_action(id: impl Into<gpui_kit::ElementId>, words: &'static str) -> gpui_kit::Stateful<gpui_kit::Div> {
-    div()
-        .id(id)
-        .flex_none()
-        .cursor_pointer()
-        .text_color(theme::word(color::BLUE))
-        .hover(|style| style.text_color(theme::color(color::INK)))
-        .child(words)
+    chrome::quiet_button(id, words).flex_none()
 }
 
 fn folder_name(path: &Path) -> String {

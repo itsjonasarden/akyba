@@ -99,12 +99,12 @@ pub fn state_counts(states: &[AgentState], digits: usize, cx: &gpui_kit::App) ->
     )
 }
 
-/// What became of an automation's run, as a small square filled in its state's colour: on the
-/// title bar's Automations button and beside a run's time. Filled whatever the state, since an
-/// outlined square that small reads as a checkbox; none for a run with nothing to tell (idle).
+/// What became of an automation's run, as the agent's state mark a pane shows: on the title bar's
+/// Automations button, in its list and beside a run's time, so one state looks one way everywhere;
+/// none for a run with nothing to tell (idle).
 pub fn run_mark(state: AgentState) -> Option<gpui_kit::Div> {
     let news = !matches!(state, AgentState::Idle | AgentState::Shell);
-    news.then(|| pill(div().flex_none().size(px(akyba_design::size::DOT))).bg(state_color(state)))
+    news.then(|| state_mark(state))
 }
 
 /// Akyba's mark, the app icon's two slabs, `height` tall in the ink colour. The second slab is
