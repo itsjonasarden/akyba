@@ -13,34 +13,29 @@ struct SettingsScreen: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: Spacing.chip) {
             Header(title: String(localized: "Settings"))
             ScrollView {
                 VStack(spacing: Spacing.between) {
                     SectionLabel(text: String(localized: "Look"))
-                    VStack(spacing: 0) {
+                    VStack(spacing: Spacing.chip) {
                         SettingRow(title: String(localized: "Appearance")) {
                             Dropdown(label: String(localized: "Appearance"), values: Appearance.allCases.map(\.rawValue), name: { Appearance(rawValue: $0)?.name ?? "" }, selection: $appearance)
                         }
                     }
-                    .panel()
 
                     SectionLabel(text: String(localized: "Notifications")).padding(.top, Spacing.edge)
-                    VStack(spacing: 0) {
+                    VStack(spacing: Spacing.chip) {
                         SettingRow(title: String(localized: "When an agent needs you")) { Switch(label: String(localized: "When an agent needs you"), isOn: $notifyNeedsYou) }
-                        Hairline()
                         SettingRow(title: String(localized: "When it's your turn")) { Switch(label: String(localized: "When it's your turn"), isOn: $notifyYourTurn) }
-                        Hairline()
                         SettingRow(title: String(localized: "Live Activity")) { Switch(label: String(localized: "Live Activity"), isOn: $liveActivity) }
                     }
-                    .panel()
 
                     if !macs.macs.isEmpty {
                         SectionLabel(text: String(localized: "Macs")).padding(.top, Spacing.edge)
-                        VStack(spacing: 0) {
+                        VStack(spacing: Spacing.chip) {
                             ForEach(Array(macs.macs.enumerated()), id: \.element.id) { index, mac in
-                                if index > 0 { Hairline() }
-                                SettingRow(title: mac.name, detail: mac.isDemo ? String(localized: "Demo") : mac.address) {
+                                                                SettingRow(title: mac.name, detail: mac.isDemo ? String(localized: "Demo") : mac.address) {
                                     Button(String(localized: "Remove")) {
                                         menus.confirm(String(localized: "Remove \(mac.name)?"), words: String(localized: "\(ThisDevice.capitalized) forgets it. To come back, \(mac.name) has to allow \(ThisDevice.name) again."), action: String(localized: "Remove")) {
                                             macs.remove(mac)
@@ -50,11 +45,10 @@ struct SettingsScreen: View {
                                 }
                             }
                         }
-                        .panel()
                     }
 
                     SectionLabel(text: String(localized: "Help")).padding(.top, Spacing.edge)
-                    VStack(spacing: 0) {
+                    VStack(spacing: Spacing.chip) {
                         // Back to the Macs, where the list opens the first one and the tour starts on it.
                         Button { tourDone = false; dismiss() } label: {
                             SettingRow(title: String(localized: "Take the tour")) {
@@ -62,9 +56,8 @@ struct SettingsScreen: View {
                             }
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(RowStyle())
                         if !macs.macs.contains(where: \.isDemo) {
-                            Hairline()
                             // Akyba with made-up agents, for a look without a Mac at hand.
                             Button { macs.addDemo(); dismiss() } label: {
                                 SettingRow(title: String(localized: "Try the demo Mac")) {
@@ -72,22 +65,18 @@ struct SettingsScreen: View {
                                 }
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(RowStyle())
                         }
                     }
-                    .panel()
 
                     SectionLabel(text: String(localized: "About")).padding(.top, Spacing.edge)
-                    VStack(spacing: 0) {
+                    VStack(spacing: Spacing.chip) {
                         LinkRow(title: String(localized: "Help and support"), url: Self.support)
-                        Hairline()
                         LinkRow(title: String(localized: "Privacy policy"), url: Self.privacyPolicy)
-                        Hairline()
                         SettingRow(title: String(localized: "Version"), detail: nil) {
                             Text(verbatim: Self.version).textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
                         }
                     }
-                    .panel()
                 }
                 .padding(.horizontal, Spacing.edge)
                 .padding(.top, Spacing.between)
@@ -135,6 +124,8 @@ private struct LinkRow: View {
     }
 }
 
+/// A setting, as the playground's setting row: its own slab, a step lighter than the screen (white in
+/// light mode, where things go lighter as they rise), rows 4 apart with no line between them.
 private struct SettingRow<Control: View>: View {
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -155,15 +146,12 @@ private struct SettingRow<Control: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             control
         }
-        // The control sits as far from the card's right edge as from its top and bottom: one
-        // inset all round it, the row tall enough to keep it.
-        .padding(.leading, Spacing.edge)
-        .padding(.trailing, controlInset)
-        .padding(.vertical, Spacing.between)
-        .frame(minHeight: Size.compactButton + 2 * controlInset)
+        // The playground's setting row: 12 in at both sides, a row's 44 high, its control in the
+        // middle of it.
+        .padding(.horizontal, Spacing.iconGap)
+        .frame(minHeight: Size.row)
+        .background(Fill.slab, in: Rectangle())
     }
-
-    private var controlInset: CGFloat { 14 }
 }
 
 /// Light, dark, or as the phone is.

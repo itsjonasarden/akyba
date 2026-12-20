@@ -350,6 +350,16 @@ extension ButtonStyle where Self == ChromeButtonStyle {
     static var akybaQuiet: ChromeButtonStyle { ChromeButtonStyle(kind: .quiet) }
 }
 
+/// A row you tap: its own look, with the pressed fill over it while a finger is on it (the Mac's
+/// pointer down), across the whole row.
+struct RowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .overlay { if configuration.isPressed { Rectangle().fill(Fill.pressed) } }
+            .contentShape(Rectangle())
+    }
+}
+
 /// The chevron at the end of a row that opens something. Its arrow sits in the middle of its box, so
 /// the box runs past the row's inset by the room it leaves: the arrow ends where counts and + do.
 struct RowChevron: View {
@@ -560,10 +570,10 @@ struct Switch: View {
                 Text(isOn ? String(localized: "On") : String(localized: "Off"))
                     .textStyle(.secondary)
                     .foregroundStyle(isOn ? theme.palette.ink.color : theme.palette.inkMuted.color)
-                // The Mac's: a 12 point square knob, 2 in from the edge of a box 32 by 16 sunk to the
-                // ground.
+                // The Mac's: a 12 point square knob, 2 in from the edge of a box 32 by 16 on the
+                // surface.
                 ZStack(alignment: isOn ? .trailing : .leading) {
-                    Rectangle().fill(theme.palette.ground.color)
+                    Rectangle().fill(theme.palette.surface.color)
                     Rectangle().strokeBorder(Color.tone(Line.control), lineWidth: 1)
                     Rectangle()
                         .fill(isOn ? theme.palette.ink.color : Color.tone(Tone.strong))
@@ -612,7 +622,8 @@ struct Dropdown<Value: Hashable>: View {
             .padding(.horizontal, Spacing.iconGap)
             .frame(width: ControlColumn.width)
             .frame(minHeight: Size.compactButton)
-            .background(Rectangle().fill(Color.tone(Tone.wash)))
+            // The field's quiet fill under a control's edge, as the playground's dropdown.
+            .background(Rectangle().fill(Color.tone(Tone.faint)))
             .overlay(Rectangle().strokeBorder(Color.tone(Line.control), lineWidth: 1))
             .contentShape(Rectangle())
         }

@@ -129,6 +129,17 @@ enum Line {
 /// picked 9% black), so a picked row reads clearly without turning heavy on a pale card; dark picks
 /// with Grey 4, the strong line's solid grey.
 enum Fill {
+    /// A setting's slab and what else stands as its own card on a screen: a step lighter than the
+    /// ground in dark, white in light.
+    static var slab: Color {
+        let grey = Palette.cyberdeck.control.dark
+        return Color(uiColor: UIColor { @Sendable traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: grey.red, green: grey.green, blue: grey.blue, alpha: 1)
+                : UIColor(white: 1, alpha: 1)
+        })
+    }
+
     static var pressed: Color { .tone(dark: Tone.pressed, light: 0.08) }
     static var selected: Color {
         let grey = Palette.cyberdeck.lineStrong.dark
