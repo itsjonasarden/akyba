@@ -232,7 +232,8 @@ struct PaneScreen: View {
                 explained { session.message(String(localized: "Try again."), to: pane.id) }
             }) { writing = true }
                 .padding(.horizontal, Spacing.edge)
-                .padding(.bottom, Spacing.between)
+                // 4 above the message box, the gap between cards, as on the Mac.
+                .padding(.bottom, Spacing.chip)
                 .accessibilitySortPriority(2)
         }
     }
@@ -801,8 +802,9 @@ struct BannerLine: View {
     }
 }
 
-/// The message box: one field, with send inside it (faint until there's something to send), or
-/// stop while the agent works.
+/// The message box, as the playground's: a card's edge round the surface, the paperclip and stop in
+/// the second grey, the words at the controls' size, and send inside it (faint until there's
+/// something to send, then blue), or stop while the agent works.
 private struct Composer: View {
     @Environment(\.theme) private var theme
     @Binding var text: String
@@ -829,9 +831,9 @@ private struct Composer: View {
                 }
             }
             TextField(text: $text, prompt: Text(placeholder).foregroundStyle(theme.palette.inkFaint.color), axis: .vertical) { Text(placeholder) }
-                .textStyle(.body)
+                .textStyle(.secondary)
                 .foregroundStyle(theme.palette.ink.color)
-                .lineLimit(1...5)
+                .lineLimit(1...6)
                 .focused(writing)
                 .accessibilityIdentifier("composer")
                 .submitLabel(.send)
@@ -845,11 +847,11 @@ private struct Composer: View {
                 }
                 // Next to the picture button the button's own touch area is the gap.
                 .padding(.leading, attach == nil ? Spacing.edge : 0)
-                .padding(.vertical, 11)
+                .padding(.vertical, 12)
             if working && !hasText {
                 Button(action: stop) {
                     AkybaIcon(name: "stop", size: IconSize.inline)
-                        .foregroundStyle(theme.palette.ink.color)
+                        .foregroundStyle(theme.palette.inkMuted.color)
                         .frame(width: Size.target, height: Size.target)
                 }
                 .buttonStyle(.plain)
@@ -867,7 +869,7 @@ private struct Composer: View {
             }
         }
         .frame(minHeight: Size.button)
-        .panel(ring: .tone(Line.control))
+        .panel()
     }
 }
 
