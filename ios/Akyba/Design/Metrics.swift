@@ -27,6 +27,8 @@ enum Spacing {
 /// Heights and sizes, the least each may be: Dynamic Type grows what holds text.
 enum Size {
     static let header: CGFloat = 52
+    /// A bar over a list: the question over an agent's answers, as the Mac's 36 bar over 28 rows.
+    static let bar: CGFloat = 52
     /// A row, a button, a touch target.
     static let row: CGFloat = 44
     static let button: CGFloat = 44

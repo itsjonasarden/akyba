@@ -677,8 +677,9 @@ private struct AnswerCard: View {
         }
         // One inset all round, so the title and the answers share an edge; a line's own room above its
         // capitals would make the top look deeper than the sides, so words on top give it back.
-        // Rows reach the card's edges and bring their own room, the same all round.
-        .padding(rows ? Spacing.chip : Spacing.edge)
+        // Rows reach the card's edges, the question a bar over them, and 4 under the last answer.
+        .padding(rows ? 0 : Spacing.edge)
+        .padding(.bottom, rows ? Spacing.chip : 0)
         .padding(.top, startsWithWords && !rows ? -5 : 0)
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(ScrollsPast(height: most))
@@ -698,23 +699,29 @@ private struct AnswerCard: View {
         }
     }
 
-    /// The question on a row of its own, then one answer a row in the agent's words: plain rows that
-    /// stack flush, as the Mac's choice card and the group list draw them, a grey fill under a finger.
+    /// The question as a bar with a line under it, then one answer a row in the agent's words: plain
+    /// rows that stack flush and fill the card, as the Mac's question card draws them, the pressed fill
+    /// under a finger.
     @ViewBuilder private func labelledChoices(_ choices: [Waiting.Choice]) -> some View {
         VStack(spacing: 0) {
             if let text = pane.waiting?.text, !text.isEmpty {
                 Text(text)
-                    .textStyle(.body, strong: true)
+                    .textStyle(.body)
                     .foregroundStyle(theme.palette.ink.color)
                     .fixedSize(horizontal: false, vertical: true)
-                    .modifier(ChoiceRowLayout())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Spacing.edge)
+                    .padding(.vertical, Spacing.iconGap)
+                    .frame(minHeight: Size.bar)
+                Hairline()
             }
             ForEach(Array(choices.enumerated()), id: \.element) { index, choice in
                 Button {
                     session.choose(pane.id, key: choice.key)
                     if choice.label.lowercased().hasPrefix("no") { write() }
                 } label: {
-                    Text(choice.label)
+                    // Numbered as the agent numbers them, as on the Mac.
+                    Text(verbatim: "\(index + 1). \(choice.label)")
                         .multilineTextAlignment(.leading)
                         // Never cut, however little room the pane has left: it's what gets chosen.
                         .fixedSize(horizontal: false, vertical: true)
@@ -1142,12 +1149,12 @@ private struct CheckChip: View {
     }
 }
 
-/// A row of the choice card, as tall as an answer: the room around the words is the group list's.
+/// A row of the choice card, as tall as an answer, its words as far in as the question's.
 private struct ChoiceRowLayout: ViewModifier {
     func body(content: Content) -> some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Spacing.edge - Spacing.chip)
+            .padding(.horizontal, Spacing.edge)
             .padding(.vertical, Spacing.between)
             .frame(minHeight: Size.row)
     }
