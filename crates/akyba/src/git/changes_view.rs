@@ -16,7 +16,7 @@ use akyba_core::grid::selection::Selection;
 use akyba_design::{color, radius, space};
 use gpui_kit::component::diff::{DiffFile, DiffFileStatus};
 use gpui_kit::{
-    Action, AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, ElementId, EventEmitter, FocusHandle,
+    Action, AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, EventEmitter, FocusHandle,
     InteractiveElement as _, IntoElement, KeyBinding, Modifiers, MouseButton, MouseDownEvent, ParentElement as _,
     Pixels, Point, Render, StatefulInteractiveElement as _, Styled as _, Window, actions, div,
     prelude::FluentBuilder as _, px, uniform_list,
@@ -27,7 +27,6 @@ use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 use akyba_design::icon;
 use akyba_design::text;
-use akyba_design::tone;
 
 const ROW_HEIGHT: f32 = akyba_design::size::ROW;
 
@@ -628,7 +627,7 @@ impl ChangesView {
                     .text_scale(text::MICRO)
                     .child(files.len().to_string()),
             )
-            .child(checkbox(("stage-group", group as usize), staged).on_click(cx.listener(
+            .child(chrome::checkbox(("stage-group", group as usize), staged).on_click(cx.listener(
                 move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     this.toggle_staged(paths.clone(), staged == Staged::Yes, cx);
@@ -686,10 +685,12 @@ impl ChangesView {
                     .child(div().min_w_0().truncate().text_color(theme::color(color::INK_FAINT)).child(folder)),
             )
             .child(stats(file.additions(), file.deletions()))
-            .child(checkbox(("stage", index), staged).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                cx.stop_propagation();
-                this.toggle_staged(vec![path.clone()], staged == Staged::Yes, cx);
-            })))
+            .child(chrome::checkbox(("stage", index), staged).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_staged(vec![path.clone()], staged == Staged::Yes, cx);
+                },
+            )))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -738,41 +739,6 @@ impl ChangesView {
                 )
         })
     }
-}
-
-/// A stage checkbox in the macOS manner: 14px, a quiet relative outline when off; when on, the
-/// accent with a soft highlight along its top edge and a thin white tick (a dash when partly).
-pub fn checkbox(id: impl Into<ElementId>, staged: Staged) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let on = staged != Staged::No;
-    div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(14.))
-        .rounded(theme::corner(4.))
-        .cursor_pointer()
-        .when(on, |box_| {
-            box_.bg(theme::color(color::BLUE_VIVID)).shadow(vec![gpui_kit::BoxShadow {
-                color: theme::color(color::INK_ON_ACCENT).opacity(0.22),
-                offset: gpui_kit::point(px(0.), px(1.)),
-                blur_radius: px(0.),
-                spread_radius: px(0.),
-                inset: true,
-            }])
-        })
-        .when(!on, |box_| {
-            box_.bg(theme::tone(tone::FAINT))
-                .border_1()
-                .border_color(crate::chrome::line::control())
-                .hover(|s| s.bg(theme::fill_hover()))
-        })
-        .children(match staged {
-            Staged::Yes => Some(chrome::icon("check", icon::XS, theme::color(color::INK_ON_ACCENT))),
-            Staged::Partly => Some(chrome::icon("minus", icon::XS, theme::color(color::INK_ON_ACCENT))),
-            Staged::No => None,
-        })
 }
 
 /// `+12 −3`, in the diff's own colours.

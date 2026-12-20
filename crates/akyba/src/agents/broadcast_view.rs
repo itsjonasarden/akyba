@@ -155,10 +155,7 @@ impl BroadcastView {
             .px(len(space::SPACE_2))
             .py(len(space::SPACE_1))
             .rounded(theme::corner(radius::RADIUS_SM))
-            .child(crate::git::changes_view::checkbox(
-                ("broadcast-check", index),
-                if picked { Staged::Yes } else { Staged::No },
-            ))
+            .child(crate::chrome::checkbox(("broadcast-check", index), if picked { Staged::Yes } else { Staged::No }))
             .child(
                 div()
                     .flex_none()

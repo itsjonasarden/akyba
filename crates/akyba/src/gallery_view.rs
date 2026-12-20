@@ -472,6 +472,16 @@ fn choices() -> impl IntoElement {
                 .child(chrome::switch("on", true, |_, _, _| {}))
                 .child(chrome::switch("off", false, |_, _, _| {})),
         )
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(len(space::SPACE_3))
+                .child(chrome::checkbox("box-off", akyba_core::git::Staged::No))
+                .child(chrome::checkbox("box-on", akyba_core::git::Staged::Yes))
+                .child(chrome::checkbox("box-partly", akyba_core::git::Staged::Partly)),
+        )
 }
 
 fn menu(cx: &gpui_kit::App) -> AnyElement {

@@ -2,6 +2,7 @@
 //! use the layout layer.
 
 pub mod button;
+pub mod checkbox;
 pub mod chip;
 pub mod field;
 pub mod icon;

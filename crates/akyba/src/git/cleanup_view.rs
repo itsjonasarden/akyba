@@ -165,10 +165,7 @@ impl CleanupView {
             .px(len(space::SPACE_3))
             .py(len(space::SPACE_2))
             .cursor_pointer()
-            .child(crate::git::changes_view::checkbox(
-                ("cleanup-pick", index),
-                if picked { Staged::Yes } else { Staged::No },
-            ))
+            .child(crate::chrome::checkbox(("cleanup-pick", index), if picked { Staged::Yes } else { Staged::No }))
             .child(
                 div()
                     .flex()
