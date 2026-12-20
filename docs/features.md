@@ -151,10 +151,6 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   of its own, named after the automation and its time (`morning-check-20261214-0900`) and set up as
   an issue's is; when its pane closes it's removed, unless the run left commits or uncommitted work
   there, and then a notification says it stays. Kept in `routines.json` beside the settings.
-- **Agent teams** (Claude Code's): a pane whose session leads a team says so in its ⋯: how many are
-  in it, how far its tasks are, and unread messages; while messages wait unread, the header shows
-  how many in blue. It opens the members, the shared task list with
-  who has each task, and the messages they've sent each other.
 - **Work across repositories**: with more than one repository in the window, New agent's "Also in" gives the work
   a worktree in each picked repository, on the same branch, and the agent reaches them all (`--add-dir`,
   which both agents take). A pane in such a worktree lists each other repository's in its ⋯.
@@ -182,7 +178,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 
 - Every terminal is a pane of its own, with its session's name at the top; there are no tabs
   inside panes. Closing a pane where an agent runs asks first, saying what stops. Each pane's ⋯ starts with "This work": the account it runs on ("Work account", once its agent has more than one), its issue, its pull request with the checks in
-  words, the preview, review comments, files other worktrees also change, its team, its attempt, the
+  words, the preview, review comments, files other worktrees also change, its attempt, the
   same work in other repositories, its servers and the checks run there, each opening what it names. Then
   it opens a new terminal or agent and holds what else applies to the pane, with ✕ beside it to
   close it; ⌘D and ⇧⌘D split right and down. Drag a

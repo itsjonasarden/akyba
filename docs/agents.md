@@ -23,7 +23,6 @@ own (`cdsk`, say). Akyba types what it needs after it (a first message, `--resum
 | Status line                                      | Akyba's own, with its share    | Codex's own items                             | –                                      |
 | Teach the repository, what the agent is told     | ✓                              | ✓                                             | its `AGENTS.md`                        |
 | Which prompt changed a file, in the review       | ✓                              | –                                             | –                                      |
-| Agent teams                                      | ✓                              | –                                             | –                                      |
 
 What each agent's own screens (menus, prompts, pickers) look like in a conversation, and how Akyba
 reads them: [What each agent can show](agent-screens.md).

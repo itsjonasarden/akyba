@@ -14,7 +14,6 @@ use akyba_core::agents::routines::Routine;
 use akyba_core::agents::session_name::rename_for_prompt;
 use akyba_core::agents::session_usage::{self, Tally, Tokens};
 use akyba_core::agents::state::{AgentState, tab_title};
-use akyba_core::agents::teams::{self, Team};
 use akyba_core::agents::usage::Limit;
 use akyba_core::agents::waiting::{self, Waiting};
 use akyba_core::git;
@@ -687,8 +686,6 @@ pub struct Workspace {
     /// fresh worktree it made with the commit it was made at, until the pane closes: removed then,
     /// unless the run left work in it.
     routine_tabs: HashMap<TabId, AutomationRun>,
-    /// The agent team each pane's session leads, if any.
-    teams: HashMap<TabId, Team>,
     /// The window's other repos the next agent also works in, picked in New agent.
     also_in: Vec<PathBuf>,
     /// For each pane in a worktree, the same work's worktrees in the window's other repos: their
@@ -1670,37 +1667,6 @@ fn preview_chip(cell: CellId, pr: &PullRequest) -> Option<impl IntoElement> {
     )
 }
 
-/// A pane whose agent team has messages waiting: the team's mark and how many, in blue. It opens the
-/// team; the rest of the team (members, tasks) is in the pane's ⋯.
-fn team_unread_chip(cell: CellId, tab: TabId, team: &Team, cx: &mut Context<Workspace>) -> Option<impl IntoElement> {
-    let unread = team.unread();
-    (unread > 0).then(|| {
-        let s = if unread == 1 { "" } else { "s" };
-        let tip = format!("{unread} unread message{s} in the team: open it");
-        div()
-            .id(("team-chip", cell.key()))
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(len(space::SPACE_1))
-            .h(len(TAB_HEIGHT))
-            .px(len(space::SPACE_2))
-            .rounded(theme::corner(radius::RADIUS_SM))
-            .text_scale(text::META)
-            .font_weight(theme::name_weight())
-            .text_color(theme::word(color::BLUE))
-            .cursor_pointer()
-            .hover(|s| s.bg(theme::fill_hover()))
-            .child(chrome::icon("users", icon::SM, theme::color(color::BLUE)))
-            .child(unread.to_string())
-            .tooltip(crate::chrome::tip_saying(tip))
-            .on_click(cx.listener(move |this: &mut Workspace, _, window, cx| {
-                let title = this.teams.get(&tab).map(|team| team.name.clone()).unwrap_or_default();
-                crate::agents::team_view::open(cx.weak_entity(), tab, title, window, cx);
-            }))
-    })
-}
-
 /// This pane's worktree changes files another worktree also changes: they'll meet at merge time.
 /// Read-only: what to do about it is a decision, not a click.
 fn overlap_chip(cell: CellId, others: &[(PathBuf, Vec<String>)]) -> impl IntoElement {
@@ -1981,17 +1947,6 @@ impl Workspace {
             }
         })
         .detach();
-        // Agent teams message each other inside a pane without a hook for every message; their
-        // files are small, so every few seconds keeps the team chips current.
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(5)).await;
-                if this.update(cx, Workspace::refresh_teams).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
         // Servers start and stop without telling anyone. Reading them runs `ps`, `lsof` and
         // `docker ps` (which wakes Docker's VM), so every ten seconds: current enough for a chip.
         cx.spawn(async move |this, cx| {
@@ -2051,7 +2006,6 @@ impl Workspace {
             logging_in: HashMap::new(),
             just_logged_in: None,
             routine_tabs: HashMap::new(),
-            teams: HashMap::new(),
             also_in: Vec::new(),
             links: HashMap::new(),
             tracker: TrackerState::default(),
@@ -2532,43 +2486,6 @@ impl Workspace {
         self.save_session(cx);
     }
 
-    /// Reads the team each pane's session leads, off the main thread.
-    fn refresh_teams(&mut self, cx: &mut Context<Self>) {
-        if self.sessions.is_empty() && self.teams.is_empty() {
-            return;
-        }
-        // Agent teams are Claude Code's.
-        let sessions: Vec<(TabId, String)> = self
-            .sessions
-            .iter()
-            .filter(|(_, (agent, _))| *agent == Agent::Claude)
-            .map(|(tab, (_, id))| (*tab, id.clone()))
-            .collect();
-        cx.spawn(async move |this, cx| {
-            let teams = cx
-                .background_spawn(async move {
-                    let Some(home) = akyba_core::agents::prompts::claude_home() else { return HashMap::new() };
-                    sessions
-                        .into_iter()
-                        .filter_map(|(tab, session)| Some((tab, teams::for_session(&home, &session)?)))
-                        .collect::<HashMap<_, _>>()
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.teams != teams {
-                    this.teams = teams;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// The team a pane's session leads, as last read.
-    pub fn team(&self, tab: TabId) -> Option<&Team> {
-        self.teams.get(&tab)
-    }
-
     /// Brings a tab to the front and gives it the keyboard, showing its repo's grid if another shows.
     pub fn go_to_tab(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_remote(cx);
@@ -2614,8 +2531,7 @@ impl Workspace {
 
     /// What the pane's ⋯ menu says about its work before its actions, as the iPhone's does: the
     /// ticket, the pull request with its checks in words, the preview, review comments, shared
-    /// files, the team, the attempt, the same work in other repos, the servers and the checks run
-    /// here. Each opens what it names.
+    /// files, the attempt, the same work in other repos, the servers and the checks run here. Each opens what it names.
     fn work_facts(&self, cell: CellId, cx: &mut Context<Self>) -> Vec<menu::Fact> {
         let mut facts = Vec::new();
         let Some(tab) = self.layout.cell(cell).map(|cell| cell.active) else { return facts };
@@ -2671,7 +2587,7 @@ impl Workspace {
     }
 
     /// The facts about where a pane works, after its ticket and pull request: shared files, the
-    /// team, the attempt, linked repos, servers and the checks run here.
+    /// attempt, linked repos, servers and the checks run here.
     fn checkout_facts(&self, tab: TabId, cx: &mut Context<Self>) -> Vec<menu::Fact> {
         let mut facts = Vec::new();
         let checkout = self.checkouts.get(&tab);
@@ -2693,21 +2609,6 @@ impl Workspace {
                 )
                 .detail("May conflict at merge."),
             );
-        }
-        if let Some(team) = self.teams.get(&tab) {
-            let (done, all) = team.progress();
-            let mut words = format!("Team of {}", team.members.len());
-            if all > 0 {
-                let _ = write!(words, " · {done}/{all} tasks");
-            }
-            let unread = team.unread();
-            if unread > 0 {
-                let _ = write!(words, " · {unread} unread");
-            }
-            let (workspace, title) = (cx.weak_entity(), team.name.clone());
-            facts.push(menu::Fact::new(faint("users"), words).open(move |window, cx| {
-                crate::agents::team_view::open(workspace.clone(), tab, title.clone(), window, cx);
-            }));
         }
         if let Some((stem, number)) = checkout.and_then(|checkout| best_of::attempt_of(&checkout.branch)) {
             // Of the attempts open here: the highest number among them, as they're numbered from 1.

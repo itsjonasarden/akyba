@@ -76,7 +76,6 @@
 //!   login just landed.
 //! - `AKYBA_FAKE_GROUPS=Onboarding:1+4,Release 0.7:2` makes groups with those panes in them, and
 //!   `AKYBA_SHOW_GROUP=Onboarding` shows one; `AKYBA_FAKE_STATES` takes `shell` for a plain pane.
-//! - `AKYBA_TEAM=1` opens the first pane's agent team after 6 seconds.
 //! - `AKYBA_START_NAMED=fix-login` starts work by name, also in the other repos `AKYBA_ALSO_IN` names.
 //! - `AKYBA_UNDO_TURN=6` presses the first pane's "Undo the agent's last turn" after 6 seconds.
 //! - `AKYBA_ANSWER=allow|deny` answers the first pane's permission after 5 seconds
@@ -397,7 +396,6 @@ pub fn start(workspace: &Workspace, window: &mut Window, cx: &mut Context<Worksp
     rebind_from_env(workspace, cx);
     input_from_env(window, cx);
     run_command_from_env(window, cx);
-    team_from_env(window, cx);
     start_named_from_env(window, cx);
     press_from_env(cx);
     if std::env::var_os("AKYBA_TICKET_PICKER").is_some() {
@@ -676,24 +674,6 @@ fn start_named_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
             }
             let agent = crate::agents::agent_choice::current(cx);
             workspace.start_named(&name, Some(agent), window, cx);
-        });
-    })
-    .detach();
-}
-
-/// Opens the first pane's agent team after 6 seconds (`AKYBA_TEAM=1`).
-fn team_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
-    if std::env::var_os("AKYBA_TEAM").is_none() {
-        return;
-    }
-    cx.spawn_in(window, async move |workspace, cx| {
-        cx.background_executor().timer(Duration::from_secs(6)).await;
-        let _ = workspace.update_in(cx, |workspace, window, cx| {
-            let title = workspace.team(TabId(1)).map(|team| team.name.clone());
-            match title {
-                Some(title) => crate::agents::team_view::open(cx.weak_entity(), TabId(1), title, window, cx),
-                None => eprintln!("AKYBA_TEAM: the first pane leads no team"),
-            }
         });
     })
     .detach();

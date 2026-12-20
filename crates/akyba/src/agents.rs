@@ -15,5 +15,4 @@ pub mod routines_view;
 pub mod sessions_view;
 pub mod status_line;
 pub mod teach_view;
-pub mod team_view;
 pub mod usage;

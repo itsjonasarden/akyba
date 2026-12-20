@@ -225,9 +225,6 @@ impl Workspace {
             self.save_session(cx);
             self.remember_session_account(tab, cx);
         }
-        if matches!(call.event(), "SessionStart" | "TaskCreated" | "TaskCompleted" | "TeammateIdle") {
-            self.refresh_teams(cx);
-        }
         match waiting::from_hook(call.event(), &call.input) {
             Some(Some(waiting)) => {
                 let blocked = view.read(cx).state == AgentState::NeedsYou;
@@ -797,7 +794,6 @@ impl Workspace {
                 crate::agents::routines_view::tidy(dir, base, cx);
             }
         }
-        self.teams.remove(&tab);
         self.links.remove(&tab);
         self.pull_requests.remove(&tab);
         self.servers.remove(&tab);
@@ -1138,7 +1134,7 @@ impl Workspace {
     }
 
     /// The work's chips, as on the iPhone: its ticket on the left, then its last turn and the marks
-    /// that need you (shared files, a team's unread), then the pull request, the preview and the
+    /// that need you (shared files), then the pull request, the preview and the
     /// review comments. Everything else about the work is in the pane's ⋯.
     pub(super) fn work_chips(&self, chips: gpui_kit::Div, cell: &Cell, cx: &mut Context<Self>) -> gpui_kit::Div {
         let cell_id = cell.id;
@@ -1153,7 +1149,6 @@ impl Workspace {
                     .and_then(|checkout| self.overlaps.get(&checkout.root))
                     .map(|others| overlap_chip(cell_id, others)),
             )
-            .children(self.teams.get(&tab).and_then(|team| team_unread_chip(cell_id, tab, team, cx)))
             .children(self.pull_request_of(tab).map(|pr| {
                 let which = OpenMenu::PullRequest(cell_id);
                 let chip = pull_request_chip(cell_id, pr, self.open_menu == Some(which))
