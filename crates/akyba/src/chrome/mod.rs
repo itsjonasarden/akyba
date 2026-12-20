@@ -19,6 +19,7 @@ pub use blocks::choice::{Choice, choice, dropdown_list, dropdown_list_sized, fie
 pub use blocks::dialog::{confirm, dialog, open_dialog_at, question};
 pub use blocks::empty::empty_grid;
 pub use blocks::pane::edge_glow;
+pub use blocks::section::{heading, heading_under_line};
 pub use blocks::sidebar::{
     group_list, group_list_height, section_header, sidebar, sidebar_header, sidebar_header_tagged,
 };

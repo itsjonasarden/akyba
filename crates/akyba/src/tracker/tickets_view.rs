@@ -96,13 +96,7 @@ impl TicketsView {
                     .flex()
                     .flex_col()
                     .gap(len(space::SPACE_1))
-                    .child(
-                        div()
-                            .text_scale(text::MICRO)
-                            .font_weight(theme::name_weight())
-                            .text_color(theme::color(color::INK_FAINT))
-                            .child(title.to_uppercase()),
-                    )
+                    .child(chrome::heading(title, None).p_0())
                     .child(div().flex().flex_wrap().gap(len(space::SPACE_1)).children(chips))
             })
         };
@@ -348,18 +342,7 @@ impl TicketsView {
             // The status a level above its issues, as the sidebar's Groups heads its rows: its
             // name in capitals, muted and medium, its count fainter.
             list = list.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(len(space::SPACE_2))
-                    .pt(len(space::SPACE_3))
-                    .pb(len(space::SPACE_1))
-                    .px(chrome::card_row_inset(space::SPACE_2))
-                    .text_scale(text::MICRO)
-                    .font_weight(theme::name_weight())
-                    .text_color(theme::color(color::INK_MUTED))
-                    .child(status.to_uppercase())
-                    .child(div().text_color(theme::color(color::INK_FAINT)).child(group.len().to_string())),
+                chrome::heading(status.to_owned(), Some(group.len())).px(chrome::card_row_inset(space::SPACE_2)),
             );
             for ticket in group {
                 list = list.child(Self::render_ticket(ticket, running.contains(ticket.key()), state_name, cx));

@@ -47,7 +47,7 @@ pub fn open(
         let mut list =
             div().id("context").flex().flex_col().gap(len(space::SPACE_1)).max_h(px(600.)).overflow_y_scroll();
         if !repeats.is_empty() {
-            list = list.child(heading("Said in more than one place"));
+            list = list.child(chrome::heading("Said in more than one place", None));
             for (index, repeat) in repeats.iter().enumerate() {
                 list = list.child(repeat_row(&workspace, index, repeat, &checkout));
             }
@@ -59,7 +59,7 @@ pub fn open(
             if of_kind.is_empty() {
                 continue;
             }
-            list = list.child(heading(kind.heading()));
+            list = list.child(chrome::heading(kind.heading(), None));
             for (index, source) in of_kind.into_iter().enumerate() {
                 list = list.child(source_row(&workspace, (kind, index), source));
             }
@@ -74,17 +74,6 @@ pub fn open(
         }
         chrome::dialog(dialog, "What the agent is told", akyba_design::size::DIALOG_LARGE, list)
     });
-}
-
-fn heading(text: &str) -> impl IntoElement {
-    div()
-        .pt(len(space::SPACE_3))
-        .pb(len(space::SPACE_1))
-        .px(len(space::SPACE_2))
-        .text_scale(text::MICRO)
-        .font_weight(theme::name_weight())
-        .text_color(theme::color(color::INK_FAINT))
-        .child(text.to_uppercase())
 }
 
 /// Opens a file in the editor, at a line, and closes the list.

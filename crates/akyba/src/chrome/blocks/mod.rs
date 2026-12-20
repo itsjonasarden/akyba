@@ -5,5 +5,6 @@ pub mod choice;
 pub mod dialog;
 pub mod empty;
 pub mod pane;
+pub mod section;
 pub mod sidebar;
 pub mod steps;

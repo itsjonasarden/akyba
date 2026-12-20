@@ -239,3 +239,18 @@ fn fields_have_no_outline_when_focused() {
         .collect();
     assert!(found.is_empty(), "write `chrome::input` or `chrome::text_area`:\n{}", found.join("\n"));
 }
+
+#[test]
+fn one_small_heading() {
+    // A part of a list is headed by `chrome::heading`: one size, one grey, one spacing. A view
+    // that writes capitals itself in the heading's size is drawing its own.
+    let lines = lines();
+    let found: Vec<String> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, (file, _, line))| !in_chrome(file) && line.contains(".to_uppercase()"))
+        .filter(|(at, _)| lines[at.saturating_sub(6)..*at].iter().any(|(_, _, line)| line.contains("text::MICRO")))
+        .map(|(_, (file, number, line))| format!("{file}:{number}: {}", line.trim()))
+        .collect();
+    assert!(found.is_empty(), "write `chrome::heading`:\n{}", found.join("\n"));
+}

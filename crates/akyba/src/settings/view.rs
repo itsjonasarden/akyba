@@ -1811,13 +1811,10 @@ impl SettingsView {
 
 /// A small heading over a group of rows: a section's name in search, a shortcut group.
 fn heading(text: &str, first: bool) -> impl IntoElement {
-    div()
-        .pt(len(if first { space::SPACE_1 } else { space::SPACE_4 }))
-        .pb(len(space::SPACE_1))
-        .text_scale(text::MICRO)
-        .font_weight(theme::name_weight())
-        .text_color(theme::color(color::INK_FAINT))
-        .child(text.to_uppercase())
+    // Settings' rows start at the content's edge, so its headings do too.
+    let heading =
+        if first { chrome::heading_under_line(text.to_owned(), None) } else { chrome::heading(text.to_owned(), None) };
+    heading.px_0()
 }
 
 type Content = gpui_kit::Stateful<gpui_kit::Div>;
