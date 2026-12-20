@@ -176,6 +176,38 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
+/// How far apart two readings' resets can be and still be of one window: the status line's are
+/// whole seconds, `/usage`'s carry a fraction, and a window's end can drift by a little.
+const SAME_WINDOW: i64 = 3600;
+
+/// An account's limits after `reading`, given what was known before. Every Claude Code session
+/// hands on the limits from its own last reply, so a session idle for hours reports an old figure
+/// as if it were new, and readings can't be ordered by when they arrive. Within one window a
+/// limit's use only grows, so the higher figure is the newer; a later window replaces an earlier
+/// one; and a limit the reading doesn't name (the status line has no model's week, and sometimes no
+/// session) stays as it was until its window ends.
+pub fn merged(previous: &[Limit], reading: &[Limit], now: i64) -> Vec<Limit> {
+    let open = |limit: &Limit| limit.resets_at.is_some_and(|at| at > now);
+    let mut limits: Vec<Limit> = reading
+        .iter()
+        .map(|new| match previous.iter().find(|old| old.label == new.label) {
+            Some(old) if same_window(old, new) => Limit { percent: old.percent.max(new.percent), ..new.clone() },
+            // A window already over, from a session that has slept through its end.
+            Some(old) if !open(new) && open(old) => old.clone(),
+            _ => new.clone(),
+        })
+        .collect();
+    let kept: Vec<Limit> =
+        previous.iter().filter(|old| open(old) && !reading.iter().any(|new| new.label == old.label)).cloned().collect();
+    limits.extend(kept);
+    limits
+}
+
+/// Whether two readings of a limit are of the same window.
+fn same_window(one: &Limit, other: &Limit) -> bool {
+    matches!((one.resets_at, other.resets_at), (Some(a), Some(b)) if a.abs_diff(b) < SAME_WINDOW.unsigned_abs())
+}
+
 /// How near a plan is to one of its limits. It decides the limit's colour wherever Akyba shows it
 /// (the status bar's item, the plan cards' meters, a linked Mac's plans), so they never disagree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,6 +256,42 @@ mod tests {
     use super::*;
 
     const ANSWER: &str = r#"{"type":"control_response","response":{"subtype":"success","request_id":"akyba-usage","response":{"rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":8,"resets_at":"2026-10-19T11:40:00.492029+00:00"},"seven_day":{"utilization":11,"resets_at":"2026-10-25T13:00:00+00:00"},"limits":[{"kind":"session","percent":8,"resets_at":"2026-10-19T11:40:00.492029+00:00","scope":null},{"kind":"weekly_all","percent":11,"resets_at":"2026-10-25T13:00:00.492055+00:00","scope":null},{"kind":"weekly_scoped","percent":0,"resets_at":"2026-10-25T13:00:00+00:00","scope":{"model":{"id":null,"display_name":"Fable"},"surface":null}}]}}}}"#;
+
+    fn limit(label: &str, percent: f64, resets_at: i64) -> Limit {
+        Limit { label: label.to_owned(), percent, resets_at: Some(resets_at) }
+    }
+
+    fn shown(limits: &[Limit]) -> Vec<(&str, f64)> {
+        limits.iter().map(|limit| (limit.label.as_str(), limit.percent)).collect()
+    }
+
+    #[test]
+    fn an_idle_sessions_old_figure_never_pulls_the_week_back() {
+        // Made-up readings of one account as they arrive a minute apart: a working session's, then
+        // one idle since the morning that redraws its status line with its last reply's figure.
+        const NOW: i64 = 1_800_000_000;
+        let week_ends = NOW + 5 * 86_400;
+        let working = [limit("Session", 40., NOW + 3600), limit("Week", 97., week_ends)];
+        let idle = [limit("Week", 64., week_ends)];
+        let after_both = merged(&merged(&[], &working, NOW), &idle, NOW + 60);
+        assert_eq!(shown(&after_both), [("Week", 97.), ("Session", 40.)], "the higher of one window is the newer");
+        // `/usage` names the model's week and reads the same week to the second's fraction.
+        let asked = [limit("Week", 98., week_ends + 1), limit("Fable", 12., week_ends)];
+        assert_eq!(shown(&merged(&after_both, &asked, NOW + 120)), [("Week", 98.), ("Fable", 12.), ("Session", 40.)]);
+    }
+
+    #[test]
+    fn a_new_window_starts_again_and_an_ended_one_is_dropped() {
+        const NOW: i64 = 1_800_000_000;
+        let before = [limit("Session", 90., NOW + 60), limit("Week", 80., NOW + 86_400)];
+        let new_session = [limit("Session", 3., NOW + 5 * 3600)];
+        assert_eq!(shown(&merged(&before, &new_session, NOW)), [("Session", 3.), ("Week", 80.)]);
+        // A session asleep since before the session window ended still hands on the old one.
+        let slept = [limit("Session", 95., NOW - 60)];
+        assert_eq!(shown(&merged(&new_session, &slept, NOW)), [("Session", 3.)]);
+        // Once a window ends, a figure nobody repeats isn't kept.
+        assert_eq!(shown(&merged(&before, &[], NOW + 120)), [("Week", 80.)]);
+    }
 
     #[test]
     fn a_limit_is_near_from_80_and_critical_from_95() {

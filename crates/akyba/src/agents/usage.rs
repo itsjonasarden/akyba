@@ -319,7 +319,8 @@ fn read(now: bool, directly: bool, cx: &mut App) {
             }
             let main = |agent| (agent, akyba_core::agents::accounts::MAIN.to_owned());
             if let Some((limits, at)) = claude {
-                usage.limits = limits;
+                usage.limits =
+                    limits.map(|limits| usage::merged(usage.limits.as_deref().unwrap_or_default(), &limits, began));
                 usage.read.insert(main(Agent::Claude), at);
             }
             usage.read.insert(main(Agent::Codex), began);
@@ -331,6 +332,14 @@ fn read(now: bool, directly: bool, cx: &mut App) {
             for (account, limits) in others {
                 if let Some((limits, at)) = limits {
                     usage.read.insert(account.clone(), at);
+                    // Claude's readings come from many sessions in no order: see `usage::merged`.
+                    let limits = match account.0 {
+                        Agent::Claude => limits.map(|limits| {
+                            let before = usage.accounts.get(&account).cloned().flatten().unwrap_or_default();
+                            usage::merged(&before, &limits, began)
+                        }),
+                        _ => limits,
+                    };
                     usage.accounts.insert(account, limits);
                 }
             }

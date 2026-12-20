@@ -59,6 +59,18 @@ pub fn plan_limits(input: &Value) -> Vec<Limit> {
         .collect()
 }
 
+/// Limits as Claude Code hands them to the status line, so what's kept of them reads as they do:
+/// the session and the week, the others left out.
+pub fn rate_limits(limits: &[Limit]) -> Value {
+    let mut windows = serde_json::Map::new();
+    for (key, label) in [("five_hour", "Session"), ("seven_day", "Week")] {
+        if let Some(limit) = limits.iter().find(|limit| limit.label == label) {
+            windows.insert(key.to_owned(), json!({ "used_percentage": limit.percent, "resets_at": limit.resets_at }));
+        }
+    }
+    Value::Object(windows)
+}
+
 /// A meter of `width` cells, filled to `percent`: blue on a dim track.
 fn bar(percent: f64, width: usize) -> String {
     #[expect(
@@ -237,6 +249,7 @@ mod tests {
             limits.iter().map(|limit| (limit.label.as_str(), limit.percent, limit.resets_at)).collect();
         assert_eq!(read, [("Session", 11.0, Some(1_792_670_400)), ("Week", 53.0, Some(1_792_929_600))]);
         assert_eq!(plan_limits(&json!({ "model": { "display_name": "Fable 5.1" } })), Vec::<Limit>::new());
+        assert_eq!(plan_limits(&json!({ "rate_limits": rate_limits(&limits) })), limits, "kept as handed");
     }
 
     #[test]

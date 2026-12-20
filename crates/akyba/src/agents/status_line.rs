@@ -75,15 +75,29 @@ fn plan_limits_path(folder: Option<&Path>) -> Option<PathBuf> {
 
 /// Keeps the plan's limits this session was handed, with when, for the usage card: they cost
 /// Anthropic no request, where asking Claude Code for them does, and is refused when done too
-/// often.
+/// often. Every session on the account writes here, an idle one with its last reply's figures, so
+/// what it hands on is merged with what's kept rather than written over it.
 fn remember_plan_limits(input: &Value, now: u64) {
-    let Some(rate_limits) = input.get("rate_limits").filter(|_| !status_line::plan_limits(input).is_empty()) else {
+    let handed = status_line::plan_limits(input);
+    if handed.is_empty() {
         return;
-    };
+    }
     let folder = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
     let main = std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".claude"));
-    if let Some(path) = plan_limits_path(folder.as_deref().filter(|folder| Some(*folder) != main.as_deref())) {
-        let _ = std::fs::write(path, serde_json::json!({ "at": now, "rate_limits": rate_limits }).to_string());
+    let Some(path) = plan_limits_path(folder.as_deref().filter(|folder| Some(*folder) != main.as_deref())) else {
+        return;
+    };
+    let kept = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .map(|saved| status_line::plan_limits(&saved))
+        .unwrap_or_default();
+    let limits = akyba_core::agents::usage::merged(&kept, &handed, i64::try_from(now).unwrap_or(i64::MAX));
+    let saved = serde_json::json!({ "at": now, "rate_limits": status_line::rate_limits(&limits) });
+    // Written whole to a neighbour first: several sessions' lines are drawn at once.
+    let partial = path.with_extension(format!("json.{}", std::process::id()));
+    if std::fs::write(&partial, saved.to_string()).is_ok() {
+        let _ = std::fs::rename(&partial, &path);
     }
 }
 
