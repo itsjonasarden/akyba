@@ -119,7 +119,9 @@ fn dialog_frame(
         .p(len(space::SPACE_5))
         // What hangs in it (a dropdown's list) stays inside it: its edges noted before its content.
         .child(crate::shell::menu::frame_start())
-        .child(surface(line::control(), dialog_surface(), 1.))
+        // The card's dimmer edge, not a control's: a dialog is a card that floats, and its own
+        // buttons and fields are what should stand out in it.
+        .child(surface(line::card(), dialog_surface(), 1.))
         // The title in the title size at its own weight (350), 16 above what the dialog holds: the
         // frame's gap and as much again under the title's row.
         .child(
