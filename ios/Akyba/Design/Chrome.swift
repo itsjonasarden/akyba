@@ -501,7 +501,8 @@ struct SectionLabel: View {
     }
 }
 
-/// A screen with one thing to say: a picture, a headline, a line, and what to do.
+/// A screen with one thing to say, as the playground's empty screen: a picture, the headline in
+/// Light, a line in the second grey, and what to do, everything 16 apart.
 struct Message<Actions: View>: View {
     @Environment(\.theme) private var theme
     var icon: String?
@@ -522,7 +523,7 @@ struct Message<Actions: View>: View {
     }
 
     private var message: some View {
-        VStack(spacing: Spacing.iconGap) {
+        VStack(spacing: Spacing.edge) {
             Group {
                 if mark {
                     AkybaMark(size: IconSize.picture)
@@ -531,7 +532,6 @@ struct Message<Actions: View>: View {
                 }
             }
             .foregroundStyle(tint ?? theme.palette.ink.color)
-            .padding(.bottom, Spacing.iconGap)
 
             Text(title)
                 .textStyle(.headline)
@@ -547,7 +547,6 @@ struct Message<Actions: View>: View {
             VStack(spacing: Spacing.between) { actions }
                 .frame(minWidth: 220)
                 .fixedSize()
-                .padding(.top, Spacing.edge)
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, Spacing.message)

@@ -149,4 +149,4 @@ Every value comes from measuring Oxanium itself, drawn at 2× in headless Chrome
 | micro      | 10   | 400    | 0              | 16, one line  |
 | badge      | 8    | 400    | 0              | 14, its badge |
 
-The key words of a headline take their own weight's display spacing (500: −0.035em). The iPhone, at the playground's weights: headline 22/28 in 450, title 19/24 in 350, name 16/20 in 450, body 15/24 and secondary 13/20 in 350, label 12/16 in 450 capitals at 0.05em; its buttons are all 400. The website uses the same weights and spacing, on its own sizes: headings 500 at −0.035em, buttons 450, text and links 400.
+The key words of a headline take their own weight's display spacing (500: −0.035em). The iPhone, at the playground's weights: headline 26/32 in 300 (the Mac's), title 19/24 in 350, name 16/20 in 450, body 15/24 and secondary 13/20 in 350, label 12/16 in 450 capitals at 0.05em; its buttons are all 400. The website uses the same weights and spacing, on its own sizes: headings 500 at −0.035em, buttons 450, text and links 400.

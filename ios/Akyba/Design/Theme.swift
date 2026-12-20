@@ -190,12 +190,12 @@ enum TextStyle {
     case secondary
     /// A group's label, in capitals: 12, at 450.
     case label
-    /// A screen's one message: 22, at 450.
+    /// A screen's one message: the Mac's headline, 26 in Light.
     case headline
 
     var size: CGFloat {
         switch self {
-        case .headline: 22
+        case .headline: 26
         case .title: 19
         case .name: 16
         case .body: 15
@@ -208,7 +208,7 @@ enum TextStyle {
     /// to Oxanium's x-height, wider for running text than for names and titles.
     var lineHeight: CGFloat {
         switch self {
-        case .headline: 28
+        case .headline: 32
         case .title: 24
         case .name: 20
         case .body: 24
@@ -219,7 +219,8 @@ enum TextStyle {
 
     var weight: Int {
         switch self {
-        case .headline, .name, .label: 450
+        case .headline: 300
+        case .name, .label: 450
         case .title, .body, .secondary: 350
         }
     }
