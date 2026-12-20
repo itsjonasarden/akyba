@@ -15,6 +15,7 @@ mod blocks;
 mod layout;
 mod primitives;
 
+pub use blocks::ask::{ask_answer, ask_bar, ask_card};
 pub use blocks::choice::{Choice, choice, dropdown_list, dropdown_list_sized, field_list};
 pub use blocks::dialog::{confirm, dialog, open_dialog_at, question};
 pub use blocks::dialog_list::{dialog_list, dialog_row, two_line_row};

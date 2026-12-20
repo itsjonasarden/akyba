@@ -3,13 +3,13 @@
 //! of its last words, a failure. An agent that offers answers can be answered from here, with its own
 //! answers in its own words and order (as on the iPhone): Akyba types the answer's key in the pane,
 //! so the pane stays the truth. An answer that says no also goes to the pane, to say why. Without
-//! answers on its screen, a permission falls back to Deny and Allow.
+//! answers on its screen, a permission falls back to Yes and No.
 
 use akyba_core::agents::choices::Choice;
 use akyba_core::agents::state::AgentState;
 use akyba_core::agents::waiting::Waiting;
 use akyba_core::grid::layout::TabId;
-use akyba_design::{color, radius, space};
+use akyba_design::{color, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
     App, InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
@@ -68,7 +68,7 @@ pub fn open(workspace: WeakEntity<Workspace>, window: &mut Window, cx: &mut App)
                 .into_any_element()
         } else {
             let mut list =
-                div().id("waiting").flex().flex_col().gap(len(space::SPACE_1)).max_h(px(520.)).overflow_y_scroll();
+                chrome::dialog_list(div().id("waiting").flex().flex_col().max_h(px(520.)).overflow_y_scroll());
             for row in rows {
                 list = list.child(render_row(&workspace, row));
             }
@@ -78,11 +78,13 @@ pub fn open(workspace: WeakEntity<Workspace>, window: &mut Window, cx: &mut App)
     });
 }
 
+/// An agent that waits: a two-line row (its state's square, its name, what it said · where), which
+/// goes to its pane; what it asks is the conversation's question card under the row, lined up with
+/// the name.
 fn render_row(workspace: &WeakEntity<Workspace>, row: Row) -> impl IntoElement {
     let at = row.at.clone();
     let number = at.number();
-    // The square says the state; words only for what it can't (which tool, a question), and the
-    // detail says the rest (the command, the last words, why it failed).
+    // The square says the state; words only for what it can't (which tool, a question).
     let (what, detail) = match &row.waiting {
         Some(Waiting::Permission { tool, detail }) => (Some(format!("Asks to use {tool}")), Some(detail.clone())),
         Some(Waiting::Question(question)) => (Some("Asks you".to_owned()), Some(question.clone())),
@@ -91,108 +93,75 @@ fn render_row(workspace: &WeakEntity<Workspace>, row: Row) -> impl IntoElement {
         None => (None, None),
     };
     let asks_permission = matches!(row.waiting, Some(Waiting::Permission { .. })) && row.state == AgentState::NeedsYou;
-    // Deny and Allow only when the agent's own answers can't be read off its screen.
+    // Allow and Deny only when the agent's own answers can't be read off its screen.
     let fallback = asks_permission && row.choices.is_empty();
-    let answers = answers(workspace, &at, &row.choices);
-    let button = |id: &'static str, label: &'static str, primary: bool, act: Act| {
-        let (workspace, at) = (workspace.clone(), at.clone());
-        chrome::button((id, number), label, primary).on_click(move |_, window, cx| {
-            let _ = workspace.update(cx, |workspace, cx| match act {
-                Act::Allow => workspace.answer_at(&at, true, cx),
-                Act::Deny => workspace.answer_at(&at, false, cx),
-                Act::Go => {
-                    workspace.go_to(&at, window, cx);
-                    window.close_dialog(cx);
-                }
-            });
-        })
-    };
-    let line = div()
+    let name = div()
         .flex()
-        .items_center()
-        .gap(len(space::SPACE_3))
-        .child(crate::chrome::state_mark(row.state))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .gap(len(space::SPACE_0))
-                .child(
-                    div()
-                        .flex()
-                        .gap(len(space::SPACE_2))
-                        .text_scale(text::BODY)
-                        // Tight to the lines under it: the body's own line height left a gap that
-                        // split the name from where it works.
-                        .line_height(px(text::LABEL.line_height))
-                        .child(div().font_weight(theme::name_weight()).text_color(chrome::row_name()).child(row.name))
-                        .children(what.map(|what| div().text_color(theme::color(color::INK_MUTED)).child(what))),
-                )
-                .children(detail.map(|detail| {
-                    div()
-                        .font_family(if asks_permission { akyba_design::font::MONO } else { akyba_design::look().sans })
-                        .text_scale(text::META)
-                        .line_height(px(text::MICRO.line_height))
-                        .text_color(theme::color(color::INK))
-                        .truncate()
-                        .child(detail)
-                }))
-                .child(
-                    div()
-                        .text_scale(text::META)
-                        .line_height(px(text::MICRO.line_height))
-                        .text_color(theme::color(color::INK_FAINT))
-                        .truncate()
-                        .child(row.place),
-                ),
-        )
-        .children(fallback.then(|| button("waiting-deny", "Deny", false, Act::Deny)))
-        .children(fallback.then(|| button("waiting-allow", "Allow", true, Act::Allow)))
-        .child(button("waiting-go", "Go to pane", false, Act::Go));
-    div()
-        .flex()
-        .flex_col()
         .gap(len(space::SPACE_2))
-        .px(len(space::SPACE_3))
-        .py(len(space::SPACE_2))
-        .rounded(theme::corner(radius::RADIUS_SM))
-        .bg(theme::fill_control())
-        .child(line)
-        .children(answers)
-}
-
-/// The agent's own answers, numbered as it numbers them, one under another. None looks chosen. An
-/// answer that says no ("No, and tell Claude what to do differently") is typed and then goes to the
-/// pane, where you say why.
-fn answers(workspace: &WeakEntity<Workspace>, at: &At, choices: &[Choice]) -> Option<impl IntoElement> {
-    if choices.is_empty() {
-        return None;
-    }
-    let mut list = div().flex().flex_col().items_start().gap(len(space::SPACE_1)).pl(len(space::SPACE_5));
-    for (index, choice) in choices.iter().enumerate() {
+        .child(div().font_weight(theme::name_weight()).text_color(chrome::row_name()).child(row.name))
+        .children(what.clone().map(|what| div().text_color(theme::color(color::INK_MUTED)).child(what)));
+    let line =
+        [detail.clone().unwrap_or_default(), row.place].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>();
+    let detail_line = div().min_w_0().truncate().child(line.join(" · "));
+    let go = {
+        let (workspace, at) = (workspace.clone(), at.clone());
+        move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+            let _ = workspace.update(cx, |workspace, cx| workspace.go_to(&at, window, cx));
+            window.close_dialog(cx);
+        }
+    };
+    let head = chrome::two_line_row(
+        ("waiting", number),
+        Some(chrome::state_mark(row.state).into_any_element()),
+        name,
+        detail_line,
+    )
+    .cursor_pointer()
+    .hover(|s| s.bg(theme::fill_hover()))
+    .on_click(go);
+    let mut answers: Vec<gpui_kit::AnyElement> = Vec::new();
+    for (index, choice) in row.choices.iter().enumerate() {
         let (workspace, key, at) = (workspace.clone(), choice.key.clone(), at.clone());
+        // An answer that says no ("No, and tell Claude what to do differently") is typed and then
+        // goes to the pane, where you say why.
         let says_no = choice.label.to_lowercase().starts_with("no");
-        let id = gpui_kit::SharedString::from(format!("waiting-answer-{}-{index}", at.number()));
-        list = list.child(chrome::button(id, format!("{}. {}", index + 1, choice.label), false).on_click(
-            move |_, window, cx| {
-                let _ = workspace.update(cx, |workspace, cx| {
-                    workspace.choose_at(&at, &key, cx);
-                    if says_no {
-                        workspace.go_to(&at, window, cx);
-                        window.close_dialog(cx);
-                    }
-                });
-            },
-        ));
+        let id = gpui_kit::SharedString::from(format!("waiting-answer-{number}-{index}"));
+        answers.push(
+            chrome::ask_answer(id, format!("{}. {}", index + 1, choice.label))
+                .on_click(move |_, window, cx| {
+                    let _ = workspace.update(cx, |workspace, cx| {
+                        workspace.choose_at(&at, &key, cx);
+                        if says_no {
+                            workspace.go_to(&at, window, cx);
+                            window.close_dialog(cx);
+                        }
+                    });
+                })
+                .into_any_element(),
+        );
     }
-    Some(list)
-}
-
-#[derive(Clone, Copy)]
-enum Act {
-    Allow,
-    Deny,
-    Go,
+    if fallback {
+        for (label, allow) in [("Yes", true), ("No", false)] {
+            let (workspace, at) = (workspace.clone(), at.clone());
+            let id = gpui_kit::SharedString::from(format!("waiting-{label}-{number}"));
+            answers.push(
+                chrome::ask_answer(id, label)
+                    .on_click(move |_, _, cx| {
+                        let _ = workspace.update(cx, |workspace, cx| workspace.answer_at(&at, allow, cx));
+                    })
+                    .into_any_element(),
+            );
+        }
+    }
+    let card = (!answers.is_empty()).then(|| {
+        let asked = what.unwrap_or_else(|| "It asks".to_owned());
+        let asked = detail.filter(|_| !asks_permission).unwrap_or(asked);
+        // Under the row, lined up with the name: past the square and its gap.
+        div()
+            .pl(len(space::SPACE_5) + px(akyba_design::size::DOT_LARGE) + len(space::SPACE_3))
+            .pr(len(space::SPACE_5))
+            .pb(len(space::SPACE_3))
+            .child(chrome::ask_card(asked, answers))
+    });
+    div().flex().flex_col().child(head).children(card)
 }

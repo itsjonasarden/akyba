@@ -1146,7 +1146,7 @@ impl ConversationView {
                         .flex()
                         .flex_col()
                         .pb(len(space::SPACE_1))
-                        .child(asked(text))
+                        .child(chrome::ask_bar(text))
                         .child(yes)
                         .child(no)
                         .into_any_element(),
@@ -1157,7 +1157,7 @@ impl ConversationView {
                 div()
                     .flex()
                     .flex_col()
-                    .child(asked(text))
+                    .child(chrome::ask_bar(text))
                     .child(said("Answer in the message box below.").p(len(space::SPACE_3)))
                     .into_any_element(),
             ),
@@ -1174,7 +1174,7 @@ impl ConversationView {
                         .flex()
                         .flex_col()
                         .items_start()
-                        .child(asked(words).w_full())
+                        .child(chrome::ask_bar(words).w_full())
                         .child(div().p(len(space::SPACE_3)).child(again))
                         .into_any_element(),
                 )
@@ -1213,7 +1213,7 @@ impl ConversationView {
             .flex_col()
             // 4 under the last answer, inside the card's edge.
             .pb(len(space::SPACE_1))
-            .when(!text.is_empty(), |column| column.child(asked(text.to_owned())))
+            .when(!text.is_empty(), |column| column.child(chrome::ask_bar(text.to_owned())))
             .child(rows)
             .into_any_element()
     }
@@ -1404,23 +1404,6 @@ fn folded_screen(first: &str) -> AnyElement {
                 .child(first.to_owned()),
         )
         .into_any_element()
-}
-
-/// What's asked: a bar across the card, as tall as a table's header, with a line under it, its
-/// words in ink at the weight of running text and 8 in, like the answers' under it.
-fn asked(words: String) -> gpui_kit::Div {
-    div()
-        .flex()
-        .items_center()
-        .min_h(px(akyba_design::size::BAR))
-        .px(len(space::SPACE_3))
-        .py(len(space::SPACE_2))
-        .border_b_1()
-        .border_color(chrome::line::inside())
-        .text_scale(text::LABEL)
-        .font_weight(theme::text_weight())
-        .text_color(theme::color(color::INK))
-        .child(words)
 }
 
 fn said(words: &'static str) -> gpui_kit::Div {
