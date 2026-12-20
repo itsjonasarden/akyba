@@ -122,7 +122,7 @@ fn release_notes(version: &str) -> Vec<whats_new::Section> {
 fn note_line(line: &whats_new::Line) -> gpui_kit::AnyElement {
     let strong = gpui_kit::HighlightStyle {
         color: Some(theme::color(color::INK)),
-        font_weight: Some(theme::weight(text::SUBTITLE)),
+        font_weight: Some(theme::name_weight()),
         ..Default::default()
     };
     let words = gpui_kit::StyledText::new(line.words.clone())
@@ -130,27 +130,27 @@ fn note_line(line: &whats_new::Line) -> gpui_kit::AnyElement {
     div()
         .flex()
         .items_start()
-        .gap(len(space::SPACE_2))
-        .text_scale(text::BODY)
-        .text_color(theme::color(color::INK_BODY))
+        .gap(len(space::SPACE_3))
+        .py(len(space::SPACE_0))
+        .text_scale(text::LABEL)
+        .line_height(px(18.)) // off-scale: notes read as prose, a little more open than a list
+        .text_color(theme::color(color::INK_MUTED))
         .when(line.item, |row| row.child(div().flex_none().text_color(theme::color(color::INK_FAINT)).child("·")))
         .child(div().flex_1().min_w_0().child(words))
         .into_any_element()
 }
 
-/// A part of the notes: its heading, then its lines.
-fn note_section(section: &whats_new::Section) -> gpui_kit::AnyElement {
+/// A part of the notes: its small heading (none above the first's), then its lines.
+fn note_section((index, section): (usize, &whats_new::Section)) -> gpui_kit::AnyElement {
     div()
         .flex()
         .flex_col()
-        .gap(len(space::SPACE_2))
-        .children(section.title.clone().map(|title| {
-            div()
-                .text_scale(text::SUBTITLE)
-                .font_weight(theme::weight(text::SUBTITLE))
-                .text_color(theme::color(color::INK))
-                .child(title)
-        }))
+        .children(
+            section
+                .title
+                .clone()
+                .map(|title| chrome::heading(title, None).px_0().when(index == 0, gpui_kit::Styled::pt_0)),
+        )
         .children(section.lines.iter().map(note_line))
         .into_any_element()
 }
@@ -176,20 +176,19 @@ impl Render for WhatsNew {
                 .id("whats-new-lines")
                 .flex()
                 .flex_col()
-                .gap(len(space::SPACE_5))
                 .max_h(chrome::dialog_room(window, px(480.)))
                 .overflow_y_scroll()
-                .children(sections.iter().map(note_section))
+                .children(sections.iter().enumerate().map(note_section))
                 .into_any_element(),
         };
         div()
             .flex()
             .flex_col()
-            .gap(len(space::SPACE_4))
+            .gap(len(space::SPACE_3))
             .child(
                 div()
                     .text_scale(text::META)
-                    .text_color(theme::color(color::INK_FAINT))
+                    .text_color(theme::color(color::INK_MUTED))
                     .child(format!("Akyba {VERSION}")),
             )
             .child(body)
