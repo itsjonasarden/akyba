@@ -1057,7 +1057,8 @@ impl ConversationView {
             .id(gpui_kit::ElementId::Name(format!("step-{}", turn.id).into()))
             .flex()
             .items_center()
-            .gap(len(space::SPACE_2))
+            // Icon to words is 8, in every row.
+            .gap(len(space::SPACE_3))
             .min_w_0()
             .when(has_more, |line| {
                 line.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
@@ -1091,7 +1092,7 @@ impl ConversationView {
                     .child(mono(format!("−{removed}"), color::TERM_RED))
             }));
         let mut step = div().flex().flex_col().gap(len(space::SPACE_1)).child(line).children(
-            self.render_pictures(&turn.images, cx).map(|row| div().pl(px(icon::SM + space::SPACE_2)).child(row)),
+            self.render_pictures(&turn.images, cx).map(|row| div().pl(px(icon::SM + space::SPACE_3)).child(row)),
         );
         if expanded && let Some(call) = call {
             if !call.diff.is_empty() {
@@ -1399,7 +1400,7 @@ fn folded_screen(first: &str) -> AnyElement {
     div()
         .flex()
         .items_center()
-        .gap(len(space::SPACE_2))
+        .gap(len(space::SPACE_3))
         .min_w_0()
         .child(chrome::icon("square-terminal", icon::SM, theme::color(color::INK_FAINT)))
         .child(
