@@ -1780,6 +1780,9 @@ impl GridGeometry {
 const PANE_FRAME: f32 = 28.;
 /// Frames of a glide, at about 60 a second.
 const GLIDE_STEPS: u16 = 10;
+/// How long after the last sideways scroll the grid settles on a pane's edge: longer than the
+/// gaps between a swipe's events and its momentum's, short enough to feel like part of the swipe.
+const SETTLE_AFTER_MS: u64 = 140;
 
 use crate::chrome::state_color;
 

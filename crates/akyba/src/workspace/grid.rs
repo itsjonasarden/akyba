@@ -289,6 +289,8 @@ impl Workspace {
                     // doesn't drift while the grid moves, nor the grid while a history scrolls.
                     .restrict_scroll_to_axis()
                     .track_scroll(&self.grid_scroll)
+                    // Once a swipe (and its glide) stops, the grid settles with whole panes in sight.
+                    .on_scroll(cx.listener(|this, _: &gpui_kit::ScrollEvent, _, cx| this.settle_grid_soon(cx)))
                     .child(grid),
             )
             .children(edges)
@@ -304,7 +306,9 @@ impl Workspace {
         }
         let across = self.layout.rows.iter().map(|row| row.cells.len()).max().unwrap_or(0);
         let narrowest = f32::from(columns) * f32::from(akyba_terminal::element::cell_width(cx)) + PANE_FRAME;
-        grid_scroll::content_width(0., across, narrowest, chrome::pane_gap())
+        // From the window's width as last drawn, so it holds whole panes.
+        let viewport = f32::from(self.grid_scroll.bounds().size.width);
+        grid_scroll::content_width(viewport, across, narrowest, chrome::pane_gap())
     }
 
     /// Whether panes keep a readable width and the grid scrolls sideways, for its toggle.
@@ -353,6 +357,26 @@ impl Workspace {
         if let Some(to) = grid_scroll::reveal(span, geometry.scroll, geometry.viewport, geometry.max) {
             self.glide_grid(to, cx);
         }
+    }
+
+    /// Settles the grid on the nearest pane edge a moment after the last scroll: each scroll puts
+    /// the wait off again, so a swipe and its momentum run out first.
+    fn settle_grid_soon(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.terminal.scroll_grid || self.layout.maximized.is_some() {
+            return;
+        }
+        self.grid_motion = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(SETTLE_AFTER_MS)).await;
+            let _ = this.update(cx, |this, cx| {
+                let geometry = this.grid_geometry(cx);
+                if geometry.max <= 0. {
+                    return;
+                }
+                let lefts: Vec<f32> = geometry.panes.iter().map(|(_, span)| span.left).collect();
+                let to = grid_scroll::snap(&lefts, geometry.scroll, geometry.max);
+                this.glide_grid(to, cx);
+            });
+        }));
     }
 
     /// Moves the grid to `to` (how far scrolled) in a few quick frames, easing out.

@@ -27,15 +27,37 @@ pub enum Side {
 }
 
 /// How wide the grid is: the window's width, or wider when the busiest row's panes would get
-/// narrower than `narrowest`. A `narrowest` of zero squeezes every pane into the window, as Akyba
-/// did before the grid scrolled.
+/// narrower than `narrowest`. Then the window holds a whole number of them, as many as keep
+/// `narrowest`, so no pane is cut at its edge. A `narrowest` of zero squeezes every pane into the
+/// window, as Akyba did before the grid scrolled.
 #[expect(clippy::cast_precision_loss, reason = "a handful of panes")]
 pub fn content_width(viewport: f32, panes_across: usize, narrowest: f32, gap: f32) -> f32 {
     if narrowest <= 0. || panes_across == 0 {
         return viewport;
     }
     let needed = narrowest * panes_across as f32 + gap * (panes_across - 1) as f32;
-    viewport.max(needed)
+    if needed <= viewport || viewport <= 0. {
+        return viewport.max(needed);
+    }
+    column_width(viewport, narrowest, gap) * panes_across as f32 + gap * (panes_across - 1) as f32
+}
+
+/// A pane's width when the window shows as many whole panes as keep `narrowest`, one at least.
+fn column_width(viewport: f32, narrowest: f32, gap: f32) -> f32 {
+    let fit = ((viewport + gap) / (narrowest + gap)).floor().max(1.);
+    (viewport - gap * (fit - 1.)) / fit
+}
+
+/// Where a sideways scroll settles: the pane edge nearest `scroll` (`lefts` are where the panes
+/// start), or the grid's end, so whole panes are in sight once it stops.
+pub fn snap(lefts: &[f32], scroll: f32, max: f32) -> f32 {
+    lefts
+        .iter()
+        .copied()
+        .chain([max])
+        .min_by(|a, b| (a - scroll).abs().total_cmp(&(b - scroll).abs()))
+        .unwrap_or(scroll)
+        .clamp(0., max)
 }
 
 /// Where a row's panes sit, laid out as the grid lays them out: the gaps between them are fixed,
@@ -91,7 +113,16 @@ mod tests {
 
     #[test]
     fn panes_that_would_be_too_narrow_widen_the_grid() {
-        assert!((content_width(1600., 6, 500., 4.) - 3020.).abs() < 0.01);
+        // Three whole panes fill the window: (1600 - 8) / 3 each.
+        assert!((content_width(1600., 6, 500., 4.) - 3204.).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_scroll_settles_on_the_nearest_pane_edge_or_the_end() {
+        let lefts = [0., 534.67, 1069.33, 1604.];
+        assert!((snap(&lefts, 300., 1604.) - 534.67).abs() < 0.01);
+        assert!((snap(&lefts, 200., 1604.)).abs() < 0.01);
+        assert!((snap(&lefts, 1500., 1500.) - 1500.).abs() < 0.01);
     }
 
     #[test]
