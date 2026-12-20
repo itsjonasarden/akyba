@@ -48,6 +48,9 @@ fn continue_in(nearing: &Nearing, to: &Choice, cx: &mut App) {
     }
 }
 
+/// How wide a notice card is: room for "Continue in" and an account's name beside Not now.
+const NOTICE_WIDTH: f32 = 340.; // off-scale: the playground's notice card
+
 /// The card: what's near, when it resets, and Continue in the first account that can (its others in
 /// a list beside it) and Not now; only OK when there's nowhere to go.
 pub fn card(
@@ -63,7 +66,7 @@ pub fn card(
         .resets_at
         .and_then(|at| limits::resets_words(at, now))
         .map(|at| format!("It resets {}.", at.replace(' ', "\u{a0}")));
-    let mut buttons = div().flex().items_center().justify_end().gap(len(space::SPACE_2));
+    let mut buttons = div().flex().items_center().justify_end().gap(len(space::SPACE_3));
     if let Some(first) = nearing.to.first() {
         let (told, picked) = (nearing.clone(), first.clone());
         let not_now = nearing.clone();
@@ -103,9 +106,15 @@ pub fn card(
         buttons =
             buttons.child(chrome::button("nearing-ok", "OK", false).on_click(move |_, _, cx| put_away(&told, cx)));
     }
+    // A notice card: 340 wide, padded 12; the mark says what kind (orange: near its limit, red: at
+    // it), the title beside it, what to know under the title, lined up with its words, and the
+    // buttons 12 under that.
+    let mark = crate::chrome::pill(div().flex_none().size(px(akyba_design::size::DOT_LARGE)))
+        .bg(crate::agents::usage::limit_color(nearing.limit.percent, theme::color(color::ORANGE)));
     crate::agents::agents_view::surface("nearing")
-        .w(px(akyba_design::size::ROW * 10.))
-        .gap(len(space::SPACE_3))
+        .w(px(NOTICE_WIDTH))
+        .p(len(space::SPACE_4))
+        .gap(len(space::SPACE_4))
         .child(
             div()
                 .flex()
@@ -113,12 +122,20 @@ pub fn card(
                 .gap(len(space::SPACE_1))
                 .child(
                     div()
+                        .flex()
+                        .items_center()
+                        .gap(len(space::SPACE_3))
                         .text_scale(text::LABEL)
                         .text_color(theme::color(color::INK))
+                        .child(mark)
                         .child(limits::nearing_title(name, &nearing.limit)),
                 )
                 .children(resets.map(|resets| {
-                    div().text_scale(text::META).text_color(theme::color(color::INK_MUTED)).child(resets)
+                    div()
+                        .pl(px(akyba_design::size::DOT_LARGE + space::SPACE_3))
+                        .text_scale(text::META)
+                        .text_color(theme::color(color::INK_MUTED))
+                        .child(resets)
                 })),
         )
         .child(buttons)
