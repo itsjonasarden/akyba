@@ -404,7 +404,8 @@ pub struct Placed {
 }
 
 pub const BOX_WIDTH: f32 = 240.;
-pub const HEADER_HEIGHT: f32 = 34.;
+/// A bar's height: the table's icon (12) with 12 above and below it.
+pub const HEADER_HEIGHT: f32 = 36.;
 pub const ROW_HEIGHT: f32 = 24.;
 const COLUMN_GAP: f32 = 96.;
 const ROW_GAP: f32 = 32.;

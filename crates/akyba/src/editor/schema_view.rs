@@ -292,13 +292,14 @@ impl SchemaView {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(px(6. * z))
+                    // A bar: the icon 12 from its left, top and bottom, and 12 from the name.
+                    .gap(px(12. * z))
                     .h(px(HEADER_HEIGHT * z))
-                    .px(px(10. * z))
+                    .px(px(12. * z))
                     .bg(theme::fill_hover())
                     .border_b_1()
                     .border_color(crate::chrome::line::inside())
-                    .child(chrome::icon("database", icon::SM * z, theme::color(color::BLUE)))
+                    .child(chrome::icon("database", icon::XS * z, theme::color(color::BLUE)))
                     .child(
                         div()
                             .flex_1()
@@ -320,9 +321,10 @@ impl SchemaView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6. * z))
+                    // 12 from the sides and from the key's column to the name, as in the header.
+                    .gap(px(12. * z))
                     .h(px(ROW_HEIGHT * z))
-                    .px(px(10. * z))
+                    .px(px(12. * z))
                     .child(
                         div()
                             .flex_none()
