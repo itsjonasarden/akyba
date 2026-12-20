@@ -111,14 +111,53 @@ struct AkybaMark: View {
 
 // MARK: Marks
 
-/// An agent's state: a square in its colour, each state with its own fill, so colour is never the
-/// only sign. Needs you filled, working half filled, your turn outlined, error outlined with a dot,
-/// idle a faint outline. A square means an agent's state and nothing else.
-struct StateMark: View, @MainActor Equatable {
+/// A mark, the one small square the app draws, as the playground's `mark`. An agent's state is a
+/// square told apart by its fill, so colour is never the only sign: needs you filled, working half
+/// filled, your turn outlined, error outlined round a dot, idle a grey outline. A file's mark is a
+/// smaller plain square (changed yellow, unsaved ink), and a ticket's status a plain square in the
+/// nearest of Akyba's colours to its tracker's. A square means one of these and nothing else.
+struct Mark: View, @MainActor Equatable {
+    enum Kind: Equatable {
+        case state(AgentState)
+        case file(FileMark)
+        /// A ticket's status, by the colour its tracker gave it (`#rrggbb`) and its stage.
+        case status(hex: String?, doing: Bool)
+    }
+
+    /// What a file's mark says.
+    enum FileMark: Equatable {
+        case changed
+        case unsaved
+    }
+
     @Environment(\.theme) private var theme
-    let state: AgentState
+    let kind: Kind
+
+    init(state: AgentState) { kind = .state(state) }
+    init(file: FileMark) { kind = .file(file) }
+    init(status hex: String?, doing: Bool) { kind = .status(hex: hex, doing: doing) }
 
     var body: some View {
+        let side = Size.stateMark
+        Group {
+            switch kind {
+            case .state(let state):
+                stateSquare(state)
+            case .file(let mark):
+                Rectangle()
+                    .fill(mark == .changed ? theme.palette.amberText.color : theme.palette.ink.color)
+                    .frame(width: Size.fileMark, height: Size.fileMark)
+                    .accessibilityLabel(Text(mark == .changed ? "Changed" : "Unsaved"))
+            case .status(let hex, let doing):
+                Rectangle()
+                    .fill(Self.statusHue(hex, doing: doing).color(theme.palette))
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(width: side, height: side)
+    }
+
+    @ViewBuilder private func stateSquare(_ state: AgentState) -> some View {
         let color = state.color(theme.palette)
         let side = Size.stateMark
         ZStack {
@@ -126,26 +165,64 @@ struct StateMark: View, @MainActor Equatable {
             case .needsYou:
                 Rectangle().fill(color)
             case .working:
-                Rectangle().strokeBorder(color, lineWidth: 1.5)
+                Rectangle().strokeBorder(color, lineWidth: Size.markStroke)
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     Rectangle().fill(color).frame(height: side / 2)
                 }
             case .yourTurn:
-                Rectangle().strokeBorder(color, lineWidth: 1.5)
+                Rectangle().strokeBorder(color, lineWidth: Size.markStroke)
             case .error:
-                Rectangle().strokeBorder(color, lineWidth: 1.5)
+                Rectangle().strokeBorder(color, lineWidth: Size.markStroke)
                 Rectangle().fill(color).frame(width: 3, height: 3)
             case .shell, .idle:
-                Rectangle().strokeBorder(theme.palette.inkFaint.color, lineWidth: 1.5)
+                Rectangle().strokeBorder(theme.palette.inkMuted.color, lineWidth: Size.markStroke)
             }
         }
-        .frame(width: side, height: side)
         .accessibilityLabel(Text(state.words))
     }
 
+    /// The nearest of Akyba's colours to a tracker's own, by hue, as the Mac's `status_hue` finds
+    /// it: a status reads in the app's colours whatever its tracker picked.
+    enum Hue: Equatable {
+        case blue, orange, green, red, grey
+
+        func color(_ palette: Palette) -> Color {
+            switch self {
+            case .blue: palette.blue.color
+            case .orange: palette.orange.color
+            case .green: palette.green.color
+            case .red: palette.red.color
+            case .grey: palette.inkFaint.color
+            }
+        }
+    }
+
+    static func statusHue(_ hex: String?, doing: Bool) -> Hue {
+        // A tracker that gives a stage, not a colour: blue while it's worked on, grey otherwise (green
+        // means your turn, so a done ticket doesn't borrow it).
+        let fallback: Hue = doing ? .blue : .grey
+        guard let hex, hex.hasPrefix("#"), hex.count == 7, let value = UInt32(hex.dropFirst(), radix: 16) else { return fallback }
+        let red = Double((value >> 16) & 0xff) / 255, green = Double((value >> 8) & 0xff) / 255, blue = Double(value & 0xff) / 255
+        let most = max(red, green, blue), chroma = most - min(red, green, blue)
+        // Greys, near-whites and near-blacks read as no colour at all.
+        guard chroma >= 0.2, most >= 0.2 else { return .grey }
+        let hue: Double = switch most {
+        case red: 60 * ((green - blue) / chroma + 6).truncatingRemainder(dividingBy: 6)
+        case green: 60 * ((blue - red) / chroma + 2)
+        default: 60 * ((red - green) / chroma + 4)
+        }
+        switch hue {
+        case ..<15, 345...: return .red
+        case ..<70: return .orange
+        case ..<170: return .green
+        case ..<290: return .blue
+        default: return .red
+        }
+    }
+
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.state == rhs.state
+        lhs.kind == rhs.kind
     }
 }
 

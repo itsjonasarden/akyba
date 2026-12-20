@@ -249,7 +249,7 @@ struct WorkingMark: View {
                 AkybaIcon(name: agent.icon, size: IconSize.inline)
                     .foregroundStyle(pane.state.color(theme.palette))
             } else {
-                StateMark(state: pane.state)
+                Mark(state: pane.state)
             }
         }
         .accessibilityLabel(Text(Self.words(pane)))

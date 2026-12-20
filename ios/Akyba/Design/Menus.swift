@@ -335,7 +335,7 @@ private struct MenuRow: View {
         let tint = item.role == .destructive ? theme.palette.red.color : theme.palette.ink.color
         HStack(spacing: column == nil ? Spacing.iconGap : 0) {
             if let state = item.state {
-                StateMark(state: state).frame(width: IconSize.control)
+                Mark(state: state).frame(width: IconSize.control)
             } else if let square = item.square {
                 Rectangle().fill(square).frame(width: Size.stateMark, height: Size.stateMark).frame(width: IconSize.control)
             } else if let icon = item.icon, let column {

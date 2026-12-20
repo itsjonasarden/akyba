@@ -1130,7 +1130,7 @@ private struct CheckChip: View {
     var body: some View {
         HStack(spacing: Spacing.between) {
             if state == .running {
-                StateMark(state: .working)
+                Mark(state: .working)
             } else {
                 let look = Self.look(state, palette: theme.palette)
                 AkybaIcon(name: look.icon, size: IconSize.inline).foregroundStyle(look.tint)

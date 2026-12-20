@@ -100,9 +100,7 @@ private struct TicketRow: View {
     var body: some View {
         // The mark in the middle of the whole row, as a pane's is.
         HStack(spacing: Spacing.iconGap) {
-            Rectangle()
-                .fill(Color(hex: ticket.statusColor) ?? (ticket.stage == "doing" ? theme.palette.blue.color : theme.palette.inkFaint.color))
-                .frame(width: Size.stateMark, height: Size.stateMark)
+            Mark(status: ticket.statusColor, doing: ticket.stage == "doing")
             VStack(alignment: .leading, spacing: 2) {
                 Text(ticket.title)
                     .textStyle(.name)
@@ -121,7 +119,7 @@ private struct TicketRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let working {
-                StateMark(state: working.state)
+                Mark(state: working.state)
                     .accessibilityLabel(Text("An agent works on it"))
             }
         }

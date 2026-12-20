@@ -234,7 +234,7 @@ struct Counts: View {
                 // The square stands on the words' baseline, as tall as their capitals, so it reads as
                 // centred on the letters rather than on the font's taller line box.
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    StateMark(state: state)
+                    Mark(state: state)
                         .alignmentGuide(.firstTextBaseline) { $0[.bottom] }
                     Text("\(count) \(words)")
                 }

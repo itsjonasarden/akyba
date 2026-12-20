@@ -44,8 +44,12 @@ enum Size {
     static let tourCard: CGFloat = 348
     /// A chip's look; its touch area is `target`.
     static let chip: CGFloat = 30
-    /// The agent state's square.
+    /// A mark's square: an agent's state, a ticket's status (the playground's 8, a touch larger).
     static let stateMark: CGFloat = 10
+    /// A file's mark, smaller and plain (the playground's 6).
+    static let fileMark: CGFloat = 8
+    /// The outline of a state's square.
+    static let markStroke: CGFloat = 1.5
 }
 
 /// Icon sizes.

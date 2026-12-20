@@ -769,7 +769,7 @@ private struct GroupMarks: View {
         HStack(spacing: Spacing.between) {
             ForEach(Self.counts(panes), id: \.state) { state, count in
                 HStack(spacing: Spacing.chip) {
-                    StateMark(state: state)
+                    Mark(state: state)
                     // A widest digit's width per slot, whatever widths the face gives its digits, so
                     // a 1 and a 12 leave the marks after them in line, line to line.
                     Text(verbatim: String(count))
@@ -798,7 +798,7 @@ struct PaneRow: View {
         // The mark and the work centred on the whole row, as the chevron on a Mac's card.
         HStack(spacing: Spacing.iconGap) {
             // As wide as a group's chevron, so the marks sit centred under it.
-            StateMark(state: pane.state)
+            Mark(state: pane.state)
                 .frame(width: IconSize.inline)
             VStack(alignment: .leading, spacing: 1) {
                 Text(pane.name)
