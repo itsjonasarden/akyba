@@ -604,7 +604,7 @@ private struct RepoCard: View {
             PaneRow(pane: pane, selected: pane.id == shownPaneID, nested: true)
                 .tapAndHold(tap: { open(pane.id) }, hold: { menus.showSheet(moveMenu(pane)) })
                 // Which pane shows beside the list, on an iPad: a plain fill, square like the row.
-                .background { if pane.id == shownPaneID { Rectangle().fill(Color.tone(Tone.pressed)).padding(.horizontal, 1) } }
+                .background { if pane.id == shownPaneID { Rectangle().fill(Fill.selected).padding(.horizontal, 1) } }
                 .modifier(PaneStops(pane: pane))
         }
     }

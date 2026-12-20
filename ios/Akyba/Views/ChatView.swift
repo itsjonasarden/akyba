@@ -160,7 +160,7 @@ private struct YouTurn: View {
         .padding(.horizontal, Spacing.iconGap)
         .padding(.top, 9)
         .padding(.bottom, 11)
-        .background(Color.tone(Tone.pressed), in: Rectangle())
+        .background(Fill.pressed, in: Rectangle())
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, Spacing.group * 2)
     }

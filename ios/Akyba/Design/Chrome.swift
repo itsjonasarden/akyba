@@ -194,7 +194,7 @@ struct ChromeButtonStyle: ButtonStyle {
             .background(fill, in: shape)
             .background(kind == .quiet ? .clear : theme.palette.surface.color, in: shape)
             .overlay(shape.strokeBorder(edge, lineWidth: 1))
-            .overlay(shape.fill(Color.tone(configuration.isPressed ? Tone.pressed : 0)))
+            .overlay(shape.fill(configuration.isPressed ? Fill.pressed : .clear))
             .opacity(isEnabled ? 1 : 0.4)
             .contentShape(shape)
             .sensoryFeedback(.selection, trigger: configuration.isPressed) { _, pressed in pressed }
@@ -359,7 +359,7 @@ struct TrackItemStyle: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: Size.target)
             .background(Color.tone(selected ? Tone.control : 0), in: shape)
             .overlay(shape.strokeBorder(selected ? theme.palette.ink.color : .clear, lineWidth: 1))
-            .overlay(shape.fill(Color.tone(configuration.isPressed ? Tone.pressed : 0)))
+            .overlay(shape.fill(configuration.isPressed ? Fill.pressed : .clear))
             .opacity(isEnabled ? 1 : 0.4)
             .contentShape(shape)
             .sensoryFeedback(.selection, trigger: configuration.isPressed) { _, pressed in pressed }

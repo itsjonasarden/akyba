@@ -1160,7 +1160,7 @@ private struct ChoiceRowStyle: ButtonStyle {
             .textStyle(.body)
             .foregroundStyle(theme.palette.ink.color)
             .modifier(ChoiceRowLayout())
-            .background(configuration.isPressed ? Color.tone(Tone.pressed) : .clear)
+            .background(configuration.isPressed ? Fill.pressed : .clear)
             .contentShape(Rectangle())
     }
 }
