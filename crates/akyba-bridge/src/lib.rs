@@ -28,9 +28,13 @@ pub struct HookCall {
     /// The hook's input, as Claude Code sends it; for a tool call, the MCP request (`method`,
     /// `params`).
     pub input: Value,
-    /// A call from Akyba's MCP server (`POST /tools`), which an agent's simulator tools make, rather
-    /// than a hook.
+    /// A call from Akyba's MCP server (`POST /tools`, or `/assistant-tools` for an assistant's
+    /// run), rather than a hook.
     pub tool: bool,
+    /// The assistant whose run made the call (`POST /assistant-tools?assistant=…&run=…`).
+    pub assistant: Option<String>,
+    /// That run's token, which only the runs Akyba started have.
+    pub run: String,
     answer: mpsc::Sender<String>,
 }
 
@@ -102,7 +106,10 @@ fn serve(stream: UnixStream, calls: &async_channel::Sender<HookCall>) {
         return;
     }
     let target = request_line.split_whitespace().nth(1).unwrap_or_default();
-    let tool = target.split('?').next() == Some("/tools");
+    let path = target.split('?').next().unwrap_or_default();
+    let tool = path == "/tools" || path == "/assistant-tools";
+    let assistant = (path == "/assistant-tools").then(|| query_value(target, "assistant").unwrap_or_default());
+    let run = query_value(target, "run").unwrap_or_default();
     let pane = query_value(target, "pane").unwrap_or_default();
     let agent = query_value(target, "agent").unwrap_or_else(|| "claude".to_owned());
 
@@ -125,7 +132,7 @@ fn serve(stream: UnixStream, calls: &async_channel::Sender<HookCall>) {
 
     let answer = serde_json::from_slice(&body).ok().map_or_else(String::new, |input| {
         let (answer, answered) = mpsc::channel();
-        if calls.send_blocking(HookCall { pane, agent, input, tool, answer }).is_err() {
+        if calls.send_blocking(HookCall { pane, agent, input, tool, assistant, run, answer }).is_err() {
             return String::new();
         }
         answered.recv_timeout(if tool { TOOL_TIMEOUT } else { ANSWER_TIMEOUT }).unwrap_or_default()

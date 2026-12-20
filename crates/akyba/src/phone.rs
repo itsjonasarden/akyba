@@ -1568,7 +1568,8 @@ impl Phones {
             let mut pushes = self.pushes.borrow_mut();
             let alerts = push::alerts(&pushes.before, &views);
             pushes.before = views.iter().map(|view| (view.id.clone(), view.state)).collect();
-            pushes.unseen.keep_only(|pane| views.iter().any(|view| view.id == pane));
+            // An assistant isn't a pane: its key stays until its thread is read.
+            pushes.unseen.keep_only(|pane| pane.starts_with("assistant:") || views.iter().any(|view| view.id == pane));
             alerts
         };
         // The Mac is asked whether anyone is at it only when the answer can change something: an
@@ -2573,6 +2574,21 @@ pub fn tell_of_move(pane: String, title: String, body: String, cx: &mut App) {
     let running = cx.try_global::<PhoneState>().and_then(|state| state.running.as_ref());
     let Some(phones) = running.map(|running| Rc::clone(&running.phones)) else { return };
     phones.push_alert(&push::Alert { pane, kind: "failed", title, body, answerable: false }, cx);
+}
+
+/// Pushes an assistant's news to the phones that aren't here, once until its thread is read.
+pub fn push_assistant(alert: &push::Alert, cx: &mut App) {
+    let running = cx.try_global::<PhoneState>().and_then(|state| state.running.as_ref());
+    let Some(phones) = running.map(|running| Rc::clone(&running.phones)) else { return };
+    phones.push_alert(alert, cx);
+}
+
+/// Someone read an assistant's thread: its next news may reach the phones again.
+pub fn assistant_seen(assistant: &str, cx: &App) {
+    let running = cx.try_global::<PhoneState>().and_then(|state| state.running.as_ref());
+    if let Some(running) = running {
+        running.phones.seen(&push::assistant_key(assistant));
+    }
 }
 
 /// Tells Settings → Devices that something on it changed.

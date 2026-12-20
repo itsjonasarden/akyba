@@ -106,8 +106,31 @@ impl Alert {
         match self.kind {
             "needs_you" => "An agent needs you.",
             "your_turn" => "An agent is done.",
+            ASSISTANT => "An assistant has news.",
             _ => "An agent's turn failed.",
         }
+    }
+}
+
+/// An assistant's alerts' kind, beside a pane's: the phone shows it with its needs-you ones.
+pub const ASSISTANT: &str = "assistant";
+
+/// What an assistant's alerts are keyed by where a pane's id would be (`assistant:asst-1`): its
+/// notifications replace each other, and it notifies once until someone reads its thread.
+#[must_use]
+pub fn assistant_key(assistant: &str) -> String {
+    format!("assistant:{assistant}")
+}
+
+/// A notification from an assistant: something urgent, its digest, or an action waiting.
+#[must_use]
+pub fn assistant_alert(assistant: &str, title: &str, body: &str) -> Alert {
+    Alert {
+        pane: assistant_key(assistant),
+        kind: ASSISTANT,
+        title: title.to_owned(),
+        body: body.to_owned(),
+        answerable: false,
     }
 }
 
@@ -461,5 +484,20 @@ mod tests {
         assert_eq!(pacer.due(start + Duration::from_secs(5)), None, "not yet");
         assert_eq!(pacer.due(start + Duration::from_secs(13)), Some(state(1, 3)), "the latest, once it may");
         assert_eq!(pacer.due(start + Duration::from_secs(30)), None, "nothing waiting");
+    }
+
+    #[test]
+    fn an_assistant_notifies_once_until_its_thread_is_read_under_its_own_key() {
+        let alert = assistant_alert("asst-1797000000", "Spool: ABC-123 is down", "sam@example.com wrote at 09:00.");
+        assert_eq!(collapse_id(&alert), Some("assistant:asst-1797000000"));
+        let mut unseen = super::super::quiet::Unseen::default();
+        assert_eq!(unseen.pass(vec![alert.clone()]).len(), 1);
+        assert!(unseen.pass(vec![alert.clone()]).is_empty(), "once until seen");
+        unseen.seen(&assistant_key("asst-1797000000"));
+        assert_eq!(unseen.pass(vec![alert.clone()]).len(), 1);
+        let key = STANDARD.encode([7u8; 32]);
+        let payload = alert_payload(&key, &alert, "Studio").expect("sealed");
+        assert_eq!(payload["aps"]["alert"]["body"], "An assistant has news.", "only that, unsealed");
+        assert!(Targets::default().wants(ASSISTANT), "with the needs-you switch, on by default");
     }
 }

@@ -2,6 +2,7 @@
 
 mod agents;
 mod assets;
+mod assistants;
 mod chrome;
 mod editor;
 mod gallery_view;
@@ -270,6 +271,7 @@ fn main() {
         agents::usage::start(cx);
         agents::accounts::watch_identities(cx);
         agents::routines_view::start(cx);
+        assistants::start(cx);
         machines::this_mac::start(cx);
         phone::start(settings::load().phone, cx);
         machines::init(cx);
