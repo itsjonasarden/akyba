@@ -190,8 +190,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   began, as in other Mac apps.
 - Panes stay at least 80 characters wide (Settings → Terminal → Narrowest pane, in characters). With more in a row
   than fit, the grid scrolls sideways instead of squeezing them: two fingers on the trackpad, or
-  Shift and the wheel. It stays where you leave it, and going to a pane out of sight scrolls
-  it into view. Turn it off and on with the status bar's toggle or Terminal → Scroll Panes
+  Shift and the wheel. The window then holds a whole number of panes, and a scroll settles on
+  a pane's edge, so none is left cut at the side; going to a pane out of sight scrolls it into view. Turn it off and on with the status bar's toggle or Terminal → Scroll Panes
   Sideways; off, every pane is squeezed into the window.
 - A real terminal underneath (alacritty's engine), so TUIs, colours and the mouse work as they should.
 - Drop a file, a screenshot say, on a terminal to type its path, so the agent attaches it; the
