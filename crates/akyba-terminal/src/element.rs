@@ -24,10 +24,10 @@ use crate::terminal::GridSize;
 use crate::view::{Geometry, TerminalView};
 
 /// The text size terminals start at, and go back to with ⌘0.
-pub const DEFAULT_FONT_SIZE: f32 = 13.0;
+pub const DEFAULT_FONT_SIZE: f32 = 12.0;
 
-/// The text size every terminal draws at now (⌘+ and ⌘−), as `f32` bits.
-static FONT_SIZE_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x4150_0000);
+/// The text size every terminal draws at now (⌘+ and ⌘−), as `f32` bits: 12 until it's set.
+static FONT_SIZE_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x4140_0000);
 
 /// The text size terminals draw at.
 pub fn font_size() -> f32 {
@@ -64,8 +64,9 @@ pub mod stats {
         (FRAMES.swap(0, Ordering::Relaxed), std::time::Duration::from_nanos(NANOS.swap(0, Ordering::Relaxed)))
     }
 }
-/// Line height as a multiple of the font size (the design system's `terminal` style).
-const LINE_HEIGHT: f32 = 1.2;
+/// Line height as a multiple of the font size: the design system's `terminal` style, 18 on 12,
+/// whatever size the text is set to.
+const LINE_HEIGHT: f32 = 1.5;
 
 pub fn hsla(color: Rgb, alpha: f32) -> Hsla {
     Rgba { r: f32::from(color.r) / 255.0, g: f32::from(color.g) / 255.0, b: f32::from(color.b) / 255.0, a: alpha }

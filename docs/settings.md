@@ -36,7 +36,7 @@ System Settings.
 | Setting                          | Default | Does                  |
 | -------------------------------- | ------- | --------------------- |
 | Appearance                       | System  | System, Light or Dark |
-| Text size in terminals and files | 13      | Also ⌘+ and ⌘−        |
+| Text size in terminals and files | 12      | Also ⌘+ and ⌘−        |
 | Plan limits in the status bar    | On      |                       |
 
 ## Agents

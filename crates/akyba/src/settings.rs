@@ -331,7 +331,7 @@ fn default_theme() -> String {
 pub const PHONE_QUIET_MINUTES: u16 = 5;
 
 /// The text size terminals and files start at, and go back to with ⌘0.
-pub const TEXT_SIZE: u16 = 13;
+pub const TEXT_SIZE: u16 = 12;
 
 /// The smallest and largest text sizes ⌘− and ⌘+ go to.
 pub const TEXT_SIZES: std::ops::RangeInclusive<u16> = 9..=24;
