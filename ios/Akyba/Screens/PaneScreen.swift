@@ -1007,31 +1007,54 @@ private struct LimitStrip: View {
     /// The strip's left edge, where the others' menu starts, so its words line up with the strip's.
     @State private var left: CGFloat = 0
 
-    private var said: String {
-        let what = if let used = limit.used {
+    /// What's near: the notice's title.
+    private var title: String {
+        if let used = limit.used {
             String(localized: "\(limit.from) has used \(used)% of its \(limit.limit).")
         } else {
             String(localized: "\(limit.from) hit its \(limit.limit).")
         }
-        guard let resets = limit.resets else { return what }
-        return what + " " + String(localized: "It resets \(resets).")
+    }
+
+    /// The limit's colour, on the notice's mark: orange near it, red at it.
+    private var hue: Mark.Hue {
+        guard let used = limit.used else { return .red }
+        return used >= 95 ? .red : .orange
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.between) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(said)
-                    .foregroundStyle(theme.palette.inkMuted.color)
-                if let first = limit.to.first, first.startsNew {
-                    Text("\(first.name) starts a new conversation and reads this folder's changes.")
-                        .foregroundStyle(theme.palette.inkFaint.color)
+        // The playground's notice card: a mark that says what kind before the title, what to know
+        // under the title in line with its words, and the buttons 12 under that at the right.
+        VStack(alignment: .leading, spacing: Spacing.iconGap) {
+            VStack(alignment: .leading, spacing: Spacing.chip) {
+                HStack(spacing: Spacing.between) {
+                    Mark(hue: hue)
+                    Text(title)
+                        .textStyle(.secondary)
+                        .foregroundStyle(theme.palette.ink.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                VStack(alignment: .leading, spacing: 2) {
+                    if let resets = limit.resets {
+                        Text("It resets \(resets).")
+                    }
+                    if let first = limit.to.first, first.startsNew {
+                        Text("\(first.name) starts a new conversation and reads this folder's changes.")
+                    }
+                }
+                .textStyle(.secondary)
+                .foregroundStyle(theme.palette.inkMuted.color)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, Size.stateMark + Spacing.between)
             }
-            .textStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
             if let first = limit.to.first {
                 HStack(spacing: Spacing.between) {
+                    Spacer(minLength: 0)
+                    if limit.used != nil {
+                        Button(String(localized: "Not now"), action: notNow)
+                            .buttonStyle(.akybaCompact)
+                    }
                     Button(String(localized: "Continue in \(first.name)")) { carryOn(first.id) }
                         .buttonStyle(ChromeButtonStyle(kind: .compact, accent: !first.startsNew))
                     if limit.to.count > 1 {
@@ -1041,21 +1064,12 @@ private struct LimitStrip: View {
                                 .frame(width: Size.compactButton, height: Size.compactButton)
                         }
                     }
-                    Spacer(minLength: 0)
-                    if limit.used != nil {
-                        // Its words end on the card's inset, as the lines above do.
-                        Button(String(localized: "Not now"), action: notNow)
-                            .buttonStyle(.akybaQuiet)
-                            .padding(.trailing, -Spacing.iconGap)
-                    }
                 }
             }
         }
-        .padding(.horizontal, Spacing.edge)
-        // A button's edge sits as far from the foot as from the sides.
-        .padding(.top, 12)
-        .padding(.bottom, limit.to.isEmpty ? 12 : Spacing.edge)
-        .panel()
+        .padding(Spacing.edge)
+        .background(theme.palette.surface.color, in: Rectangle())
+        .overlay(Rectangle().strokeBorder(Color.tone(Line.card), lineWidth: 1))
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { left = $0 }
     }
 

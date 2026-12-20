@@ -122,6 +122,8 @@ struct Mark: View, @MainActor Equatable {
         case file(FileMark)
         /// A ticket's status, by the colour its tracker gave it (`#rrggbb`) and its stage.
         case status(hex: String?, doing: Bool)
+        /// What kind a notice is, in one of Akyba's colours.
+        case hue(Hue)
     }
 
     /// What a file's mark says.
@@ -136,6 +138,7 @@ struct Mark: View, @MainActor Equatable {
     init(state: AgentState) { kind = .state(state) }
     init(file: FileMark) { kind = .file(file) }
     init(status hex: String?, doing: Bool) { kind = .status(hex: hex, doing: doing) }
+    init(hue: Hue) { kind = .hue(hue) }
 
     var body: some View {
         let side = Size.stateMark
@@ -152,6 +155,8 @@ struct Mark: View, @MainActor Equatable {
                 Rectangle()
                     .fill(Self.statusHue(hex, doing: doing).color(theme.palette))
                     .accessibilityHidden(true)
+            case .hue(let hue):
+                Rectangle().fill(hue.color(theme.palette)).accessibilityHidden(true)
             }
         }
         .frame(width: side, height: side)
