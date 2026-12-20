@@ -270,7 +270,7 @@ struct ChromeButtonStyle: ButtonStyle {
             .buttonTextStyle(small ? .secondary : .body)
             .foregroundStyle(ink)
             .frame(maxWidth: small || !leading ? nil : .infinity, alignment: leading ? .leading : .center)
-            .padding(.horizontal, small ? Spacing.iconGap : Spacing.edge)
+            .padding(.horizontal, small ? Spacing.row : Spacing.edge)
             .frame(minHeight: small ? Size.compactButton : Size.button)
             .frame(maxWidth: small && !fillsWidth ? nil : .infinity, alignment: leading ? .leading : .center)
             .background(fill, in: shape)
@@ -620,7 +620,7 @@ struct Dropdown<Value: Hashable>: View {
                 AkybaIcon(name: "chevron-down", size: IconSize.inline)
                     .foregroundStyle(theme.palette.inkMuted.color)
             }
-            .padding(.horizontal, Spacing.iconGap)
+            .padding(.horizontal, Spacing.row)
             .frame(width: ControlColumn.width)
             .frame(minHeight: Size.compactButton)
             // The field's quiet fill under a control's edge, as the playground's dropdown.
@@ -657,7 +657,7 @@ struct Field: View {
                 .textStyle(.secondary)
                 .foregroundStyle(theme.palette.ink.color)
         }
-        .padding(.horizontal, Spacing.iconGap)
+        .padding(.horizontal, Spacing.row)
         .frame(minHeight: Size.button)
         .background(Color.tone(Tone.faint), in: Rectangle())
     }

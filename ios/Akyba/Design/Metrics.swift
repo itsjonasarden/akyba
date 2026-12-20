@@ -6,8 +6,10 @@ enum Spacing {
     static let chip: CGFloat = 4
     /// Between cards; from a group's label to its card; between buttons.
     static let between: CGFloat = 8
-    /// From a row's mark or icon to its words.
-    static let iconGap: CGFloat = 12
+    /// From a row's mark or icon to its words: 8 everywhere, as on the Mac.
+    static let iconGap: CGFloat = 8
+    /// Inside a row or a small card: the tokens' `row`.
+    static let row: CGFloat = 12
     /// The screen's edge; inside cards.
     static let edge: CGFloat = 16
     /// Around a header's buttons, so their icons end on the screen's edge, above the cards': an icon is

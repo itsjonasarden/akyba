@@ -135,7 +135,7 @@ private struct SettingRow<Control: View>: View {
 
     var body: some View {
         // Its control under the words at the sizes where they'd break mid-word beside it.
-        let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .trailing, spacing: Spacing.between)) : AnyLayout(HStackLayout(spacing: Spacing.iconGap))
+        let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .trailing, spacing: Spacing.between)) : AnyLayout(HStackLayout(spacing: Spacing.row))
         row {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).textStyle(.body).foregroundStyle(theme.palette.ink.color)
@@ -148,7 +148,7 @@ private struct SettingRow<Control: View>: View {
         }
         // The playground's setting row: 12 in at both sides, a row's 44 high, its control in the
         // middle of it.
-        .padding(.horizontal, Spacing.iconGap)
+        .padding(.horizontal, Spacing.row)
         .frame(minHeight: Size.row)
         .background(Fill.slab, in: Rectangle())
     }

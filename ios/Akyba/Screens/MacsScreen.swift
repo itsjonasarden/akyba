@@ -151,7 +151,7 @@ private struct MacCard: View {
             }
         }
         .padding(.horizontal, Spacing.edge)
-        .padding(.vertical, Spacing.iconGap + 2)
+        .padding(.vertical, Spacing.row + 2)
         .frame(maxWidth: .infinity, alignment: .leading)
         .panel()
         .onAppear {
@@ -329,7 +329,7 @@ struct AddMacScreen: View {
 
     /// The camera, square, with what to point it at.
     @ViewBuilder private var scanner: some View {
-        VStack(alignment: .leading, spacing: Spacing.iconGap) {
+        VStack(alignment: .leading, spacing: Spacing.row) {
             if CodeScanner.hasCamera {
                 CodeScanner { text in
                     guard let link = AddLink(text) else { return }
@@ -351,7 +351,7 @@ struct AddMacScreen: View {
                 .textStyle(.secondary)
                 .foregroundStyle(theme.palette.inkMuted.color)
                 .padding(.horizontal, Spacing.edge)
-                .padding(.bottom, Spacing.iconGap)
+                .padding(.bottom, Spacing.row)
         }
         .panel()
     }
@@ -395,8 +395,8 @@ struct AddMacScreen: View {
                             RowChevron()
                         }
                         .padding(.horizontal, Spacing.edge)
-                        .padding(.top, Spacing.iconGap + 1)
-                        .padding(.bottom, Spacing.iconGap + 3)
+                        .padding(.top, Spacing.row + 1)
+                        .padding(.bottom, Spacing.row + 3)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -439,7 +439,7 @@ private struct Welcome<Actions: View>: View {
                                 .foregroundStyle(theme.palette.rowName())
                                 .multilineTextAlignment(.center)
                         }
-                        .padding(.top, Spacing.iconGap)
+                        .padding(.top, Spacing.row)
                         // As wide as the longer one's words, or as the screen when those don't fit.
                         ViewThatFits(in: .horizontal) {
                             VStack(spacing: Spacing.between) { actions }

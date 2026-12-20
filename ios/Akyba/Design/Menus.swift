@@ -316,7 +316,7 @@ private struct MenuRows: View {
                         }
                     }
                     .padding(.horizontal, Spacing.edge)
-                    .padding(.vertical, Spacing.iconGap)
+                    .padding(.vertical, Spacing.row)
                     .accessibilityElement(children: .combine)
                 }
             }

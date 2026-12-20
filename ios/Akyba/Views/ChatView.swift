@@ -157,7 +157,7 @@ private struct YouTurn: View {
                 .textSelection(.enabled)
             if !turn.images.isEmpty { pictures.row(turn.images) }
         }
-        .padding(.horizontal, Spacing.iconGap)
+        .padding(.horizontal, Spacing.row)
         .padding(.top, 9)
         .padding(.bottom, 11)
         .background(Fill.pressed, in: Rectangle())
@@ -194,7 +194,7 @@ private struct ToolSteps: View {
                     // A subagent stands out from the steps: what it's for, and what it's doing.
                     Button { openAgent(agent) } label: {
                         SubagentSummary(agent: agent)
-                            .padding(Spacing.iconGap)
+                            .padding(Spacing.row)
                             .panel()
                     }
                     .buttonStyle(.plain)
@@ -266,7 +266,7 @@ private struct ToolRow: View {
                         .font(.custom("JetBrainsMonoRoman-Regular", size: 12, relativeTo: .caption))
                         .foregroundStyle(theme.palette.inkBody.color)
                         .textSelection(.enabled)
-                        .padding(Spacing.iconGap)
+                        .padding(Spacing.row)
                 }
                 .background(Color.tone(Tone.pressed))
             }
@@ -302,7 +302,7 @@ struct MarkdownText: View {
     let text: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.iconGap) {
+        VStack(alignment: .leading, spacing: Spacing.row) {
             ForEach(Array(Self.runs(Self.blocks(text)).enumerated()), id: \.offset) { _, run in
                 // A list's items sit closer to each other than paragraphs do.
                 let widest = Self.widestMarker(run)
@@ -348,14 +348,14 @@ struct MarkdownText: View {
             .padding(.leading, CGFloat(depth) * Spacing.edge)
         case .quote(let words):
             inline(words).textStyle(.body).foregroundStyle(theme.palette.inkMuted.color)
-                .padding(.leading, Spacing.iconGap)
+                .padding(.leading, Spacing.row)
                 .overlay(alignment: .leading) { Rectangle().fill(Color.tone(Tone.strong)).frame(width: 2) }
         case .code(let code):
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)
                     .font(.custom("JetBrainsMonoRoman-Regular", size: 13, relativeTo: .footnote))
                     .foregroundStyle(theme.palette.inkBody.color)
-                    .padding(Spacing.iconGap)
+                    .padding(Spacing.row)
             }
             .background(Color.tone(Tone.pressed))
         case .rule:

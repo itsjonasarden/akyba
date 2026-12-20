@@ -8,7 +8,7 @@ struct TailnetCard: View {
     private var tailnet = Tailnet.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.iconGap) {
+        VStack(alignment: .leading, spacing: Spacing.row) {
             HStack(spacing: Spacing.iconGap) {
                 Text("Tailscale").textStyle(.name).foregroundStyle(theme.palette.ink.color)
                 Spacer()
@@ -22,11 +22,11 @@ struct TailnetCard: View {
             case .needsLogin(let url):
                 Button(String(localized: "Sign in to Tailscale")) { openURL(url) }
                     .buttonStyle(.akybaPrimary)
-                    .padding(.top, Spacing.overButtons - Spacing.iconGap)
+                    .padding(.top, Spacing.overButtons - Spacing.row)
             case .failed:
                 Button(String(localized: "Try again")) { tailnet.start() }
                     .buttonStyle(.akyba)
-                    .padding(.top, Spacing.overButtons - Spacing.iconGap)
+                    .padding(.top, Spacing.overButtons - Spacing.row)
             default:
                 EmptyView()
             }

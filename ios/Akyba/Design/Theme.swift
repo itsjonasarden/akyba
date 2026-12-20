@@ -65,10 +65,11 @@ enum Theme: String, CaseIterable, Identifiable, Sendable {
 
 extension Palette {
     /// The name of a row in a list (a pane, a group, an issue, a pull request), as the Mac's
-    /// `chrome::row_name`: it leads its row, and the selected row's is ink.
-    func rowName(selected: Bool = false) -> Color { selected ? ink.color : inkBody.color }
-    /// What steps back in a list on a card, as the Mac's `chrome::row_quiet`: an issue's id.
-    var rowQuiet: Color { inkQuiet.color }
+    /// `chrome::row_name`: it leads its row in ink, chosen or not; the row's fill says which is chosen.
+    func rowName() -> Color { ink.color }
+    /// What steps back in a list on a card, as the Mac's `chrome::row_quiet`: an issue's id, in the
+    /// faint grey.
+    var rowQuiet: Color { inkFaint.color }
 }
 
 extension TokenColor {

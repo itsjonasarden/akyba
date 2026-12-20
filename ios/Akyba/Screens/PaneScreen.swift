@@ -75,7 +75,7 @@ struct PaneScreen: View {
                         TerminalSurface(pane: model.paneID, session: session, palette: theme.palette) { typed in
                             explained { session.type(typed, into: model.paneID) }
                         }
-                        .padding(Spacing.iconGap)
+                        .padding(Spacing.row)
                     }
                     .panel(ring: ring(pane?.state))
                 }
@@ -652,7 +652,7 @@ private struct AnswerCard: View {
 
     var body: some View {
         let tint = kind == .error ? theme.palette.red.color : theme.palette.orange.color
-        VStack(alignment: .leading, spacing: Spacing.iconGap) {
+        VStack(alignment: .leading, spacing: Spacing.row) {
             switch kind {
             case .permission:
                 choices(fallback: true)
@@ -673,7 +673,7 @@ private struct AnswerCard: View {
                     .foregroundStyle(theme.palette.ink.color)
                 Button(String(localized: "Try again"), action: tryAgain)
                     .buttonStyle(.akybaPrimary)
-                    .padding(.top, Spacing.overButtons - Spacing.iconGap)            }
+                    .padding(.top, Spacing.overButtons - Spacing.row)            }
         }
         // One inset all round, so the title and the answers share an edge; a line's own room above its
         // capitals would make the top look deeper than the sides, so words on top give it back.
@@ -711,7 +711,7 @@ private struct AnswerCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Spacing.edge)
-                    .padding(.vertical, Spacing.iconGap)
+                    .padding(.vertical, Spacing.row)
                     .frame(minHeight: Size.bar)
                 Hairline()
             }
@@ -1025,7 +1025,7 @@ private struct LimitStrip: View {
     var body: some View {
         // The playground's notice card: a mark that says what kind before the title, what to know
         // under the title in line with its words, and the buttons 12 under that at the right.
-        VStack(alignment: .leading, spacing: Spacing.iconGap) {
+        VStack(alignment: .leading, spacing: Spacing.row) {
             VStack(alignment: .leading, spacing: Spacing.chip) {
                 HStack(spacing: Spacing.between) {
                     Mark(hue: hue)

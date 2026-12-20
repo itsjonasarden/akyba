@@ -803,13 +803,14 @@ struct PaneRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(pane.name)
                     .textStyle(.name)
-                    .foregroundStyle(theme.palette.rowName(selected: selected))
+                    .foregroundStyle(theme.palette.rowName())
                     .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 // What it waits for; the agent itself isn't named: its pane shows which it is.
                 if let line = waiting ?? (pane.agent == nil ? String(localized: "Terminal") : nil) {
                     Text(line)
                         .textStyle(.secondary)
-                        .foregroundStyle(pane.state == .needsYou && waiting != nil ? theme.palette.orange.color : theme.palette.inkMuted.color)
+                        // The colour is on the mark; the words are a second line's grey.
+                        .foregroundStyle(theme.palette.inkMuted.color)
                         .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 }
             }
