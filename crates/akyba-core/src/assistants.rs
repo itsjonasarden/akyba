@@ -22,6 +22,7 @@ pub mod learning;
 pub mod log;
 pub mod mcp;
 pub mod oauth;
+pub mod persona;
 pub mod policy;
 pub mod runner;
 pub mod schedule;

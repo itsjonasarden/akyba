@@ -1368,10 +1368,11 @@ mod tests {
             checked: Some(1_797_238_800),
             problem: None,
             next_digest: Some(1_797_242_400),
+            mood: crate::assistants::persona::Mood::NeedsYou,
         };
         assert_eq!(
             sent(&ToPhone::Assistants { items: vec![row] }),
-            r#"{"type":"assistants","items":[{"id":"asst-1","name":"Spool","persona":"spool","agent":"codex","on":true,"working":false,"unread":2,"waiting":1,"checked":1797238800,"next_digest":1797242400}]}"#
+            r#"{"type":"assistants","items":[{"id":"asst-1","name":"Spool","persona":"spool","agent":"codex","on":true,"working":false,"unread":2,"waiting":1,"checked":1797238800,"next_digest":1797242400,"mood":"needs_you"}]}"#
         );
         let draft = Message {
             id: 4,

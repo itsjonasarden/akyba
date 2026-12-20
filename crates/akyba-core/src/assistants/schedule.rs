@@ -51,6 +51,12 @@ fn passed<Tz: TimeZone>(schedule: &Schedule, since: i64, now: &DateTime<Tz>) -> 
     schedule.times(&since, now).into_iter().map(|time| time.timestamp()).collect()
 }
 
+/// When `schedule` next comes after `now` (Unix seconds), on this Mac's clock.
+#[must_use]
+pub fn next(schedule: &Schedule, now: i64) -> Option<i64> {
+    chrono::Local.timestamp_opt(now, 0).single().and_then(|now| schedule.next(&now)).map(|at| at.timestamp())
+}
+
 /// Whether the digest is due: any of its times since the last look, however long ago (one digest
 /// covers the gap).
 pub fn digest<Tz: TimeZone>(schedule: &Schedule, last: &mut i64, now: &DateTime<Tz>) -> Due {

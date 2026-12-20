@@ -28,7 +28,7 @@ use super::mcp::{self, Upstream};
 use super::policy::{self, ActionKind, ActionState, Tool};
 use super::schedule::{self, Clock, Due};
 use super::thread::{BriefSection, Card, CardState, From, Message, Thread};
-use super::{Assistant, is_id, watch};
+use super::{Assistant, is_id, persona, watch};
 use crate::agents::{Agent, accounts};
 
 /// Where things are, for every assistant.
@@ -113,6 +113,9 @@ pub struct Row {
     pub problem: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_digest: Option<i64>,
+    /// How it looks now: its persona's picture.
+    #[serde(default)]
+    pub mood: persona::Mood,
 }
 
 /// What a card's button does.
@@ -371,24 +374,34 @@ impl Service {
                 let home = self.home(&assistant.id);
                 let clock: ReadClock = read_json(&home.clock()).unwrap_or_default();
                 let messages = Thread::at(&home.thread()).messages();
-                let unread =
-                    messages.iter().filter(|message| message.from != From::You && message.id > clock.read).count();
+                let unread: Vec<&Message> =
+                    messages.iter().filter(|message| message.from != From::You && message.id > clock.read).collect();
+                let unread_card =
+                    |kind: fn(&Card) -> bool| unread.iter().any(|message| message.card.as_ref().is_some_and(kind));
                 let waiting = policy::load_actions(&home.actions())
                     .iter()
                     .filter(|action| action.state == ActionState::Waiting)
                     .count();
                 let cursors = items::load_cursors(&home.cursors());
-                let next_digest = Local
-                    .timestamp_opt(now, 0)
-                    .single()
-                    .and_then(|now| assistant.notify.digest.next(&now))
-                    .map(|at| at.timestamp());
+                let local = Local.timestamp_opt(now, 0).single();
+                let next_digest = local.and_then(|now| assistant.notify.digest.next(&now)).map(|at| at.timestamp());
+                let problem = cursors.values().find_map(|cursor| cursor.error.clone());
+                let mood = persona::mood(persona::Signs {
+                    on: assistant.on,
+                    working: working.contains(&assistant.id),
+                    waiting,
+                    urgent_unread: unread_card(|card| matches!(card, Card::Urgent { .. })),
+                    brief_unread: unread_card(|card| matches!(card, Card::Brief { .. })),
+                    problem: problem.is_some(),
+                    asleep: local.is_some_and(|now| persona::asleep(&assistant.notify, &now)),
+                });
                 Row {
                     working: working.contains(&assistant.id),
-                    unread,
+                    unread: unread.len(),
                     waiting,
                     checked: cursors.values().map(|cursor| cursor.tried).filter(|tried| *tried > 0).max(),
-                    problem: cursors.values().find_map(|cursor| cursor.error.clone()),
+                    problem,
+                    mood,
                     next_digest: next_digest.filter(|_| assistant.on),
                     id: assistant.id,
                     name: assistant.name,

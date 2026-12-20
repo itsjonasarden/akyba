@@ -177,7 +177,7 @@ struct ProtocolTests {
             guard case .assistant(let update) = try read(json) else { Issue.record("not about assistants"); return }
             state.take(update)
         }
-        try take(#"{"type":"assistants","items":[{"id":"asst-1","name":"Spool","persona":"spool","agent":"codex","on":true,"working":false,"unread":2,"waiting":1,"checked":1797238800,"next_digest":1797242400},{"id":"asst-2","agent":"claude"}]}"#)
+        try take(#"{"type":"assistants","items":[{"id":"asst-1","name":"Spool","persona":"spool","agent":"codex","on":true,"working":false,"unread":2,"waiting":1,"checked":1797238800,"next_digest":1797242400,"mood":"needs_you"},{"id":"asst-2","agent":"claude"}]}"#)
         #expect(state.rows?.map(\.id) == ["asst-1"])
         #expect(state.rows?.first?.agent == .codex && state.rows?.first?.waiting == 1)
         try take(#"{"type":"assistant_thread","assistant":"asst-1","messages":[{"id":4,"at":1797238800,"from":"assistant","text":"A draft to Sam","card":{"kind":"draft","action":1,"to":"Sam","text":"On it: ABC-123."},"state":"sent","reply_to":3}],"more":true}"#)

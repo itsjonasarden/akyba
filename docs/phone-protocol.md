@@ -632,14 +632,16 @@ presses the buttons, and the Mac does the rest.
       "unread": 2,
       "waiting": 1,
       "checked": 1797238800,
-      "next_digest": 1797242400
+      "next_digest": 1797242400,
+      "mood": "needs_you"
     }
   ]
 }
 ```
 
 - `waiting` counts the calls and drafts held for you; `problem`, when there is one, is a source's
-  last error in words. Times are Unix seconds.
+  last error in words. Times are Unix seconds. `mood` is how its persona looks: `working`,
+  `needs_you`, `brief_ready`, `done`, `off_duty` or `sleeping` (missing from an older Mac: `done`).
 - A message is `{id, at, from, text, card?, state?, reply_to?}`: `from` is `you`, `assistant` or
   `akyba` (Akyba itself: a run that failed, a call that expired). Ids only grow.
 - A `card` is what can be done about it, by its `kind`: `brief` `{sections: [{source, items}],
