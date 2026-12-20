@@ -583,7 +583,7 @@ impl Workspace {
                             .items_center()
                             .when(!ungrouped, |column| column.group_hover(hover.clone(), gpui_kit::Styled::invisible))
                             .when(open, gpui_kit::Styled::invisible)
-                            .child(state_summary(&states, digits, cx)),
+                            .child(chrome::state_counts(&states, digits, cx)),
                     )
                     .children(actions)
                     .on_click(cx.listener(move |this, _, window, cx| {

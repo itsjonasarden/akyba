@@ -481,7 +481,7 @@ impl Workspace {
             let selected = group == self.page;
             let ungrouped = group == self.project;
             let name = self.group_name(&group);
-            let marks = state_summary(&states, digits, cx);
+            let marks = chrome::state_counts(&states, digits, cx);
             let hover = gpui_kit::SharedString::from(format!("group-{index}"));
             let open = self.open_menu == Some(OpenMenu::Group(index));
             // Ungrouped's ⋯ holds only Sort panes by state.

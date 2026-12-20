@@ -1001,27 +1001,6 @@ struct Checkout {
     branch: String,
 }
 
-/// A group's agents' states: a mark and its count for each state that has panes, the most urgent
-/// first. Every count shows, 1 included, in `digits` slots a widest digit wide, `digits` being the
-/// longest count among the rows shown together, so a 12 in one row can't push its marks out of line
-/// with a 1 in another, whatever widths the face gives its digits. The phone draws the same.
-fn state_summary(states: &[AgentState], digits: usize, cx: &gpui_kit::App) -> gpui_kit::Div {
-    #[expect(clippy::cast_precision_loss, reason = "a count has a few digits")]
-    let slot = chrome::digit_width(text::META, cx) * digits as f32;
-    div().flex().items_center().gap(len(space::SPACE_3)).children(
-        akyba_core::agents::state::group_counts(states).into_iter().map(|(state, count)| {
-            div().flex().items_center().gap(len(space::SPACE_2)).child(chrome::state_mark(state)).child(
-                div()
-                    .flex_none()
-                    .w(slot)
-                    .text_scale(text::META)
-                    .text_color(theme::color(color::INK_MUTED))
-                    .child(count.to_string()),
-            )
-        }),
-    )
-}
-
 /// A group the person made of a repo's panes. Its grid sits among the repos' own, keyed by
 /// `group_key`.
 #[derive(Clone)]

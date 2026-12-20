@@ -1,11 +1,12 @@
 //! Icons and marks: the icon set, an agent's mark, Akyba's mark, and an agent's state as a square.
 
 use akyba_core::agents::state::AgentState;
-use akyba_design::{Corners, Icons, color};
+use akyba_design::{Corners, Icons, color, space, text};
 use gpui_kit::{IntoElement, ParentElement as _, SharedString, Styled as _, div, px, svg};
 
 use crate::chrome::look;
-use crate::theme::{self};
+use crate::theme::TypeScale as _;
+use crate::theme::{self, len};
 use akyba_design::tone;
 
 /// A Lucide icon from gpui-kit's bundled set, e.g. `panel-left`. SVGs don't inherit the text
@@ -78,6 +79,28 @@ pub fn state_mark(state: AgentState) -> gpui_kit::Div {
         }
         AgentState::YourTurn | AgentState::Idle | AgentState::Shell => outlined(),
     }
+}
+
+/// A group's agents' states: a mark and its count for each state that has panes, the most urgent
+/// first, the count 4 from its mark and each pair 8 from the next. Every count shows, 1 included, in
+/// `digits` slots a widest digit wide, `digits` being the longest count among the rows shown
+/// together, so a 12 in one row can't push its marks out of line with a 1 in another, whatever widths
+/// the face gives its digits. The phone draws the same.
+pub fn state_counts(states: &[AgentState], digits: usize, cx: &gpui_kit::App) -> gpui_kit::Div {
+    #[expect(clippy::cast_precision_loss, reason = "a count has a few digits")]
+    let slot = crate::chrome::digit_width(text::LABEL, cx) * digits as f32;
+    div().flex().items_center().gap(len(space::SPACE_3)).children(
+        akyba_core::agents::state::group_counts(states).into_iter().map(|(state, count)| {
+            div().flex().items_center().gap(len(space::SPACE_1)).child(state_mark(state)).child(
+                div()
+                    .flex_none()
+                    .w(slot)
+                    .text_scale(text::LABEL)
+                    .text_color(theme::color(color::INK_MUTED))
+                    .child(count.to_string()),
+            )
+        }),
+    )
 }
 
 /// What became of an automation's run, as a small square filled in its state's colour: on the
