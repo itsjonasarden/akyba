@@ -889,7 +889,7 @@ pub fn dropdown_list_sized(
         .child(
             point.left_0().child(
                 gpui_kit::deferred(gpui_kit::anchored().anchor(anchor).snap_to_window_with_margin(px(8.)).child(list))
-                    .with_priority(10),
+                    .with_priority(crate::shell::menu::MENU_LAYER),
             ),
         )
         .into_any_element()
@@ -942,7 +942,7 @@ pub fn field_list(
         .child(
             point.left_0().child(
                 gpui_kit::deferred(gpui_kit::anchored().anchor(anchor).snap_to_window_with_margin(px(8.)).child(list))
-                    .with_priority(10),
+                    .with_priority(crate::shell::menu::MENU_LAYER),
             ),
         )
         .into_any_element()

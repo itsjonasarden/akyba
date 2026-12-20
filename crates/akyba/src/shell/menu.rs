@@ -87,9 +87,10 @@ pub fn render(
     render_layer(id, label, facts, items, pick, dismiss, MENU_LAYER, cx)
 }
 
-/// The layer every menu is drawn on: above a dialog (which the main window's lists are under),
-/// as a dropdown's list is, so a ⋯ inside a dialog opens over it rather than behind.
-const MENU_LAYER: usize = 10;
+/// The layer every menu, dropdown and list that hangs is drawn on: gpui-kit's layer for what pops
+/// up over dialogs, as its own selects do. A dialog is drawn at 10 and one more for each dialog
+/// under it, so a ⋯ inside a dialog, or a dialog over another, opens over it rather than behind.
+pub const MENU_LAYER: usize = gpui_kit::base::POPUP_PRIORITY;
 
 /// A menu from a button inside a dialog: drawn over the dialog too.
 pub fn render_in_dialog(

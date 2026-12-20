@@ -58,6 +58,9 @@ widgets are built on, copied here so its diff can take the review Akyba draws. T
 
 - `src/diff/mod.rs`: a review's add button sits in the line-number gutter, where comments start,
   instead of over the start of the line's code.
+- `src/dialog/dialog.rs`: a dialog is painted at its place in the stack of open dialogs, as
+  `root.rs` says it is, not at its id, which grows with every dialog opened: after a few, a dialog
+  painted over the menus and lists opened inside it, and over the toasts.
 - `src/diff/mod.rs`: `Diff::render_hunk_suffix`, content at the end of each hunk's `@@` line (the
   row is the `diff-hunk` group), so the review offers Revert there.
 - `src/diff/mod.rs`: `Diff::pinned_header_background`, the colour of the header upstream pins at the

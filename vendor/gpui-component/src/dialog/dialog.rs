@@ -786,7 +786,13 @@ impl RenderOnce for Dialog {
                         self.base
                             .take()
                             .expect("Dialog base host is always present")
-                            .layer(self.id, is_topmost)
+                            // Akyba's patch: the layer's place in the stack, not the dialog's id.
+                            // Base paints a dialog at 10 + its layer, and every popup over it
+                            // (`POPUP_PRIORITY`) and the toasts (11 + the dialogs open) count on
+                            // that staying small; the id grows with every dialog ever opened, so
+                            // after a few the dialog painted over the menus opened inside it. The
+                            // host's identity is kept by `dialog-instance`, keyed by the id.
+                            .layer(layer_ix, is_topmost)
                             // Base anchors the host to the whole viewport, which includes the
                             // client-decoration shadow inset; keep it and its backdrop inside
                             // the visible window frame.
