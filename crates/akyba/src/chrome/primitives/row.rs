@@ -35,7 +35,7 @@ pub fn list_item(id: impl Into<ElementId>, selected: bool) -> gpui_kit::Stateful
         .font_weight(theme::weight(text::LABEL))
         .cursor_pointer();
     if selected {
-        item.bg(theme::fill_pressed()).text_color(theme::color(color::INK))
+        item.bg(theme::fill_selected()).text_color(theme::color(color::INK))
     } else {
         item.text_color(theme::color(color::INK_MUTED))
             .hover(|style| style.bg(theme::fill_hover()).text_color(theme::color(color::INK)))
@@ -44,7 +44,7 @@ pub fn list_item(id: impl Into<ElementId>, selected: bool) -> gpui_kit::Stateful
 
 /// The end of a group's row while the pointer is on it, for its ⋯, over its marks.
 pub fn group_row_end(group: SharedString, selected: bool) -> gpui_kit::Div {
-    let fill = if selected { theme::fill_pressed() } else { theme::fill_hover() };
+    let fill = if selected { theme::fill_selected() } else { theme::fill_hover() };
     let ground = theme::color(color::SURFACE).blend(fill);
     // Padded as its row is (`group_row`), so its buttons sit in the middle of the row's words.
     over_end(group, CONTROL_HEIGHT, ground, 0.).pr(card_row_inset(space::SPACE_1))

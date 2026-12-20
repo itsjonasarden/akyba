@@ -6,7 +6,6 @@ use gpui_kit::{ParentElement as _, Styled as _, div, px};
 
 use crate::chrome::look;
 use crate::theme::{self, len};
-use akyba_design::tone;
 
 /// The greys a line may be, and why: lighter the further it sits from the ground. A line is one
 /// of these, or a state's colour (blue, orange, green) where it replaces a card's edge; nothing
@@ -96,9 +95,10 @@ pub fn ringed_panel(ring: Option<gpui_kit::Hsla>) -> gpui_kit::Div {
 pub fn slab(compact: bool) -> gpui_kit::Div {
     let akyba_design::SettingRows::Slabs = look().setting_rows;
     let padding = len(if compact { space::SPACE_2 } else { space::SPACE_4 });
+    // White on the panel in light mode, lighter as things rise; a faint wash in dark.
     div().relative().py(padding).px(len(space::SPACE_4)).child(surface(
         gpui_kit::transparent_black(),
-        theme::tone(tone::FAINT),
+        theme::lifted(),
         0.,
     ))
 }

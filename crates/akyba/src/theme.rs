@@ -71,6 +71,30 @@ pub fn fill_pressed() -> Hsla {
     tone(akyba_design::tone::PRESSED)
 }
 
+/// The picked row of a list or menu.
+pub fn fill_selected() -> Hsla {
+    tone(akyba_design::tone::SELECTED)
+}
+
+/// A field's, a dropdown's or a text area's wash, and the same under the pointer.
+pub fn fill_field() -> Hsla {
+    tone(akyba_design::tone::FIELD)
+}
+
+pub fn fill_field_hover() -> Hsla {
+    tone(akyba_design::tone::FIELD_HOVER)
+}
+
+/// What rises off a panel (a setting row, a slab): in light mode white, lighter as things rise;
+/// in dark a faint wash, since there a lighter grey is what rises.
+pub fn lifted() -> Hsla {
+    if akyba_design::appearance() == akyba_design::Appearance::Dark {
+        tone(akyba_design::tone::FAINT)
+    } else {
+        gpui_kit::white()
+    }
+}
+
 /// gpui-component's own controls (switches, dialogs, inputs, scrollbars) in Akyba's colours,
 /// fonts and radii instead of the library's grey defaults, for one appearance.
 #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "radii are small whole pixels")]

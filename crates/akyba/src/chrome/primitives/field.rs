@@ -56,7 +56,7 @@ pub fn dropdown_with(
         .text_color(theme::color(color::INK))
         // Its edge in ink while its list is open; lit under the pointer.
         .group("dropdown-field")
-        .child(surface(if open { theme::color(color::INK) } else { line::control() }, theme::fill_control(), 1.))
+        .child(surface(if open { theme::color(color::INK) } else { line::control() }, theme::fill_field(), 1.))
         .child(hover_outline("dropdown-field"))
         .child(value)
         .child(icon("chevron-down", icon::SM, theme::color(color::INK_MUTED)))
@@ -109,7 +109,8 @@ pub fn text_area(
         .line_height(px(text::LABEL.line_height));
     div()
         .p(len(space::SPACE_3))
-        .bg(theme::fill_control())
+        .bg(theme::fill_field())
+        .hover(|s| s.bg(theme::fill_field_hover()))
         .when_some(height, |area, height| area.h(px(height)))
         .child(words.when(height.is_some(), gpui_kit::Styled::h_full))
 }
@@ -125,7 +126,8 @@ fn quiet(lead: Option<AnyElement>, words: AnyElement) -> gpui_kit::Div {
         .pl(len(space::SPACE_3))
         .pr(len(space::SPACE_1))
         .rounded(theme::corner(radius::RADIUS_SM))
-        .bg(theme::fill_control())
+        .bg(theme::fill_field())
+        .hover(|s| s.bg(theme::fill_field_hover()))
         .children(lead)
         .child(div().flex_1().min_w_0().child(words))
 }

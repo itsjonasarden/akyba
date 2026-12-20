@@ -55,5 +55,5 @@ pub fn primary_surface<E: gpui_kit::Styled + gpui_kit::ParentElement>(element: E
 /// A line you pick from a list (a group, a dropdown's value, a day): no stroke, a fill under the
 /// pointer and a stronger one while it's picked, as the sidebar's groups are.
 pub fn picked_fill(item: gpui_kit::Stateful<gpui_kit::Div>, picked: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
-    if picked { item.bg(theme::fill_pressed()) } else { item.hover(|s| s.bg(theme::fill_hover())) }
+    if picked { item.bg(theme::fill_selected()) } else { item.hover(|s| s.bg(theme::fill_hover())) }
 }
