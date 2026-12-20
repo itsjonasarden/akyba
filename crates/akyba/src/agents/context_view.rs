@@ -8,11 +8,11 @@ use std::path::PathBuf;
 
 use akyba_core::agents::Agent;
 use akyba_core::agents::instructions::{self, Kind, Repeat, Source};
-use akyba_design::{color, radius, space};
+use akyba_design::{color, icon, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
     App, InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
-    WeakEntity, Window, div, px,
+    WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::chrome;
@@ -44,10 +44,15 @@ pub fn open(
     };
     let repeats = instructions::repeats(&sources);
     window.open_dialog(cx, move |dialog, _, _| {
-        let mut list =
-            div().id("context").flex().flex_col().gap(len(space::SPACE_1)).max_h(px(600.)).overflow_y_scroll();
+        let mut list = chrome::dialog_list(div().id("context").flex().flex_col().max_h(px(600.)).overflow_y_scroll());
+        // Headings 16 in, with the rows' words; the first sits right under the title's gap.
+        let mut first = true;
+        let mut heading = |words: &'static str| {
+            let heading = chrome::heading(words, None).px(len(space::SPACE_5));
+            if std::mem::take(&mut first) { heading.pt_0() } else { heading }
+        };
         if !repeats.is_empty() {
-            list = list.child(chrome::heading("Said in more than one place", None));
+            list = list.child(heading("Said in more than one place"));
             for (index, repeat) in repeats.iter().enumerate() {
                 list = list.child(repeat_row(&workspace, index, repeat, &checkout));
             }
@@ -59,7 +64,7 @@ pub fn open(
             if of_kind.is_empty() {
                 continue;
             }
-            list = list.child(chrome::heading(kind.heading(), None));
+            list = list.child(heading(kind.heading()));
             for (index, source) in of_kind.into_iter().enumerate() {
                 list = list.child(source_row(&workspace, (kind, index), source));
             }
@@ -67,6 +72,7 @@ pub fn open(
         if sources.is_empty() {
             list = list.child(
                 div()
+                    .px(len(space::SPACE_5))
                     .text_scale(text::BODY)
                     .text_color(theme::color(color::INK_MUTED))
                     .child("Nothing here tells the agent anything: no CLAUDE.md, AGENTS.md, rules or skills."),
@@ -92,22 +98,16 @@ fn source_row(workspace: &WeakEntity<Workspace>, id: (Kind, usize), source: &Sou
     let long = source.kind == Kind::Instructions && source.lines > instructions::LONG;
     let size = (source.lines > 0)
         .then(|| if source.lines == 1 { "1 line".to_owned() } else { format!("{} lines", source.lines) });
-    div()
-        .id(gpui_kit::SharedString::from(format!("source-{:?}-{}", id.0, id.1)))
-        .flex()
-        .items_center()
-        .gap(len(space::SPACE_3))
-        .px(len(space::SPACE_2))
-        .py(len(space::SPACE_1))
-        .rounded(theme::corner(radius::RADIUS_SM))
+    // A 28 row across the dialog: the file's name at a name's weight, where it is in grey, its
+    // length at the end; a long instructions file says so after a small orange warning mark.
+    crate::chrome::dialog_row(gpui_kit::SharedString::from(format!("source-{:?}-{}", id.0, id.1)))
         .cursor_pointer()
         .hover(|s| s.bg(theme::fill_hover()))
         .child(
             div()
                 .flex_none()
-                .text_scale(text::LABEL)
-                .font_weight(theme::weight(text::LABEL))
-                .text_color(theme::color(color::INK))
+                .font_weight(theme::name_weight())
+                .text_color(crate::chrome::row_name())
                 .child(source.name.clone()),
         )
         .child(
@@ -122,8 +122,14 @@ fn source_row(workspace: &WeakEntity<Workspace>, id: (Kind, usize), source: &Sou
         .children(size.map(|size| {
             div()
                 .flex_none()
+                .flex()
+                .items_center()
+                .gap(len(space::SPACE_2))
                 .text_scale(text::META)
-                .text_color(theme::color(if long { color::AMBER_TEXT } else { color::INK_FAINT }))
+                .text_color(theme::color(if long { color::INK_MUTED } else { color::INK_FAINT }))
+                .when(long, |end| {
+                    end.child(crate::chrome::icon("triangle-alert", icon::XS, theme::color(color::ORANGE)))
+                })
                 .child(if long { format!("{size}: long files are followed less") } else { size })
         }))
         .on_click(open_at(workspace, source.path.clone()))
@@ -155,8 +161,8 @@ fn repeat_row(
         .flex()
         .flex_col()
         .gap(len(space::SPACE_0))
-        .px(len(space::SPACE_2))
-        .py(len(space::SPACE_1))
+        .px(len(space::SPACE_5))
+        .py(len(space::SPACE_2))
         .child(div().text_scale(text::LABEL).text_color(theme::color(color::INK)).truncate().child(repeat.text.clone()))
         .child(places)
 }
