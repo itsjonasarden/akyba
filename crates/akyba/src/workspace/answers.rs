@@ -120,6 +120,10 @@ impl Workspace {
                 let program = view.foreground_pid().and_then(process_name)?;
                 // A login shell is named with a dash in front, `-zsh`.
                 let program = program.trim_start_matches('-');
+                let agent = AGENTS
+                    .contains(&program)
+                    .then(|| akyba_core::agents::Agent::of_program(program).or_else(|| self.agent_in(tab)))
+                    .flatten();
                 let reach = if AGENTS.contains(&program) {
                     Reach::Agent
                 } else if SHELLS.contains(&program) {
@@ -132,6 +136,7 @@ impl Workspace {
                     name: self.tab_name(tab, cx),
                     place: self.place(tab, cx),
                     reach,
+                    agent,
                 })
             })
             .chain(Self::broadcast_panes_there(cx))
@@ -155,6 +160,12 @@ impl Workspace {
                         name: pane.name.clone(),
                         place: format!("{repo} on {}", machine.saved.name),
                         reach: if pane.agent.is_some() { Reach::Agent } else { Reach::Shell },
+                        // The linked Mac names its agent by name or program.
+                        agent: pane.agent.as_deref().and_then(|named| {
+                            akyba_core::agents::Agent::ALL
+                                .into_iter()
+                                .find(|agent| agent.name() == named || agent.program() == named)
+                        }),
                     }
                 })
             })

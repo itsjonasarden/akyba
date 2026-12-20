@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 
 use akyba_core::git::Staged;
-use akyba_design::{color, radius, space};
+use akyba_design::{color, icon, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::{
@@ -28,6 +28,8 @@ pub struct Pane {
     /// Where it works: the folder, and the branch.
     pub place: String,
     pub reach: Reach,
+    /// The agent that runs there, when one does: its icon says which.
+    pub agent: Option<akyba_core::agents::Agent>,
 }
 
 /// What a message does in a pane.
@@ -89,11 +91,12 @@ impl BroadcastView {
 impl Render for BroadcastView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut list =
-            div().id("broadcast-panes").flex().flex_col().gap(len(space::SPACE_0)).max_h(px(320.)).overflow_y_scroll();
+            chrome::dialog_list(div().id("broadcast-panes").flex().flex_col().max_h(px(320.)).overflow_y_scroll());
         if self.panes.is_empty() {
             list = list.child(
                 div()
                     .py(len(space::SPACE_2))
+                    .px(len(space::SPACE_5))
                     .text_scale(text::LABEL)
                     .text_color(theme::color(color::INK_MUTED))
                     .child("No panes are open."),
@@ -144,26 +147,34 @@ impl BroadcastView {
         let tab = pane.at.clone();
         let picked = self.picked.contains(&tab);
         let busy = matches!(pane.reach, Reach::Busy(_));
-        let (what, tone) = match &pane.reach {
-            Reach::Agent => ("Agent".to_owned(), color::INK_MUTED),
-            Reach::Shell => (format!("Starts {}", crate::agents::agent_choice::current(cx).name()), color::INK_FAINT),
-            Reach::Busy(program) => (format!("Busy: {program}"), color::INK_FAINT),
+        // What a message does there, at the row's end before its box: the agent's icon (its name
+        // in the tooltip) where one reads it, else words.
+        let what = match (&pane.reach, pane.agent) {
+            (Reach::Agent, Some(agent)) => div()
+                .id(("broadcast-agent", index))
+                .flex()
+                .child(crate::chrome::agent_mark(agent, icon::XS, theme::color(color::INK_MUTED)))
+                .tooltip(crate::chrome::tip(agent.name()))
+                .into_any_element(),
+            (reach, _) => {
+                let (words, tone) = match reach {
+                    Reach::Agent => ("Agent".to_owned(), color::INK_MUTED),
+                    Reach::Shell => {
+                        (format!("Starts {}", crate::agents::agent_choice::current(cx).name()), color::INK_FAINT)
+                    }
+                    Reach::Busy(program) => (format!("Busy: {program}"), color::INK_FAINT),
+                };
+                div().text_scale(text::META).text_color(theme::color(tone)).child(words).into_any_element()
+            }
         };
-        let row = div()
-            .id(("broadcast-pane", index))
-            .flex()
-            .items_center()
-            .gap(len(space::SPACE_3))
-            .px(len(space::SPACE_2))
-            .py(len(space::SPACE_1))
-            .rounded(theme::corner(radius::RADIUS_SM))
-            .child(crate::chrome::checkbox(("broadcast-check", index), if picked { Staged::Yes } else { Staged::No }))
+        // A 28 row across the dialog, the pane's name and where it works, its box at the end as in
+        // Changes.
+        let row = crate::chrome::dialog_row(("broadcast-pane", index))
             .child(
                 div()
                     .flex_none()
-                    .text_scale(text::LABEL)
-                    .font_weight(theme::weight(text::LABEL))
-                    .text_color(theme::color(if busy { color::INK_FAINT } else { color::INK }))
+                    .font_weight(theme::name_weight())
+                    .text_color(if busy { theme::color(color::INK_FAINT) } else { crate::chrome::row_name() })
                     .child(pane.name.clone()),
             )
             .child(
@@ -175,7 +186,9 @@ impl BroadcastView {
                     .text_color(theme::color(color::INK_FAINT))
                     .child(pane.place.clone()),
             )
-            .child(div().flex_none().text_scale(text::META).text_color(theme::color(tone)).child(what));
+            .child(div().flex_none().flex().items_center().gap(len(space::SPACE_4)).child(what).child(
+                crate::chrome::checkbox(("broadcast-check", index), if picked { Staged::Yes } else { Staged::No }),
+            ));
         if busy {
             return row;
         }

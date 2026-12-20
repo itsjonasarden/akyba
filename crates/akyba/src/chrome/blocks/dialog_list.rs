@@ -13,6 +13,20 @@ pub fn dialog_list<E: gpui_kit::Styled>(list: E) -> E {
     list.mx(px(0.) - len(space::SPACE_5))
 }
 
+/// A one-line row of a `dialog_list`: as tall as a control, its words 16 in and 8 from what's beside
+/// them.
+pub fn dialog_row(id: impl Into<ElementId>) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(len(space::SPACE_3))
+        .h(px(akyba_design::size::CONTROL))
+        .px(len(space::SPACE_5))
+        .text_scale(text::LABEL)
+        .text_color(theme::color(color::INK))
+}
+
 /// A two-line row of a `dialog_list`: an optional mark, then its name over a grey line of detail,
 /// 2 apart, padded 6 above and below and 16 at the sides. What sits at its end the caller adds.
 pub fn two_line_row(
