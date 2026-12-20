@@ -441,7 +441,7 @@ pub fn lines_with(
         .flex()
         .flex_col()
         .min_w(px(240.))
-        .max_w(px(akyba_design::size::DIALOG_SMALL))
+        .max_w(px(440.)) // off-scale: a menu grows with its words from 240 to 440
         .rounded(theme::corner(radius::RADIUS_MD))
         .occlude()
         .on_mouse_down_out(move |_, window, cx| outside(window, cx));

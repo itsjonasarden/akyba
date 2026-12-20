@@ -113,6 +113,8 @@ impl Render for PrBodyView {
         div().flex().flex_col().gap(len(space::SPACE_3)).child(chrome::text_area(&self.text, Some(380.))).child(
             div()
                 .flex()
+                // 16 under the description, with the column's gap.
+                .pt(len(space::SPACE_3))
                 .items_center()
                 .gap(len(space::SPACE_2))
                 .child(

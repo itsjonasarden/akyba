@@ -173,16 +173,18 @@ impl Render for TeachView {
             .child(
                 div()
                     .flex()
+                    // 16 under what is above it, with the column's gap.
+                    .pt(len(space::SPACE_3))
                     .items_center()
                     .gap(len(space::SPACE_2))
                     .child(files)
+                    // What's wrong, as every problem is said: a red mark and words.
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .text_scale(text::LABEL)
-                            .text_color(theme::color(color::INK_MUTED))
-                            .children(self.said.clone()),
+                            .children(self.said.clone().map(chrome::problem)),
                     )
                     .child(
                         chrome::button("teach-agent", "Ask the agent to word it", false)

@@ -120,12 +120,15 @@ fn dialog_frame(
         // What hangs in it (a dropdown's list) stays inside it: its edges noted before its content.
         .child(crate::shell::menu::frame_start())
         .child(surface(line::control(), dialog_surface(), 1.))
+        // The title in the title size at its own weight (350), 16 above what the dialog holds: the
+        // frame's gap and as much again under the title's row.
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().text_scale(text::SUBTITLE).font_weight(theme::name_weight()).child(title.into()))
+                .pb(len(space::SPACE_3))
+                .child(div().text_scale(text::TITLE).font_weight(theme::weight(text::TITLE)).child(title.into()))
                 .children(close),
         )
         .child(content)
