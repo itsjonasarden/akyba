@@ -278,7 +278,7 @@ private struct MenuRows: View {
                     } label: {
                         MenuRow(item: item, column: column)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RowStyle())
                     .contextMenu {
                         ForEach(item.more) { tile in
                             Button {
@@ -301,13 +301,13 @@ private struct MenuRows: View {
                         close()
                         action()
                     } label: {
-                        // The one showing sits on the pressed tone, as a chosen row does on the Mac.
+                        // The one showing takes the picked fill, as a chosen row does on the Mac.
                         PaneRow(pane: pane, selected: current)
                             // In a sheet it runs to the screen's edges, past a sideways phone's island.
                             .background(current ? Fill.selected : .clear, ignoresSafeAreaEdges: edge == 0 ? .horizontal : [])
                             .accessibilityAddTraits(current ? .isSelected : [])
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RowStyle())
                 case .info(let title, let words):
                     VStack(alignment: .leading, spacing: Spacing.chip) {
                         Text(title).textStyle(.name).foregroundStyle(theme.palette.ink.color)
@@ -357,14 +357,17 @@ private struct MenuRow: View {
                     .fixedSize()
                     .foregroundStyle(item.detailTint ?? theme.palette.inkMuted.color)
             }
+            // The chosen value's check is ink, as everywhere on the Mac.
             if item.checked {
-                AkybaIcon(name: "check", size: IconSize.control).foregroundStyle(theme.palette.blue.color)
+                AkybaIcon(name: "check", size: IconSize.control).foregroundStyle(theme.palette.ink.color)
             }
         }
         .foregroundStyle(tint)
         .padding(.leading, column == nil ? Spacing.edge : 0)
         .padding(.trailing, Spacing.edge)
         .frame(minHeight: Size.row)
+        // A dropdown's chosen value is the pressed row, as the playground's list draws it.
+        .background(item.checked ? Fill.pressed : .clear)
         .contentShape(Rectangle())
         .accessibilityAddTraits(item.checked ? .isSelected : [])
     }

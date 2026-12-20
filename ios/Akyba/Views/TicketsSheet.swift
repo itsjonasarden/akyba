@@ -36,7 +36,7 @@ struct TicketsSheet: View {
                                 if index > 0 { Hairline() }
                                 // A tap starts the agent the Mac would; a long press picks another.
                                 Button { tapped(ticket) } label: { TicketRow(ticket: ticket, working: ticket.pane.flatMap(session.pane)) }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(RowStyle())
                                     .contextMenu {
                                         ForEach(session.otherAgents, id: \.self) { agent in
                                             Button { start(ticket, agent: agent) } label: { Label { Text("Start with \(agent.displayName)") } icon: { Image(agent.icon) } }
