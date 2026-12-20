@@ -11,11 +11,11 @@ use std::path::{Path, PathBuf};
 use akyba_core::git::pull_request::{PrState, PullRequest};
 use akyba_core::git::recipe;
 use akyba_core::git::worktrees::{self, Archived, Archives, Merged, Worktree};
-use akyba_design::{color, radius, space};
+use akyba_design::{color, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
     AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::chrome;
@@ -254,35 +254,22 @@ impl WorktreesView {
             .into_any_element()
         };
         let kept = if archived.snapshot == archived.head { "" } else { " · with uncommitted work" };
-        div()
-            .flex()
-            .items_center()
-            .gap(len(space::SPACE_3))
-            .px(len(space::SPACE_3))
-            .py(len(space::SPACE_2))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_scale(text::BODY)
-                            .font_weight(theme::name_weight())
-                            .text_color(theme::color(color::INK_MUTED))
-                            .truncate()
-                            .child(folder_name(&archived.path)),
-                    )
-                    .child(
-                        div()
-                            .text_scale(text::META)
-                            .text_color(theme::color(color::INK_FAINT))
-                            .truncate()
-                            .child(format!("{} · archived {}{kept}", archived.branch, ago(now - archived.at))),
-                    ),
-            )
-            .child(div().flex_none().w(px(190.)).flex().justify_end().text_scale(text::META).child(action))
+        // The same two-line row, its name grey: put away.
+        chrome::two_line_row(
+            gpui_kit::SharedString::from(format!("archived-{}", archived.path.display())),
+            None,
+            div()
+                .font_weight(theme::name_weight())
+                .text_color(theme::color(color::INK_MUTED))
+                .truncate()
+                .child(folder_name(&archived.path)),
+            div().min_w_0().truncate().text_color(theme::color(color::INK_FAINT)).child(format!(
+                "{} · archived {}{kept}",
+                archived.branch,
+                ago(now - archived.at)
+            )),
+        )
+        .child(div().flex_none().text_scale(text::META).child(action))
     }
 
     /// Removes worktrees, one after another, then reads the list again.
@@ -322,18 +309,15 @@ impl WorktreesView {
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
-        let merged = match (worktree.main, worktree.missing, row.merged) {
-            (true, _, _) => None,
-            (_, true, _) => Some("Folder is gone"),
-            (_, _, Merged::Yes) => Some("Merged"),
-            (_, _, Merged::ByContent) => Some("Squash-merged"),
-            (_, _, Merged::No) => None,
-        };
-        let pull_request =
-            row.pull_request.as_ref().map(|pr| format!("#{} {}", pr.number, pr.state.label().to_lowercase()));
+        let merged = !worktree.main && !worktree.missing && matches!(row.merged, Merged::Yes | Merged::ByContent);
+        let mark = merge_mark(row.pull_request.as_ref(), merged, &worktree.path);
+        // An open pull request's mark says why it can't go: no words for it.
+        let open_pull_request =
+            row.pull_request.as_ref().is_some_and(|pr| matches!(pr.state, PrState::Open | PrState::Draft));
         // Unfinished but idle: it can be put away, its work kept.
         let archivable =
             !worktree.main && !worktree.missing && worktree.branch.is_some() && !row.in_pane && row.programs.is_empty();
+        let words = |why: String| div().text_color(theme::color(color::INK_FAINT)).truncate().child(why);
         let action = match (removing, row.blocker()) {
             (true, _) => div().text_color(theme::color(color::INK_MUTED)).child("Working…").into_any_element(),
             (false, Some(why)) if archivable => {
@@ -341,13 +325,12 @@ impl WorktreesView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(len(space::SPACE_3))
-                    .child(div().text_color(theme::color(color::INK_FAINT)).truncate().child(why))
+                    .gap(len(space::SPACE_4))
+                    .when(!open_pull_request, |end| end.child(words(why)))
                     .child(
-                        chrome::button(
+                        chrome::quiet_button(
                             gpui_kit::SharedString::from(format!("archive-{}", worktree.path.display())),
                             "Archive",
-                            false,
                         )
                         .tooltip(chrome::tip(
                             "Put it away, keeping its branch and uncommitted work. Restore brings it back.",
@@ -356,59 +339,79 @@ impl WorktreesView {
                     )
                     .into_any_element()
             }
-            (false, Some(why)) => div().text_color(theme::color(color::INK_FAINT)).child(why).into_any_element(),
+            (false, Some(why)) => words(why).into_any_element(),
             (false, None) => {
                 let label = if worktree.missing { "Forget" } else { "Remove" };
-                chrome::button(
-                    gpui_kit::SharedString::from(format!("remove-{}", worktree.path.display())),
-                    label,
-                    false,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| this.remove(vec![worktree.clone()], cx)))
-                .into_any_element()
-            }
-        };
-        div()
-            .flex()
-            .items_center()
-            .gap(len(space::SPACE_3))
-            .px(len(space::SPACE_3))
-            .py(len(space::SPACE_2))
-            .rounded(theme::corner(radius::RADIUS_SM))
-            .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
+                    .items_center()
+                    .gap(len(space::SPACE_4))
+                    .when(worktree.missing, |end| end.child(words("Folder is gone".to_owned())))
                     .child(
-                        div()
-                            .text_scale(text::BODY)
-                            .font_weight(theme::name_weight())
-                            .text_color(chrome::row_name())
-                            .truncate()
-                            .child(folder_name(&row.worktree.path)),
+                        chrome::button(
+                            gpui_kit::SharedString::from(format!("remove-{}", worktree.path.display())),
+                            label,
+                            false,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| this.remove(vec![worktree.clone()], cx))),
                     )
-                    .child(
-                        div()
-                            .text_scale(text::META)
-                            .text_color(theme::color(color::INK_FAINT))
-                            .truncate()
-                            .child(detail),
-                    ),
-            )
-            .children(merged.map(|merged| {
-                div().flex_none().text_scale(text::META).text_color(theme::color(color::INK_MUTED)).child(merged)
-            }))
-            .children(pull_request.map(|pr| {
+                    .into_any_element()
+            }
+        };
+        // A two-line row across the dialog: the folder over its branch and age, the mark and what
+        // it allows at the end. Nothing to click but its buttons, so no fill under the pointer.
+        let name = div()
+            .font_weight(theme::name_weight())
+            .text_color(chrome::row_name())
+            .truncate()
+            .child(folder_name(&row.worktree.path));
+        chrome::two_line_row(
+            gpui_kit::SharedString::from(format!("worktree-{}", row.worktree.path.display())),
+            None,
+            name,
+            div().min_w_0().truncate().text_color(theme::color(color::INK_FAINT)).child(detail),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(len(space::SPACE_4))
+                .text_scale(text::META)
+                .children(mark)
+                .child(action),
+        )
+    }
+}
+
+/// One mark instead of words for where a worktree's work went: its pull request's icon in its
+/// state's colour and its number; merged with none, the merge icon alone.
+fn merge_mark(pull_request: Option<&PullRequest>, merged: bool, path: &Path) -> Option<gpui_kit::AnyElement> {
+    match pull_request {
+        Some(pr) => {
+            let (icon, tint) = crate::workspace::pull_request_look(pr.state, None);
+            Some(
                 div()
+                    .flex()
                     .flex_none()
-                    .font_family(akyba_design::font::MONO)
+                    .items_center()
+                    .gap(len(space::SPACE_1))
                     .text_scale(text::META)
                     .text_color(theme::color(color::INK_MUTED))
-                    .child(pr)
-            }))
-            .child(div().flex_none().w(px(300.)).flex().justify_end().text_scale(text::META).child(action))
+                    .child(chrome::icon(icon, akyba_design::icon::XS, theme::color(tint)))
+                    .child(format!("#{}", pr.number))
+                    .into_any_element(),
+            )
+        }
+        None if merged => Some(
+            div()
+                .id(gpui_kit::SharedString::from(format!("merged-{}", path.display())))
+                .flex()
+                .child(chrome::icon("git-merge", akyba_design::icon::XS, theme::color(color::TERM_MAGENTA)))
+                .tooltip(chrome::tip("Merged into the main branch"))
+                .into_any_element(),
+        ),
+        None => None,
     }
 }
 
@@ -433,21 +436,12 @@ impl Render for WorktreesView {
             (all, 0) => format!("{all} worktrees, none finished."),
             (all, done) => format!("{all} worktrees; {done} finished, with nothing in the way."),
         };
-        let mut list = div().id("worktrees").flex().flex_col().max_h(px(480.)).overflow_y_scroll();
+        let mut list = chrome::dialog_list(div().id("worktrees").flex().flex_col().max_h(px(480.)).overflow_y_scroll());
         for row in &rows {
             list = list.child(self.render_row(row, now, cx));
         }
         if !self.archived.is_empty() {
-            list = list.child(
-                div()
-                    .pt(len(space::SPACE_4))
-                    .pb(len(space::SPACE_1))
-                    .px(len(space::SPACE_3))
-                    .text_scale(text::MICRO)
-                    .font_weight(theme::name_weight())
-                    .text_color(theme::color(color::INK_FAINT))
-                    .child("ARCHIVED"),
-            );
+            list = list.child(chrome::heading("Archived", Some(self.archived.len())).px(len(space::SPACE_5)));
             for archived in self.archived.clone() {
                 list = list.child(self.render_archived(&archived, now, cx));
             }
