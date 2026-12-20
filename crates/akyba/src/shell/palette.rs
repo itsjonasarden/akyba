@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use akyba_core::files::fuzzy;
-use akyba_design::{color, radius, space};
+use akyba_design::{color, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::kbd::Kbd;
@@ -170,17 +170,10 @@ impl Palette {
     fn render_entry(&self, row: usize, index: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let entry = &self.entries[index];
         let selected = row == self.selected;
-        div()
-            .id(("entry", row))
-            .flex()
-            .items_center()
-            .gap(len(space::SPACE_3))
-            .h(px(32.))
-            .px(len(space::SPACE_3))
-            .rounded(theme::corner(radius::RADIUS_SM))
+        // A 28 row across the palette, its words 12, the picked one filled.
+        chrome::dialog_row(("entry", row))
             .cursor_pointer()
-            .text_scale(text::BODY)
-            .when(selected, |line| line.bg(theme::fill_pressed()))
+            .when(selected, |line| line.bg(theme::fill_selected()))
             .when(!selected, |line| line.hover(|s| s.bg(theme::fill_hover())))
             .child(chrome::icon(entry.icon, icon::MD, theme::color(color::INK_MUTED)))
             .child(div().flex_none().text_color(chrome::row_name()).child(entry.label.clone()))
@@ -227,18 +220,8 @@ impl Render for Palette {
                 }
                 _ => {}
             }))
-            // A quiet field: a fill, no focus ring; the caret says where typing goes.
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(len(space::SPACE_2))
-                    .h(px(36.))
-                    .px(len(space::SPACE_3))
-                    .rounded(theme::corner(radius::RADIUS_SM))
-                    .bg(theme::fill_control())
-                    .child(div().flex_1().child(chrome::search_input(&self.search))),
-            )
+            // New agent's quiet 28 field: a fill, no focus ring; the caret says where typing goes.
+            .child(chrome::input(&self.search))
             .child(if rows.is_empty() {
                 let words = if self.query(cx).is_empty() {
                     self.words.hint
@@ -249,16 +232,12 @@ impl Render for Palette {
                 };
                 div()
                     .py(len(space::SPACE_3))
-                    .px(len(space::SPACE_3))
                     .text_scale(text::LABEL)
                     .text_color(theme::color(color::INK_FAINT))
                     .child(words)
                     .into_any_element()
             } else {
-                div()
-                    .id("palette-list")
-                    .flex()
-                    .flex_col()
+                chrome::dialog_list(div().id("palette-list").flex().flex_col())
                     .max_h(px(420.))
                     .overflow_y_scroll()
                     .children(rows)
