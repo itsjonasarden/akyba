@@ -7,6 +7,7 @@
 //! permission; and opens new panes (`akyba_core::phone::protocol`).
 
 pub mod agents;
+pub mod assistants;
 pub mod bonjour;
 pub mod data;
 pub mod files;
@@ -398,6 +399,7 @@ fn serve(cx: &mut App) -> Status {
         waitings: Rc::default(),
         file_watches: RefCell::default(),
         usage_watches: RefCell::default(),
+        assistants: Rc::default(),
         machine: machine(),
         stats: Rc::default(),
     });
@@ -595,6 +597,8 @@ struct Phones {
     file_watches: RefCell<HashMap<(ClientId, String), crate::phone::files::Watching>>,
     /// The clients told of this Mac's plans' usage, each by a task that sends it when it changes.
     usage_watches: RefCell<HashMap<ClientId, Task<()>>>,
+    /// Who hears of the assistants, and which of their threads.
+    assistants: Rc<RefCell<crate::phone::assistants::Watching>>,
     /// Which Mac this is, for `welcome`; its model and system arrive a moment after the start.
     machine: Rc<RefCell<Option<Machine>>>,
     /// Who watches the Mac's stats, and the look that reads them while anyone does.
@@ -674,6 +678,7 @@ impl Phones {
         self.watch_stats(client, false, cx);
         self.file_watches.borrow_mut().retain(|(watcher, _), _| *watcher != client);
         self.usage_watches.borrow_mut().remove(&client);
+        self.assistants.borrow_mut().forget(client);
         let sized: Vec<String> =
             self.owners.borrow().iter().filter(|(_, owner)| **owner == client).map(|(pane, _)| pane.clone()).collect();
         for pane in sized {
@@ -1000,9 +1005,9 @@ impl Phones {
             // Handled before a phone is trusted.
             FromPhone::Hello { .. } | FromPhone::Pair { .. } => {}
             FromPhone::Machine { id, host } => self.is_machine(client, id, host, cx),
-            FromPhone::RegisterPush { device, activity, activity_start, key, needs_you, your_turn } => {
+            FromPhone::RegisterPush { device, activity, activity_start, key, needs_you, your_turn, assistants } => {
                 self.register_push(client, device, activity, activity_start, key, cx);
-                self.choose_alerts(client, needs_you, your_turn, cx);
+                self.choose_alerts(client, needs_you, your_turn, assistants, cx);
             }
             FromPhone::Away => {
                 self.away.borrow_mut().insert(client);
@@ -1198,6 +1203,9 @@ impl Phones {
             FromPhone::Stats { watch } => self.watch_stats(client, watch, cx),
             FromPhone::Usage { watch } => self.watch_usage(client, watch, cx),
             message if is_about_files(&message) => self.answer_files(client, message, cx),
+            message if crate::phone::assistants::is_about(&message) => {
+                self.assistants_reach().answer(client, message, cx);
+            }
             FromPhone::ClosePane { pane } => match find(&pane, cx) {
                 // The shell ends, and the pane with it, as when it's closed here.
                 Some((_, _, found)) => found.view.update(cx, |view, _| view.kill()),
@@ -1535,15 +1543,22 @@ impl Phones {
     }
 
     /// Keeps which notifications a phone wants, by its own switches; a switch it didn't send stays.
-    fn choose_alerts(&self, client: ClientId, needs_you: Option<bool>, your_turn: Option<bool>, cx: &App) {
-        if needs_you.is_none() && your_turn.is_none() {
+    fn choose_alerts(
+        &self,
+        client: ClientId,
+        needs_you: Option<bool>,
+        your_turn: Option<bool>,
+        assistants: Option<bool>,
+        cx: &App,
+    ) {
+        if needs_you.is_none() && your_turn.is_none() && assistants.is_none() {
             return;
         }
         let Some(id) = self.trusted.borrow().get(&client).cloned() else { return };
         {
             let mut devices = self.devices.borrow_mut();
             let Some(phone) = devices.device_mut(&id) else { return };
-            phone.push.choose(needs_you, your_turn);
+            phone.push.choose(needs_you, your_turn, assistants);
         }
         save_devices(&self.devices.borrow(), cx);
     }
@@ -1730,6 +1745,10 @@ impl Phones {
 
     fn send(&self, client: ClientId, message: &ToPhone) {
         send_json(&self.server, client, message);
+    }
+
+    fn assistants_reach(&self) -> crate::phone::assistants::Reach {
+        crate::phone::assistants::Reach { server: Rc::clone(&self.server), watching: Rc::clone(&self.assistants) }
     }
 
     /// Sends every allowed phone the list when it changed since it was last sent.
@@ -2574,6 +2593,24 @@ pub fn tell_of_move(pane: String, title: String, body: String, cx: &mut App) {
     let running = cx.try_global::<PhoneState>().and_then(|state| state.running.as_ref());
     let Some(phones) = running.map(|running| Rc::clone(&running.phones)) else { return };
     phones.push_alert(&push::Alert { pane, kind: "failed", title, body, answerable: false }, cx);
+}
+
+/// Tells the phones and linked Macs that follow the assistants what happened. An assistant whose
+/// thread someone has in front of them has been read up to it.
+pub fn assistants_changed(events: &[akyba_core::assistants::service::Event], cx: &mut App) {
+    use akyba_core::assistants::service::Event;
+    let running = cx.try_global::<PhoneState>().and_then(|state| state.running.as_ref());
+    let Some(phones) = running.map(|running| Rc::clone(&running.phones)) else { return };
+    phones.assistants_reach().tell(events, cx);
+    let followed = phones.assistants.borrow().read_by(|client| !phones.away.borrow().contains(&client));
+    let said = |id: &String| {
+        events
+            .iter()
+            .any(|event| !matches!(event, Event::Changed { .. } | Event::Working { .. }) && event.assistant() == id)
+    };
+    for id in followed.iter().filter(|id| said(id)) {
+        crate::assistants::read(id, cx);
+    }
 }
 
 /// Pushes an assistant's news to the phones that aren't here, once until its thread is read.

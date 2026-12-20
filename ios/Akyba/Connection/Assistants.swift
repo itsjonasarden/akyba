@@ -1,0 +1,329 @@
+import Foundation
+
+// The Mac's assistants, as the phone reads and drives them: the list, a thread, its cards' buttons
+// and what an assistant learned. The contract is "Assistants" in docs/phone-protocol.md.
+
+/// What the phone asks of the Mac's assistants.
+nonisolated enum AssistantRequest: Equatable, Sendable, Encodable {
+    /// The list, sent again whenever an assistant changes, until the connection ends.
+    case list
+    /// A page of a thread: the newest with nil, else the one before message `before`. Following
+    /// the newest, what's new comes as `message` until `follow` is false.
+    case thread(assistant: String, before: Int?, follow: Bool)
+    case say(assistant: String, text: String, replyTo: Int? = nil)
+    /// A card's button; `text` is an edited draft's words.
+    case act(assistant: String, card: Int, act: AssistantAct, text: String? = nil)
+    case learned(assistant: String)
+    case rule(assistant: String, rule: String, change: RuleChange)
+
+    private enum Keys: String, CodingKey {
+        case type, assistant, before, follow, text, card, act, rule, op
+        case replyTo = "reply_to"
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .list:
+            try container.encode("assistants", forKey: .type)
+        case .thread(let assistant, let before, let follow):
+            try container.encode("assistant_thread", forKey: .type)
+            try container.encode(assistant, forKey: .assistant)
+            try container.encodeIfPresent(before, forKey: .before)
+            try container.encode(follow, forKey: .follow)
+        case .say(let assistant, let text, let replyTo):
+            try container.encode("assistant_say", forKey: .type)
+            try container.encode(assistant, forKey: .assistant)
+            try container.encode(text, forKey: .text)
+            try container.encodeIfPresent(replyTo, forKey: .replyTo)
+        case .act(let assistant, let card, let act, let text):
+            try container.encode("assistant_act", forKey: .type)
+            try container.encode(assistant, forKey: .assistant)
+            try container.encode(card, forKey: .card)
+            try container.encode(act, forKey: .act)
+            try container.encodeIfPresent(text, forKey: .text)
+        case .learned(let assistant):
+            try container.encode("assistant_learned", forKey: .type)
+            try container.encode(assistant, forKey: .assistant)
+        case .rule(let assistant, let rule, let change):
+            try container.encode("assistant_rule", forKey: .type)
+            try container.encode(assistant, forKey: .assistant)
+            try container.encode(rule, forKey: .rule)
+            switch change {
+            case .on: try container.encode("on", forKey: .op)
+            case .off: try container.encode("off", forKey: .op)
+            case .delete: try container.encode("delete", forKey: .op)
+            case .edit(let text):
+                try container.encode("edit", forKey: .op)
+                try container.encode(text, forKey: .text)
+            }
+        }
+    }
+}
+
+/// A card's button.
+nonisolated enum AssistantAct: String, Encodable, Sendable {
+    case send, edit, drop, allow, deny, undo, later
+}
+
+/// What the person does to a rule or a fact.
+nonisolated enum RuleChange: Equatable, Sendable {
+    case on, off, delete
+    case edit(String)
+}
+
+/// What the Mac says about its assistants.
+nonisolated enum AssistantUpdate: Equatable, Sendable, Decodable {
+    case list([AssistantRow])
+    case thread(assistant: String, messages: [AssistantMessage], more: Bool)
+    /// New, or a card's state changed: it replaces the message with its id.
+    case message(assistant: String, AssistantMessage)
+    case learned(assistant: String, rules: [AssistantRule], memory: [AssistantFact])
+
+    private enum Keys: String, CodingKey { case type, items, assistant, messages, more, message, rules, memory }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        switch try container.decode(String.self, forKey: .type) {
+        case "assistants":
+            self = .list((try container.decodeIfPresent([Lenient<AssistantRow>].self, forKey: .items) ?? []).compactMap(\.value))
+        case "assistant_thread":
+            self = .thread(
+                assistant: try container.decode(String.self, forKey: .assistant),
+                messages: (try container.decodeIfPresent([Lenient<AssistantMessage>].self, forKey: .messages) ?? []).compactMap(\.value),
+                more: (try? container.decodeIfPresent(Bool.self, forKey: .more)) ?? false
+            )
+        case "assistant_message":
+            self = .message(assistant: try container.decode(String.self, forKey: .assistant), try container.decode(AssistantMessage.self, forKey: .message))
+        default:
+            self = .learned(
+                assistant: try container.decode(String.self, forKey: .assistant),
+                rules: (try container.decodeIfPresent([Lenient<AssistantRule>].self, forKey: .rules) ?? []).compactMap(\.value),
+                memory: (try container.decodeIfPresent([Lenient<AssistantFact>].self, forKey: .memory) ?? []).compactMap(\.value)
+            )
+        }
+    }
+}
+
+/// One assistant, as the list shows it.
+nonisolated struct AssistantRow: Decodable, Equatable, Sendable, Identifiable {
+    let id: String
+    let name: String
+    /// Which of the personas it looks like.
+    var persona = ""
+    /// The agent whose CLI it runs on; nil for one this app doesn't know.
+    var agent: Agent?
+    var on = true
+    var working = false
+    var unread = 0
+    /// Calls and drafts waiting for the person.
+    var waiting = 0
+    var checked: Date?
+    /// A source's last error, in words.
+    var problem: String?
+    var nextDigest: Date?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, persona, agent, on, working, unread, waiting, checked, problem
+        case nextDigest = "next_digest"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        persona = (try? container.decodeIfPresent(String.self, forKey: .persona)) ?? ""
+        agent = (try? container.decodeIfPresent(String.self, forKey: .agent)).flatMap { $0.flatMap(Agent.init(rawValue:)) }
+        on = (try? container.decodeIfPresent(Bool.self, forKey: .on)) ?? true
+        working = (try? container.decodeIfPresent(Bool.self, forKey: .working)) ?? false
+        unread = (try? container.decodeIfPresent(Int.self, forKey: .unread)) ?? 0
+        waiting = (try? container.decodeIfPresent(Int.self, forKey: .waiting)) ?? 0
+        checked = (try? container.decodeIfPresent(Double.self, forKey: .checked)).flatMap { $0.map(Date.init(timeIntervalSince1970:)) }
+        problem = try? container.decodeIfPresent(String.self, forKey: .problem)
+        nextDigest = (try? container.decodeIfPresent(Double.self, forKey: .nextDigest)).flatMap { $0.map(Date.init(timeIntervalSince1970:)) }
+    }
+}
+
+/// One message of a thread.
+nonisolated struct AssistantMessage: Decodable, Equatable, Sendable, Identifiable {
+    enum Sender: String, Decodable, Sendable { case you, assistant, akyba }
+
+    let id: Int
+    let at: Date
+    let from: Sender
+    let text: String
+    /// What can be done about it; nil when it has none, or one this app doesn't know.
+    var card: AssistantCard?
+    /// Where its card's buttons left it ("sent", "allowed"); nil while they wait.
+    var state: String?
+    var replyTo: Int?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, at, from, text, card, state
+        case replyTo = "reply_to"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(Int.self, forKey: .id)
+        at = Date(timeIntervalSince1970: try container.decode(Double.self, forKey: .at))
+        from = (try? container.decode(Sender.self, forKey: .from)) ?? .akyba
+        text = try container.decode(String.self, forKey: .text)
+        card = try? container.decodeIfPresent(AssistantCard.self, forKey: .card)
+        state = try? container.decodeIfPresent(String.self, forKey: .state)
+        replyTo = try? container.decodeIfPresent(Int.self, forKey: .replyTo)
+    }
+}
+
+/// Something in a message the person can act on.
+nonisolated enum AssistantCard: Decodable, Equatable, Sendable {
+    /// The digest, by source, and how many items rules kept out.
+    case brief(sections: [BriefSection], muted: Int)
+    case urgent(source: String, title: String, why: String)
+    /// A reply it wrote; Send makes the call, after any edit.
+    case draft(action: Int, to: String, text: String)
+    /// A call held for the person's yes. Its arguments stay the Mac's JSON, shown as text.
+    case approval(action: Int, server: String, tool: String, arguments: String, readOnly: Bool)
+    /// A rule or fact it learned; Undo turns it off.
+    case learned(rule: String, text: String, memory: Bool)
+
+    struct BriefSection: Decodable, Equatable, Sendable {
+        let source: String
+        let items: [String]
+    }
+
+    private enum Keys: String, CodingKey {
+        case kind, sections, muted, source, title, why, action, to, text, server, tool, arguments, rule, memory
+        case readOnly = "read_only"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        switch try container.decode(String.self, forKey: .kind) {
+        case "brief":
+            self = .brief(sections: try container.decode([BriefSection].self, forKey: .sections), muted: (try? container.decode(Int.self, forKey: .muted)) ?? 0)
+        case "urgent":
+            self = .urgent(source: try container.decode(String.self, forKey: .source), title: try container.decode(String.self, forKey: .title), why: (try? container.decode(String.self, forKey: .why)) ?? "")
+        case "draft":
+            self = .draft(action: try container.decode(Int.self, forKey: .action), to: try container.decode(String.self, forKey: .to), text: try container.decode(String.self, forKey: .text))
+        case "approval":
+            let arguments = try container.decodeIfPresent(JSONText.self, forKey: .arguments)?.text ?? "{}"
+            self = .approval(action: try container.decode(Int.self, forKey: .action), server: try container.decode(String.self, forKey: .server),
+                             tool: try container.decode(String.self, forKey: .tool), arguments: arguments,
+                             readOnly: (try? container.decode(Bool.self, forKey: .readOnly)) ?? false)
+        case "learned":
+            self = .learned(rule: try container.decode(String.self, forKey: .rule), text: try container.decode(String.self, forKey: .text),
+                            memory: (try? container.decode(Bool.self, forKey: .memory)) ?? false)
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "A card this app doesn't know")
+        }
+    }
+}
+
+/// Any JSON value, kept as its text.
+private nonisolated struct JSONText: Decodable {
+    let text: String
+
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(AnyJSON.self)
+        let data = try JSONSerialization.data(withJSONObject: value.object, options: [.sortedKeys, .fragmentsAllowed])
+        text = String(decoding: data, as: UTF8.self)
+    }
+}
+
+private nonisolated struct AnyJSON: Decodable {
+    let object: Any
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() { object = NSNull() }
+        else if let bool = try? container.decode(Bool.self) { object = bool }
+        else if let number = try? container.decode(Double.self) { object = number }
+        else if let string = try? container.decode(String.self) { object = string }
+        else if let array = try? container.decode([AnyJSON].self) { object = array.map(\.object) }
+        else { object = try container.decode([String: AnyJSON].self).mapValues(\.object) }
+    }
+}
+
+/// A rule an assistant keeps, learned from the person's words.
+nonisolated struct AssistantRule: Decodable, Equatable, Sendable, Identifiable {
+    let id: String
+    let text: String
+    /// "mute", "always_urgent", "digest_only" or "style".
+    let kind: String
+    var scope: String?
+    /// The person's words it came from.
+    var why = ""
+    var on = true
+
+    private enum CodingKeys: String, CodingKey { case id, text, kind, scope, why, on }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        text = try container.decode(String.self, forKey: .text)
+        kind = try container.decode(String.self, forKey: .kind)
+        scope = try? container.decodeIfPresent(String.self, forKey: .scope)
+        why = (try? container.decodeIfPresent(String.self, forKey: .why)) ?? ""
+        on = (try? container.decodeIfPresent(Bool.self, forKey: .on)) ?? true
+    }
+}
+
+/// A fact an assistant was told to remember.
+nonisolated struct AssistantFact: Decodable, Equatable, Sendable, Identifiable {
+    let id: String
+    let date: String
+    let text: String
+    var on = true
+
+    private enum CodingKeys: String, CodingKey { case id, date, text, on }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        date = (try? container.decode(String.self, forKey: .date)) ?? ""
+        text = try container.decode(String.self, forKey: .text)
+        on = (try? container.decodeIfPresent(Bool.self, forKey: .on)) ?? true
+    }
+}
+
+/// A Mac's assistants as the phone knows them, taking in what the Mac says.
+nonisolated struct AssistantsState: Equatable, Sendable {
+    /// Nil until the Mac answers; a Mac from before assistants never does.
+    var rows: [AssistantRow]?
+    /// Each thread asked for, oldest message first.
+    var threads: [String: [AssistantMessage]] = [:]
+    /// Whether a thread has older messages than those here.
+    var older: [String: Bool] = [:]
+    var learned: [String: (rules: [AssistantRule], memory: [AssistantFact])] = [:]
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.rows == rhs.rows && lhs.threads == rhs.threads && lhs.older == rhs.older
+            && lhs.learned.mapValues { $0.rules } == rhs.learned.mapValues { $0.rules }
+            && lhs.learned.mapValues { $0.memory } == rhs.learned.mapValues { $0.memory }
+    }
+
+    mutating func take(_ update: AssistantUpdate) {
+        switch update {
+        case .list(let rows):
+            self.rows = rows
+        case .thread(let assistant, let messages, let more):
+            // Only the page that reaches furthest back knows what's older.
+            if let first = messages.first?.id, first <= (threads[assistant]?.first?.id ?? .max) { older[assistant] = more }
+            if messages.isEmpty, threads[assistant] == nil { older[assistant] = more }
+            put(messages, in: assistant)
+        case .message(let assistant, let message):
+            put([message], in: assistant)
+        case .learned(let assistant, let rules, let memory):
+            learned[assistant] = (rules, memory)
+        }
+    }
+
+    private mutating func put(_ messages: [AssistantMessage], in assistant: String) {
+        var thread = threads[assistant] ?? []
+        for message in messages {
+            if let index = thread.firstIndex(where: { $0.id == message.id }) { thread[index] = message } else { thread.append(message) }
+        }
+        threads[assistant] = thread.sorted { $0.id < $1.id }
+    }
+}

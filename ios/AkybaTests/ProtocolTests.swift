@@ -169,6 +169,47 @@ struct ProtocolTests {
         #expect(try write(.pauseAutomation(id: "a1", on: false)) == #"{"id":"a1","on":false,"type":"pause_automation"}"#)
     }
 
+    /// The examples are the ones assistants_go_both_ways in protocol.rs writes.
+    @Test func readsAndDrivesAssistants() throws {
+        func read(_ json: String) throws -> MacMessage { try JSONDecoder().decode(MacMessage.self, from: Data(json.utf8)) }
+        var state = AssistantsState()
+        let take = { (json: String) throws in
+            guard case .assistant(let update) = try read(json) else { Issue.record("not about assistants"); return }
+            state.take(update)
+        }
+        try take(#"{"type":"assistants","items":[{"id":"asst-1","name":"Spool","persona":"spool","agent":"codex","on":true,"working":false,"unread":2,"waiting":1,"checked":1797238800,"next_digest":1797242400},{"id":"asst-2","agent":"claude"}]}"#)
+        #expect(state.rows?.map(\.id) == ["asst-1"])
+        #expect(state.rows?.first?.agent == .codex && state.rows?.first?.waiting == 1)
+        try take(#"{"type":"assistant_thread","assistant":"asst-1","messages":[{"id":4,"at":1797238800,"from":"assistant","text":"A draft to Sam","card":{"kind":"draft","action":1,"to":"Sam","text":"On it: ABC-123."},"state":"sent","reply_to":3}],"more":true}"#)
+        try take(#"{"type":"assistant_thread","assistant":"asst-1","messages":[{"id":1,"at":1,"from":"you","text":"hello"}],"more":false}"#)
+        // The newest page again, after the connection came back: what's older is known already.
+        try take(#"{"type":"assistant_thread","assistant":"asst-1","messages":[{"id":4,"at":1797238800,"from":"assistant","text":"A draft to Sam","card":{"kind":"draft","action":1,"to":"Sam","text":"On it: ABC-123."},"state":"sent","reply_to":3}],"more":true}"#)
+        try take(#"{"type":"assistant_message","assistant":"asst-1","message":{"id":5,"at":2,"from":"assistant","text":"May I?","card":{"kind":"approval","action":2,"server":"mail","tool":"send_reply","arguments":{"to":"sam@example.com"},"read_only":false}}}"#)
+        try take(#"{"type":"assistant_message","assistant":"asst-1","message":{"id":6,"at":3,"from":"akyba","text":"Look","card":{"kind":"chart"}}}"#)
+        let thread = state.threads["asst-1"] ?? []
+        #expect(thread.map(\.id) == [1, 4, 5, 6])
+        #expect(thread[1].card == .draft(action: 1, to: "Sam", text: "On it: ABC-123.") && thread[1].state == "sent" && thread[1].replyTo == 3)
+        #expect(thread[2].card == .approval(action: 2, server: "mail", tool: "send_reply", arguments: #"{"to":"sam@example.com"}"#, readOnly: false))
+        #expect(thread[3].card == nil && thread[3].text == "Look", "a card from a newer Mac keeps its words")
+        #expect(state.older["asst-1"] == false)
+        try take(#"{"type":"assistant_learned","assistant":"asst-1","rules":[{"id":"r1","text":"No newsletters.","kind":"mute","scope":"Mail","at":1797238800,"why":"stop telling me about the newsletter","from_message":2,"on":true}],"memory":[{"id":"m1","date":"2026-12-14","text":"sam@example.com runs releases","on":false}]}"#)
+        #expect(state.learned["asst-1"]?.rules.first?.why == "stop telling me about the newsletter")
+        #expect(state.learned["asst-1"]?.memory.first?.on == false)
+
+        let write = { (request: AssistantRequest) in
+            String(decoding: try JSONSerialization.data(
+                withJSONObject: try JSONSerialization.jsonObject(with: JSONEncoder().encode(PhoneMessage.assistant(request))),
+                options: [.sortedKeys]
+            ), as: UTF8.self)
+        }
+        #expect(try write(.list) == #"{"type":"assistants"}"#)
+        #expect(try write(.thread(assistant: "asst-1", before: 12, follow: true)) == #"{"assistant":"asst-1","before":12,"follow":true,"type":"assistant_thread"}"#)
+        #expect(try write(.say(assistant: "asst-1", text: "Anything new?", replyTo: 3)) == #"{"assistant":"asst-1","reply_to":3,"text":"Anything new?","type":"assistant_say"}"#)
+        #expect(try write(.act(assistant: "asst-1", card: 4, act: .edit, text: "On it.")) == #"{"act":"edit","assistant":"asst-1","card":4,"text":"On it.","type":"assistant_act"}"#)
+        #expect(try write(.rule(assistant: "asst-1", rule: "r1", change: .edit("No newsletters."))) == #"{"assistant":"asst-1","op":"edit","rule":"r1","text":"No newsletters.","type":"assistant_rule"}"#)
+        #expect(try write(.rule(assistant: "asst-1", rule: "r1", change: .off)) == #"{"assistant":"asst-1","op":"off","rule":"r1","type":"assistant_rule"}"#)
+    }
+
     @Test func readsTheMachineAndItsStats() throws {
         func read(_ json: String) throws -> MacMessage { try JSONDecoder().decode(MacMessage.self, from: Data(json.utf8)) }
         #expect(try read(#"{"type":"welcome","mac":"Studio","machine":{"id":"a1","model":"Mac mini","os":"macOS 26.1"}}"#)

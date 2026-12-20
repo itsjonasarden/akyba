@@ -38,6 +38,9 @@ pub struct Targets {
     pub needs_you: bool,
     #[serde(default = "on")]
     pub your_turn: bool,
+    /// When an assistant has news; as `needs_you` until the phone has a switch for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assistants: Option<bool>,
 }
 
 fn on() -> bool {
@@ -53,6 +56,7 @@ impl Default for Targets {
             key: String::new(),
             needs_you: true,
             your_turn: true,
+            assistants: None,
         }
     }
 }
@@ -60,16 +64,21 @@ impl Default for Targets {
 impl Targets {
     /// Takes the phone's switches as it sent them: one it didn't send stays as it was, so a phone
     /// too old to have them keeps both kinds on.
-    pub fn choose(&mut self, needs_you: Option<bool>, your_turn: Option<bool>) {
+    pub fn choose(&mut self, needs_you: Option<bool>, your_turn: Option<bool>, assistants: Option<bool>) {
         self.needs_you = needs_you.unwrap_or(self.needs_you);
         self.your_turn = your_turn.unwrap_or(self.your_turn);
+        self.assistants = assistants.or(self.assistants);
     }
 
     /// Whether the phone wants an alert of `kind`, by its switch for it: a failed turn goes with
     /// needing you, as on the Mac.
     #[must_use]
     pub fn wants(&self, kind: &str) -> bool {
-        if kind == "your_turn" { self.your_turn } else { self.needs_you }
+        match kind {
+            "your_turn" => self.your_turn,
+            ASSISTANT => self.assistants.unwrap_or(self.needs_you),
+            _ => self.needs_you,
+        }
     }
 }
 
@@ -112,7 +121,7 @@ impl Alert {
     }
 }
 
-/// An assistant's alerts' kind, beside a pane's: the phone shows it with its needs-you ones.
+/// An assistant's alerts' kind, beside a pane's.
 pub const ASSISTANT: &str = "assistant";
 
 /// What an assistant's alerts are keyed by where a pane's id would be (`assistant:asst-1`): its
@@ -314,11 +323,11 @@ mod tests {
         // A phone from before the switches (1.0.2) never sends them, and a phone saved by an older
         // Mac has none in the file: both mean both kinds on.
         let mut saved: Targets = serde_json::from_str(r#"{"device":"h1","key":"k"}"#).expect("reads");
-        saved.choose(None, None);
+        saved.choose(None, None, None);
         assert!(saved.needs_you && saved.your_turn);
-        saved.choose(None, Some(false));
+        saved.choose(None, Some(false), None);
         assert!(saved.needs_you && !saved.your_turn, "one sent changes only that one");
-        saved.choose(None, None);
+        saved.choose(None, None, None);
         assert!(!saved.your_turn, "none sent keeps what was chosen");
     }
 
@@ -498,6 +507,11 @@ mod tests {
         let key = STANDARD.encode([7u8; 32]);
         let payload = alert_payload(&key, &alert, "Studio").expect("sealed");
         assert_eq!(payload["aps"]["alert"]["body"], "An assistant has news.", "only that, unsealed");
-        assert!(Targets::default().wants(ASSISTANT), "with the needs-you switch, on by default");
+        let mut targets = Targets::default();
+        assert!(targets.wants(ASSISTANT), "on until the phone says");
+        targets.choose(Some(false), None, None);
+        assert!(!targets.wants(ASSISTANT), "an older phone's needs-you switch is the one it has");
+        targets.choose(None, None, Some(true));
+        assert!(targets.wants(ASSISTANT) && !targets.wants("needs_you"), "then one of its own");
     }
 }

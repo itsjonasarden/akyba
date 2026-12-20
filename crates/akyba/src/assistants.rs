@@ -2,22 +2,24 @@
 //! window of its own yet. Each minute every assistant's due work starts off the main thread (fetch,
 //! triage, the digest, the status, tasks); its runs' tool calls come back on a socket of their own;
 //! what needs the person becomes a Mac notification, and a push to their phone when they're away.
-//! The rest of the app reaches it through [`service`], [`servers`], [`say`], [`act`] and
-//! [`sign_in`]; the views come with the new design system.
+//! The rest of the app reaches it through the functions here, as phones and linked Macs do
+//! (`phone/assistants.rs`); the views come with the new design system.
 
 pub mod http;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use akyba_bridge::{Bridge, HookCall};
 use akyba_core::agents::Agent;
+use akyba_core::assistants::bundle::{Arriving, Part};
 use akyba_core::assistants::catalogue::{self, Places, Server, Transport};
 use akyba_core::assistants::connections::{self, Vault};
 use akyba_core::assistants::mcp::{self, Connection, Pool};
 use akyba_core::assistants::oauth::Client;
-use akyba_core::assistants::service::{Act, Event, Service, Setup};
+use akyba_core::assistants::service::{Event, Service, Setup};
 use gpui_kit::{App, AppContext as _, Global, Task};
 
 /// How often each assistant's due work runs.
@@ -31,6 +33,10 @@ pub struct Assistants {
     pool: Arc<Pool>,
     servers: Arc<Mutex<Vec<Server>>>,
     data_dir: PathBuf,
+    /// The assistants on their way to another Mac, by their move.
+    leaving: HashMap<String, String>,
+    /// Those on their way here, by who sends them and their move.
+    arriving: HashMap<(String, String), Arriving>,
     _bridge: Option<Bridge>,
 }
 
@@ -81,6 +87,8 @@ pub fn start(cx: &mut App) {
         pool: pool.clone(),
         servers: Arc::default(),
         data_dir,
+        leaving: HashMap::new(),
+        arriving: HashMap::new(),
         _bridge: bridge,
     });
     let events = service.clone();
@@ -209,6 +217,7 @@ fn tell(events: &[Event], cx: &mut App) {
         crate::phone::push_assistant(&akyba_core::phone::push::assistant_alert(assistant, &title, body), cx);
     }
     if !events.is_empty() {
+        crate::phone::assistants_changed(events, cx);
         cx.refresh_windows();
     }
 }
@@ -226,47 +235,145 @@ pub fn servers(cx: &App) -> Vec<Server> {
 }
 
 /// The person writes to an assistant: their message goes in its thread, and its answer follows,
-/// off the main thread.
-#[expect(dead_code, reason = "the phone protocol asks for it next")]
-pub fn say(id: &str, text: &str, reply_to: Option<u64>, cx: &mut App) {
+/// off the main thread; `failed` hears why when it couldn't be written to.
+pub fn say(id: &str, text: &str, reply_to: Option<u64>, failed: impl FnOnce(String, &mut App) + 'static, cx: &mut App) {
     let Some(service) = service(cx) else { return };
     crate::phone::assistant_seen(id, cx);
     let (id, text) = (id.to_owned(), text.to_owned());
+    let (tell, told) = async_channel::bounded(1);
     // A thread of its own: a turn takes minutes, and the background's threads are few.
     let _ = std::thread::Builder::new().name("akyba-assistant".into()).spawn(move || {
-        if let Ok(message) = service.say(&id, &text, reply_to, now()) {
-            service.answer(&id, &message, now());
+        match service.say(&id, &text, reply_to, now()) {
+            Ok(message) => {
+                drop(tell);
+                service.answer(&id, &message, now());
+            }
+            Err(error) => {
+                let _ = tell.send_blocking(error.to_string());
+            }
         }
     });
+    cx.spawn(async move |cx| {
+        if let Ok(why) = told.recv().await {
+            cx.update(|cx| failed(why, cx));
+        }
+    })
+    .detach();
 }
 
-/// The person has read an assistant's thread up to `message`: it may notify their phone again.
-#[expect(dead_code, reason = "the phone protocol asks for it next")]
-pub fn read(id: &str, message: u64, cx: &mut App) {
+/// The person has an assistant's thread in front of them: it's read, and may notify their phone
+/// again.
+pub fn read(id: &str, cx: &mut App) {
     let Some(service) = service(cx) else { return };
-    let owned = id.to_owned();
-    cx.background_spawn(async move { drop(service.mark_read(&owned, message)) }).detach();
     crate::phone::assistant_seen(id, cx);
+    let id = id.to_owned();
+    cx.background_spawn(async move {
+        if let (Some(_), Some(newest)) = (service.get(&id), service.thread(&id, None, 1).0.last()) {
+            let _ = service.mark_read(&id, newest.id);
+        }
+    })
+    .detach();
 }
 
-/// The person presses a card's button; `done` hears how it went.
-#[expect(dead_code, reason = "the phone protocol asks for it next")]
-pub fn act(
+/// How long the other Mac has to say an assistant arrived.
+const MOVE_TIME: Duration = Duration::from_mins(3);
+
+/// Sends an assistant to another Mac in parts (`send`, which says whether a part went). It's paused
+/// here meanwhile; [`move_ended`] hears how it went. `failed` hears why when it couldn't leave.
+pub fn send_away(
     id: &str,
-    card: u64,
-    act: Act,
-    text: Option<String>,
-    done: impl FnOnce(Result<(), String>, &mut App) + 'static,
+    send: impl Fn(Part, &mut App) -> bool + 'static,
+    failed: impl FnOnce(String, &mut App) + 'static,
     cx: &mut App,
 ) {
     let Some(service) = service(cx) else { return };
     let id = id.to_owned();
-    let acting = cx.background_spawn(async move { service.act(&id, card, act, text.as_deref(), now()) });
+    let transfer = akyba_core::assistants::engine::new_session_id();
+    let packing = cx.background_spawn({
+        let (service, id, transfer) = (service.clone(), id.clone(), transfer.clone());
+        async move { service.leave(&id)?.parts(&transfer).inspect_err(|_| service.stays(&id)) }
+    });
     cx.spawn(async move |cx| {
-        let outcome = acting.await;
+        let parts = match packing.await {
+            Ok(parts) => parts,
+            Err(why) => return cx.update(|cx| failed(why, cx)),
+        };
+        cx.update(|cx| {
+            cx.global_mut::<Assistants>().leaving.insert(transfer.clone(), id);
+            let delivered = parts.into_iter().all(|part| send(part, cx));
+            if !delivered {
+                move_ended(&transfer, Err(String::new()), cx);
+                failed("The link to the other Mac dropped.".to_owned(), cx);
+            }
+        });
+        cx.background_executor().timer(MOVE_TIME).await;
+        cx.update(|cx| {
+            if let Some(id) = cx.global_mut::<Assistants>().leaving.remove(&transfer) {
+                cx.background_spawn(async move { service.unsure_if_left(&id, now()) }).detach();
+            }
+        });
+    })
+    .detach();
+}
+
+/// The other Mac has an assistant this one sent, or says why it doesn't.
+pub fn move_ended(transfer: &str, outcome: Result<(), String>, cx: &mut App) {
+    let Some(service) = service(cx) else { return };
+    let Some(id) = cx.global_mut::<Assistants>().leaving.remove(transfer) else { return };
+    cx.background_spawn(async move {
+        match outcome {
+            Ok(()) => {
+                let _ = service.left(&id);
+            }
+            Err(_) => service.stays(&id),
+        }
+    })
+    .detach();
+}
+
+/// A part of an assistant came from `sender`; `done` hears how it went once it's the last, or when
+/// it can't be taken.
+pub fn part_came(sender: &str, part: &Part, done: impl FnOnce(Result<(), String>, &mut App) + 'static, cx: &mut App) {
+    let Some(service) = service(cx) else { return done(Err("Assistants aren't running there.".to_owned()), cx) };
+    let key = (sender.to_owned(), part.transfer.clone());
+    let arriving = &mut cx.global_mut::<Assistants>().arriving;
+    if part.part == 0 {
+        // One at a time from each: a move that stopped half way isn't kept.
+        arriving.retain(|(known, _), _| *known != key.0);
+    }
+    let taken = arriving.entry(key.clone()).or_default().take(part);
+    if matches!(taken, Ok(None)) {
+        return;
+    }
+    arriving.remove(&key);
+    let landing = cx.background_spawn(async move { taken?.map_or(Ok(()), |bundle| service.arrive(&bundle).map(drop)) });
+    cx.spawn(async move |cx| {
+        let outcome = landing.await;
         cx.update(|cx| done(outcome, cx));
     })
     .detach();
+}
+
+/// Moves an assistant of this Mac's to a linked one, by its key.
+#[expect(dead_code, reason = "its button comes with the interface")]
+pub fn move_to(id: &str, machine: u64, failed: impl FnOnce(String, &mut App) + 'static, cx: &mut App) {
+    use akyba_core::phone::protocol::FromPhone;
+    send_away(id, move |part, cx| crate::machines::say(machine, &FromPhone::AssistantPart(part), cx), failed, cx);
+}
+
+/// An assistant to give to someone else, as a file's text: see [`Service::export`].
+#[expect(dead_code, reason = "its button comes with the interface")]
+pub fn export(id: &str, cx: &App) -> Task<Result<String, String>> {
+    let Some(service) = service(cx) else { return Task::ready(Err("Assistants aren't running.".to_owned())) };
+    let id = id.to_owned();
+    cx.background_spawn(async move { service.export(&id) })
+}
+
+/// Makes an assistant of one someone gave: see [`Service::import`].
+#[expect(dead_code, reason = "its button comes with the interface")]
+pub fn import(text: String, cx: &App) -> Task<Result<(), String>> {
+    let Some(service) = service(cx) else { return Task::ready(Err("Assistants aren't running.".to_owned())) };
+    cx.background_spawn(async move { service.import(&text, now()).map(drop) })
 }
 
 /// Signs in to a server that needs it, in the person's browser; `done` hears how it went.

@@ -74,6 +74,8 @@ pub struct Machine {
     pub usage: Option<Vec<akyba_core::agents::usage::Plan>>,
     /// Its automations with their runs, once asked for (Automations shows them).
     pub automations: Option<akyba_core::phone::remote::AutomationsThere>,
+    /// Its assistants, once it says; asked for as it links, so what can't wait is told here too.
+    pub assistants: remote::AssistantsThere,
     /// What it is (`Mac mini`), as it said.
     pub model: Option<String>,
     /// The views listening to each of its roots; the root is watched while any listens.
@@ -351,6 +353,7 @@ pub fn add(linked: Linked, code: Option<String>, cx: &mut App) {
             listeners: Vec::new(),
             chats: Vec::new(),
             automations: None,
+            assistants: remote::AssistantsThere::default(),
             exact: false,
             move_group: false,
             transfers: HashMap::new(),
@@ -556,6 +559,9 @@ fn apply(key: u64, steps: Vec<Step>, cx: &mut App) {
                 for pane in followed {
                     send(key, &FromPhone::Chat { pane, follow: true }, cx);
                 }
+                // Its assistants, so what one says that can't wait is told here too. An Akyba from
+                // before them passes over the asking.
+                send(key, &FromPhone::Assistants, cx);
                 // The same Mac saved before at another address (added again by its name on the
                 // network, say) is this one now: one chip, one set of tabs.
                 if let Some(id) = id {
@@ -569,11 +575,47 @@ fn apply(key: u64, steps: Vec<Step>, cx: &mut App) {
     }
 }
 
+/// What the other Mac said about its assistants, taken in; anything else comes back.
+fn heard_of_assistants(key: u64, message: FromMac, cx: &mut App) -> Option<FromMac> {
+    match message {
+        FromMac::AssistantNews { assistant, title, body } => {
+            if settings::load().notify_needs_you {
+                crate::shell::notify::post(&format!("machine-{key}-{assistant}"), &title, &body, true);
+            }
+        }
+        FromMac::AssistantPart(part) => {
+            let transfer = part.transfer.clone();
+            let done = move |outcome: Result<(), String>, cx: &mut App| {
+                let answer = match outcome {
+                    Ok(()) => FromPhone::AssistantArrived { transfer },
+                    Err(message) => FromPhone::AssistantRefused { transfer, message },
+                };
+                send(key, &answer, cx);
+            };
+            crate::assistants::part_came(&format!("machine {key}"), &part, done, cx);
+        }
+        FromMac::AssistantArrived { transfer } => crate::assistants::move_ended(&transfer, Ok(()), cx),
+        FromMac::AssistantRefused { transfer, message } => {
+            crate::assistants::move_ended(&transfer, Err(message), cx);
+        }
+        message @ (FromMac::Assistants { .. }
+        | FromMac::AssistantThread { .. }
+        | FromMac::AssistantMessage { .. }
+        | FromMac::AssistantLearned { .. }
+        | FromMac::AssistantBook { .. }) => {
+            with(key, cx, |machine, _| machine.assistants.hear(&message));
+        }
+        message => return Some(message),
+    }
+    None
+}
+
 /// What the other Mac said beyond pairing.
 fn heard(key: u64, message: FromMac, cx: &mut App) {
     if std::env::var_os("AKYBA_LINK_DEBUG").is_some() && !matches!(message, FromMac::Panes { .. } | FromMac::Stats(_)) {
         eprintln!("link: {message:?}");
     }
+    let Some(message) = heard_of_assistants(key, message, cx) else { return };
     match message {
         FromMac::Panes { repos, panes, accounts, .. } => {
             let calls = with(key, cx, |machine, _| {

@@ -142,6 +142,58 @@ pub enum FromMac {
         #[serde(default)]
         open: std::collections::HashMap<String, String>,
     },
+    /// The assistants there, again whenever one changes.
+    Assistants {
+        #[serde(default)]
+        items: Vec<serde_json::Value>,
+    },
+    /// A page of one of its assistants' threads, oldest first, and whether older messages remain.
+    AssistantThread {
+        assistant: String,
+        #[serde(default)]
+        messages: Vec<serde_json::Value>,
+        #[serde(default)]
+        more: bool,
+    },
+    /// A message new or changed in a followed thread: it replaces the one with its id.
+    AssistantMessage {
+        assistant: String,
+        message: serde_json::Value,
+    },
+    /// What one of its assistants learned.
+    AssistantLearned {
+        assistant: String,
+        #[serde(default)]
+        rules: Vec<serde_json::Value>,
+        #[serde(default)]
+        memory: Vec<serde_json::Value>,
+    },
+    /// Something one of its assistants tells the person at once.
+    AssistantNews {
+        assistant: String,
+        title: String,
+        #[serde(default)]
+        body: String,
+    },
+    /// Its assistants' settings, and the servers they could be given.
+    AssistantBook {
+        #[serde(default)]
+        items: Vec<serde_json::Value>,
+        #[serde(default)]
+        servers: Vec<serde_json::Value>,
+    },
+    /// A part of an assistant this Mac asked for.
+    AssistantPart(crate::assistants::bundle::Part),
+    /// An assistant this Mac sent is there.
+    AssistantArrived {
+        transfer: String,
+    },
+    /// An assistant this Mac sent wasn't taken, and why.
+    AssistantRefused {
+        transfer: String,
+        #[serde(default)]
+        message: String,
+    },
     /// A repo's attempts there, grouped by task, each with what it changed.
     Attempts {
         repo: String,
@@ -219,6 +271,68 @@ pub struct Repo {
     pub name: String,
     #[serde(default)]
     pub groups: Vec<Group>,
+}
+
+/// A linked Mac's assistants, as it last said. Each thing is read on its own: one a newer Mac has
+/// in a shape this one doesn't know is left out, not the whole list.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AssistantsThere {
+    /// None until it answers: an older Akyba, which has no assistants, never does.
+    pub rows: Option<Vec<crate::assistants::service::Row>>,
+    /// The threads asked for, by assistant, oldest message first, and whether older ones remain.
+    pub threads: std::collections::HashMap<String, (Vec<crate::assistants::thread::Message>, bool)>,
+    pub learned: std::collections::HashMap<
+        String,
+        (Vec<crate::assistants::learning::Rule>, Vec<crate::assistants::learning::Fact>),
+    >,
+    pub book: Vec<super::protocol::KeptAssistant>,
+    pub servers: Vec<crate::assistants::catalogue::Server>,
+}
+
+fn each<T: for<'de> Deserialize<'de>>(values: &[serde_json::Value]) -> Vec<T> {
+    values.iter().filter_map(|value| serde_json::from_value(value.clone()).ok()).collect()
+}
+
+impl AssistantsThere {
+    /// Takes in what the Mac said; whether it was about its assistants.
+    pub fn hear(&mut self, message: &FromMac) -> bool {
+        match message {
+            FromMac::Assistants { items } => self.rows = Some(each(items)),
+            FromMac::AssistantThread { assistant, messages, more } => {
+                let page = messages.iter().filter_map(crate::assistants::thread::Message::from_json);
+                self.join(assistant, page.collect(), Some(*more));
+            }
+            FromMac::AssistantMessage { assistant, message } => {
+                let message = crate::assistants::thread::Message::from_json(message);
+                self.join(assistant, message.into_iter().collect(), None);
+            }
+            FromMac::AssistantLearned { assistant, rules, memory } => {
+                self.learned.insert(assistant.clone(), (each(rules), each(memory)));
+            }
+            FromMac::AssistantBook { items, servers } => (self.book, self.servers) = (each(items), each(servers)),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Puts messages in a thread by their ids. `more` is a page's word on what's older, which
+    /// counts only from the page that reaches furthest back.
+    fn join(&mut self, assistant: &str, messages: Vec<crate::assistants::thread::Message>, more: Option<bool>) {
+        let (thread, older) = self.threads.entry(assistant.to_owned()).or_default();
+        let reaches_back = match (messages.first(), thread.first()) {
+            (Some(new), Some(known)) => new.id <= known.id,
+            _ => true,
+        };
+        if let Some(more) = more.filter(|_| reaches_back) {
+            *older = more;
+        }
+        for message in messages {
+            match thread.binary_search_by_key(&message.id, |known| known.id) {
+                Ok(index) => thread[index] = message,
+                Err(index) => thread.insert(index, message),
+            }
+        }
+    }
 }
 
 /// A linked Mac's automations as this Mac can read them: those it can edit in a book, and those
@@ -528,6 +642,38 @@ mod tests {
         ] {
             assert_eq!(sent(&kept), kept);
         }
+    }
+
+    #[test]
+    fn keeps_a_linked_macs_assistants_and_their_threads_in_order() {
+        let mut there = AssistantsThere::default();
+        let mut hear = |json: &str| {
+            let message = serde_json::from_str::<FromMac>(json).expect("reads");
+            assert!(there.hear(&message));
+            there.clone()
+        };
+        let told = hear(
+            r#"{"type":"assistants","items":[{"id":"asst-1","name":"Spool","persona":"","agent":"codex","on":true,"working":false,"unread":1,"waiting":0},{"id":"asst-2","agent":"newcomer"}]}"#,
+        );
+        assert_eq!(told.rows.map(|rows| rows.len()), Some(1), "one it can't read doesn't hide the other");
+        hear(
+            r#"{"type":"assistant_thread","assistant":"asst-1","messages":[{"id":5,"at":1,"from":"you","text":"five"},{"id":6,"at":1,"from":"assistant","text":"six","card":{"kind":"approval","action":1,"server":"mail","tool":"send_reply","arguments":{},"read_only":false}}],"more":true}"#,
+        );
+        hear(
+            r#"{"type":"assistant_thread","assistant":"asst-1","messages":[{"id":1,"at":1,"from":"you","text":"one"}],"more":false}"#,
+        );
+        // The newest page again, after the link came back: what's older is known already.
+        hear(
+            r#"{"type":"assistant_thread","assistant":"asst-1","messages":[{"id":6,"at":1,"from":"assistant","text":"six"}],"more":true}"#,
+        );
+        let told = hear(
+            r#"{"type":"assistant_message","assistant":"asst-1","message":{"id":6,"at":1,"from":"assistant","text":"six","state":"allowed"}}"#,
+        );
+        let (thread, more) = &told.threads["asst-1"];
+        assert_eq!(thread.iter().map(|message| message.id).collect::<Vec<_>>(), [1, 5, 6]);
+        assert_eq!(thread[2].state, Some(crate::assistants::thread::CardState::Allowed));
+        assert!(!more);
+        assert!(!AssistantsThere::default().hear(&FromMac::Refused));
     }
 
     #[test]

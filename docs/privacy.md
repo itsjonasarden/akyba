@@ -41,6 +41,16 @@ with that provider; Akyba doesn't send them anything on its own.
 The iPhone and iPad app says this once, before the first message or file you send to a Mac, and sends
 nothing until you choose Continue. The demo Mac is inside the app and sends nothing anywhere.
 
+## Assistants
+
+An assistant reads the mail, calendar and chat you connect it to, from your Mac, and sends what it
+reads to the agent it runs on, under your account with that agent's provider, like anything else you
+give an agent. The sign-ins to those services are kept on your Mac, in a file only you can read,
+and go nowhere else. An assistant's thread, what it learned and what it did stay in Akyba's folder
+on your Mac; nothing it does changes anything in those services without your yes, unless you've
+allowed that tool. Shared with someone else, an assistant carries only its settings, instructions
+and rules: not its thread, what it remembers of you, or your words its rules came from.
+
 ## Camera and local network
 
 The iPhone and iPad app uses the camera to scan the code your Mac shows when you add it, and to take

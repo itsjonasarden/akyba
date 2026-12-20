@@ -17,6 +17,8 @@ use sha2::Digest as _;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 
+#[path = "agents_test/assistants.rs"]
+mod assistants;
 #[path = "agents_test/trust.rs"]
 mod trust;
 
@@ -24,7 +26,7 @@ mod trust;
 const AGENTS: [&str; 3] = ["claude", "codex", "antigravity"];
 
 /// The scenarios, in the order they run; their names are the table's columns, the same on the phone.
-const SCENARIOS: [&str; 16] = [
+const SCENARIOS: [&str; 20] = [
     "start",
     "idle",
     "reply",
@@ -41,6 +43,10 @@ const SCENARIOS: [&str; 16] = [
     "ticket",
     "simulator",
     "resume",
+    "assistant-chat",
+    "assistant-triage",
+    "assistant-approval",
+    "assistant-rule",
 ];
 
 /// The Codex model the matrix runs, unless `AKYBA_TEST_CODEX_MODEL` names another: a Sol model.
@@ -362,6 +368,8 @@ fn start_akyba(
             "codex": format!("codex -m {model}"),
         } });
         std::fs::write(data.join("settings.json"), settings.to_string()).map_err(|error| error.to_string())?;
+        let this = std::env::current_exe().map_err(|error| error.to_string())?;
+        assistants::connect(&data, &this, &root.join("sent.jsonl"))?;
     }
     let log = std::fs::OpenOptions::new()
         .create(true)
@@ -400,6 +408,7 @@ fn spawn(
         .env("AKYBA_PHONE_ANSWER", "allow")
         .env("AKYBA_PHONE_ANSWER_AFTER", "1")
         .env("AKYBA_FAKE_TICKETS", "1")
+        .env("AKYBA_ASSISTANTS", "1")
         // An automated run never takes the keyboard; this is its time limit.
         .env("AKYBA_QUIT_AFTER", "5400")
         .stdout(Stdio::from(log))
@@ -505,6 +514,8 @@ struct Run<'a> {
     agent: &'a str,
     repo: &'a Path,
     pane: Option<String>,
+    /// The agent's assistant, once the assistants' scenarios made it.
+    assistant: Option<String>,
 }
 
 impl Run<'_> {
@@ -533,6 +544,10 @@ impl Run<'_> {
             "ticket" => self.ticket(),
             "simulator" => self.simulator(),
             "resume" => self.resume(),
+            "assistant-chat" => self.assistant_chat(),
+            "assistant-triage" => self.assistant_triage(),
+            "assistant-approval" => self.assistant_approval(),
+            "assistant-rule" => self.assistant_rule(),
             _ => Err(Outcome::Fail("unknown scenario".into())),
         };
         result.err().unwrap_or(Outcome::Pass)
@@ -1029,6 +1044,10 @@ fn delete_simulator(udid: &str) {
 
 fn main() {
     let mut args = std::env::args().skip(1);
+    if std::env::args().nth(1).as_deref() == Some(assistants::FAKE_INBOX) {
+        let sent = std::env::args().nth(2).unwrap_or_default();
+        return assistants::serve(Path::new(&sent));
+    }
     let binary = PathBuf::from(args.next().unwrap_or_else(|| "target/debug/akyba".into()));
     let which = args.next().unwrap_or_else(|| "all".into());
     // Optionally only some scenarios, by name (`start,simulator`): the rest are marked not run.
@@ -1086,7 +1105,8 @@ fn run(binary: &Path, agents: &[&str], only: Option<&[String]>) -> Result<bool, 
         let mut table: Vec<(&str, Vec<Outcome>)> = Vec::new();
         for agent in agents {
             let outcomes = if phone.agents.iter().any(|ready| ready == agent) {
-                let mut run = Run { phone: &mut phone, spike: &mut spike, agent, repo: &repo, pane: None };
+                let mut run =
+                    Run { phone: &mut phone, spike: &mut spike, agent, repo: &repo, pane: None, assistant: None };
                 SCENARIOS
                     .iter()
                     .map(|scenario| {

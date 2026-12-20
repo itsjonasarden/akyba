@@ -160,11 +160,11 @@ with `unpaired`. Binary frames are ignored.
 
 While the app isn't open, the Mac reaches the phone through Akyba's relay (`relay/`) and Apple.
 
-| Phone sends                                                                           | What happens                                                                                                                                                                                                                                                        |
-| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `register_push` `{device?, activity?, activity_start?, key?, needs_you?, your_turn?}` | the relay's handles and the push key, kept for the phone; a field left out stays, an empty one is forgotten. `needs_you` and `your_turn` are the phone's notification switches (on until sent off): the Mac pushes only those kinds, a failed turn with `needs_you` |
-| `away`                                                                                | the app went to the background: push to it from now on                                                                                                                                                                                                              |
-| `here`                                                                                | the app is in front again                                                                                                                                                                                                                                           |
+| Phone sends                                                                                        | What happens                                                                                                                                                                                                                                                                                                                                               |
+| -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `register_push` `{device?, activity?, activity_start?, key?, needs_you?, your_turn?, assistants?}` | the relay's handles and the push key, kept for the phone; a field left out stays, an empty one is forgotten. `needs_you`, `your_turn` and `assistants` are the phone's notification switches (on until sent off): the Mac pushes only those kinds, a failed turn with `needs_you`, an assistant's news with `needs_you` until the phone sends `assistants` |
+| `away`                                                                                             | the app went to the background: push to it from now on                                                                                                                                                                                                                                                                                                     |
+| `here`                                                                                             | the app is in front again                                                                                                                                                                                                                                                                                                                                  |
 
 - A handle comes from the relay's `POST /register` `{token, environment, kind}` (`kind`: `device`,
   `activity` or `activity-start`); it's the push token sealed with the relay's secret.
@@ -603,6 +603,67 @@ and `group` are optional. The answer is `opened` with the pane's id, or `failed`
 with the pane's id, or `failed`. `{"type":"pause_automation","id":"<id>","on":false}` pauses one
 (`true` resumes it), answered by the list sent again.
 
+## Assistants
+
+Assistants are agents that watch your mail, calendar and chat on the Mac, and write to you in a
+thread of their own. Everything about one goes through the Mac: the phone shows the threads and
+presses the buttons, and the Mac does the rest.
+
+| Sends                                             | Akyba answers                                                                                      |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `assistants`                                      | `assistants` `{items}` at once, and again whenever one changes, until the connection ends          |
+| `assistant_thread` `{assistant, before?, follow}` | `assistant_thread` `{assistant, messages, more}`: the newest 50, or the 50 before message `before` |
+| `assistant_say` `{assistant, text, reply_to?}`    | its answer comes in the thread; `failed` when it can't be written to                               |
+| `assistant_act` `{assistant, card, act, text?}`   | the card's new state comes in the thread; `failed` with why when it can't be done                  |
+| `assistant_learned` `{assistant}`                 | `assistant_learned` `{assistant, rules, memory}`                                                   |
+| `assistant_rule` `{assistant, rule, op, text?}`   | `assistant_learned` again                                                                          |
+
+```json
+{
+  "type": "assistants",
+  "items": [
+    {
+      "id": "asst-1",
+      "name": "Spool",
+      "persona": "spool",
+      "agent": "codex",
+      "on": true,
+      "working": false,
+      "unread": 2,
+      "waiting": 1,
+      "checked": 1797238800,
+      "next_digest": 1797242400
+    }
+  ]
+}
+```
+
+- `waiting` counts the calls and drafts held for you; `problem`, when there is one, is a source's
+  last error in words. Times are Unix seconds.
+- A message is `{id, at, from, text, card?, state?, reply_to?}`: `from` is `you`, `assistant` or
+  `akyba` (Akyba itself: a run that failed, a call that expired). Ids only grow.
+- A `card` is what can be done about it, by its `kind`: `brief` `{sections: [{source, items}],
+muted}`, `urgent` `{source, title, why}`, `draft` `{action, to, text}`, `approval` `{action,
+server, tool, arguments, read_only}` and `learned` `{rule, text, memory}`. A card of a kind the
+  phone doesn't know is left out, and its message shown without it.
+- `state` is where its buttons left it: `sent`, `dropped`, `allowed`, `denied`, `expired`,
+  `undone`, `later` or `failed`. None means they still wait.
+- `act` is `send`, `edit` (with the draft's new `text`), `drop`, `allow`, `deny`, `undo` or
+  `later`; `card` is the message's id.
+
+With `follow` (and no `before`), what's new in the thread comes as `assistant_message`
+`{assistant, message}`, a message new or one whose card changed, which replaces the one with its id,
+until `follow` is false or the connection ends. Following a thread reads it, as opening it on the
+Mac does.
+
+A rule is `{id, text, kind, scope?, at, why, from_message, on}`: `kind` is `mute`, `always_urgent`,
+`digest_only` or `style`, and `why` the words of yours it came from. A fact is `{id, date, text,
+on}`. `op` is `on`, `off`, `edit` (with `text`) or `delete`, for a rule (`r…`) or a fact (`m…`).
+
+When an assistant has news, an absent phone gets a push, once until its thread is read. Its
+`register_push` can send `assistants` (a boolean) as its own switch; a phone that doesn't follows
+its `needs_you` switch.
+
 ## Simulators
 
 `{"type":"simulators"}` lists the iOS simulators booted on the Mac:
@@ -904,6 +965,32 @@ read-only, and never saves the automation back. A schedule with a window is kept
 a newer shape rather than as one that runs until midnight. `open` is the pane each one's last run still has
 open, by its id. `run_automation` and
 `pause_automation` work as for the phone.
+
+## Another Mac's assistants
+
+A linked Mac reads this Mac's assistants as the phone does, and gets `assistant_news`
+`{assistant, kind, title, body}` as well, when one says something that can't wait (`urgent`, or
+`action` for a call or a draft held for you), to notify with. It also edits them, and can have
+one move to it.
+
+| Sends                                            | Akyba answers                                                                                        |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `assistant_book`                                 | `assistant_book` `{items: [{assistant, instructions}], servers}`                                     |
+| `save_assistant` `{assistant, instructions?}`    | saves it, or makes it when it has no `id`; then `assistant_book`                                     |
+| `delete_assistant` `{id}`                        | deletes it and everything it has; then `assistant_book`                                              |
+| `fetch_assistant` `{id}`                         | the assistant, in `assistant_part`s                                                                  |
+| `assistant_part` `{transfer, part, parts, data}` | once the last is here, `assistant_arrived` `{transfer}` or `assistant_refused` `{transfer, message}` |
+
+`assistant` is the Mac's own JSON, as it keeps it in `assistant.json`, and `servers` the MCP
+servers it knows of, so both Macs read them the same way.
+
+An assistant moves whole: its thread, rules, memory, held actions and logs, but not its sessions,
+which stay with the agent on the Mac it leaves (the new one is told the thread so far). It goes as
+JSON in parts of at most 512 KB before base64, `data`, numbered from 0, in order. The Mac it
+leaves pauses it, lets the turn under way finish, and deletes it only on `assistant_arrived`; on
+`assistant_refused` it goes on there. When neither comes within three minutes it stays there,
+paused, and says so in its thread, since it may be running on the other Mac. Either side sends the
+parts: the Mac that has it, or the one that asked with `fetch_assistant`.
 
 ## Another Mac's usage
 

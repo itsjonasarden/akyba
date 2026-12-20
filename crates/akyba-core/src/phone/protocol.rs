@@ -58,6 +58,9 @@ pub enum FromPhone {
         needs_you: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         your_turn: Option<bool>,
+        /// And when an assistant has news.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        assistants: Option<bool>,
     },
     /// The app went to the background: push to it as if it weren't connected.
     Away,
@@ -324,6 +327,59 @@ pub enum FromPhone {
     SaveAutomation { automation: crate::agents::routines::Routine },
     /// Deletes an automation and its runs, by its id.
     DeleteAutomation { id: String },
+    /// The assistants on the Mac; they come again whenever one changes, until the connection ends.
+    Assistants,
+    /// A page of an assistant's thread: the newest, or the one before message `before`. With
+    /// `follow`, what's new in it comes as it's said; without, it no longer does.
+    AssistantThread {
+        assistant: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<u64>,
+        #[serde(default)]
+        follow: bool,
+    },
+    /// Writes to an assistant, answering one of its messages when `reply_to` says which.
+    AssistantSay {
+        assistant: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_to: Option<u64>,
+    },
+    /// Presses a button of the card in message `card`; `text` is an edited draft's words.
+    AssistantAct {
+        assistant: String,
+        card: u64,
+        act: crate::assistants::service::Act,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    /// What an assistant learned: its rules, and what it was told to remember.
+    AssistantLearned { assistant: String },
+    /// Turns a rule or a fact on or off, rewords it or deletes it, by its id.
+    AssistantRule {
+        assistant: String,
+        rule: String,
+        #[serde(flatten)]
+        change: crate::assistants::learning::Change,
+    },
+    /// Every assistant's settings and instructions, and the servers it could be given (Machines).
+    AssistantBook,
+    /// Saves an assistant's settings, the Mac's own shape; one without an id is made.
+    SaveAssistant {
+        assistant: Box<crate::assistants::Assistant>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instructions: Option<String>,
+    },
+    /// Deletes an assistant and everything it has, by its id.
+    DeleteAssistant { id: String },
+    /// Asks for an assistant to move to the Mac that asks: it comes in parts.
+    FetchAssistant { id: String },
+    /// A part of an assistant moving to this Mac.
+    AssistantPart(crate::assistants::bundle::Part),
+    /// An assistant this Mac sent is there: it goes from here.
+    AssistantArrived { transfer: String },
+    /// An assistant this Mac sent wasn't taken, and why: it stays here.
+    AssistantRefused { transfer: String, message: String },
     /// What a Changes list reads of a root; with `branch`, the branch's patch too.
     GitState {
         root: String,
@@ -556,6 +612,30 @@ pub enum ToPhone {
         described: std::collections::HashMap<String, String>,
         open: std::collections::HashMap<String, String>,
     },
+    /// The assistants, at once on `assistants` and again whenever one changes.
+    Assistants { items: Vec<crate::assistants::service::Row> },
+    /// A page of an assistant's thread, oldest first, and whether older messages remain.
+    AssistantThread { assistant: String, messages: Vec<crate::assistants::thread::Message>, more: bool },
+    /// A message that's new in a followed thread, or whose card's state changed: it replaces the
+    /// one with its id.
+    AssistantMessage { assistant: String, message: crate::assistants::thread::Message },
+    /// An assistant's rules and facts.
+    AssistantLearned {
+        assistant: String,
+        rules: Vec<crate::assistants::learning::Rule>,
+        memory: Vec<crate::assistants::learning::Fact>,
+    },
+    /// Something an assistant tells the person at once (`urgent`, or `action` when a call or a draft
+    /// waits for them), to who asked for `assistants`: a linked Mac notifies with it.
+    AssistantNews { assistant: String, kind: &'static str, title: String, body: String },
+    /// Every assistant's settings and instructions, and the servers this Mac knows of.
+    AssistantBook { items: Vec<KeptAssistant>, servers: Vec<crate::assistants::catalogue::Server> },
+    /// A part of an assistant moving to the Mac that asked for it.
+    AssistantPart(crate::assistants::bundle::Part),
+    /// An assistant sent here arrived.
+    AssistantArrived { transfer: String },
+    /// An assistant sent here wasn't taken, and why.
+    AssistantRefused { transfer: String, message: String },
     /// A root's git state, at once on `git_state` and again when files change under a watched root.
     GitState {
         root: String,
@@ -585,6 +665,13 @@ pub enum ToPhone {
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<&'static str>,
     },
+}
+
+/// An assistant as a linked Mac edits it: the Mac's own settings, and its instructions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeptAssistant {
+    pub assistant: crate::assistants::Assistant,
+    pub instructions: String,
 }
 
 /// A repo open on the Mac.
@@ -1231,6 +1318,100 @@ mod tests {
     }
 
     #[test]
+    fn assistants_go_both_ways() {
+        use crate::assistants::learning::{Change, Fact, Kind, Rule};
+        use crate::assistants::service::{Act, Row};
+        use crate::assistants::thread::{Card, CardState, From, Message};
+        let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
+        assert_eq!(read(r#"{"type":"assistants"}"#), Some(FromPhone::Assistants));
+        assert_eq!(
+            read(r#"{"type":"assistant_thread","assistant":"asst-1","before":12,"follow":true}"#),
+            Some(FromPhone::AssistantThread { assistant: "asst-1".into(), before: Some(12), follow: true })
+        );
+        assert_eq!(
+            read(r#"{"type":"assistant_say","assistant":"asst-1","text":"Anything new?","reply_to":3}"#),
+            Some(FromPhone::AssistantSay {
+                assistant: "asst-1".into(),
+                text: "Anything new?".into(),
+                reply_to: Some(3)
+            })
+        );
+        assert_eq!(
+            read(r#"{"type":"assistant_act","assistant":"asst-1","card":4,"act":"edit","text":"On it."}"#),
+            Some(FromPhone::AssistantAct {
+                assistant: "asst-1".into(),
+                card: 4,
+                act: Act::Edit,
+                text: Some("On it.".into())
+            })
+        );
+        let rule = |change| FromPhone::AssistantRule { assistant: "asst-1".into(), rule: "r1".into(), change };
+        assert_eq!(
+            read(r#"{"type":"assistant_rule","assistant":"asst-1","rule":"r1","op":"edit","text":"No newsletters."}"#),
+            Some(rule(Change::Edit { text: "No newsletters.".into() }))
+        );
+        assert_eq!(
+            read(r#"{"type":"assistant_rule","assistant":"asst-1","rule":"r1","op":"off"}"#),
+            Some(rule(Change::Off))
+        );
+        // These are the examples ProtocolTests.swift decodes.
+        let sent = |message: &ToPhone| serde_json::to_string(message).expect("serialises");
+        let row = Row {
+            id: "asst-1".into(),
+            name: "Spool".into(),
+            persona: "spool".into(),
+            agent: Agent::Codex,
+            on: true,
+            working: false,
+            unread: 2,
+            waiting: 1,
+            checked: Some(1_797_238_800),
+            problem: None,
+            next_digest: Some(1_797_242_400),
+        };
+        assert_eq!(
+            sent(&ToPhone::Assistants { items: vec![row] }),
+            r#"{"type":"assistants","items":[{"id":"asst-1","name":"Spool","persona":"spool","agent":"codex","on":true,"working":false,"unread":2,"waiting":1,"checked":1797238800,"next_digest":1797242400}]}"#
+        );
+        let draft = Message {
+            id: 4,
+            at: 1_797_238_800,
+            from: From::Assistant,
+            text: "A draft to Sam".into(),
+            card: Some(Card::Draft { action: 1, to: "Sam".into(), text: "On it: ABC-123.".into() }),
+            state: Some(CardState::Sent),
+            reply_to: Some(3),
+        };
+        assert_eq!(
+            sent(&ToPhone::AssistantThread { assistant: "asst-1".into(), messages: vec![draft], more: true }),
+            r#"{"type":"assistant_thread","assistant":"asst-1","messages":[{"id":4,"at":1797238800,"from":"assistant","text":"A draft to Sam","card":{"kind":"draft","action":1,"to":"Sam","text":"On it: ABC-123."},"state":"sent","reply_to":3}],"more":true}"#
+        );
+        let learned = ToPhone::AssistantLearned {
+            assistant: "asst-1".into(),
+            rules: vec![Rule {
+                id: "r1".into(),
+                text: "No newsletters.".into(),
+                kind: Kind::Mute,
+                scope: Some("Mail".into()),
+                at: 1_797_238_800,
+                why: "stop telling me about the newsletter".into(),
+                from_message: 2,
+                on: true,
+            }],
+            memory: vec![Fact {
+                id: "m1".into(),
+                date: "2026-12-14".into(),
+                text: "sam@example.com runs releases".into(),
+                on: false,
+            }],
+        };
+        assert_eq!(
+            sent(&learned),
+            r#"{"type":"assistant_learned","assistant":"asst-1","rules":[{"id":"r1","text":"No newsletters.","kind":"mute","scope":"Mail","at":1797238800,"why":"stop telling me about the newsletter","from_message":2,"on":true}],"memory":[{"id":"m1","date":"2026-12-14","text":"sam@example.com runs releases","on":false}]}"#
+        );
+    }
+
+    #[test]
     fn reads_and_writes_a_linked_macs_files() {
         let read = |json: &str| serde_json::from_str::<FromPhone>(json).ok();
         assert_eq!(
@@ -1302,10 +1483,11 @@ mod tests {
                 key: None,
                 needs_you: None,
                 your_turn: None,
+                assistants: None,
             })
         );
         assert_eq!(
-            read(r#"{"type":"register_push","needs_you":true,"your_turn":false}"#),
+            read(r#"{"type":"register_push","needs_you":true,"your_turn":false,"assistants":false}"#),
             Some(FromPhone::RegisterPush {
                 device: None,
                 activity: None,
@@ -1313,6 +1495,7 @@ mod tests {
                 key: None,
                 needs_you: Some(true),
                 your_turn: Some(false),
+                assistants: Some(false),
             })
         );
     }
@@ -1331,6 +1514,7 @@ mod tests {
                 key: Some("k".into()),
                 needs_you: None,
                 your_turn: None,
+                assistants: None,
             })
         );
         assert_eq!(read(r#"{"type":"hello","token":"ab12"}"#), Some(FromPhone::Hello { token: "ab12".into() }));

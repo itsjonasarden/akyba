@@ -69,6 +69,8 @@ final class MacSession {
     private var statsWatchers = 0
     /// The Mac's automations, as last read; nil before the first answer.
     private(set) var automations: [Automation]?
+    /// The Mac's assistants and the threads asked for, as the Mac last said.
+    private(set) var assistants = AssistantsState()
     /// Each repo's open pull requests, by repo id, as last read.
     private(set) var pullRequests: [String: PullRequestList] = [:]
     /// The agents installed on the Mac, in its order.
@@ -406,6 +408,8 @@ final class MacSession {
             pullRequests[list.repo] = list
         case .automations(let list):
             automations = list
+        case .assistant(let update):
+            assistants.take(update)
         case .stats(let stats):
             self.stats = stats
         case .simTouch(let touch):

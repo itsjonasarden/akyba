@@ -90,6 +90,8 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     case sim(udid: String, watch: Bool, width: Int)
     /// A touch, a button or text for a simulator.
     case simInput(SimInput)
+    /// About the Mac's assistants; see AssistantRequest.
+    case assistant(AssistantRequest)
     case away
     case here
 }
@@ -320,6 +322,8 @@ nonisolated extension PhoneMessage: Encodable {
             try container.encode(width, forKey: .width)
         case .simInput(let input):
             try input.encode(to: encoder)
+        case .assistant(let request):
+            try request.encode(to: encoder)
         case .away:
             try container.encode("away", forKey: .type)
         case .here:
@@ -368,6 +372,8 @@ nonisolated enum MacMessage: Equatable, Sendable {
     case uploadReady(upload: String)
     case uploaded(upload: String, path: String, attached: Int)
     case uploadFailed(upload: String, message: String)
+    /// The Mac's assistants: the list, a thread, a message or what one learned.
+    case assistant(AssistantUpdate)
     /// A message this app doesn't know: a newer Akyba. Ignored.
     case unknown
 }
@@ -458,6 +464,8 @@ nonisolated extension MacMessage: Decodable {
             self = .stats(try MachineStats(from: decoder))
         case "automations":
             self = .automations(try AutomationList(from: decoder).items)
+        case "assistants", "assistant_thread", "assistant_message", "assistant_learned":
+            self = .assistant(try AssistantUpdate(from: decoder))
         case "simulators":
             let list = try SimulatorList(from: decoder)
             self = .simulators(list.simulators, control: list.control ?? false)

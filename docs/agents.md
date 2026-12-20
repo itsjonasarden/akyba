@@ -92,3 +92,24 @@ conversation ran in, so Akyba remembers it for the ones it starts; one it didn't
 the repository you search from. The plan's limits come from `agy usage --json`, as its own `/usage`.
 Its subagents are named in its state but keep no conversation of their own, so the phone shows
 none.
+
+## Assistants
+
+An assistant runs its agent without a terminal, one turn at a time: `claude -p`, `codex exec` and
+`agy --print`, each in a folder of the assistant's own and resuming that assistant's session, so it
+remembers. It acts only through Akyba's gateway, an MCP server (`akyba-mcp --assistant`) that
+holds every call that changes something for your yes. Any model the agent offers can be picked.
+
+|                         | Claude Code                                        | Codex                                                | Antigravity                                                     |
+| ----------------------- | -------------------------------------------------- | ---------------------------------------------------- | --------------------------------------------------------------- |
+| A turn                  | `claude -p --output-format stream-json`            | `codex exec --json`                                  | `agy --output-format stream-json --print=…`                     |
+| Its session, resumed    | `--resume …`, a new one named with `--session-id`  | `exec … resume …`                                    | `--conversation …`                                              |
+| The gateway             | `--mcp-config` for that run, `--strict-mcp-config` | an `akyba-assistant` profile, `--ignore-user-config` | registered with `agy mcp add`, told the run by its environment  |
+| Its own tools           | none (`--tools ""`)                                | a read-only sandbox                                  | sandboxed; triage in plan mode                                  |
+| Your settings and hooks | left out (`--setting-sources ""`)                  | left out                                             | its own settings stay: Antigravity has no way to leave them out |
+| A structured answer     | `--json-schema`                                    | `--output-schema`                                    | `--json-schema`                                                 |
+
+Antigravity's built-in tools can't be taken away for one run, only sandboxed, so an Antigravity
+assistant's turn can read its own folder; it still reaches mail, calendar and chat only through
+the gateway. A session an agent has lost (deleted, or too old) is started again, and told the
+thread so far.
