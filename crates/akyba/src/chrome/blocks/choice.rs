@@ -118,10 +118,11 @@ pub fn field_list(
                 .child(menu_list().children(rows)),
         )
         .child(crate::shell::menu::measure_hung(id));
+    // 4 clear of the field, as every floating list hangs from what opened it.
     let (point, anchor) = if up {
-        (div().absolute().bottom_full(), gpui_kit::Anchor::BottomLeft)
+        (div().absolute().bottom_full().pb(len(space::SPACE_1)), gpui_kit::Anchor::BottomLeft)
     } else {
-        (div().absolute().top_full(), gpui_kit::Anchor::TopLeft)
+        (div().absolute().top_full().pt(len(space::SPACE_1)), gpui_kit::Anchor::TopLeft)
     };
     div()
         .absolute()

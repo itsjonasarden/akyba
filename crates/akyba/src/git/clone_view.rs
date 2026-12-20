@@ -289,8 +289,8 @@ impl CloneView {
         chrome::menu_row(("clone-repository", index), selected)
             .gap(len(space::SPACE_2))
             .h(px(size::ROW))
-            // Its words under the field's, rather than a menu's inset.
-            .px(len(space::SPACE_1) + len(space::SPACE_0) - px(1.))
+            // Inset 8, as a dropdown's list's rows are.
+            .px(len(space::SPACE_3))
             .children(what.map(|what| {
                 chrome::row_words(div()).flex_none().text_color(theme::color(color::INK_MUTED)).child(what)
             }))
@@ -323,7 +323,7 @@ impl CloneView {
                 .flex_none()
                 .items_center()
                 .h(px(size::ROW))
-                .px(len(space::SPACE_1))
+                .px(len(space::SPACE_3))
                 .text_scale(text::LABEL)
                 .text_color(theme::color(color::INK_MUTED))
                 .child(div().flex_1().min_w_0().truncate().child(words))
