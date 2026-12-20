@@ -65,6 +65,9 @@ pub const SOCKET_VARIABLE: &str = "AKYBA_ASSISTANT_SOCKET";
 pub const ASSISTANT_VARIABLE: &str = "AKYBA_ASSISTANT";
 pub const RUN_VARIABLE: &str = "AKYBA_ASSISTANT_RUN";
 
+/// What starts Akyba's MCP server as an assistant's, rather than a pane's simulator tools.
+pub const ASSISTANT_ARGUMENT: &str = "--assistant";
+
 /// The name Akyba's server goes by in a run's MCP setup, and in Antigravity's own list.
 pub const SERVER: &str = "akyba";
 pub const ANTIGRAVITY_SERVER: &str = "akyba-assistant";
@@ -160,6 +163,7 @@ fn claude(run: &mut Invocation, request: &Request, model: Option<&str>) {
         let config = request.work.join("mcp.json");
         let servers = json!({"mcpServers": {SERVER: {
             "command": gateway.program,
+            "args": [ASSISTANT_ARGUMENT],
             "env": {
                 SOCKET_VARIABLE: gateway.socket,
                 ASSISTANT_VARIABLE: gateway.assistant,
@@ -407,6 +411,20 @@ fn parse_antigravity(lines: impl Iterator<Item = Value>) -> RunResult {
     result
 }
 
+/// Whether a failed turn failed because the agent no longer has the session it was told to resume
+/// (Claude Code's "No conversation found with session ID", Codex's "no rollout found for thread
+/// id"), rather than for the network, a limit or a sign-in, which a new session wouldn't help.
+#[must_use]
+pub fn session_gone(error: &str) -> bool {
+    let error = error.to_lowercase();
+    let names_it = ["session", "conversation", "thread", "rollout"].iter().any(|word| error.contains(word));
+    let says_gone =
+        ["not found", "no conversation", "no rollout", "no session", "no such", "does not exist", "doesn't exist"]
+            .iter()
+            .any(|words| error.contains(words));
+    names_it && says_gone
+}
+
 /// A new session id for agents that let Akyba pick it: a random UUID (version 4).
 #[must_use]
 pub fn new_session_id() -> String {
@@ -440,6 +458,7 @@ pub fn codex_profile(mcp: &Path) -> String {
     document["approval_policy"] = value("never");
     let mut server = Table::new();
     server["command"] = value(mcp.to_string_lossy().into_owned());
+    server["args"] = value(Array::from_iter([ASSISTANT_ARGUMENT]));
     server["env_vars"] = value(Array::from_iter([SOCKET_VARIABLE, ASSISTANT_VARIABLE, RUN_VARIABLE]));
     server["tool_timeout_sec"] = value(150);
     let mut servers = Table::new();
@@ -454,7 +473,15 @@ pub fn codex_profile(mcp: &Path) -> String {
 /// the person's own sessions see no tools.
 #[must_use]
 pub fn antigravity_server_args(mcp: &Path) -> Vec<String> {
-    vec!["mcp".into(), "add".into(), ANTIGRAVITY_SERVER.into(), mcp.to_string_lossy().into_owned()]
+    // Its own flags come before the name; `--` keeps the server's `--assistant` its own.
+    vec![
+        "mcp".into(),
+        "add".into(),
+        ANTIGRAVITY_SERVER.into(),
+        "--".into(),
+        mcp.to_string_lossy().into_owned(),
+        ASSISTANT_ARGUMENT.into(),
+    ]
 }
 
 #[cfg(test)]
@@ -678,6 +705,37 @@ mod tests {
         assert_eq!(servers.iter().map(|(name, _)| name).collect::<Vec<_>>(), ["akyba"]);
         assert_eq!(document["approval_policy"].as_str(), Some("never"));
         assert!(profile.contains(RUN_VARIABLE));
+        assert_eq!(
+            document["mcp_servers"]["akyba"]["args"]
+                .as_array()
+                .and_then(|args| args.get(0))
+                .and_then(|arg| arg.as_str()),
+            Some("--assistant")
+        );
+        let added = antigravity_server_args(Path::new("/Applications/Akyba.app/Contents/MacOS/akyba-mcp"));
+        assert_eq!(
+            added[2..],
+            ["akyba-assistant", "--", "/Applications/Akyba.app/Contents/MacOS/akyba-mcp", "--assistant"]
+        );
+    }
+
+    #[test]
+    fn only_a_missing_session_is_taken_for_one() {
+        for gone in [
+            "No conversation found with session ID: 3b1d6f2e-8c4a-4e1b-9f2d-6a7c8b9d0e1f",
+            "Error: thread/resume failed: no rollout found for thread id 019d3f2a",
+            "conversation c4e2a1b3 not found",
+        ] {
+            assert!(session_gone(gone), "{gone}");
+        }
+        for other in [
+            "You've hit your session limit · resets 3pm",
+            "stream disconnected before completion",
+            "Please run /login",
+            "model not found: gpt-9",
+        ] {
+            assert!(!session_gone(other), "{other}");
+        }
     }
 
     #[test]

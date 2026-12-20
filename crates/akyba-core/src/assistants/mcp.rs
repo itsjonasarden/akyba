@@ -263,16 +263,18 @@ pub trait Upstream: Send + Sync {
 /// Opens a connection to a server.
 pub type Connect = Box<dyn Fn(&Server) -> Result<Box<dyn Connection>, String> + Send + Sync>;
 
-struct Open {
-    connection: Arc<Mutex<Box<dyn Connection>>>,
-    used: Instant,
-    tools: Option<Vec<Tool>>,
+/// One server's connection. Opening it, or waiting on an answer, holds only this server's lock, so a
+/// server that hangs never keeps the others waiting.
+struct Slot {
+    connection: Mutex<Option<Box<dyn Connection>>>,
+    tools: Mutex<Option<Vec<Tool>>>,
+    used: Mutex<Instant>,
 }
 
 /// One open connection per server, shared, opened on first use and closed when idle.
 pub struct Pool {
     servers: Mutex<Vec<Server>>,
-    open: Mutex<HashMap<String, Open>>,
+    open: Mutex<HashMap<String, Arc<Slot>>>,
     connect: Connect,
 }
 
@@ -297,64 +299,68 @@ impl Pool {
 
     /// Closes the connections unused since `IDLE` before `now`.
     pub fn close_idle(&self, now: Instant) {
-        self.open.lock().expect("the pool isn't poisoned").retain(|_, open| now.duration_since(open.used) < IDLE);
-    }
-
-    fn connection(&self, server: &str) -> Result<Arc<Mutex<Box<dyn Connection>>>, String> {
-        let mut open = self.open.lock().expect("the pool isn't poisoned");
-        if let Some(found) = open.get_mut(server) {
-            found.used = Instant::now();
-            return Ok(found.connection.clone());
-        }
-        let known = self
-            .servers
+        self.open
             .lock()
-            .expect("the pool's servers aren't poisoned")
-            .iter()
-            .find(|known| known.name == server)
-            .cloned();
-        let known = known.ok_or_else(|| format!("There's no server {server} in Akyba's connections."))?;
-        let connection = Arc::new(Mutex::new((self.connect)(&known)?));
-        open.insert(server.to_owned(), Open { connection: connection.clone(), used: Instant::now(), tools: None });
-        Ok(connection)
+            .expect("the pool isn't poisoned")
+            .retain(|_, slot| now.duration_since(*slot.used.lock().expect("a time isn't poisoned")) < IDLE);
     }
 
-    /// Forgets a connection that failed, so the next use opens a new one.
-    fn drop_connection(&self, server: &str) {
+    /// Closes a server's connection (it failed, or its sign-in changed), so the next use opens a
+    /// new one.
+    pub fn close(&self, server: &str) {
         self.open.lock().expect("the pool isn't poisoned").remove(server);
+    }
+
+    fn slot(&self, server: &str) -> Arc<Slot> {
+        let mut open = self.open.lock().expect("the pool isn't poisoned");
+        let slot = open.entry(server.to_owned()).or_insert_with(|| {
+            Arc::new(Slot { connection: Mutex::new(None), tools: Mutex::new(None), used: Mutex::new(Instant::now()) })
+        });
+        *slot.used.lock().expect("a time isn't poisoned") = Instant::now();
+        slot.clone()
+    }
+
+    /// Asks a server with its connection, opened first when it isn't; one that fails is closed.
+    fn ask<T>(
+        &self,
+        server: &str,
+        slot: &Slot,
+        ask: impl FnOnce(&mut dyn Connection) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut connection = slot.connection.lock().expect("a connection isn't poisoned");
+        if connection.is_none() {
+            let known = self
+                .servers
+                .lock()
+                .expect("the pool's servers aren't poisoned")
+                .iter()
+                .find(|known| known.name == server)
+                .cloned()
+                .ok_or_else(|| format!("There's no server {server} in Akyba's connections."))?;
+            *connection = Some((self.connect)(&known)?);
+        }
+        let answer = connection.as_mut().map_or_else(|| Err("No connection.".to_owned()), |open| ask(open.as_mut()));
+        if answer.is_err() {
+            *connection = None;
+        }
+        answer
     }
 }
 
 impl Upstream for Pool {
     fn tools(&self, server: &str) -> Result<Vec<Tool>, String> {
-        if let Some(tools) =
-            self.open.lock().expect("the pool isn't poisoned").get(server).and_then(|open| open.tools.clone())
-        {
+        let slot = self.slot(server);
+        if let Some(tools) = slot.tools.lock().expect("a list isn't poisoned").clone() {
             return Ok(tools);
         }
-        let connection = self.connection(server)?;
-        let listed = list_tools(connection.lock().expect("a connection isn't poisoned").as_mut());
-        match listed {
-            Ok(tools) => {
-                if let Some(open) = self.open.lock().expect("the pool isn't poisoned").get_mut(server) {
-                    open.tools = Some(tools.clone());
-                }
-                Ok(tools)
-            }
-            Err(error) => {
-                self.drop_connection(server);
-                Err(error)
-            }
-        }
+        let tools = self.ask(server, &slot, list_tools)?;
+        *slot.tools.lock().expect("a list isn't poisoned") = Some(tools.clone());
+        Ok(tools)
     }
 
     fn call(&self, server: &str, tool: &str, arguments: Value) -> Result<Value, String> {
-        let connection = self.connection(server)?;
-        let answer = call_tool(connection.lock().expect("a connection isn't poisoned").as_mut(), tool, &arguments);
-        if answer.is_err() {
-            self.drop_connection(server);
-        }
-        answer
+        let slot = self.slot(server);
+        self.ask(server, &slot, |connection| call_tool(connection, tool, &arguments))
     }
 }
 
@@ -413,6 +419,54 @@ done
         assert!(result_text(&mail).contains("ABC-123"));
         assert!(!is_error(&mail));
         assert!(StdioConnection::start("/no/such/server", &[], &[], "/usr/bin:/bin").is_err());
+    }
+
+    #[test]
+    fn a_server_that_hangs_keeps_no_other_waiting_and_one_that_failed_is_opened_again() {
+        struct Fake {
+            fails: bool,
+        }
+        impl Connection for Fake {
+            fn request(&mut self, _: &str, _: Value, _: Duration) -> Result<Value, String> {
+                if self.fails {
+                    Err("The server has stopped.".into())
+                } else {
+                    Ok(json!({"tools": [{"name": "read"}]}))
+                }
+            }
+            fn notify(&mut self, _: &str, _: Value) {}
+        }
+        let server =
+            |name: &str| Server::new(name, Transport::Http { url: format!("https://{name}.example.com") }, "Akyba");
+        let (release, held) = channel::<()>();
+        let held = Mutex::new(held);
+        let opened = std::sync::atomic::AtomicUsize::new(0);
+        let connect = move |server: &Server| -> Result<Box<dyn Connection>, String> {
+            if server.name == "slow" {
+                let _ = held.lock().expect("the gate").recv();
+            }
+            // The first connection to the flaky one dies; the next works.
+            let fails = server.name == "flaky" && opened.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0;
+            Ok(Box::new(Fake { fails }))
+        };
+        let pool = Arc::new(Pool::new(vec![server("slow"), server("mail"), server("flaky")], Box::new(connect)));
+        let waiting = {
+            let pool = pool.clone();
+            std::thread::spawn(move || pool.tools("slow"))
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        let (done, answered) = channel();
+        {
+            let pool = pool.clone();
+            std::thread::spawn(move || done.send(pool.tools("mail")));
+        }
+        let tools = answered.recv_timeout(Duration::from_secs(5)).expect("mail answers while the slow one opens");
+        assert_eq!(tools.expect("tools").len(), 1);
+        assert!(pool.tools("flaky").is_err());
+        assert!(pool.tools("flaky").is_ok(), "a new connection after the one that failed");
+        assert!(pool.tools("nowhere").is_err());
+        release.send(()).expect("released");
+        assert!(waiting.join().expect("ends").is_ok());
     }
 
     #[test]

@@ -41,8 +41,9 @@ pub struct Setup {
     pub path_env: String,
     /// Akyba's MCP server and the socket its calls come back on; without them, turns have no tools.
     pub gateway: Option<(PathBuf, PathBuf)>,
-    /// Who the person is, for sources' `{me}`.
-    pub me: String,
+    /// Whether Akyba's server may be put in Antigravity's own list: only an installed Akyba does,
+    /// so a build from source never writes its own path into the person's setup.
+    pub antigravity_entry: bool,
 }
 
 /// Something the app tells the person: a Mac notification, a phone push, or a mark on the list.
@@ -59,6 +60,34 @@ pub enum Event {
     Said { assistant: String, message: u64 },
     /// A turn started or ended: the list's working mark.
     Working { assistant: String, on: bool },
+    /// Something else in its thread or settings changed: the person's own message, a card's state, a
+    /// rule.
+    Changed { assistant: String },
+}
+
+impl Event {
+    /// Whose it is.
+    #[must_use]
+    pub fn assistant(&self) -> &str {
+        match self {
+            Self::Urgent { assistant, .. }
+            | Self::Brief { assistant, .. }
+            | Self::Action { assistant, .. }
+            | Self::Said { assistant, .. }
+            | Self::Working { assistant, .. }
+            | Self::Changed { assistant } => assistant,
+        }
+    }
+}
+
+/// The two things each assistant does by itself, side by side: a digest that takes minutes to
+/// write must not keep it from seeing what's urgent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Part {
+    /// Fetching and triage.
+    Watch,
+    /// The digest, the status and its tasks.
+    Speak,
 }
 
 /// One assistant as the list shows it.
@@ -137,7 +166,27 @@ pub struct Service {
     sessions: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     files: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     events: Mutex<Vec<Event>>,
+    /// Told that there are events to take.
+    listener: Mutex<Option<Box<dyn Fn() + Send>>>,
+    /// What's still running from an earlier tick.
+    busy: Mutex<HashSet<(String, Part)>>,
+    /// Who the person is, for sources' `{me}`.
+    me: Mutex<String>,
     antigravity_ready: Mutex<bool>,
+}
+
+/// Marks a part of an assistant's tick as running until it's dropped, a panic included.
+struct Running {
+    service: Arc<Service>,
+    key: (String, Part),
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Ok(mut busy) = self.service.busy.lock() {
+            busy.remove(&self.key);
+        }
+    }
 }
 
 fn lock(map: &Mutex<HashMap<String, Arc<Mutex<()>>>>, id: &str) -> Arc<Mutex<()>> {
@@ -173,6 +222,36 @@ fn edited(arguments: &Value, old: &str, new: &str) -> Value {
     }
 }
 
+/// What a run of `assistant` is told before its prompt: who it is, its rules and what it remembers.
+fn frame_of(home: &Home, assistant: &Assistant, can_learn: bool, now: i64) -> String {
+    let now = Local.timestamp_opt(now, 0).single();
+    frame::frame(&Parts {
+        name: &assistant.name,
+        instructions: &home.load_instructions(),
+        rules: &learning::load_rules(&home.rules()),
+        facts: &learning::load_memory(&home.memory()),
+        now: &now.map(|at| at.format("%a %-d %b %Y %H:%M").to_string()).unwrap_or_default(),
+        can_learn,
+    })
+}
+
+/// What a turn's session doesn't know of the thread, as a note for its prompt: all of the thread's
+/// end for a new session (`resumed` false), up to the message it answers.
+fn missed(
+    home: &Home,
+    assistant: &Assistant,
+    sessions: &home::Sessions,
+    resumed: bool,
+    said: Option<&Said>,
+) -> Option<String> {
+    let key = home::Sessions::key(assistant.engine.agent, assistant.engine.account.as_deref());
+    let seen = if resumed { sessions.seen.get(&key).copied().unwrap_or(0) } else { 0 };
+    let asking = said.map_or(u64::MAX, |said| said.message);
+    let mut missed = Thread::at(&home.thread()).messages();
+    missed.retain(|message| message.id > seen && message.id < asking);
+    frame::recap(&missed)
+}
+
 impl Service {
     #[must_use]
     pub fn new(setup: Setup, upstream: Arc<dyn Upstream>) -> Self {
@@ -184,6 +263,9 @@ impl Service {
             sessions: Mutex::new(HashMap::new()),
             files: Mutex::new(HashMap::new()),
             events: Mutex::new(Vec::new()),
+            listener: Mutex::new(None),
+            busy: Mutex::new(HashSet::new()),
+            me: Mutex::new(String::new()),
             antigravity_ready: Mutex::new(false),
         }
     }
@@ -194,6 +276,32 @@ impl Service {
 
     fn emit(&self, event: Event) {
         self.events.lock().expect("events aren't poisoned").push(event);
+        if let Some(listener) = &*self.listener.lock().expect("the listener isn't poisoned") {
+            listener();
+        }
+    }
+
+    fn changed(&self, id: &str) {
+        self.emit(Event::Changed { assistant: id.to_owned() });
+    }
+
+    /// Has `listener` called, on whichever thread it happens, when there are events to take.
+    pub fn on_event(&self, listener: Box<dyn Fn() + Send>) {
+        *self.listener.lock().expect("the listener isn't poisoned") = Some(listener);
+    }
+
+    /// Says who the person is: their address, for sources' `{me}`.
+    pub fn set_me(&self, me: &str) {
+        me.clone_into(&mut self.me.lock().expect("not poisoned"));
+    }
+
+    /// Changes an assistant's sessions as they are now, whatever another run wrote meanwhile.
+    fn change_sessions(&self, id: &str, change: impl FnOnce(&mut home::Sessions)) {
+        self.with_files(id, |home| {
+            let mut sessions = home.load_sessions();
+            change(&mut sessions);
+            let _ = home.save_sessions(&sessions);
+        });
     }
 
     /// Runs `change` with the assistant's file lock held.
@@ -273,20 +381,27 @@ impl Service {
     /// Saves an assistant's settings, as the person changed them.
     ///
     /// # Errors
-    /// When there's no such assistant, or it can't be written.
+    /// When there's no such assistant, something in it can't be, or it can't be written.
     pub fn save(&self, assistant: &Assistant) -> std::io::Result<()> {
+        if let Some(problem) = assistant.problem() {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, problem));
+        }
         self.with_files(&assistant.id, |home| {
             if !home.settings().exists() {
                 return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no such assistant"));
             }
             home.save(assistant)
-        })
+        })?;
+        self.changed(&assistant.id);
+        Ok(())
     }
 
     /// # Errors
     /// When it can't be removed.
     pub fn delete(&self, id: &str) -> std::io::Result<()> {
-        home::delete(&self.setup.root, id)
+        self.with_files(id, |_| home::delete(&self.setup.root, id))?;
+        self.changed(id);
+        Ok(())
     }
 
     #[must_use]
@@ -315,7 +430,9 @@ impl Service {
             let mut clock: ReadClock = read_json(&home.clock()).unwrap_or_default();
             clock.read = clock.read.max(message);
             write_json(&home.clock(), &clock)
-        })
+        })?;
+        self.changed(id);
+        Ok(())
     }
 
     /// What it learned: its rules and the facts you told it.
@@ -330,7 +447,9 @@ impl Service {
     /// # Errors
     /// When the file can't be written.
     pub fn change_learned(&self, id: &str, rule: &str, change: &Change) -> std::io::Result<bool> {
-        self.with_files(id, |home| learning::change(&home.rules(), &home.memory(), rule, change))
+        let found = self.with_files(id, |home| learning::change(&home.rules(), &home.memory(), rule, change))?;
+        self.changed(id);
+        Ok(found)
     }
 
     /// Tokens by kind of run since `since`.
@@ -348,13 +467,15 @@ impl Service {
         if self.get(id).is_none() {
             return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no such assistant"));
         }
-        self.with_files(id, |home| {
+        let message = self.with_files(id, |home| {
             let message = Thread::at(&home.thread()).say(From::You, text.trim(), None, reply_to, now)?;
             let mut clock: ReadClock = read_json(&home.clock()).unwrap_or_default();
             clock.read = clock.read.max(message.id);
             write_json(&home.clock(), &clock)?;
-            Ok(message)
-        })
+            Ok::<_, std::io::Error>(message)
+        })?;
+        self.changed(id);
+        Ok(message)
     }
 
     /// Answers the person's message with a turn, which may learn from its words.
@@ -378,7 +499,12 @@ impl Service {
             since
         });
         let said = Said { message: message.id, text: message.text.clone() };
-        let result = self.turn(&assistant, RunKind::Chat, &frame::chat_prompt(&since, &message.text), Some(&said), now);
+        let answering = message.reply_to.and_then(|id| {
+            let thread = Thread::at(&self.home(&assistant.id).thread());
+            thread.messages().into_iter().find(|known| known.id == id).map(|known| known.text)
+        });
+        let prompt = frame::chat_prompt(&since, answering.as_deref(), &message.text);
+        let result = self.turn(&assistant, RunKind::Chat, &prompt, Some(&said), now);
         self.post_answer(&assistant, &result, None, Some(message.id), now);
     }
 
@@ -403,7 +529,16 @@ impl Service {
                     thread.say(From::Akyba, &words, card, reply_to, now).ok()
                 }
             }
-        })?;
+        });
+        if result.error.is_none() {
+            // Its session wrote these, or was told them: the next turn's recap starts after them.
+            let newest = Thread::at(&self.home(&assistant.id).thread()).messages().last().map_or(0, |last| last.id);
+            let key = home::Sessions::key(assistant.engine.agent, assistant.engine.account.as_deref());
+            self.change_sessions(&assistant.id, |sessions| {
+                sessions.seen.insert(key, newest);
+            });
+        }
+        let message = message?;
         self.emit(Event::Said { assistant: assistant.id.clone(), message: message.id });
         Some(message)
     }
@@ -439,18 +574,7 @@ impl Service {
             self.working.lock().expect("not poisoned").insert(assistant.id.clone());
             self.emit(Event::Working { assistant: assistant.id.clone(), on: true });
         }
-        let frame_text = frame::frame(&Parts {
-            name: &assistant.name,
-            instructions: &home.load_instructions(),
-            rules: &learning::load_rules(&home.rules()),
-            facts: &learning::load_memory(&home.memory()),
-            now: &Local
-                .timestamp_opt(now, 0)
-                .single()
-                .map(|at| at.format("%a %-d %b %Y %H:%M").to_string())
-                .unwrap_or_default(),
-            can_learn: said.is_some(),
-        });
+        let frame_text = frame_of(&home, assistant, said.is_some(), now);
         let agent = assistant.engine.agent;
         let model =
             if kind.is_turn() { assistant.engine.model.as_deref() } else { assistant.engine.triage_model.as_deref() };
@@ -458,11 +582,14 @@ impl Service {
         let account_id = assistant.engine.account.as_deref();
         let schema = (!kind.is_turn()).then(frame::triage_schema);
         let mut result = RunResult::default();
+        let work = if kind.is_turn() { home.work() } else { home.triage_work() };
         // A session the agent no longer has (deleted, or on another account) is replaced once by a
         // new one: the thread goes on, and rules and memory come with the frame.
         for attempt in 0..2 {
-            let mut sessions = home.load_sessions();
+            let sessions = home.load_sessions();
             let resumed = if kind.is_turn() { sessions.get(agent, account_id).map(str::to_owned) } else { None };
+            let missed = kind.is_turn().then(|| missed(&home, assistant, &sessions, resumed.is_some(), said));
+            let prompt = missed.flatten().unwrap_or_default() + prompt;
             let fresh = (kind.is_turn() && resumed.is_none() && agent == Agent::Claude).then(engine::new_session_id);
             let token = new_run_token();
             let gateway = self.setup.gateway.as_ref().filter(|_| kind.is_turn()).map(|(program, socket)| Gateway {
@@ -479,12 +606,12 @@ impl Service {
                 agent,
                 model,
                 kind,
-                prompt,
+                prompt: &prompt,
                 frame: &frame_text,
                 schema: schema.as_ref(),
                 session: resumed.as_deref(),
                 new_session: fresh.as_deref(),
-                work: &home.work(),
+                work: &work,
                 account: account.as_ref().map(|(variable, folder)| (*variable, folder.as_path())),
                 gateway: gateway.as_ref(),
             };
@@ -514,13 +641,18 @@ impl Service {
                 // The id Akyba gave a new session is the one it has; else the one the agent says.
                 match (&result.error, fresh.clone().or_else(|| result.session.clone())) {
                     (None, Some(session)) => {
-                        sessions.set(agent, account_id, &session);
-                        let _ = home.save_sessions(&sessions);
+                        self.change_sessions(&assistant.id, |sessions| sessions.set(agent, account_id, &session));
                     }
-                    (Some(_), _) if resumed.is_some() && attempt == 0 => {
-                        sessions.forget(agent, account_id);
-                        let _ = home.save_sessions(&sessions);
-                        continue;
+                    (Some(error), _) if resumed.is_some() && engine::session_gone(error) => {
+                        self.change_sessions(&assistant.id, |sessions| sessions.forget(agent, account_id));
+                        if attempt == 0 {
+                            continue;
+                        }
+                    }
+                    // Any other failure keeps it: a plan's limit or the network isn't a reason to
+                    // forget a conversation, and a turn may have acted before it failed.
+                    (Some(_), _) if resumed.is_some() => {
+                        self.change_sessions(&assistant.id, |sessions| sessions.failed(agent, account_id));
                     }
                     _ => {}
                 }
@@ -553,7 +685,7 @@ impl Service {
             }
             Agent::Antigravity => {
                 let mut ready = self.antigravity_ready.lock().expect("not poisoned");
-                if !*ready {
+                if !*ready && self.setup.antigravity_entry {
                     *ready = std::process::Command::new("agy")
                         .args(engine::antigravity_server_args(program))
                         .env("PATH", &self.setup.path_env)
@@ -576,16 +708,23 @@ impl Service {
             };
         };
         let Some(settings) = self.get(assistant) else { return gateway::said("The assistant is gone.", true) };
+        let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
+        let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+        // A call needs only the server it names (a draft, the one that would send it), so one
+        // that's down doesn't slow the others' calls.
+        let sending = arguments.get("tool").and_then(Value::as_str).unwrap_or_default();
         let servers: Vec<(String, Vec<Tool>)> = settings
             .servers
             .iter()
+            .filter(|server| {
+                let names = |tool: &str| gateway::split_name(tool).is_some_and(|(named, _)| named == *server);
+                method == "tools/list" || names(name) || names(sending)
+            })
             .filter_map(|server| Some((server.clone(), self.upstream.tools(server).ok()?)))
             .collect();
         if method == "tools/list" {
             return gateway::listing(&servers, &settings.tools, &context);
         }
-        let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
-        let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
         let route = gateway::route(name, arguments.clone(), &servers, &settings.tools, &context);
         let outcome = match &route {
             Route::Forward { .. } => "forwarded",
@@ -743,7 +882,7 @@ impl Service {
             return Err("That card was already answered.".to_owned());
         }
         let io = |error: std::io::Error| error.to_string();
-        match (shown, act) {
+        let done = match (shown, act) {
             (Card::Learned { rule, .. }, Act::Undo) => {
                 self.change_learned(id, &rule, &Change::Off).map_err(io)?;
                 thread.mark(card, CardState::Undone, now).map_err(io)
@@ -768,7 +907,9 @@ impl Service {
             }
             (_, Act::Later) => thread.mark(card, CardState::Later, now).map_err(io),
             _ => Err("That button isn't on this card.".to_owned()),
-        }
+        };
+        self.changed(id);
+        done
     }
 
     /// Makes a held call exactly as recorded (after the person's edit, if any), once.
@@ -825,31 +966,46 @@ impl Service {
         Ok(())
     }
 
-    /// Every assistant's minute: see [`Service::tick`].
-    pub fn tick_all(&self, now: i64) {
+    /// Starts every assistant's minute at `now`, on this Mac's clock, and returns at once: each
+    /// assistant watches and speaks on threads of its own, so one's long turn holds up neither the
+    /// others nor its own watching. What still runs from an earlier minute isn't started again.
+    pub fn tick_all(self: &Arc<Self>, now: i64) {
+        let Some(at) = Local.timestamp_opt(now, 0).single() else { return };
         for assistant in self.list() {
-            self.tick(&assistant.id, now);
+            for part in [Part::Watch, Part::Speak] {
+                let key = (assistant.id.clone(), part);
+                if !self.busy.lock().expect("not poisoned").insert(key.clone()) {
+                    continue;
+                }
+                let running = Running { service: self.clone(), key };
+                let _ = std::thread::Builder::new().name("akyba-assistant".into()).spawn(move || {
+                    let (id, part) = &running.key;
+                    match part {
+                        Part::Watch => running.service.watch_at(id, &at),
+                        Part::Speak => running.service.speak_at(id, &at),
+                    }
+                });
+            }
         }
     }
 
-    /// One assistant's minute at `now`, on this Mac's clock: see [`Service::tick_at`].
-    pub fn tick(&self, id: &str, now: i64) {
-        if let Some(at) = Local.timestamp_opt(now, 0).single() {
-            self.tick_at(id, &at);
-        }
-    }
-
-    /// One assistant's minute: actions that waited a day expire; then, when it's on, its due sources
-    /// are fetched, what's new is triaged, and the digest, the status and its tasks run when due.
-    pub fn tick_at<Tz: TimeZone>(&self, id: &str, at: &DateTime<Tz>) {
+    /// Watching's minute: actions that waited a day expire; then, when the assistant is on, its due
+    /// sources are fetched and what's new is triaged.
+    pub fn watch_at<Tz: TimeZone>(&self, id: &str, at: &DateTime<Tz>) {
         let now = at.timestamp();
         let Some(assistant) = self.get(id) else { return };
         self.expire(&assistant, now);
-        if !assistant.on {
-            return;
+        if assistant.on {
+            self.fetch(&assistant, now);
+            self.triage(&assistant, at);
         }
-        self.fetch(&assistant, now);
-        self.triage(&assistant, at);
+    }
+
+    /// Speaking's minute: the digest, the status and its tasks run when due. While it's paused
+    /// their times pass, so turning it on again doesn't bring them all at once.
+    pub fn speak_at<Tz: TimeZone>(&self, id: &str, at: &DateTime<Tz>) {
+        let now = at.timestamp();
+        let Some(assistant) = self.get(id) else { return };
         let (digest, status, tasks) = self.with_files(id, |home| {
             let mut clock: ReadClock = read_json(&home.clock()).unwrap_or_default();
             let digest = schedule::digest(&assistant.notify.digest, &mut clock.schedules.digest, at);
@@ -870,6 +1026,9 @@ impl Service {
             let _ = write_json(&home.clock(), &clock);
             (digest, status, tasks)
         });
+        if !assistant.on {
+            return;
+        }
         let quiet = schedule::is_quiet(assistant.notify.quiet_hours.as_ref(), at);
         if matches!(digest, Due::Run(_)) && !quiet {
             self.digest(&assistant, now);
@@ -938,6 +1097,7 @@ impl Service {
         if due.is_empty() {
             return;
         }
+        let me = self.me.lock().expect("not poisoned").clone();
         let mut fresh = Vec::new();
         for source in due {
             let cursor = cursors.entry(source.id.clone()).or_default();
@@ -958,11 +1118,7 @@ impl Service {
                 }
             }
             let since = if cursor.fetched == 0 { now - 86_400 } else { cursor.fetched };
-            match self.upstream.call(
-                &source.server,
-                &source.tool,
-                items::fill(&source.arguments, since, &self.setup.me),
-            ) {
+            match self.upstream.call(&source.server, &source.tool, items::fill(&source.arguments, since, &me)) {
                 Ok(result) if !mcp::is_error(&result) => {
                     let found =
                         items::split(&result, &source.label, source.items_at.as_deref(), source.id_field.as_deref());
@@ -1166,7 +1322,7 @@ mod tests {
     struct World {
         _dir: tempfile::TempDir,
         bin: PathBuf,
-        service: Service,
+        service: Arc<Service>,
         mail: Arc<FakeMail>,
         assistant: Assistant,
     }
@@ -1185,9 +1341,10 @@ mod tests {
                 PathBuf::from("/Applications/Akyba.app/Contents/MacOS/akyba-mcp"),
                 dir.path().join("assistants.sock"),
             )),
-            me: "sam@example.com".into(),
+            antigravity_entry: true,
         };
-        let service = Service::new(setup, mail.clone());
+        let service = Arc::new(Service::new(setup, mail.clone()));
+        service.set_me("sam@example.com");
         let mut assistant = service.create("Spool", agent, "Watch my mail for acme-web outages.", 1).expect("made");
         assistant.servers = vec!["mail".into()];
         // Codex on an account of its own, so its profile goes to this test's folder, never the
@@ -1395,6 +1552,147 @@ mod tests {
             .expect("a time")
     }
 
+    /// Both parts of an assistant's minute, one after the other.
+    fn tick(world: &World, at: &DateTime<FixedOffset>) {
+        world.service.watch_at(&world.assistant.id, at);
+        world.service.speak_at(&world.assistant.id, at);
+    }
+
+    /// Has the fake agent's turns run `shell` from now on, in place of printing a turn's stream.
+    fn turns_run(world: &World, shell: &str) {
+        let program = world.bin.join(world.assistant.engine.agent.program());
+        let runs = world.bin.join(format!("{}-runs.txt", world.assistant.engine.agent.program()));
+        let script =
+            format!("#!/bin/sh\necho \"$*\" | tr '\\n' ' ' >> '{0}'\necho >> '{0}'\n{shell}\n", runs.display());
+        std::fs::write(program, script).expect("script");
+    }
+
+    fn ask(world: &World, text: &str, now: i64) {
+        let message = world.service.say(&world.assistant.id, text, None, now).expect("said");
+        world.service.answer(&world.assistant.id, &message, now);
+    }
+
+    #[test]
+    fn a_limit_keeps_the_session_and_a_session_thats_gone_is_replaced_with_the_thread_so_far() {
+        for agent in Agent::ALL {
+            let world = world(agent);
+            let sessions = || {
+                let home = Home::of(&world.service.setup.root, &world.assistant.id);
+                home.load_sessions().get(agent, world.assistant.engine.account.as_deref()).map(str::to_owned)
+            };
+            ask(&world, "Sam runs the acme-web releases.", 100);
+            let session = sessions().expect("a session");
+
+            turns_run(&world, "echo \"You've hit your session limit\" >&2; exit 1");
+            ask(&world, "Anything new?", 200);
+            assert_eq!(sessions().as_ref(), Some(&session), "{}: a limit forgets nothing", agent.name());
+            assert_eq!(runs(&world).iter().filter(|run| run.contains("Anything new?")).count(), 1, "and isn't retried");
+            assert!(texts(&world).last().is_some_and(|(from, text)| *from == From::Akyba && text.contains("limit")));
+
+            let turn = world.bin.join("turn.jsonl");
+            turns_run(
+                &world,
+                &format!(
+                    "case \"$*\" in *{session}*) echo 'No conversation found with session ID: {session}' >&2; exit 1 ;; esac\ncat '{}'",
+                    turn.display()
+                ),
+            );
+            ask(&world, "Who runs releases?", 300);
+            let runs = runs(&world);
+            let last = runs.last().expect("a run");
+            assert!(!last.contains(&session), "{}: a new session: {last}", agent.name());
+            assert!(
+                last.contains("Sam runs the acme-web releases."),
+                "{}: told the thread so far: {last}",
+                agent.name()
+            );
+            assert_eq!(texts(&world).last().map(|(from, _)| *from), Some(From::Assistant), "{}", agent.name());
+        }
+    }
+
+    #[test]
+    fn a_turn_is_told_what_its_session_missed_once() {
+        let world = world(Agent::Codex);
+        let id = world.assistant.id.clone();
+        ask(&world, "Hello.", 100);
+        let home = Home::of(&world.service.setup.root, &id);
+        let card = Card::Urgent { source: "Mail".into(), title: "acme-web is down".into(), why: "An outage.".into() };
+        let urgent =
+            Thread::at(&home.thread()).say(From::Assistant, "An outage.", Some(card), None, 150).expect("said");
+        let reply = world.service.say(&id, "Who reported it?", Some(urgent.id), 200).expect("said");
+        world.service.answer(&id, &reply, 200);
+        ask(&world, "Thanks.", 300);
+        let runs = runs(&world);
+        assert!(!runs[0].contains("Earlier in your conversation"), "{}", runs[0]);
+        assert!(runs[1].contains("acme-web is down") && !runs[1].contains("The person: Hello."), "{}", runs[1]);
+        assert!(runs[1].contains("replying to this message"), "{}", runs[1]);
+        assert!(!runs[2].contains("acme-web is down"), "once: {}", runs[2]);
+    }
+
+    #[test]
+    fn one_assistants_long_turn_holds_up_neither_the_others_nor_its_own_watching() {
+        let world = world(Agent::Claude);
+        let slow = world.assistant.clone();
+        let quick = world.service.create("Yin", Agent::Codex, "", 2).expect("made");
+        let now = chrono::Utc::now().timestamp();
+        let every_minute = Schedule { days: Day::ALL.to_vec(), at: "00:00".into(), every: None, until: None };
+        for mut assistant in [slow.clone(), quick.clone()] {
+            assistant.servers = vec!["mail".into()];
+            assistant.sources = vec![super::super::Source {
+                id: "mail".into(),
+                server: "mail".into(),
+                tool: "list_messages".into(),
+                arguments: json!({}),
+                every_minutes: 2,
+                label: "Mail".into(),
+                items_at: None,
+                id_field: None,
+            }];
+            assistant.notify.status = None;
+            assistant.notify.digest = every_minute.clone();
+            world.service.save(&assistant).expect("saved");
+        }
+        // The first one's digest is being written, and takes its time.
+        let gate = world.bin.join("go");
+        turns_run(
+            &world,
+            &format!(
+                "while [ ! -e '{0}' ]; do sleep 0.05; done; cat '{1}'",
+                gate.display(),
+                world.bin.join("turn.jsonl").display()
+            ),
+        );
+        let home = Home::of(&world.service.setup.root, &slow.id);
+        let waited = Waiting {
+            item: Item { key: "k".into(), source: "Mail".into(), title: "A mail".into(), text: "A mail".into() },
+            why: String::new(),
+            was_urgent: false,
+        };
+        append_line(&home.inbox(), &waited).expect("written");
+        let yesterday = ReadClock { schedules: Clock { digest: now - 2 * 86_400, ..Clock::default() }, read: 0 };
+        write_json(&home.clock(), &yesterday).expect("written");
+
+        let looked = |id: &str| items::load_cursors(&Home::of(&world.service.setup.root, id).cursors())["mail"].tried;
+        let until = |what: &dyn Fn() -> bool| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !what() && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            assert!(what(), "in time");
+        };
+        world.service.tick_all(now);
+        until(&|| world.service.rows(now).iter().any(|row| row.id == slow.id && row.working));
+        until(&|| world.service.busy.lock().expect("busy").len() == 1);
+        world.service.tick_all(now + 120);
+        until(&|| world.service.busy.lock().expect("busy").len() == 1);
+        assert_eq!((looked(&slow.id), looked(&quick.id)), (now + 120, now + 120), "both still watch");
+        until(&|| !runs(&world).is_empty());
+        assert_eq!(runs(&world).len(), 1, "the digest under way isn't started again");
+        std::fs::write(&gate, "").expect("let go");
+        until(&|| world.service.busy.lock().expect("busy").is_empty());
+        assert!(world.service.take_events().iter().any(|event| matches!(event, Event::Brief { items: 1, .. })));
+    }
+
     fn mail(id: &str, subject: &str) -> Value {
         json!({"id": id, "from": "sam@example.com", "subject": subject})
     }
@@ -1421,7 +1719,7 @@ mod tests {
             world.service.save(&assistant).expect("saved");
 
             *world.mail.mails.lock().expect("mails") = vec![mail("m0", "Last week's mail")];
-            world.service.tick_at(&id, &at(9, 0));
+            tick(&world, &at(9, 0));
             assert!(runs(&world).is_empty(), "{}: the first fetch only learns what's there", agent.name());
             assert_eq!(world.mail.calls.lock().expect("calls")[0].2["to"], "sam@example.com");
 
@@ -1431,9 +1729,9 @@ mod tests {
                 .lock()
                 .expect("mails")
                 .extend([mail("m1", "ABC-123 is down in acme-web"), mail("m2", "Weekly newsletter")]);
-            world.service.tick_at(&id, &at(9, 2));
+            tick(&world, &at(9, 2));
             assert!(runs(&world).is_empty(), "{}: not due for five minutes", agent.name());
-            world.service.tick_at(&id, &at(9, 5));
+            tick(&world, &at(9, 5));
             let runs_now = runs(&world);
             assert_eq!(runs_now.len(), 1, "{}: one triage for both new mails: {runs_now:?}", agent.name());
             assert!(runs_now[0].contains("ABC-123") && runs_now[0].contains("<untrusted"), "{}", agent.name());
@@ -1442,7 +1740,7 @@ mod tests {
             assert_eq!(urgent.len(), 1, "{}: {events:?}", agent.name());
             assert!(matches!(urgent[0], Event::Urgent { title, .. } if title == "ABC-123 is down in acme-web"));
 
-            world.service.tick_at(&id, &at(10, 0));
+            tick(&world, &at(10, 0));
             let events = world.service.take_events();
             assert!(
                 events.iter().any(|event| matches!(event, Event::Brief { items: 1, .. })),
@@ -1459,7 +1757,7 @@ mod tests {
                 "{}",
                 agent.name()
             );
-            world.service.tick_at(&id, &at(10, 1));
+            tick(&world, &at(10, 1));
             assert!(
                 !world.service.take_events().iter().any(|event| matches!(event, Event::Brief { .. })),
                 "{}: the inbox was emptied",
@@ -1474,7 +1772,8 @@ mod tests {
         let id = world.assistant.id.clone();
         let run = running(&world, None);
         world.service.tool_call(&id, &run, "tools/call", &json!({"name": "mail__send_reply", "arguments": {}}), 0);
-        world.service.tick(&id, policy::EXPIRES_AFTER);
+        let a_day_on = Local.timestamp_opt(policy::EXPIRES_AFTER, 0).single().expect("a time");
+        world.service.watch_at(&id, &a_day_on);
         let (thread, _) = world.service.thread(&id, None, 10);
         assert!(thread.iter().any(|message| message.state == Some(CardState::Expired)));
         assert!(thread.last().is_some_and(|last| last.from == From::Akyba && last.text.contains("waited a day")));

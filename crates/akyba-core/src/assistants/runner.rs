@@ -3,7 +3,8 @@
 //! the same way for every agent. Blocks: the app calls it off the main thread.
 
 use std::io::Read as _;
-use std::process::{Command, Stdio};
+use std::os::unix::process::CommandExt as _;
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -26,6 +27,8 @@ pub fn run(agent: Agent, invocation: &Invocation, path_env: &str, timeout: Durat
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        // A group of its own, so stopping it stops what it started too.
+        .process_group(0)
         .spawn();
     let mut child = match spawned {
         Ok(child) => child,
@@ -41,14 +44,14 @@ pub fn run(agent: Agent, invocation: &Invocation, path_env: &str, timeout: Durat
         let _ = sender.send(output);
     });
     // Read alongside, so a chatty stderr never fills its pipe and stalls the agent.
-    let errors = std::thread::spawn(move || {
+    let (errors, said) = mpsc::channel();
+    std::thread::spawn(move || {
         let mut output = String::new();
         let _ = stderr.read_to_string(&mut output);
-        output
+        let _ = errors.send(output);
     });
     let Ok(output) = received.recv_timeout(timeout) else {
-        let _ = child.kill();
-        let _ = child.wait();
+        stop(&mut child);
         return failed(format!(
             "{} took longer than {} minutes and was stopped.",
             agent.name(),
@@ -58,13 +61,21 @@ pub fn run(agent: Agent, invocation: &Invocation, path_env: &str, timeout: Durat
     let status = child.wait();
     let mut result = parse(agent, &output);
     if result.error.is_some() && !status.is_ok_and(|status| status.success()) {
-        let said = errors.join().unwrap_or_default();
+        // Not for long: something the agent left behind may hold its stderr open.
+        let said = said.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
         let last = said.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or_default().trim();
         if !last.is_empty() && result.text.is_empty() {
             result.error = Some(last.chars().take(300).collect());
         }
     }
     result
+}
+
+/// Stops an agent and everything it started (its MCP servers, a shell).
+fn stop(child: &mut Child) {
+    let _ = Command::new("/bin/kill").args(["-KILL", "--", &format!("-{}", child.id())]).output();
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn failed(why: String) -> RunResult {
@@ -148,10 +159,15 @@ pub(crate) mod tests {
         let missing = run(Agent::Codex, &invocation(&request), "/nowhere", Duration::from_secs(5));
         assert!(missing.error.is_some_and(|error| error.contains("didn't start")));
         let program = dir.path().join("codex");
-        std::fs::write(&program, "#!/bin/sh\nsleep 30\n").expect("script");
+        // It starts something of its own, which must not outlive it.
+        let left = dir.path().join("left-behind");
+        std::fs::write(&program, format!("#!/bin/sh\n(sleep 2; touch '{}') &\nsleep 30\n", left.display()))
+            .expect("script");
         std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("executable");
         let path = format!("{}:/usr/bin:/bin", dir.path().display());
         let hung = run(Agent::Codex, &invocation(&request), &path, Duration::from_millis(300));
         assert!(hung.error.is_some_and(|error| error.contains("stopped")));
+        std::thread::sleep(Duration::from_millis(2500));
+        assert!(!left.exists(), "what it started is stopped with it");
     }
 }
