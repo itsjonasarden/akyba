@@ -78,6 +78,8 @@ fn open_dialog(
     CHOOSING.set(std::env::var_os("AKYBA_GROUP_CHIP").is_some());
     // And the account chip's (`AKYBA_ACCOUNT_CHIP=1`).
     ACCOUNT_CHOOSING.set(std::env::var_os("AKYBA_ACCOUNT_CHIP").is_some());
+    // And the repositories chip's (`AKYBA_REPOS_CHIP=1`).
+    REPOS_CHOOSING.set(std::env::var_os("AKYBA_REPOS_CHIP").is_some());
     // Screenshots type their name up front.
     let typed = std::env::var("AKYBA_NEW_AGENT_QUERY").unwrap_or_default();
     let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(typed));
@@ -139,7 +141,6 @@ fn open_dialog(
                 on.is_some(),
                 cx,
             )))
-            .children(on.is_none().then(|| also_in_row(&workspace, cx)).flatten())
             .children(
                 problem.map(|problem| crate::chrome::problem(problem).py(len(space::SPACE_4)).text_scale(text::BODY)),
             )
@@ -227,14 +228,15 @@ fn group_chip(workspace: &Entity<Workspace>, (): (), cx: &App) -> impl IntoEleme
         .on_click(|_, window, _| {
             CHOOSING.set(!CHOOSING.get());
             ACCOUNT_CHOOSING.set(false);
+            REPOS_CHOOSING.set(false);
             window.refresh();
         })
         .children(list)
 }
 
 /// The field's chips at its end, on the field's own padding: plain words and a chevron, part of
-/// the field, not more controls. The account ("as Work"), when the agent has more than one, then
-/// the group.
+/// the field, not more controls. The account ("as Work"), when the agent has more than one, the
+/// repositories, when more than one is open, then the group.
 fn field_chips(workspace: &Entity<Workspace>, remote: bool, cx: &App) -> impl IntoElement + use<> {
     div()
         .absolute()
@@ -245,7 +247,9 @@ fn field_chips(workspace: &Entity<Workspace>, remote: bool, cx: &App) -> impl In
         .items_center()
         .gap(len(space::SPACE_4))
         .children(account_chip(workspace, remote, cx))
-        // Groups are this Mac's; another Mac's work starts in the group showing there.
+        // The other repos and the groups are this Mac's; another Mac's work starts in the group
+        // showing there.
+        .children((!remote).then(|| repos_chip(workspace, cx)).flatten())
         .children((!remote).then(|| group_chip(workspace, (), cx)))
 }
 
@@ -341,48 +345,84 @@ fn account_chip(workspace: &Entity<Workspace>, remote: bool, cx: &App) -> Option
             .on_click(|_, window, _| {
                 ACCOUNT_CHOOSING.set(!ACCOUNT_CHOOSING.get());
                 CHOOSING.set(false);
+                REPOS_CHOOSING.set(false);
                 window.refresh();
             })
             .children(list),
     )
 }
 
-/// The window's other repos, to start the agent in them too: the work gets a worktree in each on
-/// the same branch, and the agent reaches them all. Only with more than one repo open.
-fn also_in_row(workspace: &Entity<Workspace>, cx: &App) -> Option<impl IntoElement + use<>> {
+thread_local! {
+    /// Whether the repositories chip's list is open.
+    static REPOS_CHOOSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The repositories the work starts in, as a quiet chip between the account and the group
+/// ("akyba + acme-api ⌄"), only with more than one repo open: its menu checks the window's other
+/// repos, one a click, and each picked gets a worktree on the same branch that the agent reaches
+/// too.
+fn repos_chip(workspace: &Entity<Workspace>, cx: &App) -> Option<impl IntoElement + use<>> {
     let others = workspace.read(cx).other_repos();
     if others.is_empty() {
         return None;
     }
+    let name_of =
+        |repo: &std::path::Path| repo.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let picked = workspace.read(cx).also_in().to_vec();
-    let mut track = crate::chrome::track();
-    for (index, repo) in others.into_iter().enumerate() {
-        let name = repo.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        let weak = workspace.downgrade();
-        track = track.child(
-            crate::chrome::track_item(("also-in", index), picked.contains(&repo))
-                .px(len(space::SPACE_3))
-                .text_scale(text::META)
-                .child(name)
-                .on_click(move |_, _, cx| {
+    let label = std::iter::once(name_of(workspace.read(cx).root()))
+        .chain(picked.iter().map(|repo| name_of(repo)))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    let open = REPOS_CHOOSING.get();
+    // The other repos as a menu hung from the chip, as the group chip's is: a check by each picked.
+    let list = open.then(|| {
+        let facts = others
+            .into_iter()
+            .map(|repo| {
+                let weak = workspace.downgrade();
+                let mark = if picked.contains(&repo) {
+                    crate::chrome::icon("check", icon::SM, theme::color(color::INK)).into_any_element()
+                } else {
+                    div().size(px(icon::SM)).into_any_element()
+                };
+                crate::shell::menu::Fact::new(mark, name_of(&repo)).act(move |window, cx| {
+                    REPOS_CHOOSING.set(false);
                     let _ = weak.update(cx, |workspace, cx| workspace.toggle_also_in(&repo, cx));
-                }),
-        );
-    }
+                    window.refresh();
+                })
+            })
+            .collect();
+        crate::shell::menu::render_in_dialog(
+            "repos-chip-menu",
+            facts,
+            |window, _| {
+                REPOS_CHOOSING.set(false);
+                window.refresh();
+            },
+            cx,
+        )
+    });
     Some(
         div()
+            .id("repos-chip")
+            .relative()
             .flex()
             .items_center()
-            .gap(len(space::SPACE_2))
-            .pt(len(space::SPACE_2))
-            .child(div().text_scale(text::LABEL).text_color(theme::color(color::INK_MUTED)).child("Also in"))
-            .child(track)
-            .child(
-                div()
-                    .text_scale(text::META)
-                    .text_color(theme::color(color::INK_FAINT))
-                    .child("a worktree in each, on the same branch"),
-            ),
+            .gap(len(space::SPACE_1))
+            .cursor_pointer()
+            .text_scale(text::LABEL)
+            .text_color(theme::color(if open { color::INK } else { color::INK_MUTED }))
+            .hover(|s| s.text_color(theme::color(color::INK)))
+            .child(label)
+            .child(crate::chrome::icon("chevron-down", icon::SM, theme::color(color::INK_FAINT)))
+            .tooltip(crate::chrome::tip("Start in other repositories too: a worktree in each, on the same branch"))
+            .on_click(|_, window, _| {
+                REPOS_CHOOSING.set(!REPOS_CHOOSING.get());
+                CHOOSING.set(false);
+                ACCOUNT_CHOOSING.set(false);
+                window.refresh();
+            })
+            .children(list),
     )
 }
 

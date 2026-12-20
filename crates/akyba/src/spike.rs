@@ -90,7 +90,8 @@
 //!   `AKYBA_PLANS=plans.json` reads every account's limits from that file, again whenever Akyba would read
 //!   them (`{"claude/main": [{"label": "Week", "percent": 100}]}`), so a stand-in agent can run out;
 //!   `AKYBA_FAKE_MOVE=looking|background|moving|moved` shows the first pane going on in another account;
-//!   `AKYBA_ACCOUNT_MENU=Work` opens that account's ⋯, `AKYBA_ACCOUNT_CHIP=1` New agent's account chip.
+//!   `AKYBA_ACCOUNT_MENU=Work` opens that account's ⋯, `AKYBA_ACCOUNT_CHIP=1` New agent's account chip
+//!   (`AKYBA_REPOS_CHIP=1` its repositories chip's).
 //!   `AKYBA_CHOICE_OPEN=<id>` opens the dropdown with that id (`appearance`, `automation-agent`);
 //!   `AKYBA_AUTOMATION_MENU=1` opens the selected automation's ⋯.
 //! - `AKYBA_USAGE_LIVE=1` reads the plans' real usage, as Akyba does when no spike runs it.

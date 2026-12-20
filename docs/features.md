@@ -151,8 +151,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   of its own, named after the automation and its time (`morning-check-20261214-0900`) and set up as
   an issue's is; when its pane closes it's removed, unless the run left commits or uncommitted work
   there, and then a notification says it stays. Kept in `routines.json` beside the settings.
-- **Work across repositories**: with more than one repository in the window, New agent's "Also in" gives the work
-  a worktree in each picked repository, on the same branch, and the agent reaches them all (`--add-dir`,
+- **Work across repositories**: with more than one repository in the window, New agent's repositories chip (beside
+  the group, in its field) gives the work a worktree in each repository it checks, on the same branch, and the agent reaches them all (`--add-dir`,
   which both agents take). A pane in such a worktree lists each other repository's in its ⋯.
 - macOS notifies you while Akyba is in the background, and a small Akyba in the menu bar shows how
   many are waiting.
