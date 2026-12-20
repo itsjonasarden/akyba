@@ -622,18 +622,31 @@ struct Dropdown<Value: Hashable>: View {
     }
 }
 
-/// A one-line field with Akyba's edge.
+/// A one-line field, as the playground's: a quiet fill a step above what it sits on (white at 5% in
+/// dark, a faint black wash in light), no outline, focused or not (the caret says it), its words at
+/// the controls' size and its prompt in the second grey. A search has the bracketed magnifier before
+/// its words, grey until something is typed.
 struct Field: View {
     @Environment(\.theme) private var theme
     @Binding var text: String
     let prompt: String
+    /// The icon before the words: `Field.search` for a search.
+    var icon: String?
+
+    static let search = "scan-search"
 
     var body: some View {
-        TextField(text: $text, prompt: Text(prompt).foregroundStyle(theme.palette.inkFaint.color)) { Text(prompt) }
-            .textStyle(.body)
-            .foregroundStyle(theme.palette.ink.color)
-            .padding(.horizontal, Spacing.edge)
-            .frame(minHeight: Size.button)
-            .panel(ring: .tone(Line.control))
+        HStack(spacing: Spacing.between) {
+            if let icon {
+                AkybaIcon(name: icon, size: IconSize.inline)
+                    .foregroundStyle(text.isEmpty ? theme.palette.inkMuted.color : theme.palette.ink.color)
+            }
+            TextField(text: $text, prompt: Text(prompt).foregroundStyle(theme.palette.inkMuted.color)) { Text(prompt) }
+                .textStyle(.secondary)
+                .foregroundStyle(theme.palette.ink.color)
+        }
+        .padding(.horizontal, Spacing.iconGap)
+        .frame(minHeight: Size.button)
+        .background(Color.tone(Tone.faint), in: Rectangle())
     }
 }

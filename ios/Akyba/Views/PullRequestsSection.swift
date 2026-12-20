@@ -65,7 +65,7 @@ struct PullRequestsSection: View {
                 // there's something to look through.
                 if let list, !list.items.isEmpty {
                     Hairline()
-                    Field(text: $search, prompt: String(localized: "Search pull requests"))
+                    Field(text: $search, prompt: String(localized: "Search pull requests"), icon: Field.search)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         // Escape on a hardware keyboard empties it, as on the Mac.
