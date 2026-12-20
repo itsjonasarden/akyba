@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use akyba_core::agents::Agent;
 use akyba_core::git;
-use akyba_design::{color, radius, space};
+use akyba_design::{color, space};
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, EntityId, InteractiveElement as _, IntoElement,
@@ -164,11 +164,11 @@ impl StatusBar {
             .id(id)
             .flex()
             .items_center()
-            .gap(len(space::SPACE_1))
-            .h(px(20.))
-            .px(len(space::SPACE_2))
-            // 4px inside the bar's card (radius 10).
-            .rounded(theme::corner(radius::RADIUS_SM))
+            // As tall as the bar, its icon 8 from its words and 8 in from its sides: an item is
+            // what you point at, so its fill reaches the bar's edges.
+            .gap(len(space::SPACE_3))
+            .h(px(HEIGHT))
+            .px(len(space::SPACE_3))
     }
 
     /// Each agent's plan, its limit nearest its end, as the agent's mark and a percentage: quiet,
@@ -451,11 +451,11 @@ impl StatusBar {
         Self::item("help")
             .relative()
             .justify_center()
-            .w(px(24.))
+            .w(px(HEIGHT))
             .px_0()
             .cursor_pointer()
             .when(open, |item| item.bg(theme::tone(tone::SEPARATOR)))
-            .hover(|s| s.bg(theme::fill_hover()))
+            .hover(|s| s.bg(theme::fill_hover()).text_color(theme::color(color::INK)))
             .child(chrome::icon(
                 "circle-help",
                 icon::SM,
@@ -479,13 +479,14 @@ impl StatusBar {
         let (sidebar, editor, tickets) = workspace.read(cx).panels_shown();
         let scrolls = workspace.read(cx).grid_scrolls();
         let toggle = |id: &'static str, icon: &str, on: bool| {
+            // Square, as tall as the bar; a panel on screen lights its icon, as the playground's
+            // toggles do, with no fill of its own.
             Self::item(id)
                 .justify_center()
-                .w(px(24.))
+                .w(px(HEIGHT))
                 .px_0()
                 .cursor_pointer()
-                .when(on, |item| item.bg(theme::tone(tone::SEPARATOR)))
-                .hover(|s| s.bg(theme::fill_hover()))
+                .hover(|s| s.bg(theme::fill_hover()).text_color(theme::color(color::INK)))
                 .child(chrome::icon(icon, icon::SM, theme::color(if on { color::INK } else { color::INK_MUTED })))
         };
         // Settings and Help first, then the window's panels in the order they sit (left, top,
@@ -543,7 +544,7 @@ impl StatusBar {
         };
         Self::item("status-problems")
             .cursor_pointer()
-            .hover(|s| s.bg(theme::fill_hover()))
+            .hover(|s| s.bg(theme::fill_hover()).text_color(theme::color(color::INK)))
             .child(count(lsp_types::DiagnosticSeverity::ERROR, errors))
             .child(count(lsp_types::DiagnosticSeverity::WARNING, warnings))
             .tooltip(chrome::tip("Errors and warnings the language servers found"))
@@ -568,7 +569,7 @@ impl StatusBar {
         Some(
             Self::item("status-branch")
                 .cursor_pointer()
-                .hover(|s| s.bg(theme::fill_hover()))
+                .hover(|s| s.bg(theme::fill_hover()).text_color(theme::color(color::INK)))
                 .child(chrome::icon("git-branch", icon::SM, theme::color(color::INK_FAINT)))
                 .child(branch.name.clone())
                 .children(sync.map(|sync| div().text_color(theme::color(color::INK_FAINT)).child(sync)))
@@ -599,7 +600,7 @@ impl StatusBar {
             Self::item("status-update")
                 .cursor_pointer()
                 .text_color(blue)
-                .hover(|s| s.bg(theme::fill_hover()))
+                .hover(|s| s.bg(theme::fill_hover()).text_color(theme::color(color::INK)))
                 .child(chrome::icon("circle-arrow-down", icon::SM, blue))
                 .child(label)
                 .tooltip(crate::chrome::tip_saying(tip))
