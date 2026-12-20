@@ -30,7 +30,7 @@ struct TicketsSheet: View {
                     // Grouped by status, in the order the statuses come, as the Mac's panel shows them.
                     ForEach(Self.statuses(found), id: \.self) { status in
                         let rows = found.filter { $0.status == status }
-                        SectionLabel(text: status).padding(.top, Spacing.between)
+                        SectionLabel(text: status, count: rows.count).padding(.top, Spacing.between)
                         VStack(spacing: 0) {
                             ForEach(Array(rows.enumerated()), id: \.element.id) { index, ticket in
                                 if index > 0 { Hairline() }
@@ -106,16 +106,10 @@ private struct TicketRow: View {
                     .textStyle(.name)
                     .foregroundStyle(theme.palette.rowName())
                     .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
-                // A line each, without the dot, at the sizes where they don't fit on one.
-                let stacked = typeSize.isAccessibilitySize
-                let line = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: Spacing.chip))
-                line {
-                    Text(ticket.key).foregroundStyle(theme.palette.rowQuiet)
-                    if !stacked { Text(verbatim: "·") }
-                    Text(ticket.status)
-                }
-                .textStyle(.secondary)
-                .foregroundStyle(theme.palette.inkMuted.color)
+                // Its key alone: the heading over its group already says its status, as on the Mac.
+                Text(ticket.key)
+                    .textStyle(.secondary)
+                    .foregroundStyle(theme.palette.rowQuiet)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let working {
