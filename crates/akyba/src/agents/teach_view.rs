@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use akyba_core::agents::instructions;
 use akyba_core::agents::prompts;
-use akyba_design::{color, radius, space};
+use akyba_design::{color, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::{
@@ -104,11 +104,12 @@ impl TeachView {
 impl Render for TeachView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut list =
-            div().id("teach-prompts").flex().flex_col().gap(len(space::SPACE_0)).max_h(px(300.)).overflow_y_scroll();
+            chrome::dialog_list(div().id("teach-prompts").flex().flex_col().max_h(px(300.)).overflow_y_scroll());
         if self.prompts.is_empty() {
             list = list.child(
                 div()
                     .py(len(space::SPACE_2))
+                    .px(len(space::SPACE_5))
                     .text_scale(text::LABEL)
                     .text_color(theme::color(color::INK_MUTED))
                     .child("No agent session in this pane yet: write the lesson yourself below."),
@@ -121,10 +122,11 @@ impl Render for TeachView {
                     .id(("teach-prompt", index))
                     .flex()
                     .items_start()
+                    // Across the dialog, its words 16 in; at least a row's 28 tall.
                     .gap(len(space::SPACE_2))
-                    .px(len(space::SPACE_2))
-                    .py(len(space::SPACE_1))
-                    .rounded(theme::corner(radius::RADIUS_SM))
+                    .min_h(px(akyba_design::size::CONTROL))
+                    .px(len(space::SPACE_5))
+                    .py(len(space::SPACE_2))
                     .cursor_pointer()
                     .hover(|s| s.bg(theme::fill_hover()))
                     .child(
