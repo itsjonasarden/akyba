@@ -40,7 +40,7 @@ pub use primitives::field::{
     dropdown, dropdown_with, input, panel_search_field, search_field, search_input, switch, text_area,
 };
 pub use primitives::icon::{
-    AGENT_MARK, agent_mark, icon, mark, mark_behind, pill, run_mark, state_color, state_counts, state_mark, state_token,
+    agent_mark, icon, mark, mark_behind, pill, run_mark, state_color, state_counts, state_mark, state_token,
 };
 pub use primitives::icon_button::{clear_button, close_square, corner_button, icon_button, mark_button};
 pub use primitives::outline::{hover_outline, notice_outline, picked_fill, primary_surface, raised, selection};

@@ -29,10 +29,6 @@ pub fn agent_mark(agent: akyba_core::agents::Agent, size: f32, color: gpui_kit::
     svg().path(path).size(px(size)).flex_none().text_color(color)
 }
 
-/// An agent's mark where it's picked: larger than an icon (12pt), since the mark alone names the
-/// agent there, its name only in the tooltip.
-pub const AGENT_MARK: f32 = 16.;
-
 /// A dot, a badge or a handle: square, as the theme draws every corner.
 pub fn pill<E: gpui_kit::Styled>(element: E) -> E {
     let Corners::Square = look().corners;

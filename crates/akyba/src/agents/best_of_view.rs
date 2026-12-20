@@ -74,19 +74,16 @@ impl StartView {
 }
 
 impl StartView {
-    /// The attempts, a tile each with its agent's mark: clicking a tile gives it the next agent
-    /// ready, its × (on the pointer) takes it away, down to two; + adds one with the agent the Mac
-    /// starts. Claude Code against Codex on the same task is two tiles.
+    /// The attempts, a row each under a small heading: the agent's icon and name; clicking a row
+    /// gives it the next agent ready, its × (under the pointer) takes it away, down to two; "Add an
+    /// attempt" adds one with the agent the Mac starts. Claude Code against Codex on the same task is
+    /// two rows.
     fn attempts(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let ready = crate::agents::agent_choice::ready(cx);
         let switches = ready.len() > 1;
         let removable = self.agents.len() > 2;
-        let mut row = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(len(space::SPACE_2))
-            .child(div().text_scale(text::LABEL).text_color(theme::color(color::INK_MUTED)).child("Attempts"));
+        let mut list = chrome::dialog_list(div().flex().flex_col())
+            .child(chrome::heading("Attempts", Some(self.agents.len())).px(len(space::SPACE_5)));
         for (index, agent) in self.agents.iter().copied().enumerate() {
             let group = format!("attempt-{index}");
             let next = ready.iter().position(|ready| *ready == agent).map_or(agent, |at| ready[(at + 1) % ready.len()]);
@@ -95,34 +92,32 @@ impl StartView {
             } else {
                 format!("Attempt {}: {}", index + 1, agent.name())
             };
-            let tile = tile(("attempt", index), switches)
+            let row = chrome::dialog_row(("attempt", index))
                 .group(group.clone())
-                .child(chrome::agent_mark(agent, chrome::AGENT_MARK, theme::color(color::INK)))
+                .child(chrome::agent_mark(agent, akyba_design::icon::XS, theme::color(color::INK)))
+                .child(div().flex_1().min_w_0().text_color(chrome::row_name()).child(agent.name()))
                 .tooltip(crate::chrome::tip_saying(tip))
-                .when(switches, |tile| {
-                    tile.on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(slot) = this.agents.get_mut(index) {
-                            *slot = next;
-                        }
-                        cx.notify();
-                    }))
+                .when(switches, |row| {
+                    row.cursor_pointer().hover(|s| s.bg(theme::fill_hover())).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            if let Some(slot) = this.agents.get_mut(index) {
+                                *slot = next;
+                            }
+                            cx.notify();
+                        },
+                    ))
                 })
-                .when(removable, |tile| {
-                    tile.child(
+                .when(removable, |row| {
+                    row.child(
                         div()
                             .id(("attempt-remove", index))
-                            .absolute()
-                            .top(len(-space::SPACE_2))
-                            .right(len(-space::SPACE_2))
                             .flex()
+                            .flex_none()
                             .items_center()
                             .justify_center()
                             .size(len(akyba_design::size::CONTROL_SMALL))
-                            .rounded(theme::corner(radius::RADIUS_SM))
-                            .border_1()
-                            .border_color(chrome::line::control())
-                            .bg(chrome::dialog_surface())
                             .cursor_pointer()
+                            .hover(|s| s.bg(theme::fill_hover()))
                             .invisible()
                             .group_hover(group, gpui_kit::Styled::visible)
                             .child(chrome::icon("x", akyba_design::icon::XS, theme::color(color::INK_MUTED)))
@@ -136,37 +131,24 @@ impl StartView {
                             })),
                     )
                 });
-            row = row.child(tile);
+            list = list.child(row);
         }
         if self.agents.len() < best_of::MOST {
-            row = row.child(
-                tile("attempt-add", true)
-                    .child(chrome::icon("plus", akyba_design::icon::MD, theme::color(color::INK_MUTED)))
-                    .tooltip(chrome::tip("Add an attempt"))
+            list = list.child(
+                chrome::dialog_row("attempt-add")
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme::fill_hover()))
+                    .text_color(theme::color(color::INK_MUTED))
+                    .child(chrome::icon("plus", akyba_design::icon::XS, theme::color(color::INK_MUTED)))
+                    .child("Add an attempt")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.agents.push(crate::agents::agent_choice::current(cx));
                         cx.notify();
                     })),
             );
         }
-        row
+        list
     }
-}
-
-/// An attempt's square, at control height; `pressable` when clicking it does something.
-fn tile(id: impl Into<gpui_kit::ElementId>, pressable: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
-    div()
-        .id(id)
-        .relative()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(len(chrome::CONTROL_HEIGHT))
-        .rounded(theme::corner(radius::RADIUS_SM))
-        .border_1()
-        .border_color(chrome::line::control())
-        .when(pressable, |tile| tile.cursor_pointer().hover(|s| s.bg(theme::fill_hover())))
 }
 
 impl Render for StartView {
