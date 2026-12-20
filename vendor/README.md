@@ -58,6 +58,9 @@ widgets are built on, copied here so its diff can take the review Akyba draws. T
 
 - `src/diff/mod.rs`: a review's add button sits in the line-number gutter, where comments start,
   instead of over the start of the line's code.
+- `src/diff/mod.rs`: `set_change_tints` lets Akyba set how strongly a changed line and its changed
+  words are tinted, from its tokens (`tone.diff-line`, `tone.diff-word`), stronger in light mode;
+  upstream's fixed 12% and 30% stay until it does.
 - `src/dialog/dialog.rs`: a dialog is painted at its place in the stack of open dialogs, as
   `root.rs` says it is, not at its id, which grows with every dialog opened: after a few, a dialog
   painted over the menus and lists opened inside it, and over the toasts.

@@ -22,6 +22,22 @@ pub use state::{DiffEvent, DiffState};
 
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
+// Akyba's patch: how strongly a changed line and the words that changed in it are tinted, set by
+// the app from its tokens (stronger in light mode, where deep greens and reds read fainter);
+// upstream's 12% and 30% until it does.
+thread_local! {
+    static CHANGE_TINTS: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.12, 0.3)) };
+}
+
+/// Akyba's patch: sets the tint of a changed line and of its changed words, each an opacity.
+pub fn set_change_tints(line: f32, words: f32) {
+    CHANGE_TINTS.with(|tints| tints.set((line, words)));
+}
+
+fn change_tints() -> (f32, f32) {
+    CHANGE_TINTS.with(std::cell::Cell::get)
+}
+
 use gpui::{
     AnyElement, App, Axis, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity,
     Focusable as _, HighlightStyle, Hsla, InteractiveElement as _, IntoElement, KeyBinding,
@@ -1960,7 +1976,7 @@ fn line_highlights(
             (
                 range,
                 HighlightStyle {
-                    background_color: Some(status.opacity(0.3)),
+                    background_color: Some(status.opacity(change_tints().1)),
                     ..Default::default()
                 },
             )
@@ -2281,7 +2297,7 @@ fn code_line(
         .text_size(code.font_size)
         .line_height(code.row_height)
         .when(changed && code.change_background, |this| {
-            this.bg(status.opacity(0.12))
+            this.bg(status.opacity(change_tints().0))
         })
         // An overlay, so the change background shows through a translucent fill.
         .when_some(decoration, |this, background| {

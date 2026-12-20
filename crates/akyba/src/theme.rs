@@ -125,7 +125,8 @@ fn component_theme(appearance: Appearance) -> gpui_kit::component::ThemeConfig {
         // The diff view's added and removed lines.
         "success.background": hex(c::TERM_GREEN),
         "success.foreground": hex(c::INK_ON_SIGNAL),
-        "danger.background": hex(c::RED),
+        // In the terminal's red, as the added lines are in its green.
+        "danger.background": hex(c::TERM_RED),
         // Dark mode's red is light: dark ink on it, as on green.
         "danger.foreground": hex(if appearance == Appearance::Dark { c::INK_ON_SIGNAL } else { c::INK_ON_ACCENT }),
     });
@@ -236,6 +237,11 @@ pub fn apply(settings: &Settings, cx: &mut gpui_kit::App) {
     });
     let appearance = setting.resolve(system_appearance(cx.window_appearance()));
     akyba_design::set_appearance(appearance);
+    // The diff's tints, which the library has no theme colour for.
+    gpui_kit::component::diff::set_change_tints(
+        akyba_design::tone::DIFF_LINE.get(),
+        akyba_design::tone::DIFF_WORD.get(),
+    );
     Theme::update(cx, |theme| {
         theme.dark_theme = std::rc::Rc::new(component_theme(Appearance::Dark));
         theme.light_theme = std::rc::Rc::new(component_theme(Appearance::Light));
