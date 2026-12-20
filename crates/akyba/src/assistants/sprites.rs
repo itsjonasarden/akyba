@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 use std::sync::Arc;
+use std::time::Duration;
 
 use akyba_core::assistants::persona::{self, Mood};
 use gpui_kit::{App, AppContext as _, Global, RenderImage};
@@ -17,7 +18,6 @@ const GRID: u32 = 64;
 
 /// A picture beside the six moods: the three of being picked up, carried and set down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(not(test), expect(dead_code, reason = "being carried comes with the assistant in the corner"))]
 pub enum Picture {
     Mood(Mood),
     Pickup,
@@ -108,6 +108,13 @@ pub fn picture(persona_key: &str, picture: Picture, points: f32, scale: f32, cx:
 /// `persona`'s portrait: the first frame of its caught-up picture, cropped to the creature, still.
 pub fn portrait(persona_key: &str, points: f32, scale: f32, cx: &mut App) -> Option<Arc<RenderImage>> {
     get((persona::find(persona_key).key, Picture::Mood(Mood::Done), device(points, scale), true), cx)
+}
+
+/// How long `picture` takes to play once, when it's been decoded at that size.
+pub fn length(persona_key: &str, picture: Picture, points: f32, scale: f32, cx: &App) -> Option<Duration> {
+    let key = (persona::find(persona_key).key, picture, device(points, scale), false);
+    let image = cx.try_global::<Sprites>()?.ready.get(&key)?.clone();
+    Some((0..image.frame_count()).map(|index| Duration::from(image.delay(index))).sum())
 }
 
 #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a picture is a few hundred pixels")]

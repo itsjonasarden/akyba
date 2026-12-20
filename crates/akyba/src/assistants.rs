@@ -3,8 +3,10 @@
 //! triage, the digest, the status, tasks); its runs' tool calls come back on a socket of their own;
 //! what needs the person becomes a Mac notification, and a push to their phone when they're away.
 //! The rest of the app reaches it through the functions here, as phones and linked Macs do
-//! (`phone/assistants.rs`). Its window is [`window`].
+//! (`phone/assistants.rs`). Its window is [`window`], and the one shown stands in the main window's
+//! corner ([`corner`]).
 
+pub mod corner;
 pub mod http;
 pub mod sprites;
 pub mod window;

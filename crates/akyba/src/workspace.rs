@@ -646,6 +646,8 @@ pub struct Workspace {
     editors: HashMap<PathBuf, Entity<EditorView>>,
     /// Along the window's foot: problems, the language server, the cursor, the branch.
     status_bar: Entity<StatusBar>,
+    /// The assistant standing in the window's corner.
+    corner: Entity<crate::assistants::corner::Corner>,
     /// Your tracker's tickets, on the right (made the first time it opens).
     tickets_view: Option<Entity<TicketsView>>,
     /// What the sidebar shows.
@@ -1972,8 +1974,10 @@ impl Workspace {
             cx.new(|cx| StatusBar::new(editor, workspace, &project, cx))
         };
         let saved_settings = settings::load();
+        let corner = cx.new(crate::assistants::corner::Corner::new);
         Self {
             status_bar,
+            corner,
             tickets_view: None,
             sidebar_tab: SidebarTab::Files,
             sessions: HashMap::new(),
@@ -3433,6 +3437,7 @@ impl Render for Workspace {
             .child(self.render_titlebar(window, cx))
             .child(self.render_workbench(window, cx))
             .child(self.status_bar.clone())
+            .child(self.corner.clone())
             .children(self.render_repo_menu_at(cx))
     }
 }

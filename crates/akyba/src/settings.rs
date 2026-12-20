@@ -126,6 +126,11 @@ pub struct Settings {
     /// `agent_commands`.
     #[serde(skip_serializing)]
     claude_resume: Option<String>,
+    /// The assistant standing in the window's corner, by its id; missing, the first one.
+    pub assistant_shown: Option<String>,
+    /// Where it was put down, its top left corner in points from the window's; missing, the
+    /// window's bottom right corner.
+    pub assistant_spot: Option<[f32; 2]>,
 }
 
 /// What Akyba types to start each agent, before what it adds itself (a first message,
@@ -387,6 +392,8 @@ impl Default for Settings {
             default_accounts: std::collections::HashMap::new(),
             main_account_names: std::collections::HashMap::new(),
             claude_resume: None,
+            assistant_shown: None,
+            assistant_spot: None,
         }
     }
 }
