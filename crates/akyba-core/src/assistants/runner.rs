@@ -1,0 +1,157 @@
+//! Runs one headless turn: writes the files it needs, starts the agent with its environment in the
+//! assistant's work folder, reads its stream until it ends or its time is up, and reads the result
+//! the same way for every agent. Blocks: the app calls it off the main thread.
+
+use std::io::Read as _;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use super::engine::{Invocation, RunResult, parse};
+use crate::agents::Agent;
+
+/// Runs `invocation` of `agent` with the login `PATH`, stopping it after `timeout`.
+#[must_use]
+pub fn run(agent: Agent, invocation: &Invocation, path_env: &str, timeout: Duration) -> RunResult {
+    for (path, text) in &invocation.files {
+        if let Err(error) = super::home::write_atomic(path, text.as_bytes()) {
+            return failed(format!("Couldn't write {}: {error}", path.display()));
+        }
+    }
+    let spawned = Command::new(&invocation.program)
+        .args(&invocation.args)
+        .envs(invocation.env.iter().map(|(name, value)| (name, value)))
+        .env("PATH", path_env)
+        .current_dir(&invocation.cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(error) => return failed(format!("{} didn't start: {error}", agent.name())),
+    };
+    let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        return failed("No output to read.".to_owned());
+    };
+    let (sender, received) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut output = String::new();
+        let _ = stdout.read_to_string(&mut output);
+        let _ = sender.send(output);
+    });
+    // Read alongside, so a chatty stderr never fills its pipe and stalls the agent.
+    let errors = std::thread::spawn(move || {
+        let mut output = String::new();
+        let _ = stderr.read_to_string(&mut output);
+        output
+    });
+    let Ok(output) = received.recv_timeout(timeout) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return failed(format!(
+            "{} took longer than {} minutes and was stopped.",
+            agent.name(),
+            timeout.as_secs() / 60
+        ));
+    };
+    let status = child.wait();
+    let mut result = parse(agent, &output);
+    if result.error.is_some() && !status.is_ok_and(|status| status.success()) {
+        let said = errors.join().unwrap_or_default();
+        let last = said.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or_default().trim();
+        if !last.is_empty() && result.text.is_empty() {
+            result.error = Some(last.chars().take(300).collect());
+        }
+    }
+    result
+}
+
+fn failed(why: String) -> RunResult {
+    RunResult { error: Some(why), ..RunResult::default() }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::assistants::engine::{Request, RunKind, invocation};
+    use std::path::Path;
+
+    /// A stand-in for an agent's CLI: prints `stream` and writes the arguments it got to
+    /// `args.txt` beside itself, so a test sees exactly what Akyba ran.
+    pub(crate) fn fake_agent(dir: &Path, agent: Agent, stream: &str) {
+        let program = dir.join(agent.program());
+        let output = dir.join(format!("{}.out", agent.program()));
+        std::fs::write(&output, stream).expect("the stream");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{dir}/{name}-args.txt'\nenv > '{dir}/{name}-env.txt'\ncat '{out}'\n",
+            dir = dir.display(),
+            name = agent.program(),
+            out = output.display()
+        );
+        std::fs::write(&program, script).expect("the script");
+        std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("executable");
+    }
+
+    #[test]
+    fn every_agent_runs_in_its_work_folder_and_reads_back_the_same_way() {
+        let streams = [
+            (Agent::Claude, include_str!("../../tests/fixtures/assistants/claude-triage.jsonl")),
+            (Agent::Codex, include_str!("../../tests/fixtures/assistants/codex-triage.jsonl")),
+            (Agent::Antigravity, include_str!("../../tests/fixtures/assistants/antigravity-triage.jsonl")),
+        ];
+        for (agent, stream) in streams {
+            let dir = tempfile::tempdir().expect("a temp dir");
+            let (bin, work) = (dir.path().join("bin"), dir.path().join("work"));
+            std::fs::create_dir_all(&bin).and_then(|()| std::fs::create_dir_all(&work)).expect("folders");
+            fake_agent(&bin, agent, stream);
+            let schema = crate::assistants::frame::triage_schema();
+            let request = Request {
+                agent,
+                model: None,
+                kind: RunKind::Triage,
+                prompt: "Sort these.",
+                frame: "You are Spool.",
+                schema: Some(&schema),
+                session: None,
+                new_session: None,
+                work: &work,
+                account: None,
+                gateway: None,
+            };
+            let path = format!("{}:/usr/bin:/bin", bin.display());
+            let result = run(agent, &invocation(&request), &path, Duration::from_secs(20));
+            assert_eq!(result.error, None, "{}", agent.name());
+            assert!(result.json.is_some(), "{}", agent.name());
+            assert_eq!(std::fs::read_to_string(work.join("AGENTS.md")).expect("the frame"), "You are Spool.");
+            let args = std::fs::read_to_string(bin.join(format!("{}-args.txt", agent.program()))).expect("args");
+            assert!(args.lines().any(|line| line.contains("Sort these.")), "{args}");
+        }
+    }
+
+    #[test]
+    fn a_missing_or_hanging_agent_fails_in_words() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let request = Request {
+            agent: Agent::Codex,
+            model: None,
+            kind: RunKind::Chat,
+            prompt: "hi",
+            frame: "",
+            schema: None,
+            session: None,
+            new_session: None,
+            work: dir.path(),
+            account: None,
+            gateway: None,
+        };
+        let missing = run(Agent::Codex, &invocation(&request), "/nowhere", Duration::from_secs(5));
+        assert!(missing.error.is_some_and(|error| error.contains("didn't start")));
+        let program = dir.path().join("codex");
+        std::fs::write(&program, "#!/bin/sh\nsleep 30\n").expect("script");
+        std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("executable");
+        let path = format!("{}:/usr/bin:/bin", dir.path().display());
+        let hung = run(Agent::Codex, &invocation(&request), &path, Duration::from_millis(300));
+        assert!(hung.error.is_some_and(|error| error.contains("stopped")));
+    }
+}

@@ -10,10 +10,17 @@
 //! what it may do is [`policy`] and [`gateway`]; what it learns from you is [`learning`]; and
 //! [`service`] ties them together for the app, which only adds a timer, a socket and the network.
 
+pub mod engine;
+pub mod frame;
 pub mod home;
+pub mod items;
 pub mod learning;
+pub mod log;
 pub mod policy;
+pub mod runner;
+pub mod schedule;
 pub mod thread;
+pub mod watch;
 
 use serde::{Deserialize, Serialize};
 
