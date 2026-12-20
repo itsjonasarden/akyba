@@ -401,15 +401,15 @@ struct IconButton: View {
 
 // MARK: Tracks
 
-/// Controls that belong together, side by side on a sunk strip, as the Mac's `chrome::track`: the
-/// track's tone round them, 4 points of it on every side.
+/// Controls that belong together, side by side on a sunk strip, as the playground's simulator
+/// track: the control fill round them, 4 points of it on every side.
 struct Track<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
         SharedRoom { content }
             .padding(Spacing.chip)
-            .background(Color.tone(Tone.track), in: Rectangle())
+            .background(Color.tone(Tone.control), in: Rectangle())
     }
 }
 
@@ -433,25 +433,22 @@ private struct SharedRoom: Layout {
     }
 }
 
-/// An item in a `Track`, as the Mac's `chrome::track_item`: its icon and words muted until pressed,
-/// held down or on (`selected`, outlined in ink round a faint fill, as every selection is). Each
-/// keeps its clear 1 point edge, so turning one on moves nothing.
+/// An item in a `Track`, as the playground's: its icon and words in ink, the pressed fill while a
+/// finger is on it or while it's on (`selected`), with no outline, as a tab or a button group's
+/// chosen item.
 struct TrackItemStyle: ButtonStyle {
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     var selected = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let lit = selected || configuration.isPressed
         let shape = Rectangle()
         return configuration.label
             .buttonTextStyle(.secondary)
-            .foregroundStyle(lit ? theme.palette.ink.color : theme.palette.inkMuted.color)
+            .foregroundStyle(theme.palette.ink.color)
             .lineLimit(1)
             .frame(maxWidth: .infinity, minHeight: Size.target)
-            .background(Color.tone(selected ? Tone.control : 0), in: shape)
-            .overlay(shape.strokeBorder(selected ? theme.palette.ink.color : .clear, lineWidth: 1))
-            .overlay(shape.fill(configuration.isPressed ? Fill.pressed : .clear))
+            .background(selected || configuration.isPressed ? Fill.pressed : .clear, in: shape)
             .opacity(isEnabled ? 1 : 0.4)
             .contentShape(shape)
             .sensoryFeedback(.selection, trigger: configuration.isPressed) { _, pressed in pressed }
