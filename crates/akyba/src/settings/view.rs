@@ -2,7 +2,7 @@
 //! the section's settings on the right, each a title, a sentence and its control.
 
 use crate::workspace::Connection;
-use akyba_design::{color, radius, space};
+use akyba_design::{color, space};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
@@ -129,8 +129,6 @@ pub struct Row {
     control: AnyElement,
     /// The control goes under the words, across the row (a text field).
     wide: bool,
-    /// One line, the detail only for search (a shortcut, whose detail is its group's heading).
-    compact: bool,
     /// The heading it sits under in its section (an agent's name), if any.
     group: Option<SharedString>,
     /// A plain line of words instead of a slab: a repo's name with its chevron (open or not), or an
@@ -165,7 +163,6 @@ impl Row {
             detail: detail.into(),
             control: control.into_any_element(),
             wide: false,
-            compact: false,
             group: None,
             plain: None,
             badge: None,
@@ -218,11 +215,6 @@ impl Row {
 
     pub fn under(mut self, group: impl Into<SharedString>) -> Self {
         self.group = Some(group.into());
-        self
-    }
-
-    fn compact(mut self) -> Self {
-        self.compact = true;
         self
     }
 
@@ -1192,6 +1184,8 @@ impl SettingsView {
         } else {
             keys.iter().map(|keys| keymap::symbols(keys)).collect::<Vec<_>>().join("  ")
         };
+        // A quiet button: the keys alone, a fill under the pointer; pressed, ink words, while it
+        // waits for new ones (blue would say an agent works).
         let keys_button = div()
             .id(ElementId::Name(format!("keys-{}", shortcut.id).into()))
             .flex()
@@ -1199,18 +1193,18 @@ impl SettingsView {
             .h(len(chrome::CONTROL_HEIGHT))
             .min_w(px(88.))
             .justify_center()
-            .px(len(space::SPACE_3))
-            .rounded(theme::corner(radius::RADIUS_SM))
+            .px(len(space::SPACE_4))
             .cursor_pointer()
             .text_scale(text::LABEL)
             .map(|button| {
                 if recording {
-                    button.bg(theme::color(color::BLUE).opacity(0.16)).text_color(theme::word(color::BLUE))
+                    button.bg(theme::fill_pressed()).text_color(theme::color(color::INK))
                 } else {
-                    button
-                        .bg(theme::fill_control())
-                        .hover(|s| s.bg(theme::fill_pressed()))
-                        .text_color(theme::color(if keys.is_empty() { color::INK_FAINT } else { color::INK }))
+                    button.hover(|s| s.bg(theme::fill_hover())).text_color(theme::color(if keys.is_empty() {
+                        color::INK_FAINT
+                    } else {
+                        color::INK
+                    }))
                 }
             })
             .child(label)
@@ -1225,13 +1219,18 @@ impl SettingsView {
                 .tooltip(chrome::tip("Back to the keys Akyba came with"))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_keys(shortcut, None, cx)))
         });
-        Row::new(
-            Section::Keymap,
-            shortcut.name,
-            shortcut.group,
-            div().flex().items_center().gap(len(space::SPACE_1)).children(reset).child(keys_button),
-        )
-        .compact()
+        // A plain 28 row, not a slab: forty shortcuts read as one list under their group's heading.
+        let line = div()
+            .flex()
+            .items_center()
+            .flex_1()
+            .h(len(chrome::CONTROL_HEIGHT))
+            .gap(len(space::SPACE_1))
+            .text_scale(text::LABEL)
+            .child(div().flex_1().min_w_0().truncate().text_color(chrome::row_name()).child(shortcut.name))
+            .children(reset)
+            .child(keys_button);
+        Row::new(Section::Keymap, shortcut.name, shortcut.group, line).bare().under(shortcut.group)
     }
 
     /// Waits for the keys to give `shortcut`, catching them before any shortcut runs.
@@ -1724,7 +1723,7 @@ impl SettingsView {
                     .line_height(px(text::LABEL.line_height))
                     .font_weight(theme::name_weight()),
             )
-            .when(!row.detail.is_empty() && !row.compact, |words| {
+            .when(!row.detail.is_empty(), |words| {
                 words.child(
                     div()
                         .text_scale(text::META)
@@ -1737,8 +1736,7 @@ impl SettingsView {
                 chrome::problem(problem).text_scale(text::META).line_height(px(text::META.line_height))
             }));
         // Each setting its own slab, a few pixels from the next.
-        let line =
-            chrome::slab(row.compact).id(("setting", index)).when(index > 0, |line| line.mt(len(space::SPACE_1)));
+        let line = chrome::slab(false).id(("setting", index)).when(index > 0, |line| line.mt(len(space::SPACE_1)));
         if let Some(own) = row.line {
             line.child(own).into_any_element()
         } else if row.wide {
@@ -1874,8 +1872,7 @@ impl SettingsView {
         let mut group: Option<SharedString> = None;
         let mut index = 0;
         for row in rows.into_iter().filter(|row| row.section == self.section) {
-            let under = if row.compact { Some(row.detail.clone()) } else { row.group.clone() };
-            if let Some(under) = under.filter(|under| group.as_ref() != Some(under)) {
+            if let Some(under) = row.group.clone().filter(|under| group.as_ref() != Some(under)) {
                 content = content.child(heading(&under, false));
                 group = Some(under);
                 index = 0;
