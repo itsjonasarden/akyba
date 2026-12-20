@@ -2,8 +2,7 @@
 
 use akyba_design::{Tabs, color, space};
 use gpui_kit::{
-    ElementId, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _, div,
-    prelude::FluentBuilder as _, px,
+    ElementId, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
 };
 
 use crate::chrome::{CONTROL_HEIGHT, line, look};
@@ -29,7 +28,8 @@ pub fn tab(id: impl Into<ElementId>, selected: bool) -> gpui_kit::Stateful<gpui_
         .font_weight(theme::weight(text::LABEL))
         .cursor_pointer()
         .text_color(theme::color(if selected { color::INK } else { color::INK_MUTED }))
-        .when(!selected, |tab| tab.hover(|s| s.text_color(theme::color(color::INK))))
+        // Under the pointer a fill as well as its words lit, as every other thing you can click.
+        .hover(|s| s.bg(theme::fill_hover()).text_color(theme::color(color::INK)))
         .child(div().absolute().bottom_0().left_0().right_0().h(px(2.)).bg(if selected {
             theme::color(color::INK)
         } else {
@@ -40,8 +40,9 @@ pub fn tab(id: impl Into<ElementId>, selected: bool) -> gpui_kit::Stateful<gpui_
 /// `close` over the end of a title-bar tab while the pointer is on the hover group `group`: on the
 /// line of the tab's name, its right edge where the tab's bar ends, the bar under it whole.
 pub fn tab_close(group: SharedString, close: impl IntoElement) -> gpui_kit::Div {
-    // The tab's bar is 2px.
-    over_end(group, akyba_design::size::CONTROL_SMALL, theme::color(color::GROUND), 2.).child(close)
+    // The tab's bar is 2px. It shows only under the pointer, so it covers the tab's hover fill.
+    over_end(group, akyba_design::size::CONTROL_SMALL, theme::color(color::GROUND).blend(theme::fill_hover()), 2.)
+        .child(close)
 }
 
 /// A place for buttons over the end of a tab or row, `width` wide, there only while the pointer is
