@@ -22,7 +22,7 @@ struct AgentStatusLine: View {
                     if model != nil { Text(verbatim: "·") }
                     ContextBar(used: context)
                     Text(verbatim: "\(Int(context.rounded()))%")
-                        .foregroundStyle(context >= 80 ? theme.palette.orange.color : theme.palette.inkFaint.color)
+                        .foregroundStyle(context >= 95 ? theme.palette.red.color : context >= 90 ? theme.palette.orange.color : theme.palette.inkFaint.color)
                 }
                 Spacer(minLength: 0)
                 // Only while some run: finished ones are in the conversation, as cards.
@@ -50,7 +50,8 @@ struct AgentStatusLine: View {
     }
 }
 
-/// How full the context is, as a short bar: neutral, orange once it nears full.
+/// How full the context is, as a short bar: neutral, orange from 90% and red from 95%, as the usage
+/// meter and the Mac's status bar turn.
 private struct ContextBar: View {
     @Environment(\.theme) private var theme
     let used: Double
@@ -60,7 +61,7 @@ private struct ContextBar: View {
         ZStack(alignment: .leading) {
             Rectangle().fill(Color.tone(Tone.pressed))
             Rectangle()
-                .fill(used >= 80 ? theme.palette.orange.color : theme.palette.inkMuted.color)
+                .fill(used >= 95 ? theme.palette.red.color : used >= 90 ? theme.palette.orange.color : theme.palette.inkMuted.color)
                 .frame(width: 56 * fraction)
         }
         .frame(width: 56, height: 8)

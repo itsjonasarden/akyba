@@ -174,7 +174,8 @@ private struct Figures: View {
     }
 }
 
-/// A meter as Akyba draws usage: a row of low slanted segments, lit up to the share, orange from 80%.
+/// A meter as Akyba draws usage, the playground's usage meter: a row of 20 low straight segments,
+/// lit up to the share in ink, orange from 90% and red from 95%, the rest the strong line's grey.
 struct StatsMeter: View {
     @Environment(\.theme) private var theme
     let percent: Double
@@ -183,24 +184,18 @@ struct StatsMeter: View {
     private static let height: CGFloat = 4
     private static let gap: CGFloat = 2
 
+    /// The colour a share is lit in: ink, orange once it nears full, red when it's all but full.
+    static func hue(_ percent: Double, palette: Palette) -> Color {
+        percent >= 95 ? palette.red.color : percent >= 90 ? palette.orange.color : palette.ink.color
+    }
+
     var body: some View {
         let lit = Int((min(max(percent, 0), 100) / 100 * Double(Self.segments)).rounded())
-        let on = percent >= 80 ? theme.palette.orange.color : theme.palette.ink.color
-        let off = theme.palette.line.color
-        Canvas { context, size in
-            // A lean of about 30 degrees, as the Mac's.
-            let lean = Self.height * 0.58
-            // The last segment ends on the row's edge, under its value, with no gap after it.
-            let step = (size.width - lean + Self.gap) / CGFloat(Self.segments)
-            for index in 0..<Self.segments {
-                let left = CGFloat(index) * step
-                var path = Path()
-                path.move(to: CGPoint(x: left + lean, y: 0))
-                path.addLine(to: CGPoint(x: left + step - Self.gap + lean, y: 0))
-                path.addLine(to: CGPoint(x: left + step - Self.gap, y: Self.height))
-                path.addLine(to: CGPoint(x: left, y: Self.height))
-                path.closeSubpath()
-                context.fill(path, with: .color(index < lit ? on : off))
+        let on = Self.hue(percent, palette: theme.palette)
+        let off = theme.palette.lineStrong.color
+        HStack(spacing: Self.gap) {
+            ForEach(0..<Self.segments, id: \.self) { index in
+                Rectangle().fill(index < lit ? on : off)
             }
         }
         .frame(height: Self.height)
