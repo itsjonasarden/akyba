@@ -5,8 +5,9 @@
 //! its own time, as on the phone.
 
 use akyba_core::agents::state::AgentState;
+use akyba_core::assistants::held::{HeldCall, Input, Shown};
 use akyba_core::assistants::service::Act;
-use akyba_core::assistants::shape::{self, Shape};
+use akyba_core::assistants::shape::{self, Body, Shape};
 use akyba_core::assistants::thread::Message;
 use akyba_design::{color, icon, shadow, space, text, tone};
 use gpui_kit::component::input::{InputEvent, TextareaState};
@@ -25,6 +26,9 @@ use crate::theme::{self, len};
 const PAGE: usize = 200;
 /// How far past the visible rows the list draws, so a scroll shows them at once.
 const OVERDRAW: f32 = 800.; // off-scale: about a screen
+
+/// The column of a call's input names, so their values share an edge; a longer name wraps in it.
+const NAMES: f32 = 104.; // off-scale: two short words
 
 /// A row of the list.
 #[derive(Clone, PartialEq)]
@@ -52,6 +56,8 @@ pub struct Conversation {
     editing: Option<(u64, Entity<TextareaState>)>,
     /// What went wrong the last time you wrote or pressed a button.
     failed: Option<String>,
+    /// The held calls opened to what's exactly sent, by their messages.
+    exact: Vec<u64>,
     /// Cards whose button was pressed and haven't answered yet.
     pressed: Vec<u64>,
     read: bool,
@@ -91,6 +97,8 @@ impl Conversation {
             composer,
             editing: None,
             failed: None,
+            // A spike opens the calls (`AKYBA_ASSISTANT_EXACT`), for pictures of them.
+            exact: std::env::var("AKYBA_ASSISTANT_EXACT").into_iter().filter_map(|id| id.parse().ok()).collect(),
             pressed: Vec::new(),
             read: false,
             reading: None,
@@ -335,13 +343,13 @@ impl Conversation {
                     card.child(div().text_scale(text::BODY).text_color(theme::color(color::INK_BODY)).child(why))
                 })
                 .into_any_element(),
-            Shape::Ask { question, body, code, answers } => self.render_ask(id, question, body, code, answers, cx),
-            Shape::Answered { question, body, code, outcome } => chrome::panel()
+            Shape::Ask { question, body, answers } => self.render_ask(id, question, body, answers, cx),
+            Shape::Answered { question, body, outcome } => chrome::panel()
                 .h_auto()
                 .flex_none()
                 .p_0()
                 .child(chrome::ask_bar(question))
-                .child(card_body(body, code))
+                .child(self.card_body(id, body, cx))
                 .child(quiet(div().px(len(space::SPACE_3)).pb(len(space::SPACE_3)).child(outcome)))
                 .into_any_element(),
             Shape::Learned { text, memory, undone } => {
@@ -378,8 +386,7 @@ impl Conversation {
         &self,
         id: u64,
         question: String,
-        body: String,
-        code: bool,
+        body: Body,
         answers: Vec<(Act, &'static str)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -421,7 +428,7 @@ impl Conversation {
                 .bg(theme::tone(tone::WASH))
                 .child(chrome::text_area(&field, None))
                 .into_any_element(),
-            None => card_body(body, code),
+            None => self.card_body(id, body, cx),
         };
         chrome::ringed_panel(chrome::glow_color(shadow::GLOW_NEEDS_YOU))
             .h_auto()
@@ -430,6 +437,66 @@ impl Conversation {
             .child(chrome::ask_bar(question))
             .child(body)
             .child(rows)
+            .into_any_element()
+    }
+
+    /// What a draft or a call would send, whole, set apart from the question over it and the answers
+    /// under it: on the wash, 8 in, as the answers' words are.
+    fn card_body(&self, id: u64, body: Body, cx: &mut Context<Self>) -> AnyElement {
+        let wash = div()
+            .px(len(space::SPACE_3))
+            .py(len(space::SPACE_2))
+            .bg(theme::tone(tone::WASH))
+            .text_color(theme::color(color::INK_BODY));
+        match body {
+            Body::Reply(words) if words.is_empty() => div().into_any_element(),
+            Body::Reply(words) => wash.text_scale(text::BODY).child(words).into_any_element(),
+            Body::Call(call) => {
+                let exact = self.exact_call(id, &call, cx);
+                wash.flex()
+                    .flex_col()
+                    .gap(len(space::SPACE_2))
+                    .children((!call.inputs.is_empty()).then(|| input_rows(call.inputs)))
+                    .child(exact)
+                    .into_any_element()
+            }
+        }
+    }
+
+    /// A held call's exact tool name, which opens the call as it's sent.
+    fn exact_call(&self, id: u64, call: &HeldCall, cx: &mut Context<Self>) -> AnyElement {
+        let name = div().flex_1().min_w_0().font_family(akyba_design::font::MONO).child(call.tool.clone());
+        let line = quiet(div()).flex().items_center().gap(len(space::SPACE_2)).child(name);
+        if call.exact.is_empty() {
+            return line.into_any_element();
+        }
+        let open = self.exact.contains(&id);
+        let line = line
+            .id(("assistant-as-sent", id))
+            .cursor_pointer()
+            .hover(|style| style.text_color(theme::color(color::INK)))
+            .child("As sent")
+            .child(chrome::fold_chevron(open))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if this.exact.contains(&id) {
+                    this.exact.retain(|opened| *opened != id);
+                } else {
+                    this.exact.push(id);
+                }
+                // The list keeps a row's height until it's told of a change.
+                if let Some(at) = this.lines.iter().position(|line| {
+                    matches!(line, Line::Message(index) if this.messages.get(*index).is_some_and(|message| message.id == id))
+                }) {
+                    this.list.splice(at..at + 1, 1);
+                }
+                cx.notify();
+            }));
+        div()
+            .flex()
+            .flex_col()
+            .gap(len(space::SPACE_2))
+            .child(line)
+            .children(open.then(|| code(call.exact.clone())))
             .into_any_element()
     }
 }
@@ -473,24 +540,49 @@ fn when(at: i64) -> String {
     shape::when_here(at, crate::git::worktrees_view::now())
 }
 
-/// What a draft would send or a call would be made with, 8 in, as the answers' words are.
-fn card_body(body: String, code: bool) -> AnyElement {
-    if body.is_empty() {
-        return div().into_any_element();
-    }
-    // Set apart from the question over it and the answers under it: on the wash, padded as the rows.
-    div()
-        .px(len(space::SPACE_3))
-        .py(len(space::SPACE_2))
-        .bg(theme::tone(tone::WASH))
-        .text_scale(if code { text::META } else { text::BODY })
-        .when(code, |body| body.font_family(akyba_design::font::MONO))
-        .text_color(theme::color(color::INK_BODY))
-        .child(body)
-        .into_any_element()
+/// What a call would send, one input under the other; a group's stand in under its name.
+fn input_rows(inputs: Vec<Input>) -> gpui_kit::Div {
+    let row = |input: Input| {
+        let Some(name) = input.name else { return shown_value(input.value) };
+        let name = quiet(div()).line_height(px(text::BODY.line_height)).child(name);
+        if matches!(input.value, Shown::Group(_) | Shown::Code(_)) {
+            let within = div().pl(len(space::SPACE_3)).child(shown_value(input.value));
+            div().flex().flex_col().gap(len(space::SPACE_1)).child(name).child(within).into_any_element()
+        } else {
+            div()
+                .flex()
+                .items_start()
+                .gap(len(space::SPACE_3))
+                .child(name.w(px(NAMES)).flex_none())
+                .child(div().flex_1().min_w_0().child(shown_value(input.value)))
+                .into_any_element()
+        }
+    };
+    div().flex().flex_col().gap(len(space::SPACE_2)).children(inputs.into_iter().map(row))
 }
 
-/// Its answer: heading lines drawn as names are, at most 450, and the Markdown between them with
+fn shown_value(value: Shown) -> AnyElement {
+    let words = |words: String| div().text_scale(text::BODY).line_height(px(text::BODY.line_height)).child(words);
+    match value {
+        Shown::Text(text) => words(text).into_any_element(),
+        Shown::Nothing(word) => words(word.to_owned()).text_color(theme::color(color::INK_FAINT)).into_any_element(),
+        Shown::List(values) => div()
+            .flex()
+            .flex_col()
+            .gap(len(space::SPACE_1))
+            .children(values.into_iter().map(shown_value))
+            .into_any_element(),
+        Shown::Group(inputs) => input_rows(inputs).into_any_element(),
+        Shown::Code(json) => code(json).into_any_element(),
+    }
+}
+
+/// JSON as it's sent, a line each, so its indents stay.
+fn code(json: String) -> gpui_kit::Div {
+    div().text_scale(text::META).font_family(akyba_design::font::MONO).child(json)
+}
+
+/// Its answer: heading lines drawn/// Its answer: heading lines drawn as names are, at most 450, and the Markdown between them with
 /// its bold taken out (`shape::blocks`), so nothing in it is heavier than a name.
 fn answer(id: u64, words: &str) -> AnyElement {
     let mut column = div().flex().flex_col().gap(len(space::SPACE_3));

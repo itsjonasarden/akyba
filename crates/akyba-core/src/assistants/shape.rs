@@ -4,10 +4,8 @@
 
 use std::fmt::Write as _;
 
-use serde_json::Value;
-
 use super::engine::Usage;
-
+use super::held::{HeldCall, visible};
 use super::service::Act;
 use super::thread::{Card, CardState, From, Message};
 
@@ -25,11 +23,19 @@ pub enum Shape {
     /// Something that couldn't wait.
     Urgent { title: String, why: String, source: String },
     /// A draft or a call that waits for you: the question, what it would send, and the buttons.
-    Ask { question: String, body: String, code: bool, answers: Vec<(Act, &'static str)> },
+    Ask { question: String, body: Body, answers: Vec<(Act, &'static str)> },
     /// A draft or a call you answered: the question, what it would have sent, and what became of it.
-    Answered { question: String, body: String, code: bool, outcome: &'static str },
+    Answered { question: String, body: Body, outcome: &'static str },
     /// A rule or a fact it learned, and whether it can still be undone.
     Learned { text: String, memory: bool, undone: bool },
+}
+
+/// What a held draft or call would send.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Body {
+    /// A reply's words, with what can't be seen in them written out.
+    Reply(String),
+    Call(HeldCall),
 }
 
 /// How `message` shows.
@@ -53,25 +59,24 @@ pub fn shape(message: &Message) -> Shape {
             Shape::Urgent { title: title.clone(), why: why.clone(), source: source.clone() }
         }
         Card::Draft { to, text, .. } => {
-            let question =
-                if to.is_empty() { "Send this reply?".to_owned() } else { format!("Send this reply to {to}?") };
+            let question = if to.is_empty() {
+                "Send this reply?".to_owned()
+            } else {
+                format!("Send this reply to {}?", visible(to))
+            };
             asked(
                 open,
                 question,
-                text.clone(),
-                false,
+                Body::Reply(visible(text)),
                 vec![(Act::Send, "Send"), (Act::Edit, "Edit first"), (Act::Drop, "Drop")],
                 message.state,
             )
         }
-        Card::Approval { server, tool, arguments, .. } => asked(
-            open,
-            format!("Allow {tool} on {server}?"),
-            arguments_text(arguments),
-            true,
-            vec![(Act::Allow, "Allow"), (Act::Deny, "Deny")],
-            message.state,
-        ),
+        Card::Approval { server, tool, arguments, .. } => {
+            let call = HeldCall::new(server, tool, arguments);
+            let answers = vec![(Act::Allow, "Allow"), (Act::Deny, "Deny")];
+            asked(open, call.question.clone(), Body::Call(call), answers, message.state)
+        }
         Card::Learned { text, memory, .. } => {
             Shape::Learned { text: text.clone(), memory: *memory, undone: message.state == Some(CardState::Undone) }
         }
@@ -81,15 +86,14 @@ pub fn shape(message: &Message) -> Shape {
 fn asked(
     open: bool,
     question: String,
-    body: String,
-    code: bool,
+    body: Body,
     answers: Vec<(Act, &'static str)>,
     state: Option<CardState>,
 ) -> Shape {
     if open {
-        Shape::Ask { question, body, code, answers }
+        Shape::Ask { question, body, answers }
     } else {
-        Shape::Answered { question, body, code, outcome: state.map_or("", outcome) }
+        Shape::Answered { question, body, outcome: state.map_or("", outcome) }
     }
 }
 
@@ -121,15 +125,6 @@ fn listed(sections: &[super::thread::BriefSection]) -> String {
         }
     }
     text
-}
-
-/// A call's arguments as a person reads them: indented JSON, or nothing for none.
-fn arguments_text(arguments: &Value) -> String {
-    match arguments {
-        Value::Null => String::new(),
-        Value::Object(fields) if fields.is_empty() => String::new(),
-        _ => serde_json::to_string_pretty(arguments).unwrap_or_default(),
-    }
 }
 
 /// A part of an answer as it's drawn: a heading line, or Markdown text.
@@ -358,10 +353,9 @@ mod tests {
     fn a_draft_has_its_buttons_until_answered_and_after_later() {
         let draft = Card::Draft { action: 3, to: "sam@example.com".into(), text: "On it.".into() };
         let open = shape(&message(From::Assistant, "", Some(draft.clone()), None));
-        let Shape::Ask { question, body, answers, code } = open else { panic!("{open:?}") };
+        let Shape::Ask { question, body, answers } = open else { panic!("{open:?}") };
         assert_eq!(question, "Send this reply to sam@example.com?");
-        assert_eq!(body, "On it.");
-        assert!(!code);
+        assert_eq!(body, Body::Reply("On it.".into()));
         assert_eq!(answers.iter().map(|(act, _)| *act).collect::<Vec<_>>(), [Act::Send, Act::Edit, Act::Drop]);
         assert!(matches!(
             shape(&message(From::Assistant, "", Some(draft.clone()), Some(CardState::Later))),
@@ -381,9 +375,11 @@ mod tests {
             read_only: false,
         };
         let open = shape(&message(From::Assistant, "", Some(call.clone()), None));
-        let Shape::Ask { question, body, code, answers } = open else { panic!("{open:?}") };
-        assert_eq!(question, "Allow archive on inbox?");
-        assert!(code && body.contains("\"ABC-123\""));
+        let Shape::Ask { question, body, answers } = open else { panic!("{open:?}") };
+        assert_eq!(question, "Archive on Inbox?");
+        let Body::Call(call_shown) = body else { panic!("{body:?}") };
+        assert_eq!(call_shown.tool, "archive");
+        assert!(call_shown.exact.contains("\"ABC-123\""));
         assert_eq!(answers.iter().map(|(act, _)| *act).collect::<Vec<_>>(), [Act::Allow, Act::Deny]);
         let denied = shape(&message(From::Assistant, "", Some(call), Some(CardState::Denied)));
         assert!(matches!(denied, Shape::Answered { outcome: "Denied", .. }));

@@ -16,6 +16,7 @@ pub mod connections;
 pub mod engine;
 pub mod frame;
 pub mod gateway;
+pub mod held;
 pub mod home;
 pub mod items;
 pub mod learning;

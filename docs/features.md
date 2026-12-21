@@ -161,8 +161,10 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   square, and New assistant at the foot (Import from a file under it); the one picked is on the right, each
   change saved as it's made. Conversation: what you write to it and its answers, drawn as an
   agent's conversation is, with its digests, what couldn't wait, and the replies and calls it holds
-  for your yes in the question card (Send, Edit first or Drop a reply; Allow or Deny a call); a
-  rule it learned from your words shows there with Undo. What couldn't wait, and a reply or call
+  for your yes in the question card (Send, Edit first or Drop a reply; Allow or Deny a call). A call
+  is asked in words ("Update issue on Tracker?") over everything it would send, a row for each
+  input, with characters that can't be seen written out; its tool's exact name opens it as it's
+  sent. A rule it learned from your words shows there with Undo. What couldn't wait, and a reply or call
   held for your yes, also come as a Mac notification; clicking one opens this conversation.
   Settings: its persona, name, what it does
   (in your words, told on every run), agent, models and account, the Mac it runs on (moved to a
