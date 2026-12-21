@@ -61,7 +61,10 @@ while it waits. Show the pictures to the maintainer; commit them after their yes
 3. In App Store Connect, driven in the browser: say what will be clicked before clicking. What's New
    text (from the release notes), the screenshots from step 3, the build for TestFlight's groups
    with its "What to Test". Check each group's tester count before saying a build reached anyone.
-4. Submit for review only after the yes. A version can't be submitted while an earlier one waits
+4. TestFlight always comes first: every version is in all of TestFlight's groups, and tried there by
+   the maintainer, before it's submitted. A version that is only in the App Store leaves TestFlight's
+   testers on the old build.
+5. Submit for review only after the yes. A version can't be submitted while an earlier one waits
    in review: if one does, ask whether to pull it (its pictures lock while it waits).
 
 ## 6. The website
