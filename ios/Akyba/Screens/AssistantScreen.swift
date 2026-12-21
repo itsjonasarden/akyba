@@ -277,25 +277,24 @@ private struct HeldBody: View {
     let question: AssistantShape.Question
 
     var body: some View {
-        if !question.body.isEmpty {
-            Group {
-                if question.code {
-                    // Whole, wrapped: what's agreed to is never out of sight at the side.
-                    Text(question.body).font(.custom("JetBrainsMonoRoman-Regular", size: 13, relativeTo: .footnote))
-                } else {
-                    Text(question.body).textStyle(.body)
-                }
+        Group {
+            switch question.body {
+            case .reply(let text):
+                Text(verbatim: HeldCall.visible(text))
+                    .textStyle(.body)
+                    .foregroundStyle(theme.palette.inkBody.color)
+                    .padding(.vertical, Spacing.row)
+            case .call(let call):
+                HeldCallView(call: call)
             }
-            .foregroundStyle(theme.palette.inkBody.color)
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            // The wash stops at the card's edge, and the words are in line with the question.
-            .padding(.horizontal, Spacing.edge - 1)
-            .padding(.vertical, Spacing.row)
-            .background(Color.tone(Tone.wash))
-            .padding(.horizontal, 1)
         }
+        .textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // The wash stops at the card's edge, and the words are in line with the question.
+        .padding(.horizontal, Spacing.edge - 1)
+        .background(Color.tone(Tone.wash))
+        .padding(.horizontal, 1)
     }
 }
 
@@ -344,7 +343,7 @@ private struct Ask: View {
             } else {
                 ForEach(Array(answers.enumerated()), id: \.element) { index, one in
                     answer(index + 1, one.words) {
-                        if one == .edit { (model.edited, model.editing) = (question.body, id) } else { act(one, nil) }
+                        if one == .edit { (model.edited, model.editing) = (question.reply ?? "", id) } else { act(one, nil) }
                     }
                 }
             }
@@ -353,7 +352,7 @@ private struct Ask: View {
         .padding(.bottom, Spacing.chip)
         .panel(ring: theme.palette.orange.color)
         #if DEBUG
-        .task { if Scripted.editsReply, answers.contains(.edit) { (model.edited, model.editing) = (question.body, id) } }
+        .task { if Scripted.editsReply, answers.contains(.edit) { (model.edited, model.editing) = (question.reply ?? "", id) } }
         #endif
     }
 

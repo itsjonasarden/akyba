@@ -21,25 +21,54 @@ import Testing
     private static let call = #"{"kind":"approval","action":2,"server":"tracker","tool":"update_issue","arguments":{"status":"In review","id":9007199254740993,"tags":[],"done":true},"read_only":false}"#
 
     @Test func aHeldReplyAsksUntilItsAnswered() throws {
-        let question = AssistantShape.Question(words: "Send this reply to Sam?", body: "On it: ABC-123.", code: false)
+        let question = AssistantShape.Question(words: "Send this reply to Sam?", body: .reply("On it: ABC-123."))
         #expect(AssistantShape(try Self.message(card: Self.draft)) == .ask(question, answers: [.send, .edit, .drop]))
         #expect(AssistantShape(try Self.message(card: Self.draft, state: "later")) == .ask(question, answers: [.send, .edit, .drop]), "put off, it still waits")
         #expect(AssistantShape(try Self.message(card: Self.draft, state: "dropped")) == .answered(question, outcome: "Dropped"))
     }
 
-    @Test func aCallShowsExactlyWhatItWouldSend() throws {
-        // The number is one a Double can't hold: rounded, you'd agree to another issue than it changes.
-        let body = """
-        {
-          "done": true,
-          "id": 9007199254740993,
-          "status": "In review",
-          "tags": []
+    private static func held(_ arguments: String, tool: String = "update_issue") throws -> HeldCall {
+        HeldCall(server: "tracker", tool: tool, arguments: try JSONDecoder().decode(JSONValue.self, from: Data(arguments.utf8)))
+    }
+
+    @Test func aHeldCallAsksInWords() throws {
+        guard case .ask(let question, let answers) = AssistantShape(try Self.message(card: Self.call)), case .call(let call) = question.body else {
+            Issue.record("not a held call")
+            return
         }
-        """
-        #expect(AssistantShape(try Self.message(card: Self.call)) == .ask(.init(words: "Allow update_issue on tracker?", body: body, code: true), answers: [.allow, .deny]))
-        let bare = #"{"kind":"approval","action":2,"server":"tracker","tool":"sync","arguments":{},"read_only":true}"#
-        #expect(AssistantShape(try Self.message(card: bare)) == .ask(.init(words: "Allow sync on tracker?", body: "", code: true), answers: [.allow, .deny]))
+        #expect(question.words == "Update issue on Tracker?" && answers == [.allow, .deny])
+        #expect(call.tool == "update_issue", "the exact name is kept")
+        // The number is one a Double can't hold: rounded, you'd agree to another issue than it changes.
+        #expect(call.inputs == [
+            .init(name: "Done", value: .text("Yes")), .init(name: "ID", value: .text("9007199254740993")),
+            .init(name: "Status", value: .text("In review")), .init(name: "Tags", value: .nothing("Empty")),
+        ])
+        #expect(try Self.held("{}").inputs.isEmpty)
+    }
+
+    @Test func everythingACallSendsHasARow() throws {
+        let call = try Self.held(#"{"fields":{"labels":["a","b"],"due":null},"people":[{"name":"Sam"},"x"],"note":"","deep":{"a":{"b":{"c":1}}}}"#)
+        #expect(call.inputs == [
+            .init(name: "Deep", value: .group([.init(name: "A", value: .group([.init(name: "B", value: .code("{\n  \"c\": 1\n}"))]))])),
+            .init(name: "Fields", value: .group([.init(name: "Due", value: .nothing("None")), .init(name: "Labels", value: .list([.text("a"), .text("b")]))])),
+            .init(name: "Note", value: .nothing("Empty")),
+            .init(name: "People", value: .group([.init(name: "Item 1", value: .group([.init(name: "Name", value: .text("Sam"))])), .init(name: "Item 2", value: .text("x"))])),
+        ])
+        #expect(try Self.held(#"["a"]"#).inputs == [.init(name: nil, value: .list([.text("a")]))])
+        #expect(try Self.held(#"{"issue_id":1,"issueId":2}"#).inputs.map(\.name) == ["issueId", "issue_id"], "two that read the same keep their own names")
+    }
+
+    @Test func whatCantBeSeenIsWrittenOut() throws {
+        let call = try Self.held(#"{"to":"sam\u200b@example.com\u202e"}"#)
+        #expect(call.inputs == [.init(name: "To", value: .text(#"sam\u200b@example.com\u202e"#))])
+        #expect(call.exact.contains(#"sam\u200b@example.com\u202e"#))
+        #expect(HeldCall.visible("👩‍💻 ❤️ שלום\nok") == "👩‍💻 ❤️ שלום\nok")
+        #expect(HeldCall.visible("a\u{200D}b", strict: true) == #"a\u200db"#)
+    }
+
+    @Test func namesReadAsWords() {
+        #expect(["search_messages", "sendMessage", "create-event", "get_url", "claude.ai Slack", "listAPIKeys", "_"].map(HeldCall.spoken)
+            == ["Search messages", "Send message", "Create event", "Get URL", "claude.ai Slack", "List API keys", "_"])
     }
 
     @Test func aDigestWithoutWordsListsItsSources() throws {
@@ -188,7 +217,7 @@ import Testing
         let held = try #require(state.threads["asst-1"]?.first { if case .draft = $0.card { true } else { false } })
         for update in try read(demo.answer(.act(assistant: "asst-1", card: held.id, act: .edit, text: "On Wednesday."))) { state.take(update) }
         let sent = try #require(state.threads["asst-1"]?.first { $0.id == held.id })
-        #expect(AssistantShape(sent) == .answered(.init(words: "Send this reply to sam@example.com?", body: "On Wednesday.", code: false), outcome: "Sent"))
+        #expect(AssistantShape(sent) == .answered(.init(words: "Send this reply to sam@example.com?", body: .reply("On Wednesday.")), outcome: "Sent"))
         #expect(state.rows?.first?.waiting == 1)
     }
 

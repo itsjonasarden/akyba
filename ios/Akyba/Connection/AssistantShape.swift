@@ -22,9 +22,15 @@ nonisolated enum AssistantShape: Equatable, Sendable {
     /// What a held reply or call asks, and what it would send.
     struct Question: Equatable, Sendable {
         let words: String
-        let body: String
-        /// The body is a call's arguments, not a person's words.
-        let code: Bool
+        let body: Body
+
+        enum Body: Equatable, Sendable {
+            case reply(String)
+            case call(HeldCall)
+        }
+
+        /// A held reply's words, to change before it goes.
+        var reply: String? { if case .reply(let text) = body { text } else { nil } }
     }
 
     init(_ message: AssistantMessage) {
@@ -43,11 +49,11 @@ nonisolated enum AssistantShape: Equatable, Sendable {
         case .urgent(let source, let title, let why):
             self = .urgent(title: title, why: why, source: source)
         case .draft(_, let to, let text):
-            let words = to.isEmpty ? String(localized: "Send this reply?") : String(localized: "Send this reply to \(to)?")
-            self = Self.asked(Question(words: words, body: text, code: false), answers: [.send, .edit, .drop], state: state)
+            let words = to.isEmpty ? String(localized: "Send this reply?") : String(localized: "Send this reply to \(HeldCall.visible(to))?")
+            self = Self.asked(Question(words: words, body: .reply(text)), answers: [.send, .edit, .drop], state: state)
         case .approval(_, let server, let tool, let arguments, _):
-            let body = arguments == .null || arguments == .object([:]) ? "" : arguments.pretty
-            self = Self.asked(Question(words: String(localized: "Allow \(tool) on \(server)?"), body: body, code: true), answers: [.allow, .deny], state: state)
+            let call = HeldCall(server: server, tool: tool, arguments: arguments)
+            self = Self.asked(Question(words: call.question, body: .call(call)), answers: [.allow, .deny], state: state)
         case .learned(_, let text, let memory):
             self = .learned(text: text, memory: memory, undone: state == "undone")
         }

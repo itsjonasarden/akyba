@@ -186,7 +186,11 @@ nonisolated struct DemoAssistants: Sendable {
                 message(4, 24, "assistant", "", card: ["kind": .string("urgent"), "source": .string("Chat"), "title": .string("The acme-web release stopped"), "why": .string("Riley asks you in #releases to look at the failed check before 15:00.")]),
                 message(5, 23, "you", "Tell Sam the notes come on Wednesday, and move ABC-123 to In review."),
                 message(6, 22, "assistant", "", card: ["kind": .string("draft"), "action": .integer(1), "to": .string("sam@example.com"), "text": .string("Hi Sam,\n\nThe release notes for ABC-123 come on Wednesday, a day before you need them.")]),
-                message(7, 22, "assistant", "", card: ["kind": .string("approval"), "action": .integer(2), "server": .string("tracker"), "tool": .string("update_issue"), "arguments": .object(["issue": .string("ABC-123"), "status": .string("In review")]), "read_only": .bool(false)]),
+                message(7, 22, "assistant", "", card: ["kind": .string("approval"), "action": .integer(2), "server": .string("tracker"), "tool": .string("update_issue"), "arguments": .object([
+                    "issue": .string("ABC-123"), "status": .string("In review"),
+                    "comment": .string("The release notes come on Wednesday, so this can be reviewed before then."),
+                    "fields": .object(["due_date": .string("2026-12-23"), "labels": .array([.string("release"), .string("docs")])]),
+                ]), "read_only": .bool(false)]),
             ], rules: [
                 rule("r1", "The acme-web newsletter waits for the digest.", kind: "digest_only", scope: "Mail", why: "The acme-web newsletter is never urgent"),
                 rule("r2", "Keep replies to three sentences.", kind: "style", scope: nil, why: "shorter, three sentences at most"),

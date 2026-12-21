@@ -23,7 +23,8 @@ import Foundation
 /// screen, `-akybaShowMenu` a menu or a sheet (`new|more|name|stats|tickets|automations|remove` on a
 /// Mac, `pane|switch|limit|agents` in a pane), `-akybaOpenSimulator YES` the Mac's simulator,
 /// `-akybaOpenAssistant list|<id>` the assistants or one's conversation (`-akybaAssistantPage
-/// settings|learned` a page of it, `-akybaEditReply YES` its held reply's words to change),
+/// settings|learned` a page of it, `-akybaEditReply YES` its held reply's words to change, `-akybaShowExactCall YES`
+/// its held call as it's sent),
 /// `-akybaShowCommands YES` a pane's commands, `-akybaShowAttachments YES` attachments of each kind and
 /// stage, and `-akybaShowAgent <id>` that subagent's conversation. `-akybaFakeWaiting YES` has a real
 /// Mac's first pane ask for a permission, `-akybaFakeChat YES` gives its panes a made-up
@@ -72,6 +73,8 @@ nonisolated enum Scripted {
     static var assistantPage: String? { word("akybaAssistantPage") }
     /// Its first held reply opens for editing.
     static var editsReply: Bool { word("akybaEditReply") == "YES" }
+    /// A held call shows as it's sent.
+    static var showsExactCall: Bool { word("akybaShowExactCall") == "YES" }
     static var pullRequestsRead: Reading? { word("akybaFakePullRequests").flatMap(Reading.init(rawValue:)) }
     static var unfoldsPullRequests: Bool { word("akybaFakePullRequests") != nil }
     /// Typed into the pull requests' search.

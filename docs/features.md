@@ -609,7 +609,7 @@ The Mac's assistants are on its page, under Stats, with the square and the words
 works or can't read a source; its ⋯ has them too. The list shows each one's portrait, its name, when its next
 digest comes (or what went wrong) and its state's square; holding one pauses it or has it go on. A tap opens its
 conversation, as the Mac's window has it: its digests, what couldn't wait, the rules it learned with Undo, and
-the replies and calls it holds for your yes, answered there (Send, Edit first or Drop; Allow or Deny). You write
+the replies and calls it holds for your yes, answered there (Send, Edit first or Drop; Allow or Deny). A call says what it does ("Update issue on Tracker?") and lists everything it would send by name, whole; the tool's exact name under it opens the call as it's sent, and a character that can't be seen is written out. You write
 to it below, and its ⋯ has what it learned (on or off, reworded, deleted), its settings and connections to read,
 and Pause or Resume. The assistants stay the Mac's: making one, its settings, servers and sign-ins, and what its
 runs used are there. News that can't wait, a digest and a reply or call held for you reach a phone that's away as
