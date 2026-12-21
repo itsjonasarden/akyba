@@ -20,6 +20,16 @@ happen; then wait.
 - `main` is clean and pushed (`git status`, `git fetch`, `HEAD` equals `origin/main`).
   `scripts/release.sh` runs only on a branch named `main`; from a worktree, follow its message.
 
+## Before the Mac app: a day in Akyba Test
+
+Before a release of the Mac app, the maintainer works for a day in Akyba Test, a second app built from
+the commit being released (AGENTS.md, "Building the app"). Installing it is theirs to do or to say yes
+to; it never replaces Akyba.app.
+
+- `pnpm test-app --install`, or built elsewhere, `pnpm test-app --from <folder> --install`.
+- Ask what the day turned up. A bug found is fixed and tried again there before going on; a skipped day
+  is said in the report.
+
 ## 1. What changed
 
 `git log $(git describe --tags --abbrev=0)..HEAD` and the diff, sorted into what people can see

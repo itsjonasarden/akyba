@@ -63,6 +63,9 @@ only its own keys, and keeps anything Codex writes there (the folders you trust,
   leaves it alone and finds the session from Codex's session files instead.
 - `[tui] status_line`, only with Status line in Codex turned on in Settings.
 
+Akyba Test (see [AGENTS.md](../AGENTS.md)) writes a profile of its own, `akyba-test`, except on an account it
+borrows from the released app, where it uses `akyba`, the one that's there.
+
 Akyba asks Codex for the plan's limits as Codex's `/status` does (`codex app-server`, which starts
 no session and spends nothing), and shows every window the plan reports: for some plans the 5-hour
 one and the week, for others, Pro among them, only the week. When Codex can't be asked (offline,

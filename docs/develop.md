@@ -21,6 +21,7 @@ pnpm demo             # Akyba on a made-up project, to look around or show it of
 pnpm dev              # build, sign and run Akyba from the code
 pnpm health           # format check, clippy, tests, unused deps, licences
 pnpm dist             # build Akyba.app in target/bundle.noindex
+pnpm test-app         # build Akyba Test.app there: a second app with its own data, to run beside Akyba
 ```
 
 Node is only used for commit hooks and for formatting Markdown and JSON. Commits follow

@@ -166,6 +166,7 @@ without the notes, and when there are new features but the docs haven't moved.
 
 ```sh
 pnpm install-app      # Akyba.app in /Applications, for this Mac
+pnpm test-app         # Akyba Test.app, to run beside it before a release (--install puts it there too)
 pnpm dist:dmg         # a disk image each for Apple Silicon and Intel, to share
 pnpm release 0.2.0    # publish a version: installed copies offer it within a day
 ```
@@ -173,6 +174,19 @@ pnpm release 0.2.0    # publish a version: installed copies offer it within a da
 The disk image's window (a background and Akyba's icon on the disk) is laid out by dmgbuild, run
 through `uv`, so no Finder window opens while it builds; without `uv` the image is a plain one.
 Its sources are `design/dmg-background.html` and `scripts/dmg.py`.
+
+**Akyba Test** is a second app, tried for a day beside the released one before each release, so a bug in
+it can't stop the day's work. `akyba_core::channel` reads which app is running from its bundle, never
+from an environment variable (the panes' shells would inherit it), and holds what must differ: the
+name, the data folder (`~/Library/Application Support/Akyba Test`), the phone's loopback port (7378)
+and the names used in places both write (`akyba-test`: the Codex profile, git refs, temporary files).
+Anything new that both apps could touch goes through it. Akyba Test has no updates, leaves Claude
+Code's status line and Antigravity's MCP list to the released app, and on its first start offers a copy
+of that app's settings (`channel::copy`). The accounts in the copy are borrowed: used at the released
+app's path, where the agents find their logins, and never logged in to, logged out of, furnished or deleted.
+
+`sh scripts/bundle.sh --test --from <folder>` bundles and signs an `akyba` and `akyba-mcp` already
+built, on another Mac say, without building.
 
 Releasing needs the Sparkle signing key in the publisher's keychain; updates signed with any other
 key are refused by every installed Akyba.
