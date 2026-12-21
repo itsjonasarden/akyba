@@ -71,6 +71,8 @@ pub fn open_dialog_at<T: gpui_kit::Focusable>(
 
 /// A dialog, `width` wide, titled `title`, holding `content`. Akyba draws the frame itself, since
 /// gpui-kit's is its own: a square edge, the title, and a close button in the top right corner.
+/// Return is for what has the keyboard in it and never closes it, as gpui-kit's own would; a dialog
+/// that Return finishes says what it does with its own `on_ok`.
 pub fn dialog(
     dialog: gpui_kit::component::dialog::Dialog,
     title: impl Into<SharedString>,
@@ -87,7 +89,7 @@ pub fn dialog(
         .mr(px(-past))
         .tooltip(tip("Close"))
         .on_click(|_, window, cx| window.close_dialog(cx));
-    dialog_frame(dialog, title, width, Some(close), content)
+    dialog_frame(dialog, title, width, Some(close), content).on_ok(|_, _, _| false)
 }
 
 /// A dialog that asks something, its answers at its foot: no close button, since one of them (and

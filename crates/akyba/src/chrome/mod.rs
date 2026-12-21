@@ -151,7 +151,7 @@ pub fn picker_failed(window: &mut Window, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::component::input::{Input, InputState};
+    use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
     use gpui_kit::{AppContext as _, Empty, ParentElement as _, TestAppContext, VisualTestContext, px, size};
 
     /// What's typed right after a dialog opens is in its field, opened as a button or a key opens it:
@@ -174,5 +174,59 @@ mod tests {
         cx.run_until_parked();
         cx.simulate_input("fix-login");
         assert_eq!(field.read_with(cx, |field, _| field.value().to_string()), "fix-login");
+    }
+
+    /// Return in a dialog's field is the field's: a message box sends, a new line is a new line, a
+    /// search stays. None closes the dialog under it; Escape does.
+    #[test]
+    fn return_in_a_field_never_closes_its_dialog_and_escape_does() {
+        use gpui_kit::component::WindowExt;
+        let mut app = TestAppContext::single();
+        app.update(gpui_kit::init);
+        let window = app.open_window(size(px(800.), px(600.)), |window, cx| {
+            let view = cx.new(|_| Empty);
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let cx = &mut VisualTestContext::from_window(window.into(), &app);
+        let sent = std::rc::Rc::new(std::cell::Cell::new(0));
+        let (search, message, draft) = cx.update(|window, cx| {
+            let search = cx.new(|cx| InputState::new(window, cx));
+            let message = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 6).submit_on_enter(true));
+            let draft = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 12));
+            let count = sent.clone();
+            cx.subscribe(&message, move |_, event: &InputEvent, _| {
+                if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
+                    count.set(count.get() + 1);
+                }
+            })
+            .detach();
+            let fields = (search.clone(), message.clone(), draft.clone());
+            super::open_dialog_at(&search, window, cx, move |dialog, _, _| {
+                let content = gpui_kit::div()
+                    .child(Input::new(&fields.0))
+                    .child(Textarea::new(&fields.1))
+                    .child(Textarea::new(&fields.2));
+                super::dialog(dialog, "Assistants", 600., content)
+            });
+            (search, message, draft)
+        });
+        cx.run_until_parked();
+        let open = |cx: &mut VisualTestContext| cx.update(WindowExt::has_active_dialog);
+        cx.simulate_keystrokes("a enter");
+        assert!(open(cx), "from the search");
+        assert_eq!(search.read_with(cx, |field, _| field.value().to_string()), "a");
+        cx.update(|window, cx| message.update(cx, |field, cx| field.focus(window, cx)));
+        cx.simulate_keystrokes("b shift-enter c");
+        assert_eq!((message.read_with(cx, |field, _| field.value().to_string()), sent.get()), ("b\nc".to_owned(), 0));
+        cx.simulate_keystrokes("enter");
+        assert!(open(cx), "from the message box");
+        assert_eq!(sent.get(), 1, "sent once");
+        cx.update(|window, cx| draft.update(cx, |field, cx| field.focus(window, cx)));
+        cx.simulate_keystrokes("d enter e");
+        assert!(open(cx), "from a draft being edited");
+        assert_eq!(draft.read_with(cx, |field, _| field.value().to_string()), "d\ne");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!open(cx), "Escape closes");
     }
 }
