@@ -871,9 +871,19 @@ pub fn ask_name(
         let content = chrome::over_buttons_near(
             field,
             chrome::Above::Edge,
-            div().flex().justify_end().child(
-                chrome::button(("ask-name", 0usize), button, true).on_click(move |_, window, cx| submit(window, cx)),
-            ),
+            // Cancel beside the way on, as every question's buttons are.
+            div()
+                .flex()
+                .justify_end()
+                .gap(len(space::SPACE_2))
+                .child(
+                    chrome::button(("ask-name-cancel", 0usize), "Cancel", false)
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                )
+                .child(
+                    chrome::button(("ask-name", 0usize), button, true)
+                        .on_click(move |_, window, cx| submit(window, cx)),
+                ),
         );
         chrome::dialog(dialog, title, akyba_design::size::DIALOG_SMALL, content).on_ok(move |_, window, cx| {
             on_ok(window, cx);
