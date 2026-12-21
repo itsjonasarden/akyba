@@ -27,6 +27,7 @@ pub mod policy;
 pub mod runner;
 pub mod schedule;
 pub mod service;
+pub mod shape;
 pub mod thread;
 pub mod watch;
 

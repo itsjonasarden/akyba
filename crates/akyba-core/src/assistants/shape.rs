@@ -1,0 +1,296 @@
+//! How an assistant's conversation shows each message, the same on the Mac and the phone: what you
+//! wrote, its answers, Akyba's own notes, and its cards (a digest, something urgent, a draft or a call
+//! waiting for your yes, a rule it learned), with the buttons a card still has.
+
+use std::fmt::Write as _;
+
+use serde_json::Value;
+
+use super::engine::Usage;
+
+use super::service::Act;
+use super::thread::{Card, CardState, From, Message};
+
+/// One message, as shown.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shape {
+    /// What you wrote.
+    You(String),
+    /// Its answer, in Markdown.
+    Answer(String),
+    /// Akyba's own word: a run that failed, a reply that went.
+    Note(String),
+    /// The digest, in Markdown, and how many items your rules kept out.
+    Digest { text: String, muted: usize },
+    /// Something that couldn't wait.
+    Urgent { title: String, why: String, source: String },
+    /// A draft or a call that waits for you: the question, what it would send, and the buttons.
+    Ask { question: String, body: String, code: bool, answers: Vec<(Act, &'static str)> },
+    /// A draft or a call you answered: the question, what it would have sent, and what became of it.
+    Answered { question: String, body: String, code: bool, outcome: &'static str },
+    /// A rule or a fact it learned, and whether it can still be undone.
+    Learned { text: String, memory: bool, undone: bool },
+}
+
+/// How `message` shows.
+#[must_use]
+pub fn shape(message: &Message) -> Shape {
+    let Some(card) = &message.card else {
+        return match message.from {
+            From::You => Shape::You(message.text.clone()),
+            From::Assistant => Shape::Answer(message.text.clone()),
+            From::Akyba => Shape::Note(message.text.clone()),
+        };
+    };
+    // Put off for later still waits: it has its buttons until it's answered.
+    let open = message.state.is_none_or(|state| state == CardState::Later);
+    match card {
+        Card::Brief { sections, muted } => Shape::Digest {
+            text: if message.text.trim().is_empty() { listed(sections) } else { message.text.clone() },
+            muted: *muted,
+        },
+        Card::Urgent { source, title, why } => {
+            Shape::Urgent { title: title.clone(), why: why.clone(), source: source.clone() }
+        }
+        Card::Draft { to, text, .. } => {
+            let question =
+                if to.is_empty() { "Send this reply?".to_owned() } else { format!("Send this reply to {to}?") };
+            asked(
+                open,
+                question,
+                text.clone(),
+                false,
+                vec![(Act::Send, "Send"), (Act::Edit, "Edit first"), (Act::Drop, "Drop")],
+                message.state,
+            )
+        }
+        Card::Approval { server, tool, arguments, .. } => asked(
+            open,
+            format!("Allow {tool} on {server}?"),
+            arguments_text(arguments),
+            true,
+            vec![(Act::Allow, "Allow"), (Act::Deny, "Deny")],
+            message.state,
+        ),
+        Card::Learned { text, memory, .. } => {
+            Shape::Learned { text: text.clone(), memory: *memory, undone: message.state == Some(CardState::Undone) }
+        }
+    }
+}
+
+fn asked(
+    open: bool,
+    question: String,
+    body: String,
+    code: bool,
+    answers: Vec<(Act, &'static str)>,
+    state: Option<CardState>,
+) -> Shape {
+    if open {
+        Shape::Ask { question, body, code, answers }
+    } else {
+        Shape::Answered { question, body, code, outcome: state.map_or("", outcome) }
+    }
+}
+
+/// What became of a card, in a word.
+#[must_use]
+pub fn outcome(state: CardState) -> &'static str {
+    match state {
+        CardState::Sent => "Sent",
+        CardState::Dropped => "Dropped",
+        CardState::Allowed => "Allowed",
+        CardState::Denied => "Denied",
+        CardState::Expired => "Expired",
+        CardState::Undone => "Undone",
+        CardState::Later => "Later",
+        CardState::Failed => "Failed",
+    }
+}
+
+/// A digest that came without words of its own: each source, and its items under it.
+fn listed(sections: &[super::thread::BriefSection]) -> String {
+    let mut text = String::new();
+    for section in sections {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        let _ = writeln!(text, "**{}**", section.source);
+        for item in &section.items {
+            let _ = writeln!(text, "- {item}");
+        }
+    }
+    text
+}
+
+/// A call's arguments as a person reads them: indented JSON, or nothing for none.
+fn arguments_text(arguments: &Value) -> String {
+    match arguments {
+        Value::Null => String::new(),
+        Value::Object(fields) if fields.is_empty() => String::new(),
+        _ => serde_json::to_string_pretty(arguments).unwrap_or_default(),
+    }
+}
+
+/// When a message came, as its heading says it: the time today, the day and time this week, the
+/// date before that; `zone` is the person's clock.
+#[must_use]
+pub fn when<Tz: chrono::TimeZone>(at: i64, now: i64, zone: &Tz) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let (Some(at), Some(now)) = (zone.timestamp_opt(at, 0).single(), zone.timestamp_opt(now, 0).single()) else {
+        return String::new();
+    };
+    let days = (now.date_naive() - at.date_naive()).num_days();
+    match days {
+        0 => at.format("%H:%M").to_string(),
+        1 => at.format("Yesterday %H:%M").to_string(),
+        2..=6 => at.format("%a %H:%M").to_string(),
+        _ => at.format("%-d %b").to_string(),
+    }
+}
+
+/// A kind of run as the person reads it, by its name in the run log.
+#[must_use]
+pub fn run_kind(kind: &str) -> &'static str {
+    match kind {
+        "triage" => "Sorting what came in",
+        "chat" => "Answering you",
+        "task" => "Its tasks",
+        "digest" => "Digests",
+        "status" => "Daily status",
+        _ => "Other runs",
+    }
+}
+
+/// What runs used, in words: the tokens in and out, and the cost when the agent said.
+#[must_use]
+pub fn usage_words(usage: &Usage) -> String {
+    let mut words = format!("{} tokens in, {} out", tokens(usage.input), tokens(usage.output));
+    if let Some(cost) = usage.cost_usd {
+        let _ = write!(words, " · ${cost:.2}");
+    }
+    words
+}
+
+/// A count of tokens, short: 950, 12.3k, 1.2M.
+#[expect(clippy::cast_precision_loss, reason = "a count shown to one decimal")]
+fn tokens(count: u64) -> String {
+    match count {
+        0..1_000 => count.to_string(),
+        1_000..1_000_000 => format!("{:.1}k", count as f64 / 1_000.),
+        _ => format!("{:.1}M", count as f64 / 1_000_000.),
+    }
+}
+
+/// [`when`] on this Mac's clock.
+#[must_use]
+pub fn when_here(at: i64, now: i64) -> String {
+    when(at, now, &chrono::Local)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assistants::thread::BriefSection;
+    use serde_json::json;
+
+    fn message(from: From, text: &str, card: Option<Card>, state: Option<CardState>) -> Message {
+        Message { id: 1, at: 0, from, text: text.to_owned(), card, state, reply_to: None }
+    }
+
+    #[test]
+    fn when_says_less_the_nearer_it_was() {
+        // Monday 21 December 2026, 15:00 UTC.
+        let now = 1_797_865_200;
+        assert_eq!(when(now - 3600, now, &chrono::Utc), "14:00");
+        assert_eq!(when(now - 86_400, now, &chrono::Utc), "Yesterday 15:00");
+        assert_eq!(when(now - 3 * 86_400, now, &chrono::Utc), "Fri 15:00");
+        assert_eq!(when(now - 10 * 86_400, now, &chrono::Utc), "11 Dec");
+    }
+
+    #[test]
+    fn usage_reads_short() {
+        let usage = Usage { input: 12_345, cached: 10_000, output: 950, cost_usd: Some(0.0412) };
+        assert_eq!(usage_words(&usage), "12.3k tokens in, 950 out · $0.04");
+        assert_eq!(usage_words(&Usage { input: 2_500_000, ..Usage::default() }), "2.5M tokens in, 0 out");
+        assert_eq!(run_kind("digest"), "Digests");
+    }
+
+    #[test]
+    fn plain_messages_show_by_who_wrote_them() {
+        assert_eq!(shape(&message(From::You, "Hi", None, None)), Shape::You("Hi".into()));
+        assert_eq!(shape(&message(From::Assistant, "**Hi**", None, None)), Shape::Answer("**Hi**".into()));
+        assert_eq!(shape(&message(From::Akyba, "The run failed.", None, None)), Shape::Note("The run failed.".into()));
+    }
+
+    #[test]
+    fn a_draft_has_its_buttons_until_answered_and_after_later() {
+        let draft = Card::Draft { action: 3, to: "sam@example.com".into(), text: "On it.".into() };
+        let open = shape(&message(From::Assistant, "", Some(draft.clone()), None));
+        let Shape::Ask { question, body, answers, code } = open else { panic!("{open:?}") };
+        assert_eq!(question, "Send this reply to sam@example.com?");
+        assert_eq!(body, "On it.");
+        assert!(!code);
+        assert_eq!(answers.iter().map(|(act, _)| *act).collect::<Vec<_>>(), [Act::Send, Act::Edit, Act::Drop]);
+        assert!(matches!(
+            shape(&message(From::Assistant, "", Some(draft.clone()), Some(CardState::Later))),
+            Shape::Ask { .. }
+        ));
+        let sent = shape(&message(From::Assistant, "", Some(draft), Some(CardState::Sent)));
+        assert!(matches!(sent, Shape::Answered { outcome: "Sent", .. }), "{sent:?}");
+    }
+
+    #[test]
+    fn a_call_asks_with_its_arguments() {
+        let call = Card::Approval {
+            action: 4,
+            server: "inbox".into(),
+            tool: "archive".into(),
+            arguments: json!({"id": "ABC-123"}),
+            read_only: false,
+        };
+        let open = shape(&message(From::Assistant, "", Some(call.clone()), None));
+        let Shape::Ask { question, body, code, answers } = open else { panic!("{open:?}") };
+        assert_eq!(question, "Allow archive on inbox?");
+        assert!(code && body.contains("\"ABC-123\""));
+        assert_eq!(answers.iter().map(|(act, _)| *act).collect::<Vec<_>>(), [Act::Allow, Act::Deny]);
+        let denied = shape(&message(From::Assistant, "", Some(call), Some(CardState::Denied)));
+        assert!(matches!(denied, Shape::Answered { outcome: "Denied", .. }));
+    }
+
+    #[test]
+    fn a_digest_without_words_lists_its_sources() {
+        let sections = vec![
+            BriefSection { source: "Mail".into(), items: vec!["Invoice from acme-web".into()] },
+            BriefSection { source: "Chat".into(), items: vec!["ABC-123 is done".into(), "Lunch?".into()] },
+        ];
+        let brief = Card::Brief { sections, muted: 2 };
+        assert_eq!(
+            shape(&message(From::Assistant, " ", Some(brief.clone()), None)),
+            Shape::Digest {
+                text: "**Mail**\n- Invoice from acme-web\n\n**Chat**\n- ABC-123 is done\n- Lunch?\n".into(),
+                muted: 2
+            }
+        );
+        assert_eq!(
+            shape(&message(From::Assistant, "Two things.", Some(brief), None)),
+            Shape::Digest { text: "Two things.".into(), muted: 2 }
+        );
+    }
+
+    #[test]
+    fn a_learned_rule_can_be_undone_once() {
+        let learned =
+            Card::Learned { rule: "r1".into(), text: "Mail from acme-web is never urgent".into(), memory: false };
+        assert!(matches!(
+            shape(&message(From::Assistant, "", Some(learned.clone()), None)),
+            Shape::Learned { undone: false, .. }
+        ));
+        assert!(matches!(
+            shape(&message(From::Assistant, "", Some(learned), Some(CardState::Undone))),
+            Shape::Learned { undone: true, .. }
+        ));
+    }
+}
