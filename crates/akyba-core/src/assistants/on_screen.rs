@@ -115,17 +115,17 @@ impl Kind {
 pub const BUBBLE_LINES: usize = 3;
 
 /// How many lines each of a bubble's texts gets, of the `needs` they wrap to: the first all it needs
-/// while every one after it has a line.
+/// while the second has a line, and any after them only what's left, so none is cut to fit another in.
 #[must_use]
 pub fn share(needs: &[usize]) -> Vec<usize> {
     let mut left = BUBBLE_LINES;
     let shares = needs.iter().enumerate().map(|(index, need)| {
-        let after = needs.len() - index - 1;
-        let lines = (*need).min(left.saturating_sub(after));
+        let kept = usize::from(index == 0 && needs.len() > 1);
+        let lines = (*need).min(left - kept);
         left -= lines;
         lines
     });
-    shares.collect()
+    shares.take_while(|lines| *lines > 0).collect()
 }
 
 /// One message, as a bubble shows it.
@@ -323,6 +323,9 @@ mod tests {
             (vec![1, 4], vec![1, 2]),
             (vec![4, 1], vec![2, 1]),
             (vec![1, 1], vec![1, 1]),
+            (vec![1, 1, 1], vec![1, 1, 1]),
+            (vec![2, 1, 2], vec![2, 1]),
+            (vec![1, 1, 2], vec![1, 1, 1]),
         ] {
             assert_eq!(share(&needs), lines, "{needs:?}");
         }
