@@ -114,5 +114,7 @@ holds every call that changes something for your yes. Any model the agent offers
 
 Antigravity's built-in tools can't be taken away for one run, only sandboxed, so an Antigravity
 assistant's turn can read its own folder; it still reaches mail, calendar and chat only through
-the gateway. A session an agent has lost (deleted, or too old) is started again, and told the
+the gateway. In Akyba Test, assistants run on the accounts borrowed from the released app as panes
+do: Akyba writes nothing in their folders, so Codex is told of the gateway in its command (`-c`)
+instead of the profile. A session an agent has lost (deleted, or too old) is started again, and told the
 thread so far.

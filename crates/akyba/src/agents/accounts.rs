@@ -144,7 +144,12 @@ pub fn folder(agent: Agent, id: &str, settings: &Settings) -> Option<PathBuf> {
 /// Whether the account `id` is the released app's, which Akyba Test only uses
 /// (`akyba_core::channel::copy`).
 pub fn is_borrowed(agent: Agent, id: &str, settings: &Settings) -> bool {
-    find(agent, id, settings).is_some_and(Account::is_borrowed)
+    borrowed(agent, id, settings).is_some()
+}
+
+/// The account `id` when it's the released app's.
+pub fn borrowed(agent: Agent, id: &str, settings: &Settings) -> Option<Account> {
+    find(agent, id, settings).filter(|account| account.is_borrowed()).cloned()
 }
 
 /// `command`, as typed to start `agent`, for the account `id`: on a borrowed Codex account, with the

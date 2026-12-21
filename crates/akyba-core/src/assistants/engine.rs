@@ -453,12 +453,18 @@ pub fn new_session_id() -> String {
 /// approvals that never wait on a person, since the gateway decides what goes through.
 #[must_use]
 pub fn codex_profile(mcp: &Path) -> String {
-    use toml_edit::{Array, DocumentMut, Item, Table, value};
-    let mut document = DocumentMut::new();
+    let mut document = codex_settings(mcp);
     document.decor_mut().set_prefix(
         "# Akyba's profile for its assistants' Codex turns (codex exec -p akyba-assistant). Akyba writes\n\
          # it whole as it starts one; changes here don't last.\n",
     );
+    document.to_string()
+}
+
+/// What [`codex_profile`] holds.
+fn codex_settings(mcp: &Path) -> toml_edit::DocumentMut {
+    use toml_edit::{Array, DocumentMut, Item, Table, value};
+    let mut document = DocumentMut::new();
     document["approval_policy"] = value("never");
     let mut server = Table::new();
     server["command"] = value(mcp.to_string_lossy().into_owned());
@@ -469,7 +475,21 @@ pub fn codex_profile(mcp: &Path) -> String {
     servers.set_implicit(true);
     servers.insert(SERVER, Item::Table(server));
     document.insert("mcp_servers", Item::Table(servers));
-    document.to_string()
+    document
+}
+
+/// Says what Akyba's profile holds in a Codex turn's command (`-c`) instead of naming the profile,
+/// for an account whose folder isn't Akyba's to write in.
+pub fn say_codex_profile(run: &mut Invocation, mcp: &Path) {
+    let name = codex_profile_name();
+    let Some(at) = run.args.windows(2).position(|pair| pair[0] == "-p" && pair[1] == name) else { return };
+    let profile = codex_settings(mcp);
+    let server = profile["mcp_servers"][SERVER].as_table().into_iter().flatten();
+    let said = std::iter::once(("approval_policy".to_owned(), &profile["approval_policy"]))
+        .chain(server.map(|(key, setting)| (format!("mcp_servers.{SERVER}.{key}"), setting)))
+        .flat_map(|(key, setting)| ["-c".to_owned(), format!("{key}={}", setting.to_string().trim())])
+        .collect::<Vec<_>>();
+    run.args.splice(at..at + 2, said);
 }
 
 /// The arguments that put Akyba's assistant server in Antigravity's own list (`agy mcp add`): it
@@ -721,6 +741,33 @@ mod tests {
             added[2..],
             ["akyba-assistant", "--", "/Applications/Akyba.app/Contents/MacOS/akyba-mcp", "--assistant"]
         );
+    }
+
+    /// Said in the command, Codex reads the same settings as from the file, before `resume`.
+    #[test]
+    fn codexs_profile_said_in_the_command_is_the_same_settings() {
+        let program = PathBuf::from("/Applications/Akyba Test.app/Contents/MacOS/akyba-mcp");
+        let gateway = Gateway {
+            program: program.clone(),
+            socket: PathBuf::from("/tmp/akyba-assistants.sock"),
+            assistant: "asst-1".into(),
+            run: "run-7".into(),
+        };
+        let mut run = invocation(&request(Agent::Codex, RunKind::Chat, Some("sess-9"), Some(&gateway), None));
+        say_codex_profile(&mut run, &program);
+        let resume = run.args.iter().position(|arg| arg == "resume").expect("resumes");
+        let said: Vec<&str> =
+            run.args[..resume].windows(2).filter(|pair| pair[0] == "-c").map(|pair| pair[1].as_str()).collect();
+        let read = |text: &str| {
+            let document: toml_edit::DocumentMut = text.parse().expect("TOML");
+            let server = document["mcp_servers"][SERVER].as_table_like().expect("the server");
+            let mut settings: Vec<String> =
+                server.iter().map(|(key, setting)| format!("{key}={}", setting.to_string().trim())).collect();
+            settings.push(document["approval_policy"].to_string().trim().to_owned());
+            settings
+        };
+        assert_eq!(read(&said.join("\n")), read(&codex_profile(&program)));
+        assert!(!run.args.contains(&codex_profile_name()));
     }
 
     #[test]

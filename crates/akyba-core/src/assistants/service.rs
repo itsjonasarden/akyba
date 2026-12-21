@@ -161,6 +161,10 @@ struct ReadClock {
     read: u64,
 }
 
+/// Finds an agent's account by its id when it's borrowed from another app (Akyba Test's from the
+/// released one).
+type Borrowed = Box<dyn Fn(Agent, &str) -> Option<accounts::Account> + Send>;
+
 /// Every assistant on this Mac.
 pub struct Service {
     setup: Setup,
@@ -170,6 +174,8 @@ pub struct Service {
     sessions: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     files: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     events: Mutex<Vec<Event>>,
+    /// Finds an account that's another app's, as the settings are now.
+    borrowed: Mutex<Option<Borrowed>>,
     /// Told that there are events to take.
     listener: Mutex<Option<Box<dyn Fn() + Send>>>,
     /// What's still running from an earlier tick.
@@ -297,6 +303,7 @@ impl Service {
             sessions: Mutex::new(HashMap::new()),
             files: Mutex::new(HashMap::new()),
             events: Mutex::new(Vec::new()),
+            borrowed: Mutex::default(),
             listener: Mutex::new(None),
             busy: Mutex::new(HashSet::new()),
             answering: Mutex::new(HashMap::new()),
@@ -324,6 +331,11 @@ impl Service {
     /// Has `listener` called, on whichever thread it happens, when there are events to take.
     pub fn on_event(&self, listener: Box<dyn Fn() + Send>) {
         *self.listener.lock().expect("the listener isn't poisoned") = Some(listener);
+    }
+
+    /// Has `find` say which accounts are borrowed. Asked at each turn, since the settings change.
+    pub fn borrow_accounts(&self, find: Borrowed) {
+        *self.borrowed.lock().expect("not poisoned") = Some(find);
     }
 
     /// Says who the person is: their address, for sources' `{me}`.
@@ -717,18 +729,21 @@ impl Service {
         }
     }
 
-    /// The agent's home for an assistant's account: its variable and folder, when not the main one.
-    fn account(&self, assistant: &Assistant) -> Option<(&'static str, PathBuf)> {
+    /// The agent's home for an assistant's account, when not the main one: its variable, its folder,
+    /// and whether it's borrowed, so nothing of Akyba's may be written there.
+    fn account(&self, assistant: &Assistant) -> Option<(&'static str, PathBuf, bool)> {
+        let agent = assistant.engine.agent;
         let id = assistant.engine.account.as_deref().filter(|id| *id != accounts::MAIN)?;
-        let variable = accounts::variable(assistant.engine.agent)?;
-        let account = accounts::Account {
+        let variable = accounts::variable(agent)?;
+        let borrowed = self.borrowed.lock().expect("not poisoned").as_ref().and_then(|find| find(agent, id));
+        let account = borrowed.unwrap_or_else(|| accounts::Account {
             id: id.to_owned(),
-            agent: assistant.engine.agent,
+            agent,
             name: String::new(),
             share_settings: true,
             borrowed_from: None,
-        };
-        Some((variable, accounts::folder(&self.setup.accounts, &account)))
+        });
+        Some((variable, accounts::folder(&self.setup.accounts, &account), account.is_borrowed()))
     }
 
     /// Runs one turn of `kind` for `assistant`, and keeps its session, its log line and its run's
@@ -779,14 +794,14 @@ impl Service {
                 session: resumed.as_deref(),
                 new_session: fresh.as_deref(),
                 work: &work,
-                account: account.as_ref().map(|(variable, folder)| (*variable, folder.as_path())),
+                account: account.as_ref().map(|(variable, folder, _)| (*variable, folder.as_path())),
                 gateway: gateway.as_ref(),
             };
             let mut invocation = engine::invocation(&request);
             if let Some(gateway) = &gateway {
                 self.prepare_gateway(
                     agent,
-                    account.as_ref().map(|(_, folder)| folder.as_path()),
+                    account.as_ref().map(|(_, folder, borrowed)| (folder.as_path(), *borrowed)),
                     &gateway.program,
                     &mut invocation,
                 );
@@ -834,18 +849,24 @@ impl Service {
     }
 
     /// What a turn's agent needs to reach the gateway beyond its command: Codex's profile in its
-    /// home, Antigravity's entry in its own list.
+    /// home (said in the command instead when that home is borrowed), Antigravity's entry in its own
+    /// list.
     fn prepare_gateway(
         &self,
         agent: Agent,
-        account_home: Option<&Path>,
+        account_home: Option<(&Path, bool)>,
         program: &Path,
         invocation: &mut engine::Invocation,
     ) {
         match agent {
             Agent::Claude => {}
+            Agent::Codex if account_home.is_some_and(|(_, borrowed)| borrowed) => {
+                engine::say_codex_profile(invocation, program);
+            }
             Agent::Codex => {
-                if let Some(codex_home) = account_home.map(Path::to_owned).or_else(|| Agent::Codex.home()) {
+                if let Some(codex_home) =
+                    account_home.map(|(folder, _)| folder.to_owned()).or_else(|| Agent::Codex.home())
+                {
                     let profile = codex_home.join(format!("{}.config.toml", engine::codex_profile_name()));
                     invocation.files.push((profile, engine::codex_profile(program)));
                 }
@@ -1477,7 +1498,8 @@ mod tests {
         std::fs::write(&triage, stream(&TRIAGE, agent)).expect("triage stream");
         std::fs::write(&turn, stream(&TURN, agent)).expect("turn stream");
         let script = format!(
-            "#!/bin/sh\necho \"$*\" | tr '\\n' ' ' >> '{runs}'\necho >> '{runs}'\ncase \"$*\" in\n  *mcp\\ add*) exit 0 ;;\n  *'Sort these'*) cat '{triage}' ;;\n  *) cat '{turn}' ;;\nesac\n",
+            "#!/bin/sh\necho \"claude=$CLAUDE_CONFIG_DIR codex=$CODEX_HOME\" >> '{homes}'\necho \"$*\" | tr '\\n' ' ' >> '{runs}'\necho >> '{runs}'\ncase \"$*\" in\n  *mcp\\ add*) exit 0 ;;\n  *'Sort these'*) cat '{triage}' ;;\n  *) cat '{turn}' ;;\nesac\n",
+            homes = bin.join("homes.txt").display(),
             runs = bin.join(format!("{}-runs.txt", agent.program())).display(),
             triage = triage.display(),
             turn = turn.display(),
@@ -1536,6 +1558,47 @@ mod tests {
             .into_iter()
             .map(|message| (message.from, message.text))
             .collect()
+    }
+
+    /// In Akyba Test an assistant runs on the released app's own account folder, and Akyba leaves
+    /// nothing in it: Codex is told of the gateway in its command, first turn and resumed.
+    #[test]
+    fn a_borrowed_account_is_run_on_where_it_is_and_nothing_is_written_in_it_on_every_agent() {
+        for agent in Agent::ALL {
+            let mut world = world(agent);
+            let released = world.bin.with_file_name("released accounts");
+            let folder = released.join(format!("{}-b0b0b0", agent.program()));
+            std::fs::create_dir_all(&folder).expect("the released app's folder");
+            let from = released.clone();
+            world.service.borrow_accounts(Box::new(move |agent, id| {
+                (id == "b0b0b0").then(|| accounts::Account {
+                    id: id.to_owned(),
+                    agent,
+                    name: "Work".into(),
+                    share_settings: true,
+                    borrowed_from: Some(from.clone()),
+                })
+            }));
+            world.assistant.engine.account = Some("b0b0b0".into());
+            world.service.save(&world.assistant).expect("saved");
+            for (now, text) in [(100, "What came in from Sam?"), (200, "And since?")] {
+                let asked = world.service.say(&world.assistant.id, text, None, now).expect("said");
+                world.service.answer(&world.assistant.id, &asked, now);
+            }
+            assert!(texts(&world)[1].1.contains("ABC-123"), "{}", agent.name());
+
+            let homes = std::fs::read_to_string(world.bin.join("homes.txt")).expect("homes");
+            let on_it = homes.lines().filter(|home| home.contains(&*folder.to_string_lossy())).count();
+            assert_eq!(on_it, if accounts::can_add(agent) { 2 } else { 0 }, "{}: {homes}", agent.name());
+            let left = std::fs::read_dir(&folder).expect("the folder").count();
+            assert_eq!(left, 0, "{}: Akyba wrote in the released app's folder", agent.name());
+            if agent == Agent::Codex {
+                for run in runs(&world) {
+                    assert!(!run.contains("-p akyba-assistant"), "a profile that isn't there: {run}");
+                    assert!(run.contains(r#"-c mcp_servers.akyba.command="/Applications/"#), "no gateway: {run}");
+                }
+            }
+        }
     }
 
     #[test]
