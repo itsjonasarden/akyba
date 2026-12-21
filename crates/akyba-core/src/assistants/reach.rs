@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::canary::Canary;
 use super::catalogue::{self, Server};
 use super::engine::{self, Usage};
 use super::home::{Sessions, read_json, write_json};
@@ -110,6 +111,20 @@ pub trait Upstream: Send + Sync {
     fn takes_a_model(&self, _who: &Who, _server: &str) -> bool {
         false
     }
+
+    /// Whether assistants may run on this agent, as far as Akyba can tell from trying it
+    /// ([`super::canary`]); `again` when the person asks, so what failed is tried once more.
+    ///
+    /// # Errors
+    /// Why not, in words for the person.
+    fn may_run(&self, _who: &Who, _again: bool) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Why assistants don't run on this agent now, as last tried.
+    fn stopped(&self, _who: &Who) -> Option<String> {
+        None
+    }
 }
 
 /// Where things are.
@@ -161,12 +176,14 @@ pub struct Reach {
     /// What has been asked for once in this session, whatever came of it: another agent's servers for
     /// what they lend, a server for what its tools say.
     asked: Mutex<HashSet<String>>,
+    canary: Canary,
 }
 
 impl Reach {
     #[must_use]
     pub fn new(places: Places, direct: Arc<Pool>) -> Self {
         Self {
+            canary: Canary::new(&places.root),
             places,
             direct,
             open: Mutex::new(HashMap::new()),
@@ -493,6 +510,7 @@ impl Upstream for Reach {
         }
         let home = self.places.antigravity.clone().unwrap_or_default();
         holds(&home)?;
+        self.may_run(who, false)?;
         let sessions = home.join("antigravity-cli/brain");
         let (result, usage) = talk::carry(
             &self.link(who)?,
@@ -555,6 +573,15 @@ impl Upstream for Reach {
 
     fn takes_a_model(&self, who: &Who, server: &str) -> bool {
         who.agent == Agent::Antigravity && !self.reached.lock().expect("not poisoned").contains(server)
+    }
+
+    fn may_run(&self, who: &Who, again: bool) -> Result<(), String> {
+        // The others' own tools are off by their own flags.
+        if who.agent == Agent::Antigravity { self.canary.passes(&self.places.path_env.now(), again) } else { Ok(()) }
+    }
+
+    fn stopped(&self, who: &Who) -> Option<String> {
+        (who.agent == Agent::Antigravity).then(|| self.canary.stopped(&self.places.path_env.now())).flatten()
     }
 }
 #[cfg(test)]

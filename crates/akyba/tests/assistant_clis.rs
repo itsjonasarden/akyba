@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use akyba_bridge::Bridge;
 use akyba_core::agents::{Agent, accounts};
+use akyba_core::assistants::canary::Canary;
 use akyba_core::assistants::mcp::{Pool, WANTS_SIGN_IN};
 use akyba_core::assistants::policy::Policy;
 use akyba_core::assistants::reach::{Look, Places, Reach};
@@ -364,10 +365,11 @@ impl World {
         let codex = format!(
             r#"[ "$1" = exec ] && {{ shift; set -- exec -c 'model_provider="made-up"' -c 'model_providers.made-up={{name="Made up", base_url="http://127.0.0.1:{port}/v1", wire_api="responses"}}' "$@"; }}"#
         );
+        // Antigravity is tried first, in a home and on a model of Akyba's own, which are left as they are.
         program(
             &bin.join(agent.program()),
             &format!(
-                "#!/bin/sh\nexport HOME='{home}' DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\n\
+                "#!/bin/sh\n[ -n \"$GOOGLE_GEMINI_BASE_URL\" ] && exec '{real}' \"$@\"\nexport HOME='{home}' DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\n\
                  export ANTHROPIC_API_KEY=made-up ANTHROPIC_BASE_URL=http://127.0.0.1:{port}\n\
                  export GEMINI_API_KEY=made-up GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:{port}\n\
                  {codex}\nexec '{real}' \"$@\"\n",
@@ -695,6 +697,28 @@ fn watch(world: &World, desk: &Connection) {
         );
     }
     println!("{name}: two scheduled looks read once each, what's new was told of, and it sent nothing");
+}
+
+/// The installed Antigravity passes Akyba's check, and one that never reads the hook, as a version that
+/// looks for it elsewhere wouldn't, is found out.
+#[test]
+#[ignore = "takes Antigravity installed; run by hand"]
+fn an_antigravity_that_never_reads_the_hook_is_found_out() {
+    let some = std::env::var("AKYBA_CLIS").unwrap_or_default();
+    if !some.is_empty() && !some.split(',').any(|program| program == "agy") {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let real = installed(Agent::Antigravity);
+    let path_env = |bin: &Path| format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", bin.display());
+    let started = Instant::now();
+    let (heeds, deaf) = (dir.path().join("heeds"), dir.path().join("deaf"));
+    program(&heeds.join("agy"), &format!("#!/bin/sh\nexec '{}' \"$@\"\n", real.display()));
+    assert_eq!(Canary::new(&heeds).passes(&path_env(&heeds), false), Ok(()));
+    println!("Antigravity: checked in {:?}", started.elapsed());
+    program(&deaf.join("agy"), &format!("#!/bin/sh\nrm -f .agents/hooks.json\nexec '{}' \"$@\"\n", real.display()));
+    let why = Canary::new(&deaf).passes(&path_env(&deaf), false).expect_err("it wrote the file");
+    assert!(why.contains("didn't refuse its own tools"), "{why}");
 }
 
 #[test]

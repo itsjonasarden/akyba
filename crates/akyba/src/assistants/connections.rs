@@ -56,6 +56,10 @@ pub struct Connections {
     problem: Option<String>,
     /// Why they couldn't be read anew: what's shown is as last read.
     unread: Option<String>,
+    /// Why no assistant runs on its agent now.
+    stopped: Option<String>,
+    /// That's being tried again.
+    trying: bool,
     /// The server that's unfolded, one at a time.
     opened: Option<String>,
     /// What its tools are for is being found out.
@@ -87,6 +91,8 @@ impl Connections {
             asking: false,
             problem: None,
             unread: None,
+            stopped: None,
+            trying: false,
             opened: None,
             describing: false,
             groups: HashSet::new(),
@@ -126,8 +132,28 @@ impl Connections {
             let answer = asking.await;
             let _ = this.update(cx, |this, cx| {
                 this.asking = false;
-                this.unread = answer.as_ref().ok().and_then(|listed| listed.unread.clone());
-                this.servers = Some(answer.map(|listed| listed.servers));
+                this.servers = Some(answer.map(|listed| {
+                    (this.unread, this.stopped) = (listed.unread, listed.stopped);
+                    listed.servers
+                }));
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Has its agent tried again, for whether assistants may run on it.
+    fn try_again(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.trying, true) {
+            return;
+        }
+        let trying = super::try_again(&self.assistant, cx);
+        cx.spawn(async move |this, cx| {
+            let outcome = trying.await;
+            let _ = this.update(cx, |this, cx| {
+                this.trying = false;
+                this.stopped = outcome.err();
                 cx.notify();
             });
         })
@@ -214,7 +240,11 @@ impl Connections {
             .flex()
             .items_center()
             .justify_between()
-            .child(chrome::heading("Servers", Some(self.known().len())).px_0().pt_0())
+            .child(
+                chrome::heading("Servers", matches!(self.servers, Some(Ok(_))).then(|| self.known().len()))
+                    .px_0()
+                    .pt_0(),
+            )
             // Said beside why, when it couldn't.
             .children((self.unread.is_none() && !matches!(self.servers, Some(Err(_)))).then_some(again));
         let rows = div().flex().flex_col().gap(len(space::SPACE_1)).child(heading);
@@ -247,13 +277,15 @@ impl Connections {
         let again =
             chrome::row_button("assistant-servers-retry", if self.asking { "Looking…" } else { "Look again" }, false)
                 .on_click(cx.listener(|this, _, _, cx| this.ask_again(cx)));
-        chrome::slab(false)
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(len(space::SPACE_6))
-            .child(chrome::problem(words).text_scale(text::LABEL).min_w_0())
-            .child(again)
+        problem_slab(words, again)
+    }
+
+    /// Why no assistant runs on its agent, and a way to have that tried again.
+    fn render_stopped(&self, cx: &mut Context<Self>) -> Option<gpui_kit::Div> {
+        let label = if self.trying { "Trying…" } else { "Try again" };
+        let again = chrome::row_button("assistant-agent-retry", label, false)
+            .on_click(cx.listener(|this, _, _, cx| this.try_again(cx)));
+        self.stopped.clone().map(|why| problem_slab(why, again))
     }
 
     fn render_server(&self, index: usize, server: &Connection, agent: Agent, cx: &mut Context<Self>) -> AnyElement {
@@ -648,9 +680,22 @@ impl Render for Connections {
             .flex_col()
             .gap(len(space::SPACE_3))
             .children(self.problem.clone().map(|why| div().text_scale(text::LABEL).child(chrome::problem(why))))
+            // Said of the agent it had when they were asked for, so not once it's on another.
+            .children(self.render_stopped(cx).filter(|_| agent == Agent::Antigravity))
             .child(page)
             .into_any_element()
     }
+}
+
+/// What went wrong, with the button that tries again.
+fn problem_slab(why: String, again: impl IntoElement) -> gpui_kit::Div {
+    chrome::slab(false)
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(len(space::SPACE_6))
+        .child(chrome::problem(why).text_scale(text::LABEL).min_w_0())
+        .child(again)
 }
 
 /// How a server is, in a line: where it's from and its tools, or what's wrong and where to put it right.

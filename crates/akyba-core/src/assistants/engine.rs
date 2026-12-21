@@ -352,6 +352,18 @@ fn codex(run: &mut Invocation, request: &Request, model: Option<&str>) {
 /// Where Antigravity reads its hooks from in the folder it runs in.
 const ANTIGRAVITY_HOOKS: &str = ".agents/hooks.json";
 
+/// What that hook says when it refuses a tool.
+pub(super) const REFUSED: &str = "An assistant has only its servers.";
+
+/// Tells one text of the hook from another: a pass is for the text it was tried with
+/// ([`super::canary`]).
+pub(super) fn antigravity_hook_mark() -> String {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    let both = antigravity_hooks(true, &[]) + &antigravity_hooks(false, &[]);
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(both.as_bytes()))
+}
+
 /// The hook Antigravity runs before each of its tools: it searches the web and reads files in its
 /// folder and its own without asking, and no setting or flag turns those tools off. It refuses all
 /// but a call to a server, which still asks Akyba, and reading what such a call needs: the server's
@@ -364,7 +376,7 @@ const ANTIGRAVITY_HOOKS: &str = ".agents/hooks.json";
 /// and says no whenever it can't read what it's asked; [`super::talk`] drops the answer of a turn that
 /// used one of these tools all the same.
 fn antigravity_hooks(servers: bool, hidden: &[String]) -> String {
-    let no = r#"say '{"decision":"deny","reason":"An assistant has only its servers."}'"#;
+    let no = format!(r#"say '{{"decision":"deny","reason":"{REFUSED}"}}'"#);
     let say = r#"say() { printf '%s' "$1"; exit 0; }"#;
     let command = if servers {
         let quoted = |path: &String| {

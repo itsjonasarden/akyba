@@ -163,6 +163,18 @@ pub fn connections_now(id: &str, cx: &App) -> Task<Result<Listed, String>> {
     })
 }
 
+/// Tries again whether assistants may run on this one's agent. A thread of its own: it takes some
+/// seconds.
+pub fn try_again(id: &str, cx: &App) -> Task<Result<(), String>> {
+    let Some(service) = service(cx) else { return Task::ready(Err("Assistants aren't running.".to_owned())) };
+    let id = id.to_owned();
+    let (tell, told) = async_channel::bounded(1);
+    let _ = std::thread::Builder::new().name("akyba-assistant-try".into()).spawn(move || {
+        let _ = tell.send_blocking(service.try_again(&id));
+    });
+    cx.background_spawn(async move { told.recv().await.unwrap_or_else(|_| Err("That didn't finish.".to_owned())) })
+}
+
 /// Changes something in an assistant's Connections, off the main thread.
 pub fn change_connections(
     change: impl FnOnce(&Service) -> Result<(), String> + Send + 'static,

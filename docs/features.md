@@ -178,7 +178,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   and Changes things, each with one dropdown for all of it ("Mixed" when they differ) and one per
   tool: Allow, Ask first or Off. A
   tool that only reads starts at Allow, any other at Ask first, and one the server adds later at Ask
-  first, marked New. When the agent can't be asked, the last list stays, with why and Look again. A tool unfolds to what it's for, its exact name and what it takes; more than
+  first, marked New. When the agent can't be asked, the last list stays, with why and Look again; a version of Antigravity that doesn't refuse its own
+  tools runs no assistant, which it says, with Try again. A tool unfolds to what it's for, its exact name and what it takes; more than
   ten have a search, and Reset to defaults puts them all back. What it watches: a tool that only reads, looked
   at every 5 to 60 minutes without a model, or every 15 minutes to 2 hours where each look takes a
   small one, which says about how many tokens that is a day. A

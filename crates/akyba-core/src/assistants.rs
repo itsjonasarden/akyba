@@ -12,6 +12,7 @@
 //! [`service`] ties them together for the app, which only adds a timer, a socket and the network.
 
 pub mod bundle;
+pub mod canary;
 pub mod catalogue;
 pub mod engine;
 pub mod frame;

@@ -73,12 +73,18 @@ pub struct Connection {
     pub tools: Vec<ToolRow>,
 }
 
+/// What a person can do about an agent no assistant may run on.
+const TRY_AGAIN: &str = "Try again in Connections, or choose another agent.";
+
 /// An assistant's Connections, read anew.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
     pub servers: Vec<Connection>,
     /// Why its agent couldn't be asked: the servers are as they were last read.
     pub unread: Option<String>,
+    /// Why no assistant runs on its agent now, for the person to have it tried again
+    /// ([`Service::try_again`]).
+    pub stopped: Option<String>,
 }
 
 /// What decides an assistant's calls, as its files say it now.
@@ -904,13 +910,23 @@ impl Service {
     /// # Errors
     /// When it can't be asked and never could, in words.
     pub fn connections_now(&self, id: &str) -> Result<Listed, String> {
+        let stopped = self.get(id).and_then(|assistant| self.upstream.stopped(&self.who(&assistant)));
         match self.connections(id, Look::Fresh) {
-            Ok(servers) => Ok(Listed { servers, unread: None }),
+            Ok(servers) => Ok(Listed { servers, unread: None, stopped }),
             Err(why) => match self.connections(id, Look::Kept) {
-                Ok(servers) => Ok(Listed { servers, unread: Some(why) }),
+                Ok(servers) => Ok(Listed { servers, unread: Some(why), stopped }),
                 Err(_) => Err(why),
             },
         }
+    }
+
+    /// Tries again whether assistants may run on this one's agent. Blocks, for some seconds.
+    ///
+    /// # Errors
+    /// Why they still may not, in words.
+    pub fn try_again(&self, id: &str) -> Result<(), String> {
+        let assistant = self.get(id).ok_or("There's no such assistant.")?;
+        self.upstream.may_run(&self.who(&assistant), true)
     }
 
     /// The servers every assistant's agent has, by the key its settings name it by: for another Mac
@@ -1048,9 +1064,10 @@ impl Service {
         let home = self.home(&assistant.id);
         let session_lock = lock(&self.sessions, &assistant.id);
         let _session = kind.is_turn().then(|| session_lock.lock().expect("a session lock isn't poisoned"));
-        if kind.is_turn() {
-            self.working.lock().expect("not poisoned").insert(assistant.id.clone());
-            self.emit(Event::Working { assistant: assistant.id.clone(), on: true });
+        self.works(assistant, kind, true);
+        if let Err(why) = self.may_run(assistant, kind, now) {
+            self.works(assistant, kind, false);
+            return RunResult { error: Some(why), ..RunResult::default() };
         }
         let frame_text = frame_of(&home, assistant, said.is_some(), now);
         let agent = assistant.engine.agent;
@@ -1144,11 +1161,37 @@ impl Service {
             }
             break;
         }
-        if kind.is_turn() {
-            self.working.lock().expect("not poisoned").remove(&assistant.id);
-            self.emit(Event::Working { assistant: assistant.id.clone(), on: false });
-        }
+        self.works(assistant, kind, false);
         result
+    }
+
+    /// Shows that an assistant's turn began, or ended. Sorting what's new isn't shown.
+    fn works(&self, assistant: &Assistant, kind: RunKind, on: bool) {
+        if !kind.is_turn() {
+            return;
+        }
+        let mut working = self.working.lock().expect("not poisoned");
+        if on {
+            working.insert(assistant.id.clone())
+        } else {
+            working.remove(&assistant.id)
+        };
+        drop(working);
+        self.emit(Event::Working { assistant: assistant.id.clone(), on });
+    }
+
+    /// Whether an assistant's agent may run at all. The answer to a message says why not; work of the
+    /// assistant's own says it once in the thread, or nobody would know why it's quiet.
+    fn may_run(&self, assistant: &Assistant, kind: RunKind, now: i64) -> Result<(), String> {
+        let asked = kind == RunKind::Chat;
+        let may = self.upstream.may_run(&self.who(assistant), asked);
+        if let Err(why) = &may
+            && !asked
+            && !Thread::at(&self.home(&assistant.id).thread()).messages().iter().any(|said| said.text.contains(why))
+        {
+            self.note(assistant, &format!("{why} {TRY_AGAIN}"), now);
+        }
+        may.map_err(|why| format!("{why} {TRY_AGAIN}"))
     }
 
     /// Runs what `request` asks for. Claude Code and Antigravity use their own servers, and put each
@@ -1831,6 +1874,8 @@ mod tests {
         carried: Mutex<bool>,
         /// The account each question was for.
         asked_of: Mutex<Vec<Who>>,
+        /// Why its agent mayn't run.
+        stopped: Mutex<Option<String>>,
     }
 
     impl FakeMail {
@@ -1844,6 +1889,7 @@ mod tests {
                 calls: Mutex::default(),
                 carried: Mutex::default(),
                 asked_of: Mutex::default(),
+                stopped: Mutex::default(),
             }
         }
 
@@ -1889,6 +1935,14 @@ mod tests {
 
         fn takes_a_model(&self, _: &Who, _: &str) -> bool {
             *self.carried.lock().expect("carried")
+        }
+
+        fn may_run(&self, _: &Who, _: bool) -> Result<(), String> {
+            self.stopped.lock().expect("stopped").clone().map_or(Ok(()), Err)
+        }
+
+        fn stopped(&self, _: &Who) -> Option<String> {
+            self.stopped.lock().expect("stopped").clone()
         }
     }
 
@@ -2488,6 +2542,29 @@ done
     fn ask(world: &World, text: &str, now: i64) {
         let message = world.service.say(&world.assistant.id, text, None, now).expect("said");
         world.service.answer(&world.assistant.id, &message, now);
+    }
+
+    #[test]
+    fn an_agent_no_assistant_may_run_on_isnt_started_and_the_person_is_told_once() {
+        let world = world(Agent::Antigravity);
+        *world.mail.stopped.lock().expect("stopped") = Some("It didn't refuse its own tools.".to_owned());
+        ask(&world, "Anything new?", 100);
+        let said = texts(&world);
+        let why = "Antigravity couldn't answer: It didn't refuse its own tools. Try again in Connections, or choose \
+                   another agent.";
+        assert_eq!(said.last().map(|(from, text)| (*from, text.as_str())), Some((From::Akyba, why)));
+        for kind in [RunKind::Triage, RunKind::Digest, RunKind::Task] {
+            assert!(world.service.turn(&world.assistant, kind, "Now.", None, 200).error.is_some());
+        }
+        assert_eq!(texts(&world), said, "its own work says nothing it was told already");
+        let listed = world.service.connections_now(&world.assistant.id).expect("listed");
+        assert_eq!(listed.stopped.as_deref(), Some("It didn't refuse its own tools."));
+        assert!(runs(&world).is_empty(), "never started: {:?}", runs(&world));
+
+        *world.mail.stopped.lock().expect("stopped") = None;
+        assert_eq!(world.service.try_again(&world.assistant.id), Ok(()));
+        ask(&world, "And now?", 300);
+        assert_eq!(runs(&world).len(), 1);
     }
 
     #[test]

@@ -535,7 +535,7 @@ fn antigravity(
             // Its own tools (a command, a page) are never an assistant's.
             let answer = match antigravity_call(call).filter(|_| call["name"] == "call_mcp_tool") {
                 Some((server, tool, arguments)) => decide(&Ask { server: Some(server), tool, arguments }),
-                None => Answer::Deny("An assistant has only its servers.".to_owned()),
+                None => Answer::Deny(super::engine::REFUSED.to_owned()),
             };
             // Once, never for the session or for good.
             let kind = if let Answer::Deny(why) = &answer {

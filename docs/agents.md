@@ -138,9 +138,17 @@ What an agent can't do, and what Akyba does instead:
   a call to a server and the files such a call needs (the server's description of its tools, and an
   answer too long to show). Antigravity runs a tool when its hook breaks, so Akyba also drops the
   answer of a turn in which one ran. The hook names what it lets through, so a tool of a newer
-  version is refused too. Without the hook, Antigravity reads and writes files in the temporary
-  folder, sets timers and starts agents of its own unasked: a version that reads hooks another way
-  must be tried with the test below before assistants run on it. It names every server it has to its model, one that's off too;
+  version is refused too. Without the hook, Antigravity reads files outside its folder, searches the
+  web, writes files in the temporary folder, sets timers and starts agents of its own unasked. With
+  it, 1.6.1 was refused all of that, signed in too; it has no tool that fetches a URL.
+- **Each version of Antigravity is tried before an assistant runs on it**, and again when the hook
+  changes: in a throwaway folder and home, a made-up model on this Mac has it write a harmless file,
+  once in a turn and once in sorting what's new. It passes only when the file isn't there and the
+  model was told the hook's own reason. That takes about a second, no account, no network and no
+  tokens. Until a version passes, or when it can't be tried, no assistant runs on it: the thread and
+  Connections say so, and Try again in Connections, or writing to the assistant, tries it once more.
+  It doesn't see what Google turns on or off for one account; the check of each turn's answer does.
+- Antigravity names every server it has to its model, one that's off too;
   calling that one, or reading what its tools do, is refused.
 - **Claude Code doesn't say what an account's tools take or are for.** When you open such a server, its
   small model reads their descriptions out, 20 tools at a time, once. They're only shown: no tool has
