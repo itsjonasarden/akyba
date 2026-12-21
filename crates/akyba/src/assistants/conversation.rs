@@ -241,12 +241,8 @@ impl Conversation {
             cx.notify();
             return;
         }
-        let text = (act == Act::Edit)
-            .then(|| self.editing.as_ref().map(|(_, field)| field.read(cx).value().to_string()))
-            .flatten();
-        if act == Act::Edit {
-            self.editing = None;
-        }
+        let editing = if act == Act::Edit { self.editing.take() } else { None };
+        let text = editing.as_ref().map(|(_, field)| field.read(cx).value().to_string());
         self.failed = None;
         self.pressed.push(card);
         let view = cx.weak_entity();
@@ -260,6 +256,8 @@ impl Conversation {
                     this.pressed.retain(|pressed| *pressed != card);
                     if let Err(why) = outcome {
                         this.failed = Some(why);
+                        // Nothing went: the words as you changed them are still there.
+                        this.editing = this.editing.take().or(editing);
                     }
                     this.load(cx);
                     cx.notify();

@@ -108,7 +108,14 @@ pub enum CardState {
 #[serde(untagged)]
 enum Line {
     Message(Message),
-    State { card: u64, state: CardState, at: i64 },
+    State {
+        card: u64,
+        state: CardState,
+        at: i64,
+        /// The card as it was sent, when the person changed it first.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sent: Option<Card>,
+    },
 }
 
 /// The thread in `path`.
@@ -129,9 +136,12 @@ impl Thread {
         for line in read_lines::<Line>(&self.path) {
             match line {
                 Line::Message(message) => messages.push(message),
-                Line::State { card, state, .. } => {
+                Line::State { card, state, sent, .. } => {
                     if let Some(message) = messages.iter_mut().rev().find(|message| message.id == card) {
                         message.state = Some(state);
+                        if sent.is_some() {
+                            message.card = sent;
+                        }
                     }
                 }
             }
@@ -162,7 +172,16 @@ impl Thread {
     /// # Errors
     /// When the thread can't be written.
     pub fn mark(&self, card: u64, state: CardState, at: i64) -> std::io::Result<()> {
-        append_line(&self.path, &Line::State { card, state, at })
+        self.mark_sent(card, state, None, at)
+    }
+
+    /// Notes a card's new state, and the card as it was `sent` when the person changed it first, so
+    /// every device shows the words that went.
+    ///
+    /// # Errors
+    /// When the thread can't be written.
+    pub fn mark_sent(&self, card: u64, state: CardState, sent: Option<Card>, at: i64) -> std::io::Result<()> {
+        append_line(&self.path, &Line::State { card, state, at, sent })
     }
 
     /// A page of the thread, newest last: up to `most` messages before `before` (or the newest),
@@ -206,6 +225,10 @@ mod tests {
             news.iter().map(|message| (message.id, message.state)).collect::<Vec<_>>(),
             [(2, Some(CardState::Sent)), (3, None)]
         );
+        // Sent with other words: whoever follows hears the card again, as it went.
+        let edited = Card::Draft { action: 1, to: "Sam".into(), text: "On it today.".into() };
+        thread.mark_sent(2, CardState::Sent, Some(edited.clone()), 4).expect("marked");
+        assert_eq!(super::news(&before, &thread.messages())[0].card, Some(edited));
         // A newer Mac's card this one doesn't know.
         let newer =
             serde_json::json!({"id": 4, "at": 5, "from": "assistant", "text": "Look", "card": {"kind": "chart"}});

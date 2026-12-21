@@ -652,7 +652,7 @@ text}`: a reminder was set, in `akyba`'s words, with `undo` until it's `sent` or
 - `state` is where its buttons left it: `sent`, `dropped`, `allowed`, `denied`, `expired`,
   `undone`, `later` or `failed`. None means they still wait.
 - `act` is `send`, `edit` (with the draft's new `text`), `drop`, `allow`, `deny`, `undo` or
-  `later`; `card` is the message's id.
+  `later`; `card` is the message's id. After `edit` the card has the words that were sent.
 
 With `follow` (and no `before`), what's new in the thread comes as `assistant_message`
 `{assistant, message}`, a message new or one whose card changed, which replaces the one with its id,

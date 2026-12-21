@@ -1510,29 +1510,39 @@ impl Service {
     /// Makes a held call exactly as recorded (after the person's edit, if any), once: Akyba has the
     /// agent make it, so no model is asked again.
     fn make(&self, assistant: &Assistant, card: u64, action: u64, edit: Option<&str>, now: i64) -> Result<(), String> {
-        let held = self.with_files(&assistant.id, |home| {
+        let (held, sent) = self.with_files(&assistant.id, |home| {
             let mut actions = policy::load_actions(&home.actions());
             let found = actions.iter_mut().find(|found| found.id == action).ok_or("That action is gone.")?;
             if found.state != ActionState::Waiting {
                 return Err("That action was already answered.".to_owned());
             }
+            let mut sent = None;
             if let Some(edit) = edit {
-                let old = match Thread::at(&home.thread())
-                    .messages()
-                    .into_iter()
-                    .find(|message| message.id == card)
-                    .and_then(|message| message.card)
-                {
-                    Some(Card::Draft { text, .. }) => text,
-                    _ => String::new(),
+                let messages = Thread::at(&home.thread()).messages();
+                let shown = messages.into_iter().find(|message| message.id == card).and_then(|message| message.card);
+                let old = match &shown {
+                    Some(Card::Draft { text, .. }) => text.as_str(),
+                    _ => "",
                 };
-                found.arguments = edited(&found.arguments, &old, edit);
+                let arguments = edited(&found.arguments, old, edit);
+                // The call never held the words as shown: sending it would send the old ones.
+                if arguments == found.arguments && edit.trim() != old.trim() {
+                    return Err("Your words couldn't be put in what it would send, so nothing was sent.".to_owned());
+                }
+                sent = shown.map(|shown| match shown {
+                    Card::Draft { action, to, .. } => Card::Draft { action, to, text: edit.to_owned() },
+                    Card::Approval { action, server, tool, read_only, .. } => {
+                        Card::Approval { action, server, tool, arguments: arguments.clone(), read_only }
+                    }
+                    other => other,
+                });
+                found.arguments = arguments;
             }
             // Marked before the call, so a second press while it runs can't make it twice.
             found.state = ActionState::Done;
             let held = found.clone();
             policy::save_actions(&home.actions(), &actions).map_err(|error| error.to_string())?;
-            Ok(held)
+            Ok((held, sent))
         })?;
         let who = self.who(assistant);
         // Turned off, or handed to another agent, since it was held.
@@ -1567,7 +1577,7 @@ impl Service {
             }
             policy::save_actions(&home.actions(), &actions).map_err(|error| error.to_string())?;
             let thread = Thread::at(&home.thread());
-            thread.mark(card, card_state, now).map_err(|error| error.to_string())?;
+            thread.mark_sent(card, card_state, sent, now).map_err(|error| error.to_string())?;
             thread.say(From::Akyba, &words, None, Some(card), now).map_err(|error| error.to_string())
         })?;
         self.emit(Event::Said { assistant: assistant.id.clone(), message: said.id });
@@ -2497,6 +2507,30 @@ done
         let calls = world.mail.calls.lock().expect("calls").clone();
         assert_eq!(calls.len(), 1, "the dropped one isn't sent");
         assert_eq!(calls[0].2, json!({"to": "sam@example.com", "body": "On it, fixing ABC-123 now."}));
+        // Each card shows what went, and the dropped one what it would have sent.
+        let words = |card: u64| {
+            let (thread, _) = world.service.thread(&id, None, 10);
+            let message = thread.into_iter().find(|message| message.id == card).expect("the card");
+            let Some(Card::Draft { to, text, .. }) = message.card else { panic!("a draft") };
+            (to, text, message.state)
+        };
+        assert_eq!(words(cards[0]), ("Sam".into(), "On it, fixing ABC-123 now.".into(), Some(CardState::Sent)));
+        assert_eq!(words(cards[1]), ("Sam".into(), "Later.".into(), Some(CardState::Dropped)));
+    }
+
+    #[test]
+    fn an_edit_that_would_not_reach_the_call_sends_nothing() {
+        let world = world(Agent::Codex);
+        let id = world.assistant.id.clone();
+        let run = running(&world, None);
+        // The words shown aren't the ones in the call.
+        let draft = json!({"name": "akyba__draft", "arguments": {"tool": "mail__send_reply", "to": "Sam", "text": "On it.", "arguments": {"to": "sam@example.com", "body": "On it. Sent for you"}}});
+        world.service.tool_call(&id, &run, "tools/call", &draft, 1);
+        let card = world.service.thread(&id, None, 10).0.last().expect("a card").id;
+        assert!(world.service.act(&id, card, Act::Edit, Some("Not today."), 2).is_err());
+        assert!(world.mail.calls.lock().expect("calls").is_empty(), "nothing is sent");
+        assert_eq!(world.service.thread(&id, None, 10).0.last().expect("a card").state, None, "it still waits");
+        world.service.act(&id, card, Act::Drop, None, 3).expect("and can be dropped");
     }
 
     #[test]

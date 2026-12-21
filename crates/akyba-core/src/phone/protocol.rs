@@ -1344,6 +1344,24 @@ mod tests {
     }
 
     #[test]
+    fn a_draft_sent_after_an_edit_comes_again_with_the_words_that_went() {
+        use crate::assistants::thread::{Card, CardState, From, Thread, news};
+        let sent = |message: &ToPhone| serde_json::to_string(message).expect("json");
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let thread = Thread::at(&dir.path().join("thread.jsonl"));
+        let card = |text: &str| Card::Draft { action: 1, to: "Sam".into(), text: text.into() };
+        thread.say(From::Assistant, "A draft to Sam", Some(card("On it.")), None, 5).expect("said");
+        let before = thread.messages();
+        thread.mark_sent(1, CardState::Sent, Some(card("On it today.")), 6).expect("marked");
+        let mut news = news(&before, &thread.messages());
+        let message = news.pop().expect("the card changed");
+        assert_eq!(
+            sent(&ToPhone::AssistantMessage { assistant: "asst-1".into(), message }),
+            r#"{"type":"assistant_message","assistant":"asst-1","message":{"id":1,"at":5,"from":"assistant","text":"A draft to Sam","card":{"kind":"draft","action":1,"to":"Sam","text":"On it today."},"state":"sent"}}"#
+        );
+    }
+
+    #[test]
     fn assistants_go_both_ways() {
         use crate::assistants::learning::{Change, Fact, Kind, Rule};
         use crate::assistants::service::{Act, Row};
