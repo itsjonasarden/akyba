@@ -338,17 +338,23 @@ struct MarkdownText: View {
     var opensFiles = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.row) {
+        VStack(alignment: .leading, spacing: Spacing.edge) {
             ForEach(Array(Self.runs(Self.blocks(text)).enumerated()), id: \.offset) { _, run in
-                // A list's items sit closer to each other than paragraphs do.
+                // A list's items sit a little closer to each other than paragraphs do.
                 let widest = Self.widestMarker(run)
-                VStack(alignment: .leading, spacing: Spacing.chip) {
+                VStack(alignment: .leading, spacing: Constants.betweenItems) {
                     ForEach(Array(run.enumerated()), id: \.offset) { _, block in view(block, widest: widest) }
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .textSelection(.enabled)
+    }
+
+    private enum Constants {
+        /// Between a list's items: half as much again as a wrapped line leaves to the next (9), so an
+        /// item's own lines are closer together than two items are.
+        static let betweenItems: CGFloat = 14
     }
 
     enum Block: Equatable {
