@@ -2,8 +2,8 @@
 //! window's bottom right in its persona's picture for what it's doing now. It can be carried
 //! anywhere in the window: picked up as the pointer leaves with it, carried while it moves, set
 //! down where it's let go, and it stays there from then on, across launches. A click without
-//! carrying it opens its menu: the other assistants to stand there instead, its place in
-//! Assistants, and the way back to the corner.
+//! carrying it opens its menu: its conversation, the other assistants to stand there instead, its
+//! place in Assistants, and the way back to the corner.
 
 use std::time::Duration;
 
@@ -198,7 +198,17 @@ impl Corner {
                 .child(chrome::icon(icon_name, icon::MD, theme::color(color::INK_MUTED)))
                 .child(chrome::row_words(div().flex_1()).child(words))
         };
-        let mut list = chrome::menu_list().child(chrome::menu_label("Assistants"));
+        // Its conversation first: what a click on it is most often for.
+        let talk = row.id.clone();
+        let mut list = chrome::menu_list()
+            .child(line("assistant-corner-talk", "message-square", "Open the conversation").on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.menu = false;
+                    super::window::open(Some(talk.clone()), window, cx);
+                },
+            )))
+            .child(chrome::menu_separator())
+            .child(chrome::menu_label("Assistants"));
         for (index, other) in rows.iter().enumerate() {
             let (picked, id) = (other.id == row.id, other.id.clone());
             list = list.child(
@@ -226,7 +236,7 @@ impl Corner {
             line("assistant-corner-open", "external-link", "Show in Assistants").on_click(cx.listener(
                 move |this, _, window, cx| {
                     this.menu = false;
-                    super::window::open(Some(open.clone()), window, cx);
+                    super::window::open_on(Some(open.clone()), super::window::Page::Settings, window, cx);
                 },
             )),
         );

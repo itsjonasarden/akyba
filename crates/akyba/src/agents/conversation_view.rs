@@ -1274,55 +1274,76 @@ impl ConversationView {
                 .tooltip(chrome::tip("Stop the agent"))
                 .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
         } else {
-            div()
-                .id("send")
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(len(chrome::CONTROL_HEIGHT))
-                .rounded(theme::corner(radius::RADIUS_SM))
-                .when(written, |button| button.cursor_pointer().hover(|style| style.bg(theme::fill_hover())))
-                .child(chrome::icon(
-                    "return",
-                    icon::MD,
-                    theme::color(if written { color::BLUE } else { color::INK_FAINT }),
-                ))
-                .tooltip(chrome::tip("Send"))
-                .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
+            send_button(written).on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
         };
-        let row = div()
-            .flex()
-            .items_center()
-            .gap(len(space::SPACE_1))
-            .p(len(space::SPACE_1))
-            .child(
-                chrome::icon_button("attach", "paperclip", true)
-                    .tooltip(chrome::tip("Attach files"))
-                    .on_click(cx.listener(|_, _, window, cx| Self::attach(window, cx))),
-            )
-            // As tall as the buttons beside it, its line in their middle; more lines grow it.
-            .child(
-                div().flex_1().min_w_0().flex().items_center().min_h(len(chrome::CONTROL_HEIGHT)).child(
-                    // The smallest size has no padding of its own: the row's insets place the words.
-                    Textarea::new(&self.composer)
-                        .with_size(gpui_kit::component::Size::XSmall)
-                        .appearance(false)
-                        .bordered(false)
-                        .p_0()
-                        .text_scale(text::BODY)
-                        .line_height(px(text::BODY.line_height)),
-                ),
-            )
-            .child(action);
-        // No padding of the panel's own (it has some only at the top): the row's insets are the same
-        // all round, so the words sit in the middle.
-        chrome::panel().p_0().h_auto().flex_none().flex().flex_col().children(attached).child(row).into_any_element()
+        let attach = chrome::icon_button("attach", "paperclip", true)
+            .tooltip(chrome::tip("Attach files"))
+            .on_click(cx.listener(|_, _, window, cx| Self::attach(window, cx)));
+        message_box(
+            attached.map(IntoElement::into_any_element),
+            Some(attach.into_any_element()),
+            &self.composer,
+            action,
+        )
     }
+}
+
+/// The message box's send button: faint until there's something to send.
+pub fn send_button(written: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id("send")
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(len(chrome::CONTROL_HEIGHT))
+        .rounded(theme::corner(radius::RADIUS_SM))
+        .when(written, |button| button.cursor_pointer().hover(|style| style.bg(theme::fill_hover())))
+        .child(chrome::icon("return", icon::MD, theme::color(if written { color::BLUE } else { color::INK_FAINT })))
+        .tooltip(chrome::tip("Send"))
+}
+
+/// The message box under a conversation: what goes with the message above it (`above`), then a
+/// button before the words (`leading`), the words, and `action` (send, or stop).
+pub fn message_box(
+    above: Option<AnyElement>,
+    leading: Option<AnyElement>,
+    composer: &Entity<TextareaState>,
+    action: impl IntoElement,
+) -> AnyElement {
+    let row = div()
+        .flex()
+        .items_center()
+        .gap(len(space::SPACE_1))
+        .p(len(space::SPACE_1))
+        .children(leading)
+        // As tall as the buttons beside it, its line in their middle; more lines grow it.
+        .child(
+            div().flex_1().min_w_0().flex().items_center().min_h(len(chrome::CONTROL_HEIGHT)).child(
+                // The smallest size has no padding of its own: the row's insets place the words.
+                Textarea::new(composer)
+                    .with_size(gpui_kit::component::Size::XSmall)
+                    .appearance(false)
+                    .bordered(false)
+                    .p_0()
+                    .text_scale(text::BODY)
+                    .line_height(px(text::BODY.line_height)),
+            ),
+        )
+        .child(action);
+    // No padding of the panel's own (it has some only at the top): the row's insets are the same
+    // all round, so the words sit in the middle.
+    chrome::panel().p_0().h_auto().flex_none().flex().flex_col().children(above).child(row).into_any_element()
 }
 
 /// What you wrote, on the pressed tone, to the right, with the pictures you gave under it.
 fn you_turn(turn: &Turn, pictures: Option<AnyElement>) -> AnyElement {
+    you_said(&turn.text, pictures)
+}
+
+/// Words you wrote in a conversation, an agent's or an assistant's: on the pressed tone, to the
+/// right, with `pictures` under them.
+pub fn you_said(text: &str, pictures: Option<AnyElement>) -> AnyElement {
     div()
         .flex()
         .justify_end()
@@ -1340,7 +1361,7 @@ fn you_turn(turn: &Turn, pictures: Option<AnyElement>) -> AnyElement {
                 .bg(theme::tone(tone::PRESSED))
                 .text_scale(text::BODY)
                 .text_color(theme::color(color::INK))
-                .when(!turn.text.is_empty(), |bubble| bubble.child(turn.text.clone()))
+                .when(!text.is_empty(), |bubble| bubble.child(text.to_owned()))
                 .children(pictures),
         )
         .into_any_element()
@@ -1348,23 +1369,26 @@ fn you_turn(turn: &Turn, pictures: Option<AnyElement>) -> AnyElement {
 
 /// The agent's answer, in Markdown, selectable.
 fn answer(turn: &Turn) -> AnyElement {
-    gpui_kit::component::text::TextView::markdown(
-        gpui_kit::ElementId::Name(format!("answer-{}", turn.id).into()),
-        turn.text.clone(),
-    )
-    .selectable(true)
-    // A code block's padding is the same all round; its language sits in the corner, inside it,
-    // rather than on a row of its own.
-    .style(
-        gpui_kit::component::text::TextViewStyle::default()
-            .code_block(gpui_kit::StyleRefinement::default().p(len(space::SPACE_3))),
-    )
-    .code_block_actions(|block, _, _| {
-        div().text_scale(text::META).text_color(theme::color(color::INK_FAINT)).children(block.lang())
-    })
-    .text_scale(text::BODY)
-    .text_color(theme::color(color::INK_BODY))
-    .into_any_element()
+    markdown(format!("answer-{}", turn.id), turn.text.clone())
+}
+
+/// An answer in a conversation, an agent's or an assistant's: Markdown, selectable; `id` is unique
+/// in the conversation.
+pub fn markdown(id: String, text: String) -> AnyElement {
+    gpui_kit::component::text::TextView::markdown(gpui_kit::ElementId::Name(id.into()), text)
+        .selectable(true)
+        // A code block's padding is the same all round; its language sits in the corner, inside it,
+        // rather than on a row of its own.
+        .style(
+            gpui_kit::component::text::TextViewStyle::default()
+                .code_block(gpui_kit::StyleRefinement::default().p(len(space::SPACE_3))),
+        )
+        .code_block_actions(|block, _, _| {
+            div().text_scale(text::META).text_color(theme::color(color::INK_FAINT)).children(block.lang())
+        })
+        .text_scale(text::BODY)
+        .text_color(theme::color(color::INK_BODY))
+        .into_any_element()
 }
 
 /// How tall the agent's screen shows in place: its lines down to the last with something on it, and

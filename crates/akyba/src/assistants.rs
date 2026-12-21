@@ -6,12 +6,14 @@
 //! (`phone/assistants.rs`). Its window is [`window`], and the one shown stands in the main window's
 //! corner ([`corner`]).
 
+pub mod conversation;
 pub mod corner;
 pub mod http;
+pub mod learned;
 pub mod sprites;
 pub mod window;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -22,10 +24,13 @@ use akyba_core::assistants::Assistant;
 use akyba_core::assistants::bundle::{Arriving, Part};
 use akyba_core::assistants::catalogue::{self, Places, Server, Transport};
 use akyba_core::assistants::connections::{self, Vault};
+use akyba_core::assistants::engine::Usage;
+use akyba_core::assistants::learning::{Change, Fact, Rule};
 use akyba_core::assistants::mcp::{self, Connection, Pool};
 use akyba_core::assistants::oauth::Client;
 use akyba_core::assistants::policy::Tool;
-use akyba_core::assistants::service::{Event, Row, Service, Setup};
+use akyba_core::assistants::service::{Act, Event, Row, Service, Setup};
+use akyba_core::assistants::thread::Message;
 use gpui_kit::{App, AppContext as _, Global, Task};
 
 /// How often each assistant's due work runs.
@@ -375,6 +380,66 @@ pub fn read(id: &str, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// The newest `most` messages of an assistant's thread, read off the main thread, and whether
+/// there are older ones.
+pub fn thread(id: &str, most: usize, cx: &App) -> Task<(Vec<Message>, bool)> {
+    let Some(service) = service(cx) else { return Task::ready((Vec::new(), false)) };
+    let id = id.to_owned();
+    cx.background_spawn(async move { service.thread(&id, None, most) })
+}
+
+/// The person presses a card's button (`text`: a draft's words as they edited them); `done` hears
+/// how it went. A thread of its own: sending a reply waits on its server.
+pub fn act(
+    id: &str,
+    card: u64,
+    act: Act,
+    text: Option<String>,
+    done: impl FnOnce(Result<(), String>, &mut App) + 'static,
+    cx: &mut App,
+) {
+    let Some(service) = service(cx) else { return done(Err("Assistants aren't running.".to_owned()), cx) };
+    let id = id.to_owned();
+    let (tell, told) = async_channel::bounded(1);
+    let _ = std::thread::Builder::new().name("akyba-assistant-act".into()).spawn(move || {
+        let _ = tell.send_blocking(service.act(&id, card, act, text.as_deref(), now()));
+    });
+    cx.spawn(async move |cx| {
+        let outcome = told.recv().await.unwrap_or_else(|_| Err("That didn't finish.".to_owned()));
+        cx.update(|cx| {
+            refresh(cx);
+            done(outcome, cx);
+        });
+    })
+    .detach();
+}
+
+/// What an assistant learned, its rules and what it remembers, read off the main thread.
+pub fn learned(id: &str, cx: &App) -> Task<(Vec<Rule>, Vec<Fact>)> {
+    let Some(service) = service(cx) else { return Task::ready((Vec::new(), Vec::new())) };
+    let id = id.to_owned();
+    cx.background_spawn(async move { service.learned(&id) })
+}
+
+/// Changes a rule or a fact it learned, and answers what it learned after.
+pub fn change_learned(id: &str, rule: &str, change: Change, cx: &App) -> Task<(Vec<Rule>, Vec<Fact>)> {
+    let Some(service) = service(cx) else { return Task::ready((Vec::new(), Vec::new())) };
+    let (id, rule) = (id.to_owned(), rule.to_owned());
+    cx.background_spawn(async move {
+        if let Err(error) = service.change_learned(&id, &rule, &change) {
+            eprintln!("Assistants: couldn't change what one learned: {error}");
+        }
+        service.learned(&id)
+    })
+}
+
+/// What an assistant's runs used since `since` (Unix seconds), by kind of run.
+pub fn usage(id: &str, since: i64, cx: &App) -> Task<BTreeMap<String, Usage>> {
+    let Some(service) = service(cx) else { return Task::ready(BTreeMap::new()) };
+    let id = id.to_owned();
+    cx.background_spawn(async move { service.usage(&id, since) })
 }
 
 /// How long the other Mac has to say an assistant arrived.

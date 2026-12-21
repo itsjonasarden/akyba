@@ -60,8 +60,10 @@ enum Selected {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
+    Conversation,
     Settings,
     Connections,
+    Learned,
 }
 
 /// The picked assistant's settings that aren't typed.
@@ -128,11 +130,14 @@ pub struct AssistantsView {
     new_source: NewSource,
     list_scroll: gpui_kit::ScrollHandle,
     detail_scroll: gpui_kit::ScrollHandle,
+    /// The picked assistant's conversation and what it learned, made when their tab is first shown.
+    conversation: Option<Entity<super::conversation::Conversation>>,
+    learned: Option<Entity<super::learned::Learned>>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl AssistantsView {
-    fn new(picked: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(picked: Option<String>, page: Page, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let field = |window: &mut Window, cx: &mut Context<Self>, value: &str, placeholder: &str| {
             let (value, placeholder) = (value.to_owned(), placeholder.to_owned());
             cx.new(|cx| InputState::new(window, cx).default_value(value).placeholder(placeholder))
@@ -170,10 +175,14 @@ impl AssistantsView {
         subscriptions.push(cx.observe_global_in::<super::Shown>(window, Self::keep_pick));
         let mut view = Self {
             selected: None,
-            tab: if std::env::var("AKYBA_ASSISTANT_TAB").as_deref() == Ok("connections") {
-                Tab::Connections
-            } else {
-                Tab::Settings
+            // A spike opens on a tab of its choice (`AKYBA_ASSISTANT_TAB`).
+            tab: match std::env::var("AKYBA_ASSISTANT_TAB").as_deref() {
+                Ok("settings") => Tab::Settings,
+                Ok("connections") => Tab::Connections,
+                Ok("learned") => Tab::Learned,
+                Ok("conversation") => Tab::Conversation,
+                _ if page == Page::Settings => Tab::Settings,
+                _ => Tab::Conversation,
             },
             search,
             name,
@@ -196,6 +205,8 @@ impl AssistantsView {
             new_source: NewSource { every: LOOKS[0], ..NewSource::default() },
             list_scroll: gpui_kit::ScrollHandle::new(),
             detail_scroll: gpui_kit::ScrollHandle::new(),
+            conversation: None,
+            learned: None,
             _subscriptions: subscriptions,
         };
         Self::load_models(cx);
@@ -374,7 +385,27 @@ impl AssistantsView {
         self.problem = None;
         self.menu = false;
         self.new_source = NewSource { every: LOOKS[0], ..NewSource::default() };
+        self.show_tab(window, cx);
         cx.notify();
+    }
+
+    /// Makes the picked assistant's conversation, or what it learned, when its tab shows and it
+    /// isn't made for this one yet.
+    fn show_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(assistant) = self.picked(cx) else { return };
+        match self.tab {
+            Tab::Conversation
+                if self.conversation.as_ref().is_none_or(|view| view.read(cx).assistant() != assistant.id) =>
+            {
+                let (id, name) = (assistant.id.clone(), assistant.name.clone());
+                self.conversation = Some(cx.new(|cx| super::conversation::Conversation::new(id, name, window, cx)));
+            }
+            Tab::Learned if self.learned.as_ref().is_none_or(|view| view.read(cx).assistant() != assistant.id) => {
+                let id = assistant.id.clone();
+                self.learned = Some(cx.new(|cx| super::learned::Learned::new(id, cx)));
+            }
+            _ => {}
+        }
     }
 
     /// Asks a server for its tools, once.
@@ -698,16 +729,19 @@ impl AssistantsView {
     fn render_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
         let tab = |id: &'static str, words: &'static str, which: Tab, cx: &mut Context<Self>| {
             chrome::tab(id, self.tab == which).px(len(space::SPACE_4)).child(words).on_click(cx.listener(
-                move |this, _, _, cx| {
+                move |this, _, window, cx| {
                     this.tab = which;
+                    this.show_tab(window, cx);
                     cx.notify();
                 },
             ))
         };
         chrome::tab_row()
             .pb(len(space::SPACE_3))
+            .child(tab("assistant-tab-conversation", "Conversation", Tab::Conversation, cx))
             .child(tab("assistant-tab-settings", "Settings", Tab::Settings, cx))
             .child(tab("assistant-tab-connections", "Connections", Tab::Connections, cx))
+            .child(tab("assistant-tab-learned", "What it learned", Tab::Learned, cx))
             .into_any_element()
     }
 
@@ -717,8 +751,27 @@ impl AssistantsView {
         let assistant = self.picked(cx);
         let header = self.render_header(assistant.as_ref(), cx);
         let tabs = assistant.is_some().then(|| self.render_tabs(cx));
+        // The conversation scrolls by itself, its message box kept at the foot.
+        if assistant.is_some()
+            && self.tab == Tab::Conversation
+            && let Some(conversation) = &self.conversation
+        {
+            return div()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(header)
+                .children(tabs)
+                .child(div().flex_1().min_h_0().child(conversation.clone()))
+                .into_any_element();
+        }
         let body = match (&assistant, self.tab) {
             (Some(assistant), Tab::Connections) => self.render_connections(assistant, cx),
+            (Some(_), Tab::Learned) => {
+                self.learned.clone().map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
+            }
             _ => self.render_settings(draft, window, cx),
         };
         let mut detail = div()
@@ -1446,7 +1499,7 @@ fn quiet_words(words: &'static str) -> gpui_kit::Div {
 }
 
 /// A switch's id, which must live as long as the app: one per server, made once.
-fn leak(id: String) -> &'static str {
+pub fn leak(id: String) -> &'static str {
     use std::sync::Mutex;
     static MADE: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
     let mut made = MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1460,7 +1513,7 @@ fn leak(id: String) -> &'static str {
 
 /// A setting, as Automations draws its: its title and line on the left, its control on the right,
 /// or under them when `wide`.
-fn slab(title: &'static str, detail: Option<String>, control: AnyElement, wide: bool) -> AnyElement {
+pub fn slab(title: &'static str, detail: Option<String>, control: AnyElement, wide: bool) -> AnyElement {
     if wide {
         chrome::slab(false)
             .flex()
@@ -1474,7 +1527,7 @@ fn slab(title: &'static str, detail: Option<String>, control: AnyElement, wide: 
     }
 }
 
-fn slab_owned(title: String, detail: Option<String>, control: AnyElement) -> AnyElement {
+pub fn slab_owned(title: String, detail: Option<String>, control: AnyElement) -> AnyElement {
     chrome::slab(false)
         .flex()
         .items_center()
@@ -1517,10 +1570,22 @@ fn slab_title(title: String, detail: Option<String>) -> gpui_kit::Div {
         }))
 }
 
-/// Opens Assistants, on `picked` when it's given.
+/// Which of an assistant's tabs Assistants opens on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Conversation,
+    Settings,
+}
+
+/// Opens Assistants, on `picked`'s conversation when it's given.
 pub fn open(picked: Option<String>, window: &mut Window, cx: &mut App) {
+    open_on(picked, Page::Conversation, window, cx);
+}
+
+/// Opens Assistants on `picked` (or the first), at `page`.
+pub fn open_on(picked: Option<String>, page: Page, window: &mut Window, cx: &mut App) {
     super::refresh(cx);
-    let view = cx.new(|cx| AssistantsView::new(picked, window, cx));
+    let view = cx.new(|cx| AssistantsView::new(picked, page, window, cx));
     let search = view.read(cx).search.clone();
     chrome::open_dialog_at(&search, window, cx, move |dialog, _, _| {
         chrome::dialog(dialog, "Assistants", akyba_design::size::DIALOG_LARGE, view.clone())
