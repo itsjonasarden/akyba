@@ -500,8 +500,8 @@ struct SectionLabel: View {
     }
 }
 
-/// A screen with one thing to say, as the playground's empty screen: a picture, the headline in
-/// Light, a line in the second grey, and what to do, everything 16 apart.
+/// A screen with one thing to say, as the playground's empty screen: a picture, the
+/// headline, a line in the second grey, and what to do, everything 16 apart.
 struct Message<Actions: View>: View {
     @Environment(\.theme) private var theme
     var icon: String?

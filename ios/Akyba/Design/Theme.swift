@@ -21,15 +21,14 @@ enum Theme: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// Oxanium, the Mac's face, at a weight of the type scale, as the playground sets it: 300 for
-    /// headlines, 350 text, 400 controls, 450 names and key words, never above it. Medium, SemiBold
-    /// and Bold are only for Bold Text, which sets everything a step heavier.
+    /// Oxanium, the Mac's face, at a weight of the type scale: 300 light, 400 text and controls, 500
+    /// names, titles, key words and the primary action, never above it; 600 only for Bold Text, one
+    /// step up from 500.
     func fontName(weight: Int) -> String {
         switch weight {
-        case ..<325: "Oxanium-Light"
-        // Instances of Oxanium's variable font, as on the Mac: running text, and names.
-        case ..<375: "Oxanium-Text350"
+        case ..<350: "Oxanium-Light"
         case ..<425: "Oxanium-Regular"
+        // An instance of Oxanium's variable font, as on the Mac: buttons, a touch firmer than text.
         case ..<475: "Oxanium-Button450"
         case ..<550: "Oxanium-Medium"
         case ..<650: "Oxanium-SemiBold"
@@ -38,17 +37,16 @@ enum Theme: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// Running text.
-    var fontName: String { fontName(weight: 350) }
+    var fontName: String { fontName(weight: 400) }
     /// Key words, and bold in running text: a step over it that isn't heavy.
-    var strongFontName: String { fontName(weight: 450) }
+    var strongFontName: String { fontName(weight: 500) }
 
     /// Oxanium's letter spacing at `weight` and `size`, in ems, from design/tokens.json
     /// (`type.tracking`): measured to keep its letters as far apart, for their counters, at every
     /// weight; from 22 points up a headline's are 0.025em closer, as on the Mac.
     static func tracking(weight: Int, size: CGFloat) -> CGFloat {
         let spacing: CGFloat = switch weight {
-        case ..<325: 0.01
-        case ..<375: 0.005
+        case ..<350: 0.01
         case ..<425: 0
         case ..<475: -0.005
         case ..<550: -0.01
@@ -60,7 +58,7 @@ enum Theme: String, CaseIterable, Identifiable, Sendable {
     var monoFontName: String { "JetBrainsMonoRoman-Regular" }
 
     /// Every button's words, the primary one's too: its blue sets it apart, not its weight.
-    static let buttonWeight = 400
+    static let buttonWeight = 450
 }
 
 extension Palette {
@@ -180,22 +178,22 @@ extension EnvironmentValues {
 /// Akyba's type scale on the phone, as `phone.type` in design/tokens.json gives it, in Oxanium, the
 /// Mac's face. Each size follows Dynamic Type from the text style it sits on.
 enum TextStyle {
-    /// A screen's name: 19, at the text's weight, as the playground's title.
+    /// A screen's name: 19, medium.
     case title
-    /// A pane's or Mac's name in a row: 16, at 450.
+    /// A pane's or Mac's name in a row: 16, medium.
     case name
-    /// Running text: 15.
+    /// Running text, buttons' words: 15.
     case body
     /// Second lines, details: 13.
     case secondary
-    /// A group's label, in capitals: 12, at 450.
+    /// A group's label, in capitals: 12, medium.
     case label
-    /// A screen's one message: the Mac's headline, 26 in Light.
+    /// A screen's one message: 22, medium.
     case headline
 
     var size: CGFloat {
         switch self {
-        case .headline: 26
+        case .headline: 22
         case .title: 19
         case .name: 16
         case .body: 15
@@ -208,7 +206,7 @@ enum TextStyle {
     /// to Oxanium's x-height, wider for running text than for names and titles.
     var lineHeight: CGFloat {
         switch self {
-        case .headline: 32
+        case .headline: 28
         case .title: 24
         case .name: 20
         case .body: 24
@@ -219,9 +217,8 @@ enum TextStyle {
 
     var weight: Int {
         switch self {
-        case .headline: 300
-        case .name, .label: 450
-        case .title, .body, .secondary: 350
+        case .headline, .title, .name, .label: 500
+        case .body, .secondary: 400
         }
     }
 
@@ -251,7 +248,7 @@ private struct TextStyleModifier: ViewModifier {
     var weight: Int?
 
     func body(content: Content) -> some View {
-        let weight = self.weight ?? strong.map { $0 ? max(style.weight, 450) : 350 } ?? style.weight
+        let weight = self.weight ?? strong.map { $0 ? max(style.weight, 500) : 400 } ?? style.weight
         // Bold Text makes the face one weight heavier; custom fonts don't follow it by themselves.
         let name = theme.fontName(weight: legibility == .bold ? weight + 100 : weight)
         let font = UIFont(name: name, size: style.size)
