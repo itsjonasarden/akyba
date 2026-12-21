@@ -1912,7 +1912,8 @@ impl Render for SettingsView {
                 .pr(len(space::SPACE_5));
         let content =
             if searching { Self::render_found(content, rows, &query) } else { self.render_section(content, rows) };
-        let search = chrome::input(&self.search);
+        // The search field, with its magnifier, as every list's search is (app a bare field).
+        let search = chrome::search_field(&self.search);
         div()
             .flex()
             .w_full()
