@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// A guided tour over the real screen, as the Mac's: the rest dims, one part stays lit with a blue
-/// outline, and a card beside it says what it is. Each part marks itself with `tourStop(_:)`; the
+/// A guided tour over the real screen, as the Mac's: the rest dims, one part stays lit with an ink
+/// outline (blue means an agent works), and a card beside it says what it is. Each part marks itself with `tourStop(_:)`; the
 /// tour shows the stops that are on screen, in its own order, and skips the rest.
 struct TourStep: Identifiable {
     let id: String
@@ -77,7 +77,7 @@ private struct TourOverlay: View {
             .contentShape(Rectangle())
             .onTapGesture {}
             Rectangle()
-                .strokeBorder(theme.palette.blue.color, lineWidth: 1.5)
+                .strokeBorder(theme.palette.ink.color, lineWidth: 1.5)
                 .frame(width: lit.width, height: lit.height)
                 .offset(x: lit.minX, y: lit.minY)
                 .allowsHitTesting(false)
@@ -140,12 +140,12 @@ private struct TourOverlay: View {
         }
         .padding(Spacing.edge)
         .background(Rectangle().fill(theme.palette.surfaceRaised.color))
-        .overlay(Rectangle().strokeBorder(Color.tone(Line.control), lineWidth: 1))
+        .overlay(Rectangle().strokeBorder(theme.palette.ink.color, lineWidth: 1))
         .overlay(alignment: below ? .topLeading : .bottomLeading) {
             // The arrow, pointing at the lit part from the card's edge.
             Triangle(up: below)
                 .fill(theme.palette.surfaceRaised.color)
-                .overlay(Triangle(up: below).stroke(Color.tone(Line.control), lineWidth: 1))
+                .overlay(Triangle(up: below).stroke(theme.palette.ink.color, lineWidth: 1))
                 .frame(width: 14, height: 7)
                 .offset(x: min(max(x - 7, 0), width - 14), y: below ? -7 : 7)
         }
