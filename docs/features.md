@@ -228,11 +228,10 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   rules and what it remembers, each on or off, reworded or deleted, and what its runs used this
   week. Its ⋯ pauses, exports to a file (who it is and how it's set up, never its conversation,
   memory or sign-ins), or deletes it.
-- **Assistants on screen**: they stand side by side from the bottom right of the panes, clear of the
-  message box at each pane's foot, drawn in pixels, showing what each is doing: working, needs you, a
-  brief to read, caught up, paused, or asleep outside its hours. On screen, in an assistant's
-  Settings, says when: Always, When it has something, or Never; On screen under the Assistants
-  window's list has them all, and an assistant's menu its own. The one that stood in the corner
+- **Assistants on screen**: they stand side by side on the status bar, from the window's right edge, drawn in
+  pixels, showing what each is doing: working, needs you, a brief to read, caught up, paused, or asleep
+  outside its hours. On screen, in an assistant's Settings, says when: Always, When it has something, or
+  Never; On screen under the Assistants window's list has them all, and an assistant's menu its own. The one that stood in the corner
   before there was a choice stays, always; the others come when they have something.
   What one has for you shows by itself in a bubble under its portrait, up to three lines: a digest, news
   that couldn't wait, a reminder, an answer, a reply or call held for your yes. It never takes the keyboard; a click
@@ -248,9 +247,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   usable beside it, and several can be open, the one clicked in front. Its ⋯, or a right click on the
   assistant, opens it in Assistants or its settings, and says when it's on screen.
   Drag one anywhere in the window and it stays there from then on, its chat with it, beside any other
-  it's dropped on; Back to the corner, in its menu, undoes that. In a small window they stand in more
-  rows, a chat gets shorter, and with no room for all, those that need you stand first. With Reduce
-  motion on in macOS they stand still.
+  it's dropped on, and on the status bar when it's set down close to it; Back to the corner, in its menu,
+  undoes that. In a small window they stand in more rows, a chat gets shorter, and with no room for
+  all, those that need you stand first. With Reduce motion on in macOS they stand still.
 - **Several repositories**: with more than one in the window, New agent's repository chip (in its
   field, beside the group) picks the one the work starts in. A pane in a worktree lists the same
   work's worktrees in the window's other repositories in its ⋯.

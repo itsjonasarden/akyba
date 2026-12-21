@@ -1,5 +1,5 @@
 //! The assistants on screen: those that always stand there and those that have something for you
-//! ([`super::on_screen`]), side by side from the bottom right of the panes, each in its persona's
+//! ([`super::on_screen`]), side by side on the status bar from the window's right edge, each in its persona's
 //! picture for what it's doing now. One can be carried anywhere in the window: picked up as the
 //! pointer leaves with it, carried while it moves, set down where it's let go, and it stays there
 //! from then on, across launches. A click without carrying it opens its chat ([`super::chat`]), a
@@ -28,6 +28,7 @@ use super::conversation::Conversation;
 use super::pictures::{Pictures, Shows};
 use super::sprites::{self, Picture};
 use crate::chrome;
+use crate::shell::status_bar;
 
 /// How big an assistant stands, in points.
 pub const STANDS: f32 = 112.;
@@ -37,7 +38,7 @@ const CARRY_AFTER: f32 = 4.;
 const PICKUP: Duration = Duration::from_millis(420);
 const LAND: Duration = Duration::from_millis(600);
 /// How much of a pane's foot its message box takes, in either mode: a few lines of words, and the
-/// agent's own line under them in a terminal. The assistants stand clear of it by default.
+/// agent's own line under them in a terminal. Bubbles and chats stay clear of it.
 const FOOT: f32 = 96.; // off-scale: a message box's height, not a gap
 /// How many lines over and under the cursor's no bubble covers.
 const ROUND_CURSOR: usize = 3;
@@ -235,9 +236,17 @@ impl Corner {
             .collect();
         on.sort_by_key(|(_, kept, _)| kept.when != When::Always);
         let carried = self.press.as_ref().filter(|press| press.carried).map(|press| press.id.clone());
-        let window = Rect::at([0., 0.], self.room);
+        let window = self.standing_room();
         let area = self.area.unwrap_or(window);
-        let seats = places::seats(area, &self.feet, STANDS, space::SPACE_3, FOOT);
+        // From the panes' left edge to the window's right one, over a panel there too.
+        let ground = Rect {
+            left: area.left,
+            top: area.top.min(window.bottom() - STANDS),
+            width: window.right() - chrome::pane_gap() - area.left,
+            ..window
+        };
+        let ground = Rect { height: window.bottom() - ground.top, ..ground };
+        let seats = places::seats(ground, &self.feet, STANDS, space::SPACE_3);
         let is_open = |id: &str| self.chats.iter().any(|chat| chat.id == id);
         // The one being carried is over the others, not among them.
         let still: Vec<&(Row, rules::Kept, rules::Said)> =
@@ -289,9 +298,14 @@ impl Corner {
             .collect()
     }
 
-    /// What a bubble and a chat stay inside: the window, under its title bar, 8 in.
+    /// Where they may stand: the window down to the status bar's top edge, the line their feet are on.
+    fn standing_room(&self) -> Rect {
+        Rect::at([0., 0.], [self.room[0], status_bar::top(self.room[1])])
+    }
+
+    /// What a bubble and a chat stay inside: the window, under its title bar, as far in as the panes.
     fn inside(&self) -> Rect {
-        let edge = space::SPACE_3;
+        let edge = chrome::pane_gap();
         let top = size::TITLEBAR + space::SPACE_1;
         Rect { left: edge, top, width: self.room[0] - 2. * edge, height: self.room[1] - top - edge }
     }
@@ -381,7 +395,7 @@ impl Corner {
         cx.notify();
     }
 
-    /// The button came up: set down where it is, beside any other it would stand on, or a click, which
+    /// The button came up: set down where it is, on the status bar when that's close, beside any other it would stand on, or a click, which
     /// opens its chat and closes an open one.
     fn released(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(press) = self.press.take() else { return };
@@ -401,7 +415,7 @@ impl Corner {
             // Nor under an open chat, its own aside: that one moves along.
             .chain(self.chat_places(Some(&press.id)))
             .collect();
-        let spot = places::beside_others(self.carried_to, Rect::at([0., 0.], self.room), STANDS, &others);
+        let spot = places::set_down(self.carried_to, self.standing_room(), STANDS, &others);
         self.show(&press.id, Picture::Land, None, LAND, window, cx);
         super::on_screen::change(&press.id, |kept| kept.spot = Some(spot), cx);
     }

@@ -27,6 +27,11 @@ use akyba_design::tone;
 
 pub const HEIGHT: f32 = akyba_design::size::CONTROL;
 
+/// Where its top edge is in a window that high.
+pub fn top(window: f32) -> f32 {
+    window - chrome::pane_gap() - HEIGHT
+}
+
 /// What a linked Mac's chip shows: its name, its CPU and heat in words and the heat's colour,
 /// and whether it's linked now.
 struct MachineChip {

@@ -105,10 +105,17 @@ struct Sprites {
 struct Moving {
     frames: Vec<(Arc<RenderImage>, Duration)>,
     length: Duration,
+    /// How many rows are clear under it at its lowest, feet or shadow: what's under the ground it
+    /// stands on, however high it jumps.
+    under: u32,
+    /// The same under its first frame, the one that shows while it holds still.
+    under_first: u32,
 }
 
 impl Moving {
     fn new(drawn: Vec<Frame>) -> Self {
+        let under = drawn.iter().map(|frame| clear_under(frame.buffer())).min().unwrap_or(0);
+        let under_first = drawn.first().map_or(0, |frame| clear_under(frame.buffer()));
         let mut images: HashMap<Vec<u8>, Arc<RenderImage>> = HashMap::new();
         let mut frames: Vec<(Arc<RenderImage>, Duration)> = Vec::new();
         for frame in drawn {
@@ -121,7 +128,7 @@ impl Moving {
             }
         }
         let length = frames.iter().map(|(_, shows)| *shows).sum();
-        Self { frames, length }
+        Self { frames, length, under, under_first }
     }
 
     /// The image that shows once it has played for `played`, round and round or staying on its last, and
@@ -181,6 +188,19 @@ fn known(persona_key: &str, picture: Picture, points: f32, scale: f32, cx: &App)
 /// How long `picture` takes to play once, when it's been decoded at that size.
 pub fn length(persona_key: &str, picture: Picture, points: f32, scale: f32, cx: &App) -> Option<Duration> {
     Some(known(persona_key, picture, points, scale, cx)?.length)
+}
+
+/// How far under its feet the `picture` ends, in points, whole pixels of the screen; `still` while only
+/// its first frame shows. The three of being
+/// carried end as the first of them does, so none jumps as it turns into the next.
+pub fn under(persona_key: &str, picture: Picture, points: f32, scale: f32, still: bool, cx: &App) -> f32 {
+    let measured = |picture| {
+        let moving = known(persona_key, picture, points, scale, cx)?;
+        Some(if still { moving.under_first } else { moving.under })
+    };
+    let carried = matches!(picture, Picture::Drag | Picture::Land).then(|| measured(Picture::Pickup)).flatten();
+    let rows = carried.or_else(|| measured(picture)).and_then(|rows| u16::try_from(rows).ok());
+    rows.map_or(0., f32::from) / scale
 }
 
 /// The frame of `persona`'s `picture` after it has played for a while (`played`, and whether it goes
@@ -292,6 +312,12 @@ fn decode_frames(bytes: &[u8], size: u32, still: bool) -> Result<Vec<Frame>, Str
     Ok(scaled)
 }
 
+/// How many rows at the foot of `image` have nothing drawn in them.
+fn clear_under(image: &RgbaImage) -> u32 {
+    let clear = image.rows().rev().take_while(|row| row.clone().all(|pixel| pixel.0[3] == 0)).count();
+    u32::try_from(clear).unwrap_or(0)
+}
+
 /// The smallest square, centred on what's drawn, that holds every pixel that isn't clear: its left
 /// and top, and its side.
 fn drawn_square(image: &RgbaImage) -> (u32, u32, u32) {
@@ -343,6 +369,26 @@ mod tests {
                 let name = format!("{}-{}", persona.name, picture.name());
                 assert!(!frames.is_empty(), "{name}");
                 assert_eq!(frames[0].buffer().dimensions(), (GRID, GRID), "{name}");
+            }
+        }
+    }
+
+    /// Whatever it does, a persona's feet or shadow are on the line it stands on, moving or still.
+    #[test]
+    fn every_persona_stands_on_the_ground_in_every_mood() {
+        for persona in &persona::PERSONAS {
+            for mood in [Mood::Working, Mood::NeedsYou, Mood::BriefReady, Mood::Done, Mood::OffDuty, Mood::Sleeping] {
+                let frames = decode_frames(file(persona.key, Picture::Mood(mood)), 224, false).expect("a picture");
+                let lowest = |frame: &Frame| {
+                    let drawn = frame.buffer().enumerate_pixels().filter(|(_, _, pixel)| pixel.0[3] > 0);
+                    drawn.map(|(_, y, _)| y + 1).max().unwrap_or(0)
+                };
+                let ground = frames.iter().map(lowest).max().expect("frames");
+                let first = lowest(&frames[0]);
+                let Moving { under, under_first, .. } = Moving::new(frames);
+                let name = format!("{} {}", persona.name, mood.picture());
+                assert_eq!((ground + under, first + under_first), (224, 224), "{name}");
+                assert!((1..50).contains(&under), "{name}: {under}");
             }
         }
     }

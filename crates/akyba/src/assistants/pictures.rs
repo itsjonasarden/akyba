@@ -76,11 +76,13 @@ impl Render for Pictures {
             };
             if let Some((frame, next)) = sprites::frame(&one.persona, one.picture, STANDS, scale, (played, round), cx) {
                 change = change.into_iter().chain(next).min();
+                // Down by the empty rows under its feet, so they're on the line it stands on.
+                let under = sprites::under(&one.persona, one.picture, STANDS, scale, still && one.since.is_none(), cx);
                 layer = layer.child(
                     div()
                         .absolute()
                         .left(px(one.at[0]))
-                        .top(px(one.at[1]))
+                        .top(px(one.at[1] + under))
                         .size(px(STANDS))
                         .child(img(frame).size_full()),
                 );
