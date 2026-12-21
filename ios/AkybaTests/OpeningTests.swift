@@ -21,6 +21,15 @@ import Testing
         #expect(asked.outcome(listed: true, panes: ["1-3"]) == .gone)
     }
 
+    @Test func anAssistantsNotificationOpensItsConversation() throws {
+        let asked = PaneRequest(pane: "assistant:asst-1", mac: "Studio")
+        #expect(asked.assistant == "asst-1")
+        #expect(PaneRequest(try #require(asked.url)) == asked)
+        #expect(asked.outcome(listed: true, panes: ["asst-1"]) == .open)
+        #expect(asked.outcome(listed: true, panes: ["asst-2"]) == .gone)
+        #expect(PaneRequest(pane: "1-2", mac: nil).assistant == nil)
+    }
+
     @Test func aLinkFindsItsMacByTheNameItSaysOrWasSavedUnder() throws {
         let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
         let list = MacList(tokens: MemoryTokenStore(), defaults: defaults)

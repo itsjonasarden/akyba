@@ -566,6 +566,8 @@ struct Switch: View {
     @Environment(\.theme) private var theme
     let label: String
     @Binding var isOn: Bool
+    /// As wide as it is, beside another control or long words, instead of the settings' column.
+    var fitted = false
 
     var body: some View {
         Button { isOn.toggle() } label: {
@@ -585,7 +587,7 @@ struct Switch: View {
                 }
                 .frame(width: 32, height: 16)
             }
-            .frame(width: ControlColumn.width, alignment: .trailing)
+            .frame(width: fitted ? nil : ControlColumn.width, alignment: .trailing)
             .frame(minHeight: Size.target)
             .contentShape(Rectangle())
         }

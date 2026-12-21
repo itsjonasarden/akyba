@@ -605,6 +605,16 @@ a few at a time, and keeps them current as the agents work, sending only what's 
 once, as it is now. Back from another app, the phone checks its connection and makes it again at once
 when it's gone; Tailscale stays up for 25 seconds after the app leaves the screen, so a quick switch
 finds it still there.
+The Mac's assistants are on its page, under Stats, with the square and the words of whoever needs you, has news,
+works or can't read a source; its ⋯ has them too. The list shows each one's portrait, its name, when its next
+digest comes (or what went wrong) and its state's square; holding one pauses it or has it go on. A tap opens its
+conversation, as the Mac's window has it: its digests, what couldn't wait, the rules it learned with Undo, and
+the replies and calls it holds for your yes, answered there (Send, Edit first or Drop; Allow or Deny). You write
+to it below, and its ⋯ has what it learned (on or off, reworded, deleted), its settings and connections to read,
+and Pause or Resume. The assistants stay the Mac's: making one, its settings, servers and sign-ins, and what its
+runs used are there. News that can't wait, a digest and a reply or call held for you reach a phone that's away as
+a notification that opens the conversation, with its own switch (Settings → Notifications: News from
+assistants), once the phone knows a Mac that has some. A Mac on an older Akyba shows none of it.
 Removing a phone (Settings → Devices) asks first, as the phone does when it removes a Mac. The app's
 own Settings → About opens Support (akyba.dev/support) and the privacy policy.
 

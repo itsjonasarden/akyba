@@ -28,14 +28,20 @@ nonisolated struct PaneRequest: Equatable, Sendable {
         return parts.url
     }
 
+    /// The assistant it's about, when it isn't a pane: its notifications carry `assistant:<id>` where a
+    /// pane's id would be.
+    var assistant: String? {
+        pane.hasPrefix("assistant:") ? String(pane.dropFirst("assistant:".count)) : nil
+    }
+
     /// What to do with it on its Mac's page: wait while the Mac hasn't sent its panes (it may still
-    /// be connecting), open it, or say it's gone.
+    /// be connecting), open it, or say it's gone. `panes` are the assistants' ids for one of them.
     enum Outcome: Equatable {
         case wait, open, gone
     }
 
     func outcome(listed: Bool, panes: [String]) -> Outcome {
-        if panes.contains(pane) { return .open }
+        if panes.contains(assistant ?? pane) { return .open }
         return listed ? .gone : .wait
     }
 }

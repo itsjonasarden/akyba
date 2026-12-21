@@ -43,34 +43,50 @@ struct MacScreen: View {
         .onChange(of: session.panes.isEmpty) { _, empty in if !empty { startTour() } }
         .onAppear { if !session.panes.isEmpty { startTour() } }
         .navigationDestination(item: shown) { destination in
-            Opened(model: model, session: session, first: destination) { open($0) }
+            Opened(model: model, session: session, first: destination, routes: routes)
         }
         .modifier(MacScreenEvents(screen: self))
+        .opensWhatsAsked(of: session, routes)
+        #if DEBUG
+        .onChange(of: session.assistants.rows, initial: true) { _, rows in model.openForTesting(rows ?? []) }
+        #endif
     }
 
     /// What shows over this screen: one at a time, so a pane an automation opens takes its place. On an
     /// iPad the opened pane shows beside the list instead.
-    fileprivate enum Destination: Hashable {
+    enum Destination: Hashable {
         case automations
+        case assistants
+        case assistant(String)
         case pane(PaneLink)
     }
 
     private var shown: Binding<Destination?> {
         Binding {
-            if model.automationsShown { return .automations }
+            if let over = model.overPanes { return over }
             return sizeClass == .regular ? nil : model.opened.map(Destination.pane)
         } set: { destination in
             guard destination == nil else { return }
-            if model.automationsShown { model.automationsShown = false } else { model.opened = nil }
+            if model.overPanes != nil { model.closeOver() } else { model.opened = nil }
         }
     }
 
-    /// Goes to a pane, from the automations too.
+    private var routes: MacRoutes {
+        MacRoutes(pane: { open($0) }, assistant: { id in
+            model.automationsShown = false
+            // Back from it is this page, not a pane that was open before; an iPad keeps its pane beside the list.
+            if sizeClass != .regular { model.opened = nil }
+            model.assistantPage = nil
+            model.assistant = id
+        })
+    }
+
+    /// Goes to a pane, from the automations and the assistants too.
     fileprivate func open(_ pane: String) {
         Timing.opened()
         // Its conversation is asked for now, and its kept page is ready, before its screen is laid out.
         if session.pane(pane)?.agent != nil { session.follow(pane) }
-        model.automationsShown = false
+        model.closeOver()
         model.opened = PaneLink(id: pane)
     }
 
@@ -134,48 +150,65 @@ private struct Opened: View {
     let model: MacScreen.Model
     let session: MacSession
     let first: MacScreen.Destination
-    let open: (String) -> Void
+    let routes: MacRoutes
 
     var body: some View {
-        switch model.automationsShown ? .automations : model.opened.map(MacScreen.Destination.pane) ?? first {
+        switch model.overPanes ?? model.opened.map(MacScreen.Destination.pane) ?? first {
         case .automations:
-            AutomationsScreen(session: session, open: open)
-                .modifier(OpensNewPane(session: session, open: open))
-                .modifier(OpensWantedPane(session: session, open: open))
+            AutomationsScreen(session: session, open: routes.pane)
+                .opensWhatsAsked(of: session, routes)
+        case .assistants:
+            AssistantsScreen(session: session, model: model, routes: routes)
+                .opensWhatsAsked(of: session, routes)
+        case .assistant(let id):
+            OpenedAssistant(session: session, model: model, first: id, routes: routes)
         case .pane(let link):
             PaneScreen(session: session, paneID: link.id).id(link.id)
-                .modifier(OpensNewPane(session: session, open: open))
-                .modifier(OpensWantedPane(session: session, open: open))
+                .opensWhatsAsked(of: session, routes)
         }
     }
 }
 
-/// Opens the pane a notification or the Live Activity asked for, when it's on this Mac and the Mac
-/// has said which panes it has: after connecting again, if it must. On whatever shows, as
+extension View {
+    /// Goes where this phone or a notification asked to, from whatever shows over a Mac's page.
+    func opensWhatsAsked(of session: MacSession, _ routes: MacRoutes) -> some View {
+        modifier(OpensNewPane(session: session, open: routes.pane))
+            .modifier(OpensWanted(session: session, routes: routes))
+    }
+}
+
+/// Opens the pane or the assistant a notification or the Live Activity asked for, when it's on this Mac
+/// and the Mac has said which it has: after connecting again, if it must. On whatever shows, as
 /// `OpensNewPane`.
-private struct OpensWantedPane: ViewModifier {
+private struct OpensWanted: ViewModifier {
     @Environment(MacList.self) private var macs
     let session: MacSession
-    let open: (String) -> Void
+    let routes: MacRoutes
 
     func body(content: Content) -> some View {
         content
             .onChange(of: macs.wanted, initial: true) { _, _ in openWanted() }
             .onChange(of: session.listed) { _, _ in openWanted() }
             .onChange(of: session.panes) { _, _ in openWanted() }
+            .onChange(of: session.assistants.listed) { _, _ in openWanted() }
+            .onChange(of: session.assistants.rows) { _, _ in openWanted() }
     }
 
     private func openWanted() {
         guard let wanted = macs.wanted, macs.mac(named: wanted.mac)?.id == session.mac.id else { return }
-        switch wanted.outcome(listed: session.listed && session.status == .connected, panes: session.panes.map(\.id)) {
+        let assistants = session.assistants
+        let listed = wanted.assistant == nil ? session.listed : assistants.listed
+        let there = wanted.assistant == nil ? session.panes.map(\.id) : (assistants.rows ?? []).map(\.id)
+        switch wanted.outcome(listed: listed && session.status == .connected, panes: there) {
         case .wait:
             return
         case .open:
             macs.wanted = nil
-            open(wanted.pane)
+            if let assistant = wanted.assistant { routes.assistant(assistant) } else { routes.pane(wanted.pane) }
         case .gone:
             macs.wanted = nil
-            session.notice = String(localized: "That pane is closed on \(session.macName ?? session.mac.name).")
+            let mac = session.macName ?? session.mac.name
+            session.notice = wanted.assistant == nil ? String(localized: "That pane is closed on \(mac).") : String(localized: "That assistant isn't on \(mac) anymore.")
         }
     }
 }
@@ -210,8 +243,6 @@ extension MacScreen {
         // On an iPad the stats open as a popover from their row instead (`statsPopover`).
         .akybaSheet(isPresented: Binding { statsShown && sizeClass != .regular } set: { statsShown = $0 }) { MacStatsSheet(session: session) }
         .onChange(of: session.panes) { _, panes in model.openForTesting(panes) }
-        .modifier(OpensWantedPane(session: session) { open($0) })
-        .modifier(OpensNewPane(session: session) { open($0) })
         .onAppear {
             session.start()
             // The list it was opened from stops asking once it's covered.
@@ -256,6 +287,8 @@ extension MacScreen {
                 naming = session.repos.first.map { Naming(repo: $0.id) }
             case "automations":
                 model.automationsShown = true
+            case "assistants":
+                model.assistantsShown = true
             case "stats":
                 statsShown = true
             case "tickets":
@@ -384,8 +417,14 @@ extension MacScreen {
                             // On an iPad every reading opens in a card under the row (`StatsCard`).
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { statsRow = $0 }
                         }
+                        // Only with a Mac that has some; the ⋯ has them too, also to say there are none.
+                        if let rows = session.assistants.rows, !rows.isEmpty {
+                            SectionLabel(text: String(localized: "Assistants"))
+                                .padding(.top, session.stats == nil ? 0 : Spacing.group - Spacing.between)
+                            AssistantsWayIn(rows: rows) { model.assistantsShown = true }
+                        }
                         SectionLabel(text: String(localized: "Repositories"))
-                            .padding(.top, session.stats == nil ? 0 : Spacing.group - Spacing.between)
+                            .padding(.top, session.stats == nil && session.assistants.rows?.isEmpty ?? true ? 0 : Spacing.group - Spacing.between)
                         ForEach(session.repos) { repo in
                             RepoCard(repo: repo, panes: session.panes.filter { $0.repo == repo.id }, defaultAgent: session.defaultAgent, otherAgents: session.otherAgents,
                                      session: session, open: { model.opened = PaneLink(id: $0) }, tickets: { ticketsOf = repo }, name: { naming = $0 }, new: { agent, group in
@@ -420,9 +459,13 @@ extension MacScreen {
     }
 
     private var macMenu: [Menus.Entry] {
-        [
+        // A Mac from before assistants never lists them.
+        let assistants: [Menus.Entry] = session.assistants.rows == nil ? []
+            : [.item(.init(icon: "inbox", title: String(localized: "Assistants")) { model.assistantsShown = true })]
+        return [
             .item(.init(icon: "monitor", title: String(localized: "Stats")) { statsShown = true }),
             .item(.init(icon: "calendar-clock", title: String(localized: "Automations")) { model.automationsShown = true }),
+        ] + assistants + [
             .item(.init(icon: "smartphone", title: String(localized: "Simulator")) {
                 simulatorWanted = true
                 session.askSimulators()
