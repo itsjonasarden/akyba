@@ -984,7 +984,8 @@ one move to it.
 | `assistant_part` `{transfer, part, parts, data}` | once the last is here, `assistant_arrived` `{transfer}` or `assistant_refused` `{transfer, message}` |
 
 `assistant` is the Mac's own JSON, as it keeps it in `assistant.json`, and `servers` the MCP
-servers it knows of, so both Macs read them the same way.
+servers its agents have, each by the name an assistant's `servers` gives it, so both Macs read them
+the same way.
 
 An assistant moves whole: its thread, rules, memory, held actions and logs, but not its sessions,
 which stay with the agent on the Mac it leaves (the new one is told the thread so far). It goes as

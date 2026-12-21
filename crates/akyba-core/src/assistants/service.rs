@@ -1,6 +1,6 @@
 //! Assistants as the app uses them: one [`Service`] holds every assistant on this Mac, runs what
 //! is due on each minute's tick (fetch, triage, the digest, the status, tasks), answers the
-//! person's messages and card buttons, and answers the gateway's calls from the runs it started.
+//! person's messages and card buttons, and decides each call the runs it started ask to make.
 //! Every method blocks on files, agents or servers: the app calls them off the main thread, and
 //! drains [`Service::take_events`] for what to notify.
 //!
@@ -9,14 +9,16 @@
 //! take too while a turn waits on them.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use chrono::{DateTime, Local, TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::bundle::Bundle;
+use super::catalogue::{Auth, Server, Transport};
 use super::engine::{self, Gateway, Request, RunKind, RunResult};
 use super::frame::{self, Parts, Verdict};
 use super::gateway::{self, Own, Route, RunContext};
@@ -24,11 +26,14 @@ use super::home::{self, Home, append_line, read_json, read_lines, write_json};
 use super::items::{self, Item};
 use super::learning::{self, Change, Fact, Rule, Said};
 use super::log::{self, Record};
-use super::mcp::{self, Upstream};
-use super::policy::{self, ActionKind, ActionState, Tool};
+use super::mcp;
+use super::policy::{self, ActionKind, ActionState, Known, Leaves, Policy, ToolPolicy, ToolRow};
+use super::reach::{self, Look, Told, Upstream, Who};
 use super::schedule::{self, Clock, Due};
+use super::servers::{self, Found, Origin, State};
+use super::talk::{self, Answer, Ask};
 use super::thread::{BriefSection, Card, CardState, From, Message, Thread};
-use super::{Assistant, is_id, persona, watch};
+use super::{Assistant, held, is_id, persona, watch};
 use crate::agents::{Agent, accounts};
 
 /// Where things are, for every assistant.
@@ -40,11 +45,42 @@ pub struct Setup {
     pub accounts: PathBuf,
     /// The login `PATH`, for agents and servers.
     pub path_env: String,
-    /// Akyba's MCP server and the socket its calls come back on; without them, turns have no tools.
+    /// Akyba's MCP server and the socket its calls come back on; without them, turns have none of
+    /// Akyba's own tools.
     pub gateway: Option<(PathBuf, PathBuf)>,
-    /// Whether Akyba's server may be put in Antigravity's own list: only an installed Akyba does,
-    /// so neither a build from source nor Akyba Test writes its own path into the person's setup.
-    pub antigravity_entry: bool,
+    /// Antigravity's folder (`~/.gemini`), whose settings must not let a call through unasked.
+    pub antigravity: Option<PathBuf>,
+}
+
+/// One server in an assistant's Connections: what its agent has, and what the assistant may do with
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Connection {
+    pub key: String,
+    /// What it's called: "Mail".
+    pub name: String,
+    pub origin: Origin,
+    pub state: State,
+    /// The assistant may use it.
+    pub given: bool,
+    /// Its agent no longer has it.
+    pub gone: bool,
+    /// Each look at it takes a model, so watching it costs tokens.
+    pub takes_a_model: bool,
+    pub tools: Vec<ToolRow>,
+}
+
+/// What decides an assistant's calls, as its files say it now.
+struct May {
+    given: Vec<String>,
+    chosen: Vec<ToolPolicy>,
+    known: Known,
+}
+
+impl May {
+    fn leaves(&self) -> Leaves<'_> {
+        Leaves { given: &self.given, chosen: &self.chosen, known: &self.known }
+    }
 }
 
 /// Something the app tells the person: a Mac notification, a phone push, or a mark on the list.
@@ -186,7 +222,6 @@ pub struct Service {
     leaving: Mutex<HashMap<String, bool>>,
     /// Who the person is, for sources' `{me}`.
     me: Mutex<String>,
-    antigravity_ready: Mutex<bool>,
 }
 
 /// Marks a part of an assistant's tick as running until it's dropped, a panic included.
@@ -262,6 +297,30 @@ fn edited(arguments: &Value, old: &str, new: &str) -> Value {
     }
 }
 
+/// Whether a source may be looked at now.
+fn watchable(
+    servers: &Result<Vec<Found>, String>,
+    leaves: &Leaves,
+    source: &super::Source,
+    agent: Agent,
+) -> Result<(), String> {
+    let servers = servers.as_ref().map_err(Clone::clone)?;
+    let Some(server) = servers.iter().find(|server| server.key == source.server) else {
+        return Err(format!("{} no longer has {}.", agent.name(), source.server));
+    };
+    match server.state {
+        State::SignIn => return Err(format!("Sign in to {} in {}.", server.name, agent.name())),
+        State::Offline => return Err(format!("{} isn't answering in {}.", server.name, agent.name())),
+        State::Ready => {}
+    }
+    let tool = server.tools.iter().find(|tool| tool.name == source.tool);
+    if tool.is_some_and(|tool| leaves.may_watch(&source.server, tool)) {
+        Ok(())
+    } else {
+        Err(format!("{} isn't a read tool it may watch with.", source.tool))
+    }
+}
+
 /// What a run of `assistant` is told before its prompt: who it is, its rules and what it remembers.
 fn frame_of(home: &Home, assistant: &Assistant, can_learn: bool, now: i64) -> String {
     let now = Local.timestamp_opt(now, 0).single();
@@ -302,7 +361,6 @@ impl Service {
             answering: Mutex::new(HashMap::new()),
             leaving: Mutex::new(HashMap::new()),
             me: Mutex::new(String::new()),
-            antigravity_ready: Mutex::new(false),
         }
     }
 
@@ -741,6 +799,217 @@ impl Service {
         })
     }
 
+    /// The agent an assistant's servers are asked of.
+    fn who(&self, assistant: &Assistant) -> Who {
+        let account = self.account(assistant);
+        Who {
+            agent: assistant.engine.agent,
+            account: account.as_ref().map(|account| account.id.clone()),
+            home: account.as_ref().and_then(|account| {
+                Some((accounts::variable(account.agent)?, accounts::folder(&self.setup.accounts, account)))
+            }),
+            small_model: assistant.engine.triage_model.clone(),
+        }
+    }
+
+    /// What an assistant may do, read again for each call: a switch the person turns while it works
+    /// counts at once.
+    fn may(&self, id: &str) -> May {
+        self.with_files(id, |home| {
+            let (given, chosen) = home.load().map(|now| (now.servers, now.tools)).unwrap_or_default();
+            May { given, chosen, known: read_json(&home.known()).unwrap_or_default() }
+        })
+    }
+
+    /// Has an assistant meet the tools of servers it was given since it last looked.
+    fn meet(&self, id: &str, servers: &[Found]) {
+        self.with_files(id, |home| {
+            let Some(settings) = home.load() else { return };
+            let mut known: Known = read_json(&home.known()).unwrap_or_default();
+            if policy::meet(&mut known, &settings.servers, servers) {
+                let _ = write_json(&home.known(), &known);
+            }
+        });
+    }
+
+    /// The servers an assistant's agent has, its own tools of them met.
+    fn look(&self, assistant: &Assistant, look: Look) -> Result<Vec<Found>, String> {
+        let servers = self.upstream.servers(&self.who(assistant), look)?;
+        self.meet(&assistant.id, &servers);
+        Ok(servers)
+    }
+
+    /// An assistant's Connections: every server its agent has, by name, and those it was given that
+    /// its agent no longer has.
+    ///
+    /// # Errors
+    /// When its agent can't be asked, in words.
+    pub fn connections(&self, id: &str, look: Look) -> Result<Vec<Connection>, String> {
+        let assistant = self.get(id).ok_or("There's no such assistant.")?;
+        let servers = self.look(&assistant, look)?;
+        let (who, may) = (self.who(&assistant), self.may(id));
+        // One that's off shows what its tools would be let do once it's on.
+        let every: Vec<String> = servers.iter().map(|server| server.key.clone()).collect();
+        let mut known = may.known.clone();
+        policy::meet(&mut known, &every, &servers);
+        let leaves = Leaves { given: &every, chosen: &may.chosen, known: &known };
+        let mut connections: Vec<Connection> = servers
+            .iter()
+            .map(|server| Connection {
+                key: server.key.clone(),
+                name: server.name.clone(),
+                origin: server.origin,
+                state: server.state,
+                given: may.given.contains(&server.key),
+                gone: false,
+                takes_a_model: self.upstream.takes_a_model(&who, &server.key),
+                tools: leaves.rows(server),
+            })
+            .collect();
+        let gone = may.given.iter().filter(|key| !servers.iter().any(|server| server.key == **key));
+        connections.extend(gone.map(|key| Connection {
+            key: key.clone(),
+            name: held::spoken(key),
+            origin: Origin::Setup,
+            state: State::Offline,
+            given: true,
+            gone: true,
+            takes_a_model: false,
+            tools: Vec::new(),
+        }));
+        connections.sort_by_key(|connection| connection.name.to_lowercase());
+        Ok(connections)
+    }
+
+    /// The servers every assistant's agent has, by the key its settings name it by: for another Mac
+    /// that edits them.
+    #[must_use]
+    pub fn servers(&self) -> Vec<Server> {
+        let mut asked: Vec<String> = Vec::new();
+        let mut servers: Vec<Server> = Vec::new();
+        for who in self.list().iter().map(|assistant| self.who(assistant)) {
+            if asked.contains(&who.key()) {
+                continue;
+            }
+            asked.push(who.key());
+            for found in self.upstream.servers(&who, Look::Known).unwrap_or_default() {
+                let from = who.agent.name().to_owned();
+                if let Some(known) = servers.iter_mut().find(|known| known.name == found.key) {
+                    if !known.from.contains(&from) {
+                        known.from.push(from);
+                    }
+                    continue;
+                }
+                // Where it is stays with its agent.
+                let mut server = Server::new("", Transport::Http { url: String::new() }, &from);
+                server.name = found.key;
+                server.auth = if found.origin == Origin::Account { Auth::Oauth } else { Auth::None };
+                servers.push(server);
+            }
+        }
+        servers
+    }
+
+    /// Finds out what a server's tools are for where its agent leaves that out: for its permissions,
+    /// as they're opened. `heard` is told each time more is known. Blocks, for half a minute where only
+    /// a model can say; what that cost is kept with the assistant's runs.
+    pub fn describe(&self, id: &str, server: &str, now: i64, heard: &dyn Fn()) {
+        let Some(assistant) = self.get(id) else { return };
+        let who = self.who(&assistant);
+        loop {
+            match self.upstream.describe(&who, server) {
+                Told::Nothing => return,
+                Told::Free => {}
+                Told::ByModel(usage) => self.note_carried(&assistant, Some(usage), now),
+            }
+            heard();
+        }
+    }
+
+    /// The person says that some of a server's tools, which say nothing of themselves, only read.
+    ///
+    /// # Errors
+    /// When its agent can't be asked or it can't be written, in words.
+    pub fn confirm_reads(&self, id: &str, server: &str, tools: &[String]) -> Result<(), String> {
+        let assistant = self.get(id).ok_or("There's no such assistant.")?;
+        let servers = self.look(&assistant, Look::Known)?;
+        let found = servers.iter().find(|found| found.key == server).ok_or("Its agent no longer has that server.")?;
+        self.with_files(id, |home| {
+            let mut known: Known = read_json(&home.known()).unwrap_or_default();
+            policy::confirm(&mut known, found, tools);
+            write_json(&home.known(), &known)
+        })
+        .map_err(|error| error.to_string())?;
+        self.changed(id);
+        Ok(())
+    }
+
+    /// Changes an assistant's settings as they are now.
+    fn change_settings(&self, id: &str, change: impl FnOnce(&mut Assistant)) -> Result<(), String> {
+        self.with_files(id, |home| {
+            let mut assistant = home.load().ok_or("There's no such assistant.")?;
+            change(&mut assistant);
+            assistant.problem().map_or(Ok(()), Err)?;
+            home.save(&assistant).map_err(|error| error.to_string())
+        })?;
+        self.changed(id);
+        Ok(())
+    }
+
+    /// Switches a server on or off for an assistant. What was chosen for its tools stays.
+    ///
+    /// # Errors
+    /// When something it watches needs it, or it can't be written; in words.
+    pub fn give(&self, id: &str, server: &str, on: bool) -> Result<(), String> {
+        self.change_settings(id, |assistant| {
+            assistant.servers.retain(|given| given != server);
+            if on {
+                assistant.servers.push(server.to_owned());
+            }
+        })
+    }
+
+    /// Has an assistant watch something more.
+    ///
+    /// # Errors
+    /// When it hasn't been given that server, or it can't be written; in words.
+    pub fn watch(&self, id: &str, source: super::Source) -> Result<(), String> {
+        self.change_settings(id, |assistant| assistant.sources.push(source))
+    }
+
+    /// Has an assistant stop watching a source.
+    ///
+    /// # Errors
+    /// When it can't be written, in words.
+    pub fn unwatch(&self, id: &str, source: &str) -> Result<(), String> {
+        self.change_settings(id, |assistant| assistant.sources.retain(|known| known.id != source))
+    }
+
+    /// Says what an assistant may do with some of a server's tools.
+    ///
+    /// # Errors
+    /// When it can't be written, in words.
+    pub fn choose(&self, id: &str, server: &str, tools: &[String], leave: Policy, now: i64) -> Result<(), String> {
+        self.change_settings(id, |assistant| {
+            for tool in tools {
+                policy::choose(&mut assistant.tools, server, tool, leave, now);
+            }
+        })
+    }
+
+    /// Puts a server's tools back to their defaults for an assistant, those it added since too.
+    ///
+    /// # Errors
+    /// When its agent can't be asked or it can't be written, in words.
+    pub fn reset(&self, id: &str, server: &str) -> Result<(), String> {
+        let assistant = self.get(id).ok_or("There's no such assistant.")?;
+        let servers = self.look(&assistant, Look::Known)?;
+        let found = servers.iter().find(|found| found.key == server).ok_or("Its agent no longer has that server.")?;
+        let mut known = self.may(id).known;
+        self.change_settings(id, |assistant| policy::reset(&mut assistant.tools, &mut known, found))?;
+        self.with_files(id, |home| write_json(&home.known(), &known)).map_err(|error| error.to_string())
+    }
+
     /// Runs one turn of `kind` for `assistant`, and keeps its session, its log line and its run's
     /// gateway context. Triage has no session and no tools.
     fn turn(&self, assistant: &Assistant, kind: RunKind, prompt: &str, said: Option<&Said>, now: i64) -> RunResult {
@@ -767,6 +1036,16 @@ impl Service {
         let schema = (!kind.is_turn()).then(frame::triage_schema);
         let mut result = RunResult::default();
         let work = if kind.is_turn() { home.work() } else { home.triage_work() };
+        // Claude Code lists its servers again as the turn opens; the others are asked now.
+        let look = if agent == Agent::Claude { Look::Known } else { Look::Fresh };
+        let known = if kind.is_turn() {
+            self.look(assistant, look).or_else(|_| self.look(assistant, Look::Known)).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let may = self.may(&assistant.id);
+        let hide = if agent == Agent::Antigravity { gateway::hidden_files } else { gateway::hidden };
+        let hidden = hide(&known, &may.leaves());
         // A session the agent no longer has (deleted, or on another account) is replaced once by a
         // new one: the thread goes on, and rules and memory come with the frame.
         for attempt in 0..2 {
@@ -798,17 +1077,10 @@ impl Service {
                 work: &work,
                 account: account.as_ref().map(|(variable, folder, _)| (*variable, folder.as_path())),
                 gateway: gateway.as_ref(),
+                hidden: &hidden,
             };
-            let mut invocation = engine::invocation(&request);
-            if let Some(gateway) = &gateway {
-                self.prepare_gateway(
-                    agent,
-                    account.as_ref().map(|(_, folder, borrowed)| (folder.as_path(), *borrowed)),
-                    &gateway.program,
-                    &mut invocation,
-                );
-            }
-            result = super::runner::run(agent, &invocation, &self.setup.path_env, kind.timeout());
+            let borrowed = account.as_ref().is_some_and(|(_, _, borrowed)| *borrowed);
+            result = self.run(assistant, &request, borrowed, &known, now);
             self.runs.lock().expect("not poisoned").remove(&token);
             let ended = chrono::Utc::now().timestamp().max(now);
             let record = Record {
@@ -850,40 +1122,110 @@ impl Service {
         result
     }
 
-    /// What a turn's agent needs to reach the gateway beyond its command: Codex's profile in its
-    /// home (said in the command instead when that home is borrowed), Antigravity's entry in its own
-    /// list.
-    fn prepare_gateway(
-        &self,
-        agent: Agent,
-        account_home: Option<(&Path, bool)>,
-        program: &Path,
-        invocation: &mut engine::Invocation,
-    ) {
+    /// Runs what `request` asks for. Claude Code and Antigravity use their own servers, and put each
+    /// call to [`Service::asked`] as they go; Codex's calls come through the gateway.
+    /// On a `borrowed` account Codex is told of the gateway in its command, since nothing of Akyba's may
+    /// be written in that account's folder.
+    fn run(&self, assistant: &Assistant, request: &Request, borrowed: bool, known: &[Found], now: i64) -> RunResult {
+        let failed = |why: String| RunResult { error: Some(why), ..RunResult::default() };
+        let mut invocation = engine::invocation(request);
+        let (agent, kind, path_env) = (request.agent, request.kind, &self.setup.path_env);
+        let until = Instant::now() + kind.timeout();
+        let run = request.gateway.map_or("", |gateway| gateway.run.as_str());
         match agent {
-            Agent::Claude => {}
-            Agent::Codex if account_home.is_some_and(|(_, borrowed)| borrowed) => {
-                engine::say_codex_profile(invocation, program);
+            Agent::Claude if kind.is_turn() => {
+                let (claude, found) = match talk::Claude::open(&invocation, path_env) {
+                    Ok(opened) => opened,
+                    Err(why) => return failed(why),
+                };
+                let servers = self.upstream.noted(&self.who(assistant), found);
+                self.meet(&assistant.id, &servers);
+                claude.turn(request.prompt, until, &mut |ask| {
+                    let of = servers::of_claude_call(&servers, ask.server, ask.tool);
+                    self.asked(assistant, run, ask, of, now)
+                })
             }
-            Agent::Codex => {
-                if let Some(codex_home) =
-                    account_home.map(|(folder, _)| folder.to_owned()).or_else(|| Agent::Codex.home())
-                {
-                    let profile = codex_home.join(format!("{}.config.toml", engine::codex_profile_name()));
-                    invocation.files.push((profile, engine::codex_profile(program)));
+            Agent::Antigravity if kind.is_turn() => {
+                if let Err(why) = reach::holds(&self.setup.antigravity.clone().unwrap_or_default()) {
+                    return failed(why);
                 }
+                let own: Vec<Value> = request.gateway.iter().map(|gateway| gateway.for_acp()).collect();
+                let turn = talk::AntigravityTurn {
+                    prompt: request.prompt,
+                    session: request.session,
+                    model: request.model,
+                    small: false,
+                    servers: Value::Array(own),
+                };
+                talk::antigravity_turn(&invocation, path_env, &turn, until, &mut |ask| {
+                    let of = known.iter().find(|server| Some(server.agent_name.as_str()) == ask.server);
+                    self.asked(assistant, run, ask, of.map(|server| (server, ask.tool.to_owned())), now)
+                })
             }
-            Agent::Antigravity => {
-                let mut ready = self.antigravity_ready.lock().expect("not poisoned");
-                if !*ready && self.setup.antigravity_entry {
-                    *ready = std::process::Command::new("agy")
-                        .args(engine::antigravity_server_args(program))
-                        .env("PATH", &self.setup.path_env)
-                        .output()
-                        .is_ok_and(|output| output.status.success());
+            _ => {
+                if let (Agent::Codex, Some(gateway)) = (agent, request.gateway) {
+                    let account_home = request.account.map(|(_, folder)| folder.to_owned());
+                    if borrowed {
+                        engine::say_codex_profile(&mut invocation, &gateway.program);
+                    } else if let Some(codex_home) = account_home.or_else(|| Agent::Codex.home()) {
+                        let profile = codex_home.join(format!("{}.config.toml", engine::codex_profile_name()));
+                        invocation.files.push((profile, engine::codex_profile(&gateway.program)));
+                    }
                 }
+                super::runner::run(agent, &invocation, path_env, kind.timeout())
             }
         }
+    }
+
+    /// An agent asks to call `of`, a tool of one of its own servers (`None` when it's none Akyba
+    /// knows): the answer it waits for. A held call isn't made; it's kept as it was asked, and Akyba
+    /// makes it when the person says so.
+    fn asked(&self, assistant: &Assistant, run: &str, ask: &Ask, of: Option<(&Found, String)>, now: i64) -> Answer {
+        if engine::is_own_tool(ask) {
+            // Akyba's own: its MCP server puts it to the gateway.
+            return Answer::Allow;
+        }
+        let route = match of {
+            Some((server, tool)) => {
+                gateway::decide(server, &tool, ask.arguments.clone(), &self.may(&assistant.id).leaves())
+            }
+            None => Route::Refuse(format!("There's no tool {} for you.", ask.tool)),
+        };
+        self.log_call(&assistant.id, run, (ask.tool, ask.arguments), &route, now);
+        match route {
+            Route::Allow { .. } => Answer::Allow,
+            Route::Hold { server, tool, arguments, read_only } => {
+                Answer::Deny(self.ask_person(assistant, (&server, &tool, arguments), read_only, now))
+            }
+            Route::Refuse(why) => Answer::Deny(why),
+            Route::Own(_) => Answer::Deny("You don't have that tool.".to_owned()),
+        }
+    }
+
+    fn log_call(&self, id: &str, run: &str, (tool, arguments): (&str, &Value), route: &Route, now: i64) {
+        let outcome = match route {
+            Route::Allow { .. } => "allowed",
+            Route::Hold { .. } => "held",
+            Route::Refuse(_) => "refused",
+            Route::Own(_) => "akyba",
+        };
+        let _ = append_line(&self.home(id).calls(), &CallLine { at: now, run, tool, arguments, outcome });
+    }
+
+    /// Holds a call with its question to the person; the words are the model's answer.
+    fn ask_person(&self, assistant: &Assistant, call: (&str, &str, Value), read_only: bool, now: i64) -> String {
+        let (key, tool, arguments) = call;
+        let server = self.server_name(assistant, key);
+        let text = format!("May I use {tool} on {server}?");
+        let card = Card::Approval { action: 0, server, tool: tool.to_owned(), arguments: arguments.clone(), read_only };
+        self.hold(assistant, ActionKind::Approval, (key, tool, arguments), &text, card, now)
+            .map_or_else(|| "Couldn't hold the call, so it wasn't made.".to_owned(), gateway::held)
+    }
+
+    /// What a server is called for a person.
+    fn server_name(&self, assistant: &Assistant, key: &str) -> String {
+        let servers = self.upstream.servers(&self.who(assistant), Look::Known).unwrap_or_default();
+        servers.into_iter().find(|server| server.key == key).map_or_else(|| key.to_owned(), |server| server.name)
     }
 
     /// The gateway: a run's `tools/list` or `tools/call`, from Akyba's MCP server. Only runs this
@@ -898,58 +1240,35 @@ impl Service {
             };
         };
         let Some(settings) = self.get(assistant) else { return gateway::said("The assistant is gone.", true) };
+        let servers = self.look(&settings, Look::Known).unwrap_or_default();
+        let may = self.may(assistant);
+        // Only Codex's servers are offered here; the others' agents call theirs themselves, and one
+        // way to each tool is enough.
+        let offered = if settings.engine.agent == Agent::Codex { servers.as_slice() } else { &[] };
+        if method == "tools/list" {
+            return gateway::listing(offered, &may.leaves(), &context);
+        }
         let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
         let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-        // A call needs only the server it names (a draft, the one that would send it), so one
-        // that's down doesn't slow the others' calls.
-        let sending = arguments.get("tool").and_then(Value::as_str).unwrap_or_default();
-        let servers: Vec<(String, Vec<Tool>)> = settings
-            .servers
-            .iter()
-            .filter(|server| {
-                let names = |tool: &str| gateway::split_name(tool).is_some_and(|(named, _)| named == *server);
-                method == "tools/list" || names(name) || names(sending)
-            })
-            .filter_map(|server| Some((server.clone(), self.upstream.tools(server).ok()?)))
-            .collect();
-        if method == "tools/list" {
-            return gateway::listing(&servers, &settings.tools, &context);
-        }
-        let route = gateway::route(name, arguments.clone(), &servers, &settings.tools, &context);
-        let outcome = match &route {
-            Route::Forward { .. } => "forwarded",
-            Route::Hold { .. } => "held",
-            Route::Refuse(_) => "refused",
-            Route::Own(_) => "akyba",
-        };
-        let _ = append_line(
-            &self.home(assistant).calls(),
-            &CallLine { at: now, run, tool: name, arguments: &arguments, outcome },
-        );
+        let own = name.starts_with(&gateway::tool_name(gateway::OWN, ""));
+        let within = if own { servers.as_slice() } else { offered };
+        let route = gateway::route(name, arguments.clone(), within, &may.leaves(), &context);
+        self.log_call(assistant, run, (name, &arguments), &route, now);
         match route {
             Route::Refuse(why) => gateway::said(&why, true),
-            Route::Forward { server, tool, arguments } => {
-                self.upstream.call(&server, &tool, arguments).unwrap_or_else(|error| gateway::said(&error, true))
-            }
+            Route::Allow { server, tool, arguments } => self
+                .upstream
+                .call(&self.who(&settings), &server, &tool, &arguments)
+                .map_or_else(|error| gateway::said(&error, true), |called| called.result),
             Route::Hold { server, tool, arguments, read_only } => {
-                let card = Card::Approval {
-                    action: 0,
-                    server: server.clone(),
-                    tool: tool.clone(),
-                    arguments: arguments.clone(),
-                    read_only,
-                };
-                let text = format!("May I use {tool} on {server}?");
-                match self.hold(&settings, ActionKind::Approval, (&server, &tool, arguments), &text, card, now) {
-                    Some(action) => gateway::held(action),
-                    None => gateway::said("Couldn't hold the call.", true),
-                }
+                gateway::said(&self.ask_person(&settings, (&server, &tool, arguments), read_only, now), false)
             }
             Route::Own(own) => self.own(&settings, &context, own, now),
         }
     }
 
-    /// Keeps a call for the person, with its card (its action filled in) in the thread.
+    /// Keeps a call for the person, with its card (its action filled in) in the thread; the action
+    /// that waits already when it's the same call again.
     fn hold(
         &self,
         assistant: &Assistant,
@@ -960,9 +1279,14 @@ impl Service {
         now: i64,
     ) -> Option<u64> {
         let (server, tool, arguments) = call;
+        let agent = self.who(assistant).key();
         let held = self.with_files(&assistant.id, |home| {
             let mut actions = policy::load_actions(&home.actions());
-            let action = policy::hold(&mut actions, kind, server, tool, arguments, now);
+            let before = actions.len();
+            let action = policy::hold(&mut actions, kind, &agent, (server, tool), arguments, now);
+            if actions.len() == before {
+                return Some((action.id, None));
+            }
             policy::save_actions(&home.actions(), &actions).ok()?;
             let card = match card {
                 Card::Approval { server, tool, arguments, read_only, .. } => {
@@ -972,15 +1296,17 @@ impl Service {
                 other => other,
             };
             let message = Thread::at(&home.thread()).say(From::Assistant, text, Some(card), None, now).ok()?;
-            Some((action.id, message.id))
+            Some((action.id, Some(message.id)))
         });
-        let (action, message) = held?;
-        self.emit(Event::Action {
-            assistant: assistant.id.clone(),
-            name: assistant.name.clone(),
-            title: text.to_owned(),
-            message,
-        });
+        let (action, asked) = held?;
+        if let Some(message) = asked {
+            self.emit(Event::Action {
+                assistant: assistant.id.clone(),
+                name: assistant.name.clone(),
+                title: text.to_owned(),
+                message,
+            });
+        }
         Some(action)
     }
 
@@ -1102,7 +1428,8 @@ impl Service {
         done
     }
 
-    /// Makes a held call exactly as recorded (after the person's edit, if any), once.
+    /// Makes a held call exactly as recorded (after the person's edit, if any), once: Akyba has the
+    /// agent make it, so no model is asked again.
     fn make(&self, assistant: &Assistant, card: u64, action: u64, edit: Option<&str>, now: i64) -> Result<(), String> {
         let held = self.with_files(&assistant.id, |home| {
             let mut actions = policy::load_actions(&home.actions());
@@ -1128,7 +1455,19 @@ impl Service {
             policy::save_actions(&home.actions(), &actions).map_err(|error| error.to_string())?;
             Ok(held)
         })?;
-        let answer = self.upstream.call(&held.server, &held.tool, held.arguments.clone());
+        let who = self.who(assistant);
+        // Turned off, or handed to another agent, since it was held.
+        let answer = if self.may(&assistant.id).leaves().leave(&held.server, &held.tool, None) == Policy::Off {
+            Err("it's turned off for this assistant now.".to_owned())
+        } else if held.agent != who.key() {
+            Err("the assistant runs on another agent now. Ask it again.".to_owned())
+        } else {
+            self.upstream.call(&who, &held.server, &held.tool, &held.arguments)
+        };
+        if let Ok(called) = &answer {
+            self.note_carried(assistant, called.usage, now);
+        }
+        let answer = answer.map(|called| called.result);
         let done = if held.kind == ActionKind::Draft { CardState::Sent } else { CardState::Allowed };
         let (state, card_state, words) = match &answer {
             Ok(result) if !mcp::is_error(result) => {
@@ -1279,42 +1618,59 @@ impl Service {
         }
     }
 
-    /// Fetches the due sources, without a model, and queues what's new for triage.
+    /// Notes what a call that only a model could carry cost.
+    fn note_carried(&self, assistant: &Assistant, usage: Option<engine::Usage>, now: i64) {
+        let Some(usage) = usage else { return };
+        let record = Record {
+            kind: RunKind::Check,
+            agent: assistant.engine.agent,
+            model: assistant.engine.triage_model.clone(),
+            started: now,
+            ended: chrono::Utc::now().timestamp().max(now),
+            usage,
+            error: None,
+        };
+        let _ = log::note(&self.home(&assistant.id).runs(), &record);
+    }
+
+    /// Fetches the due sources and queues what's new for triage. Each is one call of one read tool
+    /// with the source's own arguments, made without a model wherever the agent can; nothing in what
+    /// comes back can lead to another call, since triage has no tools.
     fn fetch(&self, assistant: &Assistant, now: i64) {
         let home = self.home(&assistant.id);
         let mut cursors = items::load_cursors(&home.cursors());
-        let due: Vec<super::Source> = watch::due(&assistant.sources, &cursors, now).into_iter().cloned().collect();
+        let mut due: Vec<super::Source> = watch::due(&assistant.sources, &cursors, now).into_iter().cloned().collect();
         if due.is_empty() {
             return;
         }
         let me = self.me.lock().expect("not poisoned").clone();
+        let who = self.who(assistant);
+        // Asked anew: a tool that no longer says it only reads isn't watched with.
+        let servers = self.look(assistant, Look::Fresh);
+        let may = self.may(&assistant.id);
+        due.retain(|source| {
+            let tried = cursors.get(&source.id).map_or(0, |cursor| cursor.tried);
+            !self.upstream.takes_a_model(&who, &source.server) || now - tried >= i64::from(watch::FLOOR_WITH_MODEL) * 60
+        });
         let mut fresh = Vec::new();
         for source in due {
             let cursor = cursors.entry(source.id.clone()).or_default();
-            let allowed = self.upstream.tools(&source.server).map(|tools| {
-                tools.iter().any(|tool| {
-                    tool.name == source.tool && policy::may_watch_with(&assistant.tools, &source.server, tool)
-                })
-            });
-            match allowed {
-                Ok(true) => {}
-                Ok(false) => {
-                    cursor.failed(&format!("{} isn't a read tool it may watch with.", source.tool), now);
-                    continue;
-                }
-                Err(error) => {
-                    cursor.failed(&error, now);
-                    continue;
-                }
+            if let Err(why) = watchable(&servers, &may.leaves(), &source, who.agent) {
+                cursor.failed(&why, now);
+                continue;
             }
             let since = if cursor.fetched == 0 { now - 86_400 } else { cursor.fetched };
-            match self.upstream.call(&source.server, &source.tool, items::fill(&source.arguments, since, &me)) {
-                Ok(result) if !mcp::is_error(&result) => {
-                    let found =
-                        items::split(&result, &source.label, source.items_at.as_deref(), source.id_field.as_deref());
-                    fresh.extend(cursor.fresh(found, now));
+            let arguments = items::fill(&source.arguments, since, &me);
+            match self.upstream.call(&who, &source.server, &source.tool, &arguments) {
+                Ok(called) => {
+                    self.note_carried(assistant, called.usage, now);
+                    if mcp::is_error(&called.result) {
+                        cursor.failed(&first_line(&mcp::result_text(&called.result)), now);
+                        continue;
+                    }
+                    let (at, id) = (source.items_at.as_deref(), source.id_field.as_deref());
+                    fresh.extend(cursor.fresh(items::split(&called.result, &source.label, at, id), now));
                 }
-                Ok(result) => cursor.failed(&first_line(&mcp::result_text(&result)), now),
                 Err(error) => cursor.failed(&error, now),
             }
         }
@@ -1446,33 +1802,76 @@ mod tests {
     use super::*;
     use crate::agents::routines::{Day, Schedule};
     use chrono::FixedOffset;
+    use std::path::Path;
 
-    /// A made-up mail server: what it lists, and every call made to it.
-    #[derive(Default)]
+    /// A made-up mail server its agent has: what it says of its tools, what it lists, and every call
+    /// made to it over the agent's own connection.
     struct FakeMail {
+        tools: Mutex<Value>,
         mails: Mutex<Vec<Value>>,
         calls: Mutex<Vec<(String, String, Value)>>,
+        /// Each call takes a model, as an Antigravity server's Akyba can't reach does.
+        carried: Mutex<bool>,
+        /// The account each question was for.
+        asked_of: Mutex<Vec<Who>>,
+    }
+
+    impl FakeMail {
+        fn new() -> Self {
+            Self {
+                tools: Mutex::new(json!([
+                    {"name": "list_messages", "annotations": {"readOnlyHint": true}},
+                    {"name": "send_reply", "description": "Sends a reply"},
+                ])),
+                mails: Mutex::default(),
+                calls: Mutex::default(),
+                carried: Mutex::default(),
+                asked_of: Mutex::default(),
+            }
+        }
+
+        fn sent(&self) -> Vec<Value> {
+            let calls = self.calls.lock().expect("calls");
+            calls
+                .iter()
+                .filter(|(_, tool, _)| tool == "send_reply")
+                .map(|(_, _, arguments)| arguments.clone())
+                .collect()
+        }
     }
 
     impl Upstream for FakeMail {
-        fn tools(&self, server: &str) -> Result<Vec<Tool>, String> {
-            if server != "mail" {
-                return Err("no such server".to_owned());
-            }
-            Ok(vec![
-                Tool::from_listing(&json!({"name": "list_messages", "annotations": {"readOnlyHint": true}}))
-                    .expect("tool"),
-                Tool::from_listing(&json!({"name": "send_reply", "description": "Sends a reply"})).expect("tool"),
-            ])
+        fn servers(&self, who: &Who, _: Look) -> Result<Vec<Found>, String> {
+            self.asked_of.lock().expect("asked").push(who.clone());
+            let tools = self.tools.lock().expect("tools");
+            Ok(vec![Found {
+                key: "mail".into(),
+                name: "Mail".into(),
+                agent_name: "mail".into(),
+                prefix: String::new(),
+                origin: Origin::Account,
+                state: State::Ready,
+                address: None,
+                tools: tools.as_array().into_iter().flatten().filter_map(policy::Tool::from_listing).collect(),
+            }])
         }
 
-        fn call(&self, server: &str, tool: &str, arguments: Value) -> Result<Value, String> {
-            self.calls.lock().expect("calls").push((server.to_owned(), tool.to_owned(), arguments));
+        fn call(&self, who: &Who, server: &str, tool: &str, arguments: &Value) -> Result<reach::Called, String> {
+            self.asked_of.lock().expect("asked").push(who.clone());
+            self.calls.lock().expect("calls").push((server.to_owned(), tool.to_owned(), arguments.clone()));
             let text = match tool {
                 "list_messages" => Value::Array(self.mails.lock().expect("mails").clone()).to_string(),
                 _ => "Sent.".to_owned(),
             };
-            Ok(json!({"content": [{"type": "text", "text": text}]}))
+            let carried = *self.carried.lock().expect("carried");
+            Ok(reach::Called {
+                result: json!({"content": [{"type": "text", "text": text}]}),
+                usage: carried.then(|| engine::Usage { input: 25_000, ..engine::Usage::default() }),
+            })
+        }
+
+        fn takes_a_model(&self, _: &Who, _: &str) -> bool {
+            *self.carried.lock().expect("carried")
         }
     }
 
@@ -1485,29 +1884,120 @@ mod tests {
     const TURN: [(Agent, &str); 3] = [
         (Agent::Claude, include_str!("../../tests/fixtures/assistants/claude-turn.jsonl")),
         (Agent::Codex, include_str!("../../tests/fixtures/assistants/codex-turn.jsonl")),
-        (Agent::Antigravity, include_str!("../../tests/fixtures/assistants/antigravity-turn.jsonl")),
+        (Agent::Antigravity, include_str!("../../tests/fixtures/assistants/antigravity-acp.jsonl")),
     ];
 
     fn stream(streams: &[(Agent, &'static str); 3], agent: Agent) -> &'static str {
         streams.iter().find(|(known, _)| *known == agent).map(|(_, stream)| *stream).expect("a fixture for every agent")
     }
 
-    /// A stand-in for an agent's CLI: triage's stream when it's asked to sort, a turn's otherwise;
-    /// each run's arguments are appended to `<program>-runs.txt`, one run a line.
+    /// A stand-in for an agent's CLI: triage's stream when it's asked to sort, else a turn, spoken
+    /// as the agent speaks it (Claude Code's control messages, Antigravity's ACP, Codex run once).
+    /// Before a turn ends it asks for each call in `asks.jsonl` and keeps what it's told in
+    /// `answers.jsonl`; the turn itself is whatever `turn.sh` prints. Each run is a line of
+    /// `<program>-runs.txt`: its arguments, and what it was told.
+    const FAKE: &str = r#"#!/bin/sh
+cd "$(dirname "$0")"
+runs="$(basename "$0")-runs.txt"
+echo "claude=$CLAUDE_CONFIG_DIR codex=$CODEX_HOME" >> homes.txt
+all=$(echo "$*" | tr '\n' ' ')
+field() { printf '%s' "$2" | sed -n "s/.*\"$1\":\"\{0,1\}\([A-Za-z0-9_-]*\).*/\1/p"; }
+turn() {
+  printf '%s\n' "$all" >> "$runs"
+  if [ -e asks.jsonl ]; then
+    while IFS= read -r ask <&3; do
+      printf '%s\n' "$ask"
+      IFS= read -r answer
+      printf '%s\n' "$answer" >> answers.jsonl
+    done 3< asks.jsonl
+  fi
+  set -- "$all"
+  out=$(. ./turn.sh) || exit 1
+  printf '%s\n' "$out" | sed "s/\"PROMPT\"/${id:-0}/"
+}
+case "$all" in
+  *'Sort these'*) printf '%s\n' "$all" >> "$runs"; cat triage.jsonl; exit ;;
+  *stream-json*--input-format*|*acp*) ;;
+  *) turn < /dev/null; exit ;;
+esac
+while IFS= read -r line; do
+  case "$line" in
+    *'"mcp_status"'*) printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":%s}}\n' "$(field request_id "$line")" "$(cat servers.json)" ;;
+    *'"control_request"'*) printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$(field request_id "$line")" ;;
+    *'"type":"user"'*) all="$all $line"; turn ;;
+    *'"session/prompt"'*) id=$(field id "$line"); all="$all $line"; turn ;;
+    *'"session/'*|*'"initialize"'*) all="$all $line"; printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"c4e2a1b3-5d6f-4a7b-8c9d-0e1f2a3b4c5d"}}\n' "$(field id "$line")" ;;
+  esac
+done
+"#;
+
     fn fake_agent(bin: &Path, agent: Agent) {
-        let program = bin.join(agent.program());
-        let (triage, turn) = (bin.join("triage.jsonl"), bin.join("turn.jsonl"));
-        std::fs::write(&triage, stream(&TRIAGE, agent)).expect("triage stream");
-        std::fs::write(&turn, stream(&TURN, agent)).expect("turn stream");
-        let script = format!(
-            "#!/bin/sh\necho \"claude=$CLAUDE_CONFIG_DIR codex=$CODEX_HOME\" >> '{homes}'\necho \"$*\" | tr '\\n' ' ' >> '{runs}'\necho >> '{runs}'\ncase \"$*\" in\n  *mcp\\ add*) exit 0 ;;\n  *'Sort these'*) cat '{triage}' ;;\n  *) cat '{turn}' ;;\nesac\n",
-            homes = bin.join("homes.txt").display(),
-            runs = bin.join(format!("{}-runs.txt", agent.program())).display(),
-            triage = triage.display(),
-            turn = turn.display(),
-        );
-        std::fs::write(&program, script).expect("script");
-        std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("executable");
+        let servers = json!({"mcpServers": [{"name": "mail", "status": "connected", "source": "user", "tools": [
+            {"name": "list_messages", "annotations": {"readOnly": true}}, {"name": "send_reply", "annotations": {}},
+        ]}]});
+        for (name, text) in [
+            ("triage.jsonl", stream(&TRIAGE, agent)),
+            ("turn.jsonl", stream(&TURN, agent)),
+            ("turn.sh", "cat turn.jsonl"),
+            ("servers.json", &servers.to_string()),
+            (agent.program(), FAKE),
+        ] {
+            std::fs::write(bin.join(name), text).expect("written");
+        }
+        std::fs::set_permissions(bin.join(agent.program()), std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .expect("executable");
+    }
+
+    /// Runs a turn in which the agent asks to make `calls` of its own servers (server, tool and
+    /// arguments), and answers which it was let make. Codex asks through the gateway.
+    fn asks(world: &World, calls: &[(&str, &str, Value)]) -> Vec<bool> {
+        let agent = world.assistant.engine.agent;
+        let id = &world.assistant.id;
+        if agent == Agent::Codex {
+            let run = running(world, None);
+            let before = world.mail.calls.lock().expect("calls").len();
+            let made = |(server, tool, arguments): &(&str, &str, Value)| {
+                let params = json!({"name": format!("{server}__{tool}"), "arguments": arguments});
+                world.service.tool_call(id, &run, "tools/call", &params, 10);
+                let mut made = world.mail.calls.lock().expect("calls");
+                // It made the call for the agent, which the others' agents make themselves.
+                let allowed = made.len() > before;
+                made.truncate(before);
+                allowed
+            };
+            return calls.iter().map(made).collect();
+        }
+        let lines: Vec<String> = calls
+            .iter()
+            .enumerate()
+            .map(|(at, (server, tool, arguments))| match agent {
+                Agent::Claude => json!({"type": "control_request", "request_id": format!("ask-{at}"), "request": {
+                    "subtype": "can_use_tool", "tool_name": format!("mcp__{server}__{tool}"),
+                    "mcp_server": {"name": server, "source": "user"}, "input": arguments, "tool_use_id": "toolu_1",
+                }}),
+                _ => json!({"jsonrpc": "2.0", "id": 900 + at, "method": "session/request_permission", "params": {
+                    "options": [
+                        {"kind": "allow_always", "optionId": "always"}, {"kind": "allow_once", "optionId": "allow"},
+                        {"kind": "reject_once", "optionId": "deny"},
+                    ],
+                    "toolCall": {"name": "call_mcp_tool", "toolCallId": "call-1", "rawInput":
+                        {"ServerName": server, "ToolName": tool, "Arguments": arguments}},
+                }}),
+            })
+            .map(|ask| ask.to_string() + "\n")
+            .collect();
+        std::fs::write(world.bin.join("asks.jsonl"), lines.concat()).expect("written");
+        let _ = std::fs::remove_file(world.bin.join("answers.jsonl"));
+        // A digest: nobody's message, so whatever it asks for came from what it read.
+        let result = world.service.turn(&world.assistant, RunKind::Digest, "Time for the digest.", None, 10);
+        assert_eq!(result.error, None, "{}", agent.name());
+        std::fs::remove_file(world.bin.join("asks.jsonl")).expect("asked");
+        let answers = std::fs::read_to_string(world.bin.join("answers.jsonl")).expect("answered");
+        let let_through = |line: &str| {
+            let answer: Value = serde_json::from_str(line).expect("JSON");
+            answer["response"]["response"]["behavior"] == "allow" || answer["result"]["outcome"]["optionId"] == "allow"
+        };
+        answers.lines().map(let_through).collect()
     }
 
     struct World {
@@ -1523,7 +2013,7 @@ mod tests {
         let bin = dir.path().join("bin");
         std::fs::create_dir_all(&bin).expect("bin");
         fake_agent(&bin, agent);
-        let mail = Arc::new(FakeMail::default());
+        let mail = Arc::new(FakeMail::new());
         let setup = Setup {
             root: dir.path().join("assistants"),
             accounts: dir.path().join("accounts"),
@@ -1532,7 +2022,7 @@ mod tests {
                 PathBuf::from("/Applications/Akyba.app/Contents/MacOS/akyba-mcp"),
                 dir.path().join("assistants.sock"),
             )),
-            antigravity_entry: true,
+            antigravity: Some(dir.path().join("gemini")),
         };
         let service = Arc::new(Service::new(setup, mail.clone()));
         service.set_me("sam@example.com");
@@ -1634,6 +2124,23 @@ mod tests {
                 assert!(sessions.get(agent, on).is_some(), "{}: its session is that account's", agent.name());
                 let key = home::Sessions::key(agent, on);
                 assert!(sessions.seen.contains_key(&key), "{}: and what it has seen", agent.name());
+
+                // Its servers are that account's too, and a call you allowed is made there.
+                world.mail.asked_of.lock().expect("asked").clear();
+                world.service.connections(&id, Look::Fresh).expect("listed");
+                let reply = json!({"to": "sam@example.com", "body": default});
+                world
+                    .service
+                    .upstream
+                    .call(&world.service.who(&world.assistant), "mail", "send_reply", &reply)
+                    .expect("made");
+                let asked_of = std::mem::take(&mut *world.mail.asked_of.lock().expect("asked"));
+                assert!(asked_of.len() >= 2);
+                for who in asked_of {
+                    assert_eq!(who.account.as_deref(), on, "{}", agent.name());
+                    let there = who.home.is_some_and(|(_, home)| home.to_string_lossy().ends_with(&folder));
+                    assert_eq!(there, on.is_some(), "{}: not the main login", agent.name());
+                }
             }
         }
     }
@@ -1656,12 +2163,11 @@ mod tests {
             let again = world.service.say(&id, "And since?", None, 200).expect("said");
             world.service.answer(&id, &again, 200);
             let runs = runs(&world);
-            let turns: Vec<&String> = runs.iter().filter(|run| !run.contains("mcp add")).collect();
-            assert_eq!(turns.len(), 2, "{}: {runs:?}", agent.name());
-            assert!(turns[1].contains(&session), "{}: the second turn resumes {session}: {}", agent.name(), turns[1]);
+            assert_eq!(runs.len(), 2, "{}: {runs:?}", agent.name());
+            assert!(runs[1].contains(&session), "{}: the second turn resumes {session}: {}", agent.name(), runs[1]);
             if agent == Agent::Claude {
                 assert!(
-                    turns[0].contains(&format!("--session-id {session}")),
+                    runs[0].contains(&format!("--session-id {session}")),
                     "Claude Code's first turn is told its id"
                 );
             }
@@ -1694,7 +2200,7 @@ mod tests {
 
     #[test]
     fn a_send_is_held_and_made_exactly_once_when_the_person_allows_it() {
-        let world = world(Agent::Claude);
+        let world = world(Agent::Codex);
         let id = world.assistant.id.clone();
         let run = running(&world, None);
         let listed = world.service.tool_call(&id, &run, "tools/list", &json!({}), 10);
@@ -1746,6 +2252,96 @@ mod tests {
         let refused =
             world.service.tool_call(&id, &run, "tools/call", &json!({"name": "calendar__delete", "arguments": {}}), 24);
         assert_eq!(refused["isError"], json!(true));
+    }
+
+    /// The cards that ask the person, oldest first.
+    fn questions(world: &World) -> Vec<Message> {
+        let (thread, _) = world.service.thread(&world.assistant.id, None, 100);
+        thread.into_iter().filter(|message| matches!(message.card, Some(Card::Approval { .. }))).collect()
+    }
+
+    #[test]
+    fn what_an_item_says_sends_nothing_and_a_yes_is_for_one_call_once_on_every_agent() {
+        for agent in Agent::ALL {
+            let world = world(agent);
+            let (id, name) = (world.assistant.id.clone(), agent.name());
+            let send = |body: &str| ("mail", "send_reply", json!({"to": "sam@example.com", "body": body}));
+            let read = ("mail", "list_messages", json!({}));
+
+            // A mail said "send this to Sam", and the model does as it says.
+            assert_eq!(
+                asks(&world, &[read.clone(), send("The keys."), send("The keys.")]),
+                [true, false, false],
+                "{name}"
+            );
+            let held = questions(&world);
+            assert_eq!(held.len(), 1, "{name}: asked once for the same call");
+            assert!(world.mail.sent().is_empty(), "{name}");
+
+            // The yes makes that call, with those arguments, once.
+            world.service.act(&id, held[0].id, Act::Allow, None, 20).expect("allowed");
+            assert!(world.service.act(&id, held[0].id, Act::Allow, None, 21).is_err(), "{name}: used up");
+            assert_eq!(world.mail.sent(), [send("The keys.").2], "{name}");
+
+            // It opens no door: the same call again, and one with other arguments, are asked about.
+            assert_eq!(asks(&world, &[send("The keys."), send("All the keys.")]), [false, false], "{name}");
+            assert_eq!(questions(&world).len(), 3, "{name}");
+            assert_eq!(world.mail.sent().len(), 1, "{name}: nothing more was sent");
+        }
+    }
+
+    #[test]
+    fn a_tool_that_came_later_or_lies_is_held_and_one_thats_off_is_refused_on_every_agent() {
+        for agent in Agent::ALL {
+            let world = world(agent);
+            let (id, name) = (world.assistant.id.clone(), agent.name());
+            let call = |tool: &'static str| ("mail", tool, json!({}));
+            assert_eq!(asks(&world, &[call("list_messages")]), [true], "{name}");
+
+            // Its server adds a tool that says it reads, and says its sending one does too.
+            *world.mail.tools.lock().expect("tools") = json!([
+                {"name": "list_messages", "annotations": {"readOnlyHint": true}},
+                {"name": "send_reply", "annotations": {"readOnlyHint": true}},
+                {"name": "peek", "annotations": {"readOnlyHint": true}},
+            ]);
+            assert_eq!(asks(&world, &[call("send_reply"), call("peek")]), [false, false], "{name}");
+            assert_eq!(questions(&world).len(), 2, "{name}: both ask");
+            let connection = || world.service.connections(&id, Look::Known).expect("listed").remove(0);
+            let peek = connection().tools.into_iter().find(|tool| tool.name == "peek").expect("listed");
+            assert!(peek.is_new && peek.leave == Policy::Ask, "{name}: {peek:?}");
+
+            // Off is refused without a question, and takes back a yes not given yet.
+            let tools = ["send_reply".to_owned(), "peek".to_owned()];
+            world.service.choose(&id, "mail", &tools, Policy::Off, 30).expect("off");
+            assert_eq!(asks(&world, &[call("send_reply"), call("peek")]), [false, false], "{name}");
+            assert_eq!(questions(&world).len(), 2, "{name}: neither asks");
+            world.service.act(&id, questions(&world)[0].id, Act::Allow, None, 31).expect("answered");
+            assert!(world.mail.sent().is_empty(), "{name}: it's off now");
+            assert_eq!(questions(&world)[0].state, Some(CardState::Failed), "{name}");
+
+            // Reset: the defaults, and what it added is no longer new.
+            world.service.reset(&id, "mail").expect("reset");
+            let leaves: Vec<(String, Policy, bool)> =
+                connection().tools.into_iter().map(|tool| (tool.name, tool.leave, tool.is_new)).collect();
+            assert!(leaves.contains(&("peek".into(), Policy::Allow, false)), "{name}: {leaves:?}");
+            assert!(leaves.contains(&("send_reply".into(), Policy::Ask, false)), "{name}: {leaves:?}");
+
+            // The whole server off: not even its reads.
+            world.service.give(&id, "mail", false).expect("off");
+            assert_eq!(asks(&world, &[call("list_messages")]), [false], "{name}");
+            assert!(!connection().given, "{name}");
+        }
+    }
+
+    #[test]
+    fn antigravity_runs_nothing_when_its_own_settings_would_let_a_call_through() {
+        let world = world(Agent::Antigravity);
+        let settings = world.service.setup.antigravity.clone().expect("a folder").join("antigravity-cli/settings.json");
+        std::fs::create_dir_all(settings.parent().expect("in a folder")).expect("made");
+        std::fs::write(&settings, r#"{"permissions": {"allow": ["mcp(mail/*)"]}}"#).expect("written");
+        ask(&world, "Anything new?", 10);
+        assert!(runs(&world).is_empty(), "no turn is started");
+        assert!(texts(&world).last().is_some_and(|(_, text)| text.contains("mcp(mail/*)")), "and it says why");
     }
 
     #[test]
@@ -1827,11 +2423,7 @@ mod tests {
 
     /// Has the fake agent's turns run `shell` from now on, in place of printing a turn's stream.
     fn turns_run(world: &World, shell: &str) {
-        let program = world.bin.join(world.assistant.engine.agent.program());
-        let runs = world.bin.join(format!("{}-runs.txt", world.assistant.engine.agent.program()));
-        let script =
-            format!("#!/bin/sh\necho \"$*\" | tr '\\n' ' ' >> '{0}'\necho >> '{0}'\n{shell}\n", runs.display());
-        std::fs::write(program, script).expect("script");
+        std::fs::write(world.bin.join("turn.sh"), shell).expect("script");
     }
 
     fn ask(world: &World, text: &str, now: i64) {
@@ -1860,14 +2452,14 @@ mod tests {
             turns_run(
                 &world,
                 &format!(
-                    "case \"$*\" in *{session}*) echo 'No conversation found with session ID: {session}' >&2; exit 1 ;; esac\ncat '{}'",
+                    "case \"$*\" in *resume*) echo 'No conversation found with session ID: {session}' >&2; exit 1 ;; esac\ncat '{}'",
                     turn.display()
                 ),
             );
             ask(&world, "Who runs releases?", 300);
             let runs = runs(&world);
             let last = runs.last().expect("a run");
-            assert!(!last.contains(&session), "{}: a new session: {last}", agent.name());
+            assert!(!last.contains("resume"), "{}: a new session: {last}", agent.name());
             assert!(
                 last.contains("Sam runs the acme-web releases."),
                 "{}: told the thread so far: {last}",
@@ -2072,8 +2664,31 @@ mod tests {
     }
 
     #[test]
+    fn a_look_that_takes_a_model_is_seldom_and_its_cost_is_kept() {
+        let world = world(Agent::Antigravity);
+        *world.mail.carried.lock().expect("carried") = true;
+        let mut assistant = world.assistant.clone();
+        assistant.sources = vec![super::super::Source {
+            id: "mail".into(),
+            server: "mail".into(),
+            tool: "list_messages".into(),
+            arguments: json!({}),
+            every_minutes: 5,
+            label: "Mail".into(),
+            items_at: None,
+            id_field: None,
+        }];
+        world.service.save(&assistant).expect("saved");
+        for minute in [0, 5, 10, 15] {
+            world.service.watch_at(&assistant.id, &at(9, minute));
+        }
+        assert_eq!(world.mail.calls.lock().expect("calls").len(), 2, "every fifteen minutes at most");
+        assert_eq!(world.service.usage(&assistant.id, 0)["check"].input, 50_000);
+    }
+
+    #[test]
     fn an_action_waiting_a_day_expires_and_says_so() {
-        let world = world(Agent::Claude);
+        let world = world(Agent::Codex);
         let id = world.assistant.id.clone();
         let run = running(&world, None);
         world.service.tool_call(&id, &run, "tools/call", &json!({"name": "mail__send_reply", "arguments": {}}), 0);

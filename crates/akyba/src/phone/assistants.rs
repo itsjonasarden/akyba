@@ -285,16 +285,16 @@ impl Reach {
     fn send_book(&self, client: ClientId, cx: &mut App) {
         let Some(service) = crate::assistants::service(cx) else { return };
         let reach = self.clone();
-        let servers = crate::assistants::reload(cx);
         let reading = cx.background_spawn(async move {
             let kept = service
                 .list()
                 .into_iter()
                 .map(|assistant| KeptAssistant { instructions: service.instructions(&assistant.id), assistant });
-            kept.collect::<Vec<_>>()
+            (kept.collect::<Vec<_>>(), service.servers())
         });
         cx.spawn(async move |_| {
-            let message = ToPhone::AssistantBook { items: reading.await, servers: servers.await };
+            let (items, servers) = reading.await;
+            let message = ToPhone::AssistantBook { items, servers };
             reach.send(client, &message);
         })
         .detach();

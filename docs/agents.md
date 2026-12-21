@@ -98,23 +98,54 @@ none.
 
 ## Assistants
 
-An assistant runs its agent without a terminal, one turn at a time: `claude -p`, `codex exec` and
-`agy --print`, each in a folder of the assistant's own and resuming that assistant's session, so it
-remembers. It acts only through Akyba's gateway, an MCP server (`akyba-mcp --assistant`) that
-holds every call that changes something for your yes. Any model the agent offers can be picked.
+An assistant runs its agent without a terminal, one turn at a time, each in a folder of the
+assistant's own and resuming that assistant's session, so it remembers. It has the MCP servers its
+agent has in a pane, signed in as they are there: those in the agent's setup, its plugins' and its
+account's. Any model the agent offers can be picked.
 
-|                         | Claude Code                                        | Codex                                                | Antigravity                                                     |
-| ----------------------- | -------------------------------------------------- | ---------------------------------------------------- | --------------------------------------------------------------- |
-| A turn                  | `claude -p --output-format stream-json`            | `codex exec --json`                                  | `agy --output-format stream-json --print=…`                     |
-| Its session, resumed    | `--resume …`, a new one named with `--session-id`  | `exec … resume …`                                    | `--conversation …`                                              |
-| The gateway             | `--mcp-config` for that run, `--strict-mcp-config` | an `akyba-assistant` profile, `--ignore-user-config` | registered with `agy mcp add`, told the run by its environment  |
-| Its own tools           | none (`--tools ""`)                                | a read-only sandbox                                  | sandboxed; triage in plan mode                                  |
-| Your settings and hooks | left out (`--setting-sources ""`)                  | left out                                             | its own settings stay: Antigravity has no way to leave them out |
-| A structured answer     | `--json-schema`                                    | `--output-schema`                                    | `--json-schema`                                                 |
+What a person sees is the same on all three: each server on or off, its tools in two groups, each
+allowed, asked about first or off; a call that needs a yes is held as it was made, and made once, by
+Akyba, after the yes. How that's done differs:
 
-Antigravity's built-in tools can't be taken away for one run, only sandboxed, so an Antigravity
-assistant's turn can read its own folder; it still reaches mail, calendar and chat only through
-the gateway. In Akyba Test, assistants run on the accounts borrowed from the released app as panes
-do: Akyba writes nothing in their folders, so Codex is told of the gateway in its command (`-c`)
-instead of the profile. A session an agent has lost (deleted, or too old) is started again, and told the
+|                              | Claude Code                                                                  | Codex                                                 | Antigravity                                                                |
+| ---------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------- |
+| A turn                       | `claude -p`, talked with in `stream-json`                                    | `codex exec --json`                                   | `agy acp`                                                                  |
+| Its session, resumed         | `--resume …`, a new one named with `--session-id`                            | `exec … resume …`                                     | `session/resume`                                                           |
+| Which servers it has         | asked over its control messages                                              | asked of `codex app-server`                           | `agy mcp list`, and the tools it wrote down of each                        |
+| Before a call is made        | it asks Akyba (`can_use_tool`)                                               | the call comes to Akyba's gateway                     | it asks Akyba (`session/request_permission`)                               |
+| A call you allowed           | made without a model                                                         | made without a model                                  | without a model where the server needs no sign-in, else see below          |
+| What tells a tool only reads | the server's own mark                                                        | the server's own mark                                 | the mark where Akyba can read it, else see below                           |
+| Its own tools                | off (`--tools ToolSearch`, which only looks up tools)                        | off (`--disable` for each, web search and agents too) | refused by a hook in the assistant's folder                                |
+| Your settings                | loaded for the servers; an ask rule beats what they allow, and hooks are off | left out (`--ignore-user-config`)                     | stay; a turn is refused when they let a server's tool run unasked          |
+| Triage                       | no tools, servers or settings                                                | no tools, servers or settings                         | plan mode, its servers and commands denied, every tool refused by the hook |
+| A structured answer          | `--json-schema`                                                              | `--output-schema`                                     | `--json-schema`                                                            |
+
+Codex runs a tool you once approved for good without asking anyone, so in an assistant's turn it's
+given Akyba's gateway alone, which offers it the servers' tools and calls them through Codex itself.
+
+What an agent can't do, and what Akyba does instead:
+
+- **Antigravity makes no call without a model.** One it has the sign-in for, made after your yes or to
+  look at a source, is made by its smallest model, told to make exactly that call; Akyba lets through
+  that one, with those arguments, once. It takes about 25,000 tokens, so such a source is looked at
+  every 30 minutes unless you choose otherwise, and never more often than every 15.
+- **Antigravity doesn't say which tools only read.** Akyba asks a server that needs no sign-in itself,
+  and takes the marks of the same server in Claude Code or Codex. For any other, every tool asks
+  first, and the screen offers the ones that sound like reading for you to confirm.
+- **Antigravity doesn't say that a server's sign-in has lapsed**: it shows as ready until a call fails.
+- **Antigravity's own tools can't be turned off.** It searches the web, and reads files in its folder
+  and its own, without asking. A `PreToolUse` hook in the assistant's folder refuses all of them but
+  a call to a server and the files such a call needs (the server's description of its tools, and an
+  answer too long to show). Antigravity runs a tool when its hook breaks, so Akyba also drops the
+  answer of a turn in which one ran. It names every server it has to its model, one that's off too;
+  calling that one, or reading what its tools do, is refused.
+- **Claude Code doesn't say what an account's tools take or are for.** When you open such a server, its
+  small model reads their descriptions out, 20 tools at a time, once. They're only shown: no tool has
+  its leave from them.
+- A server set up for one repository (`.mcp.json`) isn't an assistant's: it works in no repository.
+
+In Akyba Test, assistants run on the accounts borrowed from the released app as panes do: Akyba writes
+nothing in their folders, so Codex is told of the gateway in its command (`-c`) instead of the profile.
+
+A session an agent has lost (deleted, or too old) is started again, and told the
 thread so far.

@@ -1,18 +1,18 @@
 //! Assistants: helpers you make in Akyba that watch your sources (mail, chat, a tracker, a
-//! calendar) through MCP servers Akyba runs and gates, tell you at once only what is urgent, gather
+//! calendar) through the MCP servers their agent already has, tell you at once only what is urgent, gather
 //! the rest into a digest, and talk with you in one continuous thread. Each runs headless on the
 //! agent you pick for it (Claude Code, Codex or Antigravity) and any model that agent offers, and
-//! acts only through Akyba's gateway, where every tool is allowed, held for you, or off.
+//! every call it makes is put to Akyba first, where its tool is allowed, held for you, or off.
 //!
 //! An assistant lives in its own folder under Akyba's data folder, outside every repository
 //! ([`home`]). What it is told on every run is built in [`frame`]; how each agent is run and read
 //! is [`engine`]; what it watches is fetched and split without a model ([`items`], [`watch`]);
-//! what it may do is [`policy`] and [`gateway`]; what it learns from you is [`learning`]; and
+//! which servers its agent has is [`servers`], asked of the agent through [`reach`]; what it may do
+//! is [`policy`] and [`gateway`]; what it learns from you is [`learning`]; and
 //! [`service`] ties them together for the app, which only adds a timer, a socket and the network.
 
 pub mod bundle;
 pub mod catalogue;
-pub mod connections;
 pub mod engine;
 pub mod frame;
 pub mod gateway;
@@ -22,15 +22,18 @@ pub mod items;
 pub mod learning;
 pub mod log;
 pub mod mcp;
-pub mod oauth;
 pub mod persona;
 pub mod policy;
+pub mod reach;
 pub mod runner;
 pub mod schedule;
+pub mod servers;
 pub mod service;
 pub mod shape;
+pub mod talk;
 pub mod thread;
 pub mod watch;
+pub mod wire;
 
 use serde::{Deserialize, Serialize};
 
@@ -60,10 +63,11 @@ pub struct Assistant {
     /// What it watches.
     #[serde(default)]
     pub sources: Vec<Source>,
-    /// The MCP servers it may use, by their name in the catalogue.
+    /// The MCP servers it may use, by their key ([`servers::Found::key`]); any other is off.
     #[serde(default)]
     pub servers: Vec<String>,
-    /// Per tool: allowed, held for you, or off. A tool not listed gets its default from its hints.
+    /// What you chose per tool: allowed, held for you, or off. A tool not listed has its default
+    /// ([`policy::Leaves`]). A server that's off or away keeps its choices.
     #[serde(default)]
     pub tools: Vec<policy::ToolPolicy>,
     #[serde(default)]
@@ -96,12 +100,12 @@ pub struct Engine {
     pub triage_model: Option<String>,
 }
 
-/// Something an assistant watches: one read tool of one server, called without a model every few
-/// minutes, whose answer is split into items and kept only when new.
+/// Something an assistant watches: one read tool of one server, called every few minutes (without a
+/// model wherever its agent can), whose answer is split into items and kept only when new.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Source {
     pub id: String,
-    /// The server's name in the catalogue.
+    /// The server's key.
     pub server: String,
     /// A read tool that lists what's new: `search_messages`.
     pub tool: String,

@@ -170,11 +170,15 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   (in your words, told on every run), agent, models and account, the Mac it runs on (moved to a
   linked Mac, it takes everything it knows along), its digest (days, every hour to once a day,
   from and until when), a daily status, and quiet hours, in which only urgent news comes, or none.
-  Connections: the MCP servers set up in Claude Code, Codex or Antigravity, each given or not, with
-  Sign in for one that signs in through Akyba (and Sign out); what it watches (a tool of a server that only
-  reads, looked at every 5 to 60 minutes, without a model); and each tool's leave: Allow, Ask first
-  or Off. Add a server connects Gmail, Google Calendar or Slack by name (with the client made in
-  its developer console) or any other by its address; one added in Akyba can be removed there. A
+  Connections: the MCP servers its agent has, from its setup, its plugins and its account, signed in
+  as they are for a pane; one that isn't says to sign in to it in the agent. Each is off until you
+  switch it on. A click opens its tools in two groups that fold, Reads and Changes things, each with
+  one dropdown for all of it ("Mixed" when they differ) and one per tool: Allow, Ask first or Off. A
+  tool that only reads starts at Allow, any other at Ask first, and one the server adds later at Ask
+  first, marked New. A tool unfolds to what it's for, its exact name and what it takes; more than
+  ten have a search, and the server's ⋯ resets them. What it watches: a tool that only reads, looked
+  at every 5 to 60 minutes without a model, or every 15 minutes to 2 hours where each look takes a
+  small one, which says about how many tokens that is a day. A
   new one starts from one of twelve personas (Yin, Spool, Ping, Cache, Tab, Socket, Byte, Relay,
   Reel, Chip, Amp, Null), whose name and words it takes until you change them. What it learned: its
   rules and what it remembers, each on or off, reworded or deleted, and what its runs used this

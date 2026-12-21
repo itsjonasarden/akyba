@@ -60,7 +60,9 @@
 //!   `AKYBA_AUTOMATIONS_FRESH=1`.
 //! - `AKYBA_ASSISTANTS=1` runs the assistants in an automated run (`AKYBA_USER_DATA`'s); `AKYBA_ASSISTANTS_OPEN=1`
 //!   opens Assistants, on a new one with `AKYBA_ASSISTANTS_DRAFT=1`, on the one at that place with
-//!   `AKYBA_ASSISTANT_PICK=2`, on its Connections with `AKYBA_ASSISTANT_TAB=connections`.
+//!   `AKYBA_ASSISTANT_PICK=2`, on its Connections with `AKYBA_ASSISTANT_TAB=connections`, there with a
+//!   server's permissions open (`AKYBA_ASSISTANT_SERVER=mail`) and a tool unfolded (`AKYBA_ASSISTANT_TOOL=send_reply`), or
+//!   with the held call of a message opened as it's sent (`AKYBA_ASSISTANT_EXACT=4`).
 //! - `AKYBA_HELP=1` opens the Help menu; `AKYBA_TAKE_TOUR=1` sends Help → Take the tour.
 //! - `AKYBA_LINK=akyba://add?…` with `AKYBA_LINK_TO=[::1]:7392` pastes another spike's link.
 //! - `AKYBA_GH=stand-in` uses the `gh` on the shell's `PATH`, which the run brings itself, and

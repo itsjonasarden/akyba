@@ -26,7 +26,7 @@ const PART: usize = 512 * 1024;
 
 /// The files of a home that a move takes, by their path in it. Not its sessions: they're in the
 /// agent's own folder on the Mac it leaves, and a new one is told the thread so far.
-const FILES: [&str; 12] = [
+const FILES: [&str; 13] = [
     "assistant.json",
     "instructions.md",
     "rules.json",
@@ -36,6 +36,7 @@ const FILES: [&str; 12] = [
     "inbox.jsonl",
     "thread.jsonl",
     "actions.json",
+    "known.json",
     "clock.json",
     "log/runs.jsonl",
     "log/calls.jsonl",

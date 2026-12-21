@@ -13,6 +13,14 @@ use super::items::{Cursors, Item};
 /// The shortest a source's interval may be, in minutes.
 pub const FLOOR_MINUTES: u32 = 2;
 
+/// How often a source is looked at when nobody says: where each look takes a model
+/// ([`super::reach::Upstream::takes_a_model`]), seldom enough that a day of it stays small.
+pub const EVERY: u32 = 5;
+pub const EVERY_WITH_MODEL: u32 = 30;
+
+/// The shortest interval where each look takes a model.
+pub const FLOOR_WITH_MODEL: u32 = 15;
+
 /// How many items one triage turn takes.
 pub const BATCH_ITEMS: usize = 40;
 

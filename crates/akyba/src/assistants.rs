@@ -6,6 +6,7 @@
 //! (`phone/assistants.rs`). Its window is [`window`], and the one shown stands in the main window's
 //! corner ([`corner`]).
 
+pub mod connections;
 pub mod conversation;
 pub mod corner;
 pub mod http;
@@ -15,35 +16,27 @@ pub mod window;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use akyba_bridge::{Bridge, HookCall};
-use akyba_core::agents::Agent;
 use akyba_core::assistants::Assistant;
 use akyba_core::assistants::bundle::{Arriving, Part};
-use akyba_core::assistants::catalogue::{self, Places, Server, Transport};
-use akyba_core::assistants::connections::{self, Vault};
+use akyba_core::assistants::catalogue::{Server, Transport};
 use akyba_core::assistants::engine::Usage;
 use akyba_core::assistants::learning::{Change, Fact, Rule};
 use akyba_core::assistants::mcp::{self, Connection, Pool};
-use akyba_core::assistants::oauth::Client;
-use akyba_core::assistants::policy::Tool;
-use akyba_core::assistants::service::{Act, Event, Row, Service, Setup};
+use akyba_core::assistants::reach::{Look, Places, Reach};
+use akyba_core::assistants::service::{Act, Connection as Connected, Event, Row, Service, Setup};
 use akyba_core::assistants::thread::Message;
 use gpui_kit::{App, AppContext as _, Global, Task};
 
 /// How often each assistant's due work runs.
 const TICK_EVERY: Duration = Duration::from_mins(1);
-/// How often the agents' MCP setups are read again.
-const CATALOGUE_EVERY: Duration = Duration::from_mins(10);
 
 /// The running assistants.
 pub struct Assistants {
     pub service: Arc<Service>,
-    pool: Arc<Pool>,
-    servers: Arc<Mutex<Vec<Server>>>,
-    data_dir: PathBuf,
     /// The assistants on their way to another Mac, by their move.
     leaving: HashMap<String, String>,
     /// Those on their way here, by who sends them and their move.
@@ -78,20 +71,26 @@ pub fn start(cx: &mut App) {
         }
     };
     let program = crate::machines::simulator::mcp_path();
-    // Antigravity's one list has the released app's entry, which serves Akyba Test's runs too.
-    let channel = akyba_core::channel::Channel::current();
-    let installed = !channel.is_test()
-        && program.as_ref().is_some_and(|path| path.to_string_lossy().contains(".app/Contents/MacOS/"));
-    let (connect_path, vault) = (path_env.clone(), Vault::of(&data_dir));
-    let pool = Arc::new(Pool::new(Vec::new(), Box::new(move |server: &Server| connect(server, &connect_path, &vault))));
+    let connect_path = path_env.clone();
+    let pool = Arc::new(Pool::new(Vec::new(), Box::new(move |server: &Server| connect(server, &connect_path))));
+    let root = akyba_core::assistants::home::root(&data_dir);
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let places = Places {
+        root: root.clone(),
+        path_env: path_env.clone(),
+        // Claude Code keeps its servers in .claude.json beside its folder, or in it when moved.
+        claude: std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(|| home.clone()),
+        antigravity: home.map(|home| home.join(".gemini")),
+    };
     let setup = Setup {
-        root: akyba_core::assistants::home::root(&data_dir),
+        root,
         accounts: data_dir.join("accounts"),
         path_env,
         gateway: program.filter(|_| bridge.is_some()).map(|program| (program, socket)),
-        antigravity_entry: installed,
+        antigravity: places.antigravity.clone(),
     };
-    let service = Arc::new(Service::new(setup, pool.clone()));
+    let reach = Arc::new(Reach::new(places, pool));
+    let service = Arc::new(Service::new(setup, reach.clone()));
     service.find_accounts(Box::new(|agent, chosen| {
         crate::agents::accounts::running_on(agent, chosen, &crate::settings::load())
     }));
@@ -105,9 +104,6 @@ pub fn start(cx: &mut App) {
     }));
     cx.set_global(Assistants {
         service: service.clone(),
-        pool: pool.clone(),
-        servers: Arc::default(),
-        data_dir,
         leaving: HashMap::new(),
         arriving: HashMap::new(),
         _bridge: bridge,
@@ -121,25 +117,20 @@ pub fn start(cx: &mut App) {
     .detach();
     refresh(cx);
     cx.spawn(async move |cx| {
-        let mut read: Option<Instant> = None;
+        let mut named = false;
         loop {
-            let any = {
-                let service = service.clone();
-                cx.background_spawn(async move { !service.list().is_empty() }).await
-            };
+            let (service, reach) = (service.clone(), reach.clone());
             // Nothing is read or asked of the agents until there's an assistant to run.
-            if any {
-                if read.is_none_or(|at| at.elapsed() >= CATALOGUE_EVERY) {
-                    cx.update(|cx| reload(cx)).await;
-                    read = Some(Instant::now());
+            let any = cx.background_spawn(async move {
+                reach.close_idle(Instant::now());
+                let any = !service.list().is_empty();
+                if any && !named {
+                    service.set_me(&me());
                 }
-                let (service, pool) = (service.clone(), pool.clone());
-                cx.background_spawn(async move {
-                    pool.close_idle(Instant::now());
-                    service.tick_all(now());
-                })
-                .await;
-            }
+                service.tick_all(now());
+                any
+            });
+            named |= any.await;
             // Moods move with the clock too: asleep after hours, awake in the morning.
             cx.update(refresh);
             cx.background_executor().timer(TICK_EVERY).await;
@@ -148,19 +139,36 @@ pub fn start(cx: &mut App) {
     .detach();
 }
 
-/// Reads the MCP servers again, for who shows or changes them, and for the runs.
-pub fn reload(cx: &App) -> Task<Vec<Server>> {
-    let Some(assistants) = cx.try_global::<Assistants>() else { return Task::ready(Vec::new()) };
-    let (pool, servers, service) = (assistants.pool.clone(), assistants.servers.clone(), assistants.service.clone());
-    let data_dir = assistants.data_dir.clone();
-    let antigravity = crate::agents::agent_choice::ready(cx).contains(&Agent::Antigravity);
-    cx.background_spawn(async move {
-        service.set_me(&me());
-        let found = catalogue::read(&places(data_dir, antigravity));
-        pool.set_servers(found.clone());
-        found.clone_into(&mut servers.lock().expect("the servers aren't poisoned"));
-        found
-    })
+/// An assistant's Connections, with `Look::Fresh` as its agent has them now: seconds, off the main
+/// thread.
+pub fn connections(id: &str, look: Look, cx: &App) -> Task<Result<Vec<Connected>, String>> {
+    let Some(service) = service(cx) else { return Task::ready(Err("Assistants aren't running.".to_owned())) };
+    let id = id.to_owned();
+    cx.background_spawn(async move { service.connections(&id, look) })
+}
+
+/// Changes something in an assistant's Connections, off the main thread.
+pub fn change_connections(
+    change: impl FnOnce(&Service) -> Result<(), String> + Send + 'static,
+    cx: &App,
+) -> Task<Result<(), String>> {
+    let Some(service) = service(cx) else { return Task::ready(Err("Assistants aren't running.".to_owned())) };
+    cx.background_spawn(async move { change(&service) })
+}
+
+/// Finds out what a server's tools are for, where its agent doesn't say at once. The channel hears each
+/// time more is known, and closes at the end. A thread of its own: it can take half a minute.
+pub fn describe(id: &str, server: &str, cx: &App) -> async_channel::Receiver<()> {
+    let (tell, told) = async_channel::unbounded();
+    if let Some(service) = service(cx) {
+        let (id, server) = (id.to_owned(), server.to_owned());
+        let _ = std::thread::Builder::new().name("akyba-assistant-tools".into()).spawn(move || {
+            service.describe(&id, &server, now(), &|| {
+                let _ = tell.send_blocking(());
+            });
+        });
+    }
+    told
 }
 
 /// Answers the gateway's calls from assistants' runs, each on a thread of its own: a call can
@@ -183,10 +191,10 @@ fn serve(calls: &async_channel::Receiver<HookCall>, service: &Arc<Service>) {
 }
 
 /// Opens a connection to a server: a program over stdio, or the network.
-fn connect(server: &Server, path_env: &str, vault: &Vault) -> Result<Box<dyn Connection>, String> {
+fn connect(server: &Server, path_env: &str) -> Result<Box<dyn Connection>, String> {
     match server.transport {
         Transport::Stdio { .. } => mcp::connect_stdio(server, path_env),
-        Transport::Http { .. } => Ok(Box::new(http::HttpConnection::open(server, vault)?)),
+        Transport::Http { .. } => Ok(Box::new(http::HttpConnection::open(server)?)),
     }
 }
 
@@ -194,35 +202,6 @@ fn connect(server: &Server, path_env: &str, vault: &Vault) -> Result<Box<dyn Con
 fn me() -> String {
     let output = std::process::Command::new("git").args(["config", "--global", "user.email"]).output();
     output.map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned()).unwrap_or_default()
-}
-
-/// Where the agents keep their MCP servers, every account's included. Antigravity says its own only
-/// through `agy mcp list`, asked when it's signed in (`antigravity`). Blocks.
-fn places(data_dir: PathBuf, antigravity: bool) -> Places {
-    let settings = crate::settings::load();
-    let homes = |agent: Agent| -> Vec<PathBuf> {
-        settings
-            .accounts
-            .iter()
-            .filter(|account| account.agent == agent)
-            .filter_map(|account| crate::agents::accounts::folder(agent, &account.id, &settings))
-            .collect()
-    };
-    // Claude Code keeps its servers in .claude.json beside its folder, or in it when moved.
-    let main = std::env::var_os("CLAUDE_CONFIG_DIR").or_else(|| std::env::var_os("HOME")).map(PathBuf::from);
-    let claude = main.into_iter().chain(homes(Agent::Claude)).map(|home| home.join(".claude.json")).collect();
-    let codex =
-        Agent::Codex.home().into_iter().chain(homes(Agent::Codex)).map(|home| home.join("config.toml")).collect();
-    let listing = antigravity.then(|| {
-        std::process::Command::new(Agent::Antigravity.program())
-            .args(["mcp", "list"])
-            .env("PATH", crate::editor::lsp::login_path())
-            .output()
-            .ok()
-            .filter(|output| output.status.success())
-            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-    });
-    Places { claude, codex, repositories: settings.recent_projects, antigravity: listing.flatten(), data_dir }
 }
 
 /// Tells the person what needs them: a Mac notification, and a push when they're away.
@@ -330,36 +309,6 @@ pub fn instructions(id: &str, cx: &App) -> Task<String> {
     let Some(service) = service(cx) else { return Task::ready(String::new()) };
     let id = id.to_owned();
     cx.background_spawn(async move { service.instructions(&id) })
-}
-
-/// A server's tools, as it lists them; it's started or reached for it when it isn't yet.
-pub fn tools(server: &str, cx: &App) -> Task<Result<Vec<Tool>, String>> {
-    use akyba_core::assistants::mcp::Upstream as _;
-    let Some(assistants) = cx.try_global::<Assistants>() else {
-        return Task::ready(Err("Assistants aren't running.".to_owned()));
-    };
-    let (pool, server) = (assistants.pool.clone(), server.to_owned());
-    cx.background_spawn(async move { pool.tools(&server) })
-}
-
-/// Which of `servers` that sign in with Akyba have a token, read off the main thread.
-pub fn signed_in(servers: Vec<Server>, cx: &App) -> Task<Vec<String>> {
-    let Some(assistants) = cx.try_global::<Assistants>() else { return Task::ready(Vec::new()) };
-    let vault = Vault::of(&assistants.data_dir);
-    cx.background_spawn(async move {
-        servers
-            .into_iter()
-            .filter(|server| server.auth == catalogue::Auth::Oauth && vault.load(server).token.is_some())
-            .map(|server| server.name)
-            .collect()
-    })
-}
-
-/// The MCP servers an assistant can be given, as last read.
-pub fn servers(cx: &App) -> Vec<Server> {
-    cx.try_global::<Assistants>()
-        .map(|assistants| assistants.servers.lock().expect("the servers aren't poisoned").clone())
-        .unwrap_or_default()
 }
 
 /// The person writes to an assistant: their message goes in its thread, and its answer follows,
@@ -559,57 +508,4 @@ pub fn export(id: &str, cx: &App) -> Task<Result<String, String>> {
 pub fn import(text: String, cx: &App) -> Task<Result<(), String>> {
     let Some(service) = service(cx) else { return Task::ready(Err("Assistants aren't running.".to_owned())) };
     cx.background_spawn(async move { service.import(&text, now()).map(drop) })
-}
-
-/// Signs in to a server that needs it, in the person's browser; `done` hears how it went.
-pub fn sign_in(server: &str, done: impl FnOnce(Result<(), String>, &mut App) + 'static, cx: &mut App) {
-    let Some(found) = servers(cx).into_iter().find(|known| known.name == server) else {
-        return done(Err(format!("There's no server {server}.")), cx);
-    };
-    let Some(assistants) = cx.try_global::<Assistants>() else { return };
-    let (pool, vault) = (assistants.pool.clone(), Vault::of(&assistants.data_dir));
-    let signing = cx.background_spawn(async move {
-        let outcome = http::sign_in(&found, &vault, http::open_in_browser);
-        // Its next use opens a new session, with the token.
-        pool.close(&found.name);
-        outcome
-    });
-    cx.spawn(async move |cx| {
-        let outcome = signing.await;
-        cx.update(|cx| done(outcome, cx));
-    })
-    .detach();
-}
-
-/// Signs out of a server: its token goes, and its connection with it.
-pub fn sign_out(server: &str, cx: &App) {
-    let Some(assistants) = cx.try_global::<Assistants>() else { return };
-    let Some(found) = servers(cx).into_iter().find(|known| known.name == server) else { return };
-    let _ = Vault::of(&assistants.data_dir).change(&found, |secrets| secrets.token = None);
-    assistants.pool.close(server);
-}
-
-/// Connects a server in Akyba (a preset's, or one by its address or command), with the client made
-/// for it by hand when it needs one. Answers the name it goes by.
-///
-/// # Errors
-/// Why it can't be, in words for the person.
-pub fn add_connection(server: &Server, client: Option<Client>, cx: &App) -> Result<String, String> {
-    let assistants = cx.try_global::<Assistants>().ok_or("Assistants aren't running.")?;
-    let name = connections::add(&assistants.data_dir, server.clone())?;
-    if client.is_some() {
-        Vault::of(&assistants.data_dir)
-            .change(server, |secrets| secrets.client = client)
-            .map_err(|error| error.to_string())?;
-    }
-    reload(cx).detach();
-    Ok(name)
-}
-
-/// Removes a server connected in Akyba, and what it signed in with.
-pub fn remove_connection(name: &str, cx: &App) {
-    let Some(assistants) = cx.try_global::<Assistants>() else { return };
-    assistants.pool.close(name);
-    let _ = connections::remove(&assistants.data_dir, name);
-    reload(cx).detach();
 }

@@ -24,6 +24,7 @@ the header is right, and this page is fixed in the same commit.
 | Devices (the phone, Mac side) | `AKYBA_FAKE_DEVICES=<moment>`, `AKYBA_DEVICES_CODE=1`                                                   |
 | Setup                         | `AKYBA_ONBOARDING=<step>`, or a user data folder without `onboarding_seen`                              |
 | Automations                   | `AKYBA_AUTOMATIONS=1`, `AKYBA_AUTOMATION_MENU=1`                                                        |
+| Assistants                    | `AKYBA_ASSISTANTS=1 AKYBA_ASSISTANTS_OPEN=1`, `AKYBA_ASSISTANT_TAB=connections` with `_SERVER`, `_TOOL` |
 | Usage                         | `AKYBA_USAGE_POPOVER=1`, `AKYBA_FAKE_USAGE=1`                                                           |
 | Linked Macs                   | Two spikes, the second with `AKYBA_LINK=[::1]:<first's port>`; `AKYBA_MACHINE_CARD=1`                   |
 | Hover, click, drag            | `AKYBA_HOVER=x,y`, `AKYBA_CLICK=x,y@seconds`, `AKYBA_DRAG=from:to` (window points)                      |

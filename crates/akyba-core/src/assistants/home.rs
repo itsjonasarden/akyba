@@ -1,8 +1,7 @@
 //! Where an assistant lives: a folder of its own under Akyba's data folder
 //! (`…/Akyba/assistants/asst-1797000000/`), outside every repository, so nothing is lost when a
 //! checkout goes. Settings, instructions, rules and memory are files a person could read; the
-//! thread only grows; secrets are never here (connections keep theirs in a vault of their own,
-//! [`super::connections`]).
+//! thread only grows; secrets are never here (what a server signs in with stays with the agent).
 //!
 //! Every file but the append-only ones is written whole and then renamed into place, so a crash
 //! or two writes close together never leave half a file.
@@ -84,6 +83,12 @@ impl Home {
     #[must_use]
     pub fn actions(&self) -> PathBuf {
         self.dir.join("actions.json")
+    }
+
+    /// The tools it has met, by server ([`super::policy::Known`]).
+    #[must_use]
+    pub fn known(&self) -> PathBuf {
+        self.dir.join("known.json")
     }
 
     #[must_use]

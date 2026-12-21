@@ -6,19 +6,13 @@
 //! until they're changed. It's the same for Claude Code, Codex and Antigravity: the agent is one
 //! setting among the others.
 
-use std::collections::HashMap;
-
 use akyba_core::agents::Agent;
 use akyba_core::agents::models;
 use akyba_core::agents::routines::{self, Day, Schedule};
 use akyba_core::agents::state::AgentState;
-use akyba_core::assistants::catalogue::{Auth, Server};
-use akyba_core::assistants::connections;
-use akyba_core::assistants::oauth::Client;
 use akyba_core::assistants::persona::{self, Mood};
-use akyba_core::assistants::policy::{self, Policy, Tool};
 use akyba_core::assistants::service::Row;
-use akyba_core::assistants::{Assistant, Engine, NotifyPolicy, Source};
+use akyba_core::assistants::{Assistant, Engine, NotifyPolicy};
 use akyba_design::{color, icon, space, text};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::{
@@ -42,8 +36,6 @@ const PICKER_COLUMNS: u16 = 6;
 
 /// How often a digest comes: once at its time, or every few hours from it.
 const OFTEN: [Option<u32>; 4] = [Some(1), Some(2), Some(3), None];
-/// How often a source is looked at, in minutes.
-const LOOKS: [u32; 5] = [5, 10, 15, 30, 60];
 
 fn often_words(every: Option<u32>) -> String {
     match every {
@@ -95,14 +87,6 @@ impl Form {
     }
 }
 
-/// A source being added: its server, its tool and how often it's looked at.
-#[derive(Clone, Default)]
-struct NewSource {
-    server: Option<String>,
-    tool: Option<String>,
-    every: u32,
-}
-
 pub struct AssistantsView {
     selected: Option<Selected>,
     tab: Tab,
@@ -114,7 +98,6 @@ pub struct AssistantsView {
     status_at: Entity<InputState>,
     quiet_from: Entity<InputState>,
     quiet_to: Entity<InputState>,
-    source_label: Entity<InputState>,
     form: Form,
     /// Set while the fields are filled from a pick, so filling them isn't saved as an edit.
     filling: bool,
@@ -122,24 +105,12 @@ pub struct AssistantsView {
     /// The header's ⋯ is open.
     menu: bool,
     models: Vec<(Agent, Vec<models::Model>)>,
-    /// The servers there are to give, and those that have signed in.
-    servers: Vec<Server>,
-    signed: Vec<String>,
-    /// The server being signed in to, while the browser has it.
-    signing: Option<String>,
-    /// Each server's tools as it listed them, by its name; none while they're asked for.
-    tools: HashMap<String, Option<Result<Vec<Tool>, String>>>,
-    new_source: NewSource,
-    /// The server being added: a preset by its place in `PRESETS`, or by its address after them.
-    new_server: usize,
-    server_address: Entity<InputState>,
-    client_id: Entity<InputState>,
-    client_secret: Entity<InputState>,
     list_scroll: gpui_kit::ScrollHandle,
     detail_scroll: gpui_kit::ScrollHandle,
-    /// The picked assistant's conversation and what it learned, made when their tab is first shown.
+    /// The picked assistant's conversation, what it learned and its connections, each made when their tab is first shown.
     conversation: Option<Entity<super::conversation::Conversation>>,
     learned: Option<Entity<super::learned::Learned>>,
+    connections: Option<Entity<super::connections::Connections>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -159,10 +130,6 @@ impl AssistantsView {
         let status_at = field(window, cx, "09:00", "09:00");
         let quiet_from = field(window, cx, "22:00", "22:00");
         let quiet_to = field(window, cx, "07:00", "07:00");
-        let source_label = field(window, cx, "", "e.g. Mail");
-        let server_address = field(window, cx, "", "https://mcp.example.com/mcp");
-        let client_id = field(window, cx, "", "Client ID");
-        let client_secret = field(window, cx, "", "Client secret, if it has one");
         let mut subscriptions: Vec<Subscription> =
             [&name, &digest_at, &digest_until, &status_at, &quiet_from, &quiet_to]
                 .into_iter()
@@ -180,7 +147,6 @@ impl AssistantsView {
             }
         }));
         subscriptions.push(cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()));
-        subscriptions.push(cx.subscribe(&source_label, |_, _, _: &InputEvent, cx| cx.notify()));
         // Once the assistants are read (or read again), the pick stays or moves to the first.
         subscriptions.push(cx.observe_global_in::<super::Shown>(window, Self::keep_pick));
         let mut view = Self {
@@ -202,29 +168,19 @@ impl AssistantsView {
             status_at,
             quiet_from,
             quiet_to,
-            source_label,
             form: Form::new(crate::agents::agent_choice::current(cx)),
             filling: false,
             problem: None,
             menu: false,
             models: vec![(Agent::Claude, models::claude())],
-            servers: super::servers(cx),
-            signed: Vec::new(),
-            signing: None,
-            tools: HashMap::new(),
-            new_source: NewSource { every: LOOKS[0], ..NewSource::default() },
-            new_server: 0,
-            server_address,
-            client_id,
-            client_secret,
             list_scroll: gpui_kit::ScrollHandle::new(),
             detail_scroll: gpui_kit::ScrollHandle::new(),
             conversation: None,
             learned: None,
+            connections: None,
             _subscriptions: subscriptions,
         };
         Self::load_models(cx);
-        Self::load_servers(cx);
         // A spike opens on a new one (`AKYBA_ASSISTANTS_DRAFT=1`).
         if std::env::var_os("AKYBA_ASSISTANTS_DRAFT").is_some() {
             view.select(Some(Selected::Draft), window, cx);
@@ -260,30 +216,6 @@ impl AssistantsView {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.models.extend(read);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// Reads the servers again, and which have signed in.
-    fn load_servers(cx: &mut Context<Self>) {
-        let reading = super::reload(cx);
-        cx.spawn(async move |this, cx| {
-            let servers = reading.await;
-            let signing = cx.update(|cx| super::signed_in(servers.clone(), cx));
-            let signed = signing.await;
-            let _ = this.update(cx, |this, cx| {
-                this.servers = servers;
-                this.signed = signed;
-                // Asked before the servers were known, they may have answered that a server isn't
-                // there: ask again.
-                this.tools.clear();
-                if let Some(assistant) = this.picked(cx) {
-                    for server in &assistant.servers {
-                        this.ask_tools(server, cx);
-                    }
-                }
                 cx.notify();
             });
         })
@@ -384,26 +316,16 @@ impl AssistantsView {
                 });
             })
             .detach();
-            let known: Vec<String> = assistant
-                .servers
-                .iter()
-                .filter(|server| self.servers.iter().any(|known| known.name == **server))
-                .cloned()
-                .collect();
-            for server in known {
-                self.ask_tools(&server, cx);
-            }
         }
         self.filling = false;
         self.selected = selected;
         self.problem = None;
         self.menu = false;
-        self.new_source = NewSource { every: LOOKS[0], ..NewSource::default() };
         self.show_tab(window, cx);
         cx.notify();
     }
 
-    /// Makes the picked assistant's conversation, or what it learned, when its tab shows and it
+    /// Makes the picked assistant's conversation, what it learned or its connections, when its tab shows and it
     /// isn't made for this one yet.
     fn show_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(assistant) = self.picked(cx) else { return };
@@ -418,25 +340,14 @@ impl AssistantsView {
                 let id = assistant.id.clone();
                 self.learned = Some(cx.new(|cx| super::learned::Learned::new(id, cx)));
             }
+            Tab::Connections
+                if self.connections.as_ref().is_none_or(|view| view.read(cx).assistant() != assistant.id) =>
+            {
+                let id = assistant.id.clone();
+                self.connections = Some(cx.new(|cx| super::connections::Connections::new(id, window, cx)));
+            }
             _ => {}
         }
-    }
-
-    /// Asks a server for its tools, once.
-    fn ask_tools(&mut self, server: &str, cx: &mut Context<Self>) {
-        if self.tools.contains_key(server) {
-            return;
-        }
-        self.tools.insert(server.to_owned(), None);
-        let (asking, server) = (super::tools(server, cx), server.to_owned());
-        cx.spawn(async move |this, cx| {
-            let tools = asking.await;
-            let _ = this.update(cx, |this, cx| {
-                this.tools.insert(server, Some(tools));
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// The digest's schedule as the fields have it.
@@ -509,7 +420,7 @@ impl AssistantsView {
         self.edited(cx);
     }
 
-    /// Changes the picked assistant's connections (servers, sources, tools), and saves it.
+    /// Changes the picked assistant, and saves it.
     fn change(&mut self, change: impl FnOnce(&mut Assistant), cx: &mut Context<Self>) {
         let Some(mut assistant) = self.picked(cx) else { return };
         change(&mut assistant);
@@ -791,7 +702,9 @@ impl AssistantsView {
                 .into_any_element();
         }
         let body = match (&assistant, self.tab) {
-            (Some(assistant), Tab::Connections) => self.render_connections(assistant, cx),
+            (Some(_), Tab::Connections) => {
+                self.connections.clone().map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
+            }
             (Some(_), Tab::Learned) => {
                 self.learned.clone().map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
             }
@@ -1146,149 +1059,6 @@ impl AssistantsView {
             .into_any_element()
     }
 
-    /// The servers it may use, what it watches through them, and what each of their tools may do.
-    fn render_connections(&self, assistant: &Assistant, cx: &mut Context<Self>) -> AnyElement {
-        let mut rows = div().flex().flex_col().gap(len(space::SPACE_1));
-        // The first heading takes no room over it: the tabs' 16 is the room.
-        rows = rows.child(chrome::heading("Servers", Some(self.servers.len())).px_0().pt_0());
-        if self.servers.is_empty() {
-            rows = rows.child(
-                chrome::slab(false).child(
-                    chrome::slab_words().child(
-                        div()
-                            .text_scale(text::LABEL)
-                            .line_height(px(text::LABEL.line_height))
-                            .text_color(theme::color(color::INK_MUTED))
-                            .child("No MCP servers yet. Those set up in Claude Code, Codex or Antigravity show here."),
-                    ),
-                ),
-            );
-        }
-        for (index, server) in self.servers.iter().enumerate() {
-            rows = rows.child(self.render_server(index, server, assistant, cx));
-        }
-        rows = rows.child(self.render_new_server(cx));
-        rows = rows.child(chrome::heading("What it watches", Some(assistant.sources.len())).px_0());
-        for (index, source) in assistant.sources.iter().enumerate() {
-            let id = source.id.clone();
-            let detail = format!("{} · {} · every {} minutes", source.server, source.tool, source.every_minutes);
-            let stop = chrome::icon_button(("assistant-source-stop", index), "trash", true)
-                .tooltip(chrome::tip("Stop watching"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let id = id.clone();
-                    this.change(move |assistant| assistant.sources.retain(|source| source.id != id), cx);
-                }));
-            rows = rows.child(slab_owned(source.label.clone(), Some(detail), stop.into_any_element()));
-        }
-        rows = rows.child(self.render_new_source(assistant, cx));
-        for server in &assistant.servers {
-            rows = rows.child(chrome::heading(format!("Tools of {server}"), None).px_0());
-            rows = rows.child(self.render_tools(server, assistant, cx));
-        }
-        rows.into_any_element()
-    }
-
-    /// A server: its name, where it was found, signing in when it needs to, and whether it's given.
-    fn render_server(
-        &self,
-        index: usize,
-        server: &Server,
-        assistant: &Assistant,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let given = assistant.servers.contains(&server.name);
-        let signed = self.signed.contains(&server.name);
-        let mut detail = server.from.join(" · ");
-        if server.auth == Auth::Oauth && signed {
-            detail.push_str(" · Signed in");
-        }
-        let name = server.name.clone();
-        let sign_in = (server.auth == Auth::Oauth && !signed).then(|| {
-            let signing = self.signing.as_ref() == Some(&server.name);
-            let name = server.name.clone();
-            chrome::button(("assistant-sign-in", index), if signing { "Signing in…" } else { "Sign in" }, false)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.signing.is_some() {
-                        return;
-                    }
-                    this.signing = Some(name.clone());
-                    let view = cx.weak_entity();
-                    super::sign_in(
-                        &name,
-                        move |done, cx| {
-                            let _ = view.update(cx, |this, cx| {
-                                this.signing = None;
-                                if let Err(why) = done {
-                                    this.problem = Some(why);
-                                }
-                                Self::load_servers(cx);
-                                cx.notify();
-                            });
-                        },
-                        cx,
-                    );
-                    cx.notify();
-                }))
-        });
-        let view = cx.weak_entity();
-        let switch = chrome::switch(leak(format!("assistant-server-{index}")), given, move |on, _, cx| {
-            let (on, name) = (*on, name.clone());
-            let _ = view.update(cx, |this, cx| {
-                if on {
-                    this.ask_tools(&name, cx);
-                }
-                this.change(
-                    move |assistant| {
-                        if on {
-                            assistant.servers.push(name);
-                        } else {
-                            assistant.servers.retain(|known| *known != name);
-                            assistant.sources.retain(|source| source.server != name);
-                        }
-                    },
-                    cx,
-                );
-            });
-        });
-        let sign_out = (server.auth == Auth::Oauth && signed).then(|| {
-            let name = server.name.clone();
-            chrome::button(("assistant-sign-out", index), "Sign out", false).on_click(cx.listener(
-                move |_, _, _, cx| {
-                    super::sign_out(&name, cx);
-                    Self::load_servers(cx);
-                },
-            ))
-        });
-        // One connected in Akyba can be taken out here; the agents' own are changed in them.
-        let remove = server.from.iter().any(|from| from == "Akyba").then(|| {
-            let name = server.name.clone();
-            chrome::icon_button(("assistant-server-remove", index), "trash", true)
-                .tooltip(chrome::tip("Remove the connection"))
-                .on_click(cx.listener(move |_, _, window, cx| {
-                    let name = name.clone();
-                    chrome::confirm(
-                        format!("Remove {name}?"),
-                        "Assistants stop using it, and what it signed in with is forgotten.",
-                        "Remove",
-                        move |_, cx| {
-                            super::remove_connection(&name, cx);
-                        },
-                        window,
-                        cx,
-                    );
-                }))
-        });
-        let control = div()
-            .flex()
-            .items_center()
-            .gap(len(space::SPACE_3))
-            .children(sign_in)
-            .children(sign_out)
-            .children(remove)
-            .child(switch);
-        slab_owned(server.name.clone(), Some(detail), control.into_any_element())
-    }
-
     /// Where it runs: this Mac, or a linked one it moves to, with everything it knows.
     fn render_runs_on(assistant: &Assistant, cx: &mut Context<Self>) -> AnyElement {
         let linked = crate::machines::linked(cx);
@@ -1330,83 +1100,6 @@ impl AssistantsView {
             );
         });
         slab("Runs on", Some("Its runs, its sources and its memory stay on one Mac.".to_owned()), control, false)
-    }
-
-    /// Adding a server in Akyba: Gmail, Google Calendar or Slack by name (with the client made in
-    /// its console, which they ask for), or any other by its address.
-    fn render_new_server(&self, cx: &mut Context<Self>) -> AnyElement {
-        let presets = connections::PRESETS;
-        let values: Vec<chrome::Choice> = presets
-            .iter()
-            .map(|preset| chrome::Choice::new(preset.name))
-            .chain(std::iter::once(chrome::Choice::new("By its address")))
-            .collect();
-        let view = cx.weak_entity();
-        let kind = chrome::choice("assistant-new-server", &values, self.new_server, None, move |index, _, cx| {
-            let _ = view.update(cx, |this, cx| {
-                this.new_server = index;
-                cx.notify();
-            });
-        });
-        let preset = presets.get(self.new_server);
-        let mut fields = div().flex().flex_wrap().items_center().gap(len(space::SPACE_3)).child(kind);
-        if preset.is_none() {
-            fields = fields.child(
-                div().flex_1().min_w(px(240.)).child(chrome::input(&self.server_address).px(len(space::SPACE_2))),
-            ); // off-scale: an address's least width
-        }
-        if preset.is_some_and(|preset| preset.needs_client) {
-            fields = fields
-                .child(div().flex_1().min_w(px(160.)).child(chrome::input(&self.client_id).px(len(space::SPACE_2)))) // off-scale: a field's least width
-                .child(
-                    div().flex_1().min_w(px(160.)).child(chrome::input(&self.client_secret).px(len(space::SPACE_2))),
-                ); // off-scale: a field's least width
-        }
-        fields = fields.child(
-            chrome::button("assistant-add-server", "Connect", false)
-                .on_click(cx.listener(|this, _, window, cx| this.add_server(window, cx))),
-        );
-        let detail = match preset {
-            Some(preset) if preset.needs_client => {
-                format!("{} asks for a client made in its developer console; then Sign in.", preset.name)
-            }
-            Some(_) => "Then Sign in.".to_owned(),
-            None => "Any MCP server on the network, by the address it gives.".to_owned(),
-        };
-        slab("Add a server", Some(detail), fields.into_any_element(), true)
-    }
-
-    fn add_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (server, client) = if let Some(preset) = connections::PRESETS.get(self.new_server) {
-            let id = self.client_id.read(cx).value().trim().to_owned();
-            let secret = self.client_secret.read(cx).value().trim().to_owned();
-            if preset.needs_client && id.is_empty() {
-                self.problem = Some(format!("{} needs the client ID from its developer console.", preset.name));
-                cx.notify();
-                return;
-            }
-            let client = (!id.is_empty()).then(|| Client { id, secret: (!secret.is_empty()).then_some(secret) });
-            (preset.server(), client)
-        } else {
-            let address = self.server_address.read(cx).value().trim().to_owned();
-            if address.is_empty() {
-                self.problem = Some("Write the server's address.".to_owned());
-                cx.notify();
-                return;
-            }
-            (connections::by_address(&address), None)
-        };
-        match super::add_connection(&server, client, cx) {
-            Ok(_) => {
-                self.problem = None;
-                for field in [&self.server_address, &self.client_id, &self.client_secret] {
-                    field.update(cx, |field, cx| field.set_value("", window, cx));
-                }
-                Self::load_servers(cx);
-            }
-            Err(why) => self.problem = Some(why),
-        }
-        cx.notify();
     }
 
     /// Saves an assistant to a file to give to someone: who it is and how it's set up, never its
@@ -1463,182 +1156,6 @@ impl AssistantsView {
             });
         })
         .detach();
-    }
-
-    /// Adding a source: a server it's given, one of its read tools, how often, and its name.
-    fn render_new_source(&self, assistant: &Assistant, cx: &mut Context<Self>) -> AnyElement {
-        if assistant.servers.is_empty() {
-            return slab("Add a source", Some("Give it a server first.".to_owned()), div().into_any_element(), false);
-        }
-        let servers = assistant.servers.clone();
-        let server =
-            self.new_source.server.clone().filter(|name| servers.contains(name)).unwrap_or_else(|| servers[0].clone());
-        let view = cx.weak_entity();
-        let server_values: Vec<chrome::Choice> = servers.iter().map(|name| chrome::Choice::new(name.clone())).collect();
-        let chosen_server = servers.iter().position(|name| *name == server).unwrap_or(0);
-        let pick_server =
-            chrome::choice("assistant-source-server", &server_values, chosen_server, None, move |index, _, cx| {
-                let name = servers[index].clone();
-                let _ = view.update(cx, |this, cx| {
-                    this.ask_tools(&name, cx);
-                    this.new_source.server = Some(name);
-                    this.new_source.tool = None;
-                    cx.notify();
-                });
-            });
-        // Only tools that read: allowed by their hints, or by you.
-        let readers: Vec<String> = match self.tools.get(&server) {
-            Some(Some(Ok(tools))) => tools
-                .iter()
-                .filter(|tool| policy::may_watch_with(&assistant.tools, &server, tool))
-                .map(|tool| tool.name.clone())
-                .collect(),
-            _ => Vec::new(),
-        };
-        let tool_control = match self.tools.get(&server) {
-            Some(Some(Err(why))) => chrome::problem(why.clone()).into_any_element(),
-            None | Some(None) => quiet_words("Reading its tools…").into_any_element(),
-            Some(Some(Ok(_))) if readers.is_empty() => quiet_words("None of its tools only reads.").into_any_element(),
-            Some(Some(Ok(_))) => {
-                let tool = self
-                    .new_source
-                    .tool
-                    .clone()
-                    .filter(|tool| readers.contains(tool))
-                    .unwrap_or_else(|| readers[0].clone());
-                let values: Vec<chrome::Choice> =
-                    readers.iter().map(|name| chrome::Choice::new(name.clone())).collect();
-                let chosen = readers.iter().position(|name| *name == tool).unwrap_or(0);
-                let view = cx.weak_entity();
-                chrome::choice("assistant-source-tool", &values, chosen, None, move |index, _, cx| {
-                    let tool = readers[index].clone();
-                    let _ = view.update(cx, |this, cx| {
-                        this.new_source.tool = Some(tool);
-                        cx.notify();
-                    });
-                })
-            }
-        };
-        let looks: Vec<chrome::Choice> =
-            LOOKS.iter().map(|minutes| chrome::Choice::new(format!("Every {minutes} minutes"))).collect();
-        let chosen_look = LOOKS.iter().position(|minutes| *minutes == self.new_source.every).unwrap_or(0);
-        let view = cx.weak_entity();
-        let every = chrome::choice("assistant-source-every", &looks, chosen_look, None, move |index, _, cx| {
-            let _ = view.update(cx, |this, cx| {
-                this.new_source.every = LOOKS[index];
-                cx.notify();
-            });
-        });
-        let label =
-            div().w(px(chrome::look().control_column)).child(chrome::input(&self.source_label).px(len(space::SPACE_2)));
-        let add = chrome::button("assistant-source-add", "Watch", false)
-            .on_click(cx.listener(|this, _, window, cx| this.add_source(window, cx)));
-        chrome::slab(false)
-            .flex()
-            .flex_col()
-            .gap(len(space::SPACE_3))
-            .child(slab_title(
-                "Add a source".to_owned(),
-                Some("A tool that lists what's new, looked at without a model.".to_owned()),
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(len(space::SPACE_3))
-                    .child(pick_server)
-                    .child(tool_control)
-                    .child(every)
-                    .child(label)
-                    .child(add),
-            )
-            .into_any_element()
-    }
-
-    /// Watches the tool picked in Add a source, under the name typed.
-    fn add_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let label = self.source_label.read(cx).value().trim().to_owned();
-        let Some((server, tool)) = self.watchable_tool(cx) else { return };
-        if label.is_empty() {
-            self.problem = Some("Give what it watches a name, like Mail.".to_owned());
-            cx.notify();
-            return;
-        }
-        let source = Source {
-            id: format!("source-{}", crate::git::worktrees_view::now()),
-            server,
-            tool,
-            arguments: serde_json::Value::Object(serde_json::Map::new()),
-            every_minutes: self.new_source.every,
-            label,
-            items_at: None,
-            id_field: None,
-        };
-        self.source_label.update(cx, |field, cx| field.set_value("", window, cx));
-        self.change(move |assistant| assistant.sources.push(source), cx);
-    }
-
-    /// The server and tool a new source would watch, when its server has a tool that reads.
-    fn watchable_tool(&self, cx: &App) -> Option<(String, String)> {
-        let assistant = self.picked(cx)?;
-        let server = self
-            .new_source
-            .server
-            .clone()
-            .filter(|name| assistant.servers.contains(name))
-            .or_else(|| assistant.servers.first().cloned())?;
-        let Some(Some(Ok(tools))) = self.tools.get(&server) else { return None };
-        let readers: Vec<&Tool> =
-            tools.iter().filter(|tool| policy::may_watch_with(&assistant.tools, &server, tool)).collect();
-        let tool = self
-            .new_source
-            .tool
-            .clone()
-            .filter(|chosen| readers.iter().any(|tool| tool.name == *chosen))
-            .or_else(|| readers.first().map(|tool| tool.name.clone()))?;
-        Some((server, tool))
-    }
-
-    /// A server's tools, each with what it may do: allowed, held for you to approve, or off.
-    fn render_tools(&self, server: &str, assistant: &Assistant, cx: &mut Context<Self>) -> AnyElement {
-        let tools = match self.tools.get(server) {
-            Some(Some(Ok(tools))) => tools.clone(),
-            Some(Some(Err(why))) => return chrome::slab(false).child(chrome::problem(why.clone())).into_any_element(),
-            _ => return chrome::slab(false).child(quiet_words("Reading its tools…")).into_any_element(),
-        };
-        let mut rows = div().flex().flex_col().gap(len(space::SPACE_1));
-        for (index, tool) in tools.iter().enumerate() {
-            let policy = policy::policy(&assistant.tools, server, tool);
-            let values = [chrome::Choice::new("Allow"), chrome::Choice::new("Ask first"), chrome::Choice::new("Off")];
-            let chosen = match policy {
-                Policy::Allow => 0,
-                Policy::Ask => 1,
-                Policy::Off => 2,
-            };
-            let (server_name, tool_name) = (server.to_owned(), tool.name.clone());
-            let view = cx.weak_entity();
-            let control = chrome::choice(
-                format!("assistant-tool-{server}-{index}"),
-                &values,
-                chosen,
-                None,
-                move |index, _, cx| {
-                    let policy = [Policy::Allow, Policy::Ask, Policy::Off][index];
-                    let (server, tool) = (server_name.clone(), tool_name.clone());
-                    let _ = view.update(cx, |this, cx| {
-                        let now = crate::git::worktrees_view::now();
-                        this.change(
-                            move |assistant| policy::choose(&mut assistant.tools, &server, &tool, policy, now),
-                            cx,
-                        );
-                    });
-                },
-            );
-            let detail = tool.description.lines().next().map(str::to_owned).filter(|words| !words.is_empty());
-            rows = rows.child(slab_owned(tool.name.clone(), detail, control));
-        }
-        rows.into_any_element()
     }
 
     /// No assistants yet: what one is, and how to make one.

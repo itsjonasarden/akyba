@@ -11,25 +11,60 @@ use std::time::Duration;
 use super::engine::{Invocation, RunResult, parse};
 use crate::agents::Agent;
 
-/// Runs `invocation` of `agent` with the login `PATH`, stopping it after `timeout`.
-#[must_use]
-pub fn run(agent: Agent, invocation: &Invocation, path_env: &str, timeout: Duration) -> RunResult {
+/// What a pane's agent leaves in the environment of what Akyba starts from it (a build run in one of
+/// its own panes): an assistant's agent must not take itself for that session, nor load its plugin.
+const LEFT_BEHIND: [&str; 12] = [
+    "AKYBA_SOCKET",
+    "AKYBA_PANE_ID",
+    "AKYBA_PORT",
+    "AKYBA_MCP",
+    "CLAUDECODE",
+    "CLAUDE_CODE_PLUGIN_DIRS",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
+];
+
+/// Writes the files a run needs before it starts.
+///
+/// # Errors
+/// Which couldn't be written, in words.
+pub(super) fn write_files(invocation: &Invocation) -> Result<(), String> {
     for (path, text) in &invocation.files {
-        if let Err(error) = super::home::write_atomic(path, text.as_bytes()) {
-            return failed(format!("Couldn't write {}: {error}", path.display()));
-        }
+        super::home::write_atomic(path, text.as_bytes())
+            .map_err(|error| format!("Couldn't write {}: {error}", path.display()))?;
     }
-    let spawned = Command::new(&invocation.program)
+    Ok(())
+}
+
+/// The command for `invocation` with the login `PATH`, its output read by Akyba.
+pub(super) fn command(invocation: &Invocation, path_env: &str) -> Command {
+    let mut command = Command::new(&invocation.program);
+    for name in LEFT_BEHIND {
+        command.env_remove(name);
+    }
+    command
         .args(&invocation.args)
         .envs(invocation.env.iter().map(|(name, value)| (name, value)))
         .env("PATH", path_env)
         .current_dir(&invocation.cwd)
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         // A group of its own, so stopping it stops what it started too.
-        .process_group(0)
-        .spawn();
+        .process_group(0);
+    command
+}
+
+/// Runs `invocation` of `agent` with the login `PATH`, stopping it after `timeout`.
+#[must_use]
+pub fn run(agent: Agent, invocation: &Invocation, path_env: &str, timeout: Duration) -> RunResult {
+    if let Err(why) = write_files(invocation) {
+        return failed(why);
+    }
+    let spawned = command(invocation, path_env).stdin(Stdio::null()).spawn();
     let mut child = match spawned {
         Ok(child) => child,
         Err(error) => return failed(format!("{} didn't start: {error}", agent.name())),
@@ -72,7 +107,7 @@ pub fn run(agent: Agent, invocation: &Invocation, path_env: &str, timeout: Durat
 }
 
 /// Stops an agent and everything it started (its MCP servers, a shell).
-fn stop(child: &mut Child) {
+pub(super) fn stop(child: &mut Child) {
     let _ = Command::new("/bin/kill").args(["-KILL", "--", &format!("-{}", child.id())]).output();
     let _ = child.kill();
     let _ = child.wait();
@@ -129,6 +164,7 @@ pub(crate) mod tests {
                 work: &work,
                 account: None,
                 gateway: None,
+                hidden: &[],
             };
             let path = format!("{}:/usr/bin:/bin", bin.display());
             let result = run(agent, &invocation(&request), &path, Duration::from_secs(20));
@@ -155,6 +191,7 @@ pub(crate) mod tests {
             work: dir.path(),
             account: None,
             gateway: None,
+            hidden: &[],
         };
         let missing = run(Agent::Codex, &invocation(&request), "/nowhere", Duration::from_secs(5));
         assert!(missing.error.is_some_and(|error| error.contains("didn't start")));

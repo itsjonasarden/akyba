@@ -1,14 +1,16 @@
-//! The gateway's decisions, without the network: which tools a run is offered, and what becomes of
-//! each call it makes. Upstream tools are offered as `<server>__<tool>` with their own
-//! descriptions and schemas, beside Akyba's own (`akyba__…`). A call is forwarded when its tool is
-//! allowed, held when it asks, and refused when it's off, unknown, or of a server the assistant
-//! wasn't given. The app makes the forwarded calls and logs every one.
+//! What becomes of each call a run makes, without the network. Every call is put to these rules
+//! outside the model, whichever way its agent asks: Claude Code and Antigravity call their servers
+//! themselves and ask first ([`decide`]); Codex calls through Akyba's MCP server, where its servers'
+//! tools are offered as `<server>__<tool>` with their own descriptions and schemas ([`route`]).
+//! Akyba's own tools (`akyba__…`) are there for all three. A call is made when its tool is allowed,
+//! held when it asks, and refused when it's off or of a server the assistant wasn't given.
 
 use serde_json::{Value, json};
 
 use super::engine::RunKind;
 use super::learning::{Proposal, Said};
-use super::policy::{Policy, Tool, ToolPolicy, policy};
+use super::policy::{Leaves, Policy};
+use super::servers::{self, Found};
 
 /// Between a server's name and its tool's.
 pub const SEPARATOR: &str = "__";
@@ -25,17 +27,10 @@ pub struct RunContext {
     pub said: Option<Said>,
 }
 
-/// A tool's name as a run sees it. Server names never hold the separator (the catalogue makes
-/// sure), so the first one splits it back.
+/// A tool's name as a run sees it.
 #[must_use]
 pub fn tool_name(server: &str, tool: &str) -> String {
     format!("{server}{SEPARATOR}{tool}")
-}
-
-/// A run's tool name back as its server and tool.
-#[must_use]
-pub fn split_name(name: &str) -> Option<(&str, &str)> {
-    name.split_once(SEPARATOR).filter(|(server, tool)| !server.is_empty() && !tool.is_empty())
 }
 
 fn own_tools(context: &RunContext) -> Vec<Value> {
@@ -50,7 +45,7 @@ fn own_tools(context: &RunContext) -> Vec<Value> {
             "name": tool_name(OWN, "draft"),
             "description": "Write a reply for the person to send: the tool that would send it and its exact arguments. Nothing is sent until they press Send.",
             "inputSchema": {"type": "object", "properties": {
-                "tool": {"type": "string", "description": "The sending tool's full name, as you see it (server__tool)."},
+                "tool": {"type": "string", "description": "The sending tool's full name, as you see it."},
                 "arguments": {"type": "object", "description": "Its arguments, exactly as the call would take them."},
                 "to": {"type": "string", "description": "Who it goes to, in words."},
                 "text": {"type": "string", "description": "What it says, for the person to read."}
@@ -81,21 +76,23 @@ fn own_tools(context: &RunContext) -> Vec<Value> {
     tools
 }
 
-/// The `tools/list` answer for a run: Akyba's own tools and every upstream tool not off.
+/// The `tools/list` answer for a run: Akyba's own tools, and those of `servers` that aren't off.
+/// `servers` is empty for an agent that uses its servers itself.
 #[must_use]
-pub fn listing(servers: &[(String, Vec<Tool>)], chosen: &[ToolPolicy], context: &RunContext) -> Value {
+pub fn listing(servers: &[Found], leaves: &Leaves, context: &RunContext) -> Value {
     if !context.kind.is_turn() {
         return json!({"tools": []});
     }
     let mut tools = own_tools(context);
-    for (server, listed) in servers {
-        for tool in listed.iter().filter(|tool| policy(chosen, server, tool) != Policy::Off) {
+    for server in servers {
+        for tool in server.tools.iter().filter(|tool| leaves.leave(&server.key, &tool.name, Some(tool)) != Policy::Off)
+        {
             let mut annotations = serde_json::Map::new();
             if let Some(read_only) = tool.read_only {
                 annotations.insert("readOnlyHint".into(), read_only.into());
             }
             tools.push(json!({
-                "name": tool_name(server, &tool.name),
+                "name": tool_name(&server.key, &tool.name),
                 "description": tool.description,
                 "inputSchema": tool.input_schema,
                 "annotations": annotations,
@@ -103,6 +100,38 @@ pub fn listing(servers: &[(String, Vec<Tool>)], chosen: &[ToolPolicy], context: 
         }
     }
     json!({"tools": tools})
+}
+
+/// The tools a Claude Code turn isn't told of, as it names them: every tool of a server that isn't
+/// given, and each that's off.
+#[must_use]
+pub fn hidden(servers: &[Found], leaves: &Leaves) -> Vec<String> {
+    let mut hidden = Vec::new();
+    for server in servers {
+        if !leaves.given.contains(&server.key) {
+            hidden.push(format!("mcp__{}__*", server.key));
+            continue;
+        }
+        let off = server.tools.iter().filter(|tool| leaves.leave(&server.key, &tool.name, None) == Policy::Off);
+        hidden.extend(off.map(|tool| format!("mcp__{}__{}", server.key, servers::claude_key(&tool.name))));
+    }
+    hidden
+}
+
+/// [`hidden`] for Antigravity, which keeps what a server says of its tools in a file each: those of a
+/// server that's off, and of a tool that's off.
+#[must_use]
+pub fn hidden_files(servers: &[Found], leaves: &Leaves) -> Vec<String> {
+    let mut hidden = Vec::new();
+    for server in servers {
+        if leaves.given.contains(&server.key) {
+            let off = server.tools.iter().filter(|tool| leaves.leave(&server.key, &tool.name, None) == Policy::Off);
+            hidden.extend(off.map(|tool| format!("{}/{}.json", server.agent_name, tool.name)));
+        } else {
+            hidden.push(format!("{}/*", server.agent_name));
+        }
+    }
+    hidden
 }
 
 /// One of Akyba's own tools, called.
@@ -118,8 +147,8 @@ pub enum Own {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Route {
     Own(Own),
-    /// Make the call and hand back its answer.
-    Forward {
+    /// The call may be made.
+    Allow {
         server: String,
         tool: String,
         arguments: Value,
@@ -139,48 +168,39 @@ fn string(arguments: &Value, name: &str) -> String {
     arguments.get(name).and_then(Value::as_str).unwrap_or_default().trim().to_owned()
 }
 
-/// Where a call named `name` goes.
+/// What becomes of a call to `tool` of `server`, one of an agent's own servers. A tool its server
+/// didn't list as the run began is held, whatever it says of itself.
 #[must_use]
-pub fn route(
-    name: &str,
-    arguments: Value,
-    servers: &[(String, Vec<Tool>)],
-    chosen: &[ToolPolicy],
-    context: &RunContext,
-) -> Route {
+pub fn decide(server: &Found, tool: &str, arguments: Value, leaves: &Leaves) -> Route {
+    let listed = server.tools.iter().find(|known| known.name == tool);
+    let (key, tool) = (server.key.clone(), tool.to_owned());
+    match leaves.leave(&key, &tool, listed) {
+        Policy::Allow => Route::Allow { server: key, tool, arguments },
+        Policy::Ask => {
+            let read_only = listed.is_some_and(|tool| leaves.reads(&key, tool));
+            Route::Hold { server: key, tool, arguments, read_only }
+        }
+        Policy::Off if leaves.given.contains(&key) => Route::Refuse(format!("{tool} is turned off for you.")),
+        Policy::Off => Route::Refuse(format!("{} is turned off for you.", server.name)),
+    }
+}
+
+/// Where a call to Akyba's MCP server named `name` goes.
+#[must_use]
+pub fn route(name: &str, arguments: Value, servers: &[Found], leaves: &Leaves, context: &RunContext) -> Route {
     if !context.kind.is_turn() {
         return Route::Refuse("This run has no tools.".to_owned());
     }
-    let Some((server, tool)) = split_name(name) else { return Route::Refuse(format!("There's no tool {name}.")) };
-    if server == OWN {
-        return own(tool, arguments, servers, chosen, context);
+    if let Some(tool) = name.strip_prefix(OWN).and_then(|rest| rest.strip_prefix(SEPARATOR)) {
+        return own(tool, arguments, servers, leaves, context);
     }
-    let Some(found) = find(servers, server, tool) else {
-        return Route::Refuse(format!("There's no tool {name} for you."));
-    };
-    match policy(chosen, server, found) {
-        Policy::Allow => Route::Forward { server: server.to_owned(), tool: tool.to_owned(), arguments },
-        Policy::Ask => Route::Hold {
-            server: server.to_owned(),
-            tool: tool.to_owned(),
-            arguments,
-            read_only: found.read_only == Some(true),
-        },
-        Policy::Off => Route::Refuse(format!("{name} is turned off for you.")),
+    match servers::of_words(servers, name) {
+        Some((server, tool)) => decide(server, &tool, arguments, leaves),
+        None => Route::Refuse(format!("There's no tool {name} for you.")),
     }
 }
 
-fn find<'a>(servers: &'a [(String, Vec<Tool>)], server: &str, tool: &str) -> Option<&'a Tool> {
-    servers.iter().find(|(name, _)| name == server)?.1.iter().find(|known| known.name == tool)
-}
-
-fn own(
-    tool: &str,
-    arguments: Value,
-    servers: &[(String, Vec<Tool>)],
-    chosen: &[ToolPolicy],
-    context: &RunContext,
-) -> Route {
+fn own(tool: &str, arguments: Value, servers: &[Found], leaves: &Leaves, context: &RunContext) -> Route {
     match tool {
         "post" => match string(&arguments, "text") {
             text if text.is_empty() => Route::Refuse("Say something to post.".to_owned()),
@@ -188,18 +208,17 @@ fn own(
         },
         "draft" => {
             let target = string(&arguments, "tool");
-            let Some((server, sending)) = split_name(&target) else {
-                return Route::Refuse("Name the tool that would send it, as server__tool.".to_owned());
-            };
-            match find(servers, server, sending) {
-                Some(found) if policy(chosen, server, found) != Policy::Off => Route::Own(Own::Draft {
-                    server: server.to_owned(),
-                    tool: sending.to_owned(),
-                    arguments: arguments.get("arguments").cloned().unwrap_or_else(|| json!({})),
-                    to: string(&arguments, "to"),
-                    text: string(&arguments, "text"),
-                }),
-                _ => Route::Refuse(format!("You can't send with {target}.")),
+            match servers::of_words(servers, &target) {
+                Some((server, sending)) if leaves.leave(&server.key, &sending, None) != Policy::Off => {
+                    Route::Own(Own::Draft {
+                        server: server.key.clone(),
+                        tool: sending,
+                        arguments: arguments.get("arguments").cloned().unwrap_or_else(|| json!({})),
+                        to: string(&arguments, "to"),
+                        text: string(&arguments, "text"),
+                    })
+                }
+                _ => Route::Refuse(format!("You can't send with {target}. Name the sending tool as you see it.")),
             }
         }
         "remember" if context.said.is_some() => {
@@ -224,30 +243,61 @@ pub fn said(text: &str, error: bool) -> Value {
 
 /// What the model is told of a held call.
 #[must_use]
-pub fn held(action: u64) -> Value {
-    said(
-        &format!("Held for the person's approval as action {action}. Don't retry it; say in one line what you held."),
-        false,
-    )
+pub fn held(action: u64) -> String {
+    format!("Held for the person's approval as action {action}. Don't retry it; say in one line what you held.")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::assistants::policy::{SetBy, ToolPolicy};
+    use crate::assistants::policy::{Known, Tool, ToolPolicy, choose, meet};
+    use crate::assistants::servers::{Origin, State};
 
-    fn servers() -> Vec<(String, Vec<Tool>)> {
+    fn servers() -> Vec<Found> {
         let tool = |name: &str, annotations: Value| {
             Tool::from_listing(&json!({"name": name, "annotations": annotations})).expect("tool")
         };
-        vec![(
-            "mail".to_owned(),
-            vec![
-                tool("list_messages", json!({"readOnlyHint": true})),
-                tool("send_reply", json!({})),
-                tool("delete_thread", json!({"destructiveHint": true})),
-            ],
-        )]
+        let server = |key: &str, tools| Found {
+            key: key.into(),
+            name: key.into(),
+            agent_name: key.into(),
+            prefix: String::new(),
+            origin: Origin::Setup,
+            state: State::Ready,
+            address: None,
+            tools,
+        };
+        vec![
+            server(
+                "mail",
+                vec![
+                    tool("list_messages", json!({"readOnlyHint": true})),
+                    tool("send_reply", json!({})),
+                    tool("delete_thread", json!({"destructiveHint": true})),
+                ],
+            ),
+            server("chat", vec![tool("read_channel", json!({"readOnlyHint": true}))]),
+        ]
+    }
+
+    /// What the assistant given `mail` may do, with `delete_thread` off.
+    struct Rules {
+        given: Vec<String>,
+        chosen: Vec<ToolPolicy>,
+        known: Known,
+    }
+
+    fn rules() -> Rules {
+        let mut rules = Rules { given: vec!["mail".into()], chosen: Vec::new(), known: Known::new() };
+        meet(&mut rules.known, &rules.given, &servers());
+        choose(&mut rules.chosen, "mail", "delete_thread", Policy::Off, 1);
+        rules
+    }
+
+    impl Rules {
+        fn leaves(&self) -> Leaves<'_> {
+            Leaves { given: &self.given, chosen: &self.chosen, known: &self.known }
+        }
     }
 
     fn context(kind: RunKind, said: bool) -> RunContext {
@@ -259,19 +309,16 @@ mod tests {
     }
 
     fn names(listing: &Value) -> Vec<String> {
-        listing["tools"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
-            .collect()
+        let tools = listing["tools"].as_array().into_iter().flatten();
+        tools.filter_map(|tool| tool["name"].as_str().map(str::to_owned)).collect()
     }
 
     #[test]
     fn a_run_is_offered_what_isnt_off_and_learning_only_when_the_person_started_it() {
-        let chat = names(&listing(&servers(), &[], &context(RunKind::Chat, true)));
+        let rules = rules();
+        let list = |kind, said| names(&listing(&servers(), &rules.leaves(), &context(kind, said)));
         assert_eq!(
-            chat,
+            list(RunKind::Chat, true),
             [
                 "akyba__post",
                 "akyba__draft",
@@ -279,62 +326,61 @@ mod tests {
                 "akyba__remember",
                 "mail__list_messages",
                 "mail__send_reply"
-            ]
+            ],
+            "neither the tool that's off nor the server it wasn't given"
         );
-        let digest = names(&listing(&servers(), &[], &context(RunKind::Digest, false)));
+        let digest = list(RunKind::Digest, false);
         assert!(!digest.iter().any(|name| name == "akyba__remember" || name == "akyba__propose_rule"), "{digest:?}");
-        assert!(names(&listing(&servers(), &[], &context(RunKind::Triage, false))).is_empty(), "triage has no tools");
+        assert!(list(RunKind::Triage, false).is_empty(), "triage has no tools");
+        assert_eq!(hidden(&servers(), &rules.leaves()), ["mcp__mail__delete_thread", "mcp__chat__*"]);
+        assert_eq!(hidden_files(&servers(), &rules.leaves()), ["mail/delete_thread.json", "chat/*"]);
     }
 
     #[test]
-    fn each_call_is_forwarded_held_or_refused_by_its_policy() {
+    fn each_call_is_made_held_or_refused_by_its_leave() {
+        let mut rules = rules();
         let chat = context(RunKind::Chat, true);
-        let arguments = json!({"to": "sam@example.com"});
-        assert!(matches!(route("mail__list_messages", json!({}), &servers(), &[], &chat), Route::Forward { .. }));
+        let to = |name: &str, rules: &Rules| {
+            route(name, json!({"to": "sam@example.com"}), &servers(), &rules.leaves(), &chat)
+        };
+        assert!(matches!(to("mail__list_messages", &rules), Route::Allow { .. }));
         assert_eq!(
-            route("mail__send_reply", arguments.clone(), &servers(), &[], &chat),
+            to("mail__send_reply", &rules),
             Route::Hold {
                 server: "mail".into(),
                 tool: "send_reply".into(),
-                arguments: arguments.clone(),
+                arguments: json!({"to": "sam@example.com"}),
                 read_only: false
             }
         );
-        assert!(
-            matches!(route("mail__delete_thread", json!({}), &servers(), &[], &chat), Route::Refuse(_)),
-            "off isn't callable by name"
-        );
-        assert!(
-            matches!(route("chat__post_message", json!({}), &servers(), &[], &chat), Route::Refuse(_)),
-            "a server it wasn't given"
-        );
-        assert!(matches!(route("Bash", json!({}), &servers(), &[], &chat), Route::Refuse(_)));
-        let allowed = [ToolPolicy {
-            server: "mail".into(),
-            tool: "send_reply".into(),
-            policy: Policy::Allow,
-            set_by: SetBy::You,
-            at: 0,
-        }];
-        assert!(matches!(route("mail__send_reply", arguments, &servers(), &allowed, &chat), Route::Forward { .. }));
+        for name in ["mail__delete_thread", "chat__read_channel", "calendar__list", "Bash"] {
+            assert!(matches!(to(name, &rules), Route::Refuse(_)), "{name}: off, or never given");
+        }
+        choose(&mut rules.chosen, "mail", "send_reply", Policy::Allow, 2);
+        assert!(matches!(to("mail__send_reply", &rules), Route::Allow { .. }));
+        // One the server added since the run began isn't in its list, so what it says isn't known.
+        let mail = &servers()[0];
+        assert!(matches!(decide(mail, "peek", json!({}), &rules.leaves()), Route::Hold { read_only: false, .. }));
         let digest = context(RunKind::Digest, false);
-        assert!(matches!(
-            route("akyba__remember", json!({"text": "x", "quote": "x"}), &servers(), &[], &digest),
-            Route::Refuse(_)
-        ));
+        let remember = route("akyba__remember", json!({"text": "x", "quote": "x"}), &[], &rules.leaves(), &digest);
+        assert!(matches!(remember, Route::Refuse(_)));
     }
 
     #[test]
     fn a_draft_names_a_tool_that_could_send_it() {
-        let chat = context(RunKind::Chat, false);
-        let draft = json!({"tool": "mail__send_reply", "arguments": {"to": "sam@example.com", "body": "On it."}, "to": "Sam", "text": "On it."});
+        let (rules, chat) = (rules(), context(RunKind::Chat, false));
+        // As Claude Code names its tools.
+        let draft = json!({"tool": "mcp__mail__send_reply", "arguments": {"to": "sam@example.com", "body": "On it."}, "to": "Sam", "text": "On it."});
         let Route::Own(Own::Draft { server, tool, arguments, .. }) =
-            route("akyba__draft", draft, &servers(), &[], &chat)
+            route("akyba__draft", draft, &servers(), &rules.leaves(), &chat)
         else {
             panic!("a draft");
         };
         assert_eq!((server.as_str(), tool.as_str(), &arguments["body"]), ("mail", "send_reply", &json!("On it.")));
-        let off = json!({"tool": "mail__delete_thread", "arguments": {}, "to": "", "text": ""});
-        assert!(matches!(route("akyba__draft", off, &servers(), &[], &chat), Route::Refuse(_)));
+        for off in ["mail__delete_thread", "chat__read_channel"] {
+            let draft = json!({"tool": off, "arguments": {}, "to": "", "text": ""});
+            let route = route("akyba__draft", draft, &servers(), &rules.leaves(), &chat);
+            assert!(matches!(route, Route::Refuse(_)), "{off}");
+        }
     }
 }

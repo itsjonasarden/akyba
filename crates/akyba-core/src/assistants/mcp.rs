@@ -1,6 +1,6 @@
 //! A small MCP client: JSON-RPC over a server's stdin and stdout, as the LSP client speaks to
 //! language servers, and the reading of streamable HTTP's answers for the app's HTTP side. One
-//! connection per server is shared by every assistant and by the fetcher ([`Pool`]), started on
+//! connection per server is shared by every assistant ([`Pool`]), started on
 //! first use and stopped after it sits idle.
 
 use std::collections::HashMap;
@@ -20,6 +20,9 @@ pub const PROTOCOL_VERSION: &str = "2025-06-18";
 
 /// How long a call may take.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// What a server's refusal says when it wants a sign-in, which Akyba leaves to the agent.
+pub const WANTS_SIGN_IN: &str = "wants a sign-in";
 
 /// How long an unused connection stays open.
 pub const IDLE: Duration = Duration::from_mins(10);
@@ -245,21 +248,6 @@ pub fn http_answer(messages: &[Value], id: u64) -> Result<Value, String> {
         .unwrap_or_else(|| Err("The server didn't answer.".to_owned()))
 }
 
-/// What reaches the servers: where the gateway's calls and the fetcher's go.
-pub trait Upstream: Send + Sync {
-    /// A server's tools.
-    ///
-    /// # Errors
-    /// When it can't be reached.
-    fn tools(&self, server: &str) -> Result<Vec<Tool>, String>;
-
-    /// Calls a server's tool.
-    ///
-    /// # Errors
-    /// When it can't be reached or answers with a protocol error.
-    fn call(&self, server: &str, tool: &str, arguments: Value) -> Result<Value, String>;
-}
-
 /// Opens a connection to a server.
 pub type Connect = Box<dyn Fn(&Server) -> Result<Box<dyn Connection>, String> + Send + Sync>;
 
@@ -267,7 +255,6 @@ pub type Connect = Box<dyn Fn(&Server) -> Result<Box<dyn Connection>, String> + 
 /// server that hangs never keeps the others waiting.
 struct Slot {
     connection: Mutex<Option<Box<dyn Connection>>>,
-    tools: Mutex<Option<Vec<Tool>>>,
     used: Mutex<Instant>,
 }
 
@@ -284,17 +271,27 @@ impl Pool {
         Self { servers: Mutex::new(servers), open: Mutex::new(HashMap::new()), connect }
     }
 
-    /// The servers it knows, replaced as the catalogue is read again; connections to servers that
-    /// changed or went are closed.
-    pub fn set_servers(&self, servers: Vec<Server>) {
+    /// Adds a server, or takes in its new setup; the connection to one that changed is closed.
+    pub fn put(&self, server: Server) {
         let mut known = self.servers.lock().expect("the pool's servers aren't poisoned");
-        let mut open = self.open.lock().expect("the pool isn't poisoned");
-        open.retain(|name, _| {
-            let before = known.iter().find(|server| &server.name == name);
-            let after = servers.iter().find(|server| &server.name == name);
-            before.is_some() && before == after
-        });
-        *known = servers;
+        if known.contains(&server) {
+            return;
+        }
+        self.close(&server.name);
+        known.retain(|old| old.name != server.name);
+        known.push(server);
+    }
+
+    /// Whether it knows a server of this name.
+    #[must_use]
+    pub fn has(&self, server: &str) -> bool {
+        self.servers.lock().expect("the pool's servers aren't poisoned").iter().any(|known| known.name == server)
+    }
+
+    /// Forgets a server and closes its connection.
+    pub fn remove(&self, server: &str) {
+        self.servers.lock().expect("the pool's servers aren't poisoned").retain(|known| known.name != server);
+        self.close(server);
     }
 
     /// Closes the connections unused since `IDLE` before `now`.
@@ -313,9 +310,9 @@ impl Pool {
 
     fn slot(&self, server: &str) -> Arc<Slot> {
         let mut open = self.open.lock().expect("the pool isn't poisoned");
-        let slot = open.entry(server.to_owned()).or_insert_with(|| {
-            Arc::new(Slot { connection: Mutex::new(None), tools: Mutex::new(None), used: Mutex::new(Instant::now()) })
-        });
+        let slot = open
+            .entry(server.to_owned())
+            .or_insert_with(|| Arc::new(Slot { connection: Mutex::new(None), used: Mutex::new(Instant::now()) }));
         *slot.used.lock().expect("a time isn't poisoned") = Instant::now();
         slot.clone()
     }
@@ -336,7 +333,7 @@ impl Pool {
                 .iter()
                 .find(|known| known.name == server)
                 .cloned()
-                .ok_or_else(|| format!("There's no server {server} in Akyba's connections."))?;
+                .ok_or_else(|| format!("There's no server {server} Akyba can reach."))?;
             *connection = Some((self.connect)(&known)?);
         }
         let answer = connection.as_mut().map_or_else(|| Err("No connection.".to_owned()), |open| ask(open.as_mut()));
@@ -345,22 +342,21 @@ impl Pool {
         }
         answer
     }
-}
 
-impl Upstream for Pool {
-    fn tools(&self, server: &str) -> Result<Vec<Tool>, String> {
-        let slot = self.slot(server);
-        if let Some(tools) = slot.tools.lock().expect("a list isn't poisoned").clone() {
-            return Ok(tools);
-        }
-        let tools = self.ask(server, &slot, list_tools)?;
-        *slot.tools.lock().expect("a list isn't poisoned") = Some(tools.clone());
-        Ok(tools)
+    /// A server's tools, asked for now.
+    ///
+    /// # Errors
+    /// When it can't be reached.
+    pub fn tools(&self, server: &str) -> Result<Vec<Tool>, String> {
+        self.ask(server, &self.slot(server), list_tools)
     }
 
-    fn call(&self, server: &str, tool: &str, arguments: Value) -> Result<Value, String> {
-        let slot = self.slot(server);
-        self.ask(server, &slot, |connection| call_tool(connection, tool, &arguments))
+    /// Calls a server's tool.
+    ///
+    /// # Errors
+    /// When it can't be reached or answers with a protocol error.
+    pub fn call(&self, server: &str, tool: &str, arguments: &Value) -> Result<Value, String> {
+        self.ask(server, &self.slot(server), |connection| call_tool(connection, tool, arguments))
     }
 }
 
@@ -436,8 +432,9 @@ done
             }
             fn notify(&mut self, _: &str, _: Value) {}
         }
-        let server =
-            |name: &str| Server::new(name, Transport::Http { url: format!("https://{name}.example.com") }, "Akyba");
+        let server = |name: &str| {
+            Server::new(name, Transport::Http { url: format!("https://{name}.example.com") }, "Claude Code")
+        };
         let (release, held) = channel::<()>();
         let held = Mutex::new(held);
         let opened = std::sync::atomic::AtomicUsize::new(0);
