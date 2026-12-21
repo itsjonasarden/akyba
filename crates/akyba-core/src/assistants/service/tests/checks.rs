@@ -200,6 +200,7 @@ fn a_turn_shows_what_it_does_and_stops_when_asked_on_every_agent() {
         let (id, name) = (world.assistant.id.clone(), agent.name());
         let doing = || world.service.rows(10).remove(0).doing;
         assert!(doing().is_none() && !world.service.stop(&id), "{name}: nothing runs");
+        ask(&world, "Hello.", 15);
         looks(&world, false, "Never said.");
         // The call was let through and hasn't come back.
         let hangs = if agent == Agent::Codex { "touch began; sleep 60" } else { "sleep 60; cat looked.jsonl" };
