@@ -60,17 +60,18 @@ struct AssistantSettingsScreen: View {
         section(String(localized: "What it watches"), count: kept.sources.count) {
             if kept.sources.isEmpty { note(String(localized: "Nothing yet.")) }
             ForEach(kept.sources) { source in
-                SettingRow(title: source.label, detail: source.minutes == 1 ? String(localized: "\(source.server) · \(source.tool) · every minute") : String(localized: "\(source.server) · \(source.tool) · every \(source.minutes) minutes")) {}
+                let what = "\(HeldCall.spoken(source.server)) · \(HeldCall.spoken(source.tool))"
+                SettingRow(title: source.label, detail: source.minutes == 1 ? String(localized: "\(what) · every minute") : String(localized: "\(what) · every \(source.minutes) minutes")) {}
             }
         }
         section(String(localized: "Servers"), count: kept.servers.count) {
             if kept.servers.isEmpty { note(String(localized: "Not connected to any.")) }
-            ForEach(kept.servers, id: \.self) { SettingRow(title: $0) {} }
+            ForEach(kept.servers, id: \.self) { SettingRow(title: HeldCall.spoken($0)) {} }
         }
         if !kept.tools.isEmpty {
             section(String(localized: "Tools you decided on")) {
                 ForEach(Array(kept.tools.enumerated()), id: \.offset) { _, tool in
-                    Value(title: tool.tool, detail: tool.server, value: leave(tool.leave))
+                    Value(title: HeldCall.spoken(tool.tool), detail: HeldCall.spoken(tool.server), value: leave(tool.leave))
                 }
             }
         }
