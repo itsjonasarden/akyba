@@ -10,6 +10,7 @@ pub mod format;
 pub mod git;
 pub mod grid;
 pub mod machines;
+pub mod notification;
 pub mod onboarding;
 pub mod phone;
 pub mod program_status;

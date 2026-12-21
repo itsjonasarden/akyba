@@ -265,6 +265,15 @@ pub fn refresh(cx: &mut App) {
     .detach();
 }
 
+/// Opens Assistants on an assistant's conversation, for a click on a notification it posted: the
+/// same place its corner's Open the conversation goes, where its news, digest or held reply waits.
+pub fn open_clicked(id: &str, cx: &mut App) {
+    let known = cx.try_global::<Shown>().map(|shown| shown.list.iter().map(|assistant| assistant.id.as_str()));
+    let picked = akyba_core::notification::assistant_to_open(id, known);
+    let Some(front) = cx.active_window().or_else(|| cx.windows().first().copied()) else { return };
+    let _ = front.update(cx, |_, window, cx| window::open(picked, window, cx));
+}
+
 /// The assistants as last read: none until they have been.
 pub fn shown(cx: &App) -> (&[Row], &[Assistant]) {
     cx.try_global::<Shown>().map_or((&[], &[]), |shown| (shown.rows.as_slice(), shown.list.as_slice()))

@@ -1,13 +1,100 @@
 //! macOS notifications for agents that need you while Akyba is in the background. macOS only
 //! delivers them to a signed app bundle, so a build run from source posts nothing.
+//!
+//! A notification can carry what it's about (`akyba_core::notification::Opens`); clicking it
+//! opens that, as the item for it in the window would.
 
-use block2::RcBlock;
-use objc2::runtime::Bool;
-use objc2_foundation::{NSBundle, NSError, NSString};
+use std::cell::RefCell;
+use std::sync::OnceLock;
+
+use akyba_core::notification::{OPENS_KEY, Opens};
+use block2::{DynBlock, RcBlock};
+use gpui_kit::App;
+use objc2::rc::Retained;
+use objc2::runtime::{Bool, ProtocolObject};
+use objc2::{AllocAnyThread as _, define_class, msg_send};
+use objc2_foundation::{NSBundle, NSDictionary, NSError, NSObject, NSObjectProtocol, NSString};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotificationRequest,
-    UNNotificationSettings, UNNotificationSound, UNUserNotificationCenter,
+    UNNotificationResponse, UNNotificationSettings, UNNotificationSound, UNUserNotificationCenter,
+    UNUserNotificationCenterDelegate,
 };
+
+/// Where a clicked notification's `Opens` goes: the app, on the main thread.
+static CLICKED: OnceLock<async_channel::Sender<String>> = OnceLock::new();
+
+thread_local! {
+    /// The notification center holds its delegate weakly: kept here for as long as Akyba runs.
+    static DELEGATE: RefCell<Option<Retained<ClickDelegate>>> = const { RefCell::new(None) };
+}
+
+define_class!(
+    // Hears which notification was clicked. macOS doesn't promise the main thread for it, so it
+    // only passes the notification's string on, and the app opens it where views live.
+    #[unsafe(super(NSObject))]
+    #[name = "AkybaNotificationDelegate"]
+    struct ClickDelegate;
+
+    unsafe impl NSObjectProtocol for ClickDelegate {}
+
+    unsafe impl UNUserNotificationCenterDelegate for ClickDelegate {
+        /// A click on a notification (Akyba posts no buttons and no dismiss action, so every
+        /// answer is one). macOS brings Akyba forward by itself.
+        #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+        fn did_receive(
+            &self,
+            _center: &UNUserNotificationCenter,
+            response: &UNNotificationResponse,
+            done: &DynBlock<dyn Fn()>,
+        ) {
+            let info = response.notification().request().content().userInfo();
+            let opens =
+                info.objectForKey(&NSString::from_str(OPENS_KEY)).and_then(|value| value.downcast::<NSString>().ok());
+            if let (Some(opens), Some(clicked)) = (opens, CLICKED.get()) {
+                let _ = clicked.try_send(opens.to_string());
+            }
+            done.call(());
+        }
+    }
+);
+
+impl ClickDelegate {
+    #[expect(unsafe_code, reason = "calling NSObject's init on a freshly allocated object is what objc2 asks for")]
+    fn new() -> Retained<Self> {
+        let this = Self::alloc().set_ivars(());
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+/// Hears clicks on Akyba's notifications from now on and opens what each is about. Called at
+/// launch, before it ends: a click that started Akyba is told only to a delegate set by then.
+pub fn listen(cx: &mut App) {
+    if !available() {
+        return;
+    }
+    let (clicks, clicked) = async_channel::unbounded();
+    if CLICKED.set(clicks).is_err() {
+        return;
+    }
+    let delegate = ClickDelegate::new();
+    UNUserNotificationCenter::currentNotificationCenter().setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    DELEGATE.with_borrow_mut(|kept| *kept = Some(delegate));
+    cx.spawn(async move |cx| {
+        while let Ok(info) = clicked.recv().await {
+            cx.update(|cx| open(&info, cx));
+        }
+    })
+    .detach();
+}
+
+/// Opens what a clicked notification is about; one without anything Akyba knows only brought it
+/// forward.
+fn open(info: &str, cx: &mut App) {
+    match Opens::parse(info) {
+        Some(Opens::Assistant(id)) => crate::assistants::open_clicked(&id, cx),
+        None => note(&format!("a clicked notification opens nothing Akyba knows: {info}")),
+    }
+}
 
 /// Whether Akyba runs as Akyba.app; outside a bundle the notification center refuses to start.
 fn available() -> bool {
@@ -70,6 +157,12 @@ pub fn request_permission() {
 
 /// Shows a notification. One `id` (one tab) keeps one notification: a newer one replaces it.
 pub fn post(id: &str, title: &str, body: &str, sound: bool) {
+    post_opening(id, title, body, sound, None);
+}
+
+/// Shows a notification that, clicked, opens `opens`.
+#[expect(unsafe_code, reason = "a notification's userInfo is typed loosely, so it's handed over cast")]
+pub fn post_opening(id: &str, title: &str, body: &str, sound: bool, opens: Option<&Opens>) {
     if crate::spike::is_hidden() {
         eprintln!("notification: {title}: {body}");
         return;
@@ -83,6 +176,15 @@ pub fn post(id: &str, title: &str, body: &str, sound: bool) {
     content.setThreadIdentifier(&NSString::from_str("akyba-agents"));
     if sound {
         content.setSound(Some(&UNNotificationSound::defaultSound()));
+    }
+    if let Some(opens) = opens {
+        let info = NSDictionary::<NSString, NSString>::from_slices(
+            &[&*NSString::from_str(OPENS_KEY)],
+            &[&*NSString::from_str(&opens.to_info())],
+        );
+        // SAFETY: a dictionary of strings is a dictionary of objects, and strings are among the
+        // property-list types userInfo may hold.
+        unsafe { content.setUserInfo(&Retained::cast_unchecked::<NSDictionary>(info)) };
     }
     let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(id), &content, None);
     let done = RcBlock::new(|error: *mut NSError| {

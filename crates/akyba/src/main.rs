@@ -259,6 +259,8 @@ fn main() {
     });
     app.run(move |cx| {
         gpui_kit::init(cx);
+        // Before launching ends, so a click on a notification that started Akyba is heard.
+        shell::notify::listen(cx);
         editor::languages::register();
         settings::migrate::from_saturn();
         // After the move from Saturn, so someone who used it isn't taken for new.
