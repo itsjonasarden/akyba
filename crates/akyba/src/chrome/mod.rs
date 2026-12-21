@@ -25,7 +25,7 @@ pub use blocks::section::{heading, heading_under_line};
 pub use blocks::sidebar::{
     group_list, group_list_height, section_header, sidebar, sidebar_header, sidebar_header_tagged,
 };
-pub use blocks::steps::{step_count, step_footer};
+pub use blocks::steps::{step_count, step_footer, step_row, step_rows};
 pub use layout::card_list::{card_bleed, card_list, card_row_inset, pane_gap, section_line};
 pub use layout::scroll::more_below;
 pub use layout::split::{dialog_room, resettable_resize_handle};

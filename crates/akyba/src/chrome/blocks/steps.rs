@@ -1,7 +1,7 @@
 //! A setup's steps: the footer with Back and Continue, and where you are.
 
 use akyba_design::{color, space};
-use gpui_kit::{ParentElement as _, Styled as _, div};
+use gpui_kit::{ParentElement as _, Styled as _, div, px};
 
 use crate::chrome::row_action;
 use crate::theme::TypeScale as _;
@@ -33,4 +33,27 @@ pub fn step_count(number: usize, of: usize) -> gpui_kit::Div {
         .text_scale(text::META)
         .text_color(theme::color(color::INK_FAINT))
         .child(format!("{number} of {of}"))
+}
+
+/// How tall a setup row is at least: room for a name, a line under it and a button beside them.
+const STEP_ROW: f32 = 52.; // off-scale: the playground's setup row
+
+/// The rows of a setup step, ruled as a list on paper: a line over the first and under each, no
+/// fill, so the step reads as one list rather than a stack of cards.
+pub fn step_rows() -> gpui_kit::Div {
+    div().flex().flex_col().border_t_1().border_color(crate::chrome::line::inside())
+}
+
+/// One row of `step_rows`: the column's full width, at least `STEP_ROW` high, 8 over and under its
+/// words.
+pub fn step_row() -> gpui_kit::Div {
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .justify_center()
+        .min_h(px(STEP_ROW))
+        .py(len(space::SPACE_2))
+        .border_b_1()
+        .border_color(crate::chrome::line::inside())
 }

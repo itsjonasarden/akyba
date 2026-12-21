@@ -452,11 +452,11 @@ impl Setup {
     }
 
     fn render_agents(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut rows = div().flex().flex_col().gap(len(space::SPACE_1));
+        let mut rows = chrome::step_rows();
         for agent in Agent::ALL {
             let mark = chrome::agent_mark(agent, icon::MD, theme::color(color::INK));
             let line = AgentJobs::line(&self.agents, agent, agent.name(), cx).lead(mark);
-            rows = rows.child(chrome::slab(false).child(line.render(cx)));
+            rows = rows.child(chrome::step_row().child(line.render(cx)));
         }
         rows.into_any_element()
     }
@@ -488,7 +488,13 @@ impl Setup {
                     .child(repository_row(project))
             }))
             .child(div().flex().child(chrome::button_group(space::SPACE_2, std::iter::once(open).chain(clone))))
-            .children(row.then(|| chrome::slab(false).child(GitHubSignIn::row(&self.github, "Clone from GitHub", cx))))
+            .children(row.then(|| {
+                chrome::step_rows().child(chrome::step_row().child(GitHubSignIn::row(
+                    &self.github,
+                    "Clone from GitHub",
+                    cx,
+                )))
+            }))
             .children((can_clone && self.cloning).then(|| self.clone.clone()))
             .into_any_element()
     }
@@ -498,7 +504,7 @@ impl Setup {
             return div().into_any_element();
         };
         let trackers = workspace.read(cx).tracker();
-        let mut rows = div().flex().flex_col().gap(len(space::SPACE_1));
+        let mut rows = chrome::step_rows();
         for kind in crate::tracker::Kind::CHOICES.iter().copied().filter(|kind| *kind != crate::tracker::Kind::None) {
             let connection = trackers.get(kind).filter(|connection| connection.tracker.is_some());
             let control = if let Some(connection) = connection {
@@ -510,7 +516,7 @@ impl Setup {
                 let connect = move |cx: &mut gpui_kit::App| {
                     let _ = workspace.update(cx, |workspace, cx| workspace.check_tracker(kind, cx));
                 };
-                rows = rows.child(chrome::slab(false).child(GitHubSignIn::issues_row(
+                rows = rows.child(chrome::step_row().child(GitHubSignIn::issues_row(
                     &self.github,
                     kind.name(),
                     connect,
@@ -815,10 +821,7 @@ fn rising(id: &'static str, element: gpui_kit::Div, after: f32, entrance: Entran
 /// The permissions worth asking on the first day, as Settings → Permissions shows them; it has the
 /// rest.
 fn permission_rows(cx: &gpui_kit::App) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap(len(space::SPACE_1))
+    chrome::step_rows()
         .children(
             crate::shell::permissions::lines(cx)
                 .into_iter()
@@ -835,7 +838,7 @@ fn row(
     control: AnyElement,
     cx: &gpui_kit::App,
 ) -> AnyElement {
-    chrome::slab(false).child(Line::new(title, detail).control(control).render(cx)).into_any_element()
+    chrome::step_row().child(Line::new(title, detail).control(control).render(cx)).into_any_element()
 }
 
 /// A status in words, with its mark: green and checked when it's done, muted when it isn't yet.
