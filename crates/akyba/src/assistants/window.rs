@@ -111,6 +111,8 @@ pub struct AssistantsView {
     conversation: Option<Entity<super::conversation::Conversation>>,
     learned: Option<Entity<super::learned::Learned>>,
     connections: Option<Entity<super::connections::Connections>>,
+    /// Its reminders, at the foot of its settings.
+    reminding: Option<Entity<super::reminders::Reminding>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -178,6 +180,7 @@ impl AssistantsView {
             conversation: None,
             learned: None,
             connections: None,
+            reminding: None,
             _subscriptions: subscriptions,
         };
         Self::load_models(cx);
@@ -345,6 +348,10 @@ impl AssistantsView {
             {
                 let id = assistant.id.clone();
                 self.connections = Some(cx.new(|cx| super::connections::Connections::new(id, window, cx)));
+            }
+            Tab::Settings if self.reminding.as_ref().is_none_or(|view| view.read(cx).assistant() != assistant.id) => {
+                let id = assistant.id.clone();
+                self.reminding = Some(cx.new(|cx| super::reminders::Reminding::new(id, cx)));
             }
             _ => {}
         }
@@ -851,6 +858,9 @@ impl AssistantsView {
                 false,
             ));
         }
+        if !draft {
+            rows = rows.children(self.reminding.clone());
+        }
         rows.into_any_element()
     }
 
@@ -1308,7 +1318,7 @@ fn wrapping_slab(title: &'static str, detail: Option<String>, control: AnyElemen
         .into_any_element()
 }
 
-fn slab_title(title: String, detail: Option<String>) -> gpui_kit::Div {
+pub fn slab_title(title: String, detail: Option<String>) -> gpui_kit::Div {
     chrome::slab_words()
         .child(
             div()

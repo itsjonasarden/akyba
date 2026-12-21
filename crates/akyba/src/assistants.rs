@@ -11,6 +11,7 @@ pub mod conversation;
 pub mod corner;
 pub mod http;
 pub mod learned;
+pub mod reminders;
 pub mod sprites;
 pub mod window;
 
@@ -27,6 +28,7 @@ use akyba_core::assistants::engine::Usage;
 use akyba_core::assistants::learning::{Change, Fact, Rule};
 use akyba_core::assistants::mcp::{self, Connection, Pool};
 use akyba_core::assistants::reach::{Look, Places, Reach};
+use akyba_core::assistants::reminders::Reminder;
 use akyba_core::assistants::runner::{self, LoginPath};
 use akyba_core::assistants::service::{Act, Connection as Connected, Event, Listed, Row, Service, Setup};
 use akyba_core::assistants::thread::Message;
@@ -432,6 +434,25 @@ pub fn change_learned(id: &str, rule: &str, change: Change, cx: &App) -> Task<(V
             eprintln!("Assistants: couldn't change what one learned: {error}");
         }
         service.learned(&id)
+    })
+}
+
+/// An assistant's reminders, the next one first, read off the main thread.
+pub fn reminders(id: &str, cx: &App) -> Task<Vec<Reminder>> {
+    let Some(service) = service(cx) else { return Task::ready(Vec::new()) };
+    let id = id.to_owned();
+    cx.background_spawn(async move { service.reminders(&id) })
+}
+
+/// Cancels a reminder, and answers those that still wait.
+pub fn cancel_reminder(id: &str, reminder: &str, cx: &App) -> Task<Vec<Reminder>> {
+    let Some(service) = service(cx) else { return Task::ready(Vec::new()) };
+    let (id, reminder) = (id.to_owned(), reminder.to_owned());
+    cx.background_spawn(async move {
+        if let Err(error) = service.cancel_reminder(&id, &reminder) {
+            eprintln!("Assistants: couldn't cancel a reminder: {error}");
+        }
+        service.reminders(&id)
     })
 }
 

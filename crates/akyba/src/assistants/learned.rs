@@ -189,8 +189,13 @@ impl Render for Learned {
     }
 }
 
-fn note(words: &'static str) -> AnyElement {
-    chrome::slab(false).child(chrome::slab_words().child(quiet(words.to_owned()))).into_any_element()
+/// Words in a slab of their own, where a list is empty.
+pub fn note(words: &'static str) -> AnyElement {
+    chrome::slab(false)
+        .flex()
+        .items_center()
+        .child(chrome::slab_words().child(quiet(words.to_owned())))
+        .into_any_element()
 }
 
 fn quiet(words: String) -> gpui_kit::Div {
