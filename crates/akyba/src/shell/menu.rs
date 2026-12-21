@@ -122,7 +122,7 @@ impl Place {
     /// Whether the menu opens upward: it doesn't fit under its button, and there's more room over
     /// it. Until it has been measured, it hangs down.
     fn up(self) -> bool {
-        let gap = px(space::SPACE_2 + WINDOW_MARGIN);
+        let gap = px(space::SPACE_1 + WINDOW_MARGIN);
         let (above, below) = self.rooms(gap);
         self.menu > below && above > below
     }
@@ -221,7 +221,7 @@ pub fn room(id: &'static str) -> Pixels {
     let window = WINDOW_HEIGHT.get();
     let place = PLACES.with_borrow(|places| places.get(id).copied()).filter(|place| place.window == window);
     place.map_or(window - px(2. * WINDOW_MARGIN), |place| {
-        let (above, below) = place.rooms(px(space::SPACE_2 + WINDOW_MARGIN));
+        let (above, below) = place.rooms(px(space::SPACE_1 + WINDOW_MARGIN));
         above.max(below)
     })
 }
@@ -295,10 +295,9 @@ fn render_layer(
 ) -> AnyElement {
     let up = opens_up(id);
     let list = lines_with(id, label, facts, items, pick, dismiss, cx).child(measure_hung(id));
-    // Clear of the strip the button sits in (whose padding is SPACE_1), so the menu's edge never
-    // lies on a header's line or the button's own edge. Padding, not a margin: the window's edge
-    // keeps its distance from the gap and the menu both.
-    let gap = len(space::SPACE_2);
+    // 4 clear of the button, as every list that hangs keeps (a dropdown's, a chip's). Padding, not
+    // a margin: the window's edge keeps its distance from the gap and the menu both.
+    let gap = len(space::SPACE_1);
     let held = if up { div().pb(gap).child(list) } else { div().pt(gap).child(list) };
     // A point at the button's bottom right, from which the menu hangs, or its top right, over which
     // it stands when there's no room under it; drawn above everything.
