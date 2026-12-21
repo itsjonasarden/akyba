@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use akyba_core::agents::Agent;
 use akyba_core::agents::models;
 use akyba_core::agents::state::AgentState;
+use akyba_core::assistants::examples::COUNT;
 use akyba_core::assistants::persona::{self, Mood};
 use akyba_core::assistants::personality::{Level, Personality};
 use akyba_core::assistants::service::Row;
@@ -920,7 +921,7 @@ impl AssistantsView {
                 Some("In your words: what, and when. It does that and nothing else.".to_owned()),
             ))
             .child(chrome::text_area(&self.instructions, None))
-            .children(examples)
+            .child(examples)
             .into_any_element()
     }
 
@@ -1393,14 +1394,12 @@ fn list_row(id: impl Into<gpui_kit::ElementId>, selected: bool) -> gpui_kit::Sta
     chrome::list_item(id, selected).justify_start().px(len(space::SPACE_2))
 }
 
-/// What could be asked, a line each; `pick` gets the one clicked.
+/// What could be asked, a line each; `pick` gets the one clicked. Their room is there while they're read,
+/// so nothing under them moves when they come.
 pub fn example_rows(
     examples: &[&'static str],
     pick: impl Fn(&'static str, &mut Window, &mut App) + Clone + 'static,
-) -> Option<AnyElement> {
-    if examples.is_empty() {
-        return None;
-    }
+) -> AnyElement {
     let rows = examples.iter().enumerate().map(|(index, example)| {
         let (example, pick) = (*example, pick.clone());
         list_row(("assistant-example", index), false)
@@ -1408,7 +1407,12 @@ pub fn example_rows(
             .child(div().flex_1().min_w_0().truncate().child(example))
             .on_click(move |_, window, cx| pick(example, window, cx))
     });
-    Some(div().flex().flex_col().children(rows).into_any_element())
+    div()
+        .flex()
+        .flex_col()
+        .children(rows)
+        .children((examples.len()..COUNT).map(|_| div().flex_none().h(len(chrome::CONTROL_HEIGHT))))
+        .into_any_element()
 }
 
 fn line_name(name: String, tag: Option<&'static str>) -> gpui_kit::Div {

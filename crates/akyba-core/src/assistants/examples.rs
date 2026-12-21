@@ -4,8 +4,8 @@
 
 use super::servers::{Found, State};
 
-/// How many are offered.
-pub const MOST: usize = 4;
+/// How many are offered, always as many: their room is kept while they're read.
+pub const COUNT: usize = 3;
 
 /// What kind of thing a server is for: words its name or its tools have, and what one could ask then. The
 /// first of each kind comes before any second.
@@ -30,7 +30,7 @@ const KINDS: [(&[&str], [&str; 2]); 5] = [
 ];
 
 /// What needs no server.
-const ALWAYS: [&str; 3] = [
+const ALWAYS: [&str; COUNT] = [
     "Remind me at 17:00 to write down what I did",
     "Every Monday at 9, ask me what matters this week",
     "Remind me to stretch every hour until 18:00",
@@ -54,8 +54,8 @@ pub fn of(servers: &[Found]) -> Vec<&'static str> {
         .collect();
     // The last is always one that needs nothing.
     let mut examples: Vec<&str> = kinds.iter().map(|two| two[0]).chain(kinds.iter().map(|two| two[1])).collect();
-    examples.truncate(MOST - 1);
-    let rest = if examples.is_empty() { ALWAYS.len() } else { MOST - examples.len() };
+    examples.truncate(COUNT - 1);
+    let rest = COUNT - examples.len();
     examples.extend(ALWAYS.iter().take(rest));
     examples
 }
@@ -89,13 +89,14 @@ mod tests {
             [
                 "Every weekday at 9, tell me what's on my list today",
                 "Tell me when someone waits for my answer",
-                "Tell me when something is assigned to me",
                 ALWAYS[0],
             ]
         );
+        let two = of(std::slice::from_ref(&tracker));
+        assert_eq!((two.len(), two[1], two[2]), (COUNT, "Tell me when something is assigned to me", ALWAYS[0]));
         assert_eq!(of(&[server("Tracker", &["list_tasks"], State::SignIn)]), ALWAYS, "not one it can't use");
         let every =
             [tracker, post, server("Days", &["list_calendar"], State::Ready), server("Chat", &[], State::Ready)];
-        assert_eq!((of(&every).len(), of(&every)[3]), (MOST, ALWAYS[0]));
+        assert_eq!((of(&every).len(), of(&every)[2]), (COUNT, ALWAYS[0]));
     }
 }

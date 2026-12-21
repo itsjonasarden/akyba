@@ -367,7 +367,7 @@ impl Conversation {
                     .flex_col()
                     .gap(len(space::SPACE_2))
                     .child(div().text_scale(text::LABEL).text_color(theme::color(color::INK_MUTED)).child(words))
-                    .children(super::window::example_rows(self.examples.as_deref().unwrap_or_default(), pick))
+                    .child(super::window::example_rows(self.examples.as_deref().unwrap_or_default(), pick))
                     .into_any_element()
             }
             None => div().into_any_element(),
