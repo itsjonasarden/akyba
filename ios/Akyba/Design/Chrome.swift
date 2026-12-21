@@ -624,7 +624,7 @@ struct Dropdown<Value: Hashable>: View {
             .frame(width: ControlColumn.width)
             .frame(minHeight: Size.compactButton)
             // The field's quiet fill under a control's edge, as the playground's dropdown.
-            .background(Rectangle().fill(Color.tone(Tone.faint)))
+            .background(Rectangle().fill(Fill.field))
             .overlay(Rectangle().strokeBorder(Color.tone(Line.control), lineWidth: 1))
             .contentShape(Rectangle())
         }
@@ -634,8 +634,8 @@ struct Dropdown<Value: Hashable>: View {
     }
 }
 
-/// A one-line field, as the playground's: a quiet fill a step above what it sits on (white at 5% in
-/// dark, a faint black wash in light), no outline, focused or not (the caret says it), its words at
+/// A one-line field, as the playground's: the field fill (the tokens' `field` tone, white at 8% in
+/// dark, a 5% black wash in light), no outline, focused or not (the caret says it), its words at
 /// the controls' size and its prompt in the second grey. A search has the bracketed magnifier before
 /// its words, grey until something is typed.
 struct Field: View {
@@ -659,6 +659,6 @@ struct Field: View {
         }
         .padding(.horizontal, Spacing.row)
         .frame(minHeight: Size.button)
-        .background(Color.tone(Tone.faint), in: Rectangle())
+        .background(Fill.field, in: Rectangle())
     }
 }

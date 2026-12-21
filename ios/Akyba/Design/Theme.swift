@@ -104,6 +104,11 @@ extension Color {
         })
     }
 
+    /// A tone from the tokens, at its dark or light strength.
+    nonisolated static func tone(_ tone: TokenTone) -> Color {
+        .tone(dark: tone.dark, light: tone.light)
+    }
+
     /// A relative fill whose strength differs between the appearances, as the tokens' tones that
     /// give a dark and a light value.
     nonisolated static func tone(dark: Double, light: Double) -> Color {
@@ -124,14 +129,14 @@ enum Line {
     static let control = Tone.outline
 }
 
-/// The fills of what's touched and what's picked, as the playground's: a row or control under a finger
-/// takes `pressed` (the Mac's pointer down), the row that's picked or shown takes `selected`, the
-/// stronger of the two. Light mode is lighter than dark's tones would make it (hover 4%, pressed 8%,
-/// picked 9% black), so a picked row reads clearly without turning heavy on a pale card; dark picks
-/// with Grey 4, the strong line's solid grey.
+/// The fills of what's touched, picked and typed into, from the tokens' tones (`Tones`), as the Mac's
+/// `theme::fill_*`: a row or control under a finger takes `pressed` (the Mac's pointer down), the row
+/// that's picked or shown `selected`, a field or dropdown `field`. Light mode is lighter than dark
+/// (pressed 8%, picked 9%, a field 5% black), so a picked row reads clearly without turning heavy on
+/// a pale card.
 enum Fill {
     /// A setting's slab and what else stands as its own card on a screen: a step lighter than the
-    /// ground in dark, white in light.
+    /// ground in dark, white in light (the Mac's `theme::lifted`).
     static var slab: Color {
         let grey = Palette.cyberdeck.control.dark
         return Color(uiColor: UIColor { @Sendable traits in
@@ -141,15 +146,9 @@ enum Fill {
         })
     }
 
-    static var pressed: Color { .tone(dark: Tone.pressed, light: 0.08) }
-    static var selected: Color {
-        let grey = Palette.cyberdeck.lineStrong.dark
-        return Color(uiColor: UIColor { @Sendable traits in
-            traits.userInterfaceStyle == .dark
-                ? UIColor(red: grey.red, green: grey.green, blue: grey.blue, alpha: 1)
-                : UIColor(white: 0, alpha: 0.09)
-        })
-    }
+    static var pressed: Color { .tone(Tones.pressed) }
+    static var selected: Color { .tone(Tones.selected) }
+    static var field: Color { .tone(Tones.field) }
 }
 
 enum Tone {

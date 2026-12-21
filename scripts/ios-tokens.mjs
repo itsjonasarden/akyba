@@ -88,6 +88,11 @@ for (const [id, dark, light] of themes) {
 out += `}\n\n/// Spacing, from the spacing scale.\nenum Space {\n`;
 for (const token of tokens.spacing.tokens)
   out += `    /// ${token.usage}\n    static let ${camel(token.name.replace(/^space-/, 'step-'))}: CGFloat = ${px(token.value)}\n`;
+out += `}\n\n/// How strong a relative fill or stroke is, in dark and in light: white in dark, black in light.\nstruct TokenTone: Equatable, Sendable {\n    let dark: Double\n    let light: Double\n}\n\n/// The tones, from the tone scale.\nenum Tones {\n`;
+for (const token of tokens.tone.tokens) {
+  const value = typeof token.value === 'number' ? { dark: token.value, light: token.value } : token.value;
+  out += `    /// ${token.usage.replace(/\n/g, ' ')}\n    static let ${camel(token.name)} = TokenTone(dark: ${value.dark}, light: ${value.light ?? value.dark})\n`;
+}
 out += `}\n\n/// Corner radii, from the radius scale.\nenum Radius {\n`;
 for (const token of tokens.radius.tokens)
   out += `    /// ${token.usage}\n    static let ${camel(token.name.replace(/^radius-/, ''))}: CGFloat = ${px(token.value)}\n`;

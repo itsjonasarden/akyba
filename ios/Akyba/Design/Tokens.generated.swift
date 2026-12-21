@@ -167,6 +167,56 @@ enum Space {
     static let step7: CGFloat = 40
 }
 
+/// How strong a relative fill or stroke is, in dark and in light: white in dark, black in light.
+struct TokenTone: Equatable, Sendable {
+    let dark: Double
+    let light: Double
+}
+
+/// The tones, from the tone scale.
+enum Tones {
+    /// A tint under a group, barely there: a diagram's frame, an outlined button's inside.
+    static let wash = TokenTone(dark: 0.03, light: 0.03)
+    /// An unchecked box's inside, a setting's slab, a hovered outline's inside.
+    static let faint = TokenTone(dark: 0.05, light: 0.05)
+    /// Under the pointer, on what can be clicked. Lighter in light mode, where black reads stronger.
+    static let hover = TokenTone(dark: 0.06, light: 0.04)
+    /// A track's fill: controls that belong together.
+    static let track = TokenTone(dark: 0.07, light: 0.05)
+    /// Akyba's mark behind the words of setup's first screen: its tall stroke.
+    static let behind = TokenTone(dark: 0.1, light: 0.1)
+    /// The same mark's short stroke, at half the tall one's strength as in the logo.
+    static let behindFaint = TokenTone(dark: 0.05, light: 0.05)
+    /// A control's own fill, and a card's edge.
+    static let control = TokenTone(dark: 0.08, light: 0.08)
+    /// Line inside: the hairline between rows or parts within a card (`chrome::line::inside`).
+    static let separator = TokenTone(dark: 0.1, light: 0.1)
+    /// Pressed, open, or chosen in dark mode's tracks: a selection's outline fill too.
+    static let pressed = TokenTone(dark: 0.12, light: 0.08)
+    /// The picked row of a list or menu: clear, never heavy (`theme::fill_selected`).
+    static let selected = TokenTone(dark: 0.12, light: 0.09)
+    /// A field's, a dropdown's or a text area's wash (`theme::fill_field`).
+    static let field = TokenTone(dark: 0.08, light: 0.05)
+    /// The same wash under the pointer.
+    static let fieldHover = TokenTone(dark: 0.08, light: 0.08)
+    /// A divider in a track; a raised item in dark mode; an empty meter dot.
+    static let rule = TokenTone(dark: 0.14, light: 0.14)
+    /// Line card: a card's own edge, where it meets the ground: panes, panels, the sidebar, settings groups (`chrome::line::card`).
+    static let edge = TokenTone(dark: 0.16, light: 0.18)
+    /// Marks that must show without colour: a checkbox's edge, a switch's dim block.
+    static let strong = TokenTone(dark: 0.24, light: 0.24)
+    /// Line control: the edge of what you press or what floats above the rest: buttons, fields, switches, dropdowns, menus, dialogs (`chrome::line::control`).
+    static let outline = TokenTone(dark: 0.3, light: 0.32)
+    /// The ring of the pane with the keyboard (`chrome::keyboard_ring`): ink at this strength, the same in dark and light, so it reads as focus without the full weight of white or black. The iPhone takes the same value.
+    static let focus = TokenTone(dark: 0.55, light: 0.55)
+    /// An outline under the pointer.
+    static let outlineStrong = TokenTone(dark: 0.4, light: 0.4)
+    /// How strongly a changed line is tinted in the terminal's green or red, in a diff. Stronger in light mode, where the deep greens and reds read fainter on a pale card.
+    static let diffLine = TokenTone(dark: 0.12, light: 0.18)
+    /// The same tint on the words that changed within a changed line.
+    static let diffWord = TokenTone(dark: 0.3, light: 0.36)
+}
+
 /// Corner radii, from the radius scale.
 enum Radius {
     /// Chips, keys and the arrow key at the end of a row: 2px inside a `radius-sm` row (6 − 2).
