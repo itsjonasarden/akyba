@@ -3,14 +3,9 @@
 use super::*;
 
 impl Workspace {
-    /// The window's other repos, for New agent's "Also in".
+    /// The window's other repos, for work started in them too (`AKYBA_ALSO_IN`).
     pub fn other_repos(&self) -> Vec<PathBuf> {
         self.projects.iter().filter(|repo| **repo != self.project).cloned().collect()
-    }
-
-    /// The other repos the next agent also works in.
-    pub fn also_in(&self) -> &[PathBuf] {
-        &self.also_in
     }
 
     pub fn clear_also_in(&mut self, cx: &mut Context<Self>) {

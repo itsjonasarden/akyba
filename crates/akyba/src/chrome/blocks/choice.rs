@@ -35,6 +35,28 @@ pub fn dropdown_list_sized(
     width: Pixels,
     dismiss: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    hung_list(id, search, rows, width, false, dismiss)
+}
+
+/// A dropdown's open list hung from the right edge of what opened it: for a chip at a field's end,
+/// whose list would otherwise run past the dialog.
+pub fn dropdown_list_from_end(
+    id: &'static str,
+    rows: Vec<AnyElement>,
+    width: Pixels,
+    dismiss: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
+    hung_list(id, None, rows, width, true, dismiss)
+}
+
+fn hung_list(
+    id: &'static str,
+    search: Option<AnyElement>,
+    rows: Vec<AnyElement>,
+    width: Pixels,
+    from_end: bool,
+    dismiss: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
     // Esc closes the list alone, not the dialog it's drawn over.
     let dismiss: crate::shell::menu::Close = std::rc::Rc::new(dismiss);
     let up = crate::shell::menu::opens_up(id);
@@ -63,10 +85,11 @@ pub fn dropdown_list_sized(
                 .child(menu_list().children(rows)),
         )
         .child(crate::shell::menu::measure_hung(id));
-    let (point, anchor) = if up {
-        (div().absolute().bottom_full(), gpui_kit::Anchor::BottomLeft)
-    } else {
-        (div().absolute().top_full(), gpui_kit::Anchor::TopLeft)
+    let (point, anchor) = match (up, from_end) {
+        (true, false) => (div().absolute().bottom_full().left_0(), gpui_kit::Anchor::BottomLeft),
+        (false, false) => (div().absolute().top_full().left_0(), gpui_kit::Anchor::TopLeft),
+        (true, true) => (div().absolute().bottom_full().right_0(), gpui_kit::Anchor::BottomRight),
+        (false, true) => (div().absolute().top_full().right_0(), gpui_kit::Anchor::TopRight),
     };
     // The gap from its field, on whichever side it hangs (a margin is lost on a list standing up).
     let list = div().map(|gap| if up { gap.pb(len(space::SPACE_1)) } else { gap.pt(len(space::SPACE_1)) }).child(list);
@@ -77,7 +100,7 @@ pub fn dropdown_list_sized(
         .size_full()
         .child(crate::shell::menu::measure_button(id))
         .child(
-            point.left_0().child(
+            point.child(
                 gpui_kit::deferred(gpui_kit::anchored().anchor(anchor).snap_to_window_with_margin(px(8.)).child(list))
                     .with_priority(crate::shell::menu::MENU_LAYER),
             ),

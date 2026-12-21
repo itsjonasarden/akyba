@@ -78,7 +78,7 @@ fn open_dialog(
     CHOOSING.set(std::env::var_os("AKYBA_GROUP_CHIP").is_some());
     // And the account chip's (`AKYBA_ACCOUNT_CHIP=1`).
     ACCOUNT_CHOOSING.set(std::env::var_os("AKYBA_ACCOUNT_CHIP").is_some());
-    // And the repositories chip's (`AKYBA_REPOS_CHIP=1`).
+    // And the repository chip's (`AKYBA_REPOS_CHIP=1`).
     REPOS_CHOOSING.set(std::env::var_os("AKYBA_REPOS_CHIP").is_some());
     // Screenshots type their name up front.
     let typed = std::env::var("AKYBA_NEW_AGENT_QUERY").unwrap_or_default();
@@ -236,7 +236,7 @@ fn group_chip(workspace: &Entity<Workspace>, (): (), cx: &App) -> impl IntoEleme
 
 /// The field's chips at its end, on the field's own padding: plain words and a chevron, part of
 /// the field, not more controls. The account ("as Work"), when the agent has more than one, the
-/// repositories, when more than one is open, then the group.
+/// repository, when more than one is open, then the group.
 fn field_chips(workspace: &Entity<Workspace>, remote: bool, cx: &App) -> impl IntoElement + use<> {
     div()
         .absolute()
@@ -324,7 +324,7 @@ fn account_chip(workspace: &Entity<Workspace>, remote: bool, cx: &App) -> Option
             })
             .collect();
         let width = px(akyba_design::size::ROW * 10.);
-        crate::chrome::dropdown_list_sized("account-chip-list", None, rows, width, |window, _| {
+        crate::chrome::dropdown_list_from_end("account-chip-list", rows, width, |window, _| {
             ACCOUNT_CHOOSING.set(false);
             window.refresh();
         })
@@ -353,54 +353,46 @@ fn account_chip(workspace: &Entity<Workspace>, remote: bool, cx: &App) -> Option
 }
 
 thread_local! {
-    /// Whether the repositories chip's list is open.
+    /// Whether the repository chip's list is open.
     static REPOS_CHOOSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// The repositories the work starts in, as a quiet chip between the account and the group
-/// ("akyba + acme-api ⌄"), only with more than one repo open: its menu checks the window's other
-/// repos, one a click, and each picked gets a worktree on the same branch that the agent reaches
-/// too.
+/// The repository the work starts in, as a quiet chip between the account and the group
+/// ("akyba ⌄"), only with more than one repo open: its list holds every repo in the window, the one
+/// showing picked, and picking another shows it, so the work starts there. One repo a ticket.
 fn repos_chip(workspace: &Entity<Workspace>, cx: &App) -> Option<impl IntoElement + use<>> {
-    let others = workspace.read(cx).other_repos();
-    if others.is_empty() {
+    let repos = workspace.read(cx).repos().to_vec();
+    if repos.len() < 2 {
         return None;
     }
     let name_of =
         |repo: &std::path::Path| repo.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let picked = workspace.read(cx).also_in().to_vec();
-    let label = std::iter::once(name_of(workspace.read(cx).root()))
-        .chain(picked.iter().map(|repo| name_of(repo)))
-        .collect::<Vec<_>>()
-        .join(" + ");
+    let current = workspace.read(cx).root().to_owned();
+    let label = name_of(&current);
     let open = REPOS_CHOOSING.get();
-    // The other repos as a menu hung from the chip, as the group chip's is: a check by each picked.
     let list = open.then(|| {
-        let facts = others
+        let rows = repos
             .into_iter()
-            .map(|repo| {
+            .enumerate()
+            .map(|(index, repo)| {
                 let weak = workspace.downgrade();
-                let mark = if picked.contains(&repo) {
-                    crate::chrome::icon("check", icon::SM, theme::color(color::INK)).into_any_element()
-                } else {
-                    div().size(px(icon::SM)).into_any_element()
-                };
-                crate::shell::menu::Fact::new(mark, name_of(&repo)).act(move |window, cx| {
-                    REPOS_CHOOSING.set(false);
-                    let _ = weak.update(cx, |workspace, cx| workspace.toggle_also_in(&repo, cx));
-                    window.refresh();
-                })
+                let name = name_of(&repo);
+                crate::chrome::dropdown_row_with(("repos-chip-row", index), None, "", repo == current)
+                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    .on_click(move |_, window, cx| {
+                        REPOS_CHOOSING.set(false);
+                        let repo = repo.clone();
+                        let _ = weak.update(cx, |workspace, cx| workspace.select_project(repo, window, cx));
+                        window.refresh();
+                    })
+                    .into_any_element()
             })
             .collect();
-        crate::shell::menu::render_in_dialog(
-            "repos-chip-menu",
-            facts,
-            |window, _| {
-                REPOS_CHOOSING.set(false);
-                window.refresh();
-            },
-            cx,
-        )
+        let width = px(akyba_design::size::ROW * 8.);
+        crate::chrome::dropdown_list_from_end("repos-chip-list", rows, width, |window, _| {
+            REPOS_CHOOSING.set(false);
+            window.refresh();
+        })
     });
     Some(
         div()
@@ -415,7 +407,6 @@ fn repos_chip(workspace: &Entity<Workspace>, cx: &App) -> Option<impl IntoElemen
             .hover(|s| s.text_color(theme::color(color::INK)))
             .child(label)
             .child(crate::chrome::icon("chevron-down", icon::SM, theme::color(color::INK_FAINT)))
-            .tooltip(crate::chrome::tip("Start in other repositories too: a worktree in each, on the same branch"))
             .on_click(|_, window, _| {
                 REPOS_CHOOSING.set(!REPOS_CHOOSING.get());
                 CHOOSING.set(false);
