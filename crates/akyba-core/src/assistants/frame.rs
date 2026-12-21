@@ -9,7 +9,7 @@
 use serde_json::{Value, json};
 
 use super::items::Item;
-use super::job_runs::NOTHING;
+use super::job_runs::{FAILED, NOTHING};
 use super::learning::{Fact, Rule, facts_in_force, in_force};
 use super::thread::{Card, From, Message};
 
@@ -297,7 +297,8 @@ pub fn job_prompt(what: &str, why: &str) -> String {
 pub fn nothing_to_say() -> String {
     format!(
         "(When it's only to be told on a condition that isn't met now, answer only with {NOTHING}: and why, in a few \
-         words. Then the person isn't told anything.)"
+         words. Then the person isn't told anything. When you couldn't look, because a server didn't answer, refused \
+         or isn't signed in, that is never nothing: answer only with {FAILED}: and why, in plain words.)"
     )
 }
 
@@ -315,7 +316,8 @@ pub fn take_in_prompt(text: &str, jobs: &str, servers: &str) -> String {
          for, and do none of the jobs now. A job that needs a server names it in needs, also when it's off. \
          Servers:\n{servers}\n\
          Then answer in two or three lines, in their language: what you'll do and when, what you picked for them, \
-         and what still waits.)"
+         and what still waits. When a job could run already, end by offering to try it now; if they say yes, do it in \
+         your answer, as at its time.)"
     )
 }
 

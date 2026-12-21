@@ -8,7 +8,9 @@
 //! resume one session at once; changes to files hold a short file lock, which the gateway's calls
 //! take too while a turn waits on them.
 
+mod checks;
 mod jobs;
+mod live;
 mod reminding;
 
 use std::collections::{HashMap, HashSet};
@@ -41,6 +43,7 @@ use super::schedule::{self, Clock, Due};
 use super::servers::{self, Found, Origin, State};
 use super::talk::{self, Answer, Ask};
 use super::thread::{BriefSection, Card, CardState, From, Message, Thread};
+use super::wire::Stop;
 use super::{Assistant, is_id, persona, watch};
 use crate::agents::{Agent, accounts};
 
@@ -161,6 +164,9 @@ pub struct Row {
     pub on: bool,
     /// A turn runs now.
     pub working: bool,
+    /// What it does in it, in words: "Looking in Tracker…".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doing: Option<String>,
     /// Messages from it since the person last read the thread.
     pub unread: usize,
     /// Calls and drafts waiting for the person.
@@ -230,7 +236,7 @@ pub struct Service {
     setup: Setup,
     upstream: Arc<dyn Upstream>,
     runs: Mutex<HashMap<String, RunContext>>,
-    working: Mutex<HashSet<String>>,
+    live: Mutex<HashMap<String, live::Live>>,
     sessions: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     files: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     events: Mutex<Vec<Event>>,
@@ -328,32 +334,6 @@ fn edited(arguments: &Value, old: &str, new: &str) -> Value {
     }
 }
 
-/// Whether a source may be looked at now.
-fn watchable(
-    servers: &Result<Vec<Found>, String>,
-    leaves: &Leaves,
-    source: &super::Source,
-    agent: Agent,
-) -> Result<(), String> {
-    let servers = servers.as_ref().map_err(Clone::clone)?;
-    let Some(server) = servers.iter().find(|server| server.key == source.server) else {
-        return Err(format!("{} no longer has {}.", agent.name(), source.server));
-    };
-    match server.state {
-        State::SignIn => {
-            return Err(format!("{}: {}", server.name, servers::how_to_sign_in(agent, &server.agent_name)));
-        }
-        State::Offline => return Err(format!("{} isn't answering in {}.", server.name, agent.name())),
-        State::Ready => {}
-    }
-    let tool = server.tools.iter().find(|tool| tool.name == source.tool);
-    if tool.is_some_and(|tool| leaves.may_watch(&source.server, tool)) {
-        Ok(())
-    } else {
-        Err(format!("{} isn't a read tool it may watch with.", source.tool))
-    }
-}
-
 /// What a run of `assistant` is told before its prompt: who it is, its rules, what it remembers, and in a
 /// turn how it talks. Triage hears nothing of that: its verdicts are the same whoever they're for.
 fn frame_of(home: &Home, assistant: &Assistant, kind: RunKind, can_learn: bool, now: i64) -> String {
@@ -392,7 +372,7 @@ impl Service {
             setup,
             upstream,
             runs: Mutex::new(HashMap::new()),
-            working: Mutex::new(HashSet::new()),
+            live: Mutex::default(),
             sessions: Mutex::new(HashMap::new()),
             files: Mutex::new(HashMap::new()),
             events: Mutex::new(Vec::new()),
@@ -473,7 +453,7 @@ impl Service {
     /// Every assistant as the list shows it.
     #[must_use]
     pub fn rows(&self, now: i64) -> Vec<Row> {
-        let working = self.working.lock().expect("not poisoned").clone();
+        let live = self.live.lock().expect("not poisoned").clone();
         self.list()
             .into_iter()
             .map(|assistant| {
@@ -499,7 +479,7 @@ impl Service {
                 let problem = cursors.values().find_map(|cursor| cursor.error.clone());
                 let mood = persona::mood(persona::Signs {
                     on: assistant.on,
-                    working: working.contains(&assistant.id),
+                    working: live.contains_key(&assistant.id),
                     waiting,
                     urgent_unread: unread_card(|card| matches!(card, Card::Urgent { .. })),
                     brief_unread: unread_card(|card| matches!(card, Card::Brief { .. })),
@@ -507,7 +487,8 @@ impl Service {
                     asleep: local.is_some_and(|now| persona::asleep(&notify, &now)),
                 });
                 Row {
-                    working: working.contains(&assistant.id),
+                    working: live.contains_key(&assistant.id),
+                    doing: live.get(&assistant.id).map(|live| live.doing.clone()),
                     unread: unread.len(),
                     waiting,
                     checked: cursors.values().map(|cursor| cursor.tried).filter(|tried| *tried > 0).max(),
@@ -841,6 +822,9 @@ impl Service {
                     thread.say(From::Assistant, text, card, reply_to, now).ok()
                 }
                 (None, _) => None,
+                (Some(error), _) if error == live::STOPPED => {
+                    thread.say(From::Akyba, "Stopped.", card, reply_to, now).ok()
+                }
                 (Some(error), _) => {
                     let words = format!("{} couldn't answer: {error}", assistant.engine.agent.name());
                     thread.say(From::Akyba, &words, card, reply_to, now).ok()
@@ -1199,6 +1183,9 @@ impl Service {
                 hidden: &hidden,
             };
             result = self.run(assistant, &request, &known, now);
+            if kind.is_turn() {
+                self.ended(&assistant.id, &mut result);
+            }
             self.runs.lock().expect("not poisoned").remove(&token);
             let ended = chrono::Utc::now().timestamp().max(now);
             let record = Record {
@@ -1217,6 +1204,8 @@ impl Service {
                     (None, Some(session)) => {
                         self.change_sessions(&assistant.id, |sessions| sessions.set(agent, account_id, &session));
                     }
+                    // Its session is as good as before: the person stopped the turn, not the conversation.
+                    (Some(error), _) if error == live::STOPPED => {}
                     (Some(error), _) if resumed.is_some() && engine::session_gone(error) => {
                         self.change_sessions(&assistant.id, |sessions| sessions.forget(agent, account_id));
                         if attempt == 0 {
@@ -1235,21 +1224,6 @@ impl Service {
         }
         self.works(assistant, kind, false);
         result
-    }
-
-    /// Shows that an assistant's turn began, or ended. Sorting what's new isn't shown.
-    fn works(&self, assistant: &Assistant, kind: RunKind, on: bool) {
-        if !kind.is_turn() {
-            return;
-        }
-        let mut working = self.working.lock().expect("not poisoned");
-        if on {
-            working.insert(assistant.id.clone())
-        } else {
-            working.remove(&assistant.id)
-        };
-        drop(working);
-        self.emit(Event::Working { assistant: assistant.id.clone(), on });
     }
 
     /// Whether an assistant's agent may run at all. The answer to a message says why not; work of the
@@ -1274,18 +1248,22 @@ impl Service {
         let (agent, kind, path_env) = (request.agent, request.kind, &self.setup.path_env.now());
         let until = Instant::now() + kind.timeout();
         let run = request.gateway.map_or("", |gateway| gateway.run.as_str());
+        let stop = if kind.is_turn() { self.stop_of(&assistant.id) } else { Stop::default() };
+        let mut came_back = |failed: Option<String>| self.came_back(&assistant.id, failed);
         match agent {
             Agent::Claude if kind.is_turn() => {
-                let (claude, found) = match talk::Claude::open(&invocation, path_env) {
+                let (mut claude, found) = match talk::Claude::open(&invocation, path_env) {
                     Ok(opened) => opened,
                     Err(why) => return failed(why),
                 };
                 let servers = self.upstream.noted(&self.who(assistant), found);
                 self.meet(&assistant.id, &servers);
-                claude.turn(request.prompt, until, &mut |ask| {
+                claude.stops_with(stop);
+                let mut decide = |ask: &Ask| {
                     let of = servers::of_claude_call(&servers, ask.server, ask.tool);
                     self.asked(assistant, run, ask, of, now)
-                })
+                };
+                claude.turn(request.prompt, until, &mut decide, &mut came_back)
             }
             Agent::Antigravity if kind.is_turn() => {
                 if let Err(why) = reach::holds(&self.setup.antigravity.clone().unwrap_or_default()) {
@@ -1299,13 +1277,15 @@ impl Service {
                     small: false,
                     told_why: true,
                     servers: Value::Array(own),
+                    stop,
                 };
-                talk::antigravity_turn(&invocation, path_env, &turn, until, &mut |ask| {
+                let mut decide = |ask: &Ask| {
                     let of = known.iter().find(|server| Some(server.agent_name.as_str()) == ask.server);
                     self.asked(assistant, run, ask, of.map(|server| (server, ask.tool.to_owned())), now)
-                })
+                };
+                talk::antigravity_turn(&invocation, path_env, &turn, until, &mut decide, &mut came_back)
             }
-            _ => super::runner::run(agent, &invocation, path_env, kind.timeout()),
+            _ => super::runner::run_until(agent, &invocation, path_env, kind.timeout(), &stop),
         }
     }
 
@@ -1317,13 +1297,15 @@ impl Service {
             // Akyba's own: its MCP server puts it to the gateway.
             return Answer::Allow;
         }
-        let route = match of {
+        let route = match &of {
             Some((server, tool)) => {
-                gateway::decide(server, &tool, ask.arguments.clone(), &self.may(&assistant.id).leaves())
+                gateway::decide(server, tool, ask.arguments.clone(), &self.may(&assistant.id).leaves())
             }
             None => Route::Refuse(format!("There's no tool {} for you.", ask.tool)),
         };
         self.log_call(&assistant.id, run, (ask.tool, ask.arguments), &route, now);
+        let within: Vec<Found> = of.map(|(server, _)| server.clone()).into_iter().collect();
+        self.shows(&assistant.id, &route, &within, &self.may(&assistant.id).leaves());
         match route {
             Route::Allow { .. } => Answer::Allow,
             Route::Hold { server, tool, arguments, read_only } => {
@@ -1386,12 +1368,15 @@ impl Service {
         let within = if own { servers.as_slice() } else { offered };
         let route = gateway::route(name, arguments.clone(), within, &may.leaves(), &context);
         self.log_call(assistant, run, (name, &arguments), &route, now);
+        self.shows(assistant, &route, &servers, &may.leaves());
         match route {
             Route::Refuse(why) => gateway::said(&why, true),
-            Route::Allow { server, tool, arguments } => self
-                .upstream
-                .call(&self.who(&settings), &server, &tool, &arguments)
-                .map_or_else(|error| gateway::said(&error, true), |called| called.result),
+            Route::Allow { server, tool, arguments } => {
+                let called = self.upstream.call(&self.who(&settings), &server, &tool, &arguments);
+                let answer = called.map_or_else(|error| gateway::said(&error, true), |called| called.result);
+                self.came_back(assistant, mcp::is_error(&answer).then(|| mcp::result_text(&answer)));
+                answer
+            }
             Route::Hold { server, tool, arguments, read_only } => {
                 gateway::said(&self.ask_person(&settings, (&server, &tool, arguments), read_only, now), false)
             }
@@ -1732,8 +1717,9 @@ impl Service {
         self.catch_up(&assistant, quiet, now);
         match status {
             Due::Run(_) if !quiet => {
-                let result = self.turn(&assistant, RunKind::Status, frame::status_prompt(), None, now);
-                self.post_job(&assistant, super::jobs::STATUS, &result, now);
+                if let Some(job) = self.jobs(id).iter().find(|job| job.id == super::jobs::STATUS) {
+                    self.post_job(&assistant, job, &self.run_job(&assistant, job, now), now);
+                }
             }
             Due::Skipped(time) => {
                 self.with_files(id, |home| jobs::note_run(home, super::jobs::STATUS, asleep(), time));
@@ -1746,10 +1732,9 @@ impl Service {
         for (task, due) in tasks {
             match due {
                 Due::Run(_) => {
-                    let why = jobs.iter().find(|job| job.id == task.id).map_or("", |job| job.why.as_str());
-                    let prompt = frame::job_prompt(&task.prompt, why);
-                    let result = self.turn(&assistant, RunKind::Task, &prompt, None, now);
-                    self.post_job(&assistant, &task.id, &result, now);
+                    if let Some(job) = jobs.iter().find(|job| job.id == task.id) {
+                        self.post_job(&assistant, job, &self.run_job(&assistant, job, now), now);
+                    }
                 }
                 Due::Skipped(time) => {
                     self.with_files(id, |home| jobs::note_run(home, &task.id, asleep(), time));
@@ -1762,20 +1747,6 @@ impl Service {
                 }
                 Due::Nothing => {}
             }
-        }
-    }
-
-    /// Writes a job's answer in the thread, unless it says there's nothing to tell; either way what
-    /// came of the run is kept.
-    fn post_job(&self, assistant: &Assistant, job: &str, result: &RunResult, now: i64) {
-        let came = Came::of(result);
-        let nothing = matches!(came, Came::Nothing { .. });
-        self.with_files(&assistant.id, |home| jobs::note_run(home, job, came, now));
-        if nothing {
-            // Its row and its runs show it; the thread and the screen stay quiet.
-            self.changed(&assistant.id);
-        } else {
-            self.post_answer(assistant, result, None, None, now);
         }
     }
 
@@ -1858,10 +1829,12 @@ impl Service {
             !self.upstream.takes_a_model(&who, &source.server) || now - tried >= i64::from(watch::FLOOR_WITH_MODEL) * 60
         });
         let mut fresh = Vec::new();
+        let mut looked: Vec<(String, Result<(), checks::Blind>)> = Vec::new();
         for source in due {
             let cursor = cursors.entry(source.id.clone()).or_default();
-            if let Err(why) = watchable(&servers, &may.leaves(), &source, who.agent) {
-                cursor.failed(&why, now);
+            if let Err(blind) = checks::watchable(&servers, &may.leaves(), &source, who.agent) {
+                cursor.failed(&blind.why, now);
+                looked.push((source.id, Err(blind)));
                 continue;
             }
             let since = if cursor.fetched == 0 { now - 86_400 } else { cursor.fetched };
@@ -1870,13 +1843,19 @@ impl Service {
                 Ok(called) => {
                     self.note_carried(assistant, called.usage, now);
                     if mcp::is_error(&called.result) {
-                        cursor.failed(&first_line(&mcp::result_text(&called.result)), now);
+                        let why = first_line(&mcp::result_text(&called.result));
+                        cursor.failed(&why, now);
+                        looked.push((source.id, Err(checks::Blind::passing(why))));
                         continue;
                     }
                     let (at, id) = (source.items_at.as_deref(), source.id_field.as_deref());
                     fresh.extend(cursor.fresh(items::split(&called.result, &source.label, at, id), now));
+                    looked.push((source.id, Ok(())));
                 }
-                Err(error) => cursor.failed(&error, now),
+                Err(error) => {
+                    cursor.failed(&error, now);
+                    looked.push((source.id, Err(checks::Blind::passing(error))));
+                }
             }
         }
         self.with_files(&assistant.id, |home| {
@@ -1885,6 +1864,16 @@ impl Service {
                 let _ = append_line(&home.pending(), &item);
             }
         });
+        let jobs = self.jobs(&assistant.id);
+        for (source, outcome) in looked {
+            let Some(job) = jobs.iter().find(|job| job.id == source) else { continue };
+            let failing = cursors.get(&source).map_or(0, |cursor| cursor.failing);
+            match outcome {
+                Ok(()) => self.report(assistant, job, None, now),
+                Err(blind) if blind.is_told(failing) => self.report(assistant, job, Some(&blind.why), now),
+                Err(_) => {}
+            }
+        }
     }
 
     /// Triages one batch of what's waiting, if anything is.
@@ -1977,6 +1966,11 @@ impl Service {
             }
         }
         let result = self.turn(assistant, RunKind::Digest, &frame::digest_prompt(&items, muted), None, now);
+        if result.error.as_deref() == Some(live::STOPPED) {
+            // What waited waits for the next.
+            self.note(assistant, "Stopped.", now);
+            return false;
+        }
         // A digest whose turn failed still brings its items, in a plain card.
         let result = if result.error.is_some() {
             RunResult { text: "Here's what came in.".to_owned(), error: None, ..result }
@@ -2030,6 +2024,10 @@ mod tests {
         asked_of: Mutex<Vec<Who>>,
         /// Why its agent mayn't run.
         stopped: Mutex<Option<String>>,
+        /// How the server is, when not ready.
+        state: Mutex<Option<State>>,
+        /// What it answers every call with, as an error.
+        broken: Mutex<Option<String>>,
     }
 
     impl FakeMail {
@@ -2044,6 +2042,8 @@ mod tests {
                 carried: Mutex::default(),
                 asked_of: Mutex::default(),
                 stopped: Mutex::default(),
+                state: Mutex::default(),
+                broken: Mutex::default(),
             }
         }
 
@@ -2067,7 +2067,7 @@ mod tests {
                 agent_name: "mail".into(),
                 prefix: String::new(),
                 origin: Origin::Account,
-                state: State::Ready,
+                state: self.state.lock().expect("state").unwrap_or(State::Ready),
                 address: None,
                 tools: tools.as_array().into_iter().flatten().filter_map(policy::Tool::from_listing).collect(),
             }])
@@ -2081,6 +2081,10 @@ mod tests {
                 _ => "Sent.".to_owned(),
             };
             let carried = *self.carried.lock().expect("carried");
+            if let Some(why) = self.broken.lock().expect("broken").clone() {
+                let result = json!({"content": [{"type": "text", "text": why}], "isError": true});
+                return Ok(reach::Called { result, usage: None });
+            }
             Ok(reach::Called {
                 result: json!({"content": [{"type": "text", "text": text}]}),
                 usage: carried.then(|| engine::Usage { input: 25_000, ..engine::Usage::default() }),
@@ -2279,6 +2283,7 @@ done
 
     /// In Akyba Test an assistant runs on the released app's own account folder, and Akyba leaves
     /// nothing in it: Codex is told of the gateway in its command, first turn and resumed.
+    mod checks;
     mod jobs;
     mod personality;
 

@@ -8,13 +8,14 @@
 
 use std::path::Path;
 
+use chrono::{Local, TimeZone as _};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::home::{read_json, write_json};
 use super::jobs::{DIGEST, Job, QUIET, STATUS, When, mid_sentence};
 use super::personality::{Level, Personality};
-use super::reminders::short;
+use super::reminders::{said, short};
 
 /// How many are kept.
 pub const MOST: usize = 100;
@@ -70,7 +71,120 @@ pub struct Version {
     pub changed: String,
 }
 
+/// A piece of a version beside what's there now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    Both,
+    /// Only the version has it: going back brings it.
+    Then,
+    /// Only now has it: going back takes it away.
+    Now,
+}
+
+/// The longest text compared word by word, in words; past it the whole of each is shown.
+const COMPARED: usize = 2000;
+
+/// The text of a version beside the text now, in runs of words, in reading order.
+#[must_use]
+pub fn compared(then: &str, now: &str) -> Vec<(Side, String)> {
+    let words = |text: &str| text.split_inclusive(char::is_whitespace).map(str::to_owned).collect::<Vec<_>>();
+    beside(&words(then), &words(now))
+        .into_iter()
+        .fold(Vec::new(), |mut runs: Vec<(Side, String)>, (side, word)| {
+            match runs.last_mut().filter(|(last, _)| *last == side) {
+                Some((_, run)) => run.push_str(&word),
+                None => {
+                    // The last word of either ends without a space of its own.
+                    if let Some((_, run)) = runs.last_mut().filter(|(_, run)| !run.ends_with(char::is_whitespace)) {
+                        run.push(' ');
+                    }
+                    runs.push((side, word));
+                }
+            }
+            runs
+        })
+}
+
+/// `then` and `now` as one list, what they share once.
+fn beside(then: &[String], now: &[String]) -> Vec<(Side, String)> {
+    let all = |side, of: &[String]| of.iter().map(|word| (side, word.clone())).collect::<Vec<_>>();
+    if then.len() > COMPARED || now.len() > COMPARED {
+        return [all(Side::Now, now), all(Side::Then, then)].concat();
+    }
+    // The last word of a text ends without a space: that alone doesn't make it another.
+    let same = |a: &String, b: &String| a.trim_end() == b.trim_end();
+    let mut shared = vec![vec![0_u16; now.len() + 1]; then.len() + 1];
+    for (at, word) in then.iter().enumerate().rev() {
+        for (index, other) in now.iter().enumerate().rev() {
+            shared[at][index] = if same(word, other) {
+                shared[at + 1][index + 1] + 1
+            } else {
+                shared[at + 1][index].max(shared[at][index + 1])
+            };
+        }
+    }
+    let (mut at, mut index, mut merged) = (0, 0, Vec::new());
+    while at < then.len() && index < now.len() {
+        if same(&then[at], &now[index]) {
+            merged.push((Side::Both, then[at].clone()));
+            (at, index) = (at + 1, index + 1);
+        } else if shared[at][index + 1] >= shared[at + 1][index] {
+            merged.push((Side::Now, now[index].clone()));
+            index += 1;
+        } else {
+            merged.push((Side::Then, then[at].clone()));
+            at += 1;
+        }
+    }
+    merged.extend(all(Side::Now, &now[index..]));
+    merged.extend(all(Side::Then, &then[at..]));
+    merged
+}
+
 impl Version {
+    /// When it was made: "Today at 09:12", "Fri 18 Dec at 14:00".
+    #[must_use]
+    pub fn when(&self, now: i64) -> String {
+        let when = time_words(self.at, now);
+        let mut letters = when.chars();
+        letters.next().map(char::to_uppercase).into_iter().flatten().chain(letters).collect()
+    }
+
+    /// What made it, in words.
+    #[must_use]
+    pub fn by_words(&self, now: i64) -> String {
+        match &self.by {
+            By::Start => "Where its history begins".to_owned(),
+            By::Hand => "Changed by you".to_owned(),
+            By::Chat { quote, .. } => format!("You asked: “{}”", short(quote)),
+            By::Restore { at, .. } => format!("Back to {}", time_words(*at, now)),
+        }
+    }
+
+    /// Its jobs beside those there are now, a line each.
+    #[must_use]
+    pub fn jobs_beside(&self, now: &[Job]) -> Vec<(Side, String)> {
+        let line = |job: &Job| {
+            let line = job.lasting_line();
+            if job.on { line } else { format!("{line} (paused)") }
+        };
+        let now = lasting(now);
+        let mut lines = Vec::new();
+        for job in &self.jobs {
+            match now.iter().find(|other| other.id == job.id) {
+                Some(other) if line(other) == line(job) => lines.push((Side::Both, line(job))),
+                other => {
+                    lines.extend(other.map(|other| (Side::Now, line(other))));
+                    lines.push((Side::Then, line(job)));
+                }
+            }
+        }
+        let gone = now.iter().filter(|job| !self.jobs.iter().any(|kept| kept.id == job.id));
+        lines.extend(gone.map(|job| (Side::Now, line(job))));
+        lines
+    }
+
     fn is(&self, stood: &Stood) -> bool {
         self.text == stood.text && self.personality == stood.personality && self.jobs == stood.jobs
     }
@@ -168,6 +282,11 @@ impl Versions {
         }
         self
     }
+}
+
+fn time_words(at: i64, now: i64) -> String {
+    let local = |time| Local.timestamp_opt(time, 0).single();
+    local(at).zip(local(now)).map_or_else(String::new, |(at, now)| said(&at, &now))
 }
 
 /// A job's name at the start of a sentence: "Digest", "What's on my ClickUp list".
@@ -336,6 +455,36 @@ mod tests {
         );
         let kept = serde_json::to_string(&versions.kept).expect("JSON");
         assert!(crate::assistants::persona::PERSONAS.iter().all(|persona| !kept.contains(persona.character)));
+    }
+
+    #[test]
+    fn a_version_shows_what_going_back_would_change() {
+        let runs = |then, now| compared(then, now);
+        assert_eq!(runs("At nine my mail.", "At nine my mail."), [(Side::Both, "At nine my mail.".into())]);
+        assert_eq!(
+            runs("At nine my mail. Quiet at night.", "At ten my mail."),
+            [
+                (Side::Both, "At ".into()),
+                (Side::Now, "ten ".into()),
+                (Side::Then, "nine ".into()),
+                (Side::Both, "my mail. ".into()),
+                (Side::Then, "Quiet at night.".into()),
+            ]
+        );
+        assert_eq!(runs("", "New."), [(Side::Now, "New.".into())]);
+        assert_eq!(runs("Mine.", "Yours."), [(Side::Now, "Yours. ".into()), (Side::Then, "Mine.".into())]);
+        let mut versions = Versions::default();
+        versions.note(&stood("", &[job("j1", "my mail", "09:00"), job("j2", "my list", "10:00")]), By::Hand, 0, 1);
+        let now = [job("j1", "my mail", "11:00"), job("j2", "my list", "10:00"), job("j3", "reviews", "12:00")];
+        assert_eq!(
+            versions.kept[0].jobs_beside(&now),
+            [
+                (Side::Now, "Weekdays at 11:00: my mail".into()),
+                (Side::Then, "Weekdays at 09:00: my mail".into()),
+                (Side::Both, "Weekdays at 10:00: my list".into()),
+                (Side::Now, "Weekdays at 12:00: reviews".into()),
+            ]
+        );
     }
 
     #[test]

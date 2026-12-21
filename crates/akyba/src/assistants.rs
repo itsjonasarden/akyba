@@ -16,6 +16,7 @@ pub mod learned;
 pub mod on_screen;
 pub mod pictures;
 pub mod sprites;
+pub mod versions;
 pub mod window;
 
 use std::collections::{BTreeMap, HashMap};
@@ -602,6 +603,46 @@ pub fn jobs(id: &str, cx: &App) -> Task<Vec<ShownJob>> {
         });
         shown.collect()
     })
+}
+
+/// An assistant's versions and how it is now, read off the main thread.
+pub fn versions(id: &str, cx: &App) -> Task<versions::Shown> {
+    let Some(service) = service(cx) else { return Task::ready(versions::Shown::default()) };
+    let id = id.to_owned();
+    cx.background_spawn(async move {
+        versions::Shown {
+            versions: service.versions(&id),
+            text: service.instructions(&id),
+            personality: service.personality(&id),
+            jobs: service.jobs(&id),
+        }
+    })
+}
+
+/// Runs a job once, now; what comes of it is said in the conversation. `done` hears why when it couldn't run.
+pub fn try_job(id: &str, job: &str, done: impl FnOnce(Result<(), String>, &mut App) + 'static, cx: &mut App) {
+    let Some(service) = service(cx) else { return };
+    let (id, job) = (id.to_owned(), job.to_owned());
+    let (tell, told) = async_channel::bounded(1);
+    // A thread of its own, as an answer to a message has.
+    let _ = std::thread::Builder::new().name("akyba-assistant".into()).spawn(move || {
+        let _ = tell.send_blocking(service.try_job(&id, &job, now()));
+    });
+    cx.spawn(async move |cx| {
+        let outcome = told.recv().await.unwrap_or_else(|_| Err("That didn't finish.".to_owned()));
+        cx.update(|cx| {
+            refresh(cx);
+            done(outcome, cx);
+        });
+    })
+    .detach();
+}
+
+/// Stops what an assistant does now.
+pub fn stop(id: &str, cx: &mut App) {
+    if service(cx).is_some_and(|service| service.stop(id)) {
+        refresh(cx);
+    }
 }
 
 /// Changes a job by hand; the task ends once it's kept, with why when it couldn't be.

@@ -7,9 +7,10 @@ use std::os::unix::process::CommandExt as _;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::engine::{Invocation, RunResult, parse};
+use super::wire::Stop;
 use crate::agents::Agent;
 
 /// The login `PATH`, asked for each time something is started: it isn't known yet when Akyba opens, and
@@ -108,6 +109,18 @@ pub(super) fn command(invocation: &Invocation, path_env: &str) -> Command {
 /// Runs `invocation` of `agent` with the login `PATH`, stopping it after `timeout`.
 #[must_use]
 pub fn run(agent: Agent, invocation: &Invocation, path_env: &str, timeout: Duration) -> RunResult {
+    run_until(agent, invocation, path_env, timeout, &Stop::default())
+}
+
+/// The same, stopping it when that's asked for too.
+#[must_use]
+pub fn run_until(
+    agent: Agent,
+    invocation: &Invocation,
+    path_env: &str,
+    timeout: Duration,
+    asked: &Stop,
+) -> RunResult {
     if let Err(why) = write_files(invocation) {
         return failed(why);
     }
@@ -132,7 +145,15 @@ pub fn run(agent: Agent, invocation: &Invocation, path_env: &str, timeout: Durat
         let _ = stderr.read_to_string(&mut output);
         let _ = errors.send(output);
     });
-    let Ok(output) = received.recv_timeout(timeout) else {
+    let until = Instant::now() + timeout;
+    let output = loop {
+        let left = until.saturating_duration_since(Instant::now());
+        match received.recv_timeout(left.min(Stop::NOTICED)) {
+            Err(mpsc::RecvTimeoutError::Timeout) if left > Stop::NOTICED && !asked.is_asked() => {}
+            output => break output,
+        }
+    };
+    let Ok(output) = output else {
         stop(&mut child);
         return failed(format!(
             "{} took longer than {} minutes and was stopped.",

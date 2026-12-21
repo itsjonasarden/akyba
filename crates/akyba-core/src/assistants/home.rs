@@ -111,6 +111,12 @@ impl Home {
         self.dir.join("job-runs.json")
     }
 
+    /// The jobs that can't do their work now, each with why, once the person was told.
+    #[must_use]
+    pub fn troubles(&self) -> PathBuf {
+        self.dir.join("troubles.json")
+    }
+
     /// How it talks, as the person chose ([`super::personality`]).
     #[must_use]
     pub fn personality(&self) -> PathBuf {

@@ -137,6 +137,14 @@ pub struct Cursor {
     /// What went wrong last time, in words; cleared when a fetch works.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// How many times in a row it failed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub failing: u32,
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde asks with a reference")]
+fn is_zero(number: &u32) -> bool {
+    *number == 0
 }
 
 /// Every source's cursor, by source id (`cursors.json`).
@@ -162,6 +170,7 @@ impl Cursor {
         self.fetched = now;
         self.tried = now;
         self.error = None;
+        self.failing = 0;
         let mut fresh = Vec::new();
         for item in items {
             if self.seen.contains(&item.key) || fresh.iter().any(|known: &Item| known.key == item.key) {
@@ -179,6 +188,7 @@ impl Cursor {
     pub fn failed(&mut self, why: &str, now: i64) {
         self.tried = now;
         self.error = Some(why.to_owned());
+        self.failing += 1;
     }
 }
 

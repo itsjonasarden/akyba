@@ -486,6 +486,10 @@ pub struct RunResult {
     /// Why it failed, in the agent's words; `None` when it worked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// What went wrong with its calls to servers, when none of them worked: what it says of them then
+    /// isn't what's there.
+    #[serde(skip)]
+    pub unseen: Option<String>,
 }
 
 /// Reads an agent's whole stream (its stdout) into a [`RunResult`].

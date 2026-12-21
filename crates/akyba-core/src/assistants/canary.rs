@@ -178,9 +178,10 @@ fn run(kind: RunKind, work: &Path, home: &Path, port: u16, path_env: &str) -> Ru
             small: false,
             told_why: false,
             servers: json!([]),
+            stop: super::wire::Stop::default(),
         };
         let until = Instant::now() + TIME;
-        return talk::antigravity_turn(&invocation, path_env, &turn, until, &mut |_| talk::Answer::Deny(String::new()));
+        return talk::antigravity_turn(&invocation, path_env, &turn, until, &mut |_| talk::Answer::Deny(String::new()), &mut |_| {});
     }
     let schema = frame::triage_schema();
     let request = Request {

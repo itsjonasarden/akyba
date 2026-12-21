@@ -95,6 +95,10 @@ pub struct AssistantsView {
     connections: Option<Entity<super::connections::Connections>>,
     /// What it does on its own, in its settings.
     jobs: Option<Entity<super::jobs::Jobs>>,
+    /// Its versions, while they're open in place of its settings.
+    versions: Option<Entity<super::versions::Versions>>,
+    /// Hears that one of them was tried.
+    tried: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -157,6 +161,8 @@ impl AssistantsView {
             learned: None,
             connections: None,
             jobs: None,
+            versions: None,
+            tried: None,
             _subscriptions: subscriptions,
         };
         Self::load_models(cx);
@@ -249,6 +255,7 @@ impl AssistantsView {
             _ => None,
         };
         self.more = false;
+        self.versions = None;
         self.detail_scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
         self.filling = true;
         self.form = match &assistant {
@@ -319,7 +326,13 @@ impl AssistantsView {
             }
             Tab::Settings if self.jobs.as_ref().is_none_or(|view| view.read(cx).assistant() != assistant.id) => {
                 let id = assistant.id.clone();
-                self.jobs = Some(cx.new(|cx| super::jobs::Jobs::new(id, cx)));
+                let jobs = cx.new(|cx| super::jobs::Jobs::new(id, cx));
+                self.tried = Some(cx.subscribe_in(&jobs, window, |this, _, _: &super::jobs::Tried, window, cx| {
+                    this.tab = Tab::Conversation;
+                    this.show_tab(window, cx);
+                    cx.notify();
+                }));
+                self.jobs = Some(jobs);
             }
             _ => {}
         }
@@ -720,6 +733,7 @@ impl AssistantsView {
             chrome::tab(id, self.tab == which).px(len(space::SPACE_4)).child(words).on_click(cx.listener(
                 move |this, _, window, cx| {
                     this.tab = which;
+                    this.versions = None;
                     this.show_tab(window, cx);
                     cx.notify();
                 },
@@ -765,7 +779,10 @@ impl AssistantsView {
                 self.learned.clone().map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
             }
             _ if self.selected == Some(Selected::OnScreen) => super::on_screen::page(window, cx),
-            _ => self.render_settings(draft, window, cx),
+            _ => match self.versions.clone() {
+                Some(versions) => Self::render_versions(versions, cx),
+                None => self.render_settings(draft, window, cx),
+            },
         };
         let mut detail = div()
             .id("assistant-detail")
@@ -858,7 +875,7 @@ impl AssistantsView {
                 cx,
             ))
             .children(self.jobs.clone())
-            .child(chrome::heading("How it talks", None).px_0())
+            .child(chrome::heading("Its character", None).px_0())
             .children(self.render_personality(cx))
             .child(chrome::heading("What runs it", None).px_0())
             .child(slab("Agent", None, self.render_agents(cx), false))
@@ -926,6 +943,36 @@ impl AssistantsView {
         rows
     }
 
+    /// Its versions, under the way back to its settings.
+    fn render_versions(versions: Entity<super::versions::Versions>, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(len(space::SPACE_2))
+            .child(
+                div().flex().child(
+                    chrome::button("assistant-versions-back", "Back to settings", false).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.versions = None;
+                            // What came back is in the boxes and choices too.
+                            let selected = this.selected.clone();
+                            this.select(selected, window, cx);
+                        },
+                    )),
+                ),
+            )
+            .child(versions)
+            .into_any_element()
+    }
+
+    /// Opens the versions of the picked one.
+    fn open_versions(&mut self, cx: &mut Context<Self>) {
+        let Some(Selected::Assistant(id)) = self.selected.clone() else { return };
+        self.versions = Some(cx.new(|cx| super::versions::Versions::new(id, cx)));
+        self.detail_scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
+        cx.notify();
+    }
+
     /// A box in the person's words. Once it has others than are kept, Save and the way back stand under it.
     fn render_box(
         &self,
@@ -961,7 +1008,18 @@ impl AssistantsView {
             .flex()
             .flex_col()
             .gap(len(space::SPACE_3))
-            .child(slab_title(title.to_owned(), Some(detail.to_owned())))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(len(space::SPACE_6))
+                    .child(slab_title(title.to_owned(), Some(detail.to_owned())))
+                    .children((made && which == Words::Does).then(|| {
+                        chrome::button("assistant-versions", "Versions", false)
+                            .on_click(cx.listener(|this, _, _, cx| this.open_versions(cx)))
+                    })),
+            )
             .child(chrome::text_area(self.field(which), None))
             .children(buttons)
             .into_any_element()

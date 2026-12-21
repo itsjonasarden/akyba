@@ -521,7 +521,7 @@ impl Service {
     }
 
     /// Asks the person, once, to switch on a server a job needs.
-    fn ask_to_connect(&self, assistant: &Assistant, need: &Need, now: i64) {
+    pub(super) fn ask_to_connect(&self, assistant: &Assistant, need: &Need, now: i64) {
         let asked = self.with_files(&assistant.id, |home| {
             let thread = Thread::at(&home.thread());
             if thread.messages().iter().any(|message| asks_for(message, &need.key)) {

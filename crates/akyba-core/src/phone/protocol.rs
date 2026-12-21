@@ -1418,6 +1418,7 @@ mod tests {
             agent: Agent::Codex,
             on: true,
             working: false,
+            doing: None,
             unread: 2,
             waiting: 1,
             checked: Some(1_797_238_800),

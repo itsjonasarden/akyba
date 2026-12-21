@@ -147,6 +147,11 @@ impl Conversation {
         super::shown(cx).0.iter().any(|row| row.id == self.assistant && row.working)
     }
 
+    /// What it does now, in words.
+    fn doing(&self, cx: &App) -> Option<String> {
+        super::shown(cx).0.iter().find(|row| row.id == self.assistant).and_then(|row| row.doing.clone())
+    }
+
     /// Reads the thread again, off the main thread; it's marked read once it's in front of you.
     fn load(&mut self, cx: &mut Context<Self>) {
         let reading = super::thread(&self.assistant, self.most, cx);
@@ -320,7 +325,13 @@ impl Conversation {
                 .text_scale(text::META)
                 .text_color(theme::color(color::INK_MUTED))
                 .child(chrome::state_mark(AgentState::Working))
-                .child(format!("{} is writing…", self.name))
+                .child(self.doing(cx).unwrap_or_else(|| "Writing…".to_owned()))
+                .child(chrome::button("assistant-stop", "Stop", false).ml_auto().on_click(cx.listener(
+                    |this, _, _, cx| {
+                        super::stop(&this.assistant, cx);
+                        cx.notify();
+                    },
+                )))
                 .into_any_element(),
             Some(Line::Empty) => {
                 let view = cx.weak_entity();

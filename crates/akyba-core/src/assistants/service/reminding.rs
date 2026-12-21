@@ -9,6 +9,7 @@ use chrono::{Local, TimeZone as _};
 use serde_json::Value;
 
 use super::jobs::{note_run, note_version, stood};
+use super::live::STOPPED;
 use super::{Card, CardState, Event, From, Message, Service, Thread};
 use crate::assistants::Assistant;
 use crate::assistants::engine::RunKind;
@@ -166,7 +167,11 @@ impl Service {
     /// Does what a reminder says, and brings its answer. It waits on until that's done, so one that
     /// Akyba closed on runs again at the next start.
     fn remind_with_a_turn(&self, assistant: &Assistant, reminder: &Reminder, now: i64) {
-        let mut result = self.turn(assistant, RunKind::Task, &reminder.prompt(now), None, now);
+        let job = self.jobs(&assistant.id).into_iter().find(|job| job.id == reminder.id);
+        let mut result = match &job {
+            Some(job) => self.run_job(assistant, job, now),
+            None => self.turn(assistant, RunKind::Task, &reminder.prompt(now), None, now),
+        };
         let ended = chrono::Utc::now().timestamp().max(now);
         let kept = self.with_files(&assistant.id, |home| {
             // Deleted meanwhile, nothing of it is written again.
@@ -192,10 +197,19 @@ impl Service {
         if !there {
             return;
         }
+        let came = Came::of(&result);
+        if let Some(job) = job.filter(|_| reminder.repeat.is_some()) {
+            // One that comes again says once that it doesn't work; one that came its only time, each time.
+            let why = result.error.clone().filter(|why| why != STOPPED);
+            self.report(assistant, &job, why.as_deref(), now);
+            if result.error.is_some() {
+                self.with_files(&assistant.id, |home| note_run(home, &reminder.id, came, now));
+                return;
+            }
+        }
         if let Some(error) = &mut result.error {
             *error = format!("{error}\n\nThe reminder was: {}", reminder.text);
         }
-        let came = Came::of(&result);
         let nothing = matches!(came, Came::Nothing { .. });
         let line = self.with_files(&assistant.id, |home| {
             note_run(home, &reminder.id, came, now);

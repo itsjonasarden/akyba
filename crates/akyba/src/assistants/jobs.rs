@@ -45,6 +45,11 @@ pub struct Jobs {
     _read_again: Subscription,
 }
 
+/// A job was tried: its answer comes in the conversation.
+pub struct Tried;
+
+impl gpui_kit::EventEmitter<Tried> for Jobs {}
+
 impl Jobs {
     pub fn new(assistant: String, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
@@ -210,6 +215,24 @@ impl Jobs {
                     );
                 }))
         });
+        let tries = job.id.clone();
+        let can_try = shown.waits_for.is_none() && !matches!(job.when, When::Quiet { .. } | When::Comes(None));
+        let try_now = can_try.then(|| {
+            chrome::icon_button(ElementId::Name(format!("assistant-job-try-{}", job.id).into()), "play", true)
+                .tooltip(chrome::tip("Try it now"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.problem = None;
+                    let view = cx.weak_entity();
+                    let told = move |outcome: Result<(), String>, cx: &mut App| {
+                        let _ = view.update(cx, |this, cx| {
+                            this.problem = outcome.err();
+                            cx.notify();
+                        });
+                    };
+                    super::try_job(&this.assistant, &tries, told, cx);
+                    cx.emit(Tried);
+                }))
+        });
         let stop = chrome::icon_button(ElementId::Name(format!("assistant-job-stop-{}", job.id).into()), "trash", true)
             .tooltip(chrome::tip("Stop this job"))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -220,7 +243,9 @@ impl Jobs {
             .flex()
             .flex_col()
             .gap(len(space::SPACE_4))
-            .child(div().flex().items_center().gap(len(space::SPACE_3)).child(words).children(switch_on).child(stop))
+            .child(div().flex().items_center().gap(len(space::SPACE_3)).child(words).children(switch_on).child(
+                div().flex().flex_none().gap(len(space::SPACE_1)).children(try_now).child(stop),
+            ))
             .children(editing.map(|editing| self.render_unfolded(editing, shown, now, cx)))
             .into_any_element()
     }
@@ -276,7 +301,7 @@ impl Jobs {
         if !once {
             let view = cx.weak_entity();
             let on = shown.job.on;
-            parts = parts.child(line("On").child(chrome::switch(
+            parts = parts.child(line("Runs by itself").child(chrome::switch(
                 leak(format!("assistant-job-on-{}", job.id)),
                 on,
                 move |on, _, cx| {

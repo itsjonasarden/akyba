@@ -5,8 +5,9 @@
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -20,6 +21,24 @@ pub enum Stopped {
     TimedOut,
 }
 
+/// Asks a run to stop, from any thread.
+#[derive(Debug, Clone, Default)]
+pub struct Stop(Arc<AtomicBool>);
+
+impl Stop {
+    /// How soon one that waits notices.
+    pub(super) const NOTICED: Duration = Duration::from_millis(100);
+
+    pub fn ask(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    #[must_use]
+    pub fn is_asked(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
 /// The program, its input and what it has written.
 pub struct Wire {
     child: Child,
@@ -27,6 +46,8 @@ pub struct Wire {
     messages: Receiver<Value>,
     /// The last thing it said that wasn't a message: why it ended, when it did.
     said: Arc<Mutex<String>>,
+    /// Asked, it counts as ended.
+    pub stop: Stop,
 }
 
 impl Wire {
@@ -66,7 +87,7 @@ impl Wire {
                 note(&heard, &line);
             }
         });
-        Ok(Self { child, stdin, messages, said })
+        Ok(Self { child, stdin, messages, said, stop: Stop::default() })
     }
 
     /// Sends a message.
@@ -82,10 +103,18 @@ impl Wire {
     /// # Errors
     /// When it has ended, or nothing came by `until`.
     pub fn next(&mut self, until: Instant) -> Result<Value, Stopped> {
-        self.messages.recv_timeout(until.saturating_duration_since(Instant::now())).map_err(|error| match error {
-            RecvTimeoutError::Timeout => Stopped::TimedOut,
-            RecvTimeoutError::Disconnected => Stopped::Ended,
-        })
+        loop {
+            if self.stop.is_asked() {
+                return Err(Stopped::Ended);
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            match self.messages.recv_timeout(left.min(Stop::NOTICED)) {
+                Ok(message) => return Ok(message),
+                Err(RecvTimeoutError::Disconnected) => return Err(Stopped::Ended),
+                Err(RecvTimeoutError::Timeout) if left <= Stop::NOTICED => return Err(Stopped::TimedOut),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
     }
 
     /// Whether it still runs.

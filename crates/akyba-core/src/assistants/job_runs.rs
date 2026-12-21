@@ -20,6 +20,22 @@ pub const SHOWN: usize = 5;
 /// The word an answer starts with that says there's nothing to tell.
 pub const NOTHING: &str = "NOTHING";
 
+/// The word one starts with that says it couldn't look.
+pub const FAILED: &str = "FAILED";
+
+/// Makes a job's answer tell no more than its turn saw: one that says it couldn't look failed, and so did
+/// one that says there's nothing when none of its calls came back.
+pub fn honest(result: &mut RunResult) {
+    if result.error.is_some() {
+        return;
+    }
+    let unseen = result.unseen.clone().filter(|_| nothing(&result.text).is_some());
+    if let Some(why) = only_says(&result.text, FAILED).or(unseen) {
+        let why = if why.is_empty() { "it couldn't look.".to_owned() } else { why };
+        (result.error, result.text) = (Some(why), String::new());
+    }
+}
+
 /// What came of a run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "came", rename_all = "snake_case")]
@@ -91,8 +107,13 @@ impl Ran {
 /// nothing else counts: one that tells something is never kept back.
 #[must_use]
 pub fn nothing(text: &str) -> Option<String> {
+    only_says(text, NOTHING)
+}
+
+/// What an answer says after `word`, when it's only that, on a line.
+fn only_says(text: &str, word: &str) -> Option<String> {
     let text = text.trim().trim_matches(['*', '"', '`']);
-    let rest = text.strip_prefix(NOTHING)?;
+    let rest = text.strip_prefix(word)?;
     let rest = match rest.chars().next() {
         None => "",
         Some(':' | '.' | '-' | '–' | '—') => rest.trim_start_matches([':', '.', '-', '–', '—', ' ']),
