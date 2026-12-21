@@ -1982,7 +1982,7 @@ impl Workspace {
             cx.new(|cx| StatusBar::new(editor, workspace, &project, cx))
         };
         let saved_settings = settings::load();
-        let corner = cx.new(crate::assistants::corner::Corner::new);
+        let corner = cx.new(|cx| crate::assistants::corner::Corner::new(window, cx));
         Self {
             status_bar,
             corner,
@@ -2656,6 +2656,11 @@ impl Workspace {
             toggled.insert(key);
         }
         cx.notify();
+    }
+
+    /// The pictures of the assistants on screen, drawn over this view.
+    pub fn assistant_pictures(&self, cx: &gpui_kit::App) -> Entity<crate::assistants::pictures::Pictures> {
+        self.corner.read(cx).pictures()
     }
 
     pub fn settings(&self) -> &Settings {

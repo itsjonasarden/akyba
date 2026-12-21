@@ -3,14 +3,17 @@
 //! triage, the digest, the status, tasks); its runs' tool calls come back on a socket of their own;
 //! what needs the person becomes a Mac notification, and a push to their phone when they're away.
 //! The rest of the app reaches it through the functions here, as phones and linked Macs do
-//! (`phone/assistants.rs`). Its window is [`window`], and the one shown stands in the main window's
-//! corner ([`corner`]).
+//! (`phone/assistants.rs`). Its window is [`window`], and those you want on screen ([`on_screen`]) stand
+//! in the main window from its corner ([`corner`]), each with a small chat of its own ([`chat`]).
 
+pub mod chat;
 pub mod connections;
 pub mod conversation;
 pub mod corner;
 pub mod http;
 pub mod learned;
+pub mod on_screen;
+pub mod pictures;
 pub mod reminders;
 pub mod sprites;
 pub mod window;
@@ -27,6 +30,7 @@ use akyba_core::assistants::catalogue::{Server, Transport};
 use akyba_core::assistants::engine::Usage;
 use akyba_core::assistants::learning::{Change, Fact, Rule};
 use akyba_core::assistants::mcp::{self, Connection, Pool};
+use akyba_core::assistants::on_screen::{Said, quiet_now, said};
 use akyba_core::assistants::reach::{Look, Places, Reach};
 use akyba_core::assistants::reminders::Reminder;
 use akyba_core::assistants::runner::{self, LoginPath};
@@ -269,6 +273,8 @@ pub fn service(cx: &App) -> Option<Arc<Service>> {
 pub struct Shown {
     pub rows: Vec<Row>,
     pub list: Vec<Assistant>,
+    /// What each has for you now, by its id.
+    pub said: HashMap<String, Said>,
 }
 
 impl Global for Shown {}
@@ -277,15 +283,44 @@ impl Global for Shown {}
 /// once they're in.
 pub fn refresh(cx: &mut App) {
     let Some(service) = service(cx) else { return };
-    let reading = cx.background_spawn(async move { (service.rows(now()), service.list()) });
+    let reading = cx.background_spawn(async move {
+        let (rows, list) = (service.rows(now()), service.list());
+        let said = what_they_said(&service, &rows, &list);
+        Shown { rows, list, said }
+    });
     cx.spawn(async move |cx| {
-        let (rows, list) = reading.await;
+        let shown = reading.await;
         cx.update(|cx| {
-            cx.set_global(Shown { rows, list });
+            let ids: Vec<String> = shown.list.iter().map(|assistant| assistant.id.clone()).collect();
+            on_screen::settle(&ids, cx);
+            cx.set_global(shown);
             cx.refresh_windows();
         });
     })
     .detach();
+}
+
+/// What each assistant has for you: read from its thread where there's something unread, held or being
+/// answered. Blocks.
+fn what_they_said(service: &Service, rows: &[Row], list: &[Assistant]) -> HashMap<String, Said> {
+    // Held calls expire within a day, so the newest few hundred messages hold them all.
+    const NEWEST: usize = 500;
+    rows.iter()
+        .map(|row| {
+            let quiet = list.iter().any(|assistant| assistant.id == row.id && quiet_now(&assistant.notify));
+            let messages = if row.unread > 0 || row.waiting > 0 || row.working {
+                service.thread(&row.id, None, NEWEST.max(row.unread)).0
+            } else {
+                Vec::new()
+            };
+            (row.id.clone(), said(&messages, row.unread, row.on, quiet))
+        })
+        .collect()
+}
+
+/// What an assistant has for you, as last read.
+pub fn has_said(id: &str, cx: &App) -> Said {
+    cx.try_global::<Shown>().and_then(|shown| shown.said.get(id).cloned()).unwrap_or_default()
 }
 
 /// Opens Assistants on an assistant's conversation, for a click on a notification it posted: the

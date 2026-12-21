@@ -12,9 +12,9 @@ use akyba_core::assistants::thread::Message;
 use akyba_design::{color, icon, shadow, space, text, tone};
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, FollowMode, InteractiveElement as _, IntoElement, ListAlignment,
-    ListState, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
-    div, list, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, FollowMode, InteractiveElement as _,
+    IntoElement, ListAlignment, ListState, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, Window, div, list, prelude::FluentBuilder as _, px,
 };
 
 use crate::agents::conversation_view::{answer_row, markdown, message_box, send_button, you_said};
@@ -113,6 +113,37 @@ impl Conversation {
         &self.assistant
     }
 
+    /// Gives the message box the keyboard.
+    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.update(cx, |composer, cx| composer.focus(window, cx));
+    }
+
+    /// Whether the keyboard is in it: the message box, a draft being edited, or its text.
+    pub fn holds_focus(&self, window: &Window, cx: &App) -> bool {
+        let fields = std::iter::once(&self.composer).chain(self.editing.as_ref().map(|(_, field)| field));
+        fields.into_iter().any(|field| field.focus_handle(cx).contains_focused(window, cx))
+    }
+
+    /// Whether `focus` is its message box's.
+    pub fn is_message_box(&self, focus: &gpui_kit::FocusHandle, cx: &App) -> bool {
+        self.composer.focus_handle(cx) == *focus
+    }
+
+    /// What's typed and not sent.
+    pub fn typed(&self, cx: &App) -> String {
+        self.composer.read(cx).value().to_string()
+    }
+
+    /// Puts words back in the message box.
+    pub fn put_back(&self, words: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.update(cx, |composer, cx| composer.set_value(words, window, cx));
+    }
+
+    /// It's writing, as last read.
+    fn is_working(&self, cx: &App) -> bool {
+        super::shown(cx).0.iter().any(|row| row.id == self.assistant && row.working)
+    }
+
     /// Reads the thread again, off the main thread; it's marked read once it's in front of you.
     fn load(&mut self, cx: &mut Context<Self>) {
         let reading = super::thread(&self.assistant, self.most, cx);
@@ -120,7 +151,9 @@ impl Conversation {
             let (messages, earlier) = reading.await;
             let _ = this.update(cx, |this, cx| {
                 let newest = messages.last().map(|message| message.id);
-                let changed = this.messages != messages || this.earlier != earlier || !this.read;
+                // A turn that starts or ends changes its last line, with no new message yet.
+                let working = this.lines.contains(&Line::Working) != this.is_working(cx);
+                let changed = this.messages != messages || this.earlier != earlier || !this.read || working;
                 let before = std::mem::replace(&mut this.messages, messages);
                 this.earlier = earlier;
                 this.read = true;
@@ -139,7 +172,7 @@ impl Conversation {
 
     /// The rows the list shows, from the messages; rows that stay the same keep their place.
     fn sync_lines(&mut self, before: &[Message], cx: &App) {
-        let working = super::shown(cx).0.iter().any(|row| row.id == self.assistant && row.working);
+        let working = self.is_working(cx);
         let mut lines = Vec::new();
         if self.earlier {
             lines.push(Line::Earlier);

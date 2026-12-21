@@ -265,9 +265,17 @@ impl AppView {
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let setup = self.setup.as_ref().map(|(setup, _)| setup.clone());
+        // The assistants' pictures move over the window without drawing it again: while only they
+        // change, the workspace is reused as it was. The tour lights parts of it up, so it's drawn then.
+        let pictures = self.workspace.as_ref().filter(|_| setup.is_none());
+        let pictures = pictures.map(|workspace| workspace.read(cx).assistant_pictures(cx));
+        let tour = crate::shell::tour::is_showing(window);
         let content = match (&setup, &self.workspace) {
             (Some(setup), _) => setup.clone().into_any_element(),
-            (None, Some(workspace)) => workspace.clone().into_any_element(),
+            (None, Some(workspace)) if tour => workspace.clone().into_any_element(),
+            (None, Some(workspace)) => {
+                workspace.clone().cached(gpui_kit::StyleRefinement::default().size_full()).into_any_element()
+            }
             (None, None) => self.render_welcome(cx).into_any_element(),
         };
         // The theme's own ground, not the desktop, the same over any wallpaper. The cards stand on it.
@@ -292,6 +300,7 @@ impl Render for AppView {
                 }
             })
             .child(content)
+            .children(pictures)
             // The tour, over everything while it shows; never with setup, and no hint either.
             .when(setup.is_none(), |root| root.children(crate::shell::tour::overlay(window)))
     }

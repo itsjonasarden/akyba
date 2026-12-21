@@ -1,24 +1,30 @@
-//! The assistant in the window's corner: the one you picked (or the first), standing at the
-//! window's bottom right in its persona's picture for what it's doing now. It can be carried
-//! anywhere in the window: picked up as the pointer leaves with it, carried while it moves, set
-//! down where it's let go, and it stays there from then on, across launches. A click without
-//! carrying it opens its menu: its conversation, the other assistants to stand there instead, its
-//! place in Assistants, and the way back to the corner.
+//! The assistants on screen: those that always stand there and those that have something for you
+//! ([`super::on_screen`]), side by side from the bottom right of the panes, each in its persona's
+//! picture for what it's doing now. One can be carried anywhere in the window: picked up as the
+//! pointer leaves with it, carried while it moves, set down where it's let go, and it stays there
+//! from then on, across launches. A click without carrying it opens its chat ([`super::chat`]), a
+//! right click its menu; what it has for you shows by itself in a bubble. Which stand and what they
+//! say is decided in `akyba_core::assistants::on_screen`, and where in `places`.
 
-use std::time::Duration;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
-use akyba_core::assistants::persona;
+use akyba_core::assistants::on_screen::{self as rules, When, Words};
+use akyba_core::assistants::places::{self, Rect, Stands};
 use akyba_core::assistants::service::Row;
-use akyba_design::{color, icon, radius, space};
+use akyba_design::{size, space};
 use gpui_kit::{
-    Anchor, App, AppContext as _, Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement as _, Pixels, Point, Render, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, anchored, deferred, div, img, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Render,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 
+use super::chat::{BUBBLE, CHAT, CHAT_LEAST};
+use super::conversation::Conversation;
+use super::pictures::{Pictures, Shows};
 use super::sprites::{self, Picture};
 use crate::chrome;
-use crate::theme::{self, len};
 
 /// How big an assistant stands, in points.
 pub const STANDS: f32 = 112.;
@@ -28,114 +34,271 @@ const CARRY_AFTER: f32 = 4.;
 const PICKUP: Duration = Duration::from_millis(420);
 const LAND: Duration = Duration::from_millis(600);
 /// How much of a pane's foot its message box takes, in either mode: a few lines of words, and the
-/// agent's own line under them in a terminal. The assistant stands clear of it by default.
+/// agent's own line under them in a terminal. The assistants stand clear of it by default.
 const FOOT: f32 = 96.; // off-scale: a message box's height, not a gap
+/// A click on the ⋯ that closed its menu, by being outside it, doesn't open it again.
+const SAME_CLICK: Duration = Duration::from_millis(400);
 
-/// A press on the assistant: where the pointer went down, where the assistant stood, and whether
+/// A press on an assistant: whose, where the pointer went down, where the assistant stood, and whether
 /// it's being carried.
 struct Press {
+    id: String,
     from: Point<Pixels>,
     stood: [f32; 2],
     carried: bool,
 }
 
-/// Which of the carrying pictures shows, if any.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Carrying {
-    No,
-    Pickup,
-    Drag,
-    Land,
+/// Which of the carrying pictures shows, whose, and since when.
+struct Carrying {
+    id: String,
+    picture: Picture,
+    since: Instant,
+    /// What turns it into the next.
+    _next: Option<Task<()>>,
+}
+
+/// An open chat.
+pub(super) struct OpenChat {
+    id: String,
+    pub(super) conversation: Entity<Conversation>,
+    /// Where it is from its assistant's top left, and how big, once placed: it stays there as the
+    /// assistant is carried, while that's whole in the window.
+    from: Option<Rect>,
+    /// Its place among the open ones, front last.
+    front: u64,
+    /// What had the keyboard before it, which has it again after.
+    before: Option<FocusHandle>,
+}
+
+/// An assistant's open menu, where it hangs.
+pub(super) struct OpenMenu {
+    pub(super) id: String,
+    pub(super) at: Point<Pixels>,
+    pub(super) from_chat: bool,
+}
+
+/// One on screen, as last drawn.
+struct Standing {
+    row: Row,
+    at: [f32; 2],
+    words: Option<Words>,
 }
 
 pub struct Corner {
-    /// The assistant standing here, by its id; `None` for the first.
-    shown: Option<String>,
-    /// Where it was put down (its top left), or `None` for the corner.
-    spot: Option<[f32; 2]>,
+    /// Which seat each one on screen has, by its id.
+    seats: HashMap<String, usize>,
+    standing: Vec<Standing>,
     press: Option<Press>,
-    carrying: Carrying,
-    /// Counts the pictures shown, so each starts from its first frame.
-    take: u64,
-    menu: bool,
-    /// The window's size when it was last drawn, to keep the assistant inside it.
+    /// Where the one being carried is.
+    carried_to: [f32; 2],
+    carrying: Option<Carrying>,
+    /// In the order they were opened.
+    chats: Vec<OpenChat>,
+    /// What was typed in chats since closed, not sent.
+    typed: HashMap<String, String>,
+    pub(super) menu: Option<OpenMenu>,
+    menu_closed: Option<Instant>,
+    /// Counts the chats brought forward.
+    fronts: u64,
+    /// The window's size when it was last drawn.
     room: [f32; 2],
-    /// Where the panes were when they were last drawn (left, top, width, height): its home is in
-    /// their bottom right.
-    area: Option<[f32; 4]>,
-    /// What turns one carrying picture into the next.
-    next: Option<Task<()>>,
-    _shown: Subscription,
+    /// Where the panes were when they were last drawn, and the message box at each one's foot.
+    area: Option<Rect>,
+    feet: Vec<Rect>,
+    pictures: Entity<Pictures>,
+    _changed: [Subscription; 2],
 }
 
 impl Corner {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let settings = crate::settings::load();
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        super::on_screen::load(cx);
+        let changed = [
+            cx.observe_global_in::<super::Shown>(window, Self::changed),
+            cx.observe_global_in::<super::on_screen::Choices>(window, Self::changed),
+        ];
         Self {
-            shown: settings.assistant_shown,
-            spot: settings.assistant_spot,
+            seats: HashMap::new(),
+            standing: Vec::new(),
             press: None,
-            carrying: Carrying::No,
-            take: 0,
-            menu: false,
+            carried_to: [0., 0.],
+            carrying: None,
+            chats: Vec::new(),
+            typed: HashMap::new(),
+            menu: None,
+            menu_closed: None,
+            fronts: 0,
             room: [0., 0.],
             area: None,
-            next: None,
-            _shown: cx.observe_global::<super::Shown>(|_, cx| cx.notify()),
+            feet: Vec::new(),
+            pictures: cx.new(|cx| Pictures::new(window, cx)),
+            _changed: changed,
         }
     }
 
-    /// The assistant standing here: the one picked, else the first.
-    fn row(&self, cx: &App) -> Option<Row> {
-        let (rows, _) = super::shown(cx);
-        rows.iter().find(|row| Some(&row.id) == self.shown.as_ref()).or_else(|| rows.first()).cloned()
+    /// Their pictures, drawn over the window's own view (`shell/app_view.rs`).
+    pub fn pictures(&self) -> Entity<Pictures> {
+        self.pictures.clone()
     }
 
-    /// Where it stands now, in points from the window's top left.
-    fn place(&self) -> [f32; 2] {
-        // In the panes' bottom right, 8 in from their edges and over the message box at a pane's
-        // foot, so it hides neither that nor the status bar under them.
-        let area = self.area.unwrap_or([0., 0., self.room[0], self.room[1]]);
-        let home = persona::home(area, STANDS, [space::SPACE_3, FOOT + space::SPACE_3]);
-        persona::place(self.spot, self.room, STANDS, home)
-    }
-
-    /// Shows `carrying`'s picture from its start, then `then` once it has played (`fallback` when
-    /// its length isn't known yet).
-    fn show(
-        &mut self,
-        carrying: Carrying,
-        then: Option<(Carrying, Duration)>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.carrying = carrying;
-        self.take += 1;
-        self.next = None;
-        if let Some((after, fallback)) = then {
-            let length = self.row(cx).and_then(|row| {
-                let picture = if carrying == Carrying::Pickup { Picture::Pickup } else { Picture::Land };
-                sprites::length(&row.persona, picture, STANDS, window.scale_factor(), cx)
-            });
-            let wait = length.unwrap_or(fallback);
-            self.next = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(wait).await;
-                let _ = this.update(cx, |this, cx| {
-                    // Still carried, or still landing: a new press may have come meanwhile.
-                    if this.carrying == carrying {
-                        this.carrying = after;
-                        this.take += 1;
-                        cx.notify();
-                    }
-                });
-            }));
+    /// The assistants or their choices changed: a chat closes with an assistant that's gone or that
+    /// you never want on screen.
+    fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = super::shown(cx).0;
+        let gone: Vec<String> = self
+            .chats
+            .iter()
+            .filter(|chat| {
+                !rows.iter().any(|row| row.id == chat.id) || super::on_screen::of(&chat.id, cx).when == When::Never
+            })
+            .map(|chat| chat.id.clone())
+            .collect();
+        for id in gone {
+            self.close_chat(&id, window, cx);
         }
         cx.notify();
     }
 
-    fn pressed(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
-        self.press = Some(Press { from: event.position, stood: self.place(), carried: false });
+    /// Those on screen now and where each stands, the ones always there first, so the others coming
+    /// and going don't move them.
+    fn stand(&mut self, cx: &App) {
+        let mut on: Vec<(Row, rules::Kept, rules::Said)> = super::shown(cx)
+            .0
+            .iter()
+            .filter_map(|row| {
+                let (kept, said) = (super::on_screen::of(&row.id, cx), super::has_said(&row.id, cx));
+                let open = self.chats.iter().any(|chat| chat.id == row.id)
+                    || self.menu.as_ref().is_some_and(|menu| menu.id == row.id)
+                    || self.press.as_ref().is_some_and(|press| press.id == row.id)
+                    || self.carrying.as_ref().is_some_and(|carrying| carrying.id == row.id);
+                rules::stands(&kept, &said, row.working, open).then(|| (row.clone(), kept, said))
+            })
+            .collect();
+        on.sort_by_key(|(_, kept, _)| kept.when != When::Always);
+        let carried = self.press.as_ref().filter(|press| press.carried).map(|press| press.id.clone());
+        let window = Rect::at([0., 0.], self.room);
+        let area = self.area.unwrap_or(window);
+        let seats = places::seats(area, &self.feet, STANDS, space::SPACE_3, FOOT);
+        let is_open = |id: &str| self.chats.iter().any(|chat| chat.id == id);
+        // The one being carried is over the others, not among them.
+        let still: Vec<&(Row, rules::Kept, rules::Said)> =
+            on.iter().filter(|(row, ..)| Some(&row.id) != carried.as_ref()).collect();
+        let all: Vec<Stands> = still
+            .iter()
+            .map(|(row, kept, said)| Stands {
+                spot: kept.spot,
+                seat: self.seats.get(&row.id).copied(),
+                first: said.holds() || is_open(&row.id),
+            })
+            .collect();
+        let chats = self.chat_places(None);
+        let placed = places::place(&all, window, &seats, STANDS, &chats);
+        self.seats = still
+            .iter()
+            .zip(&placed)
+            .filter_map(|((row, ..), place)| Some((row.id.clone(), (*place)?.seat?)))
+            .collect();
+        let mut standing: Vec<Standing> = still
+            .iter()
+            .zip(&placed)
+            .filter_map(|((row, kept, said), place)| {
+                let words = said.bubble(kept.put_away).filter(|_| !is_open(&row.id)).cloned();
+                Some(Standing { row: row.clone(), at: (*place)?.at, words })
+            })
+            .collect();
+        if let Some((row, ..)) = on.iter().find(|(row, ..)| Some(&row.id) == carried.as_ref()) {
+            standing.push(Standing { row: row.clone(), at: self.carried_to, words: None });
+        }
+        self.standing = standing;
+    }
+
+    fn at(&self, id: &str) -> Option<[f32; 2]> {
+        self.standing.iter().find(|one| one.row.id == id).map(|one| one.at)
+    }
+
+    /// Where the open chats are, by where their assistants last stood, `but` that one's.
+    fn chat_places(&self, but: Option<&str>) -> Vec<Rect> {
+        self.chats
+            .iter()
+            .filter(|chat| Some(chat.id.as_str()) != but)
+            .filter_map(|chat| {
+                let (from, [x, y]) = (chat.from?, self.at(&chat.id)?);
+                Some(Rect { left: x + from.left, top: y + from.top, ..from })
+            })
+            .collect()
+    }
+
+    /// What a bubble and a chat stay inside: the window, under its title bar, 8 in.
+    fn inside(&self) -> Rect {
+        let edge = space::SPACE_3;
+        let top = size::TITLEBAR + space::SPACE_1;
+        Rect { left: edge, top, width: self.room[0] - 2. * edge, height: self.room[1] - top - edge }
+    }
+
+    /// Places each open chat by its assistant, those opened first first.
+    fn place_chats(&mut self) -> Vec<(String, Rect)> {
+        let inside = self.inside();
+        let mut placed: Vec<(String, Rect)> = Vec::new();
+        for index in 0..self.chats.len() {
+            let id = self.chats[index].id.clone();
+            let Some([x, y]) = self.at(&id) else { continue };
+            let one = Rect::at([x, y], [STANDS, STANDS]);
+            let stayed = self.chats[index].from.map(|from| Rect { left: x + from.left, top: y + from.top, ..from });
+            let at = stayed.filter(|at| inside.holds(at)).unwrap_or_else(|| {
+                let others = self.standing.iter().filter(|other| other.row.id != id);
+                let taken: Vec<Rect> = others
+                    .map(|other| Rect::at(other.at, [STANDS, STANDS]))
+                    .chain(placed.iter().map(|(_, chat)| *chat))
+                    .collect();
+                places::chat(one, CHAT, CHAT_LEAST, inside, &taken, &self.feet, space::SPACE_1)
+            });
+            self.chats[index].from = Some(Rect { left: at.left - x, top: at.top - y, ..at });
+            placed.push((id, at));
+        }
+        placed
+    }
+
+    /// Shows one of the carrying pictures from its start, then `then` once it has played
+    /// (`fallback` when its length isn't known yet): the next picture, or its mood again.
+    fn show(
+        &mut self,
+        id: &str,
+        picture: Picture,
+        then: Option<Picture>,
+        fallback: Duration,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let persona = self.standing.iter().find(|one| one.row.id == id).map(|one| one.row.persona.clone());
+        let length = persona.and_then(|persona| sprites::length(&persona, picture, STANDS, window.scale_factor(), cx));
+        let since = Instant::now();
+        let next = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(length.unwrap_or(fallback)).await;
+            let _ = this.update(cx, |this, cx| {
+                // Still that picture: a new press may have come meanwhile.
+                if let Some(carrying) = &mut this.carrying
+                    && carrying.since == since
+                {
+                    match then {
+                        Some(then) => {
+                            carrying.picture = then;
+                            carrying.since = Instant::now();
+                        }
+                        None => this.carrying = None,
+                    }
+                    cx.notify();
+                }
+            });
+        });
+        self.carrying = Some(Carrying { id: id.to_owned(), picture, since, _next: Some(next) });
+        cx.notify();
+    }
+
+    fn pressed(&mut self, id: &str, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The keyboard stays where it is until its chat opens.
+        window.prevent_default();
         cx.stop_propagation();
+        let Some(stood) = self.at(id) else { return };
+        self.press = Some(Press { id: id.to_owned(), from: event.position, stood, carried: false });
         cx.notify();
     }
 
@@ -147,204 +310,279 @@ impl Corner {
         }
         let picked_up = !press.carried;
         press.carried = true;
-        let [x, y] = press.stood;
-        self.spot = Some(persona::place(Some([x + dx, y + dy]), self.room, STANDS, [0., 0.]));
+        let ([x, y], id) = (press.stood, press.id.clone());
+        self.carried_to = places::beside_others([x + dx, y + dy], Rect::at([0., 0.], self.room), STANDS, &[]);
         if picked_up {
-            self.menu = false;
-            self.show(Carrying::Pickup, Some((Carrying::Drag, PICKUP)), window, cx);
+            self.menu = None;
+            self.show(&id, Picture::Pickup, Some(Picture::Drag), PICKUP, window, cx);
         }
         cx.notify();
     }
 
-    /// The button came up: set down where it is, or a click, which opens its menu.
+    /// The button came up: set down where it is, beside any other it would stand on, or a click, which
+    /// opens its chat and closes an open one.
     fn released(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(press) = self.press.take() else { return };
         if !press.carried {
-            self.menu = !self.menu;
-            cx.notify();
+            if self.chats.iter().any(|chat| chat.id == press.id) {
+                self.close_chat(&press.id, window, cx);
+            } else {
+                self.open_chat(&press.id, window, cx);
+            }
             return;
         }
-        self.show(Carrying::Land, Some((Carrying::No, LAND)), window, cx);
-        self.keep(cx);
+        let others: Vec<Rect> = self
+            .standing
+            .iter()
+            .filter(|one| one.row.id != press.id)
+            .map(|one| Rect::at(one.at, [STANDS, STANDS]))
+            // Nor under an open chat, its own aside: that one moves along.
+            .chain(self.chat_places(Some(&press.id)))
+            .collect();
+        let spot = places::beside_others(self.carried_to, Rect::at([0., 0.], self.room), STANDS, &others);
+        self.show(&press.id, Picture::Land, None, LAND, window, cx);
+        super::on_screen::change(&press.id, |kept| kept.spot = Some(spot), cx);
     }
 
-    /// Keeps which assistant stands here and where, for the next launch.
-    fn keep(&self, cx: &App) {
-        let (shown, spot) = (self.shown.clone(), self.spot);
-        cx.background_spawn(async move {
-            let mut settings = crate::settings::load();
-            settings.assistant_shown = shown;
-            settings.assistant_spot = spot;
-            crate::settings::save(&settings);
-        })
-        .detach();
+    /// Opens an assistant's chat, the keyboard in its message box; one that's open comes to the front.
+    pub fn open_chat(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.chats.iter().any(|chat| chat.id == id) {
+            let Some(name) = super::shown(cx).0.iter().find(|row| row.id == id).map(|row| row.name.clone()) else {
+                return;
+            };
+            let conversation = cx.new(|cx| Conversation::new(id.to_owned(), name, window, cx));
+            if let Some(typed) = self.typed.remove(id) {
+                conversation.update(cx, |conversation, cx| conversation.put_back(typed, window, cx));
+            }
+            let before = window.focused(cx);
+            self.chats.push(OpenChat { id: id.to_owned(), conversation, from: None, front: 0, before });
+        }
+        self.menu = None;
+        self.bring_forward(id, window, cx);
     }
 
-    /// Its menu, over it: the assistants to stand here, its place in Assistants, and the corner.
-    fn render_menu(&self, row: &Row, [x, y]: [f32; 2], window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let close: crate::shell::menu::Close = {
-            let view = cx.weak_entity();
-            std::rc::Rc::new(move |_, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    this.menu = false;
-                    cx.notify();
-                });
-            })
-        };
-        let rows = super::shown(cx).0.to_vec();
-        let line = |id: &'static str, icon_name: &'static str, words: &'static str| {
-            chrome::menu_row(id, false)
-                .text_color(theme::color(color::INK))
-                .child(chrome::icon(icon_name, icon::MD, theme::color(color::INK_MUTED)))
-                .child(chrome::row_words(div().flex_1()).child(words))
-        };
-        // Its conversation first: what a click on it is most often for.
-        let talk = row.id.clone();
-        let mut list = chrome::menu_list()
-            .child(line("assistant-corner-talk", "message-square", "Open the conversation").on_click(cx.listener(
-                move |this, _, window, cx| {
-                    this.menu = false;
-                    super::window::open(Some(talk.clone()), window, cx);
-                },
-            )))
-            .child(chrome::menu_separator())
-            .child(chrome::menu_label("Assistants"));
-        for (index, other) in rows.iter().enumerate() {
-            let (picked, id) = (other.id == row.id, other.id.clone());
-            list = list.child(
-                // As the list in Assistants draws it: its portrait, its name, and its state.
-                chrome::menu_row(("assistant-corner-pick", index), picked)
-                    .child(super::window::portrait(&other.persona, super::window::LINE_PORTRAIT, window, cx))
-                    .child(
-                        chrome::row_words(div().flex_1().min_w_0().truncate())
-                            .text_color(chrome::row_name())
-                            .child(other.name.clone()),
-                    )
-                    .children(super::window::line_state(other).map(chrome::state_mark))
-                    .when(picked, |line| line.child(chrome::menu_check()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.shown = Some(id.clone());
-                        this.menu = false;
-                        this.take += 1;
-                        this.keep(cx);
-                        cx.notify();
-                    })),
-            );
+    pub(super) fn bring_forward(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.fronts += 1;
+        let front = self.fronts;
+        let Some(chat) = self.chats.iter_mut().find(|chat| chat.id == id) else { return };
+        chat.front = front;
+        if !chat.conversation.read(cx).holds_focus(window, cx) {
+            chat.conversation.update(cx, |conversation, cx| conversation.focus(window, cx));
         }
-        let open = row.id.clone();
-        list = list.child(chrome::menu_separator()).child(
-            line("assistant-corner-open", "external-link", "Show in Assistants").on_click(cx.listener(
-                move |this, _, window, cx| {
-                    this.menu = false;
-                    super::window::open_on(Some(open.clone()), super::window::Page::Settings, window, cx);
-                },
-            )),
-        );
-        if self.spot.is_some() {
-            list = list.child(line("assistant-corner-home", "rotate-ccw", "Back to the corner").on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.spot = None;
-                    this.menu = false;
-                    this.keep(cx);
-                    cx.notify();
-                },
-            )));
+        cx.notify();
+    }
+
+    /// Closes a chat: what it showed is seen, what was typed is kept, and the keyboard goes back.
+    pub(super) fn close_chat(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.chats.iter().position(|chat| chat.id == id) else { return };
+        let chat = self.chats.remove(index);
+        let typed = chat.conversation.read(cx).typed(cx);
+        if !typed.trim().is_empty() {
+            self.typed.insert(id.to_owned(), typed);
         }
-        let outside = close.clone();
-        let card = chrome::floating(div())
-            .id("assistant-corner-menu")
-            .flex()
-            .flex_col()
-            .min_w(px(240.)) // off-scale: a menu's least width, as every menu's
-            .rounded(theme::corner(radius::RADIUS_MD))
+        if chat.conversation.read(cx).holds_focus(window, cx) {
+            // Another chat opened after it may have what it had before.
+            let before = chat.before.clone();
+            match before {
+                Some(before) => window.focus(&before, cx),
+                None => window.blur(cx),
+            }
+        }
+        for other in &mut self.chats {
+            if other.before.as_ref().is_some_and(|before| chat.conversation.read(cx).is_message_box(before, cx)) {
+                other.before.clone_from(&chat.before);
+            }
+        }
+        if self.menu.as_ref().is_some_and(|menu| menu.id == id && menu.from_chat) {
+            self.menu = None;
+        }
+        Self::put_away(id, cx);
+    }
+
+    /// Puts away what an assistant shows by itself, up to its newest message.
+    pub(super) fn put_away(id: &str, cx: &mut Context<Self>) {
+        let newest = super::has_said(id, cx).newest;
+        super::on_screen::change(id, |kept| kept.put_away = kept.put_away.max(newest), cx);
+        cx.notify();
+    }
+
+    pub(super) fn toggle_menu(&mut self, id: &str, at: Point<Pixels>, from_chat: bool, cx: &mut Context<Self>) {
+        let just_closed = self.menu_closed.take().is_some_and(|closed| closed.elapsed() < SAME_CLICK);
+        if self.menu.take().is_none() && !(from_chat && just_closed) {
+            self.menu = Some(OpenMenu { id: id.to_owned(), at, from_chat });
+        }
+        cx.notify();
+    }
+
+    pub(super) fn close_menu(&mut self, cx: &mut Context<Self>) {
+        if self.menu.take().is_some_and(|menu| menu.from_chat) {
+            self.menu_closed = Some(Instant::now());
+        }
+        cx.notify();
+    }
+
+    /// An assistant's own square: carried by a press, its chat by a click, its menu by a right one. Its
+    /// picture is drawn over it ([`Pictures`]).
+    fn render_standing(&self, index: usize, one: &Standing, cx: &mut Context<Self>) -> AnyElement {
+        let (presses, menus, persona) = (one.row.id.clone(), one.row.id.clone(), one.row.persona.clone());
+        let quiet = self.press.is_none() && self.menu.is_none() && one.words.is_none();
+        let quiet = quiet && !self.chats.iter().any(|chat| chat.id == one.row.id);
+        div()
+            .id(("assistant-standing", index))
+            .absolute()
+            .left(px(one.at[0]))
+            .top(px(one.at[1]))
+            .size(px(STANDS))
             .occlude()
-            .on_mouse_down_out(move |_, window, cx| outside(window, cx))
-            .child(crate::shell::menu::mark_open(&close))
-            .child(list);
-        // Over the assistant, 4 clear of it, on the side of it the window has room on.
-        let right_half = x + STANDS / 2. > self.room[0] / 2.;
-        let (at, anchor) = if right_half {
-            (point(px(x + STANDS), px(y - space::SPACE_1)), Anchor::BottomRight)
-        } else {
-            (point(px(x), px(y - space::SPACE_1)), Anchor::BottomLeft)
-        };
-        deferred(anchored().position(at).anchor(anchor).snap_to_window_with_margin(len(space::SPACE_3)).child(card))
-            .with_priority(crate::shell::menu::MENU_LAYER)
+            .cursor(gpui_kit::CursorStyle::OpenHand)
+            .when(quiet, |standing| standing.tooltip(chrome::tip_saying(one.row.name.clone())))
+            // The carrying pictures are read as the pointer comes, so a press shows them at once.
+            .on_hover(move |over, window, cx| {
+                if *over {
+                    for picture in [Picture::Pickup, Picture::Drag, Picture::Land] {
+                        sprites::prepare(&persona, picture, STANDS, window.scale_factor(), cx);
+                    }
+                }
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event, window, cx| this.pressed(&presses, event, window, cx)),
+            )
+            // A click quicker than a frame ends here, before the carrying layer is drawn.
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| this.released(window, cx)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    this.menu = None;
+                    this.toggle_menu(&menus, event.position, false, cx);
+                }),
+            )
+            .into_any_element()
+    }
+
+    /// While the button is down the whole window follows the pointer, so a quick move that leaves the
+    /// assistant behind still carries it.
+    fn render_carrying(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.press.as_ref()?;
+        let layer = div()
+            .id("assistant-carrying")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .cursor(gpui_kit::CursorStyle::ClosedHand)
+            .on_mouse_move(cx.listener(Self::moved))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| this.released(window, cx)));
+        // Over the open chats too.
+        Some(gpui_kit::deferred(layer).with_priority(1 + self.chats.len()).into_any_element())
+    }
+
+    /// The bubbles, each clear of the others, of the assistants, the chats and the message boxes.
+    fn render_bubbles(&self, chats: &[(String, Rect)], cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut taken: Vec<Rect> = self.standing.iter().map(|one| Rect::at(one.at, [STANDS, STANDS])).collect();
+        taken.extend(chats.iter().map(|(_, at)| *at));
+        let speaking: Vec<(&Standing, &Words)> =
+            self.standing.iter().filter_map(|one| Some((one, one.words.as_ref()?))).collect();
+        let ones: Vec<_> =
+            speaking.iter().map(|(one, words)| (Rect::at(one.at, [STANDS, STANDS]), words.kind)).collect();
+        let placed = places::bubbles(&ones, BUBBLE, self.inside(), &taken, &self.feet, space::SPACE_1);
+        let mut bubbles = Vec::new();
+        for ((one, words), at) in speaking.into_iter().zip(placed) {
+            // One with no place shows once another is put away.
+            let Some(at) = at else { continue };
+            bubbles.push(Self::render_bubble(&one.row, words, at, at.bottom() <= one.at[1], cx));
+        }
+        bubbles
+    }
+
+    fn show_pictures(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let shows = self
+            .standing
+            .iter()
+            .map(|one| {
+                let carrying = self.carrying.as_ref().filter(|carrying| carrying.id == one.row.id);
+                let (picture, since) = carrying
+                    .map_or((Picture::Mood(one.row.mood), None), |carrying| (carrying.picture, Some(carrying.since)));
+                Shows { persona: one.row.persona.clone(), picture, at: one.at, since }
+            })
+            .collect();
+        self.pictures.update(cx, |pictures, cx| pictures.show(shows, window, cx));
     }
 }
 
 impl Render for Corner {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let size = window.viewport_size();
-        self.room = [f32::from(size.width), f32::from(size.height)];
-        let root = div().absolute().top_0().left_0().size_full();
-        let Some(row) = self.row(cx) else { return root };
-        let scale = window.scale_factor();
-        // The carrying pictures are read before they're needed, so a press shows them at once.
-        for picture in [Picture::Pickup, Picture::Drag, Picture::Land] {
-            let _ = sprites::picture(&row.persona, picture, STANDS, scale, cx);
+        let viewport = window.viewport_size();
+        let (width, height) = (f32::from(viewport.width), f32::from(viewport.height));
+        if Rect::at([0., 0.], self.room) != Rect::at([0., 0.], [width, height]) {
+            self.room = [width, height];
+            // In a window of another size a chat finds its place and its height again.
+            self.chats.iter_mut().for_each(|chat| chat.from = None);
         }
-        let picture = match self.carrying {
-            Carrying::No => Picture::Mood(row.mood),
-            Carrying::Pickup => Picture::Pickup,
-            Carrying::Drag => Picture::Drag,
-            Carrying::Land => Picture::Land,
-        };
-        let image = sprites::picture(&row.persona, picture, STANDS, scale, cx);
-        let [x, y] = self.place();
-        let carried = self.press.as_ref().is_some_and(|press| press.carried);
-        let take = self.take;
-        let assistant = div()
-            .id("assistant-corner")
-            .absolute()
-            .left(px(x))
-            .top(px(y))
-            .size(px(STANDS))
-            .cursor(if carried { gpui_kit::CursorStyle::ClosedHand } else { gpui_kit::CursorStyle::OpenHand })
-            .when_some(image, |assistant, image| {
-                assistant.child(img(image).id(("assistant-picture", take)).size_full())
-            })
-            .when(self.press.is_none() && !self.menu, |assistant| {
-                assistant.tooltip(chrome::tip_saying(row.name.clone()))
-            })
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, event, _, cx| this.pressed(event, cx)))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| this.released(window, cx)));
-        root.when(self.press.is_some(), |root| {
-            // While the button is down the whole window follows the pointer, so a quick move that
-            // leaves the assistant behind still carries it.
-            root.child(
-                div()
-                    .id("assistant-carrying")
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .occlude()
-                    .cursor(if carried { gpui_kit::CursorStyle::ClosedHand } else { gpui_kit::CursorStyle::OpenHand })
-                    .on_mouse_move(cx.listener(Self::moved))
-                    .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| this.released(window, cx))),
-            )
-        })
-        .child(assistant)
-        .when(self.menu, |root| root.child(self.render_menu(&row, [x, y], window, cx)))
+        self.stand(cx);
+        let chats = self.place_chats();
+        self.show_pictures(window, cx);
+        let mut root = div().absolute().top_0().left_0().size_full();
+        for (index, one) in self.standing.iter().enumerate() {
+            root = root.child(self.render_standing(index, one, cx));
+        }
+        root = root.children(self.render_bubbles(&chats, cx));
+        let mut order: Vec<&OpenChat> = self.chats.iter().collect();
+        order.sort_by_key(|chat| chat.front);
+        for (layer, chat) in order.into_iter().enumerate() {
+            let one = self.standing.iter().find(|one| one.row.id == chat.id);
+            let at = chats.iter().find(|(id, _)| *id == chat.id).map(|(_, at)| *at);
+            if let (Some(one), Some(at)) = (one, at) {
+                root = root.child(self.render_chat(&one.row, chat, at, layer, cx));
+            }
+        }
+        let menu = self.menu.as_ref().and_then(|menu| {
+            let one = self.standing.iter().find(|one| one.row.id == menu.id)?;
+            Some(Self::render_menu(&one.row, menu, cx))
+        });
+        root.children(menu).children(self.render_carrying(cx))
     }
 }
 
-/// Follows where the panes are, for the assistant's home: drawn over them, it tells the corner when
+thread_local! {
+    /// The panes of the window being drawn, noted as each is laid out.
+    static PANES: RefCell<Vec<Rect>> = const { RefCell::new(Vec::new()) };
+}
+
+fn rect(bounds: Bounds<Pixels>) -> Rect {
+    Rect::at(
+        [f32::from(bounds.origin.x), f32::from(bounds.origin.y)],
+        [f32::from(bounds.size.width), f32::from(bounds.size.height)],
+    )
+}
+
+/// Laid in a pane: notes where it is, for [`watch_area`], which is laid after them all.
+pub fn watch_pane() -> impl IntoElement {
+    gpui_kit::canvas(|bounds, _, _| PANES.with_borrow_mut(|panes| panes.push(rect(bounds))), |_, (), _, _| {})
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+}
+
+/// Follows where the panes are, for the assistants' places: laid over them, it tells the corner when
 /// they've moved or changed size.
-pub fn watch_area(corner: gpui_kit::Entity<Corner>) -> impl IntoElement {
+pub fn watch_area(corner: Entity<Corner>) -> impl IntoElement {
     gpui_kit::canvas(
-        move |bounds, _, cx| {
-            let area = [
-                f32::from(bounds.origin.x),
-                f32::from(bounds.origin.y),
-                f32::from(bounds.size.width),
-                f32::from(bounds.size.height),
-            ];
+        move |bounds, window, cx| {
+            let area = rect(bounds);
+            let panes = PANES.with_borrow_mut(std::mem::take);
+            let feet: Vec<Rect> =
+                panes.into_iter().map(|pane| Rect { top: pane.bottom() - FOOT, height: FOOT, ..pane }).collect();
             corner.update(cx, |corner, cx| {
-                if corner.area != Some(area) {
+                if corner.area != Some(area) || corner.feet != feet {
                     corner.area = Some(area);
-                    cx.notify();
+                    corner.feet = feet;
+                    // This frame is being drawn: the next one has them in their places.
+                    cx.on_next_frame(window, |_, _, cx| cx.notify());
                 }
             });
         },

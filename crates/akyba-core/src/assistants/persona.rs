@@ -222,26 +222,6 @@ pub fn asleep<Tz: TimeZone>(notify: &NotifyPolicy, now: &chrono::DateTime<Tz>) -
     starts.is_some_and(|starts| time < starts) || ends.is_some_and(|ends| time >= ends)
 }
 
-/// Where an assistant `side` points square stands in a window `room` big (width, height): where it
-/// was put down (`spot`, its top left), or by default at `home` (see [`home`]), kept inside the
-/// window either way, so a window made smaller brings it along. Points, from the window's top left.
-#[must_use]
-pub fn place(spot: Option<[f32; 2]>, room: [f32; 2], side: f32, home: [f32; 2]) -> [f32; 2] {
-    let [x, y] = spot.unwrap_or(home);
-    // A window smaller than the assistant keeps its top left in sight.
-    [x.min(room[0] - side).max(0.), y.min(room[1] - side).max(0.)]
-}
-
-/// Where an assistant `side` points square stands by default: the bottom right of the panes' area
-/// `area` (left, top, width, height), `clear` (right, bottom) in from its edges, so it covers neither
-/// the status bar under the area nor the message box at a pane's foot. An area too small for it keeps
-/// its top left inside.
-#[must_use]
-pub fn home(area: [f32; 4], side: f32, clear: [f32; 2]) -> [f32; 2] {
-    let [left, top, width, height] = area;
-    [(left + width - side - clear[0]).max(left), (top + height - side - clear[1]).max(top)]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,27 +277,5 @@ mod tests {
         assert!(asleep(&night, &at(21, 23, 0)));
         assert!(asleep(&night, &at(21, 6, 59)));
         assert!(!asleep(&night, &at(21, 7, 0)));
-    }
-
-    #[test]
-    fn it_stands_in_the_corner_until_put_down_and_never_outside_the_window() {
-        let room = [1600., 1000.];
-        let home = [1472., 844.];
-        assert_eq!(place(None, room, 112., home), home);
-        assert_eq!(place(Some([300., 200.]), room, 112., home), [300., 200.]);
-        assert_eq!(place(Some([1590., -20.]), room, 112., home), [1488., 0.], "dropped past the edges");
-        assert_eq!(place(Some([300., 900.]), [800., 600.], 112., home), [300., 488.], "the window shrank");
-        assert_eq!(place(None, [800., 600.], 112., home), [688., 488.], "home was in a bigger window");
-        assert_eq!(place(None, [80., 80.], 112., home), [0., 0.]);
-    }
-
-    #[test]
-    fn home_is_inside_the_panes_area_clear_of_its_foot() {
-        // Panes from (4, 40), 1592 by 920: the status bar starts under 960.
-        let area = [4., 40., 1592., 920.];
-        assert_eq!(home(area, 112., [8., 104.]), [1476., 744.]);
-        let [_, y] = home(area, 112., [8., 104.]);
-        assert!(y + 112. <= 960. - 104., "the message box at a pane's foot stays clear");
-        assert_eq!(home([4., 40., 100., 100.], 112., [8., 104.]), [4., 40.], "an area smaller than it");
     }
 }

@@ -50,6 +50,8 @@ fn often_words(every: Option<u32>) -> String {
 enum Selected {
     Assistant(String),
     Draft,
+    /// Every assistant with when it stands on screen.
+    OnScreen,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -240,7 +242,7 @@ impl AssistantsView {
     /// Keeps the pick once the list changes: the one picked while it's there, else the first.
     fn keep_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let keep = match &self.selected {
-            Some(Selected::Draft) => true,
+            Some(Selected::Draft | Selected::OnScreen) => true,
             Some(Selected::Assistant(id)) => Self::assistant(id, cx).is_some(),
             None => false,
         };
@@ -572,6 +574,12 @@ impl AssistantsView {
             .child(chrome::icon("file-plus", icon::MD, theme::color(color::INK_MUTED)))
             .child(div().flex_1().min_w_0().truncate().child("Import from a file"))
             .on_click(cx.listener(|_, _, window, cx| Self::import(window, cx)));
+        let on_screen = (!super::shown(cx).0.is_empty()).then(|| {
+            list_row("assistants-on-screen", self.selected == Some(Selected::OnScreen))
+                .child(chrome::icon("monitor", icon::MD, theme::color(color::INK_MUTED)))
+                .child(div().flex_1().min_w_0().truncate().child("On screen"))
+                .on_click(cx.listener(|this, _, window, cx| this.select(Some(Selected::OnScreen), window, cx)))
+        });
         div()
             .flex_none()
             .w(px(196.)) // off-scale: the list's width, as Automations' and Settings' are
@@ -601,7 +609,8 @@ impl AssistantsView {
                     .gap(len(space::SPACE_1))
                     .child(div().h(px(1.)).bg(chrome::line::inside()))
                     .child(new)
-                    .child(import),
+                    .child(import)
+                    .children(on_screen),
             )
             .into_any_element()
     }
@@ -609,8 +618,17 @@ impl AssistantsView {
     /// The title: the name as typed, and the assistant's ⋯ (pause, delete).
     fn render_header(&self, assistant: Option<&Assistant>, cx: &mut Context<Self>) -> AnyElement {
         let typed = self.name.read(cx).value().trim().to_owned();
-        let title = if typed.is_empty() { "New assistant".to_owned() } else { typed };
-        let header = div().flex().flex_none().items_center().gap(len(space::SPACE_3)).pb(len(space::SPACE_2)).child(
+        let title = if self.selected == Some(Selected::OnScreen) {
+            "On screen".to_owned()
+        } else if typed.is_empty() {
+            "New assistant".to_owned()
+        } else {
+            typed
+        };
+        // On screen has no tabs under its title to keep it off the rows.
+        let below = if self.selected == Some(Selected::OnScreen) { space::SPACE_4 } else { space::SPACE_2 };
+        let row = div().flex().flex_none().items_center().min_h(px(chrome::CONTROL_HEIGHT + below));
+        let header = row.gap(len(space::SPACE_3)).pb(len(below)).child(
             div()
                 .flex_1()
                 .min_w_0()
@@ -715,6 +733,7 @@ impl AssistantsView {
             (Some(_), Tab::Learned) => {
                 self.learned.clone().map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
             }
+            _ if self.selected == Some(Selected::OnScreen) => super::on_screen::page(window, cx),
             _ => self.render_settings(draft, window, cx),
         };
         let mut detail = div()
@@ -807,6 +826,12 @@ impl AssistantsView {
         rows = rows.children(self.render_accounts(cx).map(|accounts| slab("Account", None, accounts, false)));
         if let Some(assistant) = self.picked(cx).filter(|_| !draft) {
             rows = rows.child(Self::render_runs_on(&assistant, cx));
+            rows = rows.child(slab(
+                "On screen",
+                Some("Beside your panes, to write to and answer there.".to_owned()),
+                super::on_screen::choice(&assistant.id, cx),
+                false,
+            ));
         }
         let now = crate::git::worktrees_view::now();
         let next = akyba_core::assistants::schedule::next(&self.digest(cx), now)

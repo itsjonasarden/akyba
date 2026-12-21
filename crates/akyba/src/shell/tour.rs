@@ -159,6 +159,11 @@ fn showing_in(window: &Window) -> Option<Showing> {
     TOUR.get().filter(|showing| showing.window == window.window_handle().window_id())
 }
 
+/// Whether the tour shows in `window`.
+pub fn is_showing(window: &Window) -> bool {
+    showing_in(window).is_some()
+}
+
 /// The tour's keys: Esc ends it, ← and → step, Return goes on; Return also puts a hint away.
 /// True when the key was the tour's.
 pub fn key(key: &str, window: &mut Window) -> bool {

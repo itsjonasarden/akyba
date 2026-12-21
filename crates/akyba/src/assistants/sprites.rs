@@ -95,6 +95,34 @@ type Key = (&'static str, Picture, u32, bool);
 struct Sprites {
     ready: HashMap<Key, Arc<RenderImage>>,
     coming: HashSet<Key>,
+    /// The pictures of those on screen, whose frames change on a clock of Akyba's.
+    moving: HashMap<Key, Arc<Moving>>,
+    moving_coming: HashSet<Key>,
+}
+
+/// A picture as its frames, each an image of its own with how long it shows.
+struct Moving {
+    frames: Vec<(Arc<RenderImage>, Duration)>,
+    length: Duration,
+}
+
+impl Moving {
+    /// Which frame shows once it has played for `played`: round and round, or staying on its last.
+    fn at(&self, played: Duration, round: bool) -> usize {
+        let last = self.frames.len() - 1;
+        if self.length.is_zero() || (!round && played >= self.length) {
+            return if round { 0 } else { last };
+        }
+        let mut left =
+            u64::try_from(played.as_nanos() % self.length.as_nanos()).map_or(Duration::ZERO, Duration::from_nanos);
+        for (index, (_, shows)) in self.frames.iter().enumerate() {
+            if left < *shows {
+                return index;
+            }
+            left -= *shows;
+        }
+        last
+    }
 }
 
 impl Global for Sprites {}
@@ -110,11 +138,76 @@ pub fn portrait(persona_key: &str, points: f32, scale: f32, cx: &mut App) -> Opt
     get((persona::find(persona_key).key, Picture::Mood(Mood::Done), device(points, scale), true), cx)
 }
 
+fn known(persona_key: &str, picture: Picture, points: f32, scale: f32, cx: &App) -> Option<Arc<Moving>> {
+    let key = (persona::find(persona_key).key, picture, device(points, scale), false);
+    cx.try_global::<Sprites>()?.moving.get(&key).cloned()
+}
+
 /// How long `picture` takes to play once, when it's been decoded at that size.
 pub fn length(persona_key: &str, picture: Picture, points: f32, scale: f32, cx: &App) -> Option<Duration> {
-    let key = (persona::find(persona_key).key, picture, device(points, scale), false);
-    let image = cx.try_global::<Sprites>()?.ready.get(&key)?.clone();
-    Some((0..image.frame_count()).map(|index| Duration::from(image.delay(index))).sum())
+    Some(known(persona_key, picture, points, scale, cx)?.length)
+}
+
+/// How long the quickest of `picture`'s frames shows, when it's been decoded at that size.
+pub fn frame_time(persona_key: &str, picture: Picture, points: f32, scale: f32, cx: &App) -> Option<Duration> {
+    known(persona_key, picture, points, scale, cx)?.frames.iter().map(|(_, shows)| *shows).min()
+}
+
+/// The frame of `persona`'s `picture` after it has played for a while (`played`, and whether it goes
+/// round or stays on its last): `None` while it's decoded; the window is drawn again once it's there.
+pub fn frame(
+    persona_key: &str,
+    picture: Picture,
+    points: f32,
+    scale: f32,
+    (played, round): (Duration, bool),
+    cx: &mut App,
+) -> Option<Arc<RenderImage>> {
+    let moving = read_ahead(persona_key, picture, points, scale, cx)?;
+    moving.frames.get(moving.at(played, round)).map(|(image, _)| image.clone())
+}
+
+/// Has a picture's frames decoded, so they're there when it's shown.
+pub fn prepare(persona_key: &str, picture: Picture, points: f32, scale: f32, cx: &mut App) {
+    let _ = read_ahead(persona_key, picture, points, scale, cx);
+}
+
+fn read_ahead(persona_key: &str, picture: Picture, points: f32, scale: f32, cx: &mut App) -> Option<Arc<Moving>> {
+    let key: Key = (persona::find(persona_key).key, picture, device(points, scale), false);
+    let sprites = cx.default_global::<Sprites>();
+    if let Some(moving) = sprites.moving.get(&key) {
+        return Some(moving.clone());
+    }
+    if sprites.moving_coming.insert(key) {
+        let decoding = cx.background_spawn(async move {
+            let frames = decode_frames(file(key.0, key.1), key.2, false)?;
+            let frames: Vec<_> = frames
+                .into_iter()
+                .map(|frame| {
+                    let shows = Duration::from(frame.delay());
+                    (Arc::new(RenderImage::new(vec![frame])), shows)
+                })
+                .collect();
+            let length = frames.iter().map(|(_, shows)| *shows).sum();
+            Ok::<_, String>(Moving { frames, length })
+        });
+        cx.spawn(async move |cx| {
+            let decoded = decoding.await;
+            cx.update(|cx| {
+                let sprites = cx.default_global::<Sprites>();
+                sprites.moving_coming.remove(&key);
+                match decoded {
+                    Ok(moving) => {
+                        sprites.moving.insert(key, Arc::new(moving));
+                        cx.refresh_windows();
+                    }
+                    Err(error) => eprintln!("Assistants: {} couldn't be read: {error}", key.1.name()),
+                }
+            });
+        })
+        .detach();
+    }
+    None
 }
 
 #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a picture is a few hundred pixels")]
@@ -148,10 +241,15 @@ fn get(key: Key, cx: &mut App) -> Option<Arc<RenderImage>> {
     None
 }
 
+/// A picture as one image that moves by itself.
+fn decode(bytes: &[u8], size: u32, still: bool) -> Result<RenderImage, String> {
+    decode_frames(bytes, size, still).map(RenderImage::new)
+}
+
 /// Decodes a picture and scales each frame to `size` pixels square, nearest neighbour, in the
 /// order GPUI draws (BGRA). A portrait (`still`) is the first frame, cropped to a square round
 /// what's drawn in it.
-fn decode(bytes: &[u8], size: u32, still: bool) -> Result<RenderImage, String> {
+fn decode_frames(bytes: &[u8], size: u32, still: bool) -> Result<Vec<Frame>, String> {
     let decoder = image::codecs::gif::GifDecoder::new(Cursor::new(bytes)).map_err(|error| error.to_string())?;
     let mut frames: Vec<Frame> = decoder.into_frames().collect_frames().map_err(|error| error.to_string())?;
     if still {
@@ -170,7 +268,7 @@ fn decode(bytes: &[u8], size: u32, still: bool) -> Result<RenderImage, String> {
             Frame::from_parts(pixels, 0, 0, delay)
         })
         .collect::<Vec<_>>();
-    Ok(RenderImage::new(scaled))
+    Ok(scaled)
 }
 
 /// The smallest square, centred on what's drawn, that holds every pixel that isn't clear: its left
@@ -226,6 +324,18 @@ mod tests {
                 assert_eq!(frames[0].buffer().dimensions(), (GRID, GRID), "{name}");
             }
         }
+    }
+
+    #[test]
+    fn a_picture_goes_round_or_stays_on_its_last_frame() {
+        let frame = || Arc::new(RenderImage::new(vec![Frame::new(RgbaImage::new(1, 1))]));
+        let shows = [50, 100, 50].map(Duration::from_millis);
+        let moving =
+            Moving { frames: shows.map(|shows| (frame(), shows)).to_vec(), length: Duration::from_millis(200) };
+        let at = |millis, round| moving.at(Duration::from_millis(millis), round);
+        assert_eq!([at(0, true), at(49, true), at(50, true), at(149, true), at(150, true)], [0, 0, 1, 1, 2]);
+        assert_eq!([at(200, true), at(1255, true)], [0, 1], "round again");
+        assert_eq!([at(149, false), at(200, false), at(9000, false)], [1, 2, 2], "set down, and still");
     }
 
     #[test]
