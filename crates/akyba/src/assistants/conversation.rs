@@ -269,8 +269,12 @@ impl Conversation {
                 .into_any_element(),
             None => div().into_any_element(),
         };
-        // The last row has no room of its own under it: the gap to the message box is the cards'.
-        div().when(!last, |row| row.pb(len(space::SPACE_4))).child(shown).into_any_element()
+        // The last row is as far from the message box as from the row above it: its room under it and
+        // the gap over the box make up a row's.
+        div()
+            .pb(len(if last { space::SPACE_4 - space::SPACE_1 } else { space::SPACE_4 }))
+            .child(shown)
+            .into_any_element()
     }
 
     fn render_message(&self, message: &Message, cx: &mut Context<Self>) -> AnyElement {
@@ -438,7 +442,7 @@ impl Render for Conversation {
             .size_full()
             .flex()
             .flex_col()
-            // The last message sits 4 above the message box: the gap between cards.
+            // What went wrong, and the message box: the gap between cards.
             .gap(len(space::SPACE_1))
             .child(
                 list(self.list.clone(), cx.processor(|this, at: usize, _, cx| this.render_line(at, cx)))
