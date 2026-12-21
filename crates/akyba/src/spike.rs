@@ -2,7 +2,7 @@
 //!
 //! - `AKYBA_PANES=N` opens N panes instead of one shell (0: the empty grid), `AKYBA_COMMAND`
 //!   types a command into each.
-//! - `AKYBA_PERF=1` prints how long terminal frames take, every second, and conversation frames;
+//! - `AKYBA_PERF=1` prints how long terminal frames take, every second;
 //!   `AKYBA_WHEEL=900,600` turns the scroll wheel there all the time, four seconds each way. `AKYBA_STATE_LOG=<file>`
 //!   appends what moved each pane's state there (Claude's reports, hooks, the screen's signs).
 //! - `AKYBA_OPEN_SETTINGS=1` opens the Settings dialog on start; `AKYBA_OPEN_FILE=path` opens a file
@@ -295,14 +295,6 @@ fn show_machine_repo(window: &mut Window, cx: &mut Context<Workspace>) {
 fn report_perf() {
     let (frames, spent) = akyba_terminal::element::stats::take();
     eprintln!("perf: {frames} terminal frames, {:.1} ms laying them out", spent.as_secs_f64() * 1000.);
-    let (frames, spent, longest) = crate::agents::conversation_view::stats::take();
-    if frames > 0 {
-        let each = spent.as_secs_f64() * 1000. / f64::from(u32::try_from(frames).unwrap_or(u32::MAX));
-        eprintln!(
-            "perf: {frames} conversation frames, {each:.2} ms each, longest {:.2} ms",
-            longest.as_secs_f64() * 1000.
-        );
-    }
 }
 
 /// The made-up agents, at once or (`AKYBA_FAKE_AGENTS_AFTER`) once the shells have started, so a

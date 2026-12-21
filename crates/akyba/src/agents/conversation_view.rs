@@ -46,32 +46,6 @@ const OVERDRAW: f32 = 800.; // off-scale: about a screen
 const PICTURE_SETTLES: Duration = Duration::from_millis(1200);
 const PASTE_SETTLES: Duration = Duration::from_millis(200);
 
-/// How long conversation frames take, for a spike's perf report (`AKYBA_PERF`): from the view's
-/// render to the paint of its last element, which takes in laying the window out.
-pub mod stats {
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static FRAMES: AtomicU64 = AtomicU64::new(0);
-    static NANOS: AtomicU64 = AtomicU64::new(0);
-    static LONGEST: AtomicU64 = AtomicU64::new(0);
-
-    pub(super) fn record(took: std::time::Duration) {
-        let nanos = u64::try_from(took.as_nanos()).unwrap_or(u64::MAX);
-        FRAMES.fetch_add(1, Ordering::Relaxed);
-        NANOS.fetch_add(nanos, Ordering::Relaxed);
-        LONGEST.fetch_max(nanos, Ordering::Relaxed);
-    }
-
-    /// Frames drawn since the last call, the time they took, and the longest.
-    pub fn take() -> (u64, std::time::Duration, std::time::Duration) {
-        (
-            FRAMES.swap(0, Ordering::Relaxed),
-            std::time::Duration::from_nanos(NANOS.swap(0, Ordering::Relaxed)),
-            std::time::Duration::from_nanos(LONGEST.swap(0, Ordering::Relaxed)),
-        )
-    }
-}
-
 /// What a pane in conversation mode shows, or onboarding's sample of it.
 pub struct ConversationView {
     /// The pane, its terminal and its window; none for a sample.
@@ -619,7 +593,6 @@ impl Reader {
 
 impl Render for ConversationView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let started = std::time::Instant::now();
         self.read_pictures(cx);
         let ask = self.ask(cx);
         self.follow_ask(&ask, window, cx);
@@ -683,10 +656,6 @@ impl Render for ConversationView {
             .child(self.render_turns(cx))
             .children(self.render_ask(ask, cx))
             .child(self.render_composer(working, cx))
-            // Painted last: how long the frame took this far, for a spike's perf report.
-            .child(
-                gpui_kit::canvas(|_, _, _| {}, move |_, (), _, _| stats::record(started.elapsed())).absolute().size_0(),
-            )
     }
 }
 
