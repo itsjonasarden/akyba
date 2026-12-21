@@ -8,8 +8,9 @@
 //! ([`home`]). What it is told on every run is built in [`frame`]; how each agent is run and read
 //! is [`engine`]; what it watches is fetched and split without a model ([`items`], [`watch`]);
 //! which servers its agent has is [`servers`], asked of the agent through [`reach`]; what it may do
-//! is [`policy`] and [`gateway`]; what it learns from you is [`learning`]; what it
-//! says later is [`reminders`]; and [`service`] ties them together for the app, which only adds a timer, a socket and the network.
+//! is [`policy`] and [`gateway`]; what it learns from you is [`learning`]; what it says later is
+//! [`reminders`]; when it stands on screen, and where, is [`on_screen`] and [`places`]; and [`service`]
+//! ties them together for the app, which only adds a timer, a socket and the network.
 
 pub mod bundle;
 pub mod canary;
@@ -23,7 +24,9 @@ pub mod items;
 pub mod learning;
 pub mod log;
 pub mod mcp;
+pub mod on_screen;
 pub mod persona;
+pub mod places;
 pub mod policy;
 pub mod reach;
 pub mod reminders;

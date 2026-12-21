@@ -1,0 +1,431 @@
+//! Where assistants, their bubbles and their chats go in a window: side by side from the corner,
+//! clear of each other and of the message box at every pane's foot, and always whole inside the
+//! window. All in points from the window's top left.
+
+/// A place in the window.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Rect {
+    pub left: f32,
+    pub top: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Rect {
+    #[must_use]
+    pub fn at([left, top]: [f32; 2], [width, height]: [f32; 2]) -> Self {
+        Self { left, top, width, height }
+    }
+
+    #[must_use]
+    pub fn right(&self) -> f32 {
+        self.left + self.width
+    }
+
+    #[must_use]
+    pub fn bottom(&self) -> f32 {
+        self.top + self.height
+    }
+
+    #[must_use]
+    pub fn overlaps(&self, other: &Self) -> bool {
+        self.left < other.right() && other.left < self.right() && self.top < other.bottom() && other.top < self.bottom()
+    }
+
+    /// Whether `other` is whole inside it.
+    #[must_use]
+    pub fn holds(&self, other: &Self) -> bool {
+        other.left >= self.left
+            && other.top >= self.top
+            && other.right() <= self.right()
+            && other.bottom() <= self.bottom()
+    }
+
+    /// `other` moved as little as needed to be inside it; its top left first when it's too big.
+    #[must_use]
+    fn keep(&self, other: Self) -> Self {
+        Self {
+            left: other.left.min(self.right() - other.width).max(self.left),
+            top: other.top.min(self.bottom() - other.height).max(self.top),
+            ..other
+        }
+    }
+
+    fn free_of(&self, taken: &[Self]) -> bool {
+        !taken.iter().any(|other| self.overlaps(other))
+    }
+}
+
+/// The places assistants `side` square stand in by default: in the bottom right of the panes'
+/// `area`, `gap` in from its edge and over the message boxes (`feet`), then on to the left, then in
+/// rows over that one. A place over a pane's message box is left out.
+#[must_use]
+pub fn seats(area: Rect, feet: &[Rect], side: f32, gap: f32, foot: f32) -> Vec<[f32; 2]> {
+    let mut seats = Vec::new();
+    let mut top = area.bottom() - foot - gap - side;
+    while top >= area.top {
+        let mut left = area.right() - gap - side;
+        while left >= area.left {
+            if Rect::at([left, top], [side, side]).free_of(feet) {
+                seats.push([left, top]);
+            }
+            left -= side + gap;
+        }
+        top -= side + gap;
+    }
+    seats
+}
+
+/// One assistant to place.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Stands {
+    /// Where you put it down.
+    pub spot: Option<[f32; 2]>,
+    /// Its place among the seats so far.
+    pub seat: Option<usize>,
+    /// It has your attention: something waits for a yes, or its chat is open. With too little room for
+    /// all, it takes the place of one that hasn't.
+    pub first: bool,
+}
+
+/// Where one stands, and in which seat, when not where you put it down.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Place {
+    pub at: [f32; 2],
+    pub seat: Option<usize>,
+}
+
+/// Places each assistant: where you put it down, moved no further than it takes to be inside the
+/// `window` and beside the others; else in the seat it has, else in the first free one, clear of what's
+/// `taken` (open chats) while it can be. `None` for one there's no room for: it waits its turn, and
+/// at least one always stands.
+#[must_use]
+pub fn place(all: &[Stands], window: Rect, seats: &[[f32; 2]], side: f32, taken: &[Rect]) -> Vec<Option<Place>> {
+    let square = |at| Rect::at(at, [side, side]);
+    let mut places: Vec<Option<Place>> = vec![None; all.len()];
+    let stood = |places: &[Option<Place>]| places.iter().flatten().map(|place| square(place.at)).collect::<Vec<_>>();
+    for (index, spot) in all.iter().enumerate().filter_map(|(index, one)| Some((index, one.spot?))) {
+        let at = beside_others(spot, window, side, &stood(&places));
+        places[index] = Some(Place { at, seat: None });
+    }
+    for (index, seat) in all.iter().enumerate().filter_map(|(index, one)| Some((index, one.seat?))) {
+        if places[index].is_none()
+            && let Some(at) = seats.get(seat).copied().filter(|at| square(*at).free_of(&stood(&places)))
+        {
+            places[index] = Some(Place { at, seat: Some(seat) });
+        }
+    }
+    for index in 0..all.len() {
+        if places[index].is_some() {
+            continue;
+        }
+        let others = stood(&places);
+        let mut free = seats.iter().copied().enumerate().filter(|(_, at)| square(*at).free_of(&others));
+        let clear = free.clone().find(|(_, at)| square(*at).free_of(taken));
+        places[index] = clear.or_else(|| free.next()).map(|(seat, at)| Place { at, seat: Some(seat) });
+        if places[index].is_none() && all[index].first {
+            let gives = (0..all.len())
+                .rev()
+                .find(|other| !all[*other].first && all[*other].spot.is_none() && places[*other].is_some());
+            if let Some(gives) = gives {
+                places[index] = places[gives].take();
+            }
+        }
+    }
+    if places.iter().all(Option::is_none)
+        && let Some(first) = places.first_mut()
+    {
+        // Panes too small for even one: in the window's corner.
+        let at = window.keep(square([window.right(), window.bottom()]));
+        *first = Some(Place { at: [at.left, at.top], seat: None });
+    }
+    places
+}
+
+/// Where one put down at `spot` stands: there, inside the `window`; on the nearest free side of the
+/// others when it would stand on one.
+#[must_use]
+pub fn beside_others(spot: [f32; 2], window: Rect, side: f32, others: &[Rect]) -> [f32; 2] {
+    let wanted = window.keep(Rect::at(spot, [side, side]));
+    if wanted.free_of(others) {
+        return [wanted.left, wanted.top];
+    }
+    let far = |at: &Rect| (at.left - wanted.left).hypot(at.top - wanted.top);
+    let nearest = others
+        .iter()
+        .flat_map(|other| {
+            [
+                Rect { left: other.left - side, ..wanted },
+                Rect { left: other.right(), ..wanted },
+                Rect { top: other.top - side, ..wanted },
+                Rect { top: other.bottom(), ..wanted },
+            ]
+        })
+        .filter(|at| window.holds(at) && at.free_of(others))
+        .min_by(|one, other| far(one).total_cmp(&far(other)));
+    nearest.map_or([wanted.left, wanted.top], |at| [at.left, at.top])
+}
+
+/// The places round `one` for something `size` big, best first: over it, its edge on the one's nearer
+/// the window's side; beside it, its foot on the one's; under it.
+fn round(one: Rect, [width, height]: [f32; 2], inside: Rect, gap: f32) -> Vec<Rect> {
+    let to_left = one.left + one.width / 2. > inside.left + inside.width / 2.;
+    let (from_right, from_left) = (one.right() - width, one.left);
+    let (near, far) = if to_left { (from_right, from_left) } else { (from_left, from_right) };
+    let (before, after) = (one.left - gap - width, one.right() + gap);
+    let (side, other) = if to_left { (before, after) } else { (after, before) };
+    let (over, foot, under) = (one.top - gap - height, one.bottom() - height, one.bottom() + gap);
+    [[near, over], [far, over], [side, foot], [other, foot], [near, under], [far, under]]
+        .map(|at| Rect::at(at, [width, height]))
+        .to_vec()
+}
+
+/// How many bubbles high one may stand over its assistant, past its neighbours'.
+const HIGHER: usize = 2;
+
+/// Where the bubble of the assistant at `one` goes: by it, or a little higher over it when others'
+/// bubbles are in the way; clear of what's `taken` (the others, their bubbles and chats) and of the
+/// message boxes (`feet`). `None` while there's no such place: its picture says it has something.
+fn bubble(one: Rect, size: [f32; 2], inside: Rect, taken: &[Rect], feet: &[Rect], gap: f32) -> Option<Rect> {
+    let mut wanted = round(one, size, inside, gap);
+    let mut higher = wanted[0];
+    for _ in 0..HIGHER {
+        higher.top -= size[1] + gap;
+        wanted.push(higher);
+    }
+    // As far from what's beside it as from its own assistant.
+    let apart = |at: &Rect| {
+        let around = Rect::at([at.left - gap, at.top - gap], [at.width + 2. * gap, at.height + 2. * gap]);
+        around.free_of(taken)
+    };
+    wanted.into_iter().find(|at| inside.holds(at) && at.free_of(feet) && apart(at))
+}
+
+/// Where the bubbles go of the assistants at `ones`, each with what orders them by what matters most.
+/// In the order they stand, each right by its own; when that leaves one without a place, what matters
+/// most is placed first and the others wait.
+#[must_use]
+pub fn bubbles<Matters: Ord + Copy>(
+    ones: &[(Rect, Matters)],
+    size: [f32; 2],
+    inside: Rect,
+    taken: &[Rect],
+    feet: &[Rect],
+    gap: f32,
+) -> Vec<Option<Rect>> {
+    let placed = |order: &[usize]| {
+        let mut taken = taken.to_vec();
+        let mut at = vec![None; ones.len()];
+        for &index in order {
+            let one = ones[index].0;
+            let others: Vec<Rect> = taken.iter().copied().filter(|other| *other != one).collect();
+            at[index] = bubble(one, size, inside, &others, feet, gap);
+            taken.extend(at[index]);
+        }
+        at
+    };
+    let mut order: Vec<usize> = (0..ones.len()).collect();
+    let standing = placed(&order);
+    if standing.iter().all(Option::is_some) {
+        return standing;
+    }
+    order.sort_by_key(|index| ones[*index].1);
+    placed(&order)
+}
+
+/// Where the chat of the assistant at `one` opens, `size` big, or shorter down to `least` high where that
+/// finds room: beside it, clear of the other assistants and chats (`taken`) and of the message boxes
+/// (`feet`) when it can be. Always whole `inside`, smaller than `least` only when that is.
+#[must_use]
+pub fn chat(one: Rect, size: [f32; 2], least: f32, inside: Rect, taken: &[Rect], feet: &[Rect], gap: f32) -> Rect {
+    let width = size[0].min(inside.width);
+    let tall = size[1].min(inside.height);
+    let least = least.min(tall);
+    // Whole, else as tall as the room over or under its assistant, else its least.
+    let rooms = [one.top - gap - inside.top, inside.bottom() - one.bottom() - gap];
+    let mut heights = [tall, rooms[0].clamp(least, tall), rooms[1].clamp(least, tall), least];
+    heights.sort_by(|one, other| other.total_cmp(one));
+    let everything: Vec<Rect> = taken.iter().chain(feet).copied().collect();
+    for clear_of in [everything.as_slice(), taken, &[]] {
+        let fits = |at: &Rect| inside.holds(at) && !at.overlaps(&one) && at.free_of(clear_of);
+        // Right beside its assistant, shorter there rather than whole further off.
+        if let Some(at) = heights.iter().flat_map(|height| round(one, [width, *height], inside, gap)).find(fits) {
+            return at;
+        }
+        // Past what's in the way, at the same heights.
+        for height in heights {
+            let near = round(one, [width, height], inside, gap);
+            let past = clear_of.iter().flat_map(|other| {
+                [near[0].top, near[2].top].into_iter().flat_map(|top| {
+                    [other.left - gap - width, other.right() + gap].map(|left| Rect::at([left, top], [width, height]))
+                })
+            });
+            if let Some(at) = past.into_iter().find(|at| fits(at)) {
+                return at;
+            }
+        }
+    }
+    inside.keep(round(one, [width, tall], inside, gap)[0])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SIDE: f32 = 112.;
+    const WINDOW: Rect = Rect { left: 0., top: 0., width: 1600., height: 1000. };
+    const INSIDE: Rect = Rect { left: 8., top: 44., width: 1584., height: 916. };
+    /// One row of panes, from (4, 40) to the status bar at 960, and their message boxes.
+    const AREA: Rect = Rect { left: 4., top: 40., width: 1592., height: 920. };
+    const FEET: [Rect; 1] = [Rect { left: 4., top: 864., width: 1592., height: 96. }];
+
+    fn square(at: [f32; 2]) -> Rect {
+        Rect::at(at, [SIDE, SIDE])
+    }
+
+    fn no_two_overlap(places: &[Rect]) -> bool {
+        places.iter().enumerate().all(|(index, one)| one.free_of(&places[index + 1..]))
+    }
+
+    #[test]
+    fn they_stand_side_by_side_from_the_corner_clear_of_every_message_box() {
+        let row = seats(AREA, &FEET, SIDE, 8., 96.);
+        assert_eq!(row[..3], [[1476., 744.], [1356., 744.], [1236., 744.]]);
+        // Two rows of panes: the upper ones' message boxes are in the middle of the area.
+        let feet = [FEET[0], Rect { left: 4., top: 402., width: 1592., height: 96. }];
+        let seats = seats(AREA, &feet, SIDE, 8., 96.);
+        assert!(seats.iter().all(|at| square(*at).free_of(&feet)));
+        assert!(seats.iter().any(|at| at[1] < 402.), "the panes over them have places too");
+    }
+
+    #[test]
+    fn each_keeps_its_place_while_others_come_and_go() {
+        let row = seats(AREA, &FEET, SIDE, 8., 96.);
+        let seated = |seat| Stands { seat, ..Stands::default() };
+        let put_down = Stands { spot: Some([1360., 700.]), ..Stands::default() };
+        // The first one left: the second stays in its seat, a new one takes the corner.
+        let places = place(&[seated(Some(1)), seated(None)], WINDOW, &row, SIDE, &[]);
+        assert_eq!(places, [Some(Place { at: row[1], seat: Some(1) }), Some(Place { at: row[0], seat: Some(0) })]);
+        // One put down over a seat has it: whoever sat there moves on.
+        let places = place(&[seated(Some(1)), put_down], WINDOW, &row, SIDE, &[]);
+        assert_eq!(places[1], Some(Place { at: [1360., 700.], seat: None }));
+        assert_eq!(places[0], Some(Place { at: row[0], seat: Some(0) }));
+        // A new one doesn't come up under an open chat while another place is free.
+        let chat = square(row[0]);
+        assert_eq!(place(&[seated(None)], WINDOW, &row, SIDE, &[chat])[0].map(|place| place.at), Some(row[1]));
+    }
+
+    #[test]
+    fn a_window_made_smaller_brings_them_along_side_by_side() {
+        let small = Rect { width: 700., height: 500., ..WINDOW };
+        let spots =
+            [[1400., 900.], [1300., 900.], [1450., 800.]].map(|spot| Stands { spot: Some(spot), ..Stands::default() });
+        let stood: Vec<Rect> =
+            place(&spots, small, &[], SIDE, &[]).into_iter().flatten().map(|place| square(place.at)).collect();
+        assert_eq!(stood.len(), 3);
+        assert_eq!([stood[0].left, stood[0].top], [588., 388.]);
+        assert!(no_two_overlap(&stood) && stood.iter().all(|one| small.holds(one)), "{stood:?}");
+    }
+
+    #[test]
+    fn with_too_little_room_what_needs_you_stands_and_one_always_does() {
+        let room_for_one = [[0., 0.]];
+        let waits = Stands::default();
+        let needs_you = Stands { first: true, ..waits };
+        let places = place(&[waits, needs_you], WINDOW, &room_for_one, SIDE, &[]);
+        assert_eq!(places, [None, Some(Place { at: [0., 0.], seat: Some(0) })]);
+        let places = place(&[waits, waits], Rect { width: 300., height: 200., ..WINDOW }, &[], SIDE, &[]);
+        assert_eq!(places, [Some(Place { at: [188., 88.], seat: None }), None]);
+    }
+
+    #[test]
+    fn with_room_for_one_bubble_what_matters_most_has_it() {
+        let ones = [square([140., 100.]), square([20., 100.])];
+        let tight = Rect { left: 0., top: 0., width: 260., height: 220. };
+        let shown = |first: u8, second: u8| {
+            let ones = [(ones[0], first), (ones[1], second)];
+            bubbles(&ones, [236., 76.], tight, &[ones[0].0, ones[1].0], &[], 4.)
+                .iter()
+                .map(Option::is_some)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(0, 1), [true, false]);
+        assert_eq!(shown(1, 0), [false, true]);
+    }
+
+    #[test]
+    fn with_room_for_all_the_bubbles_stand_by_their_own_whatever_matters_most() {
+        let ones = [square([1300., 700.]), square([1180., 700.])];
+        let placed = |matters: [u8; 2]| {
+            bubbles(&[(ones[0], matters[0]), (ones[1], matters[1])], [236., 76.], INSIDE, &ones, &[], 4.)
+        };
+        assert!(placed([0, 1]).iter().all(Option::is_some));
+        assert_eq!(placed([0, 1]), placed([1, 0]));
+    }
+
+    #[test]
+    fn bubbles_of_neighbours_stand_clear_of_each_other_and_of_message_boxes() {
+        let row = seats(AREA, &FEET, SIDE, 8., 96.);
+        let assistants: Vec<Rect> = row[..4].iter().map(|at| square(*at)).collect();
+        let mut taken = assistants.clone();
+        for one in &assistants {
+            let others: Vec<Rect> = taken.iter().copied().filter(|other| other != one).collect();
+            let at = bubble(*one, [236., 76.], INSIDE, &others, &FEET, 4.).expect("a place");
+            assert!(INSIDE.holds(&at) && at.free_of(&FEET));
+            taken.push(at);
+        }
+        assert!(no_two_overlap(&taken), "{taken:?}");
+        let gap = |one: &Rect, other: &Rect| {
+            let across = (one.left - other.right()).max(other.left - one.right());
+            across.max((one.top - other.bottom()).max(other.top - one.bottom()))
+        };
+        let bubbles = &taken[4..];
+        for (index, one) in bubbles.iter().enumerate() {
+            assert!(bubbles[index + 1..].iter().all(|other| gap(one, other) >= 4.), "{bubbles:?}");
+        }
+        assert_eq!((taken[4].right(), taken[4].bottom()), (1588., 740.), "the corner's is right over it");
+        // Put down at the window's top left, over a pane's foot: beside or under, never on the box.
+        let foot = Rect { left: 0., top: 160., width: 400., height: 96. };
+        let at = bubble(square([8., 44.]), [240., 76.], INSIDE, &[], &[foot], 4.).expect("a place");
+        assert!(at.free_of(&[foot, square([8., 44.])]));
+        let all = Rect { left: 0., top: 0., width: 1600., height: 1000. };
+        assert_eq!(bubble(square([500., 500.]), [240., 76.], INSIDE, &[], &[all], 4.), None);
+    }
+
+    #[test]
+    fn a_chat_is_whole_in_the_window_wherever_its_assistant_stands() {
+        for spot in [[1476., 744.], [8., 44.], [8., 840.], [1480., 44.], [740., 440.]] {
+            let one = square(spot);
+            let at = chat(one, [340., 420.], 280., INSIDE, &[], &FEET, 4.);
+            assert!(INSIDE.holds(&at) && !at.overlaps(&one), "{spot:?}: {at:?}");
+            assert_eq!([at.width, at.height], [340., 420.]);
+            assert!(at.free_of(&FEET), "{spot:?}");
+        }
+        // A small window: shorter before it covers its assistant.
+        let small = Rect { left: 8., top: 44., width: 624., height: 392. };
+        let one = square([510., 240.]);
+        let at = chat(one, [340., 420.], 280., small, &[], &[], 4.);
+        assert!(small.holds(&at) && !at.overlaps(&one), "{at:?}");
+        // In a row, in a small window: right over its own, not off beside the others.
+        let (one, row) = (square([776., 340.]), [square([656., 340.]), square([536., 340.])]);
+        let small = Rect { left: 8., top: 44., width: 884., height: 548. };
+        let at = chat(one, [340., 420.], 280., small, &row, &[], 4.);
+        assert_eq!(at, Rect { left: 548., top: 44., width: 340., height: 292. });
+        let tiny = Rect { left: 8., top: 44., width: 300., height: 200. };
+        assert_eq!(chat(one, [340., 420.], 280., tiny, &[], &[], 4.), tiny);
+    }
+
+    #[test]
+    fn chats_open_beside_each_other_and_beside_the_others() {
+        let row = seats(AREA, &FEET, SIDE, 8., 96.);
+        let assistants: Vec<Rect> = row[..3].iter().map(|at| square(*at)).collect();
+        let mut chats: Vec<Rect> = Vec::new();
+        for (index, one) in assistants.iter().enumerate() {
+            let others = assistants.iter().enumerate().filter(|(other, _)| *other != index).map(|(_, other)| *other);
+            let taken: Vec<Rect> = others.chain(chats.iter().copied()).collect();
+            chats.push(chat(*one, [340., 420.], 280., INSIDE, &taken, &FEET, 4.));
+        }
+        assert!(no_two_overlap(&chats), "{chats:?}");
+        assert!(chats.iter().all(|chat| chat.free_of(&assistants) && chat.free_of(&FEET)), "{chats:?}");
+    }
+}
