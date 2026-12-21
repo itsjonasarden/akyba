@@ -1195,16 +1195,7 @@ impl ConversationView {
             rows = rows.child(
                 // Plain rows, as the sidebar's lists are: the hover fill under the pointer, and the
                 // same fill on the one ↑ and ↓ are on. A long answer wraps.
-                chrome::list_item(("answer", index as u64), false)
-                    .text_color(theme::color(color::INK))
-                    .h_auto()
-                    .min_h(len(chrome::CONTROL_HEIGHT))
-                    .px(len(space::SPACE_3))
-                    .py(len(space::SPACE_1))
-                    .when(index == self.highlight, |row| {
-                        row.bg(theme::tone(tone::HOVER)).text_color(theme::color(color::INK))
-                    })
-                    .child(choice.label.clone())
+                answer_row(("answer", index as u64), choice.label.clone(), index == self.highlight)
                     .on_click(cx.listener(move |this, _, window, cx| this.answer(Some(&key), !saying_no, window, cx))),
             );
         }
@@ -1286,6 +1277,24 @@ impl ConversationView {
             action,
         )
     }
+}
+
+/// One answer in a question card, an agent's or an assistant's: a plain row across the card, as
+/// the sidebar's lists are, the hover fill under the pointer and the same fill on the one ↑ and ↓
+/// are on (`highlighted`). A long answer wraps.
+pub fn answer_row(
+    id: impl Into<gpui_kit::ElementId>,
+    label: impl Into<gpui_kit::SharedString>,
+    highlighted: bool,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    chrome::list_item(id, false)
+        .text_color(theme::color(color::INK))
+        .h_auto()
+        .min_h(len(chrome::CONTROL_HEIGHT))
+        .px(len(space::SPACE_3))
+        .py(len(space::SPACE_1))
+        .when(highlighted, |row| row.bg(theme::tone(tone::HOVER)).text_color(theme::color(color::INK)))
+        .child(label.into())
 }
 
 /// The message box's send button: faint until there's something to send.

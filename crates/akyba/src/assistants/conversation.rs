@@ -8,7 +8,7 @@ use akyba_core::agents::state::AgentState;
 use akyba_core::assistants::service::Act;
 use akyba_core::assistants::shape::{self, Shape};
 use akyba_core::assistants::thread::Message;
-use akyba_design::{color, icon, shadow, space, text};
+use akyba_design::{color, icon, shadow, space, text, tone};
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FollowMode, InteractiveElement as _, IntoElement, ListAlignment,
@@ -16,7 +16,7 @@ use gpui_kit::{
     div, list, prelude::FluentBuilder as _, px,
 };
 
-use crate::agents::conversation_view::{markdown, message_box, send_button, you_said};
+use crate::agents::conversation_view::{answer_row, markdown, message_box, send_button, you_said};
 use crate::chrome;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
@@ -381,29 +381,42 @@ impl Conversation {
     ) -> AnyElement {
         let editing = self.editing.as_ref().filter(|(card, _)| *card == id).map(|(_, field)| field.clone());
         let waiting = self.pressed.contains(&id);
+        // The answers as an agent's question card draws them: numbered rows to the card's edges, the
+        // first on the pressed fill, 4 under the last.
         let mut rows = div().flex().flex_col().pb(len(space::SPACE_1));
         if waiting {
             rows = rows.child(quiet(div().px(len(space::SPACE_3)).py(len(space::SPACE_2)).child("On its way…")));
         } else if editing.is_some() {
             rows = rows
                 .child(
-                    chrome::ask_answer(("assistant-send-edited", id), "Send as edited")
+                    answer_row(("assistant-send-edited", id), "1. Send as edited", true)
                         .on_click(cx.listener(move |this, _, window, cx| this.act(id, Act::Edit, window, cx))),
                 )
-                .child(chrome::ask_answer(("assistant-keep", id), "Cancel").on_click(cx.listener(|this, _, _, cx| {
-                    this.editing = None;
-                    cx.notify();
-                })));
+                .child(answer_row(("assistant-keep", id), "2. Cancel", false).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.editing = None;
+                        cx.notify();
+                    },
+                )));
         } else {
             for (index, (act, words)) in answers.into_iter().enumerate() {
                 rows = rows.child(
-                    chrome::ask_answer(("assistant-answer", id * 8 + index as u64), words)
-                        .on_click(cx.listener(move |this, _, window, cx| this.act(id, act, window, cx))),
+                    answer_row(
+                        ("assistant-answer", id * 8 + index as u64),
+                        format!("{}. {words}", index + 1),
+                        index == 0,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| this.act(id, act, window, cx))),
                 );
             }
         }
         let body = match editing {
-            Some(field) => div().p(len(space::SPACE_3)).child(chrome::text_area(&field, None)).into_any_element(),
+            Some(field) => div()
+                .px(len(space::SPACE_3))
+                .py(len(space::SPACE_2))
+                .bg(theme::tone(tone::WASH))
+                .child(chrome::text_area(&field, None))
+                .into_any_element(),
             None => card_body(body, code),
         };
         chrome::ringed_panel(chrome::glow_color(shadow::GLOW_NEEDS_YOU))
@@ -461,9 +474,11 @@ fn card_body(body: String, code: bool) -> AnyElement {
     if body.is_empty() {
         return div().into_any_element();
     }
+    // Set apart from the question over it and the answers under it: on the wash, padded as the rows.
     div()
         .px(len(space::SPACE_3))
         .py(len(space::SPACE_2))
+        .bg(theme::tone(tone::WASH))
         .text_scale(if code { text::META } else { text::BODY })
         .when(code, |body| body.font_family(akyba_design::font::MONO))
         .text_color(theme::color(color::INK_BODY))
