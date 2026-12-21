@@ -130,6 +130,7 @@
 //! - `AKYBA_MENU=new-agent|pane|repo|pr|comments|simulator|group|ungrouped` opens that button's menu (`pr` and `comments` on the
 //!   first pane with a pull request, or with review comments) after 2 seconds (`AKYBA_MENU_PICK=2`
 //!   picks its third line instead).
+//! - `AKYBA_GROUPS=Login,Docs` makes those groups in the repo showing, at the start.
 //! - `AKYBA_IN_FRONT=1` draws the window as the one in front, so the pane with the keyboard rings.
 //! - `AKYBA_STEPS="click 390,600 ;; wait 1 ;; shot /tmp/a.png"` does those one after the other, as many
 //!   pictures as asked for (see `run_steps`).
@@ -394,6 +395,7 @@ pub fn start(workspace: &Workspace, window: &mut Window, cx: &mut Context<Worksp
     if let Ok(which) = std::env::var("AKYBA_PALETTE") {
         open_palette(which, window, cx);
     }
+    groups_from_env(cx);
     rebind_from_env(workspace, cx);
     input_from_env(window, cx);
     run_command_from_env(window, cx);
@@ -530,6 +532,20 @@ fn maximize_from_env(window: &mut Window, cx: &mut Context<Workspace>) {
         })
         .detach();
     }
+}
+
+/// Makes made-up groups of the repo showing (`AKYBA_GROUPS=Login,Docs`), for a sidebar with groups
+/// and a group's ⋯.
+fn groups_from_env(cx: &mut Context<Workspace>) {
+    let Ok(names) = std::env::var("AKYBA_GROUPS") else { return };
+    cx.spawn(async move |workspace, cx| {
+        let _ = workspace.update(cx, |workspace, cx| {
+            for name in names.split(',').filter(|name| !name.is_empty()) {
+                workspace.new_group(name.to_owned(), cx);
+            }
+        });
+    })
+    .detach();
 }
 
 /// Opens the lineage graph once the folder's walk has found the dbt project.
