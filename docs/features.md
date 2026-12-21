@@ -191,11 +191,13 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   Personality is how much of its persona's character shows: Subtle, Balanced or Expressive, or My own,
   which turns that off and has it talk as you write under How it talks, or plainly when you write
   nothing. "Be less dramatic" in the conversation changes the level, with Undo. The character is in its words
-  only: not in what's urgent, what it may do, what it writes for others, or Akyba's own lines.
+  and in their form (one writes a tidy list, another three short sentences), and only there: not in what's urgent, what
+  it may do, what it writes for others, or Akyba's own lines. Something serious starts with the plain fact; one short
+  line of character may follow, except at Subtle or when someone is upset or came to harm.
   Under them: its agent and account; More has its model, the model that sorts what comes in, the Mac it
   runs on (moved to a linked Mac, it takes everything it knows along) and whether it asks once a week
   what to remember: at most five things it noticed in what you wrote to it and in what you did with its
-  replies and calls ("You made all 5 replies you changed shorter"), each with Remember and No. Nothing is kept until
+  replies and calls ("You made all 5 replies you changed shorter"), each with Remember, or Do it for a job, and No. Nothing is kept until
   you say so, what you said no to isn't asked again, and most weeks it asks nothing.
   Reminders are jobs too: "message me in one minute with a poem", "remind me to stretch every hour".
   Every assistant can set, list and cancel them, with no server:

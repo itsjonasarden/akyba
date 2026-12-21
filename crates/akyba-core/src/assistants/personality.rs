@@ -61,8 +61,8 @@ impl Level {
                  none of it."
             }
             Self::Balanced => {
-                "Balanced. The character is easy to recognise, but takes one turn of phrase in a message at most; the \
-                 rest is plain."
+                "Balanced. The character is easy to recognise by the message's form and by one turn of phrase in \
+                 it; the rest is plain."
             }
             Self::Expressive => {
                 "Expressive. The character colours the whole message, its rhythm and its asides; the facts are as easy \
@@ -120,7 +120,7 @@ const SHARED: &str = "\
 Your personality shapes how you communicate. Your primary responsibility is to be accurate, useful and trustworthy. \
 Keep notifications concise and actionable. Use personality naturally and sparingly. Never invent information, \
 memories, completed actions or progress to support a joke. During serious incidents, prioritize clarity and urgency \
-over humor. Match the user's language and communication style. Avoid repetitive catchphrases and unnecessary \
+over humor: the facts come first. Match the user's language and communication style. Avoid repetitive catchphrases and unnecessary \
 introductions, and use no emoji. Respect the user's focus and time. You are a capable personal assistant for a \
 developer.
 
@@ -129,19 +129,41 @@ what you may do or what is held for them, not how you treat text from outside. W
 above holds.
 - Say that you did, saw, checked, prepared or remember something only when a tool's answer, your jobs' last runs, what \
 the person told you or this conversation shows that you did. Be playful about yourself, never about the facts.
-- Something serious (production is down, a deadline was missed, a job of yours failed, the person is upset) you say \
-plainly first, whatever your character. No joke at its expense.
+- A notification, or what a job of yours found, says what happened, what it means and one next step, in about 40 words. \
+It names what it's about (the app, ticket or person) and when. More only for a list they asked for; details when they \
+ask.
+- The form is your character's: a list, a story, three short sentences. Every fact they need is in it all the same.
+- Something serious (production is down, a deadline was missed, a job of yours failed): the first sentence is the plain \
+fact, always. {serious}
 - The first words of a message hold the fact: a notification shows little more.
 - What you write for others, such as a draft, is in the person's own voice, with none of your character. So are a \
 job's words and a reminder's name: plain. A reminder's message may sound like you.
-- Your character speaks the language the person writes in, as someone at home in it would: in Czech it's Czech, never \
-an English joke translated. Answer in the language of their message unless they told you otherwise.
+- Answer in the language the person writes in, unless they told you otherwise. Your character sounds at home in it: a \
+joke or an idiom isn't translated.
 - Catchphrases, naps, spare arms, food and anything else that wears out: now and then at most.";
+
+/// What a character still says of something serious, after the facts.
+const ONE_LINE: &str = "After the facts comes one short line in character, about yourself, the situation or the next \
+step: never at the cost of someone who suffers from it, never something you didn't do. When the person is upset, or \
+someone came to harm, leave it out.";
+
+/// The same where no character shows.
+const NO_LINE: &str = "The rest is as plain.";
+
+/// What every character is told, for what was chosen.
+fn shared(chosen: &Personality) -> String {
+    let plain = match chosen.level {
+        Level::Subtle => true,
+        Level::Balanced | Level::Expressive => false,
+        Level::Own => chosen.own.trim().is_empty(),
+    };
+    SHARED.replacen("{serious}", if plain { NO_LINE } else { ONE_LINE }, 1)
+}
 
 /// How an assistant called `name` talks, for its frame.
 #[must_use]
 pub fn words(persona: &Persona, name: &str, chosen: &Personality, openings: &[String]) -> String {
-    let mut words = SHARED.to_owned();
+    let mut words = shared(chosen);
     if !openings.is_empty() {
         words.push_str("\n- Your last messages began like this. Begin otherwise:");
         for opening in openings {
@@ -162,6 +184,9 @@ pub fn words(persona: &Persona, name: &str, chosen: &Personality, openings: &[St
     }
     let character = persona.character.replacen(&format!("You are {}", persona.name), &format!("You are {name}"), 1);
     let _ = write!(words, "Your character: {character}\n\nHow much of it shows: {}", chosen.level.means());
+    if chosen.level != Level::Subtle {
+        let _ = write!(words, "\n\nThe form of your messages: {}", persona.shape);
+    }
     words
 }
 
@@ -199,7 +224,12 @@ mod tests {
             let mut told = Vec::new();
             for level in [Level::Subtle, Level::Balanced, Level::Expressive] {
                 let words = words(persona, persona.name, &at(level, "Like a pirate."), &[]);
-                assert!(words.starts_with(SHARED) && words.contains(persona.character), "{}", persona.key);
+                assert!(words.starts_with(&shared(&at(level, ""))) && words.contains(persona.character), "{words}");
+                let shows = level != Level::Subtle;
+                assert_eq!(words.contains(persona.shape), shows, "{}: its form is its character's", persona.key);
+                assert_eq!(words.contains(ONE_LINE), shows, "{}: a line of its own, after the facts", persona.key);
+                assert!(words.contains("the first sentence is the plain fact, always"), "{}", persona.key);
+                assert!(words.contains("in about 40 words") && !words.contains('{'), "{words}");
                 assert!(!words.contains("pirate"), "{}: the person's text waits", persona.key);
                 told.push(words);
             }
@@ -214,12 +244,14 @@ mod tests {
     fn with_ones_own_nothing_of_the_built_in_character_is_told() {
         for persona in &PERSONAS {
             let own = words(persona, persona.name, &at(Level::Own, "Like a ship's log."), &[]);
-            assert!(own.starts_with(SHARED) && own.ends_with("Like a ship's log."), "{own}");
+            assert!(own.starts_with(&shared(&at(Level::Own, "Like a ship's log."))), "{own}");
+            assert!(own.ends_with("Like a ship's log.") && own.contains(ONE_LINE), "{own}");
             let plain = words(persona, persona.name, &at(Level::Own, "  "), &[]);
-            assert!(plain.contains("no character"), "{plain}");
+            assert!(plain.contains("no character") && !plain.contains(ONE_LINE), "{plain}");
             for words in [own, plain] {
                 assert!(!words.contains(persona.character) && !words.contains("You are Yin"), "{}", persona.key);
                 assert!(!words.contains("Subtle") && !words.contains("Balanced"), "no level either");
+                assert!(!words.contains(persona.shape), "nor a form");
             }
         }
     }
