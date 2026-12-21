@@ -23,9 +23,30 @@ own (`cdsk`, say). Akyba types what it needs after it (a first message, `--resum
 | Status line                                  | Akyba's own, with its share    | Codex's own items                             | –                                      |
 | Teach the repository, what the agent is told | ✓                              | ✓                                             | its `AGENTS.md`                        |
 | Which prompt changed a file, in the review   | ✓                              | –                                             | –                                      |
+| The worktree it works in, for Follow         | ✓, its subagents' too          | ✓                                             | ✓ (from full paths, `cd` and `git -C`) |
 
 What each agent's own screens (menus, prompts, pickers) look like in a conversation, and how Akyba
 reads them: [What each agent can show](agent-screens.md).
+
+## Where an agent works
+
+A pane's folder is its shell's, and an agent that makes a git worktree and works there never changes
+it. So Akyba reads where the work is from the agent's own session file, as it grows, the same way for all
+three: the files it writes, its commits, and the folders its commands run in (`cd`, `git -C`, a build
+tool's `--dir`). Two pieces of work in a row in another worktree of the same repository move the pane
+there, a commit at once; looking around moves nothing. What each adds:
+
+- **Claude Code**: every line of its session says which folder it's in, so `cd` into a worktree
+  counts at once. Its subagents keep session files of their own: their worktrees don't move the
+  pane, but Clean up leaves them alone.
+- **Codex**: each command says its `workdir`, and each turn its folder. Akyba reads the
+  pane's own session only, so Clean up doesn't know the worktrees of its subagents.
+- **Antigravity**: its session doesn't say which folder it's in, so a path without its full folder is
+  taken from the pane's. Its subagents keep no session of their own, so Clean up doesn't know
+  their worktrees either.
+
+What no session says, Akyba can't know: a script that changes folder by itself, or a folder in a variable the
+command doesn't set.
 
 ## Claude Code
 

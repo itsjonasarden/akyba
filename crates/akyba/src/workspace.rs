@@ -86,6 +86,7 @@ mod sidebar_room;
 mod starting;
 mod tickets;
 mod titlebar;
+mod workplaces;
 mod worktrees;
 
 actions!(
@@ -232,6 +233,7 @@ pub struct PhonePane {
 }
 
 /// Where a pane's agent keeps its conversation: Claude Code's transcript, or Codex's session id.
+#[derive(Clone, PartialEq, Eq)]
 pub enum SessionFile {
     Claude(PathBuf),
     Codex(String),
@@ -640,10 +642,13 @@ pub struct Workspace {
     /// The sidebar's tree and changes, per repository or worktree it has shown, so switching back
     /// is instant and each keeps watching its folder.
     roots: HashMap<PathBuf, RootViews>,
-    /// The folder the sidebar shows: the project, or the focused pane's worktree.
+    /// The folder the sidebar shows: the project, or the checkout the focused pane's agent works in.
     root: PathBuf,
-    /// Whether the sidebar follows the focused pane's worktree.
+    /// Whether the sidebar follows the focused pane into the checkout its agent works in.
     follow_pane: bool,
+    /// Where each pane's work is: its folder's checkout, or the worktree its agent went to.
+    workplaces: HashMap<TabId, workplaces::Workplace>,
+    trails: Option<workplaces::Trails>,
     /// Open files, in the top panel: the showing repo's.
     editor: Entity<EditorView>,
     /// The other repos' open files, put aside with their grids.
@@ -1932,6 +1937,7 @@ impl Workspace {
                 cx.background_executor().timer(Duration::from_secs(60)).await;
                 if this
                     .update(cx, |this, cx| {
+                        this.look_again();
                         this.refresh_checkouts(cx);
                         this.refresh_spent(cx);
                     })
@@ -1942,6 +1948,7 @@ impl Workspace {
             }
         })
         .detach();
+        Self::follow_agents(window, cx);
         // Servers start and stop without telling anyone. Reading them runs `ps`, `lsof` and
         // `docker ps` (which wakes Docker's VM), so every ten seconds: current enough for a chip.
         cx.spawn(async move |this, cx| {
@@ -2052,6 +2059,8 @@ impl Workspace {
             root: project.clone(),
             // Off to begin with: the sidebar stays on the repo until you ask it to follow panes.
             follow_pane: false,
+            workplaces: HashMap::new(),
+            trails: Some(workplaces::Trails::default()),
             editor,
             editors: HashMap::new(),
             projects: vec![project.clone()],
@@ -2114,12 +2123,13 @@ impl Workspace {
         let files = cx.new(|cx| FilesView::new(root, cx));
         let changes = cx.new(|cx| ChangesView::new(root, cx));
         let files_events = {
-            let changes = changes.clone();
+            let (changes, folder) = (changes.clone(), root.to_owned());
             cx.subscribe_in(&files, window, move |this, _, event: &FilesEvent, window, cx| match event {
                 FilesEvent::Open(path) => this.open_file(path, window, cx),
                 FilesEvent::GitChanged => {
                     changes.update(cx, ChangesView::reload);
                     this.status_bar.update(cx, StatusBar::refresh);
+                    Self::read_branch(&folder, cx);
                 }
                 FilesEvent::Changed(paths) => {
                     // A file open in a repo out of sight is kept current too.
@@ -2130,6 +2140,7 @@ impl Workspace {
             })
         };
         let changes_events = Self::follow_changes(&changes, window, cx);
+        Self::read_branch(root, cx);
         // Whether there's a schema to draw is a walk of the folder: off the main thread.
         let folder = root.to_owned();
         cx.spawn(async move |this, cx| {
@@ -2156,7 +2167,7 @@ impl Workspace {
         RootViews {
             files,
             changes,
-            branch: git::branch(root),
+            branch: None,
             has_schema: false,
             dbt_project: None,
             _events: [files_events, changes_events],
@@ -2168,16 +2179,39 @@ impl Workspace {
         self.roots.get(&self.root).or_else(|| self.roots.get(&self.project)).expect("the project's views exist")
     }
 
-    /// Points the sidebar at the focused pane's worktree when following, else at the project.
+    /// Reads the branch checked out in `root` for the sidebar's header, off the main thread.
+    fn read_branch(root: &Path, cx: &mut Context<Self>) {
+        let root = root.to_owned();
+        cx.spawn(async move |this, cx| {
+            let folder = root.clone();
+            let branch = cx.background_spawn(async move { git::branch(&folder) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(views) = this.roots.get_mut(&root)
+                    && views.branch != branch
+                {
+                    views.branch = branch;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Turns the sidebar's following on or off, as its button does.
+    fn toggle_follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_pane = !self.follow_pane;
+        self.sync_root(window, cx);
+        cx.notify();
+    }
+
+    /// Points the sidebar at the checkout the focused pane's agent works in when following, else at
+    /// the project. A pane whose place isn't known yet comes here again once it's read.
     fn sync_root(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let pane_folder = self
-            .follow_pane
-            .then(|| self.layout.focused_tab().and_then(|tab| self.terminals.get(&tab)))
-            .flatten()
-            .map(|view| view.read(cx).cwd.clone());
-        let target =
-            pane_folder.map_or_else(|| self.project.clone(), |folder| git::toplevel(&folder).unwrap_or(folder));
-        if let Some(owner) = self.project_of(&target) {
+        let tab = self.layout.focused_tab().filter(|_| self.follow_pane);
+        let target = tab.map_or_else(|| self.project.clone(), |tab| self.checkout_shown(tab, cx));
+        let repo = tab.and_then(|tab| self.workplace(tab, cx)).and_then(|place| place.repo.clone());
+        let owner = self.projects.iter().find(|project| target.starts_with(project) || repo.as_ref() == Some(*project));
+        if let Some(owner) = owner.cloned() {
             self.project = owner;
         }
         if target == self.root {
@@ -2190,6 +2224,7 @@ impl Workspace {
         self.root = target;
         let root = self.root.clone();
         self.status_bar.update(cx, |bar, cx| bar.set_root(&root, cx));
+        Self::read_branch(&root, cx);
         cx.notify();
     }
 
@@ -2261,16 +2296,6 @@ impl Workspace {
     /// The selected repo.
     pub fn project_path(&self) -> &Path {
         &self.project
-    }
-
-    /// The repo of this window that `folder` belongs to: the repo itself, a folder inside it, or
-    /// one of its worktrees.
-    fn project_of(&self, folder: &Path) -> Option<PathBuf> {
-        if let Some(project) = self.projects.iter().find(|project| folder.starts_with(project)) {
-            return Some(project.clone());
-        }
-        let main = git::main_worktree(folder)?;
-        self.projects.iter().find(|project| **project == main).cloned()
     }
 
     /// Shows `project` in the sidebar and makes it where new tabs open. Choosing a repo by hand

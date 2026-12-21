@@ -194,7 +194,8 @@ asking for permission any more.").
 | `{"type":"resolve_conflicts","pane"}`   | `failed` only when it can't |
 
 `scope` is `uncommitted` (the default) or `branch` (everything since the branch left its base), the
-Changes tab's two views. Both are read from the pane's own folder.
+Changes tab's two views. Both are read from the checkout the pane's agent works in:
+its folder's, or the worktree the agent went to.
 
 ```json
 {

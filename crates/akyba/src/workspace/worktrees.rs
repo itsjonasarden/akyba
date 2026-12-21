@@ -125,7 +125,7 @@ impl Workspace {
         self.checkouts
             .get(&tab)
             .map(|checkout| checkout.root.clone())
-            .or_else(|| self.terminals.get(&tab).and_then(|view| git::toplevel(&view.read(cx).cwd)))
+            .or_else(|| self.workplace(tab, cx).map(|place| place.checkout.clone()))
             .unwrap_or_else(|| self.project.clone())
     }
 
@@ -191,14 +191,14 @@ impl Workspace {
     /// Lists the selected repo's worktrees, to see what's finished and remove it.
     pub(super) fn show_worktrees(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let repo = git::main_worktree(&self.project).unwrap_or_else(|| self.project.clone());
-        let pane_folders = self.terminals.values().map(|view| view.read(cx).cwd.clone()).collect();
+        let pane_folders = self.pane_folders(cx);
         crate::git::worktrees_view::open(cx.weak_entity(), repo, pane_folders, window, cx);
     }
 
     /// Opens Clean up worktrees for this repository: the finished ones, to remove together.
     pub fn clean_up_worktrees(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let repo = git::main_worktree(&self.project).unwrap_or_else(|| self.project.clone());
-        let pane_folders = self.terminals.values().map(|view| view.read(cx).cwd.clone()).collect();
+        let pane_folders = self.pane_folders(cx);
         crate::git::cleanup_view::open(cx.weak_entity(), repo, pane_folders, window, cx);
     }
 
@@ -236,7 +236,7 @@ impl Workspace {
                 let names = [self.names.get(tab), self.session_names.get(tab), view.title.as_ref()];
                 TabSources {
                     tab: *tab,
-                    dir: view.cwd.clone(),
+                    dir: self.work_folder(*tab, cx).unwrap_or_else(|| view.cwd.clone()),
                     link: view.pull_request_link.clone(),
                     ticket: names.into_iter().flatten().find_map(|name| pull_request::ticket_in(name)),
                     number: names.into_iter().flatten().find_map(|name| pull_request::number_in(name)),

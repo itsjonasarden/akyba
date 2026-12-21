@@ -26,8 +26,8 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The sidebar's header: the folder it shows (the selected repo, or a ticket's worktree when
-    /// following a pane in one), and the follow switch.
+    /// The sidebar's header: the folder it shows (the selected repo, or, when following, the
+    /// checkout the focused pane's agent works in), and the follow switch.
     pub(super) fn render_sidebar_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let short = match home.as_deref().and_then(|home| self.root.strip_prefix(home).ok()) {
@@ -46,11 +46,7 @@ impl Workspace {
         let follow = chrome::icon_button("follow-pane", if self.follow_pane { "locate-fixed" } else { "locate" }, true)
             .when(self.follow_pane, |button| button.bg(theme::fill_pressed()))
             .tooltip(chrome::tip("Follow the focused terminal: the sidebar shows the folder it works in"))
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.follow_pane = !this.follow_pane;
-                this.sync_root(window, cx);
-                cx.notify();
-            }));
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_follow(window, cx)));
         // The database diagram, when this folder describes a database.
         let schema = self.roots.get(&self.root).is_some_and(|views| views.has_schema).then(|| {
             chrome::icon_button("show-schema", "database", true)

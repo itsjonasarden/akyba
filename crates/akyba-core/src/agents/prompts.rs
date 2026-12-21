@@ -18,7 +18,7 @@ pub struct Asked {
 }
 
 /// The tools that write files, and so make changes a review shows.
-const WRITERS: [&str; 4] = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
+pub(crate) const WRITERS: [&str; 4] = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
 
 /// Where Claude Code keeps the transcripts of sessions started in `checkout`:
 /// `~/.claude/projects/<the path with every other character a dash>`.

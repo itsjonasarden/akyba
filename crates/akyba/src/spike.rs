@@ -1050,7 +1050,7 @@ pub fn window_size() -> gpui_kit::Size<gpui_kit::Pixels> {
 /// `press 390,600` and `release 390,600` (a drag, with `pull 390,700` between), `scroll 390,600 0,-300`,
 /// `key cmd-shift-p`, `type fix login`, `run History` (a palette command), `drop 390,600 /tmp/a|/tmp/b` (files
 /// from Finder), `clip text hello` (see `step_clipboard`), `lines-off` (prints the menu bar's lines that are
-/// off), `notified asst-1` (a click on that assistant's notification), `close-window` and `dock-quit` (what macOS does), `shot /tmp/a.png`, `quit`.
+/// off), `sidebar` (prints what the sidebar shows), `notified asst-1` (a click on that assistant's notification), `close-window` and `dock-quit` (what macOS does), `shot /tmp/a.png`, `quit`.
 fn run_steps(window: &mut Window, cx: &mut gpui_kit::App) {
     let Ok(steps) = std::env::var("AKYBA_STEPS") else { return };
     let handle = window.window_handle();
@@ -1228,6 +1228,7 @@ fn one_step(what: &str, rest: &str, window: &mut Window, cx: &mut gpui_kit::App)
             }
         }
         "lines-off" => step_lines_off(window, cx),
+        "sidebar" => step_sidebar(cx),
         "clip" => step_clipboard(first, second, cx),
         "notified" => step_notified(first, cx),
         "shot" => step_shot(rest, window, cx),
@@ -1239,6 +1240,13 @@ fn one_step(what: &str, rest: &str, window: &mut Window, cx: &mut gpui_kit::App)
 fn step_notified(id: &str, cx: &mut gpui_kit::App) {
     let id = id.to_owned();
     cx.defer(move |cx| crate::assistants::open_clicked(&id, cx));
+}
+
+/// Prints what each window's sidebar shows.
+fn step_sidebar(cx: &gpui_kit::App) {
+    for (_, workspace) in crate::workspace::all() {
+        eprintln!("{}", workspace.read(cx).spike_sidebar(cx));
+    }
 }
 
 /// What macOS itself does to close a window (its red button) or to quit (Quit in the Dock). Nothing

@@ -385,9 +385,10 @@ impl Workspace {
     /// message as its first. The pane comes to the front, so you see it land.
     pub fn send_to_agent(&mut self, checkout: &Path, message: &str, window: &mut Window, cx: &mut Context<Self>) {
         let checkout = checkout.canonicalize().unwrap_or_else(|_| checkout.to_owned());
-        let works_there = |view: &Entity<TerminalView>, cx: &gpui_kit::App| {
+        // In the pane's own folder, or in the worktree its agent went to.
+        let works_there = |tab: TabId, view: &Entity<TerminalView>, cx: &gpui_kit::App| {
             let cwd = view.read(cx).cwd.canonicalize().unwrap_or_else(|_| view.read(cx).cwd.clone());
-            cwd.starts_with(&checkout)
+            cwd.starts_with(&checkout) || self.workplace(tab, cx).is_some_and(|place| place.checkout == checkout)
         };
         let runs_an_agent = |view: &Entity<TerminalView>, cx: &gpui_kit::App| {
             view.read(cx).foreground_pid().and_then(process_name).is_some_and(|name| AGENTS.contains(&name.as_str()))
@@ -395,7 +396,9 @@ impl Workspace {
         let agents: Vec<TabId> = self
             .all_tabs()
             .into_iter()
-            .filter(|tab| self.terminals.get(tab).is_some_and(|view| works_there(view, cx) && runs_an_agent(view, cx)))
+            .filter(|tab| {
+                self.terminals.get(tab).is_some_and(|view| works_there(*tab, view, cx) && runs_an_agent(view, cx))
+            })
             .collect();
         let target = self.layout.focused_tab().filter(|tab| agents.contains(tab)).or_else(|| agents.first().copied());
         if let Some(tab) = target {

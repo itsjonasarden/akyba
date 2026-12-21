@@ -128,15 +128,19 @@ impl Workspace {
     }
 
     /// Every pane in this window, repo by repo in the sidebar's order.
-    /// What a phone reads about a pane besides its terminal: its folder, and its agent's session.
+    /// What a phone reads about a pane besides its terminal: the folder its work is in (the worktree
+    /// its agent went to, as Follow shows it), and its agent's session.
     pub fn phone_reading(&self, tab: TabId, cx: &gpui_kit::App) -> (Option<PathBuf>, Option<SessionFile>) {
-        let folder = self.terminals.get(&tab).map(|view| view.read(cx).cwd.clone());
-        let session = match self.sessions.get(&tab) {
+        (self.work_folder(tab, cx), self.session_file(tab))
+    }
+
+    /// Where a pane's agent keeps its session.
+    pub(super) fn session_file(&self, tab: TabId) -> Option<SessionFile> {
+        match self.sessions.get(&tab) {
             Some((Agent::Codex, id)) => Some(SessionFile::Codex(id.clone())),
             Some((Agent::Antigravity, _)) => self.transcripts.get(&tab).cloned().map(SessionFile::Antigravity),
             _ => self.transcripts.get(&tab).cloned().map(SessionFile::Claude),
-        };
-        (folder, session)
+        }
     }
 
     /// The panes drawn on screen now, which the person sees while they're at the Mac: none while a
@@ -231,7 +235,7 @@ impl Workspace {
                 failed
             }
             PhoneAction::ResolveConflicts(message) => {
-                let Some(folder) = self.terminals.get(&tab).map(|view| view.read(cx).cwd.clone()) else { return false };
+                let Some(folder) = self.work_folder(tab, cx) else { return false };
                 self.send_to_agent(&folder, &message, window, cx);
                 true
             }

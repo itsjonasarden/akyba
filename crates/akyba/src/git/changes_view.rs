@@ -106,6 +106,11 @@ pub struct ChangesView {
 impl EventEmitter<ChangesEvent> for ChangesView {}
 
 impl ChangesView {
+    /// The changed files listed, by path (for spikes).
+    pub fn paths(&self) -> Vec<String> {
+        self.files.iter().map(|file| file.path().to_string()).collect()
+    }
+
     pub fn repo(&self) -> &Path {
         &self.repo
     }

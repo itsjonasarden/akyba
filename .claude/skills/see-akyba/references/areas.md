@@ -14,6 +14,7 @@ the header is right, and this page is fixed in the same commit.
 | The editor                    | `AKYBA_OPEN_FILE=<path in the demo project>`                                                                    |
 | Changes and review            | `AKYBA_REVIEW=1`, with `AKYBA_REVIEW_COMMENT`, `_PICK`, `_MENU`, `_SELECT`                                      |
 | The sidebar                   | `AKYBA_SIDEBAR_TAB=changes`, `AKYBA_PICK=a,b`, `AKYBA_PICK_MENU=1`, `AKYBA_REPO_MENU=1`                         |
+| Follow, into a worktree       | `AKYBA_FAKE_CONVERSATION` with sessions that work in one; `AKYBA_STEPS`' `sidebar` prints it                    |
 | Several repos                 | `AKYBA_MORE_REPOS=$home/akyba-phone:$home/akyba-site AKYBA_SHOW_REPO=akyba-site`                                |
 | Pull requests                 | `AKYBA_FAKE_PULL_REQUESTS=1 AKYBA_PULL_REQUESTS_OPEN=1`, `AKYBA_PR_MENU=<number>`                               |
 | History                       | `AKYBA_HISTORY=1`                                                                                               |

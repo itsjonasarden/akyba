@@ -706,7 +706,7 @@ fn claude_more(
 }
 
 /// What a Codex shell call runs: the script `bash -lc` is given, or the words joined.
-fn codex_command(command: &Value) -> Option<String> {
+pub(crate) fn codex_command(command: &Value) -> Option<String> {
     let words: Vec<&str> = command.as_array()?.iter().filter_map(Value::as_str).collect();
     match words.as_slice() {
         [_, flag, script] if flag.starts_with('-') && flag.contains('c') => Some((*script).to_owned()),
@@ -813,11 +813,19 @@ pub fn codex_with_model(lines: impl Iterator<Item = String>) -> (Vec<Turn>, Opti
     (turns, reading.model)
 }
 
+/// A tool a Codex code cell calls, with its arguments as far as they're plain string literals.
+pub(crate) struct CellCall {
+    pub name: String,
+    pub command: Option<String>,
+    /// Where the command runs, when it's not the session's folder.
+    pub workdir: Option<String>,
+    pub patch: Option<String>,
+}
+
 /// The tools a Codex code cell calls (`exec`, where Codex writes a little JavaScript that calls
-/// `tools.exec_command({cmd: "…"})` and `tools.apply_patch("…")`), in order: each tool's name, its
-/// command and its patch, as far as they're plain string literals. Code that calls no tool (Codex
-/// looking at its own tools) gives none.
-fn exec_cell_calls(code: &str) -> Vec<(String, Option<String>, Option<String>)> {
+/// `tools.exec_command({cmd: "…"})` and `tools.apply_patch("…")`), in order.
+/// Code that calls no tool (Codex looking at its own tools) gives none.
+pub(crate) fn exec_cell_calls(code: &str) -> Vec<CellCall> {
     let mut found = Vec::new();
     let mut rest = code;
     while let Some(at) = rest.find("tools.") {
@@ -826,19 +834,23 @@ fn exec_cell_calls(code: &str) -> Vec<(String, Option<String>, Option<String>)> 
         let after = rest[name.len()..].trim_start();
         let Some(arguments) = after.strip_prefix('(') else { continue };
         let arguments = arguments.trim_start();
-        let (command, patch) = if arguments.starts_with('{') {
-            let command = arguments
-                .find("cmd")
-                .map(|at| arguments[at + 3..].trim_start())
-                .and_then(|value| value.strip_prefix(':'))
-                .and_then(|value| js_string(value.trim_start()));
-            (command, None)
+        found.push(if arguments.starts_with('{') {
+            let (command, workdir) = (js_field(arguments, "cmd"), js_field(arguments, "workdir"));
+            CellCall { name, command, workdir, patch: None }
         } else {
-            (None, js_string(arguments))
-        };
-        found.push((name, command, patch));
+            CellCall { name, command: None, workdir: None, patch: js_string(arguments) }
+        });
     }
     found
+}
+
+/// The string a call's object gives `key` (`{cmd:"…"}`, `{"cmd": "…"}`), in this call alone.
+fn js_field(arguments: &str, key: &str) -> Option<String> {
+    let own = arguments.split("tools.").next().unwrap_or(arguments);
+    own.match_indices(key).find_map(|(at, _)| {
+        let value = own[at + key.len()..].trim_start_matches(['"', '\'']).trim_start().strip_prefix(':')?;
+        js_string(value.trim_start())
+    })
 }
 
 /// The JavaScript string literal `text` starts with ("…", '…' or `…`), its escapes read.
@@ -938,11 +950,13 @@ fn codex_more(
                 push_call(id, codex_call(name, &arguments, None), turns);
             }
             Some("custom_tool_call") if field("name") == Some("exec") => {
-                for (index, (name, command, patch)) in
-                    exec_cell_calls(field("input").unwrap_or_default()).into_iter().enumerate()
-                {
-                    let arguments = command.map_or(Value::Null, |command| serde_json::json!({ "cmd": command }));
-                    push_call(format!("{id}-{index}"), codex_call(&name, &arguments, patch.as_deref()), turns);
+                for (index, cell) in exec_cell_calls(field("input").unwrap_or_default()).into_iter().enumerate() {
+                    let arguments = cell.command.map_or(Value::Null, |command| serde_json::json!({ "cmd": command }));
+                    push_call(
+                        format!("{id}-{index}"),
+                        codex_call(&cell.name, &arguments, cell.patch.as_deref()),
+                        turns,
+                    );
                 }
             }
             Some("custom_tool_call") => {
@@ -979,7 +993,7 @@ fn codex_more(
 
 /// An Antigravity tool call's argument: Antigravity writes each one as JSON (`"\"ls src\""`), so
 /// the string inside, else the value as it is.
-fn antigravity_argument(arguments: &Value, name: &str) -> Option<String> {
+pub(crate) fn antigravity_argument(arguments: &Value, name: &str) -> Option<String> {
     let value = arguments.get(name)?.as_str()?;
     Some(serde_json::from_str::<String>(value).unwrap_or_else(|_| value.to_owned()))
 }

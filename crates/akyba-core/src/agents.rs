@@ -24,6 +24,7 @@ pub mod session_usage;
 pub mod state;
 pub mod usage;
 pub mod waiting;
+pub mod workplace;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

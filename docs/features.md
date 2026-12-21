@@ -342,8 +342,12 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - The sidebar's header names the repository and, under it, its branch; the name's tooltip says
   where it is and its dev server ports. Its ⋯ copies the path or shows it in Finder (also in the
   menu bar's Repository menu).
-- Turn on Follow (the target beside the repository's name), and the sidebar follows the focused pane into
-  its worktree.
+- Turn on Follow (the target beside the repository's name), and the sidebar shows the checkout the focused pane
+  works in: its files, changes and branch. When its agent makes a worktree and works there, the sidebar goes along
+  within a second or two, for Claude Code, Codex and Antigravity alike, and so do the pane's branch and pull request, Undo,
+  Overlaps and what the iPhone shows as its changes. Writing files, running commands and committing in a worktree
+  count; reading in one, or a single file written there, doesn't. When the worktree is removed, or the agent quits, the sidebar
+  is back at the pane's own folder.
 
 ## Worktrees
 
@@ -357,7 +361,7 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
 - **Clean up worktrees** (the repository's right-click menu, and Repository in the menu bar): only
   the finished worktrees, each with its branch, pull request and last change, all ticked. "Remove N
   worktrees" asks first, then removes the ticked ones with their merged branches. One with
-  uncommitted work, a pane open or a program running in it is never listed.
+  uncommitted work, a pane open, an agent (or its subagent) at work or a program running in it is never listed.
 - Worktrees share the main checkout's `.env` files: each one's is a link to main's, so a value added
   in any worktree is in all of them. `CLAUDE.local.md` and `.claude/settings.local.json` are shared
   the same way. A worktree's own, different file is left alone.

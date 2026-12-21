@@ -75,10 +75,11 @@ impl Workspace {
             return;
         }
         let checkout = if starts {
-            self.checkouts
-                .get(&tab)
-                .map(|checkout| checkout.root.clone())
-                .or_else(|| self.terminals.get(&tab).and_then(|view| git::toplevel(&view.read(cx).cwd)))
+            // Outside a repository there's nothing to put back from.
+            self.workplace(tab, cx)
+                .filter(|place| place.repo.is_some())
+                .map(|place| place.checkout.clone())
+                .or_else(|| self.checkouts.get(&tab).map(|checkout| checkout.root.clone()))
         } else {
             self.turns.get(&tab).map(|turn| turn.checkout.clone())
         };
@@ -627,6 +628,7 @@ impl Workspace {
                 if self.layout.focused_tab() == Some(tab) {
                     self.sync_root(window, cx);
                 }
+                self.refresh_workplaces(window, cx);
                 self.refresh_checkouts(cx);
                 self.save_session(cx);
             }
@@ -781,6 +783,7 @@ impl Workspace {
         self.unseen.remove(&tab);
         self.names.remove(&tab);
         self.checkouts.remove(&tab);
+        self.workplaces.remove(&tab);
         // What the tab's agent was goes with it: a closed pane's session is no longer open in a
         // pane (Search sessions offers to resume it), and its waits, servers and links are over.
         self.sessions.remove(&tab);

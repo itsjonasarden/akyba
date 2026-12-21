@@ -310,6 +310,19 @@ impl Workspace {
         }
     }
 
+    /// For a spike (the `sidebar` step): the folder the sidebar shows, its header's branch, whether
+    /// it follows, and the files Changes lists.
+    pub fn spike_sidebar(&self, cx: &gpui_kit::App) -> String {
+        let views = self.current_root();
+        format!(
+            "sidebar: {} on {}, follow {}, changes: {}",
+            self.root.file_name().map(|name| name.to_string_lossy()).unwrap_or_default(),
+            views.branch.as_deref().unwrap_or("no branch"),
+            if self.follow_pane { "on" } else { "off" },
+            views.changes.read(cx).paths().join(" "),
+        )
+    }
+
     /// For a spike: draws marks (`tap:x,y;swipe:x,y,x2,y2`) on the simulator shown, as an
     /// agent's touches would.
     pub fn spike_marks(&mut self, marks: &str, cx: &mut Context<Self>) {

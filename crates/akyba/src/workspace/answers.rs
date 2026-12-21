@@ -215,9 +215,8 @@ impl Workspace {
     /// Where a tab works, for lists: its folder, and its branch when known.
     pub(super) fn place(&self, tab: TabId, cx: &gpui_kit::App) -> String {
         let folder = self
-            .terminals
-            .get(&tab)
-            .and_then(|view| view.read(cx).cwd.file_name().map(|name| name.to_string_lossy().into_owned()))
+            .work_folder(tab, cx)
+            .and_then(|folder| folder.file_name().map(|name| name.to_string_lossy().into_owned()))
             .unwrap_or_default();
         match self.checkouts.get(&tab) {
             Some(checkout) => format!("{folder} · {}", checkout.branch),

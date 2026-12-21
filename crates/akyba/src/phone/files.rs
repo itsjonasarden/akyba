@@ -38,7 +38,8 @@ pub fn root_of(root: &str, cx: &App) -> Option<PathBuf> {
         workspace
             .phone_panes(cx)
             .into_iter()
-            .filter_map(|pane| workspace.phone_reading(pane.tab, cx).0)
+            .flat_map(|pane| [Some(pane.view.read(cx).cwd.clone()), workspace.phone_reading(pane.tab, cx).0])
+            .flatten()
             .find(|folder| folder == asked)
     })
 }
