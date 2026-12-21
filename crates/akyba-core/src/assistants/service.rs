@@ -43,7 +43,7 @@ pub struct Setup {
     /// Akyba's MCP server and the socket its calls come back on; without them, turns have no tools.
     pub gateway: Option<(PathBuf, PathBuf)>,
     /// Whether Akyba's server may be put in Antigravity's own list: only an installed Akyba does,
-    /// so a build from source never writes its own path into the person's setup.
+    /// so neither a build from source nor Akyba Test writes its own path into the person's setup.
     pub antigravity_entry: bool,
 }
 
@@ -845,7 +845,7 @@ impl Service {
             Agent::Claude => {}
             Agent::Codex => {
                 if let Some(codex_home) = account_home.map(Path::to_owned).or_else(|| Agent::Codex.home()) {
-                    let profile = codex_home.join(format!("{}.config.toml", engine::CODEX_PROFILE));
+                    let profile = codex_home.join(format!("{}.config.toml", engine::codex_profile_name()));
                     invocation.files.push((profile, engine::codex_profile(program)));
                 }
             }

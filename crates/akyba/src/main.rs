@@ -18,6 +18,7 @@ mod workspace;
 
 use std::borrow::Cow;
 
+use akyba_core::channel::Channel;
 use gpui_kit::{
     App, AppContext as _, Bounds, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowBackgroundAppearance,
     WindowBounds, WindowOptions, actions, point, px, size,
@@ -123,14 +124,16 @@ fn terminal_menu() -> Menu {
 // One list, read top to bottom as the menu bar shows it: split, it would be harder to follow.
 #[allow(clippy::too_many_lines)]
 pub fn menus() -> Vec<Menu> {
+    let app = Channel::current().name();
+    let updates =
+        || shell::updates::offered().then(|| MenuItem::action("Check for Updates…", CheckForUpdates)).into_iter();
     vec![
-        Menu::new("Akyba").items([
-            MenuItem::action("Check for Updates…", CheckForUpdates),
+        Menu::new(app).items(updates().chain([
             MenuItem::action("Settings…", OpenSettings),
             MenuItem::action("Devices…", ShowDevices),
             MenuItem::separator(),
-            MenuItem::action("Quit Akyba", Quit),
-        ]),
+            MenuItem::action(format!("Quit {app}"), Quit),
+        ])),
         Menu::new("File").items([
             MenuItem::action("New File…", akyba_files::NewFile),
             MenuItem::action("New Folder…", akyba_files::NewFolder),
@@ -212,21 +215,28 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("Copy", Copy),
             MenuItem::action("Paste", Paste),
         ]),
-        Menu::new("Help").items([
-            MenuItem::action("Take the Tour", shell::help::TakeTour),
-            MenuItem::action("Getting Started", shell::help::GettingStarted),
-            MenuItem::action("Keyboard Shortcuts", shell::help::ShowShortcuts),
-            MenuItem::separator(),
-            MenuItem::action("What's New in This Version", shell::help::ShowWhatsNew),
-            MenuItem::action("Check for Updates…", CheckForUpdates),
-            MenuItem::separator(),
-            MenuItem::action("Documentation", shell::help::OpenDocs),
-            MenuItem::action("Report a Problem…", shell::help::ReportProblem),
-        ]),
+        Menu::new("Help").items(
+            [
+                MenuItem::action("Take the Tour", shell::help::TakeTour),
+                MenuItem::action("Getting Started", shell::help::GettingStarted),
+                MenuItem::action("Keyboard Shortcuts", shell::help::ShowShortcuts),
+                MenuItem::separator(),
+                MenuItem::action("What's New in This Version", shell::help::ShowWhatsNew),
+            ]
+            .into_iter()
+            .chain(updates())
+            .chain([
+                MenuItem::separator(),
+                MenuItem::action("Documentation", shell::help::OpenDocs),
+                MenuItem::action("Report a Problem…", shell::help::ReportProblem),
+            ]),
+        ),
     ]
 }
 
 fn main() {
+    // Read from the bundle before anything uses a folder or a port that depends on it.
+    let _ = Channel::current();
     // Claude Code runs Akyba for its status line: print it and go, without a window.
     if std::env::args().nth(1).as_deref() == Some(agents::status_line::ARGUMENT) {
         agents::status_line::print();
@@ -344,7 +354,7 @@ fn main() {
 fn open_main_window(project: Option<std::path::PathBuf>, cx: &mut App) {
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
-            title: Some("Akyba".into()),
+            title: Some(Channel::current().name().into()),
             appears_transparent: true,
             // Centred in the title bar, as far in from the side as from the top.
             traffic_light_position: Some(point(px(14.), px(13.))),

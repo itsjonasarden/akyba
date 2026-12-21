@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use akyba_core::agents::{self, Agent, Found};
+use akyba_core::channel::Channel;
 use gpui_kit::{App, AppContext as _, Global};
 
 use crate::settings;
@@ -102,8 +103,13 @@ const ANTIGRAVITY_SERVER: &str = "akyba-simulator";
 
 /// Puts Akyba's simulator tools in the person's own Antigravity setup, or takes them out, off the
 /// main thread. Only an installed Akyba (Akyba.app) does: a build from source never writes its own
-/// path into the person's setup. The first time it adds them, it says so in the pane in front.
+/// path into the person's setup. Nor does Akyba Test: Antigravity has one list, and the released
+/// app's entry serves both, finding the pane it runs in by its environment. The first time it adds
+/// them, it says so in the pane in front.
 pub fn set_antigravity_tools(on: bool, cx: &mut App) {
+    if Channel::current().is_test() {
+        return;
+    }
     let Some(mcp) =
         crate::machines::simulator::mcp_path().filter(|path| path.to_string_lossy().contains(".app/Contents/MacOS/"))
     else {
@@ -162,7 +168,7 @@ fn sync_antigravity_tools(on: bool, mcp: &std::path::Path, path: &str) -> Result
     Ok(false)
 }
 
-/// Writes Akyba's Codex profile (`$CODEX_HOME/akyba.config.toml`) when it isn't as it should be:
+/// Writes Akyba's Codex profile (`$CODEX_HOME/akyba.config.toml`, Akyba Test's `akyba-test`) when it isn't as it should be:
 /// Codex's notifications to the terminal, and Akyba's `codex-notify` as each turn ends, unless the
 /// person runs a `notify` of their own, which stays theirs. Says whether the profile is there.
 pub fn install_codex_profile() -> bool {
@@ -171,7 +177,7 @@ pub fn install_codex_profile() -> bool {
         .is_ok_and(|config| config.lines().any(|line| line.trim_start().starts_with("notify")));
     let script = crate::workspace::plugin_dir().map(|dir| dir.join("bin/codex-notify"));
     let notify = script.filter(|_| !own_notify).map(|script| script.to_string_lossy().into_owned());
-    let file = home.join(format!("{}.config.toml", agents::CODEX_PROFILE));
+    let file = home.join(format!("{}.config.toml", agents::codex_profile_name(Channel::current())));
     let now = std::fs::read_to_string(&file).unwrap_or_default();
     let text = agents::codex_profile(&now, notify.as_deref(), settings::load().codex_status_line);
     let mcp = crate::machines::simulator::mcp_path().map(|path| path.to_string_lossy().into_owned());

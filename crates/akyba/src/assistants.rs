@@ -65,7 +65,11 @@ pub fn start(cx: &mut App) {
     let Some(data_dir) = crate::settings::data_dir() else { return };
     let path_env = crate::editor::lsp::login_path();
     // In the temporary folder: a Unix socket's path is short, and a test's data folder may not be.
-    let socket = std::env::temp_dir().join(format!("akyba-assistants-{}.sock", std::process::id()));
+    let socket = std::env::temp_dir().join(format!(
+        "{}-assistants-{}.sock",
+        akyba_core::channel::Channel::current().slug(),
+        std::process::id()
+    ));
     let (bridge, calls) = match Bridge::start(&socket) {
         Ok((bridge, calls)) => (Some(bridge), Some(calls)),
         Err(error) => {
@@ -74,7 +78,10 @@ pub fn start(cx: &mut App) {
         }
     };
     let program = crate::machines::simulator::mcp_path();
-    let installed = program.as_ref().is_some_and(|path| path.to_string_lossy().contains(".app/Contents/MacOS/"));
+    // Antigravity's one list has the released app's entry, which serves Akyba Test's runs too.
+    let channel = akyba_core::channel::Channel::current();
+    let installed = !channel.is_test()
+        && program.as_ref().is_some_and(|path| path.to_string_lossy().contains(".app/Contents/MacOS/"));
     let (connect_path, vault) = (path_env.clone(), Vault::of(&data_dir));
     let pool = Arc::new(Pool::new(Vec::new(), Box::new(move |server: &Server| connect(server, &connect_path, &vault))));
     let setup = Setup {

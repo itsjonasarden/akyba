@@ -14,6 +14,12 @@ pub struct Snapshot {
     pub tree: String,
 }
 
+/// The ref that keeps the snapshot called `name`. Akyba Test has its own: panes are numbered in each
+/// app, so in one checkout both would write the same turn's.
+pub(crate) fn kept_as(name: &str) -> String {
+    format!("refs/{}/{name}", crate::channel::Channel::current().slug())
+}
+
 /// Saves `checkout`'s files (tracked, changed and new; not what git ignores) and keeps them under
 /// `name`, a ref of Akyba's (`refs/akyba/<name>`), so git doesn't drop them.
 pub fn take(checkout: &Path, name: &str) -> Result<Snapshot, String> {
@@ -31,7 +37,7 @@ pub fn take(checkout: &Path, name: &str) -> Result<Snapshot, String> {
     let tree = tree.ok_or("git can't save the files")?;
     let commit = git(checkout, &["commit-tree", &tree, "-p", &head, "-m", "Files as they were, saved by Akyba"])
         .ok_or("git can't keep the saved files")?;
-    git(checkout, &["update-ref", &format!("refs/akyba/{name}"), &commit]).ok_or("git can't keep the saved files")?;
+    git(checkout, &["update-ref", &kept_as(name), &commit]).ok_or("git can't keep the saved files")?;
     Ok(Snapshot { commit, tree })
 }
 

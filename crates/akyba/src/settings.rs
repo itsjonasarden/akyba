@@ -8,6 +8,7 @@ pub mod view;
 use std::path::{Path, PathBuf};
 
 use akyba_core::agents::Agent;
+use akyba_core::channel::Channel;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -398,13 +399,20 @@ impl Default for Settings {
     }
 }
 
-/// Where Akyba keeps what it remembers. Tests and spikes point it at their own folder.
+/// Where Akyba keeps what it remembers, Akyba Test in a folder of its own. Tests and spikes point it
+/// at theirs.
 pub fn data_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("AKYBA_USER_DATA") {
         return Some(PathBuf::from(dir));
     }
     let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join("Library/Application Support/Akyba"))
+    Some(Channel::current().data_dir(Path::new(&home)))
+}
+
+/// The released app's folder, for Akyba Test, which only ever reads it.
+pub fn released_dir() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    Channel::current().is_test().then(|| Channel::Released.data_dir(Path::new(&home)))
 }
 
 /// Saves a file only this user can read (tokens, the devices allowed), off the main thread. Saves

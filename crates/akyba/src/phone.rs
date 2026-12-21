@@ -22,6 +22,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use akyba_core::channel::Channel;
 use akyba_core::grid::layout::TabId;
 use akyba_core::phone::pairing::{self, Devices};
 use akyba_core::phone::protocol::{self, FromPhone, ToPhone};
@@ -366,7 +367,7 @@ fn serve(cx: &mut App) -> Status {
     let port = std::env::var("AKYBA_PHONE_PORT")
         .ok()
         .and_then(|port| port.parse::<u16>().ok())
-        .unwrap_or(akyba_phone::DEFAULT_PORT);
+        .unwrap_or(Channel::current().phone_port());
     let started = Server::start(std::net::SocketAddr::new(ip, port), PAGE);
     let (server, events) = match started {
         Ok(started) => started,
@@ -2093,7 +2094,8 @@ fn pane_servers(shells: &[(String, u32)]) -> HashMap<String, Vec<u16>> {
     shells
         .iter()
         .map(|(pane, shell)| {
-            let ports = servers::ports_of(&listening, &servers::descendants(&ps, *shell), akyba_phone::DEFAULT_PORT);
+            let ports =
+                servers::ports_of(&listening, &servers::descendants(&ps, *shell), Channel::current().phone_port());
             (pane.clone(), ports)
         })
         .filter(|(_, ports)| !ports.is_empty())
@@ -2488,8 +2490,13 @@ pub fn host(cx: &App) -> Option<String> {
     }
 }
 
-/// The Mac's name as people know it (Settings → General → About), else its host name.
+/// What phones and other Macs call this Mac: its name, and in Akyba Test that it's the test app's.
 pub fn mac_name() -> String {
+    Channel::current().mac_name(own_name())
+}
+
+/// The Mac's name as people know it (Settings → General → About), else its host name.
+fn own_name() -> String {
     // A spike names a made-up Mac (`AKYBA_MAC_NAME=Sam's MacBook`).
     if let Ok(name) = std::env::var("AKYBA_MAC_NAME") {
         return name;

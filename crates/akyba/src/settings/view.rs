@@ -21,6 +21,7 @@ use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 use crate::tracker;
 use akyba_core::agents::Agent;
+use akyba_core::channel::Channel;
 use akyba_core::tracker::Scope;
 use akyba_design::icon;
 use akyba_design::text;
@@ -596,6 +597,19 @@ impl SettingsView {
                 "",
                 self.switch("show-hints", settings.show_hints, |settings, on| settings.show_hints = on),
             ),
+        ];
+        rows.extend(self.version(settings));
+        rows.extend(self.notifications(settings));
+        rows
+    }
+
+    /// The version running and how it's kept up to date, which Akyba Test isn't.
+    fn version(&self, settings: &Settings) -> Vec<Row> {
+        let version = format!("{} {}", Channel::current().name(), env!("CARGO_PKG_VERSION"));
+        if !crate::shell::updates::offered() {
+            return vec![Row::new(Section::General, version, "It doesn't update itself.", div())];
+        }
+        vec![
             Row::new(
                 Section::General,
                 "Check for updates daily",
@@ -606,14 +620,12 @@ impl SettingsView {
             ),
             Row::new(
                 Section::General,
-                format!("Akyba {}", env!("CARGO_PKG_VERSION")),
+                version,
                 "",
                 chrome::button("check-updates", "Check now", false)
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::CheckForUpdates), cx)),
             ),
-        ];
-        rows.extend(self.notifications(settings));
-        rows
+        ]
     }
 
     /// Last in General, under their own heading: the iPhone's two switches, in the same words, and
@@ -1103,7 +1115,7 @@ impl SettingsView {
         if !crate::agents::agent_choice::ready(cx).contains(&Agent::Antigravity) {
             return Vec::new();
         }
-        vec![
+        let mut rows = vec![
             Row::new(
                 Section::Agents,
                 "Start Antigravity with",
@@ -1111,23 +1123,23 @@ impl SettingsView {
                 crate::chrome::input(&self.start_antigravity),
             )
             .wide(),
-            Row::new(
+        ];
+        // Antigravity has one list for the Mac, which the released app keeps.
+        if !Channel::current().is_test() {
+            rows.push(Row::new(
                 Section::Agents,
                 "Simulator tools in Antigravity",
                 "Adds them to your Antigravity setup. Off removes them.",
                 self.switch("antigravity-simulator-tools", settings.antigravity_simulator_tools, |settings, on| {
                     settings.antigravity_simulator_tools = on;
                 }),
-            ),
-        ]
+            ));
+        }
+        rows
     }
 
     fn claude(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
-        let detail = format!(
-            "Changes it in every terminal. Yours comes back when off.{}",
-            self.status_line_problem.as_ref().map(|problem| format!(" {problem}")).unwrap_or_default()
-        );
-        vec![
+        let mut rows = vec![
             Row::new(
                 Section::Agents,
                 "Start Claude Code with",
@@ -1135,25 +1147,6 @@ impl SettingsView {
                 crate::chrome::input(&self.start_claude),
             )
             .wide(),
-            Row::new(
-                Section::Agents,
-                "Status line in Claude Code",
-                detail,
-                chrome::switch(
-                    "status-line",
-                    self.status_line,
-                    cx.listener(|this, on: &bool, _, cx| {
-                        match crate::agents::status_line::set_installed(*on) {
-                            Ok(()) => {
-                                this.status_line = *on;
-                                this.status_line_problem = None;
-                            }
-                            Err(problem) => this.status_line_problem = Some(problem),
-                        }
-                        cx.notify();
-                    }),
-                ),
-            ),
             Row::new(
                 Section::Agents,
                 "Name panes after Claude's session",
@@ -1170,7 +1163,38 @@ impl SettingsView {
                     settings.rename_sessions_from_commands = on;
                 }),
             ),
-        ]
+        ];
+        // Claude Code has one status line for the Mac, which the released app sets.
+        if !Channel::current().is_test() {
+            rows.insert(1, self.claude_status_line(cx));
+        }
+        rows
+    }
+
+    fn claude_status_line(&self, cx: &mut Context<Self>) -> Row {
+        let detail = format!(
+            "Changes it in every terminal. Yours comes back when off.{}",
+            self.status_line_problem.as_ref().map(|problem| format!(" {problem}")).unwrap_or_default()
+        );
+        Row::new(
+            Section::Agents,
+            "Status line in Claude Code",
+            detail,
+            chrome::switch(
+                "status-line",
+                self.status_line,
+                cx.listener(|this, on: &bool, _, cx| {
+                    match crate::agents::status_line::set_installed(*on) {
+                        Ok(()) => {
+                            this.status_line = *on;
+                            this.status_line_problem = None;
+                        }
+                        Err(problem) => this.status_line_problem = Some(problem),
+                    }
+                    cx.notify();
+                }),
+            ),
+        )
     }
 
     fn shortcut_row(&self, shortcut: &'static Shortcut, settings: &Settings, cx: &mut Context<Self>) -> Row {

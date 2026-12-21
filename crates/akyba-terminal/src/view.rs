@@ -558,7 +558,7 @@ impl TerminalView {
             cx.emit(TerminalViewEvent::Used);
             return;
         }
-        let folder = std::env::temp_dir().join("akyba-pasted");
+        let folder = std::env::temp_dir().join(format!("{}-pasted", akyba_core::channel::Channel::current().slug()));
         if let Some(text) = keys::paste_text(&item, &folder) {
             self.paste(&text);
             cx.emit(TerminalViewEvent::Used);

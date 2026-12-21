@@ -2,6 +2,7 @@
 //! Settings → Permissions and setup's last step. Read again whenever Akyba comes to the front,
 //! since they're changed in System Settings.
 
+use akyba_core::channel::Channel;
 use akyba_design::{color, space};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -76,12 +77,12 @@ fn full_disk_access() -> Given {
 /// Developer Tools, read from macOS's own record of what's allowed (the system's TCC database),
 /// which Akyba can read only once it has Full Disk Access: unknown until then.
 fn developer_tools() -> Given {
+    let asked = format!(
+        "select auth_value from access where service = 'kTCCServiceDeveloperTool' and client = '{}'",
+        Channel::current().bundle_id()
+    );
     let answer = std::process::Command::new("sqlite3")
-        .args([
-            "-readonly",
-            "/Library/Application Support/com.apple.TCC/TCC.db",
-            "select auth_value from access where service = 'kTCCServiceDeveloperTool' and client = 'dev.akyba.workbench'",
-        ])
+        .args(["-readonly", "/Library/Application Support/com.apple.TCC/TCC.db", &asked])
         .output();
     match answer {
         Ok(output) if output.status.success() => match String::from_utf8_lossy(&output.stdout).trim() {
@@ -113,7 +114,8 @@ pub fn lines(cx: &App) -> Vec<Line> {
     let given = cx.try_global::<Permissions>();
     let notifications = given.map_or(Given::Unknown, |given| given.notifications);
     let full_disk = given.map_or(Given::Unknown, |given| given.full_disk);
-    let notifications_page = "com.apple.Notifications-Settings.extension?id=dev.akyba.workbench";
+    let notifications_page =
+        format!("com.apple.Notifications-Settings.extension?id={}", Channel::current().bundle_id());
     vec![
         Line {
             title: "Notifications",
@@ -129,7 +131,7 @@ pub fn lines(cx: &App) -> Vec<Line> {
                         })
                         .into_any_element(),
                 ),
-                Given::No => control(open("Notifications", notifications_page)),
+                Given::No => control(open("Notifications", &notifications_page)),
                 // A build run from source has no notifications, and System Settings can't change that.
                 Given::Unknown => control(status(false, "Needs the installed app")),
             },
@@ -154,7 +156,10 @@ pub fn lines(cx: &App) -> Vec<Line> {
         Line {
             title: "Developer Tools",
             first_day: false,
-            detail: "Faster commands. Add Akyba with +, then turn it on.",
+            detail: match Channel::current() {
+                Channel::Released => "Faster commands. Add Akyba with +, then turn it on.",
+                Channel::Test => "Faster commands. Add Akyba Test with +, then turn it on.",
+            },
             control: if given.is_some_and(|given| given.developer_tools == Given::Yes) {
                 allowed()
             } else {
@@ -194,7 +199,7 @@ pub fn status(done: bool, words: &'static str) -> AnyElement {
         .into_any_element()
 }
 
-/// Developer Tools lists only the apps added to it with +: its page opens, and Akyba.app shows in
+/// Developer Tools lists only the apps added to it with +: its page opens, and the app shows in
 /// Finder beside it, to drag into the list.
 fn open_developer_tools() -> AnyElement {
     action_button(chrome::button("open-system-settings-developer-tools", "Open System Settings", false))

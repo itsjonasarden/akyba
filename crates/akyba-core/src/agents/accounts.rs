@@ -14,6 +14,7 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use crate::agents::Agent;
+use crate::channel::Channel;
 
 /// The main account's id: the login the agent had before Akyba, in its own folder.
 pub const MAIN: &str = "main";
@@ -73,10 +74,10 @@ fn login_files(agent: Agent) -> &'static [&'static str] {
 
 /// What Akyba itself keeps in an agent's folder, linked from every account's whether it shares
 /// settings or not: Akyba's Codex profile, which the Codex sessions it starts run with (`-p akyba`).
-fn akyba_files(agent: Agent) -> &'static [&'static str] {
+fn akyba_file(agent: Agent) -> Option<String> {
     match agent {
-        Agent::Codex => &["akyba.config.toml"],
-        Agent::Claude | Agent::Antigravity => &[],
+        Agent::Codex => Some(format!("{}.config.toml", super::codex_profile_name(Channel::current()))),
+        Agent::Claude | Agent::Antigravity => None,
     }
 }
 
@@ -109,12 +110,12 @@ pub fn new_id(taken: &[Account], now_nanos: u128) -> String {
 /// When the folder can't be made or read.
 pub fn furnish(main: &Path, folder: &Path, agent: Agent, share: bool) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)?;
-    let (login, own) = (login_files(agent), akyba_files(agent));
+    let (login, own) = (login_files(agent), akyba_file(agent));
+    let is_own = |name: &std::ffi::OsStr| own.as_deref().is_some_and(|file| name == file);
     if let Ok(entries) = std::fs::read_dir(main) {
         for entry in entries.flatten() {
             let name = entry.file_name();
-            let linked =
-                if share { !login.iter().any(|file| name == *file) } else { own.iter().any(|file| name == *file) };
+            let linked = if share { !login.iter().any(|file| name == *file) } else { is_own(&name) };
             if !linked {
                 continue;
             }
@@ -127,7 +128,7 @@ pub fn furnish(main: &Path, folder: &Path, agent: Agent, share: bool) -> std::io
     if !share {
         for entry in std::fs::read_dir(folder)?.flatten() {
             let path = entry.path();
-            let akyba = own.iter().any(|file| entry.file_name() == *file);
+            let akyba = is_own(&entry.file_name());
             if !akyba && std::fs::read_link(&path).is_ok_and(|target| target.starts_with(main)) {
                 std::fs::remove_file(&path)?;
             }

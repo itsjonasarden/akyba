@@ -540,7 +540,7 @@ impl Focusable for ConversationView {
 /// Where a conversation's pictures are saved to be drawn: Akyba's own, among the Mac's temporary
 /// files, as they're only a cache of what the transcript holds.
 fn pictures_folder() -> PathBuf {
-    std::env::temp_dir().join("akyba-pictures")
+    std::env::temp_dir().join(format!("{}-pictures", akyba_core::channel::Channel::current().slug()))
 }
 
 /// Whether a file is a picture an agent attaches when its path is pasted.

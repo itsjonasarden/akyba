@@ -32,6 +32,12 @@ pub struct Notice(pub Option<Waiting>);
 
 impl gpui_kit::Global for Notice {}
 
+/// Whether this app updates itself. Akyba Test is replaced by hand: it carries no Sparkle, and the
+/// released app's feed would turn it into that one.
+pub fn offered() -> bool {
+    !akyba_core::channel::Channel::current().is_test()
+}
+
 /// The version waiting, if one is.
 pub fn waiting(cx: &gpui_kit::App) -> Option<Waiting> {
     cx.try_global::<Notice>().and_then(|notice| notice.0.clone())

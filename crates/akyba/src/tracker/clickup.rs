@@ -24,15 +24,20 @@ fn token_file() -> Option<PathBuf> {
     crate::settings::data_dir().map(|dir| dir.join("clickup-token"))
 }
 
+/// Whether the Keychain's item may be this app's. A run with its own settings folder (the demo, a
+/// spike) is a test: it leaves the Keychain alone, so it never asks about it. Akyba Test never kept
+/// one there, and mustn't move the released app's.
+fn has_keychain_item() -> bool {
+    std::env::var_os("AKYBA_USER_DATA").is_none() && !akyba_core::channel::Channel::current().is_test()
+}
+
 /// The saved token, if one was set.
 pub fn token() -> Option<String> {
     let saved = token_file().and_then(|path| std::fs::read_to_string(path).ok());
     if let Some(token) = saved {
         return Some(token.trim().to_owned()).filter(|token| !token.is_empty());
     }
-    // A run with its own settings folder (the demo, a spike) is a test: it leaves the Keychain
-    // alone, so it never asks about it.
-    if std::env::var_os("AKYBA_USER_DATA").is_some() {
+    if !has_keychain_item() {
         return None;
     }
     let token = security_framework::passwords::get_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
@@ -64,7 +69,7 @@ pub fn forget_token() {
     if let Some(path) = token_file() {
         let _ = std::fs::remove_file(path);
     }
-    if std::env::var_os("AKYBA_USER_DATA").is_none() {
+    if has_keychain_item() {
         let _ = security_framework::passwords::delete_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT);
     }
 }

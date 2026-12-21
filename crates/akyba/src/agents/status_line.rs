@@ -4,6 +4,7 @@
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
+use akyba_core::channel::Channel;
 use akyba_core::grid::status_line;
 use serde_json::Value;
 
@@ -28,13 +29,25 @@ pub fn print() {
         status_line::share_of(&file, session, i64::try_from(now).unwrap_or(i64::MAX))
     });
     print!("{}", status_line::line(&input, steps.as_ref(), here.as_deref()));
-    remember_plan_limits(&input, now);
-    remember_status(&input, now);
+    // What's kept is the released app's (`kept_dir`), which Akyba Test never writes.
+    if !Channel::current().is_test() {
+        remember_plan_limits(&input, now);
+        remember_status(&input, now);
+    }
+}
+
+/// Where the status line Claude Code runs keeps what it was handed. Claude Code has one, set by the
+/// released app and run in Akyba Test's panes too, so Akyba Test reads it in that app's folder.
+fn kept_dir() -> Option<PathBuf> {
+    match std::env::var_os("AKYBA_USER_DATA") {
+        Some(_) => crate::settings::data_dir(),
+        None => crate::settings::released_dir().or_else(crate::settings::data_dir),
+    }
 }
 
 /// Where each session's model and context are kept for the phone, one file a session.
 pub fn statuses_dir() -> Option<PathBuf> {
-    crate::settings::data_dir().map(|dir| dir.join("statuses"))
+    kept_dir().map(|dir| dir.join("statuses"))
 }
 
 /// How long a session's kept status stays when nothing writes it again.
@@ -70,7 +83,7 @@ fn plan_limits_path(folder: Option<&Path>) -> Option<PathBuf> {
         Some(folder) => format!("plan-limits-{}.json", folder.to_string_lossy()),
         None => "plan-limits.json".to_owned(),
     };
-    crate::settings::data_dir().map(|dir| dir.join(name))
+    kept_dir().map(|dir| dir.join(name))
 }
 
 /// Keeps the plan's limits this session was handed, with when, for the usage card: they cost
@@ -142,7 +155,12 @@ pub fn is_installed() -> bool {
 }
 
 /// Turns Akyba's status line on (keeping the one it replaces) or off (putting that one back).
+/// Not for Akyba Test: Claude Code's settings are one for the Mac, and what the released app replaced
+/// is known only to it.
 pub fn set_installed(on: bool) -> Result<(), String> {
+    if Channel::current().is_test() {
+        return Err("Turn it on or off in Akyba.".to_owned());
+    }
     let file = claude_settings_file().ok_or("Couldn't find Claude Code's settings.")?;
     let previous_file = previous_file().ok_or("Couldn't find Akyba's settings folder.")?;
     let mut settings = read_claude_settings();

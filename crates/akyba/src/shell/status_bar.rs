@@ -584,8 +584,13 @@ impl StatusBar {
 
 impl StatusBar {
     /// A new version, last in the bar, where it waits for you instead of interrupting: "Restart
-    /// to update" once downloaded, else the version, which shows Sparkle's window.
+    /// to update" once downloaded, else the version, which shows Sparkle's window. Akyba Test, which
+    /// never updates itself, says there which app this is.
     fn render_update(cx: &App) -> Option<AnyElement> {
+        if !crate::shell::updates::offered() {
+            let name = akyba_core::channel::Channel::current().name();
+            return Some(Self::item("status-channel").child(name).into_any_element());
+        }
         let (label, tip) = match crate::shell::updates::waiting(cx)? {
             crate::shell::updates::Waiting::Ready(version) => (
                 "Restart to update".to_owned(),

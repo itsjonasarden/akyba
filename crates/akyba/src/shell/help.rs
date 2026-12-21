@@ -25,17 +25,23 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The Help menu's lines, the same as the menu bar's Help.
 pub fn items() -> Vec<menu::Item> {
-    vec![
+    let updates: menu::Item = Some(("circle-arrow-down", "Check for updates", Box::new(crate::CheckForUpdates)));
+    let mut items: Vec<menu::Item> = vec![
         Some(("map", "Take the tour", Box::new(TakeTour))),
         Some(("list-checks", "Getting started", Box::new(GettingStarted))),
         Some(("keyboard", "Keyboard shortcuts", Box::new(ShowShortcuts))),
         None,
         Some(("sparkles", "What's new in this version", Box::new(ShowWhatsNew))),
-        Some(("circle-arrow-down", "Check for updates", Box::new(crate::CheckForUpdates))),
+    ];
+    if crate::shell::updates::offered() {
+        items.push(updates);
+    }
+    items.extend([
         None,
-        Some(("book-open", "Documentation", Box::new(OpenDocs))),
+        Some(("book-open", "Documentation", Box::new(OpenDocs) as Box<dyn gpui_kit::Action>)),
         Some(("bug", "Report a problem", Box::new(ReportProblem))),
-    ]
+    ]);
+    items
 }
 
 /// The actions that need no window: the docs and feedback open in the browser.
@@ -189,7 +195,7 @@ impl Render for WhatsNew {
                 div()
                     .text_scale(text::META)
                     .text_color(theme::color(color::INK_MUTED))
-                    .child(format!("Akyba {VERSION}")),
+                    .child(format!("{} {VERSION}", akyba_core::channel::Channel::current().name())),
             )
             .child(body)
     }

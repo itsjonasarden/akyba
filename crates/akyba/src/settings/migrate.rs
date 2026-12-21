@@ -6,10 +6,11 @@
 use std::path::{Path, PathBuf};
 
 /// Everything above, before settings load. Only the app does it: a build run from the source tree
-/// (`pnpm dev`, a spike) must never point someone's Claude Code at itself.
+/// (`pnpm dev`, a spike) must never point someone's Claude Code at itself, nor may Akyba Test, which
+/// Saturn was never.
 pub fn from_saturn() {
     let in_app = std::env::current_exe().is_ok_and(|exe| exe.to_string_lossy().contains(".app/Contents/MacOS/"));
-    if !in_app || crate::spike::is_automated() {
+    if !in_app || crate::spike::is_automated() || akyba_core::channel::Channel::current().is_test() {
         return;
     }
     move_settings_folder();

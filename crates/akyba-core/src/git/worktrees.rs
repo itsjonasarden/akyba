@@ -240,7 +240,7 @@ pub struct Archived {
 
 /// The ref that keeps an archived worktree's snapshot.
 fn archive_ref(branch: &str) -> String {
-    format!("refs/akyba/archive/{branch}")
+    crate::grid::snapshot::kept_as(&format!("archive/{branch}"))
 }
 
 /// Puts a worktree away: saves its files as they are (without touching its branch or running any

@@ -4,6 +4,7 @@
 
 pub mod agents;
 pub mod assistants;
+pub mod channel;
 pub mod editor;
 pub mod files;
 pub mod format;

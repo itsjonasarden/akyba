@@ -30,6 +30,8 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
+use crate::channel::Channel;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Agent {
@@ -189,7 +191,12 @@ impl Agent {
 /// person's own `config.toml`: Codex sends its notifications to the terminal (OSC 9) whatever the
 /// terminal, and, when `notify` is the program given (the person has none of their own), runs it as
 /// each turn ends with the session's id and last answer.
-pub const CODEX_PROFILE: &str = "akyba";
+///
+/// Akyba Test writes one of its own, so the released app's never names a program inside it.
+#[must_use]
+pub fn codex_profile_name(channel: Channel) -> &'static str {
+    channel.slug()
+}
 
 /// What Codex shows under its prompt with Akyba's status line on: its own items, as `/statusline`
 /// would set them.
@@ -241,7 +248,7 @@ pub fn with_codex_profile(command: &str) -> String {
     }
     let words: Vec<&str> = rest.split_whitespace().collect();
     let has_profile = words.iter().any(|word| *word == "-p" || word.starts_with("--profile"));
-    let profile = if has_profile { String::new() } else { format!(" -p {CODEX_PROFILE}") };
+    let profile = if has_profile { String::new() } else { format!(" -p {}", codex_profile_name(Channel::current())) };
     // Inline, as Codex used to draw: in its alternate screen it takes no mouse, so a pane's wheel
     // can only send arrow keys, which step through earlier prompts instead of scrolling. Inline,
     // what it said stays in the pane's own scrollback, and the wheel scrolls that.

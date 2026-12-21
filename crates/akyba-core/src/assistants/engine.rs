@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::agents::Agent;
+use crate::channel::Channel;
 
 /// The kinds of run an assistant makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -72,8 +73,11 @@ pub const ASSISTANT_ARGUMENT: &str = "--assistant";
 pub const SERVER: &str = "akyba";
 pub const ANTIGRAVITY_SERVER: &str = "akyba-assistant";
 
-/// The Codex profile assistant turns run with (`codex exec -p akyba-assistant`).
-pub const CODEX_PROFILE: &str = "akyba-assistant";
+/// The Codex profile assistant turns run with (`codex exec -p akyba-assistant`), Akyba Test's its own.
+#[must_use]
+pub fn codex_profile_name() -> String {
+    format!("{}-assistant", Channel::current().slug())
+}
 
 /// Everything one run needs.
 #[derive(Debug, Clone)]
@@ -201,7 +205,7 @@ fn codex(run: &mut Invocation, request: &Request, model: Option<&str>) {
     }
     if request.kind.is_turn() {
         if request.gateway.is_some() {
-            run.args(["-p", CODEX_PROFILE]);
+            run.args(["-p", &codex_profile_name()]);
         }
     } else {
         run.arg("--ephemeral");

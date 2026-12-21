@@ -6,6 +6,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use akyba_core::channel::Channel;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool};
@@ -128,7 +129,7 @@ fn show_count(state: &State, main_thread: MainThreadMarker) {
     };
     button.setImage(Some(&glyph(total > 0)));
     button.setTitle(&NSString::from_str(&title));
-    button.setToolTip(Some(&NSString::from_str(&format!("Akyba: {summary}"))));
+    button.setToolTip(Some(&NSString::from_str(&format!("{}: {summary}", Channel::current().name()))));
     if let (Some(item), Some(target)) = (&state.item, &state.target) {
         item.setMenu(Some(&menu(&summary, total > 0, target, main_thread)));
     }
@@ -158,15 +159,16 @@ fn menu(summary: &str, waiting: bool, target: &ClickTarget, main_thread: MainThr
     menu.addItem(&entry(summary, None, false));
     menu.addItem(&entry("Go to the next one", Some(sel!(next:)), waiting));
     menu.addItem(&NSMenuItem::separatorItem(main_thread));
-    menu.addItem(&entry("Show Akyba", Some(sel!(show:)), true));
-    menu.addItem(&entry("Quit Akyba", Some(sel!(quit:)), true));
+    menu.addItem(&entry(&format!("Show {}", Channel::current().name()), Some(sel!(show:)), true));
+    menu.addItem(&entry(&format!("Quit {}", Channel::current().name()), Some(sel!(quit:)), true));
     menu
 }
 
 /// Akyba's mark at menu bar size, the app icon's two slabs (`design/app-icon.html`) scaled into
 /// 18 points: a white slab leaning in, and a second one set down a step. It is a template image,
 /// so macOS draws it black or white to match the menu bar, and the second slab's alpha carries the
-/// state: faint while nothing waits, solid when an agent needs you.
+/// state: faint while nothing waits, solid when an agent needs you. Akyba Test's first slab is an
+/// outline, so the two apps' items are told apart side by side.
 fn glyph(waiting: bool) -> Retained<NSImage> {
     // The icon's slabs, in its 1024 grid, top-left origin.
     const LEADING: [(f64, f64); 4] = [(262., 760.), (452., 264.), (572., 264.), (382., 760.)];
@@ -189,7 +191,13 @@ fn glyph(waiting: bool) -> Retained<NSImage> {
     };
     let draw = RcBlock::new(move |_rect: NSRect| -> Bool {
         NSColor::blackColor().set();
-        slab(LEADING).fill();
+        let leading = slab(LEADING);
+        if Channel::current().is_test() {
+            leading.setLineWidth(1.);
+            leading.stroke();
+        } else {
+            leading.fill();
+        }
         NSColor::blackColor().colorWithAlphaComponent(if waiting { 1. } else { 0.45 }).set();
         slab(STEPPED).fill();
         Bool::YES

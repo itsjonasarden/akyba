@@ -336,7 +336,7 @@ pub fn name_of(action: &str) -> Option<&'static str> {
 /// Every command the command palette offers: its name, its icon, and the action it runs (whose
 /// shortcut the palette shows).
 pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)> {
-    vec![
+    let mut commands: Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)> = vec![
         ("Go to file", "search", Box::new(GoToFile)),
         ("New terminal", "plus", Box::new(NewTab)),
         ("Split right", "columns-2", Box::new(SplitRight)),
@@ -405,7 +405,11 @@ pub fn commands() -> Vec<(&'static str, &'static str, Box<dyn gpui_kit::Action>)
         ("Getting started", "list-checks", Box::new(crate::shell::help::GettingStarted)),
         ("Documentation", "book-open", Box::new(crate::shell::help::OpenDocs)),
         ("Report a problem", "bug", Box::new(crate::shell::help::ReportProblem)),
-    ]
+    ];
+    if !crate::shell::updates::offered() {
+        commands.retain(|(_, _, action)| action.name() != crate::CheckForUpdates.name());
+    }
+    commands
 }
 
 impl Panels {
@@ -1475,7 +1479,11 @@ pub fn plugin_dir() -> Option<PathBuf> {
 
 /// Starts the hook bridge on a socket only this Akyba instance uses.
 fn start_bridge() -> Option<(Bridge, async_channel::Receiver<HookCall>)> {
-    let path = std::env::temp_dir().join(format!("akyba-{}.sock", std::process::id()));
+    let path = std::env::temp_dir().join(format!(
+        "{}-{}.sock",
+        akyba_core::channel::Channel::current().slug(),
+        std::process::id()
+    ));
     match Bridge::start(&path) {
         Ok(started) => Some(started),
         Err(error) => {

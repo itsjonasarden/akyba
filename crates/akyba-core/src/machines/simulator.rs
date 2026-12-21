@@ -269,7 +269,7 @@ pub fn fresh_device(runtimes: &str) -> Option<(String, String)> {
 /// The name of the simulator Akyba makes for a pane in `repo`: says whose it is.
 #[must_use]
 pub fn fresh_name(repo: &str) -> String {
-    format!("Akyba · {repo}")
+    format!("{} · {repo}", crate::channel::Channel::current().name())
 }
 
 /// Whether the helper can type `text` key by key (a US keyboard's characters); anything else
