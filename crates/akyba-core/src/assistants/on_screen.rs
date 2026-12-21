@@ -95,7 +95,7 @@ impl OnScreen {
 pub enum Kind {
     /// A reply or a call that waits for your yes.
     Held,
-    /// News that couldn't wait.
+    /// News that couldn't wait, or a reminder at its time.
     Urgent,
     /// The answer to what you wrote.
     Answer,
@@ -133,7 +133,7 @@ pub fn share(needs: &[usize]) -> Vec<usize> {
 pub struct Words {
     pub message: u64,
     pub kind: Kind,
-    /// Its first two texts, plain, each wrapped as [`share`] has it.
+    /// Its first texts, as many as a bubble has lines, plain, each wrapped as [`share`] has it.
     pub lines: Vec<String>,
 }
 
@@ -194,7 +194,7 @@ pub fn said(messages: &[Message], unread: usize, on: bool, quiet: bool) -> Said 
     for message in messages.iter().filter(|message| message.from != From::You) {
         let read = seen > 0;
         seen = seen.saturating_sub(1);
-        if let Some(kind) = kind(message, read) {
+        if let Some(kind) = kind(message, messages, read) {
             words.push(Words { message: message.id, kind, lines: lines(message) });
         }
     }
@@ -203,23 +203,29 @@ pub fn said(messages: &[Message], unread: usize, on: bool, quiet: bool) -> Said 
     Said { newest: messages.last().map_or(0, |message| message.id), words, asked, quiet, on }
 }
 
-/// What `message` is to you now; `None` when there's nothing left to say of it.
-fn kind(message: &Message, read: bool) -> Option<Kind> {
+/// What `message` of `thread` is to you now; `None` when there's nothing left to say of it.
+fn kind(message: &Message, thread: &[Message], read: bool) -> Option<Kind> {
+    // A reminder that came answers the line that said it was set.
+    let reminds = || {
+        let answered = message.reply_to.and_then(|id| thread.iter().find(|before| before.id == id));
+        answered.is_some_and(|line| matches!(line.card, Some(Card::Reminder { .. })))
+    };
     match &message.card {
         // Put off for later still waits, as its card has it.
         Some(Card::Draft { .. } | Card::Approval { .. }) => {
             message.state.is_none_or(|state| state == CardState::Later).then_some(Kind::Held)
         }
         _ if read => None,
-        // It comes with the answer it was learned from, which says more.
-        Some(Card::Learned { .. }) => None,
+        // They come with the answer to the words they're from, which says more.
+        Some(Card::Learned { .. } | Card::Reminder { .. }) => None,
         Some(Card::Urgent { .. }) => Some(Kind::Urgent),
+        _ if reminds() => Some(Kind::Urgent),
         _ if message.reply_to.is_some() => Some(Kind::Answer),
         _ => Some(Kind::News),
     }
 }
 
-/// A message's first two lines, plain: what's asked and what it would send, a headline and why, or
+/// A message's first lines, plain: what's asked and what it would send, a headline and why, or
 /// the words themselves.
 fn lines(message: &Message) -> Vec<String> {
     let texts = match shape::shape(message) {
@@ -236,9 +242,9 @@ fn lines(message: &Message) -> Vec<String> {
             let said: Vec<String> = said.flat_map(|text| text.lines()).map(str::to_owned).collect();
             if said.is_empty() { text.lines().map(str::to_owned).collect() } else { said }
         }
-        Shape::You(_) | Shape::Answered { .. } | Shape::Learned { .. } => Vec::new(),
+        Shape::You(_) | Shape::Answered { .. } | Shape::Learned { .. } | Shape::Reminder { .. } => Vec::new(),
     };
-    texts.iter().map(|text| plain(text)).filter(|text| !text.is_empty()).take(2).collect()
+    texts.iter().map(|text| plain(text)).filter(|text| !text.is_empty()).take(BUBBLE_LINES).collect()
 }
 
 /// A line of Markdown without its marks: a heading's, a list's, a quote's, strong and code.
@@ -364,6 +370,26 @@ mod tests {
         let learned = Card::Learned { rule: "r1".into(), text: "Skip invoices".into(), memory: false };
         let thread = [digest(1), message(2, From::Assistant, "", Some(learned))];
         assert_eq!(said(&thread, 2, true, false).bubble(0).map(|words| words.message), Some(1));
+    }
+
+    #[test]
+    fn a_reminder_shows_once_it_comes_also_in_quiet_hours_and_not_when_its_set() {
+        let set = Card::Reminder { reminder: "t1".into(), text: "Reminder set: A poem, today at 16:00".into() };
+        let mut thread = vec![
+            message(1, From::You, "Message me at 16:00 with a poem.", None),
+            message(2, From::Akyba, "Reminder set: A poem, today at 16:00", Some(set)),
+        ];
+        assert_eq!(said(&thread, 1, true, false).bubble(0), None, "the answer after it says so");
+        thread.push(Message { reply_to: Some(1), ..message(3, From::Assistant, "I will.", None) });
+        thread.push(Message {
+            reply_to: Some(2),
+            ..message(4, From::Assistant, "Roses\nare red,\nthe build\nis green.", None)
+        });
+        thread.push(digest(5));
+        let quiet = said(&thread, 4, true, true);
+        let came = quiet.bubble(0).expect("a bubble");
+        assert_eq!((came.message, came.lines.concat()), (4, "Rosesare red,the build".to_owned()));
+        assert!(came.kind.cannot_wait(), "also over a pane");
     }
 
     #[test]

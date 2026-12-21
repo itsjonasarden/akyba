@@ -8,7 +8,7 @@ use std::time::Duration;
 use chrono::{Local, TimeZone as _};
 use serde_json::Value;
 
-use super::{Card, CardState, Event, From, Service, Thread};
+use super::{Card, CardState, Event, From, Message, Service, Thread};
 use crate::assistants::Assistant;
 use crate::assistants::engine::RunKind;
 use crate::assistants::gateway::{self, RunContext};
@@ -64,19 +64,23 @@ impl Reminding {
     }
 }
 
+/// The conversation's line that says reminder `id` was set: what comes of it answers that one, so it's
+/// known from anything else the assistant says.
+fn set_line(home: &Home, id: &str) -> Option<Message> {
+    let messages = Thread::at(&home.thread()).messages();
+    messages
+        .into_iter()
+        .find(|message| matches!(&message.card, Some(Card::Reminder { reminder, .. }) if reminder == id))
+}
+
 /// Notes on the conversation's line for reminder `id` what became of it, once it no longer waits: its
 /// Undo goes.
 fn answer_line(home: &Home, reminders: &Reminders, id: &str, state: CardState, now: i64) {
     if reminders.waiting.iter().any(|reminder| reminder.id == id) {
         return;
     }
-    let thread = Thread::at(&home.thread());
-    let line = thread
-        .messages()
-        .into_iter()
-        .find(|message| matches!(&message.card, Some(Card::Reminder { reminder, .. }) if reminder == id));
-    if let Some(line) = line {
-        let _ = thread.mark(line.id, state, now);
+    if let Some(line) = set_line(home, id) {
+        let _ = Thread::at(&home.thread()).mark(line.id, state, now);
     }
 }
 
@@ -122,7 +126,8 @@ impl Service {
                     continue;
                 }
                 let text = due.message(now);
-                if let Ok(message) = Thread::at(&home.thread()).say(From::Assistant, &text, None, None, now) {
+                let line = set_line(home, &due.id).map(|line| line.id);
+                if let Ok(message) = Thread::at(&home.thread()).say(From::Assistant, &text, None, line, now) {
                     answer_line(home, &reminders, &due.id, CardState::Sent, now);
                     posted.push((message.id, text));
                 } else {
@@ -178,7 +183,8 @@ impl Service {
         if let Some(error) = &mut result.error {
             *error = format!("{error}\n\nThe reminder was: {}", reminder.text);
         }
-        if let Some(message) = self.post_answer(assistant, &result, None, None, ended) {
+        let line = self.with_files(&assistant.id, |home| set_line(home, &reminder.id)).map(|line| line.id);
+        if let Some(message) = self.post_answer(assistant, &result, None, line, ended) {
             self.tell_reminder(assistant, message.id, &message.text);
         }
     }

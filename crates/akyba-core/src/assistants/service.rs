@@ -2593,6 +2593,8 @@ done
                 [(From::Assistant, "Roses\nare red.".to_owned())],
                 "{name}: once, as written"
             );
+            let came = world.service.thread(&id, None, 10).0.pop().and_then(|message| message.reply_to);
+            assert_eq!(came, Some(line.id), "{name}: known for a reminder by the line it answers");
             assert!(world.service.act(&id, line.id, Act::Undo, None, 1062).is_err(), "{name}: it came already");
             assert!(runs(&world).is_empty(), "{name}: no model");
             let events = world.service.take_events();
@@ -2638,9 +2640,16 @@ done
             world.service.remind_all(later);
             world.service.remind_all(later + 1);
             let deadline = Instant::now() + std::time::Duration::from_secs(20);
-            while !world.service.reminders(&id).is_empty() && Instant::now() < deadline {
+            // Both came, each answering the line that said it was set.
+            let came = || {
+                let thread = world.service.thread(&id, None, 20).0;
+                let lines = thread.iter().filter(|line| matches!(line.card, Some(Card::Reminder { .. })));
+                lines.filter(|line| thread.iter().any(|message| message.reply_to == Some(line.id))).count()
+            };
+            while came() < 2 && Instant::now() < deadline {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
+            assert_eq!((came(), world.service.reminders(&id)), (2, vec![]), "{name}");
             let late = texts(&world)
                 .iter()
                 .filter(|(_, text)| text.starts_with("This was due") && text.ends_with("Time to go."))
