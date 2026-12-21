@@ -167,11 +167,12 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   without a model); and each tool's leave: Allow, Ask first or Off. A new one starts from one of
   twelve personas (Yin, Spool, Ping, Cache, Tab, Socket, Byte, Relay, Reel, Chip, Amp, Null),
   whose name and words it takes until you change them. Its ⋯ pauses or deletes it.
-- **The assistant in the corner**: the one you picked stands in the window's bottom right corner,
-  drawn in pixels, showing what it's doing: working, needs you, a brief to read, caught up, paused,
-  or asleep outside its hours. Drag it anywhere in the window: it's picked up, carried and set
-  down, and stays there from then on. A click opens its menu: another assistant to stand there,
-  Show in Assistants, and Back to the corner.
+- **The assistant in the corner**: the one you picked stands at the bottom right of the panes, clear
+  of the message box at a pane's foot, drawn in pixels, showing what it's doing: working, needs
+  you, a brief to read, caught up, paused, or asleep outside its hours. Drag it anywhere in the
+  window: it's picked up, carried and set down, and stays there from then on, kept inside the window
+  when it's made smaller. A click opens its menu: another assistant to stand there (each with its
+  portrait and state), Show in Assistants, and Back to the corner.
 - **Several repositories**: with more than one in the window, New agent's repository chip (in its
   field, beside the group) picks the one the work starts in. A pane in a worktree lists the same
   work's worktrees in the window's other repositories in its ⋯.

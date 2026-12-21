@@ -33,7 +33,7 @@ use crate::theme::{self, len};
 actions!(assistants, [PauseAssistant, DeleteAssistant]);
 
 /// How big a persona's portrait is on a line of the list, and in the persona picker.
-const LINE_PORTRAIT: f32 = 20.;
+pub const LINE_PORTRAIT: f32 = 20.;
 const PICKER_PORTRAIT: f32 = 56.;
 /// How many personas stand side by side in the picker.
 const PICKER_COLUMNS: u16 = 6;
@@ -1416,7 +1416,7 @@ pub fn line_state(row: &Row) -> Option<AgentState> {
 }
 
 /// A persona's still portrait, `points` square; an empty square of that size while it's read.
-fn portrait(persona_key: &str, points: f32, window: &Window, cx: &mut App) -> AnyElement {
+pub fn portrait(persona_key: &str, points: f32, window: &Window, cx: &mut App) -> AnyElement {
     let image = sprites::portrait(persona_key, points, window.scale_factor(), cx);
     div().flex_none().size(px(points)).children(image.map(|image| img(image).size_full())).into_any_element()
 }

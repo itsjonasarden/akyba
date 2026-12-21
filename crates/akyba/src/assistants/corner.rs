@@ -27,6 +27,9 @@ const CARRY_AFTER: f32 = 4.;
 /// How long being picked up and set down take when their pictures aren't read yet.
 const PICKUP: Duration = Duration::from_millis(420);
 const LAND: Duration = Duration::from_millis(600);
+/// How much of a pane's foot its message box takes, in either mode: a few lines of words, and the
+/// agent's own line under them in a terminal. The assistant stands clear of it by default.
+const FOOT: f32 = 96.; // off-scale: a message box's height, not a gap
 
 /// A press on the assistant: where the pointer went down, where the assistant stood, and whether
 /// it's being carried.
@@ -57,6 +60,9 @@ pub struct Corner {
     menu: bool,
     /// The window's size when it was last drawn, to keep the assistant inside it.
     room: [f32; 2],
+    /// Where the panes were when they were last drawn (left, top, width, height): its home is in
+    /// their bottom right.
+    area: Option<[f32; 4]>,
     /// What turns one carrying picture into the next.
     next: Option<Task<()>>,
     _shown: Subscription,
@@ -73,6 +79,7 @@ impl Corner {
             take: 0,
             menu: false,
             room: [0., 0.],
+            area: None,
             next: None,
             _shown: cx.observe_global::<super::Shown>(|_, cx| cx.notify()),
         }
@@ -86,9 +93,11 @@ impl Corner {
 
     /// Where it stands now, in points from the window's top left.
     fn place(&self) -> [f32; 2] {
-        // Clear of the status bar, as far from it and the window's edge as the cards are.
-        let gap = [space::SPACE_5, akyba_design::size::BAR + 2. * space::SPACE_1];
-        persona::place(self.spot, self.room, STANDS, gap)
+        // In the panes' bottom right, 8 in from their edges and over the message box at a pane's
+        // foot, so it hides neither that nor the status bar under them.
+        let area = self.area.unwrap_or([0., 0., self.room[0], self.room[1]]);
+        let home = persona::home(area, STANDS, [space::SPACE_3, FOOT + space::SPACE_3]);
+        persona::place(self.spot, self.room, STANDS, home)
     }
 
     /// Shows `carrying`'s picture from its start, then `then` once it has played (`fallback` when
@@ -172,7 +181,7 @@ impl Corner {
     }
 
     /// Its menu, over it: the assistants to stand here, its place in Assistants, and the corner.
-    fn render_menu(&self, row: &Row, [x, y]: [f32; 2], cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_menu(&self, row: &Row, [x, y]: [f32; 2], window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let close: crate::shell::menu::Close = {
             let view = cx.weak_entity();
             std::rc::Rc::new(move |_, cx| {
@@ -182,17 +191,26 @@ impl Corner {
                 });
             })
         };
-        let (rows, _) = super::shown(cx);
+        let rows = super::shown(cx).0.to_vec();
+        let line = |id: &'static str, icon_name: &'static str, words: &'static str| {
+            chrome::menu_row(id, false)
+                .text_color(theme::color(color::INK))
+                .child(chrome::icon(icon_name, icon::MD, theme::color(color::INK_MUTED)))
+                .child(chrome::row_words(div().flex_1()).child(words))
+        };
         let mut list = chrome::menu_list().child(chrome::menu_label("Assistants"));
         for (index, other) in rows.iter().enumerate() {
             let (picked, id) = (other.id == row.id, other.id.clone());
             list = list.child(
+                // As the list in Assistants draws it: its portrait, its name, and its state.
                 chrome::menu_row(("assistant-corner-pick", index), picked)
+                    .child(super::window::portrait(&other.persona, super::window::LINE_PORTRAIT, window, cx))
                     .child(
                         chrome::row_words(div().flex_1().min_w_0().truncate())
                             .text_color(chrome::row_name())
                             .child(other.name.clone()),
                     )
+                    .children(super::window::line_state(other).map(chrome::state_mark))
                     .when(picked, |line| line.child(chrome::menu_check()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.shown = Some(id.clone());
@@ -203,12 +221,6 @@ impl Corner {
                     })),
             );
         }
-        let line = |id: &'static str, icon_name: &'static str, words: &'static str| {
-            chrome::menu_row(id, false)
-                .text_color(theme::color(color::INK))
-                .child(chrome::icon(icon_name, icon::MD, theme::color(color::INK_MUTED)))
-                .child(chrome::row_words(div().flex_1()).child(words))
-        };
         let open = row.id.clone();
         list = list.child(chrome::menu_separator()).child(
             line("assistant-corner-open", "external-link", "Show in Assistants").on_click(cx.listener(
@@ -304,6 +316,32 @@ impl Render for Corner {
             )
         })
         .child(assistant)
-        .when(self.menu, |root| root.child(self.render_menu(&row, [x, y], cx)))
+        .when(self.menu, |root| root.child(self.render_menu(&row, [x, y], window, cx)))
     }
+}
+
+/// Follows where the panes are, for the assistant's home: drawn over them, it tells the corner when
+/// they've moved or changed size.
+pub fn watch_area(corner: gpui_kit::Entity<Corner>) -> impl IntoElement {
+    gpui_kit::canvas(
+        move |bounds, _, cx| {
+            let area = [
+                f32::from(bounds.origin.x),
+                f32::from(bounds.origin.y),
+                f32::from(bounds.size.width),
+                f32::from(bounds.size.height),
+            ];
+            corner.update(cx, |corner, cx| {
+                if corner.area != Some(area) {
+                    corner.area = Some(area);
+                    cx.notify();
+                }
+            });
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }

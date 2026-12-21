@@ -2839,9 +2839,18 @@ impl Workspace {
                         .visible(panels.editor)
                         .child(div().size_full().pb(half_gap).child(editor)),
                 )
-                .child(resizable_panel().visible(!(panels.editor && editor_maximized)).child(
-                    div().size_full().flex().flex_col().when(panels.editor, |grid| grid.pt(half_gap)).child(grid),
-                )),
+                .child(
+                    resizable_panel().visible(!(panels.editor && editor_maximized)).child(
+                        div()
+                            .relative()
+                            .size_full()
+                            .flex()
+                            .flex_col()
+                            .when(panels.editor, |grid| grid.pt(half_gap))
+                            .child(grid)
+                            .child(crate::assistants::corner::watch_area(self.corner.clone())),
+                    ),
+                ),
         );
         // The tickets panel joins the row only while it's shown: a hidden panel still counts in the
         // row's sizes, and the sidebar's handle then jumped as it was grabbed.
