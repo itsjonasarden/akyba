@@ -294,12 +294,7 @@ struct PaneScreen: View {
 
     private func askAboutSending() {
         writing = false
-        menus.confirm(
-            String(localized: "Where your messages go"),
-            words: String(localized: "Messages and files go to your own Mac. Your agent there may send them to its provider (Anthropic, OpenAI or Google), under your own account with them."),
-            action: String(localized: "Continue"), destructive: false,
-            cancelled: notice.cancel, run: notice.accept
-        )
+        notice.ask(with: menus)
     }
 
     /// Anything dragged in (a screenshot's thumbnail, a photo or a file from another app) goes with
@@ -705,15 +700,7 @@ private struct AnswerCard: View {
     @ViewBuilder private func labelledChoices(_ choices: [Waiting.Choice]) -> some View {
         VStack(spacing: 0) {
             if let text = pane.waiting?.text, !text.isEmpty {
-                Text(text)
-                    .textStyle(.body)
-                    .foregroundStyle(theme.palette.ink.color)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, Spacing.edge)
-                    .padding(.vertical, Spacing.row)
-                    .frame(minHeight: Size.bar)
-                Hairline()
+                QuestionBar(words: text)
             }
             ForEach(Array(choices.enumerated()), id: \.element) { index, choice in
                 Button {
@@ -806,77 +793,6 @@ struct BannerLine: View {
         .background(banner.tint == .red ? Color.clear : Color.tone(Tone.faint))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.updatesFrequently)
-    }
-}
-
-/// The message box, as the playground's: a card's edge round the surface, the paperclip and stop in
-/// the second grey, the words at the controls' size, and send inside it (faint until there's
-/// something to send, then blue), or stop while the agent works.
-private struct Composer: View {
-    @Environment(\.theme) private var theme
-    @Binding var text: String
-    let placeholder: String
-    let working: Bool
-    /// Attachments are ready: sending works without words.
-    var attachments = false
-    /// Attachments are still on their way: the message waits for them.
-    var uploading = false
-    var writing: FocusState<Bool>.Binding
-    let send: () -> Void
-    let stop: () -> Void
-    /// What the paperclip offers: photos, the camera, files.
-    var attach: (() -> [Menus.Entry])?
-
-    var body: some View {
-        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachments
-        HStack(alignment: .bottom, spacing: 0) {
-            if let attach {
-                MenuButton(edge: .leading, above: true, testName: "attach", accessibilityLabel: String(localized: "Attach")) { attach() } label: {
-                    AkybaIcon(name: "paperclip", size: IconSize.inline)
-                        .foregroundStyle(theme.palette.inkMuted.color)
-                        .frame(width: Size.target, height: Size.target)
-                }
-            }
-            TextField(text: $text, prompt: Text(placeholder).foregroundStyle(theme.palette.inkFaint.color), axis: .vertical) { Text(placeholder) }
-                .textStyle(.secondary)
-                .foregroundStyle(theme.palette.ink.color)
-                .lineLimit(1...6)
-                .focused(writing)
-                .accessibilityIdentifier("composer")
-                .submitLabel(.send)
-                .onSubmit(send)
-                // A field that grows takes the keyboard's Send as a new line: it sends, as it says. Lines
-                // that came with a paste stay.
-                .onChange(of: text) { before, after in
-                    guard PaneScreen.Model.isReturn(typedInto: before, making: after) else { return }
-                    text = before
-                    send()
-                }
-                // Next to the picture button the button's own touch area is the gap.
-                .padding(.leading, attach == nil ? Spacing.edge : 0)
-                .padding(.vertical, 12)
-            if working && !hasText {
-                Button(action: stop) {
-                    AkybaIcon(name: "stop", size: IconSize.inline)
-                        .foregroundStyle(theme.palette.inkMuted.color)
-                        .frame(width: Size.target, height: Size.target)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("Stop"))
-            } else {
-                Button(action: send) {
-                    AkybaIcon(name: "return", size: IconSize.control)
-                        .foregroundStyle(hasText && !uploading ? theme.palette.blue.color : theme.palette.inkFaint.color)
-                        .frame(width: Size.target, height: Size.target)
-                }
-                .buttonStyle(.plain)
-                .disabled(!hasText || uploading)
-                .accessibilityLabel(Text("Send"))
-                .accessibilityIdentifier("send")
-            }
-        }
-        .frame(minHeight: Size.button)
-        .panel()
     }
 }
 
@@ -1160,30 +1076,5 @@ private struct CheckChip: View {
             }
             Text("Checks").foregroundStyle(theme.palette.inkMuted.color).lineLimit(1)
         }
-    }
-}
-
-/// A row of the choice card, as tall as an answer, its words as far in as the question's.
-private struct ChoiceRowLayout: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Spacing.edge)
-            .padding(.vertical, Spacing.between)
-            .frame(minHeight: Size.row)
-    }
-}
-
-/// An answer on the choice card: a plain row, its words ink, a grey fill while pressed.
-private struct ChoiceRowStyle: ButtonStyle {
-    @Environment(\.theme) private var theme
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .textStyle(.body)
-            .foregroundStyle(theme.palette.ink.color)
-            .modifier(ChoiceRowLayout())
-            .background(configuration.isPressed ? Fill.pressed : .clear)
-            .contentShape(Rectangle())
     }
 }

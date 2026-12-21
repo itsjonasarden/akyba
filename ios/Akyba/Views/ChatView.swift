@@ -16,7 +16,6 @@ struct ChatView: View {
     let openImage: (Data, String) -> Void
     /// A subagent's own conversation.
     let openAgent: (Subagent) -> Void
-    @State private var position = ScrollPosition(edge: .bottom)
     /// Whether all the turns here are laid out, or only the newest (`Constants.firstTurns`).
     @State private var whole = false
 
@@ -52,15 +51,7 @@ struct ChatView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(Spacing.edge)
         }
-        .defaultScrollAnchor(.bottom)
-        .scrollPosition($position)
-        // What opens around it (the keyboard, a question, attachments, conflicts) takes room from its
-        // foot: read to the end before, it's still at the end after.
-        .onScrollGeometryChange(for: Reading.self) { scroll in
-            Reading(room: scroll.containerSize.height, left: scroll.contentSize.height + scroll.contentInsets.bottom - scroll.visibleRect.maxY)
-        } action: { before, after in
-            if before.room != after.room, before.left < 24 { position.scrollTo(edge: .bottom) }
-        }
+        .staysAtItsEnd()
         // A file named in the agent's words opens like a step's file; web links open as links.
         .environment(\.openURL, OpenURLAction { url in
             if let path = MarkdownText.filePath(url) {
@@ -83,12 +74,6 @@ struct ChatView: View {
             try? await Task.sleep(for: .milliseconds(30))
             whole = true
         }
-    }
-
-    /// How much of the conversation shows, and how much is below it.
-    private struct Reading: Equatable {
-        let room: CGFloat
-        let left: CGFloat
     }
 
     struct Group: Identifiable {
@@ -120,6 +105,43 @@ struct ChatView: View {
     }
 }
 
+extension View {
+    /// A conversation's scroll view: it opens at its end, and stays there while it's read to the end.
+    /// `changing` is a message whose words are being changed in it: it shows from its top on.
+    func staysAtItsEnd(changing: Int? = nil) -> some View { modifier(StaysAtItsEnd(changing: changing)) }
+}
+
+private struct StaysAtItsEnd: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var position = ScrollPosition(idType: Int.self, edge: .bottom)
+    let changing: Int?
+
+    /// How much of the conversation shows, and how much is below it.
+    private struct Reading: Equatable {
+        let room: CGFloat
+        let left: CGFloat
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .defaultScrollAnchor(.bottom)
+            .scrollPosition($position)
+            // What opens around it (the keyboard, a question, attachments, conflicts) takes room from its
+            // foot: read to the end before, it's still at the end after.
+            .onScrollGeometryChange(for: Reading.self) { scroll in
+                Reading(room: scroll.containerSize.height, left: scroll.contentSize.height + scroll.contentInsets.bottom - scroll.visibleRect.maxY)
+            } action: { before, after in
+                guard before.room != after.room else { return }
+                if let changing { position.scrollTo(id: changing, anchor: .top) } else if before.left < 24 { position.scrollTo(edge: .bottom) }
+            }
+            .task(id: changing) {
+                // Once the keyboard has taken its room.
+                guard let changing, (try? await Task.sleep(for: .milliseconds(500))) != nil else { return }
+                withAnimation(SoftMotion.animation(reduced: reduceMotion)) { position.scrollTo(id: changing, anchor: .top) }
+            }
+    }
+}
+
 /// A conversation's turns: what you said, the agent's answers, its steps in runs, and the
 /// subagents it started.
 struct ChatTurns: View {
@@ -145,17 +167,29 @@ struct ChatTurns: View {
 
 /// What you wrote, on the pressed tone, to the right.
 private struct YouTurn: View {
-    @Environment(\.theme) private var theme
     let turn: Conversation.Turn
     let pictures: Pictures
 
     var body: some View {
+        YouSaid(words: turn.text) {
+            if !turn.images.isEmpty { pictures.row(turn.images) }
+        }
+    }
+}
+
+/// Your words in a conversation, an agent's or an assistant's, with what went along under them.
+struct YouSaid<Along: View>: View {
+    @Environment(\.theme) private var theme
+    let words: String
+    @ViewBuilder var along: Along
+
+    var body: some View {
         VStack(alignment: .leading, spacing: Spacing.chip) {
-            Text(turn.text)
+            Text(words)
                 .textStyle(.body)
                 .foregroundStyle(theme.palette.ink.color)
                 .textSelection(.enabled)
-            if !turn.images.isEmpty { pictures.row(turn.images) }
+            along
         }
         .padding(.horizontal, Spacing.row)
         .padding(.top, 9)
@@ -300,6 +334,8 @@ struct MarkdownText: View {
     @Environment(\.theme) private var theme
     @Environment(\.legibilityWeight) private var legibility
     let text: String
+    /// Whether a path in code is a file to open: in a pane, whose Mac has it.
+    var opensFiles = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.row) {
@@ -371,7 +407,7 @@ struct MarkdownText: View {
             attributed[run.range].foregroundColor = theme.palette.ink.color
             // A path in code (`src/app.ts`) is a file to open.
             let words = String(attributed[run.range].characters)
-            if run.link == nil, Self.looksLikePath(words) {
+            if opensFiles, run.link == nil, Self.looksLikePath(words) {
                 attributed[run.range].link = Self.fileURL(words)
                 attributed[run.range].underlineStyle = .single
             }

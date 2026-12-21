@@ -124,38 +124,6 @@ private struct LinkRow: View {
     }
 }
 
-/// A setting, as the playground's setting row: its own slab, a step lighter than the screen (white in
-/// light mode, where things go lighter as they rise), rows 4 apart with no line between them.
-private struct SettingRow<Control: View>: View {
-    @Environment(\.theme) private var theme
-    @Environment(\.dynamicTypeSize) private var typeSize
-    let title: String
-    var detail: String?
-    @ViewBuilder var control: Control
-
-    var body: some View {
-        // Its control under the words at the sizes where they'd break mid-word beside it.
-        let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .trailing, spacing: Spacing.between)) : AnyLayout(HStackLayout(spacing: Spacing.row))
-        row {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).textStyle(.body).foregroundStyle(theme.palette.ink.color)
-                if let detail {
-                    Text(detail).textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
-                }
-            }
-            // 8 over and under its words, so two lines or large text keep the room the Mac's row has.
-            .padding(.vertical, Spacing.between)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            control
-        }
-        // The Mac's setting row: at least 44, padded 8 and 12, its control on the middle line. A
-        // switch's touch area is 44 itself, so it takes no padding of its own.
-        .padding(.horizontal, Spacing.row)
-        .frame(minHeight: Size.row)
-        .background(Fill.slab, in: Rectangle())
-    }
-}
-
 /// Light, dark, or as the phone is.
 enum Appearance: String, CaseIterable, Identifiable {
     case system

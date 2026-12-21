@@ -27,6 +27,16 @@ final class SendingNotice {
         ask()
     }
 
+    /// Says where messages go, in Akyba's own question.
+    func ask(with menus: Menus) {
+        menus.confirm(
+            String(localized: "Where your messages go"),
+            words: String(localized: "Messages and files go to your own Mac. Your agent there may send them to its provider (Anthropic, OpenAI or Google), under your own account with them."),
+            action: String(localized: "Continue"), destructive: false,
+            cancelled: cancel, run: accept
+        )
+    }
+
     /// Understood: what waited goes, and it isn't said again.
     func accept() {
         defaults.set(true, forKey: Constants.acceptedKey)
