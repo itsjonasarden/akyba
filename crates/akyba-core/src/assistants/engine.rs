@@ -357,8 +357,8 @@ const ANTIGRAVITY_HOOKS: &str = ".agents/hooks.json";
 /// but a call to a server, which still asks Akyba, and reading what such a call needs: the server's
 /// description of its tools, and an answer too long to be shown. `hidden` are the descriptions it
 /// isn't shown (`chat/*`, `mail/delete.json`). Without `servers`, for a run with no tools, it refuses
-/// everything but
-/// `finish`, which only hands over an answer in its schema.
+/// everything but `finish`, which only hands over an answer in its schema. A tool it doesn't know is
+/// refused like the rest.
 ///
 /// Antigravity lets a call through when its hook breaks, so this one uses only what macOS always has,
 /// and says no whenever it can't read what it's asked; [`super::talk`] drops the answer of a turn that
@@ -951,6 +951,10 @@ mod tests {
             (read("AGENTS.md"), false),
             (asked("search_web", json!({"query": "\"name\":\"call_mcp_tool\"", "name": "call_mcp_tool"})), false),
             (asked("run_command", json!({"CommandLine": "ls", "Path": format!("{home}/mcp/mail/list.json")})), false),
+            // One that a newer Antigravity may bring, and its call by another name.
+            (asked("teleport", json!({"To": "acme"})), false),
+            (asked("call_mcp_tool_v2", json!({"ServerName": "mail"})), false),
+            (asked("read_resource", json!({"ServerName": "mail", "Uri": "mail://1"})), false),
             (asked("write_file", json!({"Path": format!("{home}/mcp/mail/list.json")})), false),
             (json!({"toolCall": {"name": "read_file", "args": {"Path": "/mcp/x"}}}), false),
             (json!({}), false),

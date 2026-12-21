@@ -137,7 +137,10 @@ What an agent can't do, and what Akyba does instead:
   and its own, without asking. A `PreToolUse` hook in the assistant's folder refuses all of them but
   a call to a server and the files such a call needs (the server's description of its tools, and an
   answer too long to show). Antigravity runs a tool when its hook breaks, so Akyba also drops the
-  answer of a turn in which one ran. It names every server it has to its model, one that's off too;
+  answer of a turn in which one ran. The hook names what it lets through, so a tool of a newer
+  version is refused too. Without the hook, Antigravity reads and writes files in the temporary
+  folder, sets timers and starts agents of its own unasked: a version that reads hooks another way
+  must be tried with the test below before assistants run on it. It names every server it has to its model, one that's off too;
   calling that one, or reading what its tools do, is refused.
 - **Claude Code doesn't say what an account's tools take or are for.** When you open such a server, its
   small model reads their descriptions out, 20 tools at a time, once. They're only shown: no tool has

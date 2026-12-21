@@ -98,7 +98,7 @@ pub fn from_claude(answer: &Value) -> Vec<Found> {
         let word = |name: &str| row.get(name).and_then(Value::as_str).unwrap_or_default();
         let agent_name = word("name");
         // A server of one project's folder isn't an assistant's, which works in none.
-        let of_a_project = matches!(word("source"), "project" | "local");
+        let of_a_project = ["source", "scope"].iter().any(|from| matches!(word(from), "project" | "local"));
         if agent_name.is_empty() || is_akybas(agent_name) || word("status") == "disabled" || of_a_project {
             continue;
         }

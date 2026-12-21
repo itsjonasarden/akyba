@@ -445,23 +445,21 @@ fn antigravity_call(call: &Value) -> Option<(&str, &str, &Value)> {
 }
 
 /// What Antigravity did with one of its own tools, when `update` says it did, beyond reading what a
-/// call to a server needs. Its hook refuses those (`engine`), but one that broke would let them through.
+/// call to a server needs. Its hook refuses those (`engine`), but one that broke would let them
+/// through. One Akyba doesn't know, of a newer Antigravity, counts as well.
 fn own_tool_used(update: &Value) -> Option<&str> {
     let input = &update["rawInput"];
-    if update["status"] != "completed" || input.get("ServerName").is_some() {
+    if update["status"] != "completed" || input.get("ServerName").is_some() && input.get("ToolName").is_some() {
         return None;
     }
     let path = input["Path"].as_str().unwrap_or_default();
     let of_a_call = !path.contains("..")
         && (path.contains("/antigravity-cli/mcp/")
             || path.contains("/antigravity-cli/brain/") && path.contains("/.system_generated/"));
-    match update["kind"].as_str()? {
-        "read" if of_a_call => None,
-        "read" | "search" | "fetch" | "edit" | "delete" | "move" | "execute" => {
-            Some(update["title"].as_str().unwrap_or("one"))
-        }
-        _ => None,
+    if update["kind"] == "read" && of_a_call {
+        return None;
     }
+    Some(update["title"].as_str().unwrap_or("one it doesn't name"))
 }
 
 /// Opens a session and asks it nothing, so no model runs, until `done` or a few seconds went by:
@@ -537,7 +535,7 @@ fn antigravity(
             // Its own tools (a command, a page) are never an assistant's.
             let answer = match antigravity_call(call).filter(|_| call["name"] == "call_mcp_tool") {
                 Some((server, tool, arguments)) => decide(&Ask { server: Some(server), tool, arguments }),
-                None => Answer::Deny(String::new()),
+                None => Answer::Deny("An assistant has only its servers.".to_owned()),
             };
             // Once, never for the session or for good.
             let kind = if let Answer::Deny(why) = &answer {
@@ -809,6 +807,10 @@ cat made
                 false,
             ),
             (update("execute", "completed", json!({"ServerName": "mail", "ToolName": "list"})), false),
+            // What another Antigravity may bring.
+            (update("teleport", "completed", json!({"To": "acme"})), true),
+            (json!({"status": "completed"}), true),
+            (update("read", "completed", json!({"ServerName": "mail", "Uri": "mail://1"})), true),
         ] {
             assert_eq!(own_tool_used(&update).is_some(), used, "{update}");
         }
