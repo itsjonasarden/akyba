@@ -143,11 +143,13 @@ private struct SettingRow<Control: View>: View {
                     Text(detail).textStyle(.secondary).foregroundStyle(theme.palette.inkMuted.color)
                 }
             }
+            // 8 over and under its words, so two lines or large text keep the room the Mac's row has.
+            .padding(.vertical, Spacing.between)
             .frame(maxWidth: .infinity, alignment: .leading)
             control
         }
-        // The playground's setting row: 12 in at both sides, a row's 44 high, its control in the
-        // middle of it.
+        // The Mac's setting row: at least 44, padded 8 and 12, its control on the middle line. A
+        // switch's touch area is 44 itself, so it takes no padding of its own.
         .padding(.horizontal, Spacing.row)
         .frame(minHeight: Size.row)
         .background(Fill.slab, in: Rectangle())
