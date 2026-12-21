@@ -124,6 +124,7 @@ pub fn recap(messages: &[Message]) -> Option<String> {
                 Some(Card::Draft { action, to, text }) => format!(" (action {action}, a draft to {to}: {text})"),
                 Some(Card::Approval { action, server, tool, .. }) => format!(" (action {action}: {server}__{tool})"),
                 Some(Card::Learned { rule, text, .. }) => format!(" ({rule}: {text})"),
+                Some(Card::Reminder { reminder, .. }) => format!(" ({reminder})"),
             };
             let state = message.state.and_then(|state| serde_json::to_value(state).ok());
             let state = state.as_ref().and_then(Value::as_str).map(|state| format!(" [{state}]")).unwrap_or_default();

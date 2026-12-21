@@ -28,6 +28,8 @@ pub enum Shape {
     Answered { question: String, body: Body, outcome: &'static str },
     /// A rule or a fact it learned, and whether it can still be undone.
     Learned { text: String, memory: bool, undone: bool },
+    /// A reminder that was set, and what became of it; none while it waits and can be undone.
+    Reminder { text: String, outcome: Option<&'static str> },
 }
 
 /// What a held draft or call would send.
@@ -80,6 +82,7 @@ pub fn shape(message: &Message) -> Shape {
         Card::Learned { text, memory, .. } => {
             Shape::Learned { text: text.clone(), memory: *memory, undone: message.state == Some(CardState::Undone) }
         }
+        Card::Reminder { text, .. } => Shape::Reminder { text: text.clone(), outcome: message.state.map(outcome) },
     }
 }
 

@@ -64,6 +64,7 @@ fn own_tools(context: &RunContext) -> Vec<Value> {
             "name": tool_name(OWN, "set_reminder"),
             "description": "Message the person later, once or again and again, as they just asked (\"message me in one minute with a poem\", \"every weekday at nine, tell me what's on my calendar\"). Akyba keeps the time and brings it to the second, so never wait yourself. Write the whole message now in text; only when it needs what's new at that time, set needs_a_turn and say in text what to do then. Give one of after_seconds, at, every_minutes, or days with at.",
             "inputSchema": {"type": "object", "properties": {
+                "name": {"type": "string", "description": "What it's called in the person's list, 60 characters at most: A poem, Stand up and stretch. It never gives the message away."},
                 "text": {"type": "string", "description": "The message exactly as they'll read it, or with needs_a_turn, what you're to do then."},
                 "needs_a_turn": {"type": "boolean", "description": "You're started at that time to do what text says, with your tools."},
                 "after_seconds": {"type": "integer", "description": "How long after the person's message."},
@@ -71,7 +72,7 @@ fn own_tools(context: &RunContext) -> Vec<Value> {
                 "every_minutes": {"type": "integer", "description": "Repeat this often: 5 or more, 30 or more with needs_a_turn. The first comes after as long, or at at."},
                 "days": {"type": "array", "items": {"type": "string", "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]}, "description": "Repeat on these days, at the time of day in at."},
                 "quote": {"type": "string", "description": "The person's words that ask for it, exactly."}
-            }, "required": ["text", "quote"]},
+            }, "required": ["name", "text", "quote"]},
         }));
         tools.push(json!({
             "name": tool_name(OWN, "cancel_reminder"),

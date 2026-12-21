@@ -25,7 +25,7 @@ use akyba_core::assistants::reach::{Look, Places, Reach};
 use akyba_core::assistants::runner::LoginPath;
 use akyba_core::assistants::servers::{Origin, State};
 use akyba_core::assistants::service::{Act, Connection, Service, Setup};
-use akyba_core::assistants::thread::Card;
+use akyba_core::assistants::thread::{Card, From};
 use akyba_core::assistants::{Assistant, Source};
 use serde_json::{Value, json};
 
@@ -754,10 +754,14 @@ fn check_reminders(agent: Agent) {
     };
 
     let asked = clock();
-    let poem = json!({"text": POEM, "after_seconds": 60, "quote": "Message me in one minute with a poem"});
+    let poem =
+        json!({"name": "A poem", "text": POEM, "after_seconds": 60, "quote": "Message me in one minute with a poem"});
     world.asked("Message me in one minute with a poem.", asked, &[Step::Akyba("set_reminder", poem)]);
     assert!(world.model.heard.lock().expect("heard").contains("akyba__set_reminder"), "{name}: it's told of the tool");
     assert_eq!(service.reminders(id).iter().map(|one| one.due - asked).collect::<Vec<_>>(), [60], "{name}");
+    let (thread, _) = service.thread(id, None, 100);
+    let line = thread.iter().find(|message| message.text.starts_with("Reminder set: A poem, ")).expect("its line");
+    assert_eq!(line.from, From::Akyba, "{name}: said by Akyba itself");
     let came = || service.thread(id, None, 100).0.into_iter().find(|message| message.text == POEM);
     wait_for("the poem", 70, &|| came().is_some());
     let after = came().expect("the poem").at - asked;
@@ -767,7 +771,7 @@ fn check_reminders(agent: Agent) {
     let desk = world.desk();
     service.give(id, &desk.key, true).expect("on");
     let quote = "In twenty seconds, tell Sam hello";
-    let hello = json!({"text": "Tell Sam hello.", "needs_a_turn": true, "after_seconds": 20, "quote": quote});
+    let hello = json!({"name": "Hello to Sam", "text": "Tell Sam hello.", "needs_a_turn": true, "after_seconds": 20, "quote": quote});
     world.asked(&format!("{quote}."), clock(), &[Step::Akyba("set_reminder", hello)]);
     *world.model.looked_up.lock().expect("looked up") = false;
     let send = Step::Desk("send_message", message("sam@example.com", "Hello"));

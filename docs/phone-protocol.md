@@ -646,7 +646,8 @@ presses the buttons, and the Mac does the rest.
   `akyba` (Akyba itself: a run that failed, a call that expired). Ids only grow.
 - A `card` is what can be done about it, by its `kind`: `brief` `{sections: [{source, items}],
 muted}`, `urgent` `{source, title, why}`, `draft` `{action, to, text}`, `approval` `{action,
-server, tool, arguments, read_only}` and `learned` `{rule, text, memory}`. A card of a kind the
+server, tool, arguments, read_only}`, `learned` `{rule, text, memory}` and `reminder` `{reminder,
+text}`: a reminder was set, in `akyba`'s words, with `undo` until it's `sent` or `undone`. A card of a kind the
   phone doesn't know is left out, and its message shown without it.
 - `state` is where its buttons left it: `sent`, `dropped`, `allowed`, `denied`, `expired`,
   `undone`, `later` or `failed`. None means they still wait.
@@ -662,7 +663,7 @@ A rule is `{id, text, kind, scope?, at, why, from_message, on}`: `kind` is `mute
 `digest_only` or `style`, and `why` the words of yours it came from. A fact is `{id, date, text,
 on}`. `op` is `on`, `off`, `edit` (with `text`) or `delete`, for a rule (`r…`) or a fact (`m…`).
 
-A reminder comes as a message of the assistant's, with no card.
+When a reminder's time comes, it's a message of the assistant's, with no card.
 
 When an assistant has news or a reminder comes, an absent phone gets a push, once until its thread is read. Its
 `register_push` can send `assistants` (a boolean) as its own switch; a phone that doesn't follows

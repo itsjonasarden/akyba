@@ -9,18 +9,21 @@
 
 use std::path::Path;
 
-use chrono::{DateTime, Local, NaiveDateTime, NaiveTime, TimeZone};
+use chrono::{DateTime, Datelike as _, Local, NaiveDateTime, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
 
 use super::home::{read_json, write_json};
 use super::learning::{Refusal, Said, check_quote};
-use crate::agents::routines::{self, Day, Schedule};
+use crate::agents::routines::{Day, Schedule};
 
 /// How many may wait at once.
 pub const MOST: usize = 20;
 
 /// The longest a reminder's words may be, in characters.
 const LONGEST: usize = 4000;
+
+/// The longest its name may be, in characters.
+const LONGEST_NAME: usize = 60;
 
 /// How often one may repeat, in minutes: when its message is written already, and when each time
 /// takes a turn.
@@ -48,6 +51,9 @@ pub enum Repeat {
 pub struct Reminder {
     /// `t1`, `t2`, …
     pub id: String,
+    /// What it's called where it's listed: "A poem". Empty in a file from before it had one.
+    #[serde(default)]
+    name: String,
     /// The message itself, or what to do at the time.
     pub text: String,
     /// A turn does what it says at the time; else it's posted as it is.
@@ -75,6 +81,7 @@ pub struct Reminders {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct Wanted {
+    pub name: String,
     pub text: String,
     pub needs_a_turn: bool,
     pub after_seconds: Option<i64>,
@@ -83,6 +90,47 @@ pub struct Wanted {
     pub days: Vec<Day>,
     /// The person's words that ask for it, exactly.
     pub quote: String,
+}
+
+/// A name from `text`: its first line, cut between words when it's long, with an ellipsis for what's
+/// left out and no comma before it.
+fn short(text: &str) -> String {
+    let text = text.trim();
+    let line = text.lines().next().unwrap_or_default().trim_end();
+    let mut name: String = line.chars().take(LONGEST_NAME).collect();
+    if name.len() == text.len() {
+        return name;
+    }
+    if name.len() < line.len() {
+        name = line.chars().take(LONGEST_NAME - 1).collect();
+        if let Some(end) = name.rfind(' ') {
+            name.truncate(end);
+        }
+    }
+    name.truncate(name.trim_end_matches(|letter: char| !letter.is_alphanumeric()).len());
+    name + "…"
+}
+
+/// A moment as people say it: "today at 11:16", "tomorrow at 09:00", "Mon 28 Dec at 09:00", with the
+/// year when it's another.
+fn said<Tz: TimeZone>(at: &DateTime<Tz>, now: &DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    format!("{} at {}", day(at, now), at.format("%H:%M"))
+}
+
+fn day<Tz: TimeZone>(at: &DateTime<Tz>, now: &DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    match (at.date_naive() - now.date_naive()).num_days() {
+        0 => "today".to_owned(),
+        1 => "tomorrow".to_owned(),
+        -1 => "yesterday".to_owned(),
+        _ if at.year() == now.year() => at.format("%a %-d %b").to_string(),
+        _ => at.format("%a %-d %b %Y").to_string(),
+    }
 }
 
 /// When "09:30" or "2026-12-21 09:30" is: the next time that comes, or that very one.
@@ -179,6 +227,7 @@ impl Reminders {
         self.set += 1;
         let reminder = Reminder {
             id: format!("t{}", self.set),
+            name: short(&wanted.name),
             text: text.to_owned(),
             fresh: wanted.needs_a_turn,
             due,
@@ -216,23 +265,31 @@ impl Reminders {
 
     /// Those waiting, as the model is told them.
     #[must_use]
-    pub fn listing(&self) -> String {
+    pub fn listing(&self, now: i64) -> String {
         if self.waiting.is_empty() {
             return "No reminders wait.".to_owned();
         }
         let lines = self.waiting.iter().map(|reminder| {
             let what = if reminder.fresh { "to do then" } else { "message" };
-            format!("- [{}] {}, {what}: {}", reminder.id, reminder.when(), reminder.text)
+            format!("- [{}] {}, {}, {what}: {}", reminder.id, reminder.name(), reminder.when(now), reminder.text)
         });
         lines.collect::<Vec<_>>().join("\n")
     }
 }
 
 impl Reminder {
-    /// When it comes, in words: "Mon 21 Dec 09:30", with how it repeats.
+    /// What it's called.
     #[must_use]
-    pub fn when(&self) -> String {
-        let next = routines::local_label(self.due);
+    pub fn name(&self) -> String {
+        if self.name.is_empty() { short(&self.text) } else { self.name.clone() }
+    }
+
+    /// When it comes, in words: "today at 11:16", "Every hour, next today at 11:16".
+    #[must_use]
+    pub fn when(&self, now: i64) -> String {
+        let local = |time| Local.timestamp_opt(time, 0).single();
+        let (Some(due), Some(now)) = (local(self.due), local(now)) else { return String::new() };
+        let next = said(&due, &now);
         match &self.repeat {
             None => next,
             Some(Repeat::Minutes(every)) if every % 60 == 0 => match every / 60 {
@@ -240,8 +297,18 @@ impl Reminder {
                 hours => format!("Every {hours} hours, next {next}"),
             },
             Some(Repeat::Minutes(every)) => format!("Every {every} minutes, next {next}"),
-            Some(Repeat::Days(schedule)) => format!("{}, next {next}", schedule.describe()),
+            // Its hour is said already.
+            Some(Repeat::Days(schedule)) => format!("{}, next {}", schedule.describe(), day(&due, &now)),
         }
+    }
+
+    /// The conversation's line, from Akyba, that it's set.
+    #[must_use]
+    pub fn line(&self, now: i64) -> String {
+        let when = self.when(now);
+        // In the middle of a sentence, how it repeats loses its capital; a day's name keeps it.
+        let when = if let Some(rest) = when.strip_prefix("Every ") { format!("every {rest}") } else { when };
+        format!("Reminder set: {}, {when}", self.name().trim_end_matches('.'))
     }
 
     /// The model's answer once it's set, to the second.
@@ -251,7 +318,7 @@ impl Reminder {
         let first = first.map(|at| at.format("%a %-d %b %Y %H:%M:%S").to_string()).unwrap_or_default();
         format!(
             "Set as {}, first at {first}. Akyba brings it by itself: don't wait for it, and don't give it now. \
-             Say in one line when it comes.",
+             The conversation shows the person that it's set, so answer in a few words.",
             self.id
         )
     }
@@ -259,7 +326,9 @@ impl Reminder {
     /// When it was due, in words, for one that comes late.
     #[must_use]
     pub fn late(&self, now: i64) -> Option<String> {
-        (now - self.due > LATE).then(|| format!("This was due {}.", routines::local_label(self.due)))
+        let local = |time| Local.timestamp_opt(time, 0).single();
+        (now - self.due > LATE).then_some(())?;
+        Some(format!("This was due {}.", said(&local(self.due)?, &local(now)?)))
     }
 
     /// The message as it's posted at `now`.
@@ -291,7 +360,28 @@ mod tests {
             .expect("a time")
     }
 
-    fn said() -> Said {
+    #[test]
+    fn a_name_is_cut_cleanly_and_a_time_is_said_as_people_say_it() {
+        let poem = "Roses are red,\nthe build is green.";
+        let mut old: Reminder =
+            serde_json::from_value(serde_json::json!({"id": "t1", "text": poem, "due": 0, "why": "a poem"}))
+                .expect("from before names");
+        assert_eq!(old.name(), "Roses are red…");
+        old.text = "Look at my calendar and tell me what is on today, and who I meet first.".into();
+        assert_eq!(old.name(), "Look at my calendar and tell me what is on today, and who…");
+        assert_eq!(short("Stand up."), "Stand up.");
+        let long = short(&"é".repeat(80));
+        assert_eq!((long.chars().count(), long.ends_with("é…")), (LONGEST_NAME, true));
+
+        let now = at(30, 23, 30);
+        assert_eq!(said(&at(30, 23, 45), &now), "today at 23:45");
+        assert_eq!(said(&at(31, 0, 5), &now), "tomorrow at 00:05", "the day, not the hours between");
+        assert_eq!(said(&at(29, 9, 0), &now), "yesterday at 09:00");
+        assert_eq!(said(&at(24, 9, 0), &now), "Thu 24 Dec at 09:00");
+        assert_eq!(said(&(at(31, 9, 0) + chrono::Duration::days(2)), &now), "Sat 2 Jan 2027 at 09:00");
+    }
+
+    fn said_message() -> Said {
         Said { message: 3, text: "Message me in one minute with a poem.".into() }
     }
 
@@ -301,7 +391,7 @@ mod tests {
 
     fn set(wanted: &Wanted) -> Result<Reminder, Refusal> {
         // Asked at 09:00, set by a model that thought for a minute; the 14th is a Monday.
-        Reminders::default().set(wanted, Some(&said()), at(14, 9, 0).timestamp(), &at(14, 9, 1))
+        Reminders::default().set(wanted, Some(&said_message()), at(14, 9, 0).timestamp(), &at(14, 9, 1))
     }
 
     #[test]
@@ -340,9 +430,9 @@ mod tests {
         let mut reminders = Reminders::default();
         assert!(reminders.set(&soon, None, 0, &at(14, 9, 0)).is_err(), "nobody's message");
         for _ in 0..MOST {
-            reminders.set(&soon, Some(&said()), 0, &at(14, 9, 0)).expect("set");
+            reminders.set(&soon, Some(&said_message()), 0, &at(14, 9, 0)).expect("set");
         }
-        assert!(reminders.set(&soon, Some(&said()), 0, &at(14, 9, 0)).is_err(), "too many");
+        assert!(reminders.set(&soon, Some(&said_message()), 0, &at(14, 9, 0)).is_err(), "too many");
     }
 
     #[test]
@@ -354,7 +444,7 @@ mod tests {
             Wanted { every_minutes: Some(30), ..wanted() },
             Wanted { at: Some("10:00".into()), days: vec![Day::Mon, Day::Tue], ..wanted() },
         ] {
-            reminders.set(&wanted, Some(&said()), nine.timestamp(), &nine).expect("set");
+            reminders.set(&wanted, Some(&said_message()), nine.timestamp(), &nine).expect("set");
         }
         // Akyba was closed until 11:10: each comes once, and what repeats keeps its own beat.
         for id in ["t1", "t2", "t3"] {
@@ -364,6 +454,10 @@ mod tests {
         assert_eq!(next, [("t2", at(14, 11, 30).timestamp()), ("t3", at(15, 10, 0).timestamp())]);
         assert!(reminders.cancel("t3") && !reminders.cancel("t3"));
         let again = Wanted { after_seconds: Some(60), ..wanted() };
-        assert_eq!(reminders.set(&again, Some(&said()), 0, &nine).expect("set").id, "t4", "an id is never used twice");
+        assert_eq!(
+            reminders.set(&again, Some(&said_message()), 0, &nine).expect("set").id,
+            "t4",
+            "an id is never used twice"
+        );
     }
 }

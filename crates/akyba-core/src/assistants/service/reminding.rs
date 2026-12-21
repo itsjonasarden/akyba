@@ -8,7 +8,7 @@ use std::time::Duration;
 use chrono::{Local, TimeZone as _};
 use serde_json::Value;
 
-use super::{Event, From, Service, Thread};
+use super::{Card, CardState, Event, From, Service, Thread};
 use crate::assistants::Assistant;
 use crate::assistants::engine::RunKind;
 use crate::assistants::gateway::{self, RunContext};
@@ -64,6 +64,22 @@ impl Reminding {
     }
 }
 
+/// Notes on the conversation's line for reminder `id` what became of it, once it no longer waits: its
+/// Undo goes.
+fn answer_line(home: &Home, reminders: &Reminders, id: &str, state: CardState, now: i64) {
+    if reminders.waiting.iter().any(|reminder| reminder.id == id) {
+        return;
+    }
+    let thread = Thread::at(&home.thread());
+    let line = thread
+        .messages()
+        .into_iter()
+        .find(|message| matches!(&message.card, Some(Card::Reminder { reminder, .. }) if reminder == id));
+    if let Some(line) = line {
+        let _ = thread.mark(line.id, state, now);
+    }
+}
+
 impl Service {
     /// Brings every assistant's reminders at their time, from now on, on a thread of its own. Those
     /// missed while Akyba was closed come at once.
@@ -107,6 +123,7 @@ impl Service {
                 }
                 let text = due.message(now);
                 if let Ok(message) = Thread::at(&home.thread()).say(From::Assistant, &text, None, None, now) {
+                    answer_line(home, &reminders, &due.id, CardState::Sent, now);
                     posted.push((message.id, text));
                 } else {
                     reminders = before;
@@ -144,7 +161,12 @@ impl Service {
             // Cancelled meanwhile, it says nothing.
             let there = reminders.waiting.iter().any(|waiting| waiting.id == reminder.id);
             reminders.came(&reminder.id, &at);
-            Some(reminders.save(&home.reminders()).map(|()| there))
+            Some(reminders.save(&home.reminders()).map(|()| {
+                if there {
+                    answer_line(home, &reminders, &reminder.id, CardState::Sent, ended);
+                }
+                there
+            }))
         });
         // One that can't be kept as done stays marked as running, rather than running again and again.
         let Some(Ok(there)) = kept else { return };
@@ -187,13 +209,18 @@ impl Service {
         let cancelled = self.with_files(id, |home| {
             let mut reminders = Reminders::load(&home.reminders());
             let cancelled = reminders.cancel(reminder);
-            reminders.save(&home.reminders()).map(|()| cancelled)
+            reminders.save(&home.reminders())?;
+            if cancelled {
+                answer_line(home, &reminders, reminder, CardState::Undone, chrono::Utc::now().timestamp());
+            }
+            Ok::<_, std::io::Error>(cancelled)
         })?;
         self.changed(id);
         Ok(cancelled)
     }
 
-    /// The model sets a reminder.
+    /// The model sets a reminder. The conversation says so in Akyba's own words, with Undo, whatever
+    /// the model says of it: one the person didn't ask for is seen at once.
     pub(super) fn set_reminder(&self, assistant: &Assistant, context: &RunContext, wanted: &Wanted, now: i64) -> Value {
         let set = self.with_files(&assistant.id, |home: &Home| {
             let at = Local.timestamp_opt(now, 0).single().ok_or("There's no clock to go by.")?;
@@ -202,12 +229,21 @@ impl Service {
             });
             let mut reminders = Reminders::load(&home.reminders());
             let set = reminders.set(wanted, context.said.as_ref(), asked.map_or(now, |asked| asked.at), &at)?;
-            reminders.save(&home.reminders()).map_err(|error| error.to_string())?;
-            Ok::<_, String>(set)
+            // The line first: none is set without it.
+            let card = Card::Reminder { reminder: set.id.clone(), text: set.line(now) };
+            let thread = Thread::at(&home.thread());
+            let line = thread.say(From::Akyba, &set.line(now), Some(card), None, now);
+            let line = line.map_err(|error| error.to_string())?;
+            if let Err(error) = reminders.save(&home.reminders()) {
+                let _ = thread.mark(line.id, CardState::Failed, now);
+                return Err(error.to_string());
+            }
+            Ok::<_, String>((set, line.id))
         });
         match set {
-            Ok(reminder) => {
+            Ok((reminder, message)) => {
                 self.changed(&assistant.id);
+                self.emit(Event::Said { assistant: assistant.id.clone(), message });
                 gateway::said(&reminder.set_words(), false)
             }
             Err(why) => gateway::said(&why, true),

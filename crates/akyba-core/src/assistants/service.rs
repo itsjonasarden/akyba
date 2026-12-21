@@ -1382,7 +1382,7 @@ impl Service {
         match own {
             Own::SetReminder(wanted) => self.set_reminder(assistant, context, &wanted, now),
             Own::ListReminders => {
-                gateway::said(&Reminders::load(&self.home(&assistant.id).reminders()).listing(), false)
+                gateway::said(&Reminders::load(&self.home(&assistant.id).reminders()).listing(now), false)
             }
             Own::CancelReminder { id, quote } => self.cancel_asked(assistant, context, &id, &quote),
             Own::Post { text } => {
@@ -1476,6 +1476,12 @@ impl Service {
                 self.change_learned(id, &rule, &Change::Off).map_err(io)?;
                 thread.mark(card, CardState::Undone, now).map_err(io)
             }
+            (Card::Reminder { reminder, .. }, Act::Undo) => match self.cancel_reminder(id, &reminder) {
+                // Its line says so with it.
+                Ok(true) => Ok(()),
+                Ok(false) => Err("That reminder doesn't wait any more.".to_owned()),
+                Err(error) => Err(error.to_string()),
+            },
             (Card::Draft { action, .. } | Card::Approval { action, .. }, Act::Send | Act::Allow | Act::Edit) => {
                 self.make(&assistant, card, action, if act == Act::Edit { text } else { None }, now)
             }
@@ -2552,7 +2558,7 @@ done
             world.assistant.notify.quiet_means_silent = true;
             world.service.save(&world.assistant).expect("saved");
             let asked = world.service.say(&id, "Message me in one minute with a poem.", None, 1000).expect("said");
-            let poem = json!({"text": "Roses\nare red.", "after_seconds": 60, "quote": "in one minute with a poem"});
+            let poem = json!({"name": "A poem", "text": "Roses\nare red.", "after_seconds": 60, "quote": "in one minute with a poem"});
 
             // What a digest read, or words that aren't the person's, set and cancel nothing.
             let digest = running(&world, None);
@@ -2571,14 +2577,23 @@ done
             world.service.take_events();
 
             assert_eq!(world.service.remind_all(1059), Some(1060), "{name}: a minute after they asked");
-            assert_eq!(texts(&world).len(), 1, "{name}: not before its time");
+            // Akyba says so itself, with Undo.
+            let line = world.service.thread(&id, None, 10).0.pop().expect("a line");
+            assert_eq!(
+                (texts(&world).len(), line.from, line.state),
+                (2, From::Akyba, None),
+                "{name}: not before its time"
+            );
+            assert!(line.text.starts_with("Reminder set: A poem, "), "{name}: {}", line.text);
+            assert!(matches!(line.card, Some(Card::Reminder { .. })), "{name}: {line:?}");
             assert_eq!(world.service.remind_all(1060), None, "{name}");
             world.service.remind_all(1061);
             assert_eq!(
-                texts(&world)[1..],
+                texts(&world)[2..],
                 [(From::Assistant, "Roses\nare red.".to_owned())],
                 "{name}: once, as written"
             );
+            assert!(world.service.act(&id, line.id, Act::Undo, None, 1062).is_err(), "{name}: it came already");
             assert!(runs(&world).is_empty(), "{name}: no model");
             let events = world.service.take_events();
             let told =
@@ -2591,6 +2606,12 @@ done
                 "Cancelled."
             );
             assert_eq!(world.service.reminders(&id), [], "{name}");
+            let last = || world.service.thread(&id, None, 10).0.pop().expect("a line");
+            assert_eq!(last().state, Some(CardState::Undone), "{name}: its line says so");
+
+            own(&world, &chat, "set_reminder", &poem, 1080);
+            world.service.act(&id, last().id, Act::Undo, None, 1081).expect("undone");
+            assert_eq!((world.service.reminders(&id), last().state), (vec![], Some(CardState::Undone)), "{name}");
         }
     }
 
@@ -2645,7 +2666,7 @@ done
         let ping = json!({"text": "Ping.", "after_seconds": 2, "quote": "ping me in two seconds"});
         assert!(!own(&world, &chat, "set_reminder", &ping, asked).1);
         let deadline = Instant::now() + std::time::Duration::from_secs(10);
-        while texts(&world).len() < 2 && Instant::now() < deadline {
+        while texts(&world).last().is_none_or(|(_, text)| text != "Ping.") && Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let (thread, _) = world.service.thread(&world.assistant.id, None, 10);

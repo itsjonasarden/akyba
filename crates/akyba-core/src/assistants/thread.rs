@@ -76,6 +76,8 @@ pub enum Card {
     Approval { action: u64, server: String, tool: String, arguments: Value, read_only: bool },
     /// A rule or a fact it learned from your words; Undo turns it off.
     Learned { rule: String, text: String, memory: bool },
+    /// A reminder that was set, in Akyba's words; Undo cancels it.
+    Reminder { reminder: String, text: String },
 }
 
 /// One source's part of a digest.

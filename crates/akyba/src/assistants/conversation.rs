@@ -354,30 +354,36 @@ impl Conversation {
                 .into_any_element(),
             Shape::Learned { text, memory, undone } => {
                 let what = if memory { "Remembered" } else { "Learned" };
-                let line = div()
-                    .flex()
-                    .items_center()
-                    .gap(len(space::SPACE_3))
-                    .child(chrome::icon("sprout", icon::SM, theme::color(color::INK_FAINT)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_scale(text::META)
-                            .text_color(theme::color(color::INK_MUTED))
-                            .child(format!("{what}: {text}")),
-                    );
-                if undone {
-                    line.child(quiet(div().child("Undone"))).into_any_element()
-                } else {
-                    line.child(
-                        chrome::button(("assistant-undo", id), "Undo", false)
-                            .on_click(cx.listener(move |this, _, window, cx| this.act(id, Act::Undo, window, cx))),
-                    )
-                    .into_any_element()
-                }
+                Self::undoable(id, "sprout", format!("{what}: {text}"), undone.then_some("Undone"), cx)
             }
+            Shape::Reminder { text, outcome } => Self::undoable(id, "calendar-clock", text, outcome, cx),
         }
+    }
+
+    /// A line for something the assistant did for you, with Undo until there's an outcome to say.
+    fn undoable(
+        id: u64,
+        icon_name: &'static str,
+        words: String,
+        outcome: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let end = match outcome {
+            Some(outcome) => quiet(div().child(outcome)).into_any_element(),
+            None => chrome::button(("assistant-undo", id), "Undo", false)
+                .on_click(cx.listener(move |this, _, window, cx| this.act(id, Act::Undo, window, cx)))
+                .into_any_element(),
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(len(space::SPACE_3))
+            .child(chrome::icon(icon_name, icon::SM, theme::color(color::INK_FAINT)))
+            .child(
+                div().flex_1().min_w_0().text_scale(text::META).text_color(theme::color(color::INK_MUTED)).child(words),
+            )
+            .child(end)
+            .into_any_element()
     }
 
     /// A draft or a call waiting for your yes, in the question card: the question, what it would
