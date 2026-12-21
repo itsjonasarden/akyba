@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use akyba_core::agents::Agent;
 use akyba_core::agents::accounts::{self, Account, MAIN};
+use akyba_core::agents::routines::Routine;
 use akyba_core::machines::identity::{self, Identity, Unread};
 use gpui_kit::{App, AppContext as _, Global};
 
@@ -218,6 +219,26 @@ pub fn rename(agent: Agent, id: &str, name: &str, settings: &mut Settings) {
     {
         account.name = name;
     }
+}
+
+/// The account a start of `agent` is on: the one it asks for while it's still there, else the
+/// default. One that asks for none is the person's own, and uses up what they picked in New agent.
+pub fn starts_on(
+    agent: Agent,
+    asked: Option<&str>,
+    picked: &mut Option<(Agent, String)>,
+    settings: &Settings,
+) -> String {
+    let pick = if asked.is_none() { picked.take() } else { None };
+    let pick = pick.filter(|(of, _)| *of == agent).map(|(_, id)| id);
+    running_on(agent, asked.or(pick.as_deref()), settings).map_or_else(|| MAIN.to_owned(), |account| account.id)
+}
+
+/// What an automation's pane is opened for. It always asks for an account, its agent's default by
+/// name too, so it never takes the one picked in New agent for a start still to come.
+pub fn for_automation(routine: &Routine, settings: &Settings) -> (Agent, Option<String>) {
+    let account = running_on(routine.agent, routine.account.as_deref(), settings);
+    (routine.agent, Some(account.map_or_else(|| MAIN.to_owned(), |account| account.id)))
 }
 
 /// Why `name` can't be an account of `agent`'s besides `id` (itself, when renaming): empty, or
@@ -540,6 +561,36 @@ mod tests {
             assert_eq!(on(agent, Some(MAIN), &settings), None);
         }
         assert_eq!(on(Agent::Antigravity, None, &settings), None);
+    }
+
+    /// An automation that fires between a pick in New agent and its start: it runs on its default, and
+    /// the pick is still there for the person's start, which uses it once.
+    #[test]
+    fn an_automation_on_the_default_leaves_the_account_picked_in_new_agent() {
+        let mut settings = with_accounts();
+        for (agent, picked, default) in [
+            (Agent::Claude, "a1", MAIN),
+            (Agent::Codex, "b2", MAIN),
+            (Agent::Claude, MAIN, "a1"),
+            (Agent::Codex, MAIN, "b2"),
+        ] {
+            settings.default_accounts.insert(agent, default.to_owned());
+            let routine = serde_json::json!({
+                "id": "r1", "name": "Morning check", "folder": "/acme-web", "prompt": "Check",
+                "schedule": akyba_core::agents::routines::Schedule::daily("09:00"), "agent": agent,
+            });
+            let routine: Routine = serde_json::from_value(routine).expect("a routine");
+            let mut pick = Some((agent, picked.to_owned()));
+            let (of, asked) = for_automation(&routine, &settings);
+            // Its pane opens, then its command is typed.
+            for _ in 0..2 {
+                assert_eq!(starts_on(of, asked.as_deref(), &mut pick, &settings), default, "{}", agent.name());
+            }
+            assert_eq!(starts_on(agent, None, &mut pick, &settings), picked, "{}: the person's start", agent.name());
+            assert_eq!(starts_on(agent, None, &mut pick, &settings), default, "{}: once", agent.name());
+        }
+        // Antigravity has the one login, picked or not.
+        assert_eq!(starts_on(Agent::Antigravity, None, &mut None, &settings), MAIN);
     }
 
     /// Starting on the released app's account makes nothing in its folder: no preparation at all.

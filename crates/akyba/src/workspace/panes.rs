@@ -18,13 +18,14 @@ impl Workspace {
             // pane Akyba didn't open for it, on the account New agent picked or the agent's
             // default, set for this command alone. The folder is made ready first, off the main
             // thread.
-            let picked = match self.next_account.take() {
-                Some((picked, account)) if picked == agent => account,
-                _ => crate::agents::accounts::default_for(agent, &self.settings),
-            };
             let opened_for =
                 self.pane_accounts.get(&tab).filter(|(opened, _)| *opened == agent).map(|(_, id)| id.clone());
-            let account = opened_for.clone().unwrap_or(picked);
+            let account = crate::agents::accounts::starts_on(
+                agent,
+                opened_for.as_deref(),
+                &mut self.next_account,
+                &self.settings,
+            );
             command = crate::agents::accounts::profiled(&command, agent, &account, &self.settings);
             let (typed, ready) = crate::agents::accounts::prepare(&command, agent, &account, &self.settings);
             if opened_for.is_none() {
@@ -336,9 +337,8 @@ impl Workspace {
         // environment, so the agent finds its login there without anything typed.
         if let Some((agent, account)) = opening {
             // An account removed since (an automation's, a restored pane's) starts on the default.
-            let known =
-                |id: &String| crate::agents::accounts::of(agent, &self.settings).iter().any(|choice| &choice.id == id);
-            let account = account.filter(known).unwrap_or_else(|| self.next_account(agent));
+            let account =
+                crate::agents::accounts::starts_on(agent, account.as_deref(), &mut self.next_account, &self.settings);
             if let (Some(folder), Some(variable)) = (
                 crate::agents::accounts::folder(agent, &account, &self.settings),
                 akyba_core::agents::accounts::variable(agent),

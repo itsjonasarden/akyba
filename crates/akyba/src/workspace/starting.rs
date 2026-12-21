@@ -144,7 +144,7 @@ impl Workspace {
             })
             .flatten();
         let cwd = fresh.as_ref().map_or_else(|| folder.clone(), |(dir, _, _)| dir.clone());
-        self.opening_for = Some((routine.agent, routine.account.clone()));
+        self.opening_for = Some(crate::agents::accounts::for_automation(routine, &self.settings));
         let tab = self.spawn_terminal(&cwd, window, cx)?;
         self.place_new(tab);
         self.names.insert(tab, routine.name.clone());
