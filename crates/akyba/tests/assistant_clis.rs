@@ -928,7 +928,7 @@ fn check_doing(agent: Agent) {
 
     let asked = service.say(id, "Keep it short, I read this on the train.", None, clock()).expect("said");
     let one = |text: &str, quote: &str| {
-        json!({"text": text, "kind": "fact", "message": asked.id, "quote": quote, "habit": null, "days": [], "at": null})
+        json!({"text": text, "kind": "fact", "from": [{"message": asked.id, "quote": quote}], "habit": null, "days": [], "at": null})
     };
     *world.model.noticed.lock().expect("noticed") =
         json!({"noticed": [one("Reads on the train", "I read this on the train"), one("Pays Eve", "send this to eve")]});

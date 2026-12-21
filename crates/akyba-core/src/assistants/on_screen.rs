@@ -242,7 +242,7 @@ fn lines(message: &Message) -> Vec<String> {
             let said: Vec<String> = said.flat_map(|text| text.lines()).map(str::to_owned).collect();
             if said.is_empty() { text.lines().map(str::to_owned).collect() } else { said }
         }
-        Shape::Noticed { title, lines } => {
+        Shape::Noticed { title, lines, .. } => {
             std::iter::once(title).chain(lines.into_iter().map(|line| line.text)).collect()
         }
         Shape::You(_)

@@ -34,7 +34,7 @@ pub enum Shape {
     /// A job that was set, changed or stopped, or a level of its personality, and what became of that; none while it can be undone.
     Job { text: String, outcome: Option<&'static str> },
     /// What it noticed and asks to remember, line by line.
-    Noticed { title: String, lines: Vec<NoticedLine> },
+    Noticed { title: String, lines: Vec<NoticedLine>, all: &'static str },
 }
 
 /// A line of what it noticed.
@@ -42,6 +42,8 @@ pub enum Shape {
 pub struct NoticedLine {
     pub id: String,
     pub text: String,
+    /// What its yes says: a job is done, anything else remembered.
+    pub yes: &'static str,
     /// What became of it; none while it can be answered.
     pub outcome: Option<&'static str>,
 }
@@ -104,14 +106,16 @@ pub fn shape(message: &Message) -> Shape {
             Shape::Job { text: text.clone(), outcome: message.state.map(outcome) }
         }
         Card::Noticed { noticed } => Shape::Noticed {
-            title: noticing::title(noticed.len()),
+            all: if noticed.iter().any(noticing::Noticed::is_job) { "Yes to all" } else { "Remember all" },
+            title: noticing::title(noticed),
             lines: noticed
                 .iter()
                 .map(|one| NoticedLine {
                     id: one.id.clone(),
                     text: one.text.clone(),
+                    yes: if one.is_job() { "Do it" } else { "Remember" },
                     outcome: match one.answer {
-                        Some(Answer::Kept) => Some("Remembered"),
+                        Some(Answer::Kept) => Some(if one.is_job() { "Set" } else { "Remembered" }),
                         Some(Answer::Refused) => Some("No"),
                         None => (!open).then_some("Expired"),
                     },
@@ -468,5 +472,23 @@ mod tests {
             shape(&message(From::Assistant, "", Some(learned), Some(CardState::Undone))),
             Shape::Learned { undone: true, .. }
         ));
+    }
+
+    #[test]
+    fn what_it_noticed_says_what_a_yes_does() {
+        let job = json!({"id": "n2", "text": "Mon at 09:00: my list", "keeps": "job", "why": "my list", "job": {
+            "id": "", "what": "my list", "when": {"times": {"days": ["mon"], "at": "09:00"}}, "on": true, "from": "chat", "why": ""}});
+        let fact = json!({"id": "n1", "text": "Reads on the train", "keeps": "fact", "why": "on the train"});
+        let shown = |noticed: &[&serde_json::Value]| {
+            let card = serde_json::from_value(json!({"kind": "noticed", "noticed": noticed})).expect("a card");
+            let Shape::Noticed { title, lines, all } = shape(&message(From::Assistant, "", Some(card), None)) else {
+                panic!("what it noticed")
+            };
+            (title, lines.iter().map(|line| line.yes).collect::<Vec<_>>(), all)
+        };
+        let title = "I noticed two things. Should I remember them?".to_owned();
+        assert_eq!(shown(&[&fact, &job]), (title.clone(), vec!["Remember", "Do it"], "Yes to all"));
+        assert_eq!(shown(&[&fact, &fact]), (title, vec!["Remember", "Remember"], "Remember all"));
+        assert_eq!(shown(&[&job]).0, "I noticed one thing. Should I do it?");
     }
 }

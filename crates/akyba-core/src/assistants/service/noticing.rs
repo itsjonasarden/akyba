@@ -99,7 +99,7 @@ impl Service {
             }
             let noticed = std::mem::take(&mut noticing.ready);
             noticing.save(&home.noticing()).ok()?;
-            let title = noticing::title(noticed.len());
+            let title = noticing::title(&noticed);
             thread.say(From::Assistant, &title, Some(Card::Noticed { noticed }), None, now).ok()
         });
         if let Some(message) = asked {

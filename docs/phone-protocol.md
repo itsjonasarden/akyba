@@ -659,7 +659,8 @@ text}`, `job` `{change, text}` and `connect` `{server, name}`. A `reminder` was 
   and `deny` leaves it off. `personality` `{before, after, text}` says that it changed its level, with
   `undo`. `noticed` `{noticed: [{id, text, why, answer?}]}` asks what to remember: `remember` and
   `refuse` answer the line whose `id` is in `text`, or without `text` every line that waits; `answer` is
-  then `kept` or `refused`. It needs no reply and isn't counted in `waiting`. A card of a kind the
+  then `kept` or `refused`. A line whose `keeps` is `job` is set as a job, so its yes reads "Do it", and the one
+  for all "Yes to all". It needs no reply and isn't counted in `waiting`. A card of a kind the
   phone doesn't know is left out, and its message shown without it.
 - `state` is where its buttons left it: `sent`, `dropped`, `allowed`, `denied`, `expired`,
   `undone`, `later` or `failed`. None means they still wait.

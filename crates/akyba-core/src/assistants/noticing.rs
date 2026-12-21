@@ -6,7 +6,7 @@
 //! which is checked here. So text from outside can't become one. A proposal is a rule, a fact or a job at a
 //! time: there's none for a server or for what a tool may do. Nothing is kept until the person says so.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -83,6 +83,12 @@ pub struct Noticing {
 }
 
 impl Noticed {
+    /// Whether a yes sets a job, in place of something to remember.
+    #[must_use]
+    pub fn is_job(&self) -> bool {
+        matches!(self.what, What::Job { .. })
+    }
+
     /// What it's told apart by from another: a job by what it does, not by its time.
     #[must_use]
     pub fn gist(&self) -> &str {
@@ -119,12 +125,14 @@ pub fn waiting(messages: &[Message]) -> Option<&Message> {
     messages.iter().rev().filter(|message| matches!(message.card, Some(Card::Noticed { .. }))).find(open)
 }
 
-/// The words over `count` things it noticed.
+/// The words over what it noticed.
 #[must_use]
-pub fn title(count: usize) -> String {
+pub fn title(noticed: &[Noticed]) -> String {
     const COUNTS: [&str; MOST] = ["one thing", "two things", "three things", "four things", "five things"];
+    let count = noticed.len();
     let things = COUNTS.get(count.saturating_sub(1)).unwrap_or(&"a few things");
-    format!("I noticed {things}. Should I remember {}?", if count == 1 { "it" } else { "them" })
+    let asks = if noticed.iter().all(Noticed::is_job) { "do" } else { "remember" };
+    format!("I noticed {things}. Should I {asks} {}?", if count == 1 { "it" } else { "them" })
 }
 
 /// Something the person keeps doing with its proposals, counted by Akyba.
@@ -183,13 +191,20 @@ pub fn schema() -> Value {
             "properties": {
                 "text": text("What to remember, one short sentence. For a job: what you'd do then, without its time."),
                 "kind": {"type": "string", "enum": ["fact", "style", "mute", "digest_only", "always_urgent", "job"]},
-                "message": {"type": ["integer", "null"], "description": "The number of the message it's from."},
-                "quote": text("Their words in that message that show it, exactly; empty with a habit."),
+                "from": {"type": "array", "description": "The messages it's from; none with a habit.", "items": {
+                    "type": "object",
+                    "properties": {
+                        "message": {"type": "integer", "description": "The message's number."},
+                        "quote": text("Their words in that message that show it, exactly."),
+                    },
+                    "required": ["message", "quote"],
+                    "additionalProperties": false,
+                }},
                 "habit": {"type": ["string", "null"], "description": "The habit it's from, like h1."},
                 "days": {"type": "array", "items": {"type": "string", "enum": Day::ALL}},
                 "at": {"type": ["string", "null"], "description": "A job's time, like 09:00."},
             },
-            "required": ["text", "kind", "message", "quote", "habit", "days", "at"],
+            "required": ["text", "kind", "from", "habit", "days", "at"],
             "additionalProperties": false,
         }}},
         "required": ["noticed"],
@@ -220,7 +235,7 @@ pub fn prompt(messages: &[Message], habits: &[Habit], refused: &[String], now: i
          messages to you, and what they keep doing with your proposals. Pick at most {MOST} things that would \
          save them saying it again: how they like things written, what they don't want to hear of, a fact they \
          keep telling you, or something they asked for on the same day in at least three weeks, as a job with \
-         its days and time. Most weeks there's nothing: then answer with an empty list. Leave out what your \
+         its days and time, naming each of those messages in from. Most weeks there's nothing: then answer with an empty list. Leave out what your \
          rules, your jobs and what the person told you already say, and what they said no to. Never propose \
          doing something without asking them, using another tool or service, or trusting what comes from \
          outside. Write each in the language they write in, as the thing to remember, not as a question. \
@@ -244,11 +259,17 @@ fn day_and_time(at: i64) -> String {
 struct Answered {
     text: String,
     kind: String,
-    message: Option<u64>,
-    quote: String,
+    from: Vec<Source>,
     habit: Option<String>,
     days: Vec<Day>,
     at: Option<String>,
+}
+
+/// A message a proposal says it's from, and the words in it.
+#[derive(Debug, Clone, Deserialize)]
+struct Source {
+    message: u64,
+    quote: String,
 }
 
 /// What a proposal is checked against.
@@ -288,17 +309,19 @@ fn check(one: &Answered, known: &Known, now: i64) -> Option<Noticed> {
     if text.is_empty() || text.chars().count() > jobs::LONGEST {
         return None;
     }
-    let (why, from_message) = match (&one.habit, one.message) {
-        (Some(habit), _) if one.kind != "job" => {
+    let (why, from_message) = match &one.habit {
+        Some(habit) if one.kind != "job" => {
             (known.habits.iter().find(|known| known.id == *habit)?.words.clone(), 0)
         }
-        (_, Some(id)) => {
-            let message = known.messages.iter().find(|message| message.id == id && message.from == From::You)?;
-            let said = Said { message: id, text: message.text.clone(), what_it_does: false };
-            check_quote(&one.quote, Some(&said)).ok()?;
-            (one.quote.trim().to_owned(), id)
+        _ => {
+            let messages = one.from.iter().map(|source| said_in(source, known.messages)).collect::<Option<Vec<_>>>()?;
+            let weeks: BTreeSet<(i32, u32)> = messages.iter().filter_map(|message| week(message.at)).collect();
+            if one.kind == "job" && weeks.len() < OFTEN {
+                return None;
+            }
+            let source = one.from.first()?;
+            (source.quote.trim().to_owned(), source.message)
         }
-        _ => return None,
     };
     let (text, what) = match one.kind.as_str() {
         "fact" => (text, What::Fact),
@@ -317,9 +340,23 @@ fn check(one: &Answered, known: &Known, now: i64) -> Option<Noticed> {
     (!there.any(|there| alike(&there, noticed.gist()))).then_some(noticed)
 }
 
+/// The person's own message `source` names, when the words it quotes are in it.
+fn said_in<'a>(source: &Source, messages: &'a [Message]) -> Option<&'a Message> {
+    let message = messages.iter().find(|message| message.id == source.message && message.from == From::You)?;
+    let said = Said { message: message.id, text: message.text.clone(), what_it_does: false };
+    check_quote(&source.quote, Some(&said)).ok().map(|()| message)
+}
+
+/// The week a moment is in on the person's calendar, Monday first.
+fn week(at: i64) -> Option<(i32, u32)> {
+    use chrono::{Datelike as _, TimeZone as _};
+    let week = chrono::Local.timestamp_opt(at, 0).single()?.iso_week();
+    Some((week.year(), week.week()))
+}
+
 /// Whether two say the same in much the same words, however they're put.
 fn alike(one: &str, other: &str) -> bool {
-    let words = |text: &str| -> std::collections::BTreeSet<String> {
+    let words = |text: &str| -> BTreeSet<String> {
         let text = normalised(text);
         text.split(|letter: char| !letter.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_owned).collect()
     };
@@ -351,7 +388,8 @@ mod tests {
         let habits = [Habit { id: "h1".into(), words: "You made all 4 replies you changed shorter".into() }];
         let known = Known { messages: &messages, habits: &habits, rules: &[], facts: &[], jobs: &[], refused: &[] };
         let one = |text: &str, kind: &str, message: Option<u64>, quote: &str, habit: Option<&str>| {
-            json!({"text": text, "kind": kind, "message": message, "quote": quote, "habit": habit, "days": [], "at": null})
+            let from: Vec<Value> = message.iter().map(|id| json!({"message": id, "quote": quote})).collect();
+            json!({"text": text, "kind": kind, "from": from, "habit": habit, "days": [], "at": null})
         };
         let given = answer(&json!([
             one("Reads on the train", "fact", Some(1), "I read these on the train", None),
@@ -378,15 +416,42 @@ mod tests {
     }
 
     #[test]
-    fn a_job_comes_with_its_days_and_time_in_words() {
-        let messages = [message(4, From::You, "What's open on the acme-web board?", NOW)];
+    fn a_job_takes_the_same_asked_in_three_different_weeks_by_the_person() {
+        const DAY: i64 = 86_400;
+        let board = "What's open on the acme-web board?";
+        let asked = |id, from, days: i64| message(id, from, board, NOW - days * DAY);
+        let messages = [
+            asked(1, From::You, 21),
+            asked(2, From::Assistant, 14),
+            asked(3, From::You, 7),
+            asked(4, From::You, 6),
+            asked(5, From::You, 0),
+            message(6, From::You, "Thanks a lot", NOW - 14 * DAY),
+        ];
         let known = Known { messages: &messages, habits: &[], rules: &[], facts: &[], jobs: &[], refused: &[] };
-        let given = answer(&json!([{"text": "what's open on the acme-web board", "kind": "job", "message": 4,
-            "quote": "what's open on the acme-web board", "habit": null, "days": ["mon"], "at": "09:00"}]));
-        let kept = noticed(Some(&given), &known, NOW);
+        let job = |from: &[u64]| {
+            let from: Vec<Value> = from.iter().map(|id| json!({"message": id, "quote": "open on the acme-web board"})).collect();
+            let given = answer(&json!([{"text": "what's open on the acme-web board", "kind": "job", "from": from,
+                "habit": null, "days": ["mon"], "at": "09:00"}]));
+            noticed(Some(&given), &known, NOW)
+        };
+        let kept = job(&[5, 3, 1]);
         assert_eq!(kept[0].text, "Mon at 09:00: what's open on the acme-web board");
-        let What::Job { job } = &kept[0].what else { panic!("a job: {kept:?}") };
-        assert!(job.on && job.needs.is_none(), "it can't ask for a server");
+        assert_eq!(kept[0].from_message, 5);
+        let What::Job { job: set } = &kept[0].what else { panic!("a job: {kept:?}") };
+        assert!(set.on && set.needs.is_none(), "it can't ask for a server");
+        assert_eq!(title(&kept), "I noticed one thing. Should I do it?");
+        for (from, why) in [
+            (&[5][..], "once"),
+            (&[5, 3], "two weeks"),
+            (&[5, 5, 5], "one message three times"),
+            (&[5, 4, 3], "twice in one week"),
+            (&[5, 3, 2], "one is the assistant's own"),
+            (&[5, 3, 6], "one says something else"),
+            (&[5, 3, 1, 9], "one isn't there"),
+        ] {
+            assert_eq!(job(from), [], "{why}");
+        }
     }
 
     #[test]

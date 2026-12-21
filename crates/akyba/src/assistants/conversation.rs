@@ -447,7 +447,7 @@ impl Conversation {
                 .child(self.card_body(id, body, cx))
                 .child(quiet(div().px(len(space::SPACE_3)).pb(len(space::SPACE_3)).child(outcome)))
                 .into_any_element(),
-            Shape::Noticed { title, lines } => self.render_noticed(id, title, &lines, cx),
+            Shape::Noticed { title, lines, all } => self.render_noticed(id, title, &lines, all, cx),
             Shape::Learned { text, memory, undone } => {
                 let what = if memory { "Remembered" } else { "Learned" };
                 Self::undoable(id, "sprout", format!("{what}: {text}"), undone.then_some("Undone"), cx)
@@ -485,7 +485,14 @@ impl Conversation {
 
     /// What it noticed this week: each line with its answers, and one for them all. It waits for nobody, so
     /// it has no ring.
-    fn render_noticed(&self, id: u64, title: String, lines: &[NoticedLine], cx: &mut Context<Self>) -> AnyElement {
+    fn render_noticed(
+        &self,
+        id: u64,
+        title: String,
+        lines: &[NoticedLine],
+        all: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let waiting = self.pressed.contains(&id);
         let open = lines.iter().filter(|line| line.outcome.is_none()).count();
         let answer = |name: &'static str, index: usize, words: &'static str, act: Act, line: Option<String>| {
@@ -504,7 +511,7 @@ impl Conversation {
                     .flex()
                     .flex_none()
                     .gap(len(space::SPACE_1))
-                    .child(answer("assistant-remember", index, "Remember", Act::Remember, Some(line.id.clone())))
+                    .child(answer("assistant-remember", index, line.yes, Act::Remember, Some(line.id.clone())))
                     .child(answer("assistant-refuse", index, "No", Act::Refuse, Some(line.id.clone())))
                     .into_any_element(),
             };
@@ -524,7 +531,7 @@ impl Conversation {
                 .child(end)
         });
         let all = (open > 1 && !waiting).then(|| {
-            div().flex().justify_end().child(answer("assistant-remember-all", 7, "Remember all", Act::Remember, None))
+            div().flex().justify_end().child(answer("assistant-remember-all", 7, all, Act::Remember, None))
         });
         chrome::panel()
             .h_auto()

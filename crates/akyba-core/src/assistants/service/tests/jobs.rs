@@ -454,3 +454,27 @@ fn a_phone_reads_and_changes_what_it_does_on_its_own_in_words() {
     assert!(read().0.iter().any(|shown| shown.id == job), "back as it was");
     assert!(world.service.change_setup(&id, &AssistantChange::Pause { job: "j99".into() }, 3000).is_err());
 }
+
+#[test]
+fn going_back_runs_nothing_and_says_only_that_it_did_on_every_agent() {
+    for agent in Agent::ALL {
+        let (world, name) = (fresh(agent), agent.name());
+        let id = world.assistant.id.clone();
+        world.service.give(&id, "mail", true).expect("given");
+        let eight = at(8, 0).timestamp();
+        let run = say(&world, "At nine my mail.", eight);
+        set(&world, &run, &json!({"what": "my mail", "at": "09:00", "needs": "Mail", "quote": "at nine my mail"}), eight);
+        let set_then = world.service.versions(&id)[0].number;
+        world.service.stop_job(&id, "j1", eight + 60).expect("stopped");
+        let said = texts(&world).len();
+        // Its time passed while it wasn't there.
+        world.service.restore(&id, set_then, at(9, 30).timestamp()).expect("restored");
+        tick(&world, &at(9, 31));
+        assert_eq!(lines(&world), ["Every day at 09:00: my mail"], "{name}");
+        assert!(runs(&world).is_empty() && world.service.job_runs(&id, "j1").is_empty(), "{name}: nothing ran");
+        let new = texts(&world).split_off(said);
+        assert!(new.len() == 1 && new[0].0 == From::Akyba && new[0].1.starts_with("Back to what I did on"), "{name}: {new:?}");
+        tick(&world, &(at(9, 0) + chrono::Duration::days(1)));
+        assert_eq!(runs(&world).len(), 1, "{name}: it runs at its next time");
+    }
+}

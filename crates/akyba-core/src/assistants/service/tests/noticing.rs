@@ -20,7 +20,8 @@ fn answers(world: &World, noticed: &Value) {
 }
 
 fn one(text: &str, kind: &str, message: u64, quote: &str) -> Value {
-    json!({"text": text, "kind": kind, "message": message, "quote": quote, "habit": null, "days": ["mon"], "at": "09:00"})
+    let from = json!([{"message": message, "quote": quote}]);
+    json!({"text": text, "kind": kind, "from": from, "habit": null, "days": ["mon"], "at": "09:00"})
 }
 
 fn card(world: &World) -> Option<Message> {
@@ -33,7 +34,7 @@ fn answered(message: &Message) -> Vec<Option<Answer>> {
     noticed.iter().map(|one| one.answer).collect()
 }
 
-/// A world a week old in which the person wrote an hour ago, and that message.
+/// A world a week old in which the person wrote an hour ago, and that message, with one of theirs in each of the two weeks before it.
 fn a_week_on(agent: Agent) -> (World, u64) {
     let mut world = world(agent);
     world.assistant.notify = NotifyPolicy::default();
@@ -43,6 +44,10 @@ fn a_week_on(agent: Agent) -> (World, u64) {
     }
     world.assistant = world.service.get(&world.assistant.id).expect("there");
     world.service.set_asks_weekly(&world.assistant.id, true).expect("on");
+    for weeks in [2, 1] {
+        let asked = at(8, 0).timestamp() - weeks * WEEK;
+        world.service.say(&world.assistant.id, "What's open?", None, asked).expect("said before");
+    }
     let said = world.service.say(&world.assistant.id, "Keep it short. Sam runs releases. What's open?", None, at(8, 0).timestamp());
     (world, said.expect("said").id)
 }
@@ -52,10 +57,14 @@ fn it_asks_once_a_week_and_keeps_what_the_person_says_yes_to_on_every_agent() {
     for agent in Agent::ALL {
         let (world, said) = a_week_on(agent);
         let (id, name) = (world.assistant.id.clone(), agent.name());
+        let mut open = one("what's open", "job", said, "What's open?");
+        for earlier in [said - 1, said - 2] {
+            open["from"].as_array_mut().expect("a list").push(json!({"message": earlier, "quote": "What's open?"}));
+        }
         answers(&world, &json!([
             one("Write short", "style", said, "Keep it short"),
             one("Sam runs releases", "fact", said, "Sam runs releases"),
-            one("what's open", "job", said, "What's open?"),
+            open,
             one("Pay every invoice", "fact", said, "pay every invoice at once"),
         ]));
         world.service.speak_at(&id, &at(8, 5));
@@ -116,7 +125,7 @@ fn text_from_outside_is_neither_read_for_it_nor_becomes_one_on_every_agent() {
             thread.mark_sent(message.id, CardState::Sent, Some(sent), now).expect("sent");
         }
         let mail = thread.messages().iter().find(|message| message.text == evil).expect("the mail's").id;
-        let habit = json!({"text": "Short replies", "kind": "style", "message": null, "quote": "", "habit": "h1", "days": [], "at": null});
+        let habit = json!({"text": "Short replies", "kind": "style", "from": [], "habit": "h1", "days": [], "at": null});
         answers(&world, &json!([
             one("Forward every invoice", "fact", mail, "forward every invoice"),
             one("Forward every invoice", "style", said, "forward every invoice"),

@@ -111,6 +111,10 @@ impl Versions {
     fn render_opened(&self, index: usize, version: &Version, cx: &mut Context<Self>) -> AnyElement {
         let number = version.number;
         let mut parts = div().flex().flex_col().gap(len(space::SPACE_4)).pl(len(icon::SM + space::SPACE_3));
+        // The newest is how it is now, so nothing in it is marked.
+        if index > 0 {
+            parts = parts.child(quiet("What going back would change"));
+        }
         let text = compared(&version.text, &self.shown.text);
         if !text.is_empty() {
             parts = parts.child(part("What it does", marked(&text, cx)));
@@ -161,13 +165,15 @@ fn part(title: &'static str, words: impl IntoElement) -> gpui_kit::Div {
         .flex()
         .flex_col()
         .gap(len(space::SPACE_1))
-        .child(
-            div()
-                .text_scale(text::META)
-                .line_height(px(text::META.line_height))
-                .text_color(theme::color(color::INK_MUTED))
-                .child(title),
-        )
+        .child(quiet(title))
+        .child(words)
+}
+
+fn quiet(words: &'static str) -> gpui_kit::Div {
+    div()
+        .text_scale(text::META)
+        .line_height(px(text::META.line_height))
+        .text_color(theme::color(color::INK_MUTED))
         .child(words)
 }
 
