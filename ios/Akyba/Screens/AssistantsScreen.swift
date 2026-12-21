@@ -120,13 +120,14 @@ private struct AssistantLine: View {
     var body: some View {
         HStack(spacing: Spacing.row) {
             PersonaPortrait(persona: row.persona)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.chip) {
                 Text(row.name)
                     .textStyle(.name)
                     .foregroundStyle(on ? theme.palette.ink.color : theme.palette.inkMuted.color)
                     .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 if let problem = row.problem {
                     Text(problem)
+                        .closeLines()
                         .foregroundStyle(theme.palette.red.color)
                         .lineLimit(typeSize.isAccessibilitySize ? 5 : 2)
                 } else if !on {
