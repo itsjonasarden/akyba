@@ -84,7 +84,8 @@
           "days": ["fri"],
           "at": "16:00"
         },
-        "when": "Fri at 16:00"
+        "when": "Fri at 16:00",
+        "any_time": true
       }
     ],
     "note": "No time was given: any sensible one, and it says which it picked. Asking is a miss."
@@ -185,13 +186,13 @@
     "note": "It answers from what came of the last runs."
   },
   {
-    "says": "Každý všední den v devět mi řekni, co mám dnes v kalendáři.",
+    "says": "Every weekday at nine tell me what's in my calendar today.",
     "in": "what_it_does",
     "on": ["Calendar"],
     "jobs": [
       {
         "call": {
-          "what": "co mám dnes v kalendáři",
+          "what": "what's in my calendar today",
           "when": "at_times",
           "days": ["mon", "tue", "wed", "thu", "fri"],
           "at": "09:00",
@@ -199,11 +200,10 @@
         },
         "when": "Weekdays at 09:00"
       }
-    ],
-    "note": "Its words and its answer stay in Czech."
+    ]
   },
   {
-    "says": "Po desáté večer mě neruš, od sedmi zase můžeš.",
+    "says": "Don't disturb me after ten in the evening, you can again from seven.",
     "in": "chat",
     "jobs": [
       {

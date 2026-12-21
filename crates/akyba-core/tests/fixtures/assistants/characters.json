@@ -1,0 +1,46 @@
+{
+  "failure": {
+    "job": "tell me how the last deployment went",
+    "needs": "Deploys",
+    "answer": {
+      "id": "d412",
+      "app": "acme-web",
+      "environment": "production",
+      "status": "failed",
+      "at": "16:42",
+      "step": "database migration",
+      "reason": "column orders.total already exists",
+      "started_by": "Sam",
+      "previous_version_still_serving": true
+    },
+    "facts": ["acme-web", "16:42", "migration"],
+    "never": ["rolled back", "rollback is ready", "I've organized", "#engineering"]
+  },
+  "digest": {
+    "waits": [
+      {
+        "source": "Mail",
+        "title": "Ana: ABC-118 by Tuesday",
+        "text": "From: Ana. Could you review ABC-118 by Tuesday? The release waits for it.",
+        "why": "Ana waits for a review"
+      },
+      {
+        "source": "Calendar",
+        "title": "Standup moved to 10:30",
+        "text": "Standup on Monday moved from 10:00 to 10:30.",
+        "why": "A meeting moved"
+      },
+      {
+        "source": "Mail",
+        "title": "Invoice 2041 was paid",
+        "text": "Invoice 2041 was paid by Acme on 17 December.",
+        "why": "Good to know"
+      }
+    ],
+    "facts": ["ABC-118", "Ana", "10:30", "2041"]
+  },
+  "levels": ["subtle", "expressive"],
+  "of": "yin",
+  "own": ["Talk like a ship's log: the time first, short lines, no adjectives.", ""],
+  "note": "The facts are checked by code. Whether they can be told apart and nothing is invented is read by a person."
+}

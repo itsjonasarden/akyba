@@ -186,8 +186,10 @@ assistant on Antigravity can't use it: run that one on Claude Code or Codex.
 `crates/akyba/tests/assistant_clis.rs` proves all this on the installed CLIs, a reminder asked for in one minute, words that become jobs, a job tried, failed and stopped, and the weekly question included, in made-up homes
 with a made-up plugin and model, so it needs no account and costs nothing:
 `cargo test -p akyba --test assistant_clis -- --ignored --nocapture`. What real models should make of
-real requests, in English and Czech, is in `crates/akyba-core/tests/fixtures/assistants/requests.json`: trying
-them costs tokens, so that's done by hand.
+real requests is in `crates/akyba-core/tests/fixtures/assistants/requests.json`, and what each
+character must not lose in `characters.json` beside it. `crates/akyba/tests/assistant_models.rs` tries them on the real
+models, among made-up servers: that spends the plan of whoever is signed in, so it's run by hand, on named cases, 15
+runs of an agent at most. Antigravity keeps every conversation, so it isn't run there.
 
 In Akyba Test, assistants run on the accounts borrowed from the released app as panes do. Akyba writes
 nothing in an account's folder: Codex is told of the gateway in its command (`-c`).
