@@ -142,6 +142,34 @@ fn a_job_that_couldnt_look_says_so_once_and_when_it_works_again_on_every_agent()
 }
 
 #[test]
+fn an_agent_at_its_plans_limit_answers_nothing_and_the_person_is_told_on_every_agent() {
+    for agent in Agent::ALL {
+        let world = with_a_job(agent, "what's late");
+        let name = agent.name();
+        let refused = match agent {
+            Agent::Claude => {
+                json!({"type": "result", "subtype": "success", "is_error": true, "result": "Limit reached."}).to_string()
+            }
+            Agent::Codex => json!({"type": "turn.failed", "error": {"message": "Limit reached."}}).to_string(),
+            Agent::Antigravity => turn_with_a_call(agent, false, "\n⚠ Limit reached.\n"),
+        };
+        std::fs::write(world.bin.join("refused.jsonl"), refused + "\n").expect("written");
+        turns_run(&world, "cat refused.jsonl");
+        tick(&world, &at(9, 0));
+        assert!(came(&world, "j1")[0].starts_with("Didn't work: Limit reached"), "{name}: {:?}", came(&world, "j1"));
+        let (from, words) = last(&world);
+        assert_eq!(from, From::Akyba, "{name}: {words}");
+        assert!(words.starts_with("\"what's late\" didn't work: Limit reached."), "{name}: {words}");
+
+        let asked = world.service.say(&world.assistant.id, "Anything late?", None, 2000).expect("said");
+        world.service.answer(&world.assistant.id, &asked, 2000);
+        let (from, words) = last(&world);
+        assert_eq!(from, From::Akyba, "{name}: {words}");
+        assert!(words.starts_with(&format!("{name} couldn't answer: Limit reached")), "{words}");
+    }
+}
+
+#[test]
 fn a_job_is_tried_at_once_with_its_answer_and_its_times_stay_on_every_agent() {
     for agent in Agent::ALL {
         let world = with_a_job(agent, "what's late, only if something is");

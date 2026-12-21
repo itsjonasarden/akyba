@@ -571,6 +571,7 @@ fn antigravity(
     let text = RefCell::new(String::new());
     let refused = RefCell::new(Vec::new());
     let mut used = None;
+    let failed = RefCell::new(None);
     let mut hear = |method: &str, params: &Value| -> Option<Value> {
         if method == "session/request_permission" {
             let call = &params["toolCall"];
@@ -595,7 +596,9 @@ fn antigravity(
         let update = &params["update"];
         match update["sessionUpdate"].as_str() {
             Some("agent_message_chunk") => {
-                text.borrow_mut().push_str(update["content"]["text"].as_str().unwrap_or_default());
+                let said = update["content"]["text"].as_str().unwrap_or_default();
+                *failed.borrow_mut() = refusal(said);
+                text.borrow_mut().push_str(said);
             }
             // What it said before a call was about the call; its answer is what comes after the last.
             Some("tool_call") => text.borrow_mut().clear(),
@@ -651,10 +654,20 @@ fn antigravity(
         result.error = Some(format!("Antigravity used a tool of its own that Akyba keeps off: {tool}"));
     } else if ended["stopReason"] != "end_turn" {
         result.error = Some(format!("The run ended: {}.", ended["stopReason"].as_str().unwrap_or("unfinished")));
+    } else if let Some(why) = failed.take() {
+        result.text.clear();
+        result.error = Some(why);
     } else if result.text.is_empty() {
         result.error = Some("The agent ended without an answer.".to_owned());
     }
     Ok(result)
+}
+
+/// Why Antigravity couldn't go on, when `said` is its own word for that: a plan's limit or a model's error
+/// comes as one more piece of the answer, a line of its own after a warning sign, in a turn that ended well.
+fn refusal(said: &str) -> Option<String> {
+    let why = said.strip_prefix("\n⚠ ")?.strip_suffix('\n')?.trim();
+    (!why.is_empty() && !why.contains('\n')).then(|| why.to_owned())
 }
 
 /// Runs one of an assistant's turns on Antigravity, putting each call to `decide`.
@@ -850,6 +863,15 @@ cat made
             let (_, done) =
                 carried(std::slice::from_ref(&right), &format!("file://{}", path.display()), sessions.path());
             assert_eq!(done.expect("made").0["content"][0]["text"], words);
+        }
+    }
+
+    #[test]
+    fn antigravitys_own_word_that_it_couldnt_go_on_is_no_answer() {
+        let limit = "\n⚠ Individual quota reached. Resets in 139h46m40s.\n";
+        assert_eq!(refusal(limit).as_deref(), Some("Individual quota reached. Resets in 139h46m40s."));
+        for answer in ["⚠ acme-web is down.", "\n⚠ ", "\n⚠ acme-web is down.\nSam knows.\n", "\nTwo wait.\n", ""] {
+            assert_eq!(refusal(answer), None, "{answer:?}");
         }
     }
 
