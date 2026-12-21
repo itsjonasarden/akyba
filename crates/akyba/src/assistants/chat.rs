@@ -9,8 +9,8 @@ use akyba_core::assistants::service::Row;
 use akyba_design::{color, icon, radius, size, space, text};
 use gpui_kit::{
     Anchor, AnyElement, App, Context, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement as _, StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, anchored, deferred, div,
-    point, prelude::FluentBuilder as _, px,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, point,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::corner::{Corner, OpenChat, OpenMenu};
@@ -176,10 +176,9 @@ impl Corner {
                 }
             }))
             .child(header)
-            .child(div().flex_1().min_h_0().px(len(space::SPACE_3)).pb(len(space::SPACE_3)).child(
-                // Cached: a moving picture beside it doesn't lay its messages out again.
-                conversation.cached(StyleRefinement::default().size_full()),
-            ));
+            // Never cached: this is drawn after the window (deferred), and what GPUI keeps of a view cached
+            // there is out of date once the workspace itself was reused for a frame, which crashes.
+            .child(div().flex_1().min_h_0().px(len(space::SPACE_3)).pb(len(space::SPACE_3)).child(conversation));
         // Over the pictures, under every dialog and menu.
         deferred(card).with_priority(1 + layer).into_any_element()
     }
