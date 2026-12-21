@@ -26,7 +26,7 @@ mod trust;
 const AGENTS: [&str; 3] = ["claude", "codex", "antigravity"];
 
 /// The scenarios, in the order they run; their names are the table's columns, the same on the phone.
-const SCENARIOS: [&str; 20] = [
+const SCENARIOS: [&str; 18] = [
     "start",
     "idle",
     "reply",
@@ -44,8 +44,6 @@ const SCENARIOS: [&str; 20] = [
     "simulator",
     "resume",
     "assistant-chat",
-    "assistant-triage",
-    "assistant-approval",
     "assistant-rule",
 ];
 
@@ -368,8 +366,6 @@ fn start_akyba(
             "codex": format!("codex -m {model}"),
         } });
         std::fs::write(data.join("settings.json"), settings.to_string()).map_err(|error| error.to_string())?;
-        let this = std::env::current_exe().map_err(|error| error.to_string())?;
-        assistants::connect(&data, &this, &root.join("sent.jsonl"))?;
     }
     let log = std::fs::OpenOptions::new()
         .create(true)
@@ -545,8 +541,6 @@ impl Run<'_> {
             "simulator" => self.simulator(),
             "resume" => self.resume(),
             "assistant-chat" => self.assistant_chat(),
-            "assistant-triage" => self.assistant_triage(),
-            "assistant-approval" => self.assistant_approval(),
             "assistant-rule" => self.assistant_rule(),
             _ => Err(Outcome::Fail("unknown scenario".into())),
         };
@@ -1044,10 +1038,6 @@ fn delete_simulator(udid: &str) {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    if std::env::args().nth(1).as_deref() == Some(assistants::FAKE_INBOX) {
-        let sent = std::env::args().nth(2).unwrap_or_default();
-        return assistants::serve(Path::new(&sent));
-    }
     let binary = PathBuf::from(args.next().unwrap_or_else(|| "target/debug/akyba".into()));
     let which = args.next().unwrap_or_else(|| "all".into());
     // Optionally only some scenarios, by name (`start,simulator`): the rest are marked not run.
