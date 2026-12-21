@@ -215,11 +215,12 @@ struct StatsLine: View {
     }
 }
 
-/// How many agents need you, have their turn, and work, as the playground's agent counts: each
-/// state's mark with its number 4 after it, in the row's grey; the mark carries the colour, the words
-/// are for VoiceOver.
+/// How many agents need you, have their turn, and work, as the Mac's title bar counts them: each
+/// state's mark with its number 4 after it, the number in the state's colour in dark and in ink in
+/// light, where the square says it; the words are for VoiceOver.
 struct Counts: View {
     @Environment(\.theme) private var theme
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
     let panes: [Pane]
 
@@ -237,7 +238,7 @@ struct Counts: View {
                     Mark(state: state)
                     Text(verbatim: String(count))
                 }
-                .foregroundStyle(theme.palette.inkMuted.color)
+                .foregroundStyle(scheme == .dark ? state.color(theme.palette) : theme.palette.ink.color)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text("\(count) \(words)"))
             }
