@@ -46,8 +46,8 @@ pub use primitives::icon::{
 pub use primitives::icon_button::{clear_button, close_square, corner_button, icon_button, mark_button};
 pub use primitives::outline::{hover_outline, notice_outline, picked_fill, primary_surface, raised, selection};
 pub use primitives::row::{
-    MENU_INSET, dropdown_row, dropdown_row_with, fold_chevron, group_row, group_row_end, list_item, menu_check,
-    menu_label, menu_line, menu_list, menu_row, menu_separator, menu_shortcut,
+    dropdown_row, dropdown_row_with, fold_chevron, group_row, group_row_end, list_item, menu_check, menu_label,
+    menu_line, menu_list, menu_row, menu_separator, menu_shortcut,
 };
 pub use primitives::tab::{tab, tab_close};
 pub use primitives::text::{

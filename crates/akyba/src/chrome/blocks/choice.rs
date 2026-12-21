@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 
 use crate::chrome::{
-    CONTROL_HEIGHT, MENU_INSET, agent_mark, dropdown_row_with, dropdown_with, floating, look, menu_label, menu_list,
+    CONTROL_HEIGHT, agent_mark, dropdown_row_with, dropdown_with, floating, look, menu_label, menu_list,
 };
 use crate::theme::{self, len};
 use akyba_design::icon;
@@ -188,13 +188,6 @@ impl Choice {
     }
 }
 
-/// A section's label in a choice's list: a menu's section title (`menu_label`) over its first
-/// value, lined up with the values' words past the column their check sits in.
-fn choice_section(words: SharedString) -> AnyElement {
-    // The list's 1px is part of the inset, as a menu line's.
-    menu_label(words).flex_none().pl(len(MENU_INSET + icon::SM + space::SPACE_2) - px(1.)).into_any_element()
-}
-
 /// The open choice, and the one a click outside just closed with when.
 type OpenChoice = (Option<SharedString>, Option<(SharedString, std::time::Instant)>);
 
@@ -248,12 +241,12 @@ pub fn choice(
         .enumerate()
         .flat_map(|(index, value)| {
             let pick = pick.clone();
-            // A section's label over the first of its values.
+            // A section's label over the first of its values, in line with their words.
             let starts = value
                 .section
                 .as_ref()
                 .filter(|section| index == 0 || values[index - 1].section.as_ref() != Some(*section));
-            let label = starts.cloned().map(choice_section);
+            let label = starts.cloned().map(|words| menu_label(words).into_any_element());
             let row = dropdown_row_with(
                 ElementId::NamedInteger(id.clone(), index as u64),
                 mark(value.agent, color::INK),
