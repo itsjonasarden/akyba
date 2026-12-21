@@ -576,11 +576,11 @@ impl Workspace {
         )
     }
 
-    /// The Simulator menu's lines: the booted simulators, the one chosen ticked, and none.
+    /// The Simulator menu's lines: the booted simulators, New simulator, and none; the one chosen
+    /// pressed with a check at its end, as a dropdown's value is.
     pub(super) fn simulator_facts(&self, cell: CellId, cx: &mut Context<Self>) -> Vec<menu::Fact> {
         let Some(tab) = self.layout.cell(cell).map(|cell| cell.active) else { return Vec::new() };
         let chosen = self.simulators.get(&tab).map(|(udid, _)| udid.clone());
-        let tick = || chrome::icon("circle-check", icon::SM, theme::color(color::BLUE));
         let mut facts = Vec::new();
         // This Mac's, then each linked Mac's with its name.
         let there = crate::machines::simulators_there(cx);
@@ -605,11 +605,15 @@ impl Workspace {
                     if elsewhere {
                         detail = format!("{detail} · another pane's");
                     }
-                    let mark = if on { tick().into_any_element() } else { faint("smartphone").into_any_element() };
                     let (workspace, picked) = (cx.weak_entity(), (simulator.udid.clone(), simulator.name.clone()));
-                    facts.push(menu::Fact::new(mark, simulator.name.clone()).detail(detail).act(move |_, cx| {
-                        let _ = workspace.update(cx, |this, cx| this.set_simulator(tab, Some(picked.clone()), cx));
-                    }));
+                    facts.push(
+                        menu::Fact::new(faint("smartphone"), simulator.name.clone()).detail(detail).picked(on).act(
+                            move |_, cx| {
+                                let _ =
+                                    workspace.update(cx, |this, cx| this.set_simulator(tab, Some(picked.clone()), cx));
+                            },
+                        ),
+                    );
                 }
             }
         }
@@ -623,9 +627,8 @@ impl Workspace {
                     let _ = workspace.update(cx, |this, cx| this.new_simulator(tab, cx));
                 }),
         );
-        let mark = if chosen.is_none() { tick().into_any_element() } else { faint("circle-x").into_any_element() };
         let workspace = cx.weak_entity();
-        facts.push(menu::Fact::new(mark, "No simulator").act(move |_, cx| {
+        facts.push(menu::Fact::new(faint("circle-x"), "No simulator").picked(chosen.is_none()).act(move |_, cx| {
             let _ = workspace.update(cx, |this, cx| this.set_simulator(tab, None, cx));
         }));
         facts

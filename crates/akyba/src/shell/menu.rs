@@ -40,16 +40,33 @@ pub struct Fact {
     pub open: Option<Open>,
     /// A section's title among the facts (`Fact::heading`), not a fact.
     pub heading: bool,
+    /// The one picked among facts that pick one (`Fact::picked`): pressed, with a check at its end.
+    pub picked: bool,
 }
 
 impl Fact {
     pub fn new(mark: impl IntoElement, words: impl Into<SharedString>) -> Self {
-        Self { mark: mark.into_any_element(), words: words.into(), detail: None, open: None, heading: false }
+        Self {
+            mark: mark.into_any_element(),
+            words: words.into(),
+            detail: None,
+            open: None,
+            heading: false,
+            picked: false,
+        }
     }
 
     /// A section's title among the facts, as "This work" is above them all.
     pub fn heading(words: &'static str) -> Self {
         Self { heading: true, ..Self::new(div(), words) }
+    }
+
+    /// Marks the fact that's picked when the facts pick one, as a dropdown's value is: the line
+    /// pressed and a check at its end, its own icon kept.
+    #[must_use]
+    pub fn picked(mut self, picked: bool) -> Self {
+        self.picked = picked;
+        self
     }
 
     #[must_use]
@@ -386,7 +403,7 @@ pub fn lines(
 /// A fact's line: its mark, its words and second line, drawn as every menu line is
 /// (`chrome::menu_row`): a fill under the pointer when it opens or chooses something.
 fn fact_line(index: usize, fact: Fact, close: Close) -> AnyElement {
-    let Fact { mark, words, detail, open, heading } = fact;
+    let Fact { mark, words, detail, open, heading, picked } = fact;
     if heading {
         return chrome::menu_label(words).into_any_element();
     }
@@ -408,12 +425,13 @@ fn fact_line(index: usize, fact: Fact, close: Close) -> AnyElement {
     // The mark centred on the words, as a menu item's icon is: on the one line, or between the two
     // of a fact with a second line. Only read, nothing lights under the pointer.
     let line = match &open {
-        Some(_) => chrome::menu_row(("menu-fact", index), false),
+        Some(_) => chrome::menu_row(("menu-fact", index), picked),
         None => chrome::menu_line(("menu-fact", index)),
     }
     .py(len(space::SPACE_3))
     .child(div().flex().flex_none().items_center().child(mark))
-    .child(words);
+    .child(words)
+    .children(picked.then(chrome::menu_check));
     match open {
         Some(open) => line
             .on_click(move |_, window, cx| {
