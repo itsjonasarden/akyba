@@ -137,6 +137,7 @@
 //!   picks its third line instead).
 //! - `AKYBA_GROUPS=Login,Docs` makes those groups in the repo showing, at the start.
 //! - `AKYBA_IN_FRONT=1` draws the window as the one in front, so the pane with the keyboard rings.
+//! - `AKYBA_REDUCE_MOTION=1` draws as on a Mac that asks for less motion.
 //! - `AKYBA_STEPS="click 390,600 ;; wait 1 ;; shot /tmp/a.png"` does those one after the other, as many
 //!   pictures as asked for (see `run_steps`).
 //! - `AKYBA_SCREENSHOT=path.png` saves what the window draws after `AKYBA_SCREENSHOT_AFTER`
@@ -200,6 +201,11 @@ pub fn is_hidden() -> bool {
 /// stays behind the others: the pane with the keyboard rings as it would for a person typing.
 pub fn in_front() -> bool {
     is_automated() && std::env::var_os("AKYBA_IN_FRONT").is_some()
+}
+
+/// Whether an automated run draws as on a Mac that asks for less motion (`AKYBA_REDUCE_MOTION=1`).
+pub fn less_motion() -> bool {
+    is_automated() && std::env::var_os("AKYBA_REDUCE_MOTION").is_some()
 }
 
 /// Opens a page in the person's browser; an automated run only says which, as nobody asked to see it.

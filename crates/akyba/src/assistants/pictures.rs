@@ -48,8 +48,10 @@ impl Pictures {
         self.tick(window, cx);
     }
 
-    fn moves(&self, window: &Window, cx: &Context<Self>) -> bool {
-        !self.shows.is_empty() && !cx.reduce_motion() && (window.is_window_active() || crate::spike::in_front())
+    fn moves(&self, window: &Window) -> bool {
+        !self.shows.is_empty()
+            && (window.is_window_active() || crate::spike::in_front())
+            && !crate::shell::less_motion()
     }
 
     /// How long until a frame changes: a whole one of the quickest picture, on the shared clock.
@@ -64,7 +66,7 @@ impl Pictures {
 
     /// Keeps the frames changing while something moves; stops by itself once nothing does.
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.ticking.is_some() || !self.moves(window, cx) {
+        if self.ticking.is_some() || !self.moves(window) {
             return;
         }
         let mut wait = self.until_next(window, cx);
@@ -72,7 +74,7 @@ impl Pictures {
             loop {
                 cx.background_executor().timer(wait).await;
                 let next = this.update_in(cx, |this, window, cx| {
-                    if this.moves(window, cx) {
+                    if this.moves(window) {
                         cx.notify();
                         return Some(this.until_next(window, cx));
                     }
@@ -89,10 +91,13 @@ impl Pictures {
 impl Render for Pictures {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
+        let still = crate::shell::less_motion();
         let mut layer = div().absolute().top_0().left_0().size_full();
         for one in &self.shows {
             let (played, round) = match one.since {
                 Some(since) => (since.elapsed(), one.picture == Picture::Drag),
+                // Always the same frame while still, whatever has the window drawn again.
+                None if still => (Duration::ZERO, true),
                 None => (self.clock.elapsed(), true),
             };
             if let Some(frame) = sprites::frame(&one.persona, one.picture, STANDS, scale, (played, round), cx) {

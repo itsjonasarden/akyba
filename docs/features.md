@@ -216,8 +216,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   assistant, opens it in Assistants or its settings, and says when it's on screen.
   Drag one anywhere in the window and it stays there from then on, its chat with it, beside any other
   it's dropped on; Back to the corner, in its menu, undoes that. In a small window they stand in more
-  rows, a chat gets shorter, a bubble with no clear place waits, and with no room for all, those that
-  need you stand first.
+  rows, a chat gets shorter, and with no room for all, those that need you stand first. With Reduce
+  motion on in macOS they stand still.
 - **Several repositories**: with more than one in the window, New agent's repository chip (in its
   field, beside the group) picks the one the work starts in. A pane in a worktree lists the same
   work's worktrees in the window's other repositories in its ⋯.

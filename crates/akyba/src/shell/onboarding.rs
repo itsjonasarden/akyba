@@ -215,11 +215,7 @@ impl Setup {
             cloning: false,
             view: None,
             samples: None,
-            entrance: if objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion() {
-                Entrance::Still
-            } else {
-                Entrance::Rising
-            },
+            entrance: if super::less_motion() { Entrance::Still } else { Entrance::Rising },
             focus,
             _activation: activation,
         }

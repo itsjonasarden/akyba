@@ -15,3 +15,9 @@ pub mod session;
 pub mod status_bar;
 pub mod tour;
 pub mod updates;
+
+/// Whether macOS asks for less motion (Accessibility), or a spike does (`AKYBA_REDUCE_MOTION=1`).
+pub fn less_motion() -> bool {
+    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+        || crate::spike::less_motion()
+}
