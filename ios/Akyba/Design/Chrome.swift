@@ -259,7 +259,10 @@ struct ChromeButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let palette = theme.palette
+        // Disabled, as the playground's: faint words in a quiet outline, no fill, whatever the kind, so
+        // a primary button that can't go yet doesn't read as a washed-out blue one.
         let (edge, fill, ink): (Color, Color, Color) = switch kind {
+        case _ where !isEnabled: (kind == .quiet ? .clear : .tone(Line.card), .clear, palette.inkFaint.color)
         case _ where accent, .primary: (palette.blue.color, palette.blue.color.opacity(0.12), palette.blue.color)
         case .danger: (palette.red.color, .clear, palette.red.color)
         case .normal, .compact: (.tone(Line.control), .clear, palette.ink.color)
@@ -277,7 +280,6 @@ struct ChromeButtonStyle: ButtonStyle {
             .background(kind == .quiet ? .clear : theme.palette.surface.color, in: shape)
             .overlay(shape.strokeBorder(edge, lineWidth: 1))
             .overlay(shape.fill(configuration.isPressed ? Fill.pressed : .clear))
-            .opacity(isEnabled ? 1 : 0.4)
             .contentShape(shape)
             .sensoryFeedback(.selection, trigger: configuration.isPressed) { _, pressed in pressed }
     }
