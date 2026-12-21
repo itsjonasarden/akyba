@@ -128,22 +128,27 @@ final class PushRegistrar {
     }
 }
 
-/// The phone's notification switches (Settings → Notifications), as kept on the phone. Both are on
-/// until turned off. The Macs push only the kinds switched on: a notification can't be held back
+/// The phone's notification switches (Settings → Notifications), as kept on the phone. All are on
+/// until turned off; the assistants' follows needing you until it's touched, as the Mac has it for a
+/// phone without that switch. The Macs push only the kinds switched on: a notification can't be held back
 /// once it reaches the phone.
 nonisolated struct NotificationSwitches: Equatable {
     static let needsYouKey = "notifyNeedsYou"
     static let yourTurnKey = "notifyYourTurn"
+    static let assistantsKey = "notifyAssistants"
 
     var needsYou: Bool
     var yourTurn: Bool
+    var assistants: Bool
 
     static var current: Self { read(UserDefaults.standard) }
 
     static func read(_ defaults: UserDefaults) -> Self {
-        Self(
-            needsYou: defaults.object(forKey: needsYouKey) as? Bool ?? true,
-            yourTurn: defaults.object(forKey: yourTurnKey) as? Bool ?? true
+        let needsYou = defaults.object(forKey: needsYouKey) as? Bool ?? true
+        return Self(
+            needsYou: needsYou,
+            yourTurn: defaults.object(forKey: yourTurnKey) as? Bool ?? true,
+            assistants: defaults.object(forKey: assistantsKey) as? Bool ?? needsYou
         )
     }
 }

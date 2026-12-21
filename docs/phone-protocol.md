@@ -1018,6 +1018,10 @@ a new one does nothing else. Without it they're only kept, and a new one has the
 `assistant`, as from a phone or Mac before jobs. What such a device doesn't know of a job (its words, the
 server it waits for, a pause) is kept beside the settings, so what it saves loses none of it.
 
+The phone uses the first two: it shows a summary of the settings, and pauses an assistant or has it
+go on by saving the `assistant` it was just sent with `on` changed, every other field as it came
+and without `instructions`, which then stay as they are.
+
 `assistant` is the Mac's own JSON, as it keeps it in `assistant.json`, and `servers` the MCP
 servers its agents have, each by the name an assistant's `servers` gives it, so both Macs read them
 the same way.

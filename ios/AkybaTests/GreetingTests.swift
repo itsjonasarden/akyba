@@ -47,7 +47,7 @@ import Testing
         await link.say(.opened)
         #expect(try await heard(1, by: link) == [.hello(token: "made-up")])
         await link.say(.message(.welcome(mac: "Studio", machine: nil)))
-        #expect(try await heard(2, by: link) == [.hello(token: "made-up"), .stats(watch: true)])
+        #expect(try await heard(3, by: link) == [.hello(token: "made-up"), .stats(watch: true), .assistant(.list)])
         #expect(tokens.token(for: mac.id) == "made-up")
         session.stop()
     }

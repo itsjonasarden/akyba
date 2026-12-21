@@ -43,7 +43,7 @@ nonisolated enum PhoneMessage: Equatable, Sendable {
     case registerPush(device: String?, activity: String?, activityStart: String?, key: String?)
     /// The phone's notification switches, so the Mac pushes only the kinds switched on: also
     /// `register_push`, with only them.
-    case notificationSwitches(needsYou: Bool, yourTurn: Bool)
+    case notificationSwitches(needsYou: Bool, yourTurn: Bool, assistants: Bool)
     case choose(pane: String, key: String)
     /// A pane's changed files, uncommitted or since its branch left its base.
     case changes(pane: String, scope: ChangeScope)
@@ -123,6 +123,7 @@ nonisolated extension PhoneMessage: Encodable {
         case activityStart = "activity_start"
         case needsYou = "needs_you"
         case yourTurn = "your_turn"
+        case assistants
     }
 
     func encode(to encoder: Encoder) throws {
@@ -227,10 +228,11 @@ nonisolated extension PhoneMessage: Encodable {
             try container.encodeIfPresent(activity, forKey: .activity)
             try container.encodeIfPresent(activityStart, forKey: .activityStart)
             try container.encodeIfPresent(key, forKey: .key)
-        case .notificationSwitches(let needsYou, let yourTurn):
+        case .notificationSwitches(let needsYou, let yourTurn, let assistants):
             try container.encode("register_push", forKey: .type)
             try container.encode(needsYou, forKey: .needsYou)
             try container.encode(yourTurn, forKey: .yourTurn)
+            try container.encode(assistants, forKey: .assistants)
         case .choose(let pane, let key):
             try container.encode("choose", forKey: .type)
             try container.encode(pane, forKey: .pane)
@@ -464,7 +466,7 @@ nonisolated extension MacMessage: Decodable {
             self = .stats(try MachineStats(from: decoder))
         case "automations":
             self = .automations(try AutomationList(from: decoder).items)
-        case "assistants", "assistant_thread", "assistant_message", "assistant_learned":
+        case "assistants", "assistant_thread", "assistant_message", "assistant_learned", "assistant_book":
             self = .assistant(try AssistantUpdate(from: decoder))
         case "simulators":
             let list = try SimulatorList(from: decoder)

@@ -69,8 +69,8 @@ final class MacSession {
     private var statsWatchers = 0
     /// The Mac's automations, as last read; nil before the first answer.
     private(set) var automations: [Automation]?
-    /// The Mac's assistants and the threads asked for, as the Mac last said.
-    private(set) var assistants = AssistantsState()
+    /// The Mac's assistants, and what's asked of them.
+    let assistants = AssistantsClient()
     /// Each repo's open pull requests, by repo id, as last read.
     private(set) var pullRequests: [String: PullRequestList] = [:]
     /// The agents installed on the Mac, in its order.
@@ -165,6 +165,7 @@ final class MacSession {
         attachments.send = { [weak self] message in self?.send(message) }
         // Bytes go only to a Mac that has welcomed this phone.
         attachments.link = { [weak self] in self?.status == .connected ? self?.socket : nil }
+        assistants.send = { [weak self] request in self?.send(.assistant(request)) }
     }
 
     // MARK: Connecting
@@ -308,6 +309,7 @@ final class MacSession {
                     unanswered = true
                     status = .offline(reason: reason)
                     attachments.connectionLost()
+                    assistants.forgetAsked()
                 }
             }
             if Task.isCancelled { return }
@@ -355,6 +357,7 @@ final class MacSession {
             }
             for pane in following { send(.chat(pane: pane, follow: true)) }
             attachments.connected()
+            assistants.connected()
         case .paired(let token):
             tokens.save(token, for: mac.id)
         case .refused:
@@ -417,6 +420,7 @@ final class MacSession {
             touches.removeAll { $0.at.timeIntervalSinceNow < -2 }
         case .failed(let message):
             notice = message
+            assistants.forgetAsked()
         case .changes(let changes):
             self.changes[changes.pane] = changes
         case .diff(let diff):
@@ -819,7 +823,7 @@ final class MacSession {
 
     /// Which notifications this Mac pushes: the kinds Settings switched on.
     func sendNotificationSwitches(_ switches: NotificationSwitches) {
-        send(.notificationSwitches(needsYou: switches.needsYou, yourTurn: switches.yourTurn))
+        send(.notificationSwitches(needsYou: switches.needsYou, yourTurn: switches.yourTurn, assistants: switches.assistants))
     }
 
     /// The app went to the background: the Mac pushes to it from now on. What came for panes that
@@ -834,6 +838,18 @@ final class MacSession {
 
     func here() {
         send(.here)
+        assistants.returned()
+    }
+
+    /// Does what only the Mac can do, or says it can't be reached now; whether it did.
+    @discardableResult
+    func whenConnected(_ work: () -> Void) -> Bool {
+        guard status == .connected else {
+            notice = String(localized: "\(macName ?? mac.name) can't be reached now.")
+            return false
+        }
+        work()
+        return true
     }
 
     func type(_ bytes: some Collection<UInt8>, into pane: String) {

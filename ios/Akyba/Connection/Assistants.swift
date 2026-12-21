@@ -15,6 +15,10 @@ nonisolated enum AssistantRequest: Equatable, Sendable, Encodable {
     case act(assistant: String, card: Int, act: AssistantAct, text: String? = nil)
     case learned(assistant: String)
     case rule(assistant: String, rule: String, change: RuleChange)
+    /// Every assistant's settings and instructions.
+    case book
+    /// One's settings, as the Mac's own JSON came, with what changed; its instructions stay.
+    case save(JSONValue)
 
     private enum Keys: String, CodingKey {
         case type, assistant, before, follow, text, card, act, rule, op
@@ -57,6 +61,11 @@ nonisolated enum AssistantRequest: Equatable, Sendable, Encodable {
                 try container.encode("edit", forKey: .op)
                 try container.encode(text, forKey: .text)
             }
+        case .book:
+            try container.encode("assistant_book", forKey: .type)
+        case .save(let settings):
+            try container.encode("save_assistant", forKey: .type)
+            try container.encode(settings, forKey: .assistant)
         }
     }
 }
@@ -79,6 +88,7 @@ nonisolated enum AssistantUpdate: Equatable, Sendable, Decodable {
     /// New, or a card's state changed: it replaces the message with its id.
     case message(assistant: String, AssistantMessage)
     case learned(assistant: String, rules: [AssistantRule], memory: [AssistantFact])
+    case book([KeptAssistant])
 
     private enum Keys: String, CodingKey { case type, items, assistant, messages, more, message, rules, memory }
 
@@ -95,6 +105,9 @@ nonisolated enum AssistantUpdate: Equatable, Sendable, Decodable {
             )
         case "assistant_message":
             self = .message(assistant: try container.decode(String.self, forKey: .assistant), try container.decode(AssistantMessage.self, forKey: .message))
+        case "assistant_book":
+            // The servers that come along are the Mac's own to set up; the phone keeps none of them.
+            self = .book((try container.decodeIfPresent([Lenient<KeptAssistant>].self, forKey: .items) ?? []).compactMap(\.value))
         default:
             self = .learned(
                 assistant: try container.decode(String.self, forKey: .assistant),
@@ -122,9 +135,10 @@ nonisolated struct AssistantRow: Decodable, Equatable, Sendable, Identifiable {
     /// A source's last error, in words.
     var problem: String?
     var nextDigest: Date?
+    var mood = AssistantMood.done
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, persona, agent, on, working, unread, waiting, checked, problem
+        case id, name, persona, agent, on, working, unread, waiting, checked, problem, mood
         case nextDigest = "next_digest"
     }
 
@@ -141,6 +155,40 @@ nonisolated struct AssistantRow: Decodable, Equatable, Sendable, Identifiable {
         checked = (try? container.decodeIfPresent(Double.self, forKey: .checked)).flatMap { $0.map(Date.init(timeIntervalSince1970:)) }
         problem = try? container.decodeIfPresent(String.self, forKey: .problem)
         nextDigest = (try? container.decodeIfPresent(Double.self, forKey: .nextDigest)).flatMap { $0.map(Date.init(timeIntervalSince1970:)) }
+        mood = (try? container.decodeIfPresent(AssistantMood.self, forKey: .mood)) ?? .done
+    }
+
+    /// What its line marks at its end, as the Mac's `line_state`: a source failing, waiting on you,
+    /// working, or something unread; nothing while it's caught up.
+    var state: AgentState? {
+        if problem != nil { return .error }
+        if waiting > 0 || mood == .needsYou { return .needsYou }
+        if working { return .working }
+        return unread > 0 ? .yourTurn : nil
+    }
+
+    /// What matters most among them, and whose it is, as the Mac's title bar carries it.
+    static func most(_ rows: [AssistantRow]) -> (state: AgentState, who: [AssistantRow])? {
+        for state in [AgentState.error, .needsYou, .yourTurn, .working] {
+            let who = rows.filter { $0.state == state }
+            if !who.isEmpty { return (state, who) }
+        }
+        return nil
+    }
+}
+
+/// How an assistant looks now: each is one of its persona's moving pictures.
+nonisolated enum AssistantMood: String, Decodable, Sendable, CaseIterable {
+    case working
+    case needsYou = "needs_you"
+    case briefReady = "brief_ready"
+    /// Caught up: also what an older Mac, which doesn't say, is taken for.
+    case done
+    case offDuty = "off_duty"
+    case sleeping
+
+    init(from decoder: Decoder) throws {
+        self = AssistantMood(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .done
     }
 }
 
@@ -182,8 +230,8 @@ nonisolated enum AssistantCard: Decodable, Equatable, Sendable {
     case urgent(source: String, title: String, why: String)
     /// A reply it wrote; Send makes the call, after any edit.
     case draft(action: Int, to: String, text: String)
-    /// A call held for the person's yes. Its arguments stay the Mac's JSON, shown as text.
-    case approval(action: Int, server: String, tool: String, arguments: String, readOnly: Bool)
+    /// A call held for the person's yes, with the arguments it would be made with.
+    case approval(action: Int, server: String, tool: String, arguments: JSONValue, readOnly: Bool)
     /// A rule or fact it learned; Undo turns it off.
     case learned(rule: String, text: String, memory: Bool)
 
@@ -207,7 +255,7 @@ nonisolated enum AssistantCard: Decodable, Equatable, Sendable {
         case "draft":
             self = .draft(action: try container.decode(Int.self, forKey: .action), to: try container.decode(String.self, forKey: .to), text: try container.decode(String.self, forKey: .text))
         case "approval":
-            let arguments = try container.decodeIfPresent(JSONText.self, forKey: .arguments)?.text ?? "{}"
+            let arguments = try container.decodeIfPresent(JSONValue.self, forKey: .arguments) ?? .null
             self = .approval(action: try container.decode(Int.self, forKey: .action), server: try container.decode(String.self, forKey: .server),
                              tool: try container.decode(String.self, forKey: .tool), arguments: arguments,
                              readOnly: (try? container.decode(Bool.self, forKey: .readOnly)) ?? false)
@@ -217,31 +265,6 @@ nonisolated enum AssistantCard: Decodable, Equatable, Sendable {
         default:
             throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "A card this app doesn't know")
         }
-    }
-}
-
-/// Any JSON value, kept as its text.
-private nonisolated struct JSONText: Decodable {
-    let text: String
-
-    init(from decoder: Decoder) throws {
-        let value = try decoder.singleValueContainer().decode(AnyJSON.self)
-        let data = try JSONSerialization.data(withJSONObject: value.object, options: [.sortedKeys, .fragmentsAllowed])
-        text = String(decoding: data, as: UTF8.self)
-    }
-}
-
-private nonisolated struct AnyJSON: Decodable {
-    let object: Any
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if container.decodeNil() { object = NSNull() }
-        else if let bool = try? container.decode(Bool.self) { object = bool }
-        else if let number = try? container.decode(Double.self) { object = number }
-        else if let string = try? container.decode(String.self) { object = string }
-        else if let array = try? container.decode([AnyJSON].self) { object = array.map(\.object) }
-        else { object = try container.decode([String: AnyJSON].self).mapValues(\.object) }
     }
 }
 
@@ -296,9 +319,11 @@ nonisolated struct AssistantsState: Equatable, Sendable {
     /// Whether a thread has older messages than those here.
     var older: [String: Bool] = [:]
     var learned: [String: (rules: [AssistantRule], memory: [AssistantFact])] = [:]
+    /// Each one's settings, once asked for.
+    var book: [KeptAssistant]?
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.rows == rhs.rows && lhs.threads == rhs.threads && lhs.older == rhs.older
+        lhs.rows == rhs.rows && lhs.threads == rhs.threads && lhs.older == rhs.older && lhs.book == rhs.book
             && lhs.learned.mapValues { $0.rules } == rhs.learned.mapValues { $0.rules }
             && lhs.learned.mapValues { $0.memory } == rhs.learned.mapValues { $0.memory }
     }
@@ -308,6 +333,9 @@ nonisolated struct AssistantsState: Equatable, Sendable {
         case .list(let rows):
             self.rows = rows
         case .thread(let assistant, let messages, let more):
+            // Ids count up by one: a newest page that starts past what's here left messages out
+            // between them (a long time away), so it takes their place, and Earlier reads them.
+            if let first = messages.first?.id, let last = threads[assistant]?.last?.id, first > last + 1 { threads[assistant] = nil }
             // Only the page that reaches furthest back knows what's older.
             if let first = messages.first?.id, first <= (threads[assistant]?.first?.id ?? .max) { older[assistant] = more }
             if messages.isEmpty, threads[assistant] == nil { older[assistant] = more }
@@ -316,6 +344,8 @@ nonisolated struct AssistantsState: Equatable, Sendable {
             put([message], in: assistant)
         case .learned(let assistant, let rules, let memory):
             learned[assistant] = (rules, memory)
+        case .book(let kept):
+            book = kept
         }
     }
 

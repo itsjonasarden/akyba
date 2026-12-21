@@ -13,6 +13,7 @@ import Foundation
 /// script can answer, `-akybaDraft "words"` writes them in a pane's message box,
 /// `-akybaFakeTickets` and `-akybaFakePullRequests loading|empty|failed` have those lists be so (and
 /// `-akybaFakePullRequests YES` unfolds them, `-akybaSearchPullRequests text` searches them),
+/// `-akybaFakeAssistants older|empty|failed` has the demo Mac's assistants be so,
 /// `-akybaShowPicture YES` opens a picture,
 /// `-akybaShowPage <url>` a page, and `-akybaShowNotice YES` says where messages go, as before the first one to a
 /// real Mac.
@@ -21,6 +22,8 @@ import Foundation
 /// opens the first one and `-akybaOpenPane 1` its second pane, `-akybaOpen settings|addMac` opens a
 /// screen, `-akybaShowMenu` a menu or a sheet (`new|more|name|stats|tickets|automations|remove` on a
 /// Mac, `pane|switch|limit|agents` in a pane), `-akybaOpenSimulator YES` the Mac's simulator,
+/// `-akybaOpenAssistant list|<id>` the assistants or one's conversation (`-akybaAssistantPage
+/// settings|learned` a page of it, `-akybaEditReply YES` its held reply's words to change),
 /// `-akybaShowCommands YES` a pane's commands, `-akybaShowAttachments YES` attachments of each kind and
 /// stage, and `-akybaShowAgent <id>` that subagent's conversation. `-akybaFakeWaiting YES` has a real
 /// Mac's first pane ask for a permission, `-akybaFakeChat YES` gives its panes a made-up
@@ -44,6 +47,11 @@ nonisolated enum Scripted {
         case loading, empty, failed
     }
 
+    /// A Mac from before assistants, one with none, or one whose source fails.
+    enum Assistants: String {
+        case older, empty, failed
+    }
+
     static var demoMac: Bool { word("akybaDemoMac") == "YES" }
     static var asksNothing: Bool { word("akybaAskNothing") == "YES" }
     static var notice: Bool { word("akybaShowNotice") == "YES" }
@@ -57,6 +65,13 @@ nonisolated enum Scripted {
     static var tickets: Bool { word("akybaFakeTickets") != nil }
     /// How reading the issues and the pull requests goes, instead of well.
     static var ticketsRead: Reading? { word("akybaFakeTickets").flatMap(Reading.init(rawValue:)) }
+    /// The demo Mac's assistants, instead of as usual.
+    static var assistants: Assistants? { word("akybaFakeAssistants").flatMap(Assistants.init(rawValue:)) }
+    /// The assistant to open, by its id, or `list`; and what of it: `settings` or `learned`.
+    static var opensAssistant: String? { word("akybaOpenAssistant") }
+    static var assistantPage: String? { word("akybaAssistantPage") }
+    /// Its first held reply opens for editing.
+    static var editsReply: Bool { word("akybaEditReply") == "YES" }
     static var pullRequestsRead: Reading? { word("akybaFakePullRequests").flatMap(Reading.init(rawValue:)) }
     static var unfoldsPullRequests: Bool { word("akybaFakePullRequests") != nil }
     /// Typed into the pull requests' search.

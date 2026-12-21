@@ -179,7 +179,7 @@ struct ProtocolTests {
         }
         try take(#"{"type":"assistants","items":[{"id":"asst-1","name":"Spool","persona":"spool","agent":"codex","on":true,"working":false,"unread":2,"waiting":1,"checked":1797238800,"next_digest":1797242400,"mood":"needs_you"},{"id":"asst-2","agent":"claude"}]}"#)
         #expect(state.rows?.map(\.id) == ["asst-1"])
-        #expect(state.rows?.first?.agent == .codex && state.rows?.first?.waiting == 1)
+        #expect(state.rows?.first?.agent == .codex && state.rows?.first?.waiting == 1 && state.rows?.first?.mood == .needsYou)
         try take(#"{"type":"assistant_thread","assistant":"asst-1","messages":[{"id":4,"at":1797238800,"from":"assistant","text":"A draft to Sam","card":{"kind":"draft","action":1,"to":"Sam","text":"On it: ABC-123."},"state":"sent","reply_to":3}],"more":true}"#)
         try take(#"{"type":"assistant_thread","assistant":"asst-1","messages":[{"id":1,"at":1,"from":"you","text":"hello"}],"more":false}"#)
         // The newest page again, after the connection came back: what's older is known already.
@@ -189,7 +189,7 @@ struct ProtocolTests {
         let thread = state.threads["asst-1"] ?? []
         #expect(thread.map(\.id) == [1, 4, 5, 6])
         #expect(thread[1].card == .draft(action: 1, to: "Sam", text: "On it: ABC-123.") && thread[1].state == "sent" && thread[1].replyTo == 3)
-        #expect(thread[2].card == .approval(action: 2, server: "mail", tool: "send_reply", arguments: #"{"to":"sam@example.com"}"#, readOnly: false))
+        #expect(thread[2].card == .approval(action: 2, server: "mail", tool: "send_reply", arguments: .object(["to": .string("sam@example.com")]), readOnly: false))
         #expect(thread[3].card == nil && thread[3].text == "Look", "a card from a newer Mac keeps its words")
         #expect(state.older["asst-1"] == false)
         try take(#"{"type":"assistant_learned","assistant":"asst-1","rules":[{"id":"r1","text":"No newsletters.","kind":"mute","scope":"Mail","at":1797238800,"why":"stop telling me about the newsletter","from_message":2,"on":true}],"memory":[{"id":"m1","date":"2026-12-14","text":"sam@example.com runs releases","on":false}]}"#)
@@ -309,20 +309,25 @@ struct ProtocolTests {
     /// The Mac reads these as `register_push`'s `needs_you` and `your_turn` (protocol.rs's
     /// reads_what_phones_send) and pushes only the kinds switched on.
     @Test func writesNotificationSwitches() throws {
-        let data = try JSONEncoder().encode(PhoneMessage.notificationSwitches(needsYou: true, yourTurn: false))
+        let data = try JSONEncoder().encode(PhoneMessage.notificationSwitches(needsYou: true, yourTurn: false, assistants: true))
         let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(object["type"] as? String == "register_push")
         #expect(object["needs_you"] as? Bool == true)
         #expect(object["your_turn"] as? Bool == false)
-        #expect(object.count == 3)
+        #expect(object["assistants"] as? Bool == true)
+        #expect(object.count == 4)
     }
 
     @Test func notificationSwitchesAreOnUntilTurnedOff() throws {
         let defaults = try #require(UserDefaults(suiteName: "notification-switches-test"))
         defaults.removePersistentDomain(forName: "notification-switches-test")
-        #expect(NotificationSwitches.read(defaults) == NotificationSwitches(needsYou: true, yourTurn: true))
+        #expect(NotificationSwitches.read(defaults) == NotificationSwitches(needsYou: true, yourTurn: true, assistants: true))
         defaults.set(false, forKey: NotificationSwitches.yourTurnKey)
-        #expect(NotificationSwitches.read(defaults) == NotificationSwitches(needsYou: true, yourTurn: false))
+        #expect(NotificationSwitches.read(defaults) == NotificationSwitches(needsYou: true, yourTurn: false, assistants: true))
+        defaults.set(false, forKey: NotificationSwitches.needsYouKey)
+        #expect(!NotificationSwitches.read(defaults).assistants, "untouched, it follows needing you")
+        defaults.set(true, forKey: NotificationSwitches.assistantsKey)
+        #expect(NotificationSwitches.read(defaults) == NotificationSwitches(needsYou: false, yourTurn: false, assistants: true))
         defaults.removePersistentDomain(forName: "notification-switches-test")
     }
 

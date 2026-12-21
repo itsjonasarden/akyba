@@ -24,7 +24,7 @@ extension MacLink {
 extension Socket: MacLink {}
 
 /// A made-up Mac inside the app, for trying Akyba without one: two repositories, four panes in
-/// every state, a permission to answer, a conversation, changes, pull requests and automations.
+/// every state, a permission to answer, a conversation, changes, pull requests, automations and assistants.
 /// It answers in the protocol's own words, so every screen works as it does with a real Mac.
 actor DemoMac: MacLink {
     nonisolated let events: AsyncStream<Socket.Event>
@@ -38,6 +38,7 @@ actor DemoMac: MacLink {
     private var following: Set<String> = []
     /// acme-web's groups, as made, renamed and deleted here.
     private var groups: [(id: String, name: String)] = [("/demo/acme-web/sign-in", String(localized: "Sign-in"))]
+    private var assistants = DemoAssistants(failing: Scripted.assistants == .failed)
     /// The automations paused here.
     private var paused: Set<String> = []
 
@@ -195,6 +196,14 @@ actor DemoMac: MacLink {
             emit(["type": "upload_ready", "upload": upload])
         case .uploadDone(let upload, _):
             emit(["type": "uploaded", "upload": upload, "path": "/Users/demo/Library/Caches/Akyba/uploads/demo/" + upload, "attached": 0])
+        case .assistant(let request):
+            // One from before assistants doesn't answer.
+            guard Scripted.assistants != .older else { return }
+            if Scripted.assistants == .empty { return emit(["type": "assistants", "items": [[String: Any]]()]) }
+            // A reply or a call takes a moment to go out, as from a real Mac.
+            if case .act = request { try? await Task.sleep(for: .milliseconds(600)) }
+            for said in assistants.answer(request) { emit(said) }
+            if case .say(let id, _, _) = request { replyLater(id) }
         case .runAutomation:
             open(name: String(localized: "Morning dependency check"), repo: "/demo/acme-web", agent: "claude")
         case .newPane(let repo, let agent, let group, _):
@@ -268,6 +277,19 @@ actor DemoMac: MacLink {
         var chat = Conversation(pane: pane, agent: agent(of: pane) ?? .claude, turns: made.turns + (said[pane] ?? []), earlier: nil, truncatedTurns: [])
         chat.agents = made.agents
         continuation.yield(.message(.conversation(chat)))
+    }
+
+    /// An assistant's answer comes when it has written it.
+    private func replyLater(_ id: String) {
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            for said in self.assistants.reply(id) { self.emit(said) }
+        }
+    }
+
+    private func emit(_ said: JSONValue) {
+        guard let data = try? JSONEncoder().encode(said), let message = try? JSONDecoder().decode(MacMessage.self, from: data) else { return }
+        continuation.yield(.message(message))
     }
 
     private func emit(_ object: [String: Any]) {
