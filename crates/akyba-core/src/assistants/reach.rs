@@ -306,30 +306,62 @@ impl Reach {
         })
     }
 
-    /// Antigravity's servers: the ones `agy mcp list` names. What their tools are comes from the
-    /// server itself where Akyba reaches it, else from what Antigravity wrote of them when it last
-    /// used them, which has no hints.
-    fn look_at_antigravity(&self) -> Result<Vec<Found>, String> {
+    /// What Antigravity prints when it's asked for a list.
+    fn antigravity_says(&self, args: &[&str]) -> Result<String, String> {
         let output = std::process::Command::new(Agent::Antigravity.program())
-            .args(["mcp", "list"])
+            .args(args)
             .env("PATH", &self.places.path_env)
+            .stdin(std::process::Stdio::null())
             .output()
             .map_err(|error| format!("Antigravity didn't start: {error}"))?;
         if !output.status.success() {
             return Err("Antigravity didn't list its servers.".to_owned());
         }
-        let listed = catalogue::antigravity_rows(&String::from_utf8_lossy(&output.stdout));
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    /// Antigravity's servers: the ones `agy mcp list` names, and its plugins', which that leaves out.
+    /// What their tools are comes from the server itself where Akyba reaches it, else from what
+    /// Antigravity wrote of them when it last had them; its folder keeps servers that are gone, so the
+    /// lists decide.
+    fn look_at_antigravity(&self) -> Result<Vec<Found>, String> {
+        let read = |path: PathBuf| std::fs::read_to_string(path).unwrap_or_default();
         let home = self.places.antigravity.clone().unwrap_or_default();
-        let setup = std::fs::read_to_string(home.join("config/mcp_config.json")).unwrap_or_default();
-        let setup = catalogue::from_antigravity(&setup);
+        let setup = catalogue::from_antigravity(&read(home.join("config/mcp_config.json")));
+        let listed = catalogue::antigravity_rows(&self.antigravity_says(&["mcp", "list"])?);
+        // What it calls each, its name, its place, where it's from, and how Akyba reaches it.
+        let mut rows: Vec<(String, String, String, Origin, Option<catalogue::Entry>)> = Vec::new();
+        for (name, place) in listed {
+            let own = setup.iter().find(|entry| entry.name == name).cloned();
+            rows.push((name.clone(), name, place, Origin::Setup, own));
+        }
+        let plugins = self.antigravity_says(&["plugin", "list", "--json"]).unwrap_or_default();
+        for server in catalogue::antigravity_plugins(&plugins) {
+            let brought = catalogue::from_antigravity_plugin(&read(server.folder.join("mcp_config.json")));
+            let own = brought.into_iter().find(|entry| entry.name == server.name);
+            let place = own.as_ref().map(|entry| match &entry.server.transport {
+                catalogue::Transport::Http { url } => url.clone(),
+                catalogue::Transport::Stdio { command, .. } => command.clone(),
+            });
+            rows.push((server.agent_name, server.name, place.unwrap_or_default(), Origin::Plugin, own));
+        }
+        let folder = |agent_name: &str| home.join("antigravity-cli/mcp").join(agent_name);
+        let unmet: Vec<PathBuf> = rows
+            .iter()
+            .filter(|(agent_name, ..)| !folder(agent_name).exists() && self.first_time(&format!("agy {agent_name}")))
+            .map(|(agent_name, ..)| folder(agent_name))
+            .collect();
+        if !unmet.is_empty() {
+            let _ = talk::meet_servers(&self.link(&Who::main(Agent::Antigravity))?, &self.places.path_env, &|| {
+                unmet.iter().all(|folder| !written_tools(folder).is_empty())
+            });
+        }
         let mut reached = HashSet::new();
-        let found = listed
+        let found = rows
             .into_iter()
-            .map(|(name, place)| {
-                let key = catalogue::clean_name(&name);
-                let own = setup.iter().find(|entry| entry.name == name);
-                let origin = if own.is_some() { Origin::Setup } else { Origin::Plugin };
-                let direct = own.map(|entry| {
+            .map(|(agent_name, name, place, origin, own)| {
+                let key = catalogue::clean_name(&agent_name);
+                let direct = own.as_ref().map(|entry| {
                     let name = direct_name(Agent::Antigravity, &key);
                     self.direct.put(Server { name: name.clone(), ..entry.server.clone() });
                     self.direct.tools(&name)
@@ -344,16 +376,16 @@ impl Reach {
                         (State::Offline, Vec::new())
                     }
                     _ => {
-                        let tools = written_tools(&home.join("antigravity-cli/mcp").join(&name));
+                        let tools = written_tools(&folder(&agent_name));
                         // It writes a server's tools once it has reached it, so it was signed in to.
                         (if tools.is_empty() { State::SignIn } else { State::Ready }, tools)
                     }
                 };
-                tools.retain(|tool| own.is_none_or(|entry| entry.uses(&tool.name)));
+                tools.retain(|tool| own.as_ref().is_none_or(|entry| entry.uses(&tool.name)));
                 Found {
                     key,
-                    name: name.clone(),
-                    agent_name: name,
+                    name,
+                    agent_name,
                     prefix: String::new(),
                     origin,
                     state,
@@ -615,11 +647,19 @@ done
         let script = mcp::tests::fake_inbox(dir.path());
         let listing = "NAME TYPE STATUS COMMAND/URL\nmail stdio enabled x\nchat http enabled https://x\nnew http enabled https://x\n";
         let agy = dir.path().join("agy");
-        std::fs::write(&agy, format!("#!/bin/sh\ncat <<'END'\n{listing}END\n")).expect("written");
+        let folder = dir.path().join("desk");
+        let plugins = json!([{"name": "acme-desk", "enabled": true, "path": folder, "mcpServers": ["inbox", "docs"]}]);
+        let plugins = format!("[ \"$1\" = plugin ] && {{ echo '{plugins}'; exit; }}");
+        std::fs::write(&agy, format!("#!/bin/sh\n{plugins}\ncat <<'END'\n{listing}END\n")).expect("written");
         std::fs::set_permissions(&agy, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("executable");
         let gemini = dir.path().join("gemini");
         for (path, text) in [
             ("config/mcp_config.json", json!({"mcpServers": {"mail": {"command": script}}})),
+            (
+                "../desk/mcp_config.json",
+                json!({"mcpServers": {"inbox": {"command": script}, "docs": {"command": "./docs"}}}),
+            ),
+            ("antigravity-cli/mcp/acme-desk_docs/find.json", json!({"name": "find"})),
             ("antigravity-cli/mcp/chat/post.json", json!({"name": "post", "description": "Posts.", "parameters": {}})),
             ("antigravity-cli/mcp/gone/x.json", json!({"name": "x"})),
         ] {
@@ -631,7 +671,19 @@ done
         let found = reach.servers(&who, Look::Fresh).expect("listed");
         let states: Vec<(&str, State, usize)> =
             found.iter().map(|found| (found.key.as_str(), found.state, found.tools.len())).collect();
-        assert_eq!(states, [("mail", State::Ready, 2), ("chat", State::Ready, 1), ("new", State::SignIn, 0)]);
+        assert_eq!(
+            states,
+            [
+                ("mail", State::Ready, 2),
+                ("chat", State::Ready, 1),
+                ("new", State::SignIn, 0),
+                // A plugin's, which `agy mcp list` leaves out.
+                ("acme-desk_inbox", State::Ready, 2),
+                ("acme-desk_docs", State::Ready, 1),
+            ]
+        );
+        assert_eq!((found[3].name.as_str(), found[3].origin), ("inbox", Origin::Plugin));
+        assert!(!reach.takes_a_model(&who, "acme-desk_inbox") && reach.takes_a_model(&who, "acme-desk_docs"));
         assert_eq!((found[0].tools[0].read_only, found[1].tools[0].read_only), (Some(true), None));
         assert_eq!([reach.takes_a_model(&who, "mail"), reach.takes_a_model(&who, "chat")], [false, true]);
         let called = reach.call(&who, "mail", "send_reply", &json!({"to": "sam@example.com"})).expect("called");

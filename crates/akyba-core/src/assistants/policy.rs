@@ -258,9 +258,10 @@ impl Leaves<'_> {
         let mut rows: Vec<ToolRow> = server
             .tools
             .iter()
-            .map(|tool| ToolRow {
+            .zip(labels(&server.tools))
+            .map(|(tool, label)| ToolRow {
                 name: tool.name.clone(),
-                label: spoken(&tool.name),
+                label,
                 description: tool.description.trim().to_owned(),
                 inputs: super::servers::inputs(&tool.input_schema),
                 reads: self.reads(&server.key, tool),
@@ -274,6 +275,41 @@ impl Leaves<'_> {
         rows.sort_by(|a, b| b.is_new.cmp(&a.is_new).then_with(|| a.label.cmp(&b.label)));
         rows
     }
+}
+
+/// Words that say what a tool does, beside those above.
+const DOES: [&str; 24] = [
+    "close", "open", "click", "press", "type", "hover", "drag", "drop", "select", "take", "navigate", "resize", "wait",
+    "fill", "evaluate", "start", "stop", "handle", "install", "download", "count", "save", "load", "resolve",
+];
+
+/// Each tool's name as words, what it does first: `browser_close` is "Close browser", and
+/// `browser_take_screenshot` "Take screenshot", since most of its server's tools start with that
+/// word. Where two would read alike both keep every word in its place.
+fn labels(tools: &[Tool]) -> Vec<String> {
+    let plain: Vec<String> = tools.iter().map(|tool| spoken(&tool.name)).collect();
+    let first = |label: &str| label.split(' ').next().unwrap_or_default().to_lowercase();
+    let shared = |word: &str| 2 * plain.iter().filter(|label| first(label) == word).count() > plain.len().max(2);
+    let better = |label: &String| {
+        let words: Vec<&str> = label.split(' ').collect();
+        let does = |word: &&str| {
+            let word = word.to_lowercase();
+            [&CHANGES[..], &MAY_CHANGE, &READS, &DOES].iter().any(|known| known.contains(&word.as_str()))
+        };
+        let Some(at) = words.iter().position(does).filter(|at| *at > 0) else { return label.clone() };
+        let (what, does) = words.split_at(at);
+        if does.len() == 1 {
+            return spoken(&[does, what].concat().join("_"));
+        }
+        if at == 1 && shared(&what[0].to_lowercase()) { spoken(&does.join("_")) } else { label.clone() }
+    };
+    let better: Vec<String> = plain.iter().map(better).collect();
+    let alike = |label: &String| better.iter().filter(|other| *other == label).count() > 1;
+    better
+        .iter()
+        .zip(&plain)
+        .map(|(better, plain)| if alike(better) { plain.clone() } else { better.clone() })
+        .collect()
 }
 
 /// One tool in a server's permissions.
@@ -605,5 +641,19 @@ mod tests {
         let expired = expire(&mut actions, 1000 + EXPIRES_AFTER);
         assert_eq!(expired.iter().map(|action| action.id).collect::<Vec<_>>(), [1]);
         assert_eq!(actions[1].state, ActionState::Waiting);
+    }
+
+    #[test]
+    fn a_tools_name_says_what_it_does_first() {
+        let tool = |name: &str| Tool::from_listing(&serde_json::json!({"name": name})).expect("a tool");
+        let names =
+            ["browser_close", "browser_take_screenshot", "browser_tabs", "browser_navigate", "browser_run_code"];
+        assert_eq!(
+            labels(&names.map(tool)),
+            ["Close browser", "Take screenshot", "Browser tabs", "Navigate browser", "Run code"]
+        );
+        // What it's about stays where nothing shares it, and two never read alike.
+        assert_eq!(labels(&["page_get_item", "list_files", "send"].map(tool)), ["Page get item", "List files", "Send"]);
+        assert_eq!(labels(&["a_get_x", "a_get_X", "a_list_y"].map(tool)), ["A get x", "A get x", "List y"]);
     }
 }

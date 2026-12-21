@@ -163,11 +163,12 @@ fn every_agents_turn_reaches_akybas_tools_and_a_reply_waits_until_the_person_all
             }
         });
         let mut assistant = service.create("Spool", agent, "Watch my mail.", 1).expect("made");
-        assistant.servers = vec!["mail".into()];
         if agent == Agent::Codex {
-            // An account of its own, so its profile never goes to the real ~/.codex.
+            // An account of its own, never the real ~/.codex.
             assistant.engine.account = Some("3f9a1c".into());
+            service.save(&assistant).expect("saved");
         }
+        assistant.servers = vec!["mail".into()];
         service.save(&assistant).expect("saved");
         let asked = service.say(&assistant.id, "Answer Sam.", None, 2).expect("said");
         service.answer(&assistant.id, &asked, 2);

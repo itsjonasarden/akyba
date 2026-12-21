@@ -11,13 +11,31 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::Assistant;
+use super::policy::{Known, ToolPolicy};
+use super::{Assistant, Source};
 use crate::agents::Agent;
 
 /// The folder all assistants live in, under Akyba's data folder.
 #[must_use]
 pub fn root(data_dir: &Path) -> PathBuf {
     data_dir.join("assistants")
+}
+
+/// What an assistant may do with one agent's servers, kept while it runs on another: two agents'
+/// servers may share a name and be different ones.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Lent {
+    servers: Vec<String>,
+    tools: Vec<ToolPolicy>,
+    sources: Vec<Source>,
+    known: Known,
+}
+
+/// The agent and account an assistant is set to run on, as [`Home::other_agents`] names them.
+fn runs_with(assistant: &Assistant) -> String {
+    let engine = &assistant.engine;
+    format!("{}/{}", engine.agent.program(), engine.account.as_deref().unwrap_or_default())
 }
 
 /// One assistant's folder and the files in it.
@@ -91,6 +109,12 @@ impl Home {
         self.dir.join("known.json")
     }
 
+    /// What it was given and told of the servers of each other agent it ran on ([`Lent`]).
+    #[must_use]
+    pub fn other_agents(&self) -> PathBuf {
+        self.dir.join("other-agents.json")
+    }
+
     #[must_use]
     pub fn clock(&self) -> PathBuf {
         self.dir.join("clock.json")
@@ -128,6 +152,29 @@ impl Home {
     /// When the file can't be written.
     pub fn save(&self, assistant: &Assistant) -> std::io::Result<()> {
         write_json(&self.settings(), assistant)
+    }
+
+    /// `assistant` as it's to be saved. Where it was moved to another agent or account, that one's
+    /// servers with what was chosen of them take the place of the ones it leaves, which are kept for
+    /// when it comes back; an agent new to it starts with every server off.
+    ///
+    /// # Errors
+    /// When what's kept can't be written.
+    pub fn settled(&self, assistant: &Assistant) -> std::io::Result<Assistant> {
+        let mut assistant = assistant.clone();
+        let Some(before) = self.load() else { return Ok(assistant) };
+        let (from, to) = (runs_with(&before), runs_with(&assistant));
+        if from == to {
+            return Ok(assistant);
+        }
+        let mut kept: BTreeMap<String, Lent> = read_json(&self.other_agents()).unwrap_or_default();
+        let next = kept.remove(&to).unwrap_or_default();
+        let known = read_json(&self.known()).unwrap_or_default();
+        kept.insert(from, Lent { servers: before.servers, tools: before.tools, sources: before.sources, known });
+        write_json(&self.other_agents(), &kept)?;
+        write_json(&self.known(), &next.known)?;
+        (assistant.servers, assistant.tools, assistant.sources) = (next.servers, next.tools, next.sources);
+        Ok(assistant)
     }
 
     /// Its instructions, in the person's words; empty when there are none yet.

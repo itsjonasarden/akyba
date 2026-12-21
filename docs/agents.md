@@ -111,7 +111,7 @@ Akyba, after the yes. How that's done differs:
 | ---------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------- |
 | A turn                       | `claude -p`, talked with in `stream-json`                                    | `codex exec --json`                                   | `agy acp`                                                                  |
 | Its session, resumed         | `--resume …`, a new one named with `--session-id`                            | `exec … resume …`                                     | `session/resume`                                                           |
-| Which servers it has         | asked over its control messages                                              | asked of `codex app-server`                           | `agy mcp list`, and the tools it wrote down of each                        |
+| Which servers it has         | asked over its control messages                                              | asked of `codex app-server`                           | `agy mcp list`, `agy plugin list --json`, and the tools it wrote down      |
 | Before a call is made        | it asks Akyba (`can_use_tool`)                                               | the call comes to Akyba's gateway                     | it asks Akyba (`session/request_permission`)                               |
 | A call you allowed           | made without a model                                                         | made without a model                                  | without a model where the server needs no sign-in, else see below          |
 | What tells a tool only reads | the server's own mark                                                        | the server's own mark                                 | the mark where Akyba can read it, else see below                           |
@@ -142,10 +142,33 @@ What an agent can't do, and what Akyba does instead:
 - **Claude Code doesn't say what an account's tools take or are for.** When you open such a server, its
   small model reads their descriptions out, 20 tools at a time, once. They're only shown: no tool has
   its leave from them.
-- A server set up for one repository (`.mcp.json`) isn't an assistant's: it works in no repository.
+- **Antigravity's turn ends when a call is refused or held**, with only "denied" for a reason. Akyba
+  prompts it again with why, and it goes on, up to eight times a turn.
+- **Antigravity writes down a server's tools only once it has reached it.** For one it never did, Akyba
+  opens a session and asks it nothing, which spends nothing, and waits up to 8 seconds.
+- **Codex keeps its patch tool**, which its read-only sandbox refuses to let write.
+- A server set up for one project (`.mcp.json`, or Claude Code's for one folder) isn't an assistant's:
+  it works in no project.
 
-In Akyba Test, assistants run on the accounts borrowed from the released app as panes do: Akyba writes
-nothing in their folders, so Codex is told of the gateway in its command (`-c`) instead of the profile.
+What you set belongs to the agent and account: moved to another, an assistant starts with every server
+off, and moved back it has what you set before.
+
+A service an agent doesn't have, and signing in to one it has, is done in the agent, as for a pane:
+
+|         | Claude Code                                      | Codex               | Antigravity                 |
+| ------- | ------------------------------------------------ | ------------------- | --------------------------- |
+| Add one | a connector of your Claude account, or `/plugin` | `/plugins`          | `agy plugin install <name>` |
+| Sign in | `/mcp`                                           | `/mcp login <name>` | `/mcp`                      |
+
+Antigravity's own list of plugins has no Slack (1.6.1), and Slack takes only registered apps, so an
+assistant on Antigravity can't use it: run that one on Claude Code or Codex.
+
+`crates/akyba/tests/assistant_clis.rs` proves all this on the installed CLIs, in made-up homes with a
+made-up plugin and model, so it needs no account and costs nothing:
+`cargo test -p akyba --test assistant_clis -- --ignored --nocapture`.
+
+In Akyba Test, assistants run on the accounts borrowed from the released app as panes do. Akyba writes
+nothing in an account's folder: Codex is told of the gateway in its command (`-c`).
 
 A session an agent has lost (deleted, or too old) is started again, and told the
 thread so far.

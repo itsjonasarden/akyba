@@ -6,6 +6,8 @@
 //! Secrets stay where they are: a server's environment and headers are read from its own setup, held
 //! in memory, and only their names are ever written.
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -184,6 +186,46 @@ pub fn antigravity_rows(listing: &str) -> Vec<(String, String)> {
     .collect()
 }
 
+/// A plugin's server in Antigravity, which `agy mcp list` leaves out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginServer {
+    /// What Antigravity calls it in a call, and what it names the folder of its tools:
+    /// `acme-desk_mail`.
+    pub agent_name: String,
+    /// What its plugin calls it: `mail`.
+    pub name: String,
+    /// The plugin's folder.
+    pub folder: PathBuf,
+}
+
+/// The servers of the plugins `agy plugin list --json` says are on.
+#[must_use]
+pub fn antigravity_plugins(listing: &str) -> Vec<PluginServer> {
+    let Ok(plugins) = serde_json::from_str::<Vec<Value>>(listing) else { return Vec::new() };
+    let servers = plugins.iter().filter(|plugin| plugin["enabled"] == true).filter_map(|plugin| {
+        let (plugin_name, folder) = (plugin["name"].as_str()?, plugin["path"].as_str()?);
+        let named = words(plugin.get("mcpServers"))?.into_iter().map(move |name| PluginServer {
+            agent_name: format!("{plugin_name}_{name}"),
+            name,
+            folder: PathBuf::from(folder),
+        });
+        Some(named.collect::<Vec<_>>())
+    });
+    servers.flatten().filter(|server| !super::servers::is_akybas(&server.name)).collect()
+}
+
+/// The servers in a plugin's `mcp_config.json` that Akyba can start as Antigravity does: not one
+/// named from the plugin's own folder.
+#[must_use]
+pub fn from_antigravity_plugin(text: &str) -> Vec<Entry> {
+    let mut found = entries(text, "Antigravity");
+    found.retain(|entry| match &entry.server.transport {
+        Transport::Stdio { command, args } => !std::iter::once(command).chain(args).any(|word| word.starts_with('.')),
+        Transport::Http { .. } => true,
+    });
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,5 +273,29 @@ mod tests {
         assert_eq!(clean_name("acme__mail"), "acme_mail");
         assert_eq!(clean_name("Team Chat!"), "Team_Chat");
         assert_eq!(clean_name("__"), "server");
+    }
+
+    #[test]
+    fn antigravitys_plugins_say_which_servers_they_bring() {
+        let listing = r#"[
+            {"name": "acme-desk", "enabled": true, "path": "/plugins/acme-desk", "mcpServers": ["mail", "akyba-simulator"]},
+            {"name": "off", "enabled": false, "path": "/plugins/off", "mcpServers": ["chat"]},
+            {"name": "words", "enabled": true, "path": "/plugins/words"}
+        ]"#;
+        let mail = PluginServer {
+            agent_name: "acme-desk_mail".into(),
+            name: "mail".into(),
+            folder: PathBuf::from("/plugins/acme-desk"),
+        };
+        assert_eq!(antigravity_plugins(listing), [mail]);
+        assert_eq!(antigravity_plugins("No plugins installed."), []);
+
+        let own = r#"{"mcpServers": {
+            "mail": {"command": "npx", "args": ["-y", "@acme/mail-mcp"]},
+            "chat": {"serverUrl": "https://mcp.example.com/chat"},
+            "here": {"command": "node", "args": ["./server.js"]}
+        }}"#;
+        let names: Vec<String> = from_antigravity_plugin(own).into_iter().map(|entry| entry.name).collect();
+        assert_eq!(names, ["mail", "chat"], "one in the plugin's folder is Antigravity's to start");
     }
 }

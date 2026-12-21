@@ -33,7 +33,7 @@ use super::schedule::{self, Clock, Due};
 use super::servers::{self, Found, Origin, State};
 use super::talk::{self, Answer, Ask};
 use super::thread::{BriefSection, Card, CardState, From, Message, Thread};
-use super::{Assistant, held, is_id, persona, watch};
+use super::{Assistant, is_id, persona, watch};
 use crate::agents::{Agent, accounts};
 
 /// Where things are, for every assistant.
@@ -59,6 +59,8 @@ pub struct Connection {
     pub key: String,
     /// What it's called: "Mail".
     pub name: String,
+    /// Where the person signs in to it, for when it needs that.
+    pub how_to_sign_in: String,
     pub origin: Origin,
     pub state: State,
     /// The assistant may use it.
@@ -309,7 +311,9 @@ fn watchable(
         return Err(format!("{} no longer has {}.", agent.name(), source.server));
     };
     match server.state {
-        State::SignIn => return Err(format!("Sign in to {} in {}.", server.name, agent.name())),
+        State::SignIn => {
+            return Err(format!("{}: {}", server.name, servers::how_to_sign_in(agent, &server.agent_name)));
+        }
         State::Offline => return Err(format!("{} isn't answering in {}.", server.name, agent.name())),
         State::Ready => {}
     }
@@ -511,7 +515,8 @@ impl Service {
             self.set_instructions(&assistant.id, instructions).map_err(|error| error.to_string())?;
         }
         self.save(&assistant).map_err(|error| error.to_string())?;
-        Ok(assistant)
+        // As it was saved: moved to another agent, it has that one's servers.
+        self.get(&assistant.id).ok_or_else(|| "That assistant isn't there any more.".to_owned())
     }
 
     /// An assistant to give to someone else, as JSON: see [`Bundle::shared`].
@@ -603,19 +608,20 @@ impl Service {
         Ok(assistant)
     }
 
-    /// Saves an assistant's settings, as the person changed them.
+    /// Saves an assistant's settings, as the person changed them. On another agent than before it has that
+    /// one's servers, as it last had them ([`Home::settled`]).
     ///
     /// # Errors
     /// When there's no such assistant, something in it can't be, or it can't be written.
     pub fn save(&self, assistant: &Assistant) -> std::io::Result<()> {
-        if let Some(problem) = assistant.problem() {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, problem));
-        }
         self.with_files(&assistant.id, |home| {
             if !home.settings().exists() {
                 return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no such assistant"));
             }
-            home.save(assistant)
+            if let Some(problem) = assistant.problem() {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, problem));
+            }
+            home.save(&home.settled(assistant)?)
         })?;
         self.changed(&assistant.id);
         Ok(())
@@ -839,8 +845,8 @@ impl Service {
         Ok(servers)
     }
 
-    /// An assistant's Connections: every server its agent has, by name, and those it was given that
-    /// its agent no longer has.
+    /// An assistant's Connections: every server its agent has and those it was given that its agent
+    /// no longer has, the ones that are on first, then by name.
     ///
     /// # Errors
     /// When its agent can't be asked, in words.
@@ -857,7 +863,8 @@ impl Service {
             .iter()
             .map(|server| Connection {
                 key: server.key.clone(),
-                name: server.name.clone(),
+                name: servers::title(&server.name),
+                how_to_sign_in: servers::how_to_sign_in(assistant.engine.agent, &server.agent_name),
                 origin: server.origin,
                 state: server.state,
                 given: may.given.contains(&server.key),
@@ -869,7 +876,8 @@ impl Service {
         let gone = may.given.iter().filter(|key| !servers.iter().any(|server| server.key == **key));
         connections.extend(gone.map(|key| Connection {
             key: key.clone(),
-            name: held::spoken(key),
+            name: servers::title(key),
+            how_to_sign_in: String::new(),
             origin: Origin::Setup,
             state: State::Offline,
             given: true,
@@ -877,7 +885,7 @@ impl Service {
             takes_a_model: false,
             tools: Vec::new(),
         }));
-        connections.sort_by_key(|connection| connection.name.to_lowercase());
+        connections.sort_by_key(|connection| (!connection.given, connection.name.to_lowercase()));
         Ok(connections)
     }
 
@@ -1026,12 +1034,10 @@ impl Service {
             if kind.is_turn() { assistant.engine.model.as_deref() } else { assistant.engine.triage_model.as_deref() };
         let on = self.account(assistant);
         let account_id = on.as_ref().map(|account| account.id.as_str());
-        // Its agent's home: the variable, the folder, and whether it's borrowed, so nothing of
-        // Akyba's may be written there.
-        let account = on.as_ref().and_then(|account| {
-            let folder = accounts::folder(&self.setup.accounts, account);
-            Some((accounts::variable(agent)?, folder, account.is_borrowed()))
-        });
+        // Its agent's home. Nothing of Akyba's is written there: it may be borrowed.
+        let account = on
+            .as_ref()
+            .and_then(|account| Some((accounts::variable(agent)?, accounts::folder(&self.setup.accounts, account))));
         let key = home::Sessions::key(agent, account_id);
         let schema = (!kind.is_turn()).then(frame::triage_schema);
         let mut result = RunResult::default();
@@ -1075,12 +1081,11 @@ impl Service {
                 session: resumed.as_deref(),
                 new_session: fresh.as_deref(),
                 work: &work,
-                account: account.as_ref().map(|(variable, folder, _)| (*variable, folder.as_path())),
+                account: account.as_ref().map(|(variable, folder)| (*variable, folder.as_path())),
                 gateway: gateway.as_ref(),
                 hidden: &hidden,
             };
-            let borrowed = account.as_ref().is_some_and(|(_, _, borrowed)| *borrowed);
-            result = self.run(assistant, &request, borrowed, &known, now);
+            result = self.run(assistant, &request, &known, now);
             self.runs.lock().expect("not poisoned").remove(&token);
             let ended = chrono::Utc::now().timestamp().max(now);
             let record = Record {
@@ -1124,11 +1129,9 @@ impl Service {
 
     /// Runs what `request` asks for. Claude Code and Antigravity use their own servers, and put each
     /// call to [`Service::asked`] as they go; Codex's calls come through the gateway.
-    /// On a `borrowed` account Codex is told of the gateway in its command, since nothing of Akyba's may
-    /// be written in that account's folder.
-    fn run(&self, assistant: &Assistant, request: &Request, borrowed: bool, known: &[Found], now: i64) -> RunResult {
+    fn run(&self, assistant: &Assistant, request: &Request, known: &[Found], now: i64) -> RunResult {
         let failed = |why: String| RunResult { error: Some(why), ..RunResult::default() };
-        let mut invocation = engine::invocation(request);
+        let invocation = engine::invocation(request);
         let (agent, kind, path_env) = (request.agent, request.kind, &self.setup.path_env);
         let until = Instant::now() + kind.timeout();
         let run = request.gateway.map_or("", |gateway| gateway.run.as_str());
@@ -1155,6 +1158,7 @@ impl Service {
                     session: request.session,
                     model: request.model,
                     small: false,
+                    told_why: true,
                     servers: Value::Array(own),
                 };
                 talk::antigravity_turn(&invocation, path_env, &turn, until, &mut |ask| {
@@ -1162,18 +1166,7 @@ impl Service {
                     self.asked(assistant, run, ask, of.map(|server| (server, ask.tool.to_owned())), now)
                 })
             }
-            _ => {
-                if let (Agent::Codex, Some(gateway)) = (agent, request.gateway) {
-                    let account_home = request.account.map(|(_, folder)| folder.to_owned());
-                    if borrowed {
-                        engine::say_codex_profile(&mut invocation, &gateway.program);
-                    } else if let Some(codex_home) = account_home.or_else(|| Agent::Codex.home()) {
-                        let profile = codex_home.join(format!("{}.config.toml", engine::codex_profile_name()));
-                        invocation.files.push((profile, engine::codex_profile(&gateway.program)));
-                    }
-                }
-                super::runner::run(agent, &invocation, path_env, kind.timeout())
-            }
+            _ => super::runner::run(agent, &invocation, path_env, kind.timeout()),
         }
     }
 
@@ -2027,12 +2020,12 @@ done
         let service = Arc::new(Service::new(setup, mail.clone()));
         service.set_me("sam@example.com");
         let mut assistant = service.create("Spool", agent, "Watch my mail for acme-web outages.", 1).expect("made");
-        assistant.servers = vec!["mail".into()];
-        // Codex on an account of its own, so its profile goes to this test's folder, never the
-        // person's ~/.codex.
+        // Codex on an account of its own: this test's folder, never the person's ~/.codex.
         if agent == Agent::Codex {
             assistant.engine.account = Some("3f9a1c".into());
+            service.save(&assistant).expect("saved");
         }
+        assistant.servers = vec!["mail".into()];
         service.save(&assistant).expect("saved");
         World { _dir: dir, bin, service, mail, assistant }
     }
@@ -2330,6 +2323,48 @@ done
             world.service.give(&id, "mail", false).expect("off");
             assert_eq!(asks(&world, &[call("list_messages")]), [false], "{name}");
             assert!(!connection().given, "{name}");
+        }
+    }
+
+    /// Another agent may have another server of the same name: moved there, everything is off, and
+    /// back it's as it was.
+    #[test]
+    fn what_was_set_for_an_agents_servers_is_kept_while_it_runs_on_another() {
+        for (agent, other) in
+            [(Agent::Claude, Agent::Codex), (Agent::Codex, Agent::Antigravity), (Agent::Antigravity, Agent::Claude)]
+        {
+            let world = world(agent);
+            let (id, name) = (world.assistant.id.clone(), agent.name());
+            let mail = || world.service.connections(&id, Look::Fresh).expect("listed").remove(0);
+            world.service.choose(&id, "mail", &["send_reply".to_owned()], Policy::Off, 20).expect("off");
+            let source = super::super::Source {
+                id: "s1".into(),
+                server: "mail".into(),
+                tool: "list_messages".into(),
+                arguments: json!({}),
+                every_minutes: 5,
+                label: "Mail".into(),
+                items_at: None,
+                id_field: None,
+            };
+            world.service.watch(&id, source).expect("watched");
+            let before = world.service.get(&id).expect("there");
+
+            // As another Mac or the phone saves it, with the servers it had.
+            let mut moved = before.clone();
+            moved.engine = super::super::Engine { agent: other, ..Default::default() };
+            let moved = world.service.put(moved, None, 30).expect("moved");
+            assert_eq!((moved.servers.len(), moved.tools.len(), moved.sources.len()), (0, 0, 0), "{name}");
+            let there = mail();
+            assert!(!there.given && !there.gone, "{name}");
+            let send = there.tools.iter().find(|tool| tool.name == "send_reply").expect("listed");
+            assert_eq!(send.leave, Policy::Ask, "{name}: safe to begin with");
+            assert_eq!(world.service.connections(&id, Look::Known).expect("listed").len(), 1, "{name}: none left over");
+
+            let back = Assistant { engine: before.engine.clone(), ..moved };
+            world.service.save(&back).expect("moved back");
+            assert_eq!(world.service.get(&id).as_ref(), Some(&before), "{name}");
+            assert!(mail().given, "{name}");
         }
     }
 

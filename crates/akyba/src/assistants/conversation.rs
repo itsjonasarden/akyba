@@ -582,7 +582,7 @@ fn code(json: String) -> gpui_kit::Div {
     div().text_scale(text::META).font_family(akyba_design::font::MONO).child(json)
 }
 
-/// Its answer: heading lines drawn/// Its answer: heading lines drawn as names are, at most 450, and the Markdown between them with
+/// Its answer: heading lines drawn as names are, at most 450, and the Markdown between them with
 /// its bold taken out (`shape::blocks`), so nothing in it is heavier than a name.
 fn answer(id: u64, words: &str) -> AnyElement {
     let mut column = div().flex().flex_col().gap(len(space::SPACE_3));

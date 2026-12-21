@@ -9,7 +9,7 @@ use akyba_core::agents::Agent;
 use akyba_core::assistants::held;
 use akyba_core::assistants::policy::{self, Policy, ToolRow};
 use akyba_core::assistants::reach::Look;
-use akyba_core::assistants::servers::{Input, Origin, State};
+use akyba_core::assistants::servers::{self, Input, Origin, State};
 use akyba_core::assistants::service::{Connection, Service};
 use akyba_core::assistants::{Assistant, Source, watch};
 use akyba_design::{color, icon, space, text};
@@ -214,16 +214,20 @@ impl Connections {
         match &self.servers {
             None => rows.child(quiet_slab(format!("Asking {} which servers it has…", agent.name()))),
             Some(Err(why)) => rows.child(chrome::slab(false).child(chrome::problem(why.clone()))),
-            Some(Ok(servers)) if servers.is_empty() => {
-                rows.child(quiet_slab(format!("Set up a server in {}, as for a pane. It shows here.", agent.name())))
-            }
-            Some(Ok(servers)) => rows.children(
-                servers
-                    .iter()
-                    .enumerate()
-                    .map(|(index, server)| Self::render_server(index, server, agent, cx))
-                    .collect::<Vec<_>>(),
-            ),
+            Some(Ok(servers)) => rows
+                .children(
+                    servers
+                        .iter()
+                        .enumerate()
+                        .map(|(index, server)| Self::render_server(index, server, agent, cx))
+                        .collect::<Vec<_>>(),
+                )
+                // A service it hasn't: its agent's own way to add it, as for a pane.
+                .child(slab_owned(
+                    "Add another".to_owned(),
+                    Some(servers::how_to_add(agent).to_owned()),
+                    div().into_any_element(),
+                )),
         }
     }
 
@@ -653,12 +657,13 @@ impl Render for Connections {
 
 /// How a server is, in a line: where it's from and its tools, or what's wrong and where to put it right.
 fn state_words(server: &Connection, agent: Agent) -> String {
+    let how = servers::how_to_sign_in(agent, &server.name);
     let agent = agent.name();
     if server.gone {
         return format!("{agent} no longer has it.");
     }
     match server.state {
-        State::SignIn => format!("Sign in to it in {agent}."),
+        State::SignIn => how,
         State::Offline => format!("Not answering in {agent}."),
         State::Ready => {
             let from = match server.origin {

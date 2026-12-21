@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::held::spoken;
 use super::policy::Tool;
+use crate::agents::Agent;
 
 /// Where an agent has a server from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,7 +97,9 @@ pub fn from_claude(answer: &Value) -> Vec<Found> {
     for row in answer.get("mcpServers").and_then(Value::as_array).into_iter().flatten() {
         let word = |name: &str| row.get(name).and_then(Value::as_str).unwrap_or_default();
         let agent_name = word("name");
-        if agent_name.is_empty() || is_akybas(agent_name) || word("status") == "disabled" {
+        // A server of one project's folder isn't an assistant's, which works in none.
+        let of_a_project = matches!(word("source"), "project" | "local");
+        if agent_name.is_empty() || is_akybas(agent_name) || word("status") == "disabled" || of_a_project {
             continue;
         }
         let hint = |tool: &Value, name: &str| tool.pointer(&format!("/annotations/{name}")).and_then(Value::as_bool);
@@ -179,10 +182,12 @@ pub fn from_codex(rows: &[Value], setup: &str) -> Vec<Found> {
             .filter_map(|(name, tool)| Some(Tool { name: name.clone(), ..Tool::from_listing(&named(tool, name))? }))
             .collect();
         tools.sort_by(|a, b| a.name.cmp(&b.name));
-        let state = if !tools.is_empty() {
-            State::Ready
-        } else if word("runtimeStatus") == "authenticationRequired" || word("authStatus") == "notLoggedIn" {
+        // "notLoggedIn" is said only of a server one can sign in to, which may list its tools before
+        // that; one that needs no sign-in is "unsupported".
+        let state = if word("runtimeStatus") == "authenticationRequired" || word("authStatus") == "notLoggedIn" {
             State::SignIn
+        } else if !tools.is_empty() {
+            State::Ready
         } else if row.get("toolsError").is_some_and(|error| !error.is_null()) || word("runtimeStatus") == "failed" {
             State::Offline
         } else {
@@ -341,6 +346,67 @@ pub fn of_words<'a>(servers: &'a [Found], words: &str) -> Option<(&'a Found, Str
     fitting.next().is_none().then_some((found, tool))
 }
 
+/// How services write their own names, for a server whose agent knows it by a word: `clickup`.
+const WRITTEN: [(&str, &str); 14] = [
+    ("clickup", "ClickUp"),
+    ("github", "GitHub"),
+    ("gitlab", "GitLab"),
+    ("devtools", "DevTools"),
+    ("gdrive", "Google Drive"),
+    ("gcalendar", "Google Calendar"),
+    ("posthog", "PostHog"),
+    ("youtube", "YouTube"),
+    ("hubspot", "HubSpot"),
+    ("openai", "OpenAI"),
+    ("postgres", "Postgres"),
+    ("mysql", "MySQL"),
+    ("ios", "iOS"),
+    ("macos", "macOS"),
+];
+
+/// A server's name for a person to read: `clickup` is written as `ClickUp`. One already written
+/// for people keeps its own.
+#[must_use]
+pub fn title(name: &str) -> String {
+    let shown = spoken(name);
+    if super::held::visible(name).contains(' ') {
+        return shown;
+    }
+    let words = shown.split(' ').map(|word| {
+        let written = WRITTEN.iter().find(|(plain, _)| *plain == word.to_lowercase());
+        written.map_or_else(|| capital(word), |(_, written)| (*written).to_owned())
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
+fn capital(word: &str) -> String {
+    let mut letters = word.chars();
+    letters.next().map(char::to_uppercase).into_iter().flatten().chain(letters).collect()
+}
+
+/// How a person signs in to a server `agent` calls `name`: there, as for a pane.
+#[must_use]
+pub fn how_to_sign_in(agent: Agent, name: &str) -> String {
+    match agent {
+        Agent::Claude => "Sign in to it in Claude Code, with /mcp.".to_owned(),
+        Agent::Codex => format!("Sign in to it in Codex, with /mcp login {name}."),
+        Agent::Antigravity => "Sign in to it in Antigravity, with /mcp.".to_owned(),
+    }
+}
+
+/// How a person gives `agent` a service it doesn't have: its plugins, or the connectors of its account,
+/// which are signed in to without an app of one's own to register.
+#[must_use]
+pub fn how_to_add(agent: Agent) -> &'static str {
+    match agent {
+        Agent::Claude => {
+            "Add it to your Claude account's connectors, or install its plugin in Claude Code, with /plugin."
+        }
+        Agent::Codex => "Install its plugin in Codex, with /plugins.",
+        Agent::Antigravity => "Install its plugin in a terminal: agy plugin install and its name.",
+    }
+}
+
 /// One of a tool's inputs, for a person to read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Input {
@@ -430,6 +496,8 @@ mod tests {
              "tools": [{"name": "delete_thread", "annotations": {"destructive": true, "readOnly": false}}]},
             {"name": "slow", "status": "pending", "source": "user"},
             {"name": "off", "status": "disabled", "source": "user"},
+            {"name": "one-project", "status": "connected", "source": "project", "tools": [{"name": "list"}]},
+            {"name": "one-folder", "status": "connected", "source": "local", "tools": [{"name": "list"}]},
             {"name": "akyba", "status": "connected", "source": "dynamic"},
         ]});
         let found = from_claude(&answer);
@@ -478,6 +546,9 @@ mod tests {
             json!({"name": "notes", "authStatus": "unsupported", "runtimeStatus": "connected",
                    "tools": {"list_notes": {"name": "list_notes", "inputSchema": {}, "annotations": {"readOnlyHint": true}}}}),
             json!({"name": "desk", "authStatus": "notLoggedIn", "runtimeStatus": "authenticationRequired", "tools": {}, "toolsError": "x"}),
+            // It lists its tools to anyone, and calls none before a sign-in.
+            json!({"name": "open", "authStatus": "notLoggedIn", "runtimeStatus": "connected",
+                   "pluginId": "open@acme", "tools": {"list": tool("list")}}),
             json!({"name": "gone", "authStatus": "unsupported", "runtimeStatus": "disabled", "tools": {}}),
             json!({"name": "codex_apps", "authStatus": "bearerToken", "runtimeStatus": "connected",
                    "tools": {"notes.add": tool("notes.add"), "acme_mail.send": tool("acme_mail.send"), "acme_mail.list": tool("acme_mail.list")}}),
@@ -488,12 +559,13 @@ mod tests {
             [
                 ("notes", "notes", Origin::Setup, State::Ready, 1),
                 ("desk", "desk", Origin::Setup, State::SignIn, 0),
+                ("open", "open", Origin::Plugin, State::SignIn, 1),
                 ("app-acme_mail", "Acme mail", Origin::Account, State::Ready, 2),
                 ("app-notes", "Notes", Origin::Account, State::Ready, 1),
             ]
         );
         assert_eq!(found[0].address, mark("https://mcp.example.com/notes"), "one server, whatever its key");
-        assert_eq!((found[2].prefix.as_str(), found[2].tools[1].name.as_str()), ("acme_mail.", "send"));
+        assert_eq!((found[3].prefix.as_str(), found[3].tools[1].name.as_str()), ("acme_mail.", "send"));
     }
 
     #[test]
@@ -552,5 +624,17 @@ mod tests {
         assert!(read.contains(&("level".into(), "one of low, high".into(), false)));
         assert!(read.contains(&("when".into(), "text".into(), false)));
         assert_eq!(inputs(&Value::Null), []);
+    }
+
+    #[test]
+    fn a_servers_name_is_written_for_people() {
+        for (name, words) in [
+            ("clickup", "ClickUp"),
+            ("chrome-devtools", "Chrome DevTools"),
+            ("acme_mail", "Acme Mail"),
+            ("Acme Mail (work)", "Acme Mail (work)"),
+        ] {
+            assert_eq!(title(name), words);
+        }
     }
 }

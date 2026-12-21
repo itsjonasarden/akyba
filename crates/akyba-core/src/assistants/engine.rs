@@ -22,7 +22,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::agents::Agent;
-use crate::channel::Channel;
 
 /// The kinds of run an assistant makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -116,12 +115,6 @@ pub const ASSISTANT_ARGUMENT: &str = "--assistant";
 
 /// The name Akyba's server goes by in a run's MCP setup.
 pub const SERVER: &str = "akyba";
-
-/// The Codex profile assistant turns run with (`codex exec -p akyba-assistant`), Akyba Test's its own.
-#[must_use]
-pub fn codex_profile_name() -> String {
-    format!("{}-assistant", Channel::current().slug())
-}
 
 /// Everything one run needs.
 #[derive(Debug, Clone)]
@@ -302,15 +295,29 @@ pub fn reader(cwd: &Path, account: Option<(&str, &Path)>, others: &[String], sch
 /// Codex's own ways to do things, all off for an assistant: its shell and files, the web, a browser,
 /// other agents, and the apps and plugins of its account, which would answer a call without asking
 /// Akyba. The apps are offered by the gateway instead.
-const CODEX_OFF: [&str; 8] =
-    ["apps", "plugins", "shell_tool", "unified_exec", "browser_use", "computer_use", "image_generation", "multi_agent"];
+const CODEX_OFF: [&str; 10] = [
+    "apps",
+    "plugins",
+    "shell_tool",
+    "unified_exec",
+    "view_image",
+    "browser_use",
+    "computer_use",
+    "image_generation",
+    "multi_agent",
+    "goals",
+];
 
 fn codex(run: &mut Invocation, request: &Request, model: Option<&str>) {
     run.args(["exec"]);
     let resume = request.session.filter(|_| request.kind.is_turn());
     // The person's config.toml (and its MCP servers) stays out; a turn's tools come from Akyba's
-    // profile, which holds only the gateway.
-    run.args(["--json", "--skip-git-repo-check", "--ignore-user-config", "--no-subagents"]);
+    // gateway alone.
+    run.args(["--json", "--skip-git-repo-check", "--ignore-user-config"]);
+    if resume.is_none() {
+        // Refused for a session that's resumed; `multi_agent` is off for both.
+        run.arg("--no-subagents");
+    }
     for feature in CODEX_OFF {
         run.args(["--disable", feature]);
     }
@@ -323,8 +330,8 @@ fn codex(run: &mut Invocation, request: &Request, model: Option<&str>) {
         run.args(["-m", model]);
     }
     if request.kind.is_turn() {
-        if request.gateway.is_some() {
-            run.args(["-p", &codex_profile_name()]);
+        if let Some(gateway) = request.gateway {
+            run.args.extend(codex_gateway(&gateway.program));
         }
     } else {
         run.arg("--ephemeral");
@@ -637,48 +644,27 @@ pub fn new_session_id() -> String {
     format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
 }
 
-/// Akyba's Codex profile for assistant turns: the gateway as its only MCP server, the variables
+/// Akyba's gateway as a Codex turn is told of it, in its command: its only MCP server, the variables
 /// that say which run is asking passed on (Codex starts a server with a bare environment), and
-/// approvals that never wait on a person, since the gateway decides what goes through.
-#[must_use]
-pub fn codex_profile(mcp: &Path) -> String {
-    let mut document = codex_settings(mcp);
-    document.decor_mut().set_prefix(
-        "# Akyba's profile for its assistants' Codex turns (codex exec -p akyba-assistant). Akyba writes\n\
-         # it whole as it starts one; changes here don't last.\n",
-    );
-    document.to_string()
-}
-
-/// What [`codex_profile`] holds.
-fn codex_settings(mcp: &Path) -> toml_edit::DocumentMut {
-    use toml_edit::{Array, DocumentMut, Item, Table, value};
-    let mut document = DocumentMut::new();
-    document["approval_policy"] = value("never");
-    let mut server = Table::new();
-    server["command"] = value(mcp.to_string_lossy().into_owned());
-    server["args"] = value(Array::from_iter([ASSISTANT_ARGUMENT]));
-    server["env_vars"] = value(Array::from_iter([SOCKET_VARIABLE, ASSISTANT_VARIABLE, RUN_VARIABLE]));
-    server["tool_timeout_sec"] = value(150);
-    let mut servers = Table::new();
-    servers.set_implicit(true);
-    servers.insert(SERVER, Item::Table(server));
-    document.insert("mcp_servers", Item::Table(servers));
-    document
-}
-
-/// Says what Akyba's profile holds in a Codex turn's command (`-c`) instead of naming the profile,
-/// for an account whose folder isn't Akyba's to write in.
-pub fn say_codex_profile(run: &mut Invocation, mcp: &Path) {
-    let name = codex_profile_name();
-    let Some(at) = run.args.windows(2).position(|pair| pair[0] == "-p" && pair[1] == name) else { return };
-    let profile = codex_settings(mcp);
-    let server = profile["mcp_servers"][SERVER].as_table().into_iter().flatten();
-    let said = std::iter::once(("approval_policy".to_owned(), &profile["approval_policy"]))
-        .chain(server.map(|(key, setting)| (format!("mcp_servers.{SERVER}.{key}"), setting)))
-        .flat_map(|(key, setting)| ["-c".to_owned(), format!("{key}={}", setting.to_string().trim())])
-        .collect::<Vec<_>>();
-    run.args.splice(at..at + 2, said);
+/// approvals that never wait on a person, since the gateway decides what goes through. In the command
+/// and not in a profile: `--ignore-user-config`, which keeps the person's servers out, leaves profiles
+/// out too, and nothing of Akyba's is then written in an account's folder.
+fn codex_gateway(mcp: &Path) -> Vec<String> {
+    use toml_edit::{Array, Value as Setting};
+    let server: [(&str, Setting); 5] = [
+        ("command", mcp.to_string_lossy().into_owned().into()),
+        ("args", Array::from_iter([ASSISTANT_ARGUMENT]).into()),
+        ("env_vars", Array::from_iter([SOCKET_VARIABLE, ASSISTANT_VARIABLE, RUN_VARIABLE]).into()),
+        ("tool_timeout_sec", 150.into()),
+        // Akyba decides on every call that reaches it; asked, Codex would refuse all that may change
+        // something, holding one included.
+        ("default_tools_approval_mode", "approve".into()),
+    ];
+    let mut said = vec!["-c".to_owned(), r#"approval_policy="never""#.to_owned()];
+    for (key, setting) in server {
+        said.extend(["-c".to_owned(), format!("mcp_servers.{SERVER}.{key}={}", setting.to_string().trim())]);
+    }
+    said
 }
 
 #[cfg(test)]
@@ -812,7 +798,7 @@ mod tests {
                 !words.contains("--resume") && !words.contains("resume ") && !words.contains("--conversation"),
                 "{words}"
             );
-            assert!(!words.contains("--mcp-config") && !words.contains("-p akyba-assistant"), "{words}");
+            assert!(!words.contains("--mcp-config") && !words.contains("mcp_servers.akyba"), "{words}");
             assert!(run.env.iter().all(|(name, _)| name != RUN_VARIABLE), "no gateway for triage");
             assert!(words.contains("small-model"));
             assert!(run.files.iter().any(|(path, text)| path.ends_with("AGENTS.md") && text == "You are Spool."));
@@ -892,13 +878,15 @@ mod tests {
                 Agent::Codex => {
                     let (options, rest) = words.split_once(" resume sess-9 -- ").expect("resumes the session");
                     assert!(
-                        options.contains("-p akyba-assistant") && options.contains("--ignore-user-config"),
+                        options.contains("mcp_servers.akyba.command") && options.contains("--ignore-user-config"),
                         "{words}"
                     );
                     for feature in CODEX_OFF {
                         assert!(options.contains(&format!("--disable {feature}")), "{words}");
                     }
-                    assert!(options.contains(r#"web_search="disabled""#) && options.contains("--no-subagents"));
+                    assert!(options.contains(r#"web_search="disabled""#));
+                    assert!(!options.contains("--no-subagents"), "Codex refuses to resume with it");
+                    assert!(turn(None).args.contains(&"--no-subagents".to_owned()));
                     assert!(!options.contains("-C "), "a resumed session keeps its folder");
                     assert_eq!(rest, "--weird prompt that starts like a flag");
                 }
@@ -974,48 +962,30 @@ mod tests {
         assert!(hook_lets(RunKind::Triage, &finish), "it's how an answer in a schema is given");
     }
 
+    /// A path with a space and quotes still reads as one setting, said before `resume`.
     #[test]
-    fn codexs_profile_holds_only_the_gateway() {
-        let profile = codex_profile(Path::new("/Applications/Akyba.app/Contents/MacOS/akyba-mcp"));
-        let document: toml_edit::DocumentMut = profile.parse().expect("TOML");
-        let servers = document["mcp_servers"].as_table().expect("servers");
-        assert_eq!(servers.iter().map(|(name, _)| name).collect::<Vec<_>>(), ["akyba"]);
-        assert_eq!(document["approval_policy"].as_str(), Some("never"));
-        assert!(profile.contains(RUN_VARIABLE));
-        assert_eq!(
-            document["mcp_servers"]["akyba"]["args"]
-                .as_array()
-                .and_then(|args| args.get(0))
-                .and_then(|arg| arg.as_str()),
-            Some("--assistant")
-        );
-    }
-
-    /// Said in the command, Codex reads the same settings as from the file, before `resume`.
-    #[test]
-    fn codexs_profile_said_in_the_command_is_the_same_settings() {
-        let program = PathBuf::from("/Applications/Akyba Test.app/Contents/MacOS/akyba-mcp");
+    fn codex_is_told_of_the_gateway_alone_in_its_command() {
+        let program = PathBuf::from("/Applications/Akyba \"Test\".app/Contents/MacOS/akyba-mcp");
         let gateway = Gateway {
             program: program.clone(),
             socket: PathBuf::from("/tmp/akyba-assistants.sock"),
             assistant: "asst-1".into(),
             run: "run-7".into(),
         };
-        let mut run = invocation(&request(Agent::Codex, RunKind::Chat, Some("sess-9"), Some(&gateway), None));
-        say_codex_profile(&mut run, &program);
+        let run = invocation(&request(Agent::Codex, RunKind::Chat, Some("sess-9"), Some(&gateway), None));
         let resume = run.args.iter().position(|arg| arg == "resume").expect("resumes");
         let said: Vec<&str> =
             run.args[..resume].windows(2).filter(|pair| pair[0] == "-c").map(|pair| pair[1].as_str()).collect();
-        let read = |text: &str| {
-            let document: toml_edit::DocumentMut = text.parse().expect("TOML");
-            let server = document["mcp_servers"][SERVER].as_table_like().expect("the server");
-            let mut settings: Vec<String> =
-                server.iter().map(|(key, setting)| format!("{key}={}", setting.to_string().trim())).collect();
-            settings.push(document["approval_policy"].to_string().trim().to_owned());
-            settings
-        };
-        assert_eq!(read(&said.join("\n")), read(&codex_profile(&program)));
-        assert!(!run.args.contains(&codex_profile_name()));
+        let document: toml_edit::DocumentMut = said.join("\n").parse().expect("TOML");
+        assert_eq!(document["approval_policy"].as_str(), Some("never"));
+        let servers = document["mcp_servers"].as_table_like().expect("servers");
+        assert_eq!(servers.iter().map(|(name, _)| name).collect::<Vec<_>>(), ["akyba"]);
+        let server = &document["mcp_servers"][SERVER];
+        assert_eq!(server["command"].as_str(), program.to_str());
+        assert_eq!(server["args"].as_array().and_then(|args| args.get(0)?.as_str()), Some("--assistant"));
+        assert!(server["env_vars"].to_string().contains(RUN_VARIABLE));
+        assert_eq!(server["default_tools_approval_mode"].as_str(), Some("approve"), "Akyba holds, not Codex");
+        assert!(!run.args.contains(&"-p".to_owned()), "{:?}", run.args);
     }
 
     #[test]
