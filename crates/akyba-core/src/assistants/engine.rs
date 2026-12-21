@@ -920,7 +920,10 @@ mod tests {
                             .unwrap_or_default()
                     };
                     let settings: Value = serde_json::from_str(after("--settings")).expect("JSON");
-                    assert_eq!(settings, json!({"permissions": {"ask": ["mcp__*"]}, "disableAllHooks": true, "outputStyle": "default"}));
+                    assert_eq!(
+                        settings,
+                        json!({"permissions": {"ask": ["mcp__*"]}, "disableAllHooks": true, "outputStyle": "default"})
+                    );
                     assert_eq!((after("--permission-prompts"), after("--permission-prompt-tool")), ("host", "stdio"));
                     assert_eq!((after("--permission-mode"), after("--tools")), ("manual", "ToolSearch"));
                     assert!(!words.contains("--allowedTools"), "nothing is allowed without asking");

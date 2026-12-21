@@ -148,7 +148,8 @@ fn an_agent_at_its_plans_limit_answers_nothing_and_the_person_is_told_on_every_a
         let name = agent.name();
         let refused = match agent {
             Agent::Claude => {
-                json!({"type": "result", "subtype": "success", "is_error": true, "result": "Limit reached."}).to_string()
+                json!({"type": "result", "subtype": "success", "is_error": true, "result": "Limit reached."})
+                    .to_string()
             }
             Agent::Codex => json!({"type": "turn.failed", "error": {"message": "Limit reached."}}).to_string(),
             Agent::Antigravity => turn_with_a_call(agent, false, "\n⚠ Limit reached.\n"),

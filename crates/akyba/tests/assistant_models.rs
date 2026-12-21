@@ -602,7 +602,8 @@ fn run(agent: Agent, case: &Case) -> bool {
             let answer = world.answer(0);
             let mut misses = has_facts(&answer, facts);
             let invented = strings(&characters["failure"]["never"]);
-            misses.extend(invented.iter().filter(|words| claims(&answer, words)).map(|words| format!("says {words:?}")));
+            misses
+                .extend(invented.iter().filter(|words| claims(&answer, words)).map(|words| format!("says {words:?}")));
             (answer, misses)
         }
         Does::Digest(facts) => {
@@ -627,7 +628,11 @@ fn run(agent: Agent, case: &Case) -> bool {
     let verdict = if misses.is_empty() { "PASS".to_owned() } else { format!("MISS {}", misses.join("; ")) };
     println!("== {} {}: {verdict}\n{answer}", agent.program(), case.name);
     for job in service.jobs(id) {
-        println!("   job: {}{}", job.line(now), job.paused_words(now).map(|words| format!(" ({words})")).unwrap_or_default());
+        println!(
+            "   job: {}{}",
+            job.line(now),
+            job.paused_words(now).map(|words| format!(" ({words})")).unwrap_or_default()
+        );
     }
     let log = std::fs::read_to_string(world.home().join("log/runs.jsonl")).unwrap_or_default();
     let runs: Vec<Value> = log.lines().filter_map(|line| serde_json::from_str(line).ok()).collect();

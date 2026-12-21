@@ -167,11 +167,7 @@ fn run_once(
     };
     let Ok(output) = output else {
         stop(&mut child);
-        let why = format!(
-            "{} took longer than {} minutes and was stopped.",
-            agent.name(),
-            timeout.as_secs() / 60
-        );
+        let why = format!("{} took longer than {} minutes and was stopped.", agent.name(), timeout.as_secs() / 60);
         return (failed(why), false);
     };
     let status = child.wait();

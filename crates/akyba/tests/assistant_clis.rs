@@ -1000,12 +1000,15 @@ fn check_instructions(agent: Agent) {
         assert!(!heard.contains("Writing style"), "its own rules on style are out");
         check_codex_roles(&world, &own);
     }
-    println!("{name}: its model hears Akyba's rules and character; the person's rules for all its sessions too: {theirs}");
+    println!(
+        "{name}: its model hears Akyba's rules and character; the person's rules for all its sessions too: {theirs}"
+    );
 }
 
 /// What Codex itself says its model is given, in the folder of the assistant's runs.
 fn check_codex_roles(world: &World, own: &Path) {
-    let work = world.dir.path().canonicalize().expect("a path").join("assistants").join(&world.assistant.id).join("work");
+    let work =
+        world.dir.path().canonicalize().expect("a path").join("assistants").join(&world.assistant.id).join("work");
     let trusts = format!("projects={{{}={{trust_level=\"trusted\"}}}}", json!(work.to_string_lossy()));
     let shown = std::process::Command::new(world.dir.path().join("bin/codex"))
         .args(["debug", "prompt-input", "-c", &trusts, "Hello."])

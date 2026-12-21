@@ -870,7 +870,8 @@ cat made
     fn antigravitys_own_word_that_it_couldnt_go_on_is_no_answer() {
         let limit = "\n⚠ Individual quota reached. Resets in 139h46m40s.\n";
         assert_eq!(refusal(limit).as_deref(), Some("Individual quota reached. Resets in 139h46m40s."));
-        for answer in ["⚠ acme-web is down.", "\n⚠ ", "\n⚠ acme-web is down.\nSam knows.\n", "\nTwo wait.\n", ""] {
+        for answer in ["⚠ acme-web is down.", "\n⚠ ", "\n⚠ acme-web is down.\nSam knows.\n", "\nTwo wait.\n", ""]
+        {
             assert_eq!(refusal(answer), None, "{answer:?}");
         }
     }
