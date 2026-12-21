@@ -758,8 +758,9 @@ impl AssistantsView {
                 },
             ))
         };
+        // 16 under the tabs to every tab's first line, as far as the conversation's sides.
         chrome::tab_row()
-            .pb(len(space::SPACE_3))
+            .pb(len(space::SPACE_5))
             .child(tab("assistant-tab-conversation", "Conversation", Tab::Conversation, cx))
             .child(tab("assistant-tab-settings", "Settings", Tab::Settings, cx))
             .child(tab("assistant-tab-connections", "Connections", Tab::Connections, cx))
@@ -1148,7 +1149,8 @@ impl AssistantsView {
     /// The servers it may use, what it watches through them, and what each of their tools may do.
     fn render_connections(&self, assistant: &Assistant, cx: &mut Context<Self>) -> AnyElement {
         let mut rows = div().flex().flex_col().gap(len(space::SPACE_1));
-        rows = rows.child(chrome::heading("Servers", Some(self.servers.len())).px_0());
+        // The first heading takes no room over it: the tabs' 16 is the room.
+        rows = rows.child(chrome::heading("Servers", Some(self.servers.len())).px_0().pt_0());
         if self.servers.is_empty() {
             rows = rows.child(
                 chrome::slab(false).child(

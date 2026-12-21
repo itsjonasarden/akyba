@@ -152,7 +152,8 @@ impl Learned {
 impl Render for Learned {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut rows = div().flex().flex_col().gap(len(space::SPACE_1));
-        rows = rows.child(chrome::heading("Rules", Some(self.rules.len())).px_0());
+        // The first heading takes no room over it: the tabs' 16 is the room.
+        rows = rows.child(chrome::heading("Rules", Some(self.rules.len())).px_0().pt_0());
         if self.read && self.rules.is_empty() {
             rows = rows.child(note(
                 "None yet. Tell it in the conversation, as you'd tell a person: “Mail from acme-web is never urgent.”",
