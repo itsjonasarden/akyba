@@ -39,6 +39,10 @@ pub struct Plan {
     /// Its name, when the agent has more than one account there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The other accounts there with the same login, and so the same plan, by id. An older Mac doesn't
+    /// say.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
     pub limits: Vec<Limit>,
 }
 

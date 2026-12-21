@@ -2863,12 +2863,7 @@ fn watch_usage(server: Rc<Server>, client: ClientId, cx: &mut App) -> Task<()> {
                 let settings = crate::settings::load();
                 crate::agents::usage::plans(&settings, cx)
                     .into_iter()
-                    .map(|plan| akyba_core::agents::usage::Plan {
-                        agent: protocol::agent_name(plan.agent).to_owned(),
-                        account: plan.account,
-                        name: plan.name,
-                        limits: plan.limits,
-                    })
+                    .map(crate::agents::usage::Plan::told)
                     .collect::<Vec<_>>()
             });
             if last.as_ref() != Some(&plans) {

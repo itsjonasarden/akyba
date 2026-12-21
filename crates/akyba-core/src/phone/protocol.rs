@@ -1276,6 +1276,7 @@ mod tests {
             agent: "claude".into(),
             account: "main".into(),
             name: None,
+            also: Vec::new(),
             limits: vec![crate::agents::usage::Limit {
                 label: "Session".into(),
                 percent: 42.,
@@ -1287,6 +1288,31 @@ mod tests {
             sent,
             r#"{"type":"usage","plans":[{"agent":"claude","account":"main","limits":[{"label":"Session","percent":42.0,"resets_at":1797000000}]}]}"#
         );
+    }
+
+    /// The accounts that share a plan are said only when there are some, and a Mac on either side of
+    /// the change reads the other.
+    #[test]
+    fn a_plan_says_who_shares_it_and_older_macs_still_read_it() {
+        use crate::agents::usage::Plan;
+        // A plan as Macs read it before `also`.
+        #[derive(serde::Deserialize)]
+        struct Older {
+            account: String,
+            name: Option<String>,
+        }
+        for agent in ["claude", "codex"] {
+            let older = format!(r#"{{"agent":"{agent}","account":"main","name":"Main and Work","limits":[]}}"#);
+            let mut plan: Plan = serde_json::from_str(&older).expect("an older Mac's plan");
+            assert!(plan.also.is_empty(), "{agent}");
+            assert_eq!(serde_json::to_string(&plan).expect("serialises"), older, "left out when empty");
+            plan.also = vec!["a1".into()];
+            let sent = serde_json::to_string(&plan).expect("serialises");
+            assert!(sent.contains(r#""also":["a1"]"#), "{sent}");
+            assert_eq!(serde_json::from_str::<Plan>(&sent).expect("read back"), plan);
+            let read: Older = serde_json::from_str(&sent).expect("an older Mac reads it");
+            assert_eq!((read.account.as_str(), read.name.as_deref()), ("main", Some("Main and Work")));
+        }
     }
 
     #[test]

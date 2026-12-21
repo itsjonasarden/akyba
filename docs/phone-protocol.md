@@ -998,9 +998,10 @@ parts: the Mac that has it, or the one that asked with `fetch_assistant`.
 
 `{"type":"usage","watch":true}` asks for this Mac's plans: `usage` `{plans}` comes at once and
 again whenever they change, until `watch` is false or the connection ends. Each plan is
-`{agent, account, name?, limits: [{label, percent, resets_at?}]}`: `account` is `main` for the
-agent's own login, `name` tells accounts apart when there are several, `percent` is 0–100 and
-`resets_at` Unix seconds.
+`{agent, account, name?, also?, limits: [{label, percent, resets_at?}]}`: `account` is `main` for the
+agent's own login, `name` tells accounts apart when there are several, `also` lists the ids of the
+other accounts with the same login (left out when there are none, and by older Macs), `percent` is
+0–100 and `resets_at` Unix seconds. The iPhone doesn't ask for it.
 
 ## Accounts
 

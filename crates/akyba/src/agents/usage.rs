@@ -449,6 +449,17 @@ impl Plan {
     pub fn covers(&self, account: &str) -> bool {
         self.account == account || self.also.iter().any(|also| also == account)
     }
+
+    /// The plan as this Mac tells a linked one; the email stays here.
+    pub fn told(self) -> akyba_core::agents::usage::Plan {
+        akyba_core::agents::usage::Plan {
+            agent: akyba_core::phone::protocol::agent_name(self.agent).to_owned(),
+            account: self.account,
+            name: self.name,
+            also: self.also,
+            limits: self.limits,
+        }
+    }
 }
 
 /// Each plan with limits to show: by agent, each agent's main account first, then the others as
@@ -503,7 +514,7 @@ pub fn plans_there(plans: &[akyba_core::agents::usage::Plan]) -> Vec<Plan> {
                 agent: akyba_core::phone::protocol::agent_named(&plan.agent)?,
                 account: plan.account.clone(),
                 name: plan.name.clone(),
-                also: Vec::new(),
+                also: plan.also.clone(),
                 email: None,
                 limits: plan.limits.clone(),
             })
@@ -671,5 +682,25 @@ mod tests {
         let focused = (Agent::Codex, "b2".to_owned());
         assert_eq!(shown_account(Agent::Codex, Some(&focused), None, &settings), "b2", "this Mac's focused pane");
         assert_eq!(shown_account(Agent::Claude, Some(&focused), None, &settings), MAIN);
+    }
+
+    /// A linked Mac's default that shares its login has its plan under another account's id: told and
+    /// read back, that plan is still the default's.
+    #[test]
+    fn a_linked_macs_default_finds_the_plan_it_shares() {
+        for agent in [Agent::Claude, Agent::Codex] {
+            let plan = |account: &str, also: &[&str]| Plan {
+                agent,
+                account: account.to_owned(),
+                name: Some(account.to_owned()),
+                also: also.iter().map(|id| (*id).to_owned()).collect(),
+                email: Some("sam@example.com".to_owned()),
+                limits: vec![Limit { label: "Session".to_owned(), percent: 42., resets_at: None }],
+            };
+            let told: Vec<_> = [plan("main", &[]), plan("a1", &["b2"])].into_iter().map(Plan::told).collect();
+            let there = plans_there(&told);
+            let of_default = there.iter().find(|plan| plan.covers("b2")).map(|plan| plan.account.as_str());
+            assert_eq!(of_default, Some("a1"), "{}", agent.name());
+        }
     }
 }
