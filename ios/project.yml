@@ -37,6 +37,16 @@ targets:
         includes:
           - 'Oxanium-*.ttf'
           - 'JetBrainsMono-*.ttf'
+      # The assistants' personas, the Mac's own art: the six moods, not the three of being carried.
+      - path: ../crates/akyba/assets/assistants
+        buildPhase: resources
+        includes:
+          - '**/*-Working.gif'
+          - '**/*-Needs-you.gif'
+          - '**/*-Brief-ready.gif'
+          - '**/*-Done.gif'
+          - '**/*-Off-duty.gif'
+          - '**/*-Sleeping.gif'
     dependencies:
       - package: SwiftTerm
       # Tailscale inside the app (scripts/tailscalekit.sh builds it; not in git).

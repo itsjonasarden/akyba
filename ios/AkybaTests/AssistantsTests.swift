@@ -174,7 +174,7 @@ import Testing
         #expect(kept.tools == [.init(server: "mail", tool: "send", leave: .ask)], "a leave this app doesn't know isn't shown as another")
     }
 
-    // MARK: The demo
+    // MARK: The demo and the art
 
     @Test func theDemosHeldReplyGoesOutAsEdited() throws {
         var demo = DemoAssistants()
@@ -190,5 +190,20 @@ import Testing
         let sent = try #require(state.threads["asst-1"]?.first { $0.id == held.id })
         #expect(AssistantShape(sent) == .answered(.init(words: "Send this reply to sam@example.com?", body: "On Wednesday.", code: false), outcome: "Sent"))
         #expect(state.rows?.first?.waiting == 1)
+    }
+
+    @Test func everyPersonaHasItsMoodsAndFitsItsPlace() async throws {
+        for persona in ["yin", "spool", "ping", "cache", "tab", "socket", "byte", "relay", "reel", "chip", "amp", "null"] {
+            for mood in AssistantMood.allCases {
+                let first = try #require(await PersonaArt.frames(persona, mood).first, "\(persona) \(mood)")
+                #expect(first.image.width == PersonaArt.grid && first.image.height == PersonaArt.grid)
+            }
+            let portrait = try #require(PersonaArt.portrait(persona))
+            // At least twice the art on a 2x screen, three times on a 3x one.
+            for scale in [2, 3] {
+                #expect(PersonaArt.multiple(of: max(portrait.width, portrait.height), in: Int(PersonaPortrait.side) * scale) >= scale, "\(persona)")
+            }
+        }
+        #expect(PersonaArt.file("someone-new", .done) == PersonaArt.file("yin", .done))
     }
 }
