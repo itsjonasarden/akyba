@@ -10,7 +10,7 @@ use std::sync::Arc;
 use akyba_core::assistants::Assistant;
 use akyba_core::assistants::service::{Event, Service};
 use akyba_core::assistants::thread::{self, Message};
-use akyba_core::phone::protocol::{FromPhone, KeptAssistant, ToPhone};
+use akyba_core::phone::protocol::{AssistantChange, FromPhone, KeptAssistant, ToPhone};
 use akyba_phone::{ClientId, Server};
 use gpui_kit::{App, AppContext as _};
 
@@ -142,6 +142,7 @@ impl Reach {
     }
 
     /// Answers a phone's or a linked Mac's message about the assistants.
+    #[expect(clippy::too_many_lines, reason = "the messages, one after the other")]
     pub fn answer(&self, client: ClientId, message: FromPhone, cx: &mut App) {
         if crate::assistants::service(cx).is_none() {
             // A list is an empty one; anything else names one that can't be here.
@@ -189,6 +190,27 @@ impl Reach {
                 },
                 cx,
             ),
+            FromPhone::AssistantSetup { assistant } => {
+                self.answer_with(client, move |service| Some(setup(service, &assistant)), cx);
+            }
+            FromPhone::AssistantChange { assistant, change: AssistantChange::Try { job } } => {
+                let reach = self.clone();
+                let done = move |outcome: Result<(), String>, _: &mut App| {
+                    if let Err(message) = outcome {
+                        reach.send(client, &ToPhone::Failed { message });
+                    }
+                };
+                crate::assistants::try_job(&assistant, &job, done, cx);
+            }
+            FromPhone::AssistantChange { assistant, change } => self.answer_with(
+                client,
+                move |service| {
+                    let changed = service.change_setup(&assistant, &change, now());
+                    Some(changed.map_or_else(|message| ToPhone::Failed { message }, |()| setup(service, &assistant)))
+                },
+                cx,
+            ),
+            FromPhone::AssistantStop { assistant } => crate::assistants::stop(&assistant, cx),
             FromPhone::AssistantBook => self.send_book(client, cx),
             FromPhone::SaveAssistant { assistant, instructions: Some(words), by_words: true, personality } => {
                 let (reach, id) = (self.clone(), assistant.id.clone());
@@ -338,6 +360,10 @@ impl Reach {
     }
 }
 
+fn setup(service: &Arc<Service>, assistant: &str) -> ToPhone {
+    service.setup(assistant, now()).unwrap_or_else(|| ToPhone::Failed { message: GONE.into() })
+}
+
 fn learned(service: &Arc<Service>, assistant: String) -> ToPhone {
     if service.get(&assistant).is_none() {
         return ToPhone::Failed { message: GONE.into() };
@@ -356,6 +382,9 @@ pub fn is_about(message: &FromPhone) -> bool {
             | FromPhone::AssistantAct { .. }
             | FromPhone::AssistantLearned { .. }
             | FromPhone::AssistantRule { .. }
+            | FromPhone::AssistantSetup { .. }
+            | FromPhone::AssistantChange { .. }
+            | FromPhone::AssistantStop { .. }
             | FromPhone::AssistantBook
             | FromPhone::SaveAssistant { .. }
             | FromPhone::DeleteAssistant { .. }

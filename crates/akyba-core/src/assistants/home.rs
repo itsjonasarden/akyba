@@ -117,6 +117,18 @@ impl Home {
         self.dir.join("troubles.json")
     }
 
+    /// What it asks once a week to remember ([`super::noticing`]).
+    #[must_use]
+    pub fn noticing(&self) -> PathBuf {
+        self.dir.join("noticing.json")
+    }
+
+    /// The weekly look's own folder, as triage has one.
+    #[must_use]
+    pub fn notice_work(&self) -> PathBuf {
+        self.dir.join("work-notice")
+    }
+
     /// How it talks, as the person chose ([`super::personality`]).
     #[must_use]
     pub fn personality(&self) -> PathBuf {

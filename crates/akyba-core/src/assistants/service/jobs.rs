@@ -19,7 +19,8 @@ use crate::assistants::personality::{Level, Personality};
 use crate::assistants::reach::Look;
 use crate::assistants::reminders::{Reminders, short};
 use crate::assistants::servers::State;
-use crate::assistants::versions::{By, Stood, Version, Versions};
+use crate::assistants::versions::{self, By, Stood, Version, Versions};
+use crate::phone::protocol::{AssistantChange, SetupJob, SetupVersion, ToPhone};
 use crate::assistants::{Assistant, examples, frame, home, log, new_id, watch};
 
 /// An assistant's jobs, as they're changed together.
@@ -335,7 +336,7 @@ impl Service {
 
     /// Puts `job` in the place of `before` (none: takes it away) with its line in the conversation,
     /// which has Undo. The line comes first: nothing changes without it.
-    fn change_with_line(
+    pub(super) fn change_with_line(
         &self,
         id: &str,
         by: Option<By>,
@@ -556,6 +557,60 @@ impl Service {
         }
         let denied = |home: &Home| Thread::at(&home.thread()).mark(card, CardState::Denied, now);
         self.with_files(id, denied).map_err(|error| text_of(&error))
+    }
+
+    /// What an assistant does on its own, as a phone shows it; none when there's no such assistant.
+    #[must_use]
+    pub fn setup(&self, id: &str, now: i64) -> Option<ToPhone> {
+        let assistant = self.get(id)?;
+        let jobs = self.jobs(id);
+        let instructions = self.instructions(id);
+        let shown = jobs.iter().map(|job| SetupJob {
+            id: job.id.clone(),
+            what: job.what.clone(),
+            when: job.when_words(now),
+            on: job.on,
+            paused: job.paused_words(now),
+            waits_for: job.waits_for(&assistant).map(|need| need.name.clone()),
+            asked: self.asked_words(id, job),
+            can_try: job.can_be_tried(&assistant),
+            runs: self.job_runs(id, &job.id).iter().map(|ran| (ran.when(now), ran.came.words())).collect(),
+        });
+        let versions = self.versions(id).into_iter().map(|version| SetupVersion {
+            version: version.number,
+            when: version.when(now),
+            by: version.by_words(now),
+            text: versions::compared(&version.text, &instructions),
+            jobs: version.jobs_beside(&jobs),
+            changed: version.changed,
+        });
+        Some(ToPhone::AssistantSetup {
+            jobs: shown.collect(),
+            versions: versions.collect(),
+            examples: self.examples(&assistant),
+            asks_weekly: self.asks_weekly(id),
+            assistant: assistant.id,
+        })
+    }
+
+    /// The person changes something of that by hand, from a phone.
+    ///
+    /// # Errors
+    /// Why it can't be, in words.
+    pub fn change_setup(&self, id: &str, change: &AssistantChange, now: i64) -> Result<(), String> {
+        let paused = |job: &str, on: bool| {
+            let known = self.jobs(id).into_iter().find(|known| known.id == job);
+            let job = known.ok_or("That job isn't there any more.")?;
+            self.change_job(id, &Job { on, until: None, ..job }, now)
+        };
+        match change {
+            AssistantChange::Try { job } => self.try_job(id, job, now),
+            AssistantChange::Pause { job } => paused(job, false),
+            AssistantChange::Resume { job } => paused(job, true),
+            AssistantChange::Remove { job } => self.stop_job(id, job, now).map(drop),
+            AssistantChange::Restore { version } => self.restore(id, *version, now),
+            AssistantChange::AskWeekly { on } => self.set_asks_weekly(id, *on),
+        }
     }
 
     /// The person undoes the change a line in the conversation is of.

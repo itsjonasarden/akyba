@@ -7,7 +7,7 @@
 use akyba_core::agents::state::AgentState;
 use akyba_core::assistants::held::{HeldCall, Input, Shown};
 use akyba_core::assistants::service::Act;
-use akyba_core::assistants::shape::{self, Body, Shape};
+use akyba_core::assistants::shape::{self, Body, NoticedLine, Shape};
 use akyba_core::assistants::thread::Message;
 use akyba_design::{color, icon, shadow, space, text, tone};
 use gpui_kit::component::input::{InputEvent, TextareaState};
@@ -273,6 +273,22 @@ impl Conversation {
         }
         let editing = if act == Act::Edit { self.editing.take() } else { None };
         let text = editing.as_ref().map(|(_, field)| field.read(cx).value().to_string());
+        self.send_act(card, act, text, editing, cx);
+    }
+
+    /// Answers a line of a card; none for every line.
+    fn act_on(&mut self, card: u64, act: Act, line: Option<String>, _: &mut Window, cx: &mut Context<Self>) {
+        self.send_act(card, act, line, None, cx);
+    }
+
+    fn send_act(
+        &mut self,
+        card: u64,
+        act: Act,
+        text: Option<String>,
+        editing: Option<(u64, Entity<TextareaState>)>,
+        cx: &mut Context<Self>,
+    ) {
         self.failed = None;
         self.pressed.push(card);
         let view = cx.weak_entity();
@@ -431,6 +447,7 @@ impl Conversation {
                 .child(self.card_body(id, body, cx))
                 .child(quiet(div().px(len(space::SPACE_3)).pb(len(space::SPACE_3)).child(outcome)))
                 .into_any_element(),
+            Shape::Noticed { title, lines } => self.render_noticed(id, title, &lines, cx),
             Shape::Learned { text, memory, undone } => {
                 let what = if memory { "Remembered" } else { "Learned" };
                 Self::undoable(id, "sprout", format!("{what}: {text}"), undone.then_some("Undone"), cx)
@@ -463,6 +480,66 @@ impl Conversation {
                 div().flex_1().min_w_0().text_scale(text::META).text_color(theme::color(color::INK_MUTED)).child(words),
             )
             .child(end)
+            .into_any_element()
+    }
+
+    /// What it noticed this week: each line with its answers, and one for them all. It waits for nobody, so
+    /// it has no ring.
+    fn render_noticed(&self, id: u64, title: String, lines: &[NoticedLine], cx: &mut Context<Self>) -> AnyElement {
+        let waiting = self.pressed.contains(&id);
+        let open = lines.iter().filter(|line| line.outcome.is_none()).count();
+        let answer = |name: &'static str, index: usize, words: &'static str, act: Act, line: Option<String>| {
+            chrome::button((name, id * 8 + index as u64), words, false).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    if !this.pressed.contains(&id) {
+                        this.act_on(id, act, line.clone(), window, cx);
+                    }
+                },
+            ))
+        };
+        let rows = lines.iter().enumerate().map(|(index, line)| {
+            let end = match line.outcome {
+                Some(outcome) => quiet(div().child(outcome)).into_any_element(),
+                None => div()
+                    .flex()
+                    .flex_none()
+                    .gap(len(space::SPACE_1))
+                    .child(answer("assistant-remember", index, "Remember", Act::Remember, Some(line.id.clone())))
+                    .child(answer("assistant-refuse", index, "No", Act::Refuse, Some(line.id.clone())))
+                    .into_any_element(),
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap(len(space::SPACE_4))
+                .min_h(len(akyba_design::size::CONTROL))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_scale(text::BODY)
+                        .text_color(theme::color(color::INK_BODY))
+                        .child(line.text.clone()),
+                )
+                .child(end)
+        });
+        let all = (open > 1 && !waiting).then(|| {
+            div().flex().justify_end().child(answer("assistant-remember-all", 7, "Remember all", Act::Remember, None))
+        });
+        chrome::panel()
+            .h_auto()
+            .flex_none()
+            .p_0()
+            .child(chrome::ask_bar(title))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(len(space::SPACE_2))
+                    .p(len(space::SPACE_3))
+                    .children(rows)
+                    .children(all),
+            )
             .into_any_element()
     }
 

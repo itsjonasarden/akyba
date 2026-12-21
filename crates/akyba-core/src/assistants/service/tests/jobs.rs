@@ -10,6 +10,7 @@ fn fresh(agent: Agent) -> World {
     world.service.delete(&world.assistant.id).expect("deleted");
     let assistant = Assistant { servers: Vec::new(), ..world.assistant.clone() };
     world.assistant = world.service.begin(assistant, &Personality::default(), 1000).expect("made");
+    world.service.set_asks_weekly(&world.assistant.id, false).expect("off");
     world
 }
 
@@ -419,4 +420,37 @@ fn jobs_and_versions_move_and_are_given_away_without_the_persons_words() {
     let arrived = there.service.arrive(&moved).expect("arrived");
     assert_eq!(there.service.versions(&arrived.id), world.service.versions(&id));
     assert_eq!(there.service.jobs(&arrived.id), world.service.jobs(&id));
+}
+
+#[test]
+fn a_phone_reads_and_changes_what_it_does_on_its_own_in_words() {
+    use crate::phone::protocol::{AssistantChange, ToPhone};
+    let world = world(Agent::Codex);
+    let id = world.assistant.id.clone();
+    let asked = world.service.say(&id, "Every weekday at nine, my list.", None, 1000).expect("said");
+    let run = running(&world, Some(&asked));
+    let job = json!({"what": "my list", "days": ["mon"], "at": "09:00", "quote": "at nine, my list"});
+    assert!(!own(&world, &run, "set_job", &job, 1000).1);
+    let read = || {
+        let Some(ToPhone::AssistantSetup { jobs, versions, .. }) = world.service.setup(&id, 2000) else {
+            panic!("a setup")
+        };
+        (jobs, versions)
+    };
+    let (jobs, versions) = read();
+    let at = jobs.iter().position(|job| job.what == "my list").expect("the job");
+    assert_eq!((jobs[at].when.as_str(), jobs[at].on, jobs[at].can_try), ("Mon at 09:00", true, true));
+    let (job, first) = (jobs[at].id.clone(), versions.last().expect("a version").version);
+    let change = |change: AssistantChange| world.service.change_setup(&id, &change, 3000).expect("changed");
+    change(AssistantChange::Pause { job: job.clone() });
+    assert_eq!(read().0[at].paused.as_deref(), Some("Paused"));
+    change(AssistantChange::Resume { job: job.clone() });
+    assert!(read().0[at].on);
+    change(AssistantChange::Remove { job: job.clone() });
+    assert!(!read().0.iter().any(|shown| shown.id == job));
+    let back = read().1.iter().find(|version| version.changed.starts_with("New: ")).expect("when it was set").version;
+    assert!(back > first);
+    change(AssistantChange::Restore { version: back });
+    assert!(read().0.iter().any(|shown| shown.id == job), "back as it was");
+    assert!(world.service.change_setup(&id, &AssistantChange::Pause { job: "j99".into() }, 3000).is_err());
 }

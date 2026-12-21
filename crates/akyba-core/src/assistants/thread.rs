@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::home::{append_line, read_lines};
+use super::noticing::Noticed;
 use super::personality::Level;
 
 /// Who said a message.
@@ -83,6 +84,8 @@ pub enum Card {
     Job { change: u64, text: String },
     /// Its personality was set to another level, as the person asked; Undo sets it back.
     Personality { before: Level, after: Level, text: String },
+    /// What it noticed and asks once a week to remember; the person answers each line, or none.
+    Noticed { noticed: Vec<Noticed> },
     /// A job needs a server that's off: only the person switches it on, here or in Connections.
     Connect { server: String, name: String },
 }
@@ -154,6 +157,25 @@ impl Thread {
             }
         }
         messages
+    }
+
+    /// How long each draft was that the person changed before it went, in letters: before, and after.
+    #[must_use]
+    pub fn edits(&self) -> Vec<(usize, usize)> {
+        let mut drafts = std::collections::HashMap::new();
+        let mut edits = Vec::new();
+        for line in read_lines::<Line>(&self.path) {
+            match line {
+                Line::Message(Message { id, card: Some(Card::Draft { text, .. }), .. }) => {
+                    drafts.insert(id, text.chars().count());
+                }
+                Line::State { card, sent: Some(Card::Draft { text, .. }), .. } => {
+                    edits.extend(drafts.get(&card).map(|before| (*before, text.chars().count())));
+                }
+                _ => {}
+            }
+        }
+        edits
     }
 
     /// Appends a message and answers it with its id.

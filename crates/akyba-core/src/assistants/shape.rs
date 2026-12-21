@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 
 use super::engine::Usage;
 use super::held::{HeldCall, visible};
+use super::noticing::{self, Answer};
 use super::service::Act;
 use super::thread::{Card, CardState, From, Message};
 
@@ -32,6 +33,17 @@ pub enum Shape {
     Reminder { text: String, outcome: Option<&'static str> },
     /// A job that was set, changed or stopped, or a level of its personality, and what became of that; none while it can be undone.
     Job { text: String, outcome: Option<&'static str> },
+    /// What it noticed and asks to remember, line by line.
+    Noticed { title: String, lines: Vec<NoticedLine> },
+}
+
+/// A line of what it noticed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoticedLine {
+    pub id: String,
+    pub text: String,
+    /// What became of it; none while it can be answered.
+    pub outcome: Option<&'static str>,
 }
 
 /// What a held draft or call would send.
@@ -91,6 +103,21 @@ pub fn shape(message: &Message) -> Shape {
             let outcome = |state| if state == CardState::Dropped { "Changed since" } else { outcome(state) };
             Shape::Job { text: text.clone(), outcome: message.state.map(outcome) }
         }
+        Card::Noticed { noticed } => Shape::Noticed {
+            title: noticing::title(noticed.len()),
+            lines: noticed
+                .iter()
+                .map(|one| NoticedLine {
+                    id: one.id.clone(),
+                    text: one.text.clone(),
+                    outcome: match one.answer {
+                        Some(Answer::Kept) => Some("Remembered"),
+                        Some(Answer::Refused) => Some("No"),
+                        None => (!open).then_some("Expired"),
+                    },
+                })
+                .collect(),
+        },
         Card::Connect { name, .. } => {
             let question = format!("Switch on {}?", visible(name));
             let body = Body::Words("Reading is allowed, changes ask you first.".to_owned());
@@ -274,6 +301,7 @@ pub fn run_kind(kind: &str) -> &'static str {
         "task" => "Its tasks",
         "digest" => "Digests",
         "status" => "Daily status",
+        "notice" => "Its weekly question",
         _ => "Other runs",
     }
 }

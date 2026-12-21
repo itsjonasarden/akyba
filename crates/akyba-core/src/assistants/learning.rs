@@ -146,18 +146,27 @@ pub fn propose(rules: &mut Vec<Rule>, proposal: &Proposal, said: Option<&Said>, 
         };
         old.on = false;
     }
+    let quoted = Said { text: proposal.quote.trim().to_owned(), ..said.clone() };
+    let scope = proposal.scope.clone().filter(|scope| !scope.trim().is_empty());
+    Ok(keep(rules, (text, kind, scope), &quoted, now))
+}
+
+/// Adds a rule the person wants, from their words in `said`: its text, what it does and the source it's
+/// about.
+pub fn keep(rules: &mut Vec<Rule>, rule: (&str, Kind, Option<String>), said: &Said, now: i64) -> Rule {
+    let (text, kind, scope) = rule;
     let rule = Rule {
         id: next_id("r", rules.iter().map(|rule| rule.id.as_str())),
         text: text.to_owned(),
         kind,
-        scope: proposal.scope.clone().filter(|scope| !scope.trim().is_empty()),
+        scope,
         at: now,
-        why: proposal.quote.trim().to_owned(),
+        why: said.text.clone(),
         from_message: said.message,
         on: true,
     };
     rules.push(rule.clone());
-    Ok(rule)
+    rule
 }
 
 /// The rules in force, as the model is told them: one line each, by id.

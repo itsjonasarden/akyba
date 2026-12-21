@@ -40,6 +40,8 @@ pub enum RunKind {
     /// A look at a source that only the agent can reach, when its CLI needs a model for a call: one
     /// call, the one Akyba asked for, and nothing else.
     Check,
+    /// The weekly look for what to remember, over the person's own words: no tools, a schema answer.
+    Notice,
 }
 
 impl RunKind {
@@ -47,7 +49,7 @@ impl RunKind {
     /// sees only the items, so nothing it reads can call a tool. Nor does a check.
     #[must_use]
     pub fn is_turn(self) -> bool {
-        !matches!(self, Self::Triage | Self::Check)
+        !matches!(self, Self::Triage | Self::Check | Self::Notice)
     }
 
     /// How long a run may take before it's stopped.
@@ -445,6 +447,7 @@ fn kind_name(kind: RunKind) -> &'static str {
         RunKind::Digest => "digest",
         RunKind::Status => "status",
         RunKind::Check => "check",
+        RunKind::Notice => "notice",
     }
 }
 

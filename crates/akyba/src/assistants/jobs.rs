@@ -216,8 +216,7 @@ impl Jobs {
                 }))
         });
         let tries = job.id.clone();
-        let can_try = shown.waits_for.is_none() && !matches!(job.when, When::Quiet { .. } | When::Comes(None));
-        let try_now = can_try.then(|| {
+        let try_now = shown.can_try.then(|| {
             chrome::icon_button(ElementId::Name(format!("assistant-job-try-{}", job.id).into()), "play", true)
                 .tooltip(chrome::tip("Try it now"))
                 .on_click(cx.listener(move |this, _, _, cx| {

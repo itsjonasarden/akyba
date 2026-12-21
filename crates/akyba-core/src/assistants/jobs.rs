@@ -35,7 +35,7 @@ pub const QUIET: &str = "quiet";
 pub const MOST: usize = 30;
 
 /// The longest a job's words may be, in characters.
-const LONGEST: usize = 600;
+pub const LONGEST: usize = 600;
 
 /// How many changes can still be undone.
 const UNDOABLE: usize = 50;
@@ -265,6 +265,28 @@ pub(super) fn mid_sentence(words: &str) -> String {
 }
 
 impl Job {
+    /// A new job that does `what` on `days` at `at`; none when that's no time.
+    #[must_use]
+    pub fn at_times(what: &str, days: &[Day], at: &str) -> Option<Self> {
+        let wanted = Wanted { days: days.to_vec(), at: Some(at.to_owned()), ..Wanted::default() };
+        Some(Self {
+            id: String::new(),
+            what: what.to_owned(),
+            when: When::Times(wanted.schedule(None).ok()?),
+            on: true,
+            until: None,
+            from: Origin::Chat,
+            why: String::new(),
+            needs: None,
+        })
+    }
+
+    /// Whether it can be run at once: it does something, and nothing it needs is off.
+    #[must_use]
+    pub fn can_be_tried(&self, assistant: &Assistant) -> bool {
+        self.waits_for(assistant).is_none() && !matches!(self.when, When::Quiet { .. } | When::Comes(None))
+    }
+
     /// When, in words: "Weekdays at 09:00", "As it comes", "Quiet from 22:00 to 07:00".
     #[must_use]
     pub fn when_words(&self, now: i64) -> String {

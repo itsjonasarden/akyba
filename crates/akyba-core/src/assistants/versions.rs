@@ -92,16 +92,15 @@ pub fn compared(then: &str, now: &str) -> Vec<(Side, String)> {
     beside(&words(then), &words(now))
         .into_iter()
         .fold(Vec::new(), |mut runs: Vec<(Side, String)>, (side, word)| {
-            match runs.last_mut().filter(|(last, _)| *last == side) {
-                Some((_, run)) => run.push_str(&word),
-                None => {
-                    // The last word of either ends without a space of its own.
-                    if let Some((_, run)) = runs.last_mut().filter(|(_, run)| !run.ends_with(char::is_whitespace)) {
-                        run.push(' ');
-                    }
-                    runs.push((side, word));
-                }
+            if let Some((_, run)) = runs.last_mut().filter(|(last, _)| *last == side) {
+                run.push_str(&word);
+                return runs;
             }
+            // The last word of either ends without a space of its own.
+            if let Some((_, run)) = runs.last_mut().filter(|(_, run)| !run.ends_with(char::is_whitespace)) {
+                run.push(' ');
+            }
+            runs.push((side, word));
             runs
         })
 }

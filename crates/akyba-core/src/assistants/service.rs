@@ -11,6 +11,7 @@
 mod checks;
 mod jobs;
 mod live;
+mod noticing;
 mod reminding;
 
 use std::collections::{HashMap, HashSet};
@@ -27,6 +28,7 @@ use super::catalogue::{Auth, Server, Transport};
 use super::engine::{self, Gateway, Request, RunKind, RunResult};
 use super::frame::{self, Parts, Verdict};
 use super::gateway::{self, Own, Route, RunContext};
+use super::held;
 use super::home::{self, Home, append_line, read_json, read_lines, write_json};
 use super::items::{self, Item};
 use super::learning::{self, Change, Fact, Rule, Said};
@@ -195,6 +197,10 @@ pub enum Act {
     Deny,
     Undo,
     Later,
+    /// Keeps what it noticed: the line named in the text, or every one that waits.
+    Remember,
+    /// Doesn't, and it's never asked again.
+    Refuse,
 }
 
 /// A line of the gateway's call log.
@@ -353,6 +359,16 @@ fn frame_of(home: &Home, assistant: &Assistant, kind: RunKind, can_learn: bool, 
         can_learn,
         talks: talks.as_deref(),
     })
+}
+
+/// What a run of `kind` answers in, when that's a schema, and the folder it starts in: each kind that may
+/// run beside a turn has its own, for the frame it reads there.
+fn apart(home: &Home, kind: RunKind) -> (Option<Value>, PathBuf) {
+    match kind {
+        RunKind::Notice => (Some(super::noticing::schema()), home.notice_work()),
+        _ if kind.is_turn() => (None, home.work()),
+        _ => (Some(frame::triage_schema()), home.triage_work()),
+    }
 }
 
 /// What a turn's session doesn't know of the thread, as a note for its prompt: all of the thread's
@@ -1136,9 +1152,8 @@ impl Service {
             .as_ref()
             .and_then(|account| Some((accounts::variable(agent)?, accounts::folder(&self.setup.accounts, account))));
         let key = home::Sessions::key(agent, account_id);
-        let schema = (!kind.is_turn()).then(frame::triage_schema);
+        let (schema, work) = apart(&home, kind);
         let mut result = RunResult::default();
-        let work = if kind.is_turn() { home.work() } else { home.triage_work() };
         // Claude Code lists its servers again as the turn opens; the others are asked now.
         let look = if agent == Agent::Claude { Look::Known } else { Look::Fresh };
         let known = if kind.is_turn() {
@@ -1330,7 +1345,7 @@ impl Service {
     fn ask_person(&self, assistant: &Assistant, call: (&str, &str, Value), read_only: bool, now: i64) -> String {
         let (key, tool, arguments) = call;
         let server = self.server_name(assistant, key);
-        let text = format!("May I use {tool} on {server}?");
+        let text = format!("May I use \"{}\" in {}?", held::spoken(tool), servers::title(&server));
         let card = Card::Approval { action: 0, server, tool: tool.to_owned(), arguments: arguments.clone(), read_only };
         self.hold(assistant, ActionKind::Approval, (key, tool, arguments), &text, card, now)
             .map_or_else(|| "Couldn't hold the call, so it wasn't made.".to_owned(), gateway::held)
@@ -1558,6 +1573,11 @@ impl Service {
                     .mark(card, if act == Act::Drop { CardState::Dropped } else { CardState::Denied }, now)
                     .map_err(io)
             }
+            (Card::Noticed { .. }, Act::Remember | Act::Refuse) => {
+                let kept = act == Act::Remember;
+                let answer = if kept { super::noticing::Answer::Kept } else { super::noticing::Answer::Refused };
+                self.answer_noticed(&assistant, card, text, answer, now)
+            }
             (_, Act::Later) => thread.mark(card, CardState::Later, now).map_err(io),
             _ => Err("That button isn't on this card.".to_owned()),
         };
@@ -1623,9 +1643,9 @@ impl Service {
             Ok(result) => (
                 ActionState::Failed,
                 CardState::Failed,
-                format!("{} failed: {}", held.tool, first_line(&mcp::result_text(result))),
+                format!("{} failed: {}", held::spoken(&held.tool), first_line(&mcp::result_text(result))),
             ),
-            Err(error) => (ActionState::Failed, CardState::Failed, format!("{} failed: {error}", held.tool)),
+            Err(error) => (ActionState::Failed, CardState::Failed, format!("{} failed: {error}", held::spoken(&held.tool))),
         };
         let said = self.with_files(&assistant.id, |home| {
             let mut actions = policy::load_actions(&home.actions());
@@ -1748,6 +1768,7 @@ impl Service {
                 Due::Nothing => {}
             }
         }
+        self.notice(&assistant, at);
     }
 
     /// Without a digest, what couldn't be told at once (it came in quiet hours, or too much came in an
@@ -1788,7 +1809,11 @@ impl Service {
         for action in expired {
             self.note(
                 assistant,
-                &format!("{} on {} waited a day unanswered, so it wasn't made.", action.tool, action.server),
+                &format!(
+                    "\"{}\" in {} waited a day unanswered, so it wasn't done.",
+                    held::spoken(&action.tool),
+                    servers::title_of_key(assistant.engine.agent, &action.server)
+                ),
                 now,
             );
         }
@@ -2145,6 +2170,7 @@ turn() {
   printf '%s\n' "$out" | sed "s/\"PROMPT\"/${id:-0}/"
 }
 case "$all" in
+  *'Once a week you may ask'*) printf '%s\n' "$all" >> "$runs"; cat noticed.jsonl; exit ;;
   *'Sort these'*) printf '%s\n' "$all" >> "$runs"; cat triage.jsonl; exit ;;
   *stream-json*--input-format*|*acp*) ;;
   *) turn < /dev/null; exit ;;
@@ -2263,6 +2289,8 @@ done
         }
         assistant.servers = vec!["mail".into()];
         service.save(&assistant).expect("saved");
+        // Its weekly question has tests of its own, which turn it on.
+        service.set_asks_weekly(&assistant.id, false).expect("off");
         World { _dir: dir, bin, service, mail, assistant }
     }
 
@@ -2285,6 +2313,7 @@ done
     /// nothing in it: Codex is told of the gateway in its command, first turn and resumed.
     mod checks;
     mod jobs;
+    mod noticing;
     mod personality;
 
     #[test]

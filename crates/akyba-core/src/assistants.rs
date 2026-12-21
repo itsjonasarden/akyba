@@ -28,6 +28,7 @@ pub mod jobs;
 pub mod learning;
 pub mod log;
 pub mod mcp;
+pub mod noticing;
 pub mod on_screen;
 pub mod persona;
 pub mod personality;

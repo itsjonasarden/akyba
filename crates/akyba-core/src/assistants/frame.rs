@@ -133,6 +133,10 @@ pub fn recap(messages: &[Message]) -> Option<String> {
             };
             let card = match &message.card {
                 None | Some(Card::Job { .. } | Card::Personality { .. } | Card::Connect { .. }) => String::new(),
+                Some(Card::Noticed { noticed }) => {
+                    let lines: Vec<&str> = noticed.iter().map(|one| one.text.as_str()).collect();
+                    format!(" ({})", lines.join("; "))
+                }
                 Some(Card::Urgent { source, title, .. }) => format!(" (urgent, from {source}: {title})"),
                 Some(Card::Brief { .. }) => " (the digest)".to_owned(),
                 Some(Card::Draft { action, to, text }) => format!(" (action {action}, a draft to {to}: {text})"),

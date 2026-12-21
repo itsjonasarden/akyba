@@ -362,6 +362,17 @@ pub enum FromPhone {
         #[serde(flatten)]
         change: crate::assistants::learning::Change,
     },
+    /// What an assistant does on its own, in words, with the versions of that and what else it could be
+    /// asked.
+    AssistantSetup { assistant: String },
+    /// Changes something of that by hand; `assistant_setup` comes again.
+    AssistantChange {
+        assistant: String,
+        #[serde(flatten)]
+        change: AssistantChange,
+    },
+    /// Stops what an assistant does now, if it does anything.
+    AssistantStop { assistant: String },
     /// Every assistant's settings and instructions, and the servers it could be given (Machines).
     AssistantBook,
     /// Saves an assistant's settings, the Mac's own shape; one without an id is made.
@@ -633,6 +644,15 @@ pub enum ToPhone {
         rules: Vec<crate::assistants::learning::Rule>,
         memory: Vec<crate::assistants::learning::Fact>,
     },
+    /// What an assistant does on its own, the versions of what it was told, newest first, what it could be
+    /// asked, and whether it asks once a week what to remember.
+    AssistantSetup {
+        assistant: String,
+        jobs: Vec<SetupJob>,
+        versions: Vec<SetupVersion>,
+        examples: Vec<&'static str>,
+        asks_weekly: bool,
+    },
     /// Something an assistant tells the person at once (`urgent`, or `action` when a call or a draft
     /// waits for them), to who asked for `assistants`: a linked Mac notifies with it.
     AssistantNews { assistant: String, kind: &'static str, title: String, body: String },
@@ -673,6 +693,59 @@ pub enum ToPhone {
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<&'static str>,
     },
+}
+
+/// A change of what an assistant does, by hand.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "op")]
+pub enum AssistantChange {
+    /// Runs a job once, now; what comes of it is said in the thread.
+    Try { job: String },
+    Pause { job: String },
+    Resume { job: String },
+    /// Takes a job away.
+    Remove { job: String },
+    /// Brings a version back.
+    Restore { version: u64 },
+    /// Whether it asks once a week what to remember.
+    AskWeekly { on: bool },
+}
+
+/// A job as it reads; nothing in it needs putting into words by the phone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SetupJob {
+    pub id: String,
+    /// "What's on my list today"; quiet hours have none.
+    pub what: String,
+    /// "Weekdays at 09:00".
+    pub when: String,
+    pub on: bool,
+    /// "Paused until Mon 28 Dec".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paused: Option<String>,
+    /// The server it waits for: its name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waits_for: Option<String>,
+    /// "You asked for this in the chat, 18 Dec".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asked: Option<String>,
+    /// Whether it can be run at once.
+    pub can_try: bool,
+    /// Its last runs, the newest first: when, and what came of it.
+    pub runs: Vec<(String, String)>,
+}
+
+/// A version as it reads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SetupVersion {
+    pub version: u64,
+    pub when: String,
+    pub by: String,
+    pub changed: String,
+    /// Its text beside the one there is now.
+    pub text: Vec<(crate::assistants::versions::Side, String)>,
+    /// Its jobs beside those there are now, a line each.
+    pub jobs: Vec<(crate::assistants::versions::Side, String)>,
 }
 
 /// An assistant as a linked Mac edits it: the Mac's own settings, and its instructions.
@@ -1323,6 +1396,52 @@ mod tests {
             assert_eq!(serde_json::from_str::<Plan>(&sent).expect("read back"), plan);
             let read: Older = serde_json::from_str(&sent).expect("an older Mac reads it");
             assert_eq!((read.account.as_str(), read.name.as_deref()), ("main", Some("Main and Work")));
+        }
+    }
+
+    #[test]
+    fn carries_what_an_assistant_does_in_words_and_its_changes() {
+        use crate::assistants::versions::Side;
+        let sent = |message: &ToPhone| serde_json::to_string(message).expect("serialises");
+        let setup = ToPhone::AssistantSetup {
+            assistant: "asst-1".into(),
+            jobs: vec![SetupJob {
+                id: "j1".into(),
+                what: "what's on my list".into(),
+                when: "Weekdays at 09:00".into(),
+                on: true,
+                paused: None,
+                waits_for: None,
+                asked: None,
+                can_try: true,
+                runs: vec![("Today at 09:00".into(), "Nothing to say: nothing is late".into())],
+            }],
+            versions: vec![SetupVersion {
+                version: 2,
+                when: "Today at 08:00".into(),
+                by: "Changed by you".into(),
+                changed: "New words".into(),
+                text: vec![(Side::Both, "My list ".into()), (Side::Then, "at nine.".into())],
+                jobs: Vec::new(),
+            }],
+            examples: vec!["Remind me at 17:00 to write down what I did"],
+            asks_weekly: true,
+        };
+        assert_eq!(
+            sent(&setup),
+            r#"{"type":"assistant_setup","assistant":"asst-1","jobs":[{"id":"j1","what":"what's on my list","when":"Weekdays at 09:00","on":true,"can_try":true,"runs":[["Today at 09:00","Nothing to say: nothing is late"]]}],"versions":[{"version":2,"when":"Today at 08:00","by":"Changed by you","changed":"New words","text":[["both","My list "],["then","at nine."]],"jobs":[]}],"examples":["Remind me at 17:00 to write down what I did"],"asks_weekly":true}"#
+        );
+        for (text, change) in [
+            (r#""op":"try","job":"j1""#, AssistantChange::Try { job: "j1".into() }),
+            (r#""op":"pause","job":"j1""#, AssistantChange::Pause { job: "j1".into() }),
+            (r#""op":"resume","job":"j1""#, AssistantChange::Resume { job: "j1".into() }),
+            (r#""op":"remove","job":"j1""#, AssistantChange::Remove { job: "j1".into() }),
+            (r#""op":"restore","version":2"#, AssistantChange::Restore { version: 2 }),
+            (r#""op":"ask_weekly","on":false"#, AssistantChange::AskWeekly { on: false }),
+        ] {
+            let text = format!(r#"{{"type":"assistant_change","assistant":"asst-1",{text}}}"#);
+            let read: FromPhone = serde_json::from_str(&text).expect("reads");
+            assert_eq!(read, FromPhone::AssistantChange { assistant: "asst-1".into(), change });
         }
     }
 

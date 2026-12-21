@@ -445,11 +445,18 @@ pub fn delete(id: &str, cx: &mut App) {
     .detach();
 }
 
-/// What an assistant was told it does and how it talks, read off the main thread.
-pub fn told(id: &str, cx: &App) -> Task<(String, Personality)> {
+/// What an assistant was told it does, how it talks and whether it asks weekly what to remember, read off
+/// the main thread.
+pub fn told(id: &str, cx: &App) -> Task<(String, Personality, bool)> {
     let Some(service) = service(cx) else { return Task::ready(<_>::default()) };
     let id = id.to_owned();
-    cx.background_spawn(async move { (service.instructions(&id), service.personality(&id)) })
+    cx.background_spawn(async move { (service.instructions(&id), service.personality(&id), service.asks_weekly(&id)) })
+}
+
+/// Has an assistant ask once a week what to remember, or not.
+pub fn ask_weekly(id: &str, on: bool, cx: &mut App) {
+    let id = id.to_owned();
+    changing(move |service| service.set_asks_weekly(&id, on), |_, _| {}, cx);
 }
 
 /// Chooses how an assistant talks; `done` hears why when it couldn't be kept.
@@ -585,6 +592,7 @@ pub struct ShownJob {
     pub runs: Vec<Ran>,
     /// What it's called of the server it waits for, and its key.
     pub waits_for: Option<(String, String)>,
+    pub can_try: bool,
     /// Since when, for one asked for in the conversation, in words.
     pub asked: Option<String>,
 }
@@ -599,6 +607,7 @@ pub fn jobs(id: &str, cx: &App) -> Task<Vec<ShownJob>> {
             runs: service.job_runs(&id, &job.id),
             asked: service.asked_words(&id, &job),
             waits_for: job.waits_for(&assistant).map(|need| (need.name.clone(), need.key.clone())),
+            can_try: job.can_be_tried(&assistant),
             job,
         });
         shown.collect()

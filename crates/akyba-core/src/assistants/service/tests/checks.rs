@@ -9,6 +9,7 @@ fn with_a_job(agent: Agent, what: &str) -> World {
     world.service.delete(&world.assistant.id).expect("deleted");
     let assistant = Assistant { servers: vec!["mail".into()], ..world.assistant.clone() };
     world.assistant = world.service.begin(assistant, &Personality::default(), 1000).expect("made");
+    world.service.set_asks_weekly(&world.assistant.id, false).expect("off");
     let asked = world.service.say(&world.assistant.id, "Every hour from nine, my mail.", None, 1000).expect("said");
     let run = running(&world, Some(&asked));
     let job = json!({"what": what, "at": "09:00", "every_hours": 1, "needs": "Mail", "quote": "every hour from nine"});

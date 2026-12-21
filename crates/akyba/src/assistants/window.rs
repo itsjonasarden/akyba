@@ -66,6 +66,7 @@ impl Form {
     }
 }
 
+#[expect(clippy::struct_excessive_bools, reason = "each its own fact of what's open")]
 pub struct AssistantsView {
     selected: Option<Selected>,
     tab: Tab,
@@ -95,6 +96,8 @@ pub struct AssistantsView {
     connections: Option<Entity<super::connections::Connections>>,
     /// What it does on its own, in its settings.
     jobs: Option<Entity<super::jobs::Jobs>>,
+    /// Whether it asks once a week what to remember.
+    asks_weekly: bool,
     /// Its versions, while they're open in place of its settings.
     versions: Option<Entity<super::versions::Versions>>,
     /// Hears that one of them was tried.
@@ -161,6 +164,7 @@ impl AssistantsView {
             learned: None,
             connections: None,
             jobs: None,
+            asks_weekly: true,
             versions: None,
             tried: None,
             _subscriptions: subscriptions,
@@ -283,10 +287,11 @@ impl AssistantsView {
             let reading = super::told(&assistant.id, cx);
             let id = assistant.id.clone();
             cx.spawn_in(window, async move |this, cx| {
-                let (does, talks) = reading.await;
+                let (does, talks, weekly) = reading.await;
                 let _ = this.update_in(cx, |this, window, cx| {
                     if this.selected == Some(Selected::Assistant(id.clone())) {
                         this.form.level = talks.level;
+                        this.asks_weekly = weekly;
                         this.fill(Words::Does, &id, does.trim().to_owned(), window, cx);
                         this.fill(Words::Talks, &id, talks.own, window, cx);
                         cx.notify();
@@ -880,11 +885,12 @@ impl AssistantsView {
             .child(chrome::heading("What runs it", None).px_0())
             .child(slab("Agent", None, self.render_agents(cx), false))
             .children(self.render_accounts(cx).map(|accounts| slab("Account", None, accounts, false)))
-            .child(self.render_more("Models, and the Mac it runs on", cx));
+            .child(self.render_more("Models, the Mac it runs on, and its weekly question", cx));
         if self.more {
             rows = rows
                 .children(self.render_engine(cx))
-                .children(assistant.map(|assistant| Self::render_runs_on(&assistant, cx)));
+                .children(assistant.as_ref().map(|assistant| Self::render_runs_on(assistant, cx)))
+                .children(assistant.map(|assistant| self.render_weekly(assistant.id, cx)));
         }
         rows.into_any_element()
     }
@@ -1061,6 +1067,20 @@ impl AssistantsView {
                 false,
             ),
         ]
+    }
+
+    fn render_weekly(&self, id: String, cx: &mut Context<Self>) -> AnyElement {
+        let view = cx.weak_entity();
+        let control = chrome::switch("assistant-asks-weekly", self.asks_weekly, move |on, _, cx| {
+            let on = *on;
+            let _ = view.update(cx, |this, cx| {
+                this.asks_weekly = on;
+                super::ask_weekly(&id, on, cx);
+                cx.notify();
+            });
+        });
+        let detail = "Only from what you write and do here. Nothing is kept until you say so.";
+        slab("Ask me once a week what to remember", Some(detail.to_owned()), control.into_any_element(), false)
     }
 
     /// The twelve personas in a strip, and under it who the picked one is and how it may sound.
