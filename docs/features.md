@@ -163,7 +163,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   for your yes in the question card (Send, Edit first or Drop a reply; Allow or Deny a call). A call
   is asked in words ("Update issue on Tracker?") over everything it would send, a row for each
   input, with characters that can't be seen written out; its tool's exact name opens it as it's
-  sent. A rule it learned from your words, and each job it set, changed or stopped, show there with Undo. What couldn't wait, and a reply or call
+  sent. While it works, a line says what it does now ("Looking in Tracker…"), with Stop beside it; the
+  conversation goes on from there. A rule it learned from your words, and each job it set, changed or stopped, show there with Undo. What couldn't wait, and a reply or call
   held for your yes, also come as a Mac notification; clicking one opens its small chat (below), also
   for an assistant that's never on screen, which leaves again once you close it.
   Settings: its persona and name, and What it does, in your words: what, and when ("Every weekday at
@@ -173,16 +174,29 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   comes, a digest of what came in, or quiet hours. It picks what you leave out and says so. A job may have
   a condition ("only if something is late"): with nothing to say, the conversation stays quiet. A
   click unfolds a job to change its words, days and hours by hand, to pause it, and to see its last five
-  runs: what it told you, that it had nothing to say, or what went wrong. The trash stops it. In the
+  runs: what it told you, that it had nothing to say, or what went wrong. The play button tries it now:
+  the answer comes in the conversation, and its times stay as they are. The trash stops it. When a job
+  couldn't look, because its server is signed out, away or refused, the conversation says so once, and once more
+  when it works again: that's never taken for nothing new. In the
   conversation the same works in words: "move my report to 10", "pause it until Monday", "did you check
   this morning?". Other words in What it does take away the jobs that came from the old ones; what you
   asked for in the conversation stays. Only your own words set, change or stop a job, never a mail, a
   ticket, a tool's answer or a scheduled run, and none switches a server on or lets a tool do more: when a job
   needs a server that's off, a card asks you to switch it on, and the job starts then. One that needs
   signing in, or that the agent doesn't have, it says how to get there. An assistant from before jobs
-  keeps its digest, daily status and quiet hours, as jobs. Under them: its agent and account, and
-  when it's on screen; More has its model, the model that sorts what comes in, and the Mac it runs on
-  (moved to a linked Mac, it takes everything it knows along).
+  keeps its digest, daily status and quiet hours, as jobs. Versions, beside What it does, keeps each change of
+  its words, its jobs and how it talks: when, and what changed, with your words when you asked for it.
+  One opened shows what going back would bring (green) and take away (red), and Restore does it, as a
+  version of its own. Which servers are on, what their tools may do and what it learned stay as they are.
+  Personality is how much of its persona's character shows: Subtle, Balanced or Expressive, or My own,
+  which turns that off and has it talk as you write under How it talks, or plainly when you write
+  nothing. "Be less dramatic" in the conversation changes the level, with Undo. The character is in its words
+  only: not in what's urgent, what it may do, what it writes for others, or Akyba's own lines.
+  Under them: its agent and account; More has its model, the model that sorts what comes in, the Mac it
+  runs on (moved to a linked Mac, it takes everything it knows along) and whether it asks once a week
+  what to remember: at most five things it noticed in what you wrote to it and in what you did with its
+  replies and calls ("You made all 5 replies you changed shorter"), each with Remember and No. Nothing is kept until
+  you say so, what you said no to isn't asked again, and most weeks it asks nothing.
   Reminders are jobs too: "message me in one minute with a poem", "remind me to stretch every hour".
   Every assistant can set, list and cancel them, with no server:
   at a time or after a while, once, every so many minutes (5 at the least, 30 when each takes a turn)
@@ -204,8 +218,10 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   at every 5 to 60 minutes without a model, or every 15 minutes to 2 hours where each look takes a
   small one, which says about how many tokens that is a day. A
   new one is one of twelve personas (Yin, Spool, Ping, Cache, Tab, Socket, Byte, Relay, Reel, Chip,
-  Amp, Null) and what you want from it, in words: press Create and it answers with what it set up. It
-  does that and nothing else. What it learned: its
+  Amp, Null), which say how it looks and talks and nothing of what it does, and the answer to one
+  question, what it should do for you, in words. The examples under it fill the box, and go by what its agent is
+  signed in to; an empty conversation has them too. Press Create and it answers with what it set up. It does that
+  and nothing else. What it learned: its
   rules and what it remembers, each on or off, reworded or deleted, and what its runs used this
   week. Its ⋯ pauses, exports to a file (who it is and how it's set up, never its conversation,
   memory or sign-ins), or deletes it.

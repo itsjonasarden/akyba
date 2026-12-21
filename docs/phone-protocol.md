@@ -617,6 +617,9 @@ presses the buttons, and the Mac does the rest.
 | `assistant_act` `{assistant, card, act, text?}`   | the card's new state comes in the thread; `failed` with why when it can't be done                  |
 | `assistant_learned` `{assistant}`                 | `assistant_learned` `{assistant, rules, memory}`                                                   |
 | `assistant_rule` `{assistant, rule, op, text?}`   | `assistant_learned` again                                                                          |
+| `assistant_setup` `{assistant}`                   | `assistant_setup` `{assistant, jobs, versions, examples, asks_weekly}`                             |
+| `assistant_change` `{assistant, op, …}`           | `assistant_setup` again; `failed` with why                                                         |
+| `assistant_stop` `{assistant}`                    | nothing; the turn ends, and the thread says so                                                     |
 
 ```json
 {
@@ -642,6 +645,8 @@ presses the buttons, and the Mac does the rest.
 - `waiting` counts the calls and drafts held for you; `problem`, when there is one, is a source's
   last error in words. Times are Unix seconds. `mood` is how its persona looks: `working`,
   `needs_you`, `brief_ready`, `done`, `off_duty` or `sleeping` (missing from an older Mac: `done`).
+  While one works, `doing` says at what, in words ("Looking in Tracker…"), for its thread's last line, beside
+  a button that sends `assistant_stop`.
 - A message is `{id, at, from, text, card?, state?, reply_to?}`: `from` is `you`, `assistant` or
   `akyba` (Akyba itself: a run that failed, a call that expired). Ids only grow.
 - A `card` is what can be done about it, by its `kind`: `brief` `{sections: [{source, items}],
@@ -651,12 +656,15 @@ text}`, `job` `{change, text}` and `connect` `{server, name}`. A `reminder` was 
   words, with `undo` until it's `sent` or `undone`. A `job` was set, changed or stopped, in `akyba`'s
   words, with `undo` until it's `undone`, or `dropped` once the job changed again. `connect` asks to
   switch on the server `name` a job needs: `allow` switches it on, with reading allowed and changes asking first,
-  and `deny` leaves it off. A card of a kind the
+  and `deny` leaves it off. `personality` `{before, after, text}` says that it changed its level, with
+  `undo`. `noticed` `{noticed: [{id, text, why, answer?}]}` asks what to remember: `remember` and
+  `refuse` answer the line whose `id` is in `text`, or without `text` every line that waits; `answer` is
+  then `kept` or `refused`. It needs no reply and isn't counted in `waiting`. A card of a kind the
   phone doesn't know is left out, and its message shown without it.
 - `state` is where its buttons left it: `sent`, `dropped`, `allowed`, `denied`, `expired`,
   `undone`, `later` or `failed`. None means they still wait.
-- `act` is `send`, `edit` (with the draft's new `text`), `drop`, `allow`, `deny`, `undo` or
-  `later`; `card` is the message's id. After `edit` the card has the words that were sent.
+- `act` is `send`, `edit` (with the draft's new `text`), `drop`, `allow`, `deny`, `undo`,
+  `later`, `remember` or `refuse`; `card` is the message's id. After `edit` the card has the words that were sent.
 
 With `follow` (and no `before`), what's new in the thread comes as `assistant_message`
 `{assistant, message}`, a message new or one whose card changed, which replaces the one with its id,
@@ -666,6 +674,15 @@ Mac does.
 A rule is `{id, text, kind, scope?, at, why, from_message, on}`: `kind` is `mute`, `always_urgent`,
 `digest_only` or `style`, and `why` the words of yours it came from. A fact is `{id, date, text,
 on}`. `op` is `on`, `off`, `edit` (with `text`) or `delete`, for a rule (`r…`) or a fact (`m…`).
+
+In `assistant_setup` everything reads as it's shown. A job is `{id, what, when, on, paused?, waits_for?,
+asked?, can_try, runs}`: `when` is "Weekdays at 09:00", `waits_for` the server it needs switched on, and
+`runs` its last five, each `[when, what came of it]`. A version is `{version, when, by, changed, text, jobs}`,
+newest first: `text` and `jobs` are pairs `[side, words]` with what's the same (`both`), only in the version
+(`then`) or only there now (`now`). `examples` are what it could be asked when nothing was said yet.
+`assistant_change`'s `op` is `try`, `pause`, `resume` or `remove` with `job`, `restore` with `version`, or
+`ask_weekly` with `on`. What a job says or when it comes changes in words, with `assistant_say`. What comes of
+`try` is in the thread.
 
 When a reminder's time comes, it's a message of the assistant's, with no card.
 
@@ -982,13 +999,13 @@ A linked Mac reads this Mac's assistants as the phone does, and gets `assistant_
 `action` for a call or a draft held for you), to notify with. It also edits them, and can have
 one move to it.
 
-| Sends                                                    | Akyba answers                                                                                        |
-| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `assistant_book`                                         | `assistant_book` `{items: [{assistant, instructions}], servers}`                                     |
-| `save_assistant` `{assistant, instructions?, by_words?}` | saves it, or makes it when it has no `id`; then `assistant_book`                                     |
-| `delete_assistant` `{id}`                                | deletes it and everything it has; then `assistant_book`                                              |
-| `fetch_assistant` `{id}`                                 | the assistant, in `assistant_part`s                                                                  |
-| `assistant_part` `{transfer, part, parts, data}`         | once the last is here, `assistant_arrived` `{transfer}` or `assistant_refused` `{transfer, message}` |
+| Sends                                                                  | Akyba answers                                                                                        |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `assistant_book`                                                       | `assistant_book` `{items: [{assistant, instructions, personality}], servers}`                        |
+| `save_assistant` `{assistant, instructions?, by_words?, personality?}` | saves it, or makes it when it has no `id`; then `assistant_book`                                     |
+| `delete_assistant` `{id}`                                              | deletes it and everything it has; then `assistant_book`                                              |
+| `fetch_assistant` `{id}`                                               | the assistant, in `assistant_part`s                                                                  |
+| `assistant_part` `{transfer, part, parts, data}`                       | once the last is here, `assistant_arrived` `{transfer}` or `assistant_refused` `{transfer, message}` |
 
 `by_words` says that `instructions` are the person's words for the assistant to take in now, once, when they
 press Save or Create, never as they type: it sets its jobs up from them and answers in its thread, and
@@ -999,6 +1016,9 @@ server it waits for, a pause) is kept beside the settings, so what it saves lose
 `assistant` is the Mac's own JSON, as it keeps it in `assistant.json`, and `servers` the MCP
 servers its agents have, each by the name an assistant's `servers` gives it, so both Macs read them
 the same way.
+
+`personality` is `{level, own?}`: `subtle`, `balanced`, `expressive` or `own`, and the person's text for
+`own`, which stays when they go back to a level. Without it, how the assistant talks stays as it is.
 
 An assistant moves whole: its thread, rules, memory, jobs, reminders, held actions and logs, but not its sessions,
 which stay with the agent on the Mac it leaves (the new one is told the thread so far). It goes as

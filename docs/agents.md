@@ -123,7 +123,11 @@ Akyba, after the yes. How that's done differs:
 Akyba's own tools (post a message, draft a reply, set, list and stop a job or a reminder, learn a rule
 or a fact) are the same on all three, from Akyba's MCP server, whatever servers the assistant was given.
 Akyba keeps a job's or a reminder's time itself, so no agent waits for one, and a job's turn that has
-nothing to tell says so with one word all three are told, `NOTHING`, which Akyba keeps back.
+nothing to tell says so with one word all three are told, `NOTHING`, which Akyba keeps back. One that couldn't
+look says `FAILED`; when every call to a server failed, Akyba takes `NOTHING` for that too. Stop ends
+the agent's process on all three and keeps its session. How an assistant talks comes with its frame, the same
+for all three. Once a week it may ask what to remember, from a run without tools as triage is, which reads only
+what the person wrote and what Akyba counted.
 
 Codex runs a tool you once approved for good without asking anyone, so in an assistant's turn it's
 given Akyba's gateway alone, which offers it the servers' tools and calls them through Codex itself.
@@ -179,7 +183,7 @@ A service an agent doesn't have, and signing in to one it has, is done in the ag
 Antigravity's own list of plugins has no Slack (1.6.1), and Slack takes only registered apps, so an
 assistant on Antigravity can't use it: run that one on Claude Code or Codex.
 
-`crates/akyba/tests/assistant_clis.rs` proves all this on the installed CLIs, a reminder asked for in one minute and words that become jobs included, in made-up homes
+`crates/akyba/tests/assistant_clis.rs` proves all this on the installed CLIs, a reminder asked for in one minute, words that become jobs, a job tried, failed and stopped, and the weekly question included, in made-up homes
 with a made-up plugin and model, so it needs no account and costs nothing:
 `cargo test -p akyba --test assistant_clis -- --ignored --nocapture`. What real models should make of
 real requests, in English and Czech, is in `crates/akyba-core/tests/fixtures/assistants/requests.json`: trying
