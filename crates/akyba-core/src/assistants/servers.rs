@@ -384,6 +384,20 @@ fn capital(word: &str) -> String {
     letters.next().map(char::to_uppercase).into_iter().flatten().chain(letters).collect()
 }
 
+/// What a server is called when all that's known of it is its key, as in an assistant's settings while
+/// its agent can't be asked: without what the agent puts before it (`claude_ai_Mail` is "Mail").
+#[must_use]
+pub fn title_of_key(agent: Agent, key: &str) -> String {
+    let name = match agent {
+        Agent::Claude => key
+            .strip_prefix("claude_ai_")
+            .or_else(|| key.strip_prefix("plugin_").and_then(|plugin| plugin.split_once('_')).map(|(_, name)| name)),
+        Agent::Codex => key.strip_prefix("app-"),
+        Agent::Antigravity => key.split_once('_').map(|(_, name)| name),
+    };
+    title(name.filter(|name| !name.is_empty()).unwrap_or(key))
+}
+
 /// How a person signs in to a server `agent` calls `name`: there, as for a pane.
 #[must_use]
 pub fn how_to_sign_in(agent: Agent, name: &str) -> String {
@@ -480,6 +494,22 @@ fn kind_words(about: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_known_only_by_its_key_is_called_what_the_list_calls_it_on_every_agent() {
+        for (agent, key, name) in [
+            (Agent::Claude, "claude_ai_Mail", "Mail"),
+            (Agent::Claude, "claude_ai_Acme_Mail", "Acme Mail"),
+            (Agent::Claude, "plugin_acme-desk_desk", "Desk"),
+            (Agent::Claude, "tracker", "Tracker"),
+            (Agent::Codex, "app-mail", "Mail"),
+            (Agent::Codex, "tracker", "Tracker"),
+            (Agent::Antigravity, "acme-desk_desk", "Desk"),
+            (Agent::Antigravity, "tracker", "Tracker"),
+        ] {
+            assert_eq!(title_of_key(agent, key), name, "{key}");
+        }
+    }
 
     fn keys(found: &[Found]) -> Vec<(&str, &str, Origin, State, usize)> {
         found.iter().map(|one| (one.key.as_str(), one.name.as_str(), one.origin, one.state, one.tools.len())).collect()

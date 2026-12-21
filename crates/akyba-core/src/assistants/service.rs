@@ -885,7 +885,7 @@ impl Service {
         let gone = may.given.iter().filter(|key| !servers.iter().any(|server| server.key == **key));
         connections.extend(gone.map(|key| Connection {
             key: key.clone(),
-            name: servers::title(key),
+            name: servers::title_of_key(assistant.engine.agent, key),
             how_to_sign_in: String::new(),
             origin: Origin::Setup,
             state: State::Offline,

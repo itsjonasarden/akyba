@@ -493,7 +493,10 @@ impl Connections {
         for (index, source) in assistant.sources.iter().enumerate() {
             let id = source.id.clone();
             let server = self.known().iter().find(|server| server.key == source.server);
-            let name = server.map_or_else(|| servers::title(&source.server), |server| server.name.clone());
+            let name = server.map_or_else(
+                || servers::title_of_key(assistant.engine.agent, &source.server),
+                |server| server.name.clone(),
+            );
             let model = server.is_some_and(|server| server.takes_a_model);
             let every = if model { source.every_minutes.max(watch::FLOOR_WITH_MODEL) } else { source.every_minutes };
             let tool = server.and_then(|server| server.tools.iter().find(|tool| tool.name == source.tool));
