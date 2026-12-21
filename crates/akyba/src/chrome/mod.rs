@@ -120,15 +120,38 @@ pub fn digit_width(style: akyba_design::TextStyle, cx: &App) -> Pixels {
 
 /// How wide `words` are in the theme's face at `style`'s size and `weight`.
 pub fn text_width(words: &str, style: akyba_design::TextStyle, weight: FontWeight, cx: &App) -> Pixels {
-    let run = gpui_kit::TextRun {
+    let run = text_run(words, weight);
+    gpui_kit::WindowTextSystem::new(cx.text_system().clone()).layout_line(words, px(style.size), &[run], None).width
+}
+
+fn text_run(words: &str, weight: FontWeight) -> gpui_kit::TextRun {
+    gpui_kit::TextRun {
         len: words.len(),
         font: gpui_kit::Font { weight, ..gpui_kit::font(look().sans) },
         color: gpui_kit::black(),
         background_color: None,
         underline: None,
         strikethrough: None,
-    };
-    gpui_kit::WindowTextSystem::new(cx.text_system().clone()).layout_line(words, px(style.size), &[run], None).width
+    }
+}
+
+/// How many lines one line of `words` wraps to in `width`, in the theme's face.
+pub fn wrapped_lines(
+    words: &str,
+    style: akyba_design::TextStyle,
+    weight: FontWeight,
+    width: Pixels,
+    cx: &App,
+) -> usize {
+    let run = text_run(words, weight);
+    let shaped = gpui_kit::WindowTextSystem::new(cx.text_system().clone()).shape_text(
+        words.to_owned().into(),
+        px(style.size),
+        &[run],
+        Some(width),
+        None,
+    );
+    shaped.map_or(1, |lines| lines.iter().map(|line| line.wrap_boundaries().len() + 1).sum())
 }
 
 /// `digit_width` at a `weight` of its own.

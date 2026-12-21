@@ -1050,7 +1050,7 @@ pub fn window_size() -> gpui_kit::Size<gpui_kit::Pixels> {
 /// `press 390,600` and `release 390,600` (a drag, with `pull 390,700` between), `scroll 390,600 0,-300`,
 /// `key cmd-shift-p`, `type fix login`, `run History` (a palette command), `drop 390,600 /tmp/a|/tmp/b` (files
 /// from Finder), `clip text hello` (see `step_clipboard`), `lines-off` (prints the menu bar's lines that are
-/// off), `close-window` and `dock-quit` (what macOS does), `shot /tmp/a.png`, `quit`.
+/// off), `notified asst-1` (a click on that assistant's notification), `close-window` and `dock-quit` (what macOS does), `shot /tmp/a.png`, `quit`.
 fn run_steps(window: &mut Window, cx: &mut gpui_kit::App) {
     let Ok(steps) = std::env::var("AKYBA_STEPS") else { return };
     let handle = window.window_handle();
@@ -1229,9 +1229,16 @@ fn one_step(what: &str, rest: &str, window: &mut Window, cx: &mut gpui_kit::App)
         }
         "lines-off" => step_lines_off(window, cx),
         "clip" => step_clipboard(first, second, cx),
+        "notified" => step_notified(first, cx),
         "shot" => step_shot(rest, window, cx),
         _ => eprintln!("step: unknown {what:?}"),
     }
+}
+
+/// A click on a notification of the assistant `id`, told from outside any window, as macOS tells it.
+fn step_notified(id: &str, cx: &mut gpui_kit::App) {
+    let id = id.to_owned();
+    cx.defer(move |cx| crate::assistants::open_clicked(&id, cx));
 }
 
 /// What macOS itself does to close a window (its red button) or to quit (Quit in the Dock). Nothing

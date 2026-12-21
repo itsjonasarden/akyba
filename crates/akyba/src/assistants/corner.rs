@@ -11,16 +11,18 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use akyba_core::assistants::on_screen::{self as rules, When, Words};
-use akyba_core::assistants::places::{self, Rect, Stands};
+use akyba_core::assistants::places::{self, Rect, Speaks, Stands};
 use akyba_core::assistants::service::Row;
 use akyba_design::{size, space};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Render,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Global, InteractiveElement as _,
+    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Render,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, WindowId, div,
+    prelude::FluentBuilder as _, px,
 };
 
-use super::chat::{BUBBLE, CHAT, CHAT_LEAST};
+use super::chat::{self, CHAT, CHAT_LEAST};
 use super::conversation::Conversation;
 use super::pictures::{Pictures, Shows};
 use super::sprites::{self, Picture};
@@ -68,6 +70,9 @@ pub(super) struct OpenChat {
     front: u64,
     /// What had the keyboard before it, which has it again after.
     before: Option<FocusHandle>,
+    /// When its assistant stands on screen, as last read: choosing Never closes the chat, while one
+    /// that was never there already is on screen for it.
+    when: When,
 }
 
 /// An assistant's open menu, where it hangs.
@@ -82,6 +87,32 @@ struct Standing {
     row: Row,
     at: [f32; 2],
     words: Option<Words>,
+}
+
+/// Each window's corner, for a click on a notification.
+#[derive(Default)]
+struct Corners(HashMap<WindowId, WeakEntity<Corner>>);
+
+impl Global for Corners {}
+
+/// Opens an assistant's chat in `window` for a click on its notification, on screen for it whatever
+/// was chosen; false when it can't: the window has no corner, a dialog is over it, or the assistant is
+/// gone. Before the assistants are read it waits for them.
+pub fn open_clicked(id: &str, window: &mut Window, cx: &mut App) -> bool {
+    let corners = cx.try_global::<Corners>();
+    let corner = corners.and_then(|corners| corners.0.get(&window.window_handle().window_id())?.upgrade());
+    let Some(corner) = corner else { return false };
+    if window.has_active_dialog(cx) {
+        return false;
+    }
+    corner.update(cx, |corner, cx| {
+        if cx.try_global::<super::Shown>().is_none() {
+            corner.clicked = Some(id.to_owned());
+            return true;
+        }
+        corner.open_chat(id, window, cx);
+        corner.chats.iter().any(|chat| chat.id == id)
+    })
 }
 
 pub struct Corner {
@@ -105,6 +136,10 @@ pub struct Corner {
     /// Where the panes were when they were last drawn, and the message box at each one's foot.
     area: Option<Rect>,
     feet: Vec<Rect>,
+    /// The pane with the keyboard.
+    typing: Option<Rect>,
+    /// Whose notification was clicked before the assistants were read.
+    clicked: Option<String>,
     pictures: Entity<Pictures>,
     _changed: [Subscription; 2],
 }
@@ -112,6 +147,8 @@ pub struct Corner {
 impl Corner {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         super::on_screen::load(cx);
+        let (id, corner) = (window.window_handle().window_id(), cx.weak_entity());
+        cx.default_global::<Corners>().0.insert(id, corner);
         let changed = [
             cx.observe_global_in::<super::Shown>(window, Self::changed),
             cx.observe_global_in::<super::on_screen::Choices>(window, Self::changed),
@@ -130,6 +167,8 @@ impl Corner {
             room: [0., 0.],
             area: None,
             feet: Vec::new(),
+            typing: None,
+            clicked: None,
             pictures: cx.new(|cx| Pictures::new(window, cx)),
             _changed: changed,
         }
@@ -141,19 +180,24 @@ impl Corner {
     }
 
     /// The assistants or their choices changed: a chat closes with an assistant that's gone or that
-    /// you never want on screen.
+    /// you no longer want on screen.
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rows = super::shown(cx).0;
-        let gone: Vec<String> = self
-            .chats
-            .iter()
-            .filter(|chat| {
-                !rows.iter().any(|row| row.id == chat.id) || super::on_screen::of(&chat.id, cx).when == When::Never
-            })
-            .map(|chat| chat.id.clone())
-            .collect();
+        let mut gone = Vec::new();
+        for chat in &mut self.chats {
+            let when = super::on_screen::of(&chat.id, cx).when;
+            let chosen = std::mem::replace(&mut chat.when, when) != when;
+            if !rows.iter().any(|row| row.id == chat.id) || (chosen && when == When::Never) {
+                gone.push(chat.id.clone());
+            }
+        }
         for id in gone {
             self.close_chat(&id, window, cx);
+        }
+        if cx.try_global::<super::Shown>().is_some()
+            && let Some(id) = self.clicked.take()
+        {
+            window.defer(cx, move |window, cx| super::open_chat_or_window(Some(id), window, cx));
         }
         cx.notify();
     }
@@ -187,7 +231,9 @@ impl Corner {
             .map(|(row, kept, said)| Stands {
                 spot: kept.spot,
                 seat: self.seats.get(&row.id).copied(),
-                first: said.holds() || is_open(&row.id),
+                first: said.holds()
+                    || is_open(&row.id)
+                    || said.bubble(kept.put_away).is_some_and(|words| words.kind.cannot_wait()),
             })
             .collect();
         let chats = self.chat_places(None);
@@ -355,7 +401,8 @@ impl Corner {
                 conversation.update(cx, |conversation, cx| conversation.put_back(typed, window, cx));
             }
             let before = window.focused(cx);
-            self.chats.push(OpenChat { id: id.to_owned(), conversation, from: None, front: 0, before });
+            let when = super::on_screen::of(id, cx).when;
+            self.chats.push(OpenChat { id: id.to_owned(), conversation, from: None, front: 0, before, when });
         }
         self.menu = None;
         self.bring_forward(id, window, cx);
@@ -481,19 +528,33 @@ impl Corner {
     }
 
     /// The bubbles, each clear of the others, of the assistants, the chats and the message boxes.
-    fn render_bubbles(&self, chats: &[(String, Rect)], cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_bubbles(&self, chats: &[(String, Rect)], window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut taken: Vec<Rect> = self.standing.iter().map(|one| Rect::at(one.at, [STANDS, STANDS])).collect();
         taken.extend(chats.iter().map(|(_, at)| *at));
-        let speaking: Vec<(&Standing, &Words)> =
-            self.standing.iter().filter_map(|one| Some((one, one.words.as_ref()?))).collect();
-        let ones: Vec<_> =
-            speaking.iter().map(|(one, words)| (Rect::at(one.at, [STANDS, STANDS]), words.kind)).collect();
-        let placed = places::bubbles(&ones, BUBBLE, self.inside(), &taken, &self.feet, space::SPACE_1);
+        let speaking: Vec<(&Standing, &Words, Vec<usize>, [f32; 2])> = self
+            .standing
+            .iter()
+            .filter_map(|one| {
+                let words = one.words.as_ref()?;
+                let (lines, size) = chat::measure(words, cx);
+                Some((one, words, lines, size))
+            })
+            .collect();
+        let all: Vec<_> = speaking
+            .iter()
+            .map(|(one, words, _, size)| Speaks {
+                one: Rect::at(one.at, [STANDS, STANDS]),
+                size: *size,
+                matters: words.kind,
+                always: words.kind.cannot_wait(),
+            })
+            .collect();
+        let placed = places::bubbles(&all, self.inside(), &taken, &self.feet, self.typing, space::SPACE_1);
         let mut bubbles = Vec::new();
-        for ((one, words), at) in speaking.into_iter().zip(placed) {
+        for ((one, words, lines, _), at) in speaking.into_iter().zip(placed) {
             // One with no place shows once another is put away.
             let Some(at) = at else { continue };
-            bubbles.push(Self::render_bubble(&one.row, words, at, at.bottom() <= one.at[1], cx));
+            bubbles.push(Self::render_bubble(&one.row, words, &lines, at, window, cx));
         }
         bubbles
     }
@@ -529,7 +590,7 @@ impl Render for Corner {
         for (index, one) in self.standing.iter().enumerate() {
             root = root.child(self.render_standing(index, one, cx));
         }
-        root = root.children(self.render_bubbles(&chats, cx));
+        root = root.children(self.render_bubbles(&chats, window, cx));
         let mut order: Vec<&OpenChat> = self.chats.iter().collect();
         order.sort_by_key(|chat| chat.front);
         for (layer, chat) in order.into_iter().enumerate() {
@@ -548,8 +609,8 @@ impl Render for Corner {
 }
 
 thread_local! {
-    /// The panes of the window being drawn, noted as each is laid out.
-    static PANES: RefCell<Vec<Rect>> = const { RefCell::new(Vec::new()) };
+    /// The panes of the window being drawn, noted as each is laid out, and which has the keyboard.
+    static PANES: RefCell<Vec<(Rect, bool)>> = const { RefCell::new(Vec::new()) };
 }
 
 fn rect(bounds: Bounds<Pixels>) -> Rect {
@@ -559,28 +620,28 @@ fn rect(bounds: Bounds<Pixels>) -> Rect {
     )
 }
 
-/// Laid in a pane: notes where it is, for [`watch_area`], which is laid after them all.
-pub fn watch_pane() -> impl IntoElement {
-    gpui_kit::canvas(|bounds, _, _| PANES.with_borrow_mut(|panes| panes.push(rect(bounds))), |_, (), _, _| {})
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+/// Laid in a pane: notes where it is and whether you type in it, for [`watch_area`], which is laid
+/// after them all.
+pub fn watch_pane(typing: bool) -> impl IntoElement {
+    let note = move |bounds| PANES.with_borrow_mut(|panes| panes.push((rect(bounds), typing)));
+    gpui_kit::canvas(move |bounds, _, _| note(bounds), |_, (), _, _| {}).absolute().top_0().left_0().size_full()
 }
 
 /// Follows where the panes are, for the assistants' places: laid over them, it tells the corner when
-/// they've moved or changed size.
+/// they've moved or changed size, or the keyboard is in another.
 pub fn watch_area(corner: Entity<Corner>) -> impl IntoElement {
     gpui_kit::canvas(
         move |bounds, window, cx| {
             let area = rect(bounds);
             let panes = PANES.with_borrow_mut(std::mem::take);
+            let typing = panes.iter().find(|(_, typing)| *typing).map(|(pane, _)| *pane);
             let feet: Vec<Rect> =
-                panes.into_iter().map(|pane| Rect { top: pane.bottom() - FOOT, height: FOOT, ..pane }).collect();
+                panes.into_iter().map(|(pane, _)| Rect { top: pane.bottom() - FOOT, height: FOOT, ..pane }).collect();
             corner.update(cx, |corner, cx| {
-                if corner.area != Some(area) || corner.feet != feet {
+                if corner.area != Some(area) || corner.feet != feet || corner.typing != typing {
                     corner.area = Some(area);
                     corner.feet = feet;
+                    corner.typing = typing;
                     // This frame is being drawn: the next one has them in their places.
                     cx.on_next_frame(window, |_, _, cx| cx.notify());
                 }

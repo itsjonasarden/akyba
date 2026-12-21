@@ -20,6 +20,7 @@ pub enum When {
     /// It comes with its bubble, and leaves once you've put that away and nothing waits for a yes.
     #[default]
     HasSomething,
+    /// Only while you have its chat open, as a click on its notification does.
     Never,
 }
 
@@ -102,12 +103,37 @@ pub enum Kind {
     News,
 }
 
+impl Kind {
+    /// Whether its bubble shows even where there's no clear place for it.
+    #[must_use]
+    pub fn cannot_wait(self) -> bool {
+        matches!(self, Self::Held | Self::Urgent)
+    }
+}
+
+/// How many lines of words a bubble shows before it cuts them.
+pub const BUBBLE_LINES: usize = 3;
+
+/// How many lines each of a bubble's texts gets, of the `needs` they wrap to: the first all it needs
+/// while every one after it has a line.
+#[must_use]
+pub fn share(needs: &[usize]) -> Vec<usize> {
+    let mut left = BUBBLE_LINES;
+    let shares = needs.iter().enumerate().map(|(index, need)| {
+        let after = needs.len() - index - 1;
+        let lines = (*need).min(left.saturating_sub(after));
+        left -= lines;
+        lines
+    });
+    shares.collect()
+}
+
 /// One message, as a bubble shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Words {
     pub message: u64,
     pub kind: Kind,
-    /// Its first lines, one or two, plain.
+    /// Its first two texts, plain, each wrapped as [`share`] has it.
     pub lines: Vec<String>,
 }
 
@@ -232,7 +258,7 @@ fn plain(text: &str) -> String {
 pub fn stands(kept: &Kept, said: &Said, working: bool, open: bool) -> bool {
     match kept.when {
         When::Always => true,
-        When::Never => false,
+        When::Never => open,
         When::HasSomething => open || said.holds() || (working && said.asked) || said.bubble(kept.put_away).is_some(),
     }
 }
@@ -277,7 +303,23 @@ mod tests {
         assert!(!stands(&put_away, &news, false, false), "put away, though still unread");
         assert!(stands(&put_away, &news, false, true), "its chat is open");
         assert!(stands(&Kept { when: When::Always, ..put_away.clone() }, &quiet_thread, false, false));
-        assert!(!stands(&Kept { when: When::Never, ..COMES }, &said(&[held(1)], 1, true, false), true, true));
+        let never = Kept { when: When::Never, ..COMES };
+        assert!(!stands(&never, &said(&[held(1)], 1, true, false), true, false));
+        assert!(stands(&never, &quiet_thread, false, true), "its notification opened its chat");
+    }
+
+    #[test]
+    fn a_bubbles_words_wrap_to_three_lines_and_leave_one_for_what_comes_after() {
+        for (needs, lines) in [
+            (vec![1], vec![1]),
+            (vec![5], vec![3]),
+            (vec![1, 2], vec![1, 2]),
+            (vec![1, 4], vec![1, 2]),
+            (vec![4, 1], vec![2, 1]),
+            (vec![1, 1], vec![1, 1]),
+        ] {
+            assert_eq!(share(&needs), lines, "{needs:?}");
+        }
     }
 
     #[test]

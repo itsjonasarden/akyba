@@ -176,7 +176,8 @@ impl Workspace {
             .when(first, |pane| pane.child(crate::shell::tour::on_panel("pane")))
             .when(self.tour_pane(cx) == Some(cell.id), |pane| pane.child(crate::shell::tour::on_panel("agent-pane")));
         // The ring is lit and still: nothing redraws a pane while it waits for you.
-        pane.child(crate::assistants::corner::watch_pane()).into_any_element()
+        let typing = focused && self.keyboard_in == Some(cell.active);
+        pane.child(crate::assistants::corner::watch_pane(typing)).into_any_element()
     }
 
     /// A divider between rows or cells: the grid's gap, draggable. A double click makes its two

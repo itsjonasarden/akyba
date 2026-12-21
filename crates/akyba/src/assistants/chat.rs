@@ -3,14 +3,14 @@
 //! every card's buttons) and the message box. Neither dims nor blocks the window: panes stay usable
 //! beside them. Where they go and when they show is [`super::corner`]'s.
 
-use akyba_core::assistants::on_screen::{When, Words};
+use akyba_core::assistants::on_screen::{When, Words, share};
 use akyba_core::assistants::places::Rect;
 use akyba_core::assistants::service::Row;
 use akyba_design::{color, icon, radius, size, space, text};
 use gpui_kit::{
-    Anchor, AnyElement, Context, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _,
-    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, anchored, deferred, div, point,
-    prelude::FluentBuilder as _, px,
+    Anchor, AnyElement, App, Context, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement as _, StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, anchored, deferred, div,
+    point, prelude::FluentBuilder as _, px,
 };
 
 use super::corner::{Corner, OpenChat, OpenMenu};
@@ -21,11 +21,21 @@ use crate::theme::{self, len};
 /// How big a chat opens, and the least height it shrinks to beside its assistant in a small window.
 pub const CHAT: [f32; 2] = [340., 420.]; // off-scale: a phone's width of words, and a few messages
 pub const CHAT_LEAST: f32 = 280.; // off-scale: a held reply and the message box
-/// The room a bubble takes: its name's line, two lines of words, and its padding.
-pub const BUBBLE: [f32; 2] = [
-    236., // off-scale: a short sentence to a line, and 4 between the bubbles of every other seat
-    2. * space::SPACE_3 + size::CONTROL_SMALL + space::SPACE_1 + 2. * text::LABEL.line_height,
-];
+/// How wide a bubble is.
+const BUBBLE_WIDTH: f32 = 236.; // off-scale: a short sentence to a line, and 4 between the bubbles of every other seat
+
+/// How many lines each of a bubble's texts gets, and how big the bubble is with them.
+pub(super) fn measure(words: &Words, cx: &App) -> (Vec<usize>, [f32; 2]) {
+    let width = px(BUBBLE_WIDTH - 2. * space::SPACE_3);
+    let needs: Vec<usize> = words
+        .lines
+        .iter()
+        .map(|words| chrome::wrapped_lines(words, text::LABEL, theme::text_weight(), width, cx))
+        .collect();
+    let lines = share(&needs);
+    let high = (0..lines.iter().sum::<usize>()).map(|_| text::LABEL.line_height).sum::<f32>();
+    (lines, [BUBBLE_WIDTH, size::BAR + high + space::SPACE_3])
+}
 
 /// An assistant's name and its state's square, "paused" after it when so.
 fn name(row: &Row) -> gpui_kit::Div {
@@ -44,29 +54,55 @@ fn name(row: &Row) -> gpui_kit::Div {
 }
 
 impl Corner {
-    /// The first lines of what an assistant has for you. A click opens its chat, the ✕ puts it away;
-    /// it never takes the keyboard.
-    pub(super) fn render_bubble(row: &Row, words: &Words, at: Rect, over: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// The first lines of what an assistant has for you, under its portrait: whose it is shows also
+    /// when others' bubbles keep it from standing right by it. A click opens its chat, the ✕ puts it
+    /// away; it never takes the keyboard.
+    pub(super) fn render_bubble(
+        row: &Row,
+        words: &Words,
+        lines: &[usize],
+        at: Rect,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let (opens, away) = (row.id.clone(), row.id.clone());
-        let line = |words: &String| {
+        let texts = words.lines.iter().zip(lines).map(|(words, lines)| {
             div()
                 .text_scale(text::LABEL)
                 .line_height(px(text::LABEL.line_height))
                 .font_weight(theme::text_weight())
+                .text_ellipsis()
+                .line_clamp(*lines)
                 .child(words.clone())
-        };
-        let mut lines = div().text_color(theme::color(color::INK_BODY));
-        lines = match words.lines.as_slice() {
-            [only] => lines.child(line(only).line_clamp(2)),
-            several => lines.children(several.iter().map(|words| line(words).truncate())),
-        };
-        let card = chrome::floating(div())
-            .id(("assistant-bubble", words.message))
+        });
+        let header = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(len(space::SPACE_2))
+            .h(px(size::BAR))
+            .pl(len(space::SPACE_3))
+            .pr(len(space::SPACE_1))
+            .child(super::window::portrait(&row.persona, super::window::LINE_PORTRAIT, window, cx))
+            .child(name(row))
+            .child(
+                chrome::corner_button(("assistant-bubble-away", words.message), "x", false)
+                    .tooltip(chrome::tip("Dismiss"))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.stop_propagation();
+                        Self::put_away(&away, cx);
+                    })),
+            );
+        chrome::floating(div())
+            .id(gpui_kit::ElementId::Name(format!("assistant-bubble-{}", row.id).into()))
+            .absolute()
+            .left(px(at.left))
+            .top(px(at.top))
+            .w(px(at.width))
+            .h(px(at.height))
             .occlude()
             .flex()
             .flex_col()
-            .gap(len(space::SPACE_1))
-            .p(len(space::SPACE_3))
             .rounded(theme::corner(radius::RADIUS_MD))
             .cursor_pointer()
             // The pane under the keyboard keeps it.
@@ -75,28 +111,8 @@ impl Corner {
                 cx.stop_propagation();
             })
             .on_click(cx.listener(move |this, _, window, cx| this.open_chat(&opens, window, cx)))
-            .child(
-                div().flex().items_center().h(px(size::CONTROL_SMALL)).child(name(row)).child(
-                    chrome::close_square(("assistant-bubble-away", words.message))
-                        .tooltip(chrome::tip("Dismiss"))
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.stop_propagation();
-                            Self::put_away(&away, cx);
-                        })),
-                ),
-            )
-            .child(lines);
-        // A bubble of one line stands as near its assistant as one of two.
-        div()
-            .absolute()
-            .left(px(at.left))
-            .top(px(at.top))
-            .w(px(at.width))
-            .h(px(at.height))
-            .flex()
-            .flex_col()
-            .when(over, gpui_kit::Styled::justify_end)
-            .child(card)
+            .child(header)
+            .child(div().px(len(space::SPACE_3)).text_color(theme::color(color::INK_BODY)).children(texts))
             .into_any_element()
     }
 

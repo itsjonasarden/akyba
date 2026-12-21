@@ -411,7 +411,7 @@ impl Workspace {
                 });
                 strip("linked-words", div().child(words), "Dismiss", put_away)
             }))
-            .child(crate::assistants::corner::watch_pane())
+            .child(crate::assistants::corner::watch_pane(keyboard))
             .into_any_element()
     }
 

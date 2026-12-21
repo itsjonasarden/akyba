@@ -165,7 +165,8 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   is asked in words ("Update issue on Tracker?") over everything it would send, a row for each
   input, with characters that can't be seen written out; its tool's exact name opens it as it's
   sent. A rule it learned from your words shows there with Undo. What couldn't wait, and a reply or call
-  held for your yes, also come as a Mac notification; clicking one opens this conversation.
+  held for your yes, also come as a Mac notification; clicking one opens its small chat (below), also
+  for an assistant that's never on screen, which leaves again once you close it.
   Settings: its persona, name, what it does
   (in your words, told on every run), agent, models and account, the Mac it runs on (moved to a
   linked Mac, it takes everything it knows along), its digest (days, every hour to once a day,
@@ -204,9 +205,11 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   Settings, says when: Always, When it has something, or Never; On screen under the Assistants
   window's list has them all, and an assistant's menu its own. The one that stood in the corner
   before there was a choice stays, always; the others come when they have something.
-  What one has for you shows by itself in a bubble, its first two lines: a digest, news that couldn't
-  wait, an answer, a reply or call held for your yes. It never takes the keyboard and covers no message
-  box; a click opens the chat, the ✕ dismisses it. In quiet hours and while paused only what
+  What one has for you shows by itself in a bubble under its portrait, up to three lines: a digest, news
+  that couldn't wait, an answer, a reply or call held for your yes. It never takes the keyboard; a click
+  opens the chat, the ✕ dismisses it. It stands by its assistant, clear of the message boxes. Where
+  there's no such place, urgent news and what's held for your yes go over a pane, one you aren't typing
+  in while there is one, and the rest waits. In quiet hours and while paused only what
   would notify you then shows, and the answers you asked for. One that's there when it has something
   leaves once you've closed or dismissed it, unless something still waits for your yes or it's working
   on what you asked.

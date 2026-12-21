@@ -323,13 +323,19 @@ pub fn has_said(id: &str, cx: &App) -> Said {
     cx.try_global::<Shown>().and_then(|shown| shown.said.get(id).cloned()).unwrap_or_default()
 }
 
-/// Opens Assistants on an assistant's conversation, for a click on a notification it posted: the
-/// same place its corner's Open the conversation goes, where its news, digest or held reply waits.
+/// Opens an assistant's small chat for a click on a notification it posted, where its news, digest or
+/// held reply waits; Assistants when the chat can't open.
 pub fn open_clicked(id: &str, cx: &mut App) {
     let known = cx.try_global::<Shown>().map(|shown| shown.list.iter().map(|assistant| assistant.id.as_str()));
     let picked = akyba_core::notification::assistant_to_open(id, known);
     let Some(front) = cx.active_window().or_else(|| cx.windows().first().copied()) else { return };
-    let _ = front.update(cx, |_, window, cx| window::open(picked, window, cx));
+    let _ = front.update(cx, |_, window, cx| open_chat_or_window(picked, window, cx));
+}
+
+fn open_chat_or_window(picked: Option<String>, window: &mut gpui_kit::Window, cx: &mut App) {
+    if !picked.as_ref().is_some_and(|id| corner::open_clicked(id, window, cx)) {
+        window::open(picked, window, cx);
+    }
 }
 
 /// The assistants as last read: none until they have been.

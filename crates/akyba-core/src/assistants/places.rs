@@ -132,6 +132,13 @@ pub fn place(all: &[Stands], window: Rect, seats: &[[f32; 2]], side: f32, taken:
             }
         }
     }
+    // What needs you stands anyway, wherever it fits.
+    for index in (0..all.len()).filter(|index| all[*index].first) {
+        if places[index].is_none() {
+            let at = beside_others([window.right(), window.bottom()], window, side, &stood(&places));
+            places[index] = Some(Place { at, seat: None });
+        }
+    }
     if places.iter().all(Option::is_none)
         && let Some(first) = places.first_mut()
     {
@@ -180,57 +187,111 @@ fn round(one: Rect, [width, height]: [f32; 2], inside: Rect, gap: f32) -> Vec<Re
         .to_vec()
 }
 
-/// How many bubbles high one may stand over its assistant, past its neighbours'.
+/// How many neighbours' bubbles one may stand over, still by its assistant.
 const HIGHER: usize = 2;
+/// How far over its assistant that may be, in points: two bubbles of three lines. Further off it would
+/// look like somebody else's.
+const FURTHEST: f32 = 200.;
 
-/// Where the bubble of the assistant at `one` goes: by it, or a little higher over it when others'
-/// bubbles are in the way; clear of what's `taken` (the others, their bubbles and chats) and of the
-/// message boxes (`feet`). `None` while there's no such place: its picture says it has something.
+/// Where the bubble of the assistant at `one` goes: by it, or over its neighbours' bubbles, centred on
+/// it, when those are in the way; clear of what's `taken` (the others, their bubbles and chats) and of
+/// the message boxes (`feet`).
 fn bubble(one: Rect, size: [f32; 2], inside: Rect, taken: &[Rect], feet: &[Rect], gap: f32) -> Option<Rect> {
-    let mut wanted = round(one, size, inside, gap);
-    let mut higher = wanted[0];
-    for _ in 0..HIGHER {
-        higher.top -= size[1] + gap;
-        wanted.push(higher);
-    }
     // As far from what's beside it as from its own assistant.
-    let apart = |at: &Rect| {
-        let around = Rect::at([at.left - gap, at.top - gap], [at.width + 2. * gap, at.height + 2. * gap]);
-        around.free_of(taken)
-    };
-    wanted.into_iter().find(|at| inside.holds(at) && at.free_of(feet) && apart(at))
+    let around = |at: &Rect| Rect::at([at.left - gap, at.top - gap], [at.width + 2. * gap, at.height + 2. * gap]);
+    let mut wanted = round(one, size, inside, gap);
+    let centred = one.left + (one.width - size[0]) / 2.;
+    let mut higher = Rect { left: centred.min(inside.right() - size[0]).max(inside.left), ..wanted[0] };
+    for _ in 0..HIGHER {
+        let in_the_way = taken.iter().filter(|other| around(&higher).overlaps(other)).map(|other| other.top);
+        higher.top = in_the_way.fold(higher.top, |top, other| top.min(other - gap - size[1]));
+        if one.top - higher.bottom() <= FURTHEST {
+            wanted.push(higher);
+        }
+    }
+    wanted.into_iter().find(|at| inside.holds(at) && at.free_of(feet) && around(at).free_of(taken))
 }
 
-/// Where the bubbles go of the assistants at `ones`, each with what orders them by what matters most.
-/// In the order they stand, each right by its own; when that leaves one without a place, what matters
-/// most is placed first and the others wait.
-#[must_use]
-pub fn bubbles<Matters: Ord + Copy>(
-    ones: &[(Rect, Matters)],
+/// The place nearest `one` for a bubble that can't wait: over a pane, clear of the message boxes and of
+/// the pane you type in (`typing`) while there's such a place, over another's bubble only when nothing
+/// else is left.
+fn anywhere(
+    one: Rect,
     size: [f32; 2],
     inside: Rect,
     taken: &[Rect],
     feet: &[Rect],
+    typing: Option<Rect>,
+    gap: f32,
+) -> Rect {
+    let over = inside.keep(round(one, size, inside, gap)[0]);
+    let far = |at: &Rect| {
+        let across = at.left + at.width / 2. - one.left - one.width / 2.;
+        across.hypot(at.top + at.height / 2. - one.top - one.height / 2.)
+    };
+    let boxes: Vec<Rect> = taken.iter().chain(feet).copied().collect();
+    let all: Vec<Rect> = boxes.iter().copied().chain(typing).collect();
+    for clear_of in [all.as_slice(), boxes.as_slice(), feet] {
+        // The nearest one lies against the edges of what's in its way.
+        let lefts = clear_of.iter().flat_map(|other| [other.left - gap - size[0], other.right() + gap]);
+        let lefts: Vec<f32> = lefts.chain([over.left]).collect();
+        let tops = clear_of.iter().flat_map(|other| [other.top - gap - size[1], other.bottom() + gap]);
+        let tops: Vec<f32> = tops.chain([over.top]).collect();
+        let nearest = lefts
+            .iter()
+            .flat_map(|left| tops.iter().map(|top| Rect::at([*left, *top], size)))
+            .filter(|at| inside.holds(at) && at.free_of(clear_of))
+            .min_by(|at, other| far(at).total_cmp(&far(other)));
+        if let Some(at) = nearest {
+            return at;
+        }
+    }
+    over
+}
+
+/// A bubble to place.
+#[derive(Debug, Clone, Copy)]
+pub struct Speaks<Matters> {
+    /// Where its assistant stands.
+    pub one: Rect,
+    pub size: [f32; 2],
+    /// Orders the bubbles, what matters most first.
+    pub matters: Matters,
+    /// It shows whatever is in the way: something held for a yes, or urgent.
+    pub always: bool,
+}
+
+/// Where the bubbles go. In the order their assistants stand, each right by its own; when that leaves
+/// one without a place, what matters most is placed first, what can't wait then goes over a pane
+/// ([`anywhere`]), and the others wait (`None`): their pictures say they have something.
+#[must_use]
+pub fn bubbles<Matters: Ord + Copy>(
+    all: &[Speaks<Matters>],
+    inside: Rect,
+    taken: &[Rect],
+    feet: &[Rect],
+    typing: Option<Rect>,
     gap: f32,
 ) -> Vec<Option<Rect>> {
-    let placed = |order: &[usize]| {
+    let placed = |order: &[usize], over_panes: bool| {
         let mut taken = taken.to_vec();
-        let mut at = vec![None; ones.len()];
+        let mut places = vec![None; all.len()];
         for &index in order {
-            let one = ones[index].0;
+            let Speaks { one, size, always, .. } = all[index];
             let others: Vec<Rect> = taken.iter().copied().filter(|other| *other != one).collect();
-            at[index] = bubble(one, size, inside, &others, feet, gap);
-            taken.extend(at[index]);
+            places[index] = bubble(one, size, inside, &others, feet, gap)
+                .or_else(|| (always && over_panes).then(|| anywhere(one, size, inside, &taken, feet, typing, gap)));
+            taken.extend(places[index]);
         }
-        at
+        places
     };
-    let mut order: Vec<usize> = (0..ones.len()).collect();
-    let standing = placed(&order);
+    let mut order: Vec<usize> = (0..all.len()).collect();
+    let standing = placed(&order, false);
     if standing.iter().all(Option::is_some) {
         return standing;
     }
-    order.sort_by_key(|index| ones[*index].1);
-    placed(&order)
+    order.sort_by_key(|index| (!all[*index].always, all[*index].matters));
+    placed(&order, true)
 }
 
 /// Where the chat of the assistant at `one` opens, `size` big, or shorter down to `least` high where that
@@ -334,8 +395,15 @@ mod tests {
         let needs_you = Stands { first: true, ..waits };
         let places = place(&[waits, needs_you], WINDOW, &room_for_one, SIDE, &[]);
         assert_eq!(places, [None, Some(Place { at: [0., 0.], seat: Some(0) })]);
+        let places = place(&[needs_you, needs_you], WINDOW, &room_for_one, SIDE, &[]);
+        let stood: Vec<Rect> = places.iter().flatten().map(|place| square(place.at)).collect();
+        assert!(stood.len() == 2 && no_two_overlap(&stood), "both that need you stand: {places:?}");
         let places = place(&[waits, waits], Rect { width: 300., height: 200., ..WINDOW }, &[], SIDE, &[]);
         assert_eq!(places, [Some(Place { at: [188., 88.], seat: None }), None]);
+    }
+
+    fn speaks(one: Rect, matters: u8, always: bool) -> Speaks<u8> {
+        Speaks { one, size: [236., 76.], matters, always }
     }
 
     #[test]
@@ -343,11 +411,8 @@ mod tests {
         let ones = [square([140., 100.]), square([20., 100.])];
         let tight = Rect { left: 0., top: 0., width: 260., height: 220. };
         let shown = |first: u8, second: u8| {
-            let ones = [(ones[0], first), (ones[1], second)];
-            bubbles(&ones, [236., 76.], tight, &[ones[0].0, ones[1].0], &[], 4.)
-                .iter()
-                .map(Option::is_some)
-                .collect::<Vec<_>>()
+            let all = [speaks(ones[0], first, false), speaks(ones[1], second, false)];
+            bubbles(&all, tight, &ones, &[], None, 4.).iter().map(Option::is_some).collect::<Vec<_>>()
         };
         assert_eq!(shown(0, 1), [true, false]);
         assert_eq!(shown(1, 0), [false, true]);
@@ -357,10 +422,55 @@ mod tests {
     fn with_room_for_all_the_bubbles_stand_by_their_own_whatever_matters_most() {
         let ones = [square([1300., 700.]), square([1180., 700.])];
         let placed = |matters: [u8; 2]| {
-            bubbles(&[(ones[0], matters[0]), (ones[1], matters[1])], [236., 76.], INSIDE, &ones, &[], 4.)
+            let all = [speaks(ones[0], matters[0], true), speaks(ones[1], matters[1], true)];
+            bubbles(&all, INSIDE, &ones, &[], None, 4.)
         };
         assert!(placed([0, 1]).iter().all(Option::is_some));
         assert_eq!(placed([0, 1]), placed([1, 0]));
+    }
+
+    #[test]
+    fn what_cannot_wait_goes_over_a_pane_but_not_the_one_you_type_in() {
+        // Two rows of two panes, three assistants in the lower right one, which you type in.
+        let pane = |left, top| Rect { left, top, width: 794., height: 458. };
+        let panes = [pane(4., 40.), pane(802., 40.), pane(4., 502.), pane(802., 502.)];
+        let feet = panes.map(|pane| Rect { top: pane.bottom() - 96., height: 96., ..pane });
+        let typing = panes[3];
+        let ones = [1476., 1356., 1236.].map(|left| square([left, 560.]));
+        let taken: Vec<Rect> = ones.to_vec();
+        let all = |always| ones.map(|one| speaks(one, 0, always));
+        let waits = bubbles(&all(false), INSIDE, &taken, &feet, Some(typing), 4.);
+        assert!(waits.iter().any(Option::is_none), "the setup has no clear place for all: {waits:?}");
+
+        let placed = bubbles(&all(true), INSIDE, &taken, &feet, Some(typing), 4.);
+        let shown: Vec<Rect> = placed.iter().flatten().copied().collect();
+        assert_eq!(shown.len(), 3, "each has its bubble");
+        assert!(shown.iter().all(|at| INSIDE.holds(at) && at.free_of(&feet) && at.free_of(&ones)), "{shown:?}");
+        assert!(no_two_overlap(&shown), "{shown:?}");
+        for (at, clear) in placed.iter().zip(&waits) {
+            assert!(clear.is_some() || at.is_some_and(|at| at.free_of(&[typing])), "{at:?} is over the pane typed in");
+        }
+        // The only pane there is: over it, never over its message box.
+        let whole = Rect { left: 4., top: 40., width: 1592., height: 920. };
+        let blocked = Rect { left: 1100., top: 300., width: 492., height: 440. };
+        let one = square([1476., 744.]);
+        let at =
+            bubbles(&[speaks(one, 0, true)], INSIDE, &[one, blocked, square([1356., 744.])], &FEET, Some(whole), 4.);
+        assert!(at[0].is_some_and(|at| at.free_of(&FEET) && at.free_of(&[one, blocked])), "{at:?}");
+    }
+
+    #[test]
+    fn a_bubble_over_its_neighbours_is_centred_on_its_own() {
+        let ones = [1476., 1356., 1236.].map(|left| square([left, 744.]));
+        let placed = bubbles(&ones.map(|one| speaks(one, 0, false)), INSIDE, &ones, &FEET, None, 4.);
+        let middle = placed[1].expect("a place");
+        assert_eq!(middle.left + middle.width / 2., ones[1].left + SIDE / 2.);
+        let beside = placed[0].expect("a place");
+        assert_eq!(middle.bottom() + 4., beside.top, "right over its neighbour's, no further");
+        // Not over a chat as tall as this one: there it would be nobody's.
+        let mut taken = ones.to_vec();
+        taken.push(Rect { left: 1100., top: 300., width: 492., height: 440. });
+        assert_eq!(bubbles(&[speaks(ones[1], 0, false)], INSIDE, &taken, &FEET, None, 4.), [None]);
     }
 
     #[test]
