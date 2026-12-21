@@ -171,12 +171,15 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   linked Mac, it takes everything it knows along), its digest (days, every hour to once a day,
   from and until when), a daily status, and quiet hours, in which only urgent news comes, or none.
   Connections: the MCP servers its agent has, from its setup, its plugins and its account, signed in
-  as they are for a pane; one that isn't says to sign in to it in the agent. Each is off until you
-  switch it on. A click opens its tools in two groups that fold, Reads and Changes things, each with
-  one dropdown for all of it ("Mixed" when they differ) and one per tool: Allow, Ask first or Off. A
+  as they are for a pane; one that isn't says how to sign in to it in the agent, and Add another how
+  the agent gets more: its plugins or connectors. Only that agent's are listed, those that are on
+  first; on another agent the assistant has that one's, and what you set is there when it comes back.
+  Each is off until you switch it on. A click unfolds it to its tools in two groups that fold, Reads
+  and Changes things, each with one dropdown for all of it ("Mixed" when they differ) and one per
+  tool: Allow, Ask first or Off. A
   tool that only reads starts at Allow, any other at Ask first, and one the server adds later at Ask
   first, marked New. A tool unfolds to what it's for, its exact name and what it takes; more than
-  ten have a search, and the server's ⋯ resets them. What it watches: a tool that only reads, looked
+  ten have a search, and Reset to defaults puts them all back. What it watches: a tool that only reads, looked
   at every 5 to 60 minutes without a model, or every 15 minutes to 2 hours where each look takes a
   small one, which says about how many tokens that is a day. A
   new one starts from one of twelve personas (Yin, Spool, Ping, Cache, Tab, Socket, Byte, Relay,

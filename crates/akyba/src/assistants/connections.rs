@@ -1,6 +1,6 @@
-//! An assistant's Connections: the MCP servers its agent has, each on or off for it; opened, what each
-//! of a server's tools may do, in two groups that fold (those that only read, and those that change
-//! things); and what it watches through them. The same for Claude Code, Codex and Antigravity: the
+//! An assistant's Connections: the MCP servers its agent has, a row each, on or off for it; a row
+//! unfolds in place to what the server's tools may do, in two groups that fold (those that only read,
+//! and those that change things); then what it watches through them. The same for Claude Code, Codex and Antigravity: the
 //! servers are the agent's own, signed in to there, and only what an agent can't say is left out.
 
 use std::collections::HashSet;
@@ -12,20 +12,18 @@ use akyba_core::assistants::reach::Look;
 use akyba_core::assistants::servers::{self, Input, Origin, State};
 use akyba_core::assistants::service::{Connection, Service};
 use akyba_core::assistants::{Assistant, Source, watch};
-use akyba_design::{color, icon, space, text};
+use akyba_design::{color, icon, size, space, text};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
-    Action, AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
-    actions, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::window::{leak, slab_owned};
 use crate::chrome;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
-
-actions!(assistant_connections, [ResetTools]);
 
 /// How many tools a server has before they get a search.
 const SEARCHED: usize = 10;
@@ -57,12 +55,12 @@ pub struct Connections {
     /// They're being asked for anew.
     asking: bool,
     problem: Option<String>,
-    /// The server whose permissions are open, and whether its ⋯ is.
+    /// The server that's unfolded, one at a time.
     opened: Option<String>,
-    menu: bool,
     /// What its tools are for is being found out.
     describing: bool,
-    folded: HashSet<Group>,
+    /// The groups and the tools unfolded in it.
+    groups: HashSet<Group>,
     unfolded: HashSet<String>,
     search: Entity<InputState>,
     new_source: NewSource,
@@ -88,11 +86,9 @@ impl Connections {
             asking: false,
             problem: None,
             opened: None,
-            menu: false,
             describing: false,
-            folded: HashSet::new(),
-            // A spike opens on a server and a tool of its choice.
-            unfolded: std::env::var("AKYBA_ASSISTANT_TOOL").into_iter().collect(),
+            groups: HashSet::new(),
+            unfolded: HashSet::new(),
             search,
             new_source: NewSource::default(),
             source_label,
@@ -102,7 +98,12 @@ impl Connections {
         };
         this.ask_again(cx);
         if let Ok(server) = std::env::var("AKYBA_ASSISTANT_SERVER") {
+            // A spike opens on a server, and on a tool of it with both groups unfolded.
             this.open(server, cx);
+            if let Ok(tool) = std::env::var("AKYBA_ASSISTANT_TOOL") {
+                this.groups.extend([Group::Reads, Group::Changes]);
+                this.unfolded.insert(tool);
+            }
         }
         this
     }
@@ -170,11 +171,11 @@ impl Connections {
         .detach();
     }
 
-    /// Opens a server's permissions, and finds out what its tools are for when that isn't known.
+    /// Unfolds a server, and finds out what its tools are for when that isn't known.
     fn open(&mut self, server: String, cx: &mut Context<Self>) {
         let told = super::describe(&self.assistant, &server, cx);
         self.opened = Some(server);
-        (self.menu, self.describing, self.problem) = (false, true, None);
+        (self.describing, self.problem) = (true, None);
         self.listening = Some(cx.spawn(async move |this, cx| {
             while told.recv().await.is_ok() {
                 let _ = this.update(cx, |this, cx| this.load(Look::Known, cx));
@@ -187,10 +188,16 @@ impl Connections {
         cx.notify();
     }
 
-    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        (self.opened, self.menu, self.listening) = (None, false, None);
+    /// Unfolds a server's row, folding the one that was, or folds it.
+    fn toggle(&mut self, server: String, window: &mut Window, cx: &mut Context<Self>) {
+        let was_open = self.opened.as_ref() == Some(&server);
+        (self.opened, self.listening) = (None, None);
+        self.groups.clear();
         self.unfolded.clear();
         self.search.update(cx, |field, cx| field.set_value("", window, cx));
+        if !was_open {
+            self.open(server, cx);
+        }
         cx.notify();
     }
 
@@ -198,7 +205,7 @@ impl Connections {
         self.servers.as_ref().and_then(|servers| servers.as_ref().ok()).map_or(&[], Vec::as_slice)
     }
 
-    /// Every server its agent has, each on or off; a click opens its permissions.
+    /// Every server its agent has, each on or off; a click unfolds it.
     fn render_servers(&self, agent: Agent, cx: &mut Context<Self>) -> gpui_kit::Div {
         let again = chrome::icon_button("assistant-servers-again", "refresh-cw", true)
             .tooltip(chrome::tip("Look again"))
@@ -219,7 +226,7 @@ impl Connections {
                     servers
                         .iter()
                         .enumerate()
-                        .map(|(index, server)| Self::render_server(index, server, agent, cx))
+                        .map(|(index, server)| self.render_server(index, server, agent, cx))
                         .collect::<Vec<_>>(),
                 )
                 // A service it hasn't: its agent's own way to add it, as for a pane.
@@ -231,10 +238,21 @@ impl Connections {
         }
     }
 
-    fn render_server(index: usize, server: &Connection, agent: Agent, cx: &mut Context<Self>) -> AnyElement {
+    fn render_server(&self, index: usize, server: &Connection, agent: Agent, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.opened.as_ref() == Some(&server.key);
         let new = server.tools.iter().filter(|tool| tool.is_new).count();
         let tag = (server.given && new > 0).then(|| SharedString::from(format!("{new} new")));
         let key = server.key.clone();
+        // Broken is said in red only of one the assistant is to use.
+        let broken = server.given && (server.gone || server.state != State::Ready);
+        let line = if broken {
+            chrome::problem_line(state_words(server, agent))
+                .text_scale(text::META)
+                .line_height(px(text::META.line_height))
+                .into_any_element()
+        } else {
+            quiet_line(state_words(server, agent)).into_any_element()
+        };
         let words = div()
             .id(("assistant-server", index))
             .flex()
@@ -243,15 +261,24 @@ impl Connections {
             .items_center()
             .gap(len(space::SPACE_3))
             .cursor_pointer()
-            .child(chrome::fold_chevron(false))
-            .child(titled(server.name.clone(), tag, Some(state_words(server, agent))))
-            .on_click(cx.listener(move |this, _, _, cx| this.open(key.clone(), cx)));
-        chrome::slab(false)
+            .child(chrome::fold_chevron(open))
+            .child(titled(server.name.clone(), tag, Some(line)))
+            .on_click(cx.listener(move |this, _, window, cx| this.toggle(key.clone(), window, cx)));
+        // As tall in an unfolded server as in a folded one, so its name stays where it was.
+        let row = div()
             .flex()
             .items_center()
-            .gap(len(space::SPACE_6))
+            .min_h(px(size::SETTING_ROW - 2. * space::SPACE_3))
+            .gap(len(space::SPACE_3))
             .child(words)
-            .child(Self::render_switch(server, cx))
+            .child(Self::render_switch(server, cx));
+        chrome::slab(false)
+            .flex()
+            .flex_col()
+            .justify_center()
+            .gap(len(space::SPACE_3))
+            .child(row)
+            .when(open, |slab| slab.child(self.render_permissions(server, agent, cx)))
             .into_any_element()
     }
 
@@ -264,110 +291,62 @@ impl Connections {
         })
     }
 
-    /// A server's permissions: its groups of tools, each tool with what it may do.
+    /// What an unfolded server's tools may do, under its row: a search when there are many, and the two
+    /// groups, folded until they're opened or searched.
     fn render_permissions(&self, server: &Connection, agent: Agent, cx: &mut Context<Self>) -> gpui_kit::Div {
         let typed = self.search.read(cx).value().trim().to_lowercase();
         let found = |tool: &&ToolRow| {
-            typed.is_empty()
-                || [&tool.name, &tool.label, &tool.description]
-                    .iter()
-                    .any(|words| words.to_lowercase().contains(&typed))
+            [&tool.name, &tool.label, &tool.description].iter().any(|words| words.to_lowercase().contains(&typed))
         };
-        let (reads, changes): (Vec<&ToolRow>, Vec<&ToolRow>) = server.tools.iter().partition(|tool| tool.reads);
-        let mut rows =
-            div().flex().flex_col().gap(len(space::SPACE_1)).child(self.render_server_header(server, agent, cx));
-        if server.gone || server.state != State::Ready {
-            rows = rows.child(chrome::slab(false).child(chrome::problem(state_words(server, agent))));
-        }
-        if server.tools.is_empty() && !server.gone && server.state == State::Ready {
-            rows = rows.child(quiet_slab("It has no tools.".to_owned()));
+        // Under the name's words, past the chevron.
+        let mut rows = div().flex().flex_col().gap(len(space::SPACE_1)).pl(len(icon::SM + space::SPACE_3));
+        if server.tools.is_empty() {
+            let known = server.state == State::Ready && !server.gone;
+            return rows.child(quiet_line(if known { "It has no tools." } else { "Its tools aren't known yet." }));
         }
         if self.describing && server.tools.iter().any(|tool| tool.description.is_empty()) {
-            rows = rows.child(quiet_slab("Finding out what its tools are for…".to_owned()));
+            rows = rows.child(quiet_line("Finding out what its tools are for…"));
         }
         if server.tools.len() > SEARCHED {
             rows = rows.child(chrome::search_field(&self.search));
         }
+        let (reads, changes): (Vec<&ToolRow>, Vec<&ToolRow>) = server.tools.iter().partition(|tool| tool.reads);
         let guessed: Vec<&ToolRow> = server.tools.iter().filter(|tool| tool.may_read).collect();
         if reads.is_empty() && !guessed.is_empty() {
             rows = rows.child(Self::render_guess(server, &guessed, cx));
         }
+        let mut any = false;
         for (group, tools) in [(Group::Reads, reads), (Group::Changes, changes)] {
-            if tools.is_empty() {
-                continue;
-            }
-            rows = rows.child(self.render_group(server, group, &tools, cx));
-            if self.folded.contains(&group) {
-                continue;
-            }
-            let shown: Vec<&ToolRow> = tools.into_iter().filter(found).collect();
+            let shown: Vec<&ToolRow> = tools.iter().copied().filter(found).collect();
             if shown.is_empty() {
-                rows = rows.child(quiet_slab("No tool matches.".to_owned()));
+                continue;
             }
-            rows = rows.children(shown.into_iter().map(|tool| self.render_tool(server, tool, agent, cx)));
+            any = true;
+            // A search shows what it finds, folded or not.
+            let open = !typed.is_empty() || self.groups.contains(&group);
+            rows = rows.child(Self::render_group(server, group, open, &tools, cx));
+            if open {
+                rows = rows.children(shown.into_iter().map(|tool| self.render_tool(server, tool, agent, cx)));
+            }
         }
-        rows
+        if !any {
+            rows = rows.child(quiet_line("No tool matches."));
+        }
+        let key = server.key.clone();
+        let reset = chrome::button("assistant-tools-reset", "Reset to defaults", false).on_click(cx.listener(
+            move |this, _, _, cx| {
+                let key = key.clone();
+                this.change(move |service, id| service.reset(id, &key), cx);
+            },
+        ));
+        rows.child(div().flex().pt(len(space::SPACE_2)).child(reset))
     }
 
-    /// Back to every server, this one's name, its ⋯ and its switch.
-    fn render_server_header(&self, server: &Connection, agent: Agent, cx: &mut Context<Self>) -> AnyElement {
-        let back = chrome::icon_button("assistant-server-back", "chevron-left", true)
-            .tooltip(chrome::tip("All servers"))
-            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
-        let (picked, dismissed, key) = (cx.weak_entity(), cx.weak_entity(), server.key.clone());
-        let menu = self.menu.then(|| {
-            let items: Vec<crate::shell::menu::Item> =
-                vec![Some(("rotate-ccw", "Reset to defaults", Box::new(ResetTools)))];
-            crate::shell::menu::render(
-                "assistant-server-menu-lines",
-                None,
-                Vec::new(),
-                items,
-                move |_: Box<dyn Action>, _, cx| {
-                    let key = key.clone();
-                    let _ = picked.update(cx, |this, cx| {
-                        this.menu = false;
-                        this.change(move |service, id| service.reset(id, &key), cx);
-                    });
-                },
-                move |_, cx| {
-                    let _ = dismissed.update(cx, |this, cx| {
-                        this.menu = false;
-                        cx.notify();
-                    });
-                },
-                cx,
-            )
-        });
-        let more = div()
-            .relative()
-            .flex_none()
-            .child(
-                chrome::icon_button("assistant-server-menu", "ellipsis", true)
-                    .tooltip(chrome::tip("Reset its tools"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.menu = !this.menu;
-                        cx.notify();
-                    })),
-            )
-            .children(menu);
-        let ready = server.state == State::Ready && !server.gone;
-        chrome::slab(false)
-            .flex()
-            .items_center()
-            .gap(len(space::SPACE_3))
-            .child(back)
-            .child(titled(server.name.clone(), None, ready.then(|| state_words(server, agent))))
-            .children((!server.gone).then_some(more))
-            .child(Self::render_switch(server, cx))
-            .into_any_element()
-    }
-
-    /// A group's heading, which folds it, and what all its tools may do at once.
+    /// A group's heading, which unfolds it, and what all its tools may do at once.
     fn render_group(
-        &self,
         server: &Connection,
         group: Group,
+        open: bool,
         tools: &[&ToolRow],
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -375,29 +354,20 @@ impl Connections {
             Group::Reads => ("assistant-tools-reads", "Reads"),
             Group::Changes => ("assistant-tools-changes", "Changes things"),
         };
-        let header = chrome::section_header(
-            id,
-            !self.folded.contains(&group),
-            title,
-            theme::color(color::INK),
-            Some(tools.len()),
-        )
-        .pl_0()
-        .flex_1()
-        .on_click(cx.listener(move |this, _, _, cx| {
-            if !this.folded.remove(&group) {
-                this.folded.insert(group);
-            }
-            cx.notify();
-        }));
+        let header = chrome::section_header(id, open, title, theme::color(color::INK), Some(tools.len()))
+            .pl_0()
+            .flex_1()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.groups.remove(&group) {
+                    this.groups.insert(group);
+                }
+                cx.notify();
+            }));
         let names: Vec<String> = tools.iter().map(|tool| tool.name.clone()).collect();
         let leave = policy::group_leave(tools.iter().copied());
-        // The dropdown stands over the tools' own.
         div()
             .flex()
             .items_center()
-            .pt(len(space::SPACE_3))
-            .pr(len(space::SPACE_4))
             .child(header)
             .child(Self::render_leave(format!("{id}-leave"), server.key.clone(), names, leave, cx))
             .into_any_element()
@@ -441,7 +411,14 @@ impl Connections {
             },
         ));
         let detail = format!("By their names, these might: {}.", labels.join(", "));
-        slab_owned("Akyba can't tell which tools only read".to_owned(), Some(detail), confirm.into_any_element())
+        div()
+            .flex()
+            .items_center()
+            .gap(len(space::SPACE_6))
+            .py(len(space::SPACE_2))
+            .child(titled("Akyba can't tell which tools only read".to_owned(), None, Some(quiet_line(detail))))
+            .child(confirm)
+            .into_any_element()
     }
 
     /// A tool: its name and what it's for on a line, and what it may do. Unfolded, all of what it says
@@ -462,7 +439,7 @@ impl Connections {
             .child(titled(
                 tool.label.clone(),
                 tool.is_new.then(|| SharedString::from("New")),
-                (!open && !line.is_empty()).then_some(line),
+                (!open && !line.is_empty()).then(|| quiet_line(line)),
             ))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.unfolded.remove(&name) {
@@ -477,12 +454,14 @@ impl Connections {
             Some(tool.leave),
             cx,
         );
-        chrome::slab(false)
+        div()
             .flex()
             .flex_col()
             .gap(len(space::SPACE_3))
+            .py(len(space::SPACE_2))
+            .pl(len(icon::SM + space::SPACE_2))
             .child(div().flex().items_center().gap(len(space::SPACE_6)).child(words).child(leave))
-            .when(open, |slab| slab.child(tool_details(tool, agent)))
+            .when(open, |row| row.child(tool_details(tool, agent)))
             .into_any_element()
     }
 
@@ -496,10 +475,12 @@ impl Connections {
         for (index, source) in assistant.sources.iter().enumerate() {
             let id = source.id.clone();
             let server = self.known().iter().find(|server| server.key == source.server);
-            let name = server.map_or_else(|| held::spoken(&source.server), |server| server.name.clone());
+            let name = server.map_or_else(|| servers::title(&source.server), |server| server.name.clone());
             let model = server.is_some_and(|server| server.takes_a_model);
             let every = if model { source.every_minutes.max(watch::FLOOR_WITH_MODEL) } else { source.every_minutes };
-            let mut detail = format!("{name} · {} · every {every} minutes", held::spoken(&source.tool));
+            let tool = server.and_then(|server| server.tools.iter().find(|tool| tool.name == source.tool));
+            let tool = tool.map_or_else(|| held::spoken(&source.tool), |tool| tool.label.clone());
+            let mut detail = format!("{name} · {tool} · every {every} minutes");
             if model {
                 detail.push_str(" · ");
                 detail.push_str(&cost_words(every));
@@ -607,7 +588,7 @@ impl Connections {
             .flex()
             .flex_col()
             .gap(len(space::SPACE_3))
-            .child(titled("Add a source".to_owned(), None, Some(detail)))
+            .child(titled("Add a source".to_owned(), None, Some(quiet_line(detail))))
             .child(fields)
             .into_any_element()
     }
@@ -635,16 +616,12 @@ impl Render for Connections {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(assistant) = self.settings(cx) else { return div().into_any_element() };
         let agent = assistant.engine.agent;
-        let opened = self.opened.as_ref().and_then(|key| self.known().iter().find(|server| server.key == *key));
-        let page = match opened {
-            Some(server) => self.render_permissions(server, agent, cx),
-            None => div()
-                .flex()
-                .flex_col()
-                .gap(len(space::SPACE_1))
-                .child(self.render_servers(agent, cx))
-                .child(self.render_sources(&assistant, cx)),
-        };
+        let page = div()
+            .flex()
+            .flex_col()
+            .gap(len(space::SPACE_1))
+            .child(self.render_servers(agent, cx))
+            .child(self.render_sources(&assistant, cx));
         div()
             .flex()
             .flex_col()
@@ -657,13 +634,12 @@ impl Render for Connections {
 
 /// How a server is, in a line: where it's from and its tools, or what's wrong and where to put it right.
 fn state_words(server: &Connection, agent: Agent) -> String {
-    let how = servers::how_to_sign_in(agent, &server.name);
     let agent = agent.name();
     if server.gone {
         return format!("{agent} no longer has it.");
     }
     match server.state {
-        State::SignIn => how,
+        State::SignIn => server.how_to_sign_in.clone(),
         State::Offline => format!("Not answering in {agent}."),
         State::Ready => {
             let from = match server.origin {
@@ -684,7 +660,7 @@ fn cost_words(every: u32) -> String {
 }
 
 /// A setting's name with a tag after it, over a line cut where there's no room.
-fn titled(name: String, tag: Option<SharedString>, line: Option<String>) -> gpui_kit::Div {
+fn titled(name: String, tag: Option<SharedString>, line: Option<impl IntoElement>) -> gpui_kit::Div {
     chrome::slab_words()
         .child(
             chrome::name_with_tag(name, tag)
@@ -692,14 +668,17 @@ fn titled(name: String, tag: Option<SharedString>, line: Option<String>) -> gpui
                 .line_height(px(text::LABEL.line_height))
                 .font_weight(theme::name_weight()),
         )
-        .children(line.map(|line| {
-            div()
-                .text_scale(text::META)
-                .line_height(px(text::META.line_height))
-                .text_color(theme::color(color::INK_MUTED))
-                .truncate()
-                .child(line)
-        }))
+        .children(line)
+}
+
+/// A line of plain words, quieter than a name, cut where there's no room.
+fn quiet_line(words: impl Into<SharedString>) -> gpui_kit::Div {
+    div()
+        .text_scale(text::META)
+        .line_height(px(text::META.line_height))
+        .text_color(theme::color(color::INK_MUTED))
+        .truncate()
+        .child(words.into())
 }
 
 fn quiet_slab(words: String) -> gpui_kit::Div {
