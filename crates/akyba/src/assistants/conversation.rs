@@ -277,7 +277,7 @@ impl Conversation {
         let id = message.id;
         match shape::shape(message) {
             Shape::You(words) => you_said(&words, None),
-            Shape::Answer(words) => markdown(format!("assistant-{id}"), words),
+            Shape::Answer(words) => answer(id, &words),
             Shape::Note(words) => quiet(div().child(words)).into_any_element(),
             Shape::Digest { text, muted } => {
                 let kept = (muted > 0).then(|| {
@@ -293,7 +293,7 @@ impl Conversation {
                     .flex_col()
                     .gap(len(space::SPACE_2))
                     .child(heading("inbox", "Digest", message.at))
-                    .child(markdown(format!("assistant-{id}"), text))
+                    .child(answer(id, &text))
                     .children(kept)
                     .into_any_element()
             }
@@ -484,6 +484,24 @@ fn card_body(body: String, code: bool) -> AnyElement {
         .text_color(theme::color(color::INK_BODY))
         .child(body)
         .into_any_element()
+}
+
+/// Its answer: heading lines drawn as names are, at most 450, and the Markdown between them with
+/// its bold taken out (`shape::blocks`), so nothing in it is heavier than a name.
+fn answer(id: u64, words: &str) -> AnyElement {
+    let mut column = div().flex().flex_col().gap(len(space::SPACE_3));
+    for (index, block) in shape::blocks(words).into_iter().enumerate() {
+        column = column.child(match block {
+            shape::Block::Heading(words) => div()
+                .text_scale(text::BODY)
+                .font_weight(theme::name_weight())
+                .text_color(theme::color(color::INK))
+                .child(words)
+                .into_any_element(),
+            shape::Block::Text(words) => markdown(format!("assistant-{id}-{index}"), words),
+        });
+    }
+    column.into_any_element()
 }
 
 fn quiet(element: gpui_kit::Div) -> gpui_kit::Div {

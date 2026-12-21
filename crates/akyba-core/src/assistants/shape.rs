@@ -132,6 +132,79 @@ fn arguments_text(arguments: &Value) -> String {
     }
 }
 
+/// A part of an answer as it's drawn: a heading line, or Markdown text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Block {
+    /// A line that heads what follows (`# Mail`, or `**Mail**` alone on its line): drawn as a
+    /// name is, never heavier.
+    Heading(String),
+    /// Markdown, with its strong marks taken out: Akyba draws nothing heavier than a name, and
+    /// Markdown's bold is heavier.
+    Text(String),
+}
+
+/// An answer's Markdown in the parts it's drawn in: its heading lines on their own, and the text
+/// between them with `**` and `__` taken out, except in code.
+#[must_use]
+pub fn blocks(markdown: &str) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let mut text: Vec<String> = Vec::new();
+    let mut fenced = false;
+    let flush = |text: &mut Vec<String>, blocks: &mut Vec<Block>| {
+        let joined = text.join("\n");
+        if !joined.trim().is_empty() {
+            blocks.push(Block::Text(joined.trim_matches('\n').to_owned()));
+        }
+        text.clear();
+    };
+    for line in markdown.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
+            fenced = !fenced;
+            text.push(line.to_owned());
+            continue;
+        }
+        if fenced {
+            text.push(line.to_owned());
+            continue;
+        }
+        if let Some(heading) = heading_line(trimmed) {
+            flush(&mut text, &mut blocks);
+            blocks.push(Block::Heading(heading));
+            continue;
+        }
+        text.push(unstrong(line));
+    }
+    flush(&mut text, &mut blocks);
+    blocks
+}
+
+/// The words of a heading line: `# Words` to `###### Words`, or a line that is all strong.
+fn heading_line(line: &str) -> Option<String> {
+    let hashes = line.chars().take_while(|letter| *letter == '#').count();
+    if (1..=6).contains(&hashes) && line[hashes..].starts_with(' ') {
+        return Some(unstrong(line[hashes..].trim()));
+    }
+    for mark in ["**", "__"] {
+        let inner = line
+            .strip_prefix(mark)
+            .and_then(|rest| rest.strip_suffix(mark).or_else(|| rest.strip_suffix(&format!("{mark}:"))));
+        if let Some(inner) = inner.filter(|inner| !inner.is_empty() && !inner.contains(mark)) {
+            return Some(inner.trim().to_owned());
+        }
+    }
+    None
+}
+
+/// A line with its strong marks taken out, outside inline code.
+fn unstrong(line: &str) -> String {
+    line.split('`')
+        .enumerate()
+        .map(|(index, part)| if index % 2 == 1 { part.to_owned() } else { part.replace("**", "").replace("__", "") })
+        .collect::<Vec<_>>()
+        .join("`")
+}
+
 /// When a message came, as its heading says it: the time today, the day and time this week, the
 /// date before that; `zone` is the person's clock.
 #[must_use]
@@ -208,6 +281,27 @@ mod tests {
         assert_eq!(when(now - 86_400, now, &chrono::Utc), "Yesterday 15:00");
         assert_eq!(when(now - 3 * 86_400, now, &chrono::Utc), "Fri 15:00");
         assert_eq!(when(now - 10 * 86_400, now, &chrono::Utc), "11 Dec");
+    }
+
+    #[test]
+    fn headings_stand_alone_and_nothing_is_bold() {
+        let answer =
+            "Two things.\n\n**Mail**\n- **sam@example.com**: notes\n\n## Chat:\n- `a**b` stays\n\n```\n**kept**\n```";
+        assert_eq!(
+            blocks(answer),
+            [
+                Block::Text("Two things.".into()),
+                Block::Heading("Mail".into()),
+                Block::Text("- sam@example.com: notes".into()),
+                Block::Heading("Chat:".into()),
+                Block::Text("- `a**b` stays\n\n```\n**kept**\n```".into()),
+            ]
+        );
+        assert_eq!(
+            blocks("**Due:** today"),
+            [Block::Text("Due: today".into())],
+            "strong words in a line aren't a heading"
+        );
     }
 
     #[test]
