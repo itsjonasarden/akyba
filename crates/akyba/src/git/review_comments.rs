@@ -518,7 +518,8 @@ impl ReviewComments {
                 .hover(|style| style.text_color(theme::color(color::INK)))
                 .child(words)
         };
-        // A note ruled in blue, as the comments that go to the agent are: who and where, then the words.
+        // A note ruled in grey on a faint fill: who and where, muted, then the words. Grey, as the
+        // comment is the reader's own, not something at work (app ruled in blue).
         inset()
             .id(("review-note", id))
             .group(group.clone())
@@ -527,8 +528,8 @@ impl ReviewComments {
             .py(len(space::SPACE_2))
             .px(len(space::SPACE_3))
             .border_l_2()
-            .border_color(chrome::primary_ink())
-            .bg(chrome::primary_ink().opacity(0.06))
+            .border_color(theme::color(color::INK_MUTED))
+            .bg(theme::fill_hover())
             .child(
                 div()
                     .flex_1()
@@ -536,7 +537,10 @@ impl ReviewComments {
                     .flex()
                     .flex_col()
                     .child(
-                        div().text_scale(text::META).text_color(chrome::primary_ink()).child(format!("You · {lines}")),
+                        div()
+                            .text_scale(text::META)
+                            .text_color(theme::color(color::INK_MUTED))
+                            .child(format!("You · {lines}")),
                     )
                     .child(div().text_color(theme::color(color::INK)).child(written.text.clone())),
             )
@@ -645,8 +649,9 @@ impl ReviewComments {
                     div()
                         .id("review-undo")
                         .cursor_pointer()
-                        .text_color(chrome::primary_ink())
-                        .hover(|style| style.text_color(theme::color(color::INK)))
+                        // Ink beside the muted words that say what was done (app blue).
+                        .text_color(theme::color(color::INK))
+                        .hover(|style| style.text_color(theme::color(color::INK_MUTED)))
                         .child("Undo")
                         .on_click(cx.listener(|this, _, _, cx| this.act(Action::Undo, cx)))
                 }))
