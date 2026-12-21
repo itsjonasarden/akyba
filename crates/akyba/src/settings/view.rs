@@ -1219,11 +1219,13 @@ impl SettingsView {
                 .tooltip(chrome::tip("Back to the keys Akyba came with"))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_keys(shortcut, None, cx)))
         });
-        // A plain 28 row, not a slab: forty shortcuts read as one list under their group's heading.
+        // A plain 28 row, not a slab: forty shortcuts read as one list under their group's heading,
+        // their keys out to the dialog's edge.
         let line = div()
             .flex()
             .items_center()
             .flex_1()
+            .mr(len(-space::SPACE_5))
             .h(len(chrome::CONTROL_HEIGHT))
             .gap(len(space::SPACE_1))
             .text_scale(text::LABEL)
@@ -1903,7 +1905,11 @@ impl Render for SettingsView {
                 .overflow_y_scroll()
                 .track_scroll(&self.content_scroll)
                 .ml(len(-space::SPACE_1))
-                .pl(len(space::SPACE_1));
+                .pl(len(space::SPACE_1))
+                // Out to the dialog's edge, so the shortcuts' rows can run there; the slabs keep
+                // the dialog's padding.
+                .mr(len(-space::SPACE_5))
+                .pr(len(space::SPACE_5));
         let content =
             if searching { Self::render_found(content, rows, &query) } else { self.render_section(content, rows) };
         let search = chrome::input(&self.search);
