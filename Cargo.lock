@@ -248,6 +248,7 @@ dependencies = [
  "anyhow",
  "async-channel",
  "block2 0.6.2",
+ "chrono",
  "gpui",
  "gpui-component",
  "gpui-kit",

@@ -102,6 +102,7 @@ image = { version = "0.25", default-features = false, features = ["png", "gif"] 
 mdns-sd = "0.22.1"
 
 [dev-dependencies]
+chrono.workspace = true
 # A window that is never shown, for the tests that draw.
 gpui = { version = "=0.3.0", features = ["test-support"] }
 tempfile.workspace = true
