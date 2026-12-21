@@ -13,6 +13,8 @@ use akyba_core::agents::models;
 use akyba_core::agents::routines::{self, Day, Schedule};
 use akyba_core::agents::state::AgentState;
 use akyba_core::assistants::catalogue::{Auth, Server};
+use akyba_core::assistants::connections;
+use akyba_core::assistants::oauth::Client;
 use akyba_core::assistants::persona::{self, Mood};
 use akyba_core::assistants::policy::{self, Policy, Tool};
 use akyba_core::assistants::service::Row;
@@ -128,6 +130,11 @@ pub struct AssistantsView {
     /// Each server's tools as it listed them, by its name; none while they're asked for.
     tools: HashMap<String, Option<Result<Vec<Tool>, String>>>,
     new_source: NewSource,
+    /// The server being added: a preset by its place in `PRESETS`, or by its address after them.
+    new_server: usize,
+    server_address: Entity<InputState>,
+    client_id: Entity<InputState>,
+    client_secret: Entity<InputState>,
     list_scroll: gpui_kit::ScrollHandle,
     detail_scroll: gpui_kit::ScrollHandle,
     /// The picked assistant's conversation and what it learned, made when their tab is first shown.
@@ -153,6 +160,9 @@ impl AssistantsView {
         let quiet_from = field(window, cx, "22:00", "22:00");
         let quiet_to = field(window, cx, "07:00", "07:00");
         let source_label = field(window, cx, "", "e.g. Mail");
+        let server_address = field(window, cx, "", "https://mcp.example.com/mcp");
+        let client_id = field(window, cx, "", "Client ID");
+        let client_secret = field(window, cx, "", "Client secret, if it has one");
         let mut subscriptions: Vec<Subscription> =
             [&name, &digest_at, &digest_until, &status_at, &quiet_from, &quiet_to]
                 .into_iter()
@@ -203,6 +213,10 @@ impl AssistantsView {
             signing: None,
             tools: HashMap::new(),
             new_source: NewSource { every: LOOKS[0], ..NewSource::default() },
+            new_server: 0,
+            server_address,
+            client_id,
+            client_secret,
             list_scroll: gpui_kit::ScrollHandle::new(),
             detail_scroll: gpui_kit::ScrollHandle::new(),
             conversation: None,
@@ -1140,6 +1154,7 @@ impl AssistantsView {
         for (index, server) in self.servers.iter().enumerate() {
             rows = rows.child(self.render_server(index, server, assistant, cx));
         }
+        rows = rows.child(self.render_new_server(cx));
         rows = rows.child(chrome::heading("What it watches", Some(assistant.sources.len())).px_0());
         for (index, source) in assistant.sources.iter().enumerate() {
             let id = source.id.clone();
@@ -1222,8 +1237,120 @@ impl AssistantsView {
                 );
             });
         });
-        let control = div().flex().items_center().gap(len(space::SPACE_3)).children(sign_in).child(switch);
+        let sign_out = (server.auth == Auth::Oauth && signed).then(|| {
+            let name = server.name.clone();
+            chrome::button(("assistant-sign-out", index), "Sign out", false).on_click(cx.listener(
+                move |_, _, _, cx| {
+                    super::sign_out(&name, cx);
+                    Self::load_servers(cx);
+                },
+            ))
+        });
+        // One connected in Akyba can be taken out here; the agents' own are changed in them.
+        let remove = server.from.iter().any(|from| from == "Akyba").then(|| {
+            let name = server.name.clone();
+            chrome::icon_button(("assistant-server-remove", index), "trash", true)
+                .tooltip(chrome::tip("Remove the connection"))
+                .on_click(cx.listener(move |_, _, window, cx| {
+                    let name = name.clone();
+                    chrome::confirm(
+                        format!("Remove {name}?"),
+                        "Assistants stop using it, and what it signed in with is forgotten.",
+                        "Remove",
+                        move |_, cx| {
+                            super::remove_connection(&name, cx);
+                        },
+                        window,
+                        cx,
+                    );
+                }))
+        });
+        let control = div()
+            .flex()
+            .items_center()
+            .gap(len(space::SPACE_3))
+            .children(sign_in)
+            .children(sign_out)
+            .children(remove)
+            .child(switch);
         slab_owned(server.name.clone(), Some(detail), control.into_any_element())
+    }
+
+    /// Adding a server in Akyba: Gmail, Google Calendar or Slack by name (with the client made in
+    /// its console, which they ask for), or any other by its address.
+    fn render_new_server(&self, cx: &mut Context<Self>) -> AnyElement {
+        let presets = connections::PRESETS;
+        let values: Vec<chrome::Choice> = presets
+            .iter()
+            .map(|preset| chrome::Choice::new(preset.name))
+            .chain(std::iter::once(chrome::Choice::new("By its address")))
+            .collect();
+        let view = cx.weak_entity();
+        let kind = chrome::choice("assistant-new-server", &values, self.new_server, None, move |index, _, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.new_server = index;
+                cx.notify();
+            });
+        });
+        let preset = presets.get(self.new_server);
+        let mut fields = div().flex().flex_wrap().items_center().gap(len(space::SPACE_3)).child(kind);
+        if preset.is_none() {
+            fields = fields.child(
+                div().flex_1().min_w(px(240.)).child(chrome::input(&self.server_address).px(len(space::SPACE_2))),
+            ); // off-scale: an address's least width
+        }
+        if preset.is_some_and(|preset| preset.needs_client) {
+            fields = fields
+                .child(div().flex_1().min_w(px(160.)).child(chrome::input(&self.client_id).px(len(space::SPACE_2)))) // off-scale: a field's least width
+                .child(
+                    div().flex_1().min_w(px(160.)).child(chrome::input(&self.client_secret).px(len(space::SPACE_2))),
+                ); // off-scale: a field's least width
+        }
+        fields = fields.child(
+            chrome::button("assistant-add-server", "Connect", false)
+                .on_click(cx.listener(|this, _, window, cx| this.add_server(window, cx))),
+        );
+        let detail = match preset {
+            Some(preset) if preset.needs_client => {
+                format!("{} asks for a client made in its developer console; then Sign in.", preset.name)
+            }
+            Some(_) => "Then Sign in.".to_owned(),
+            None => "Any MCP server on the network, by the address it gives.".to_owned(),
+        };
+        slab("Add a server", Some(detail), fields.into_any_element(), true)
+    }
+
+    fn add_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (server, client) = if let Some(preset) = connections::PRESETS.get(self.new_server) {
+            let id = self.client_id.read(cx).value().trim().to_owned();
+            let secret = self.client_secret.read(cx).value().trim().to_owned();
+            if preset.needs_client && id.is_empty() {
+                self.problem = Some(format!("{} needs the client ID from its developer console.", preset.name));
+                cx.notify();
+                return;
+            }
+            let client = (!id.is_empty()).then(|| Client { id, secret: (!secret.is_empty()).then_some(secret) });
+            (preset.server(), client)
+        } else {
+            let address = self.server_address.read(cx).value().trim().to_owned();
+            if address.is_empty() {
+                self.problem = Some("Write the server's address.".to_owned());
+                cx.notify();
+                return;
+            }
+            (connections::by_address(&address), None)
+        };
+        match super::add_connection(&server, client, cx) {
+            Ok(_) => {
+                self.problem = None;
+                for field in [&self.server_address, &self.client_id, &self.client_secret] {
+                    field.update(cx, |field, cx| field.set_value("", window, cx));
+                }
+                Self::load_servers(cx);
+            }
+            Err(why) => self.problem = Some(why),
+        }
+        cx.notify();
     }
 
     /// Adding a source: a server it's given, one of its read tools, how often, and its name.

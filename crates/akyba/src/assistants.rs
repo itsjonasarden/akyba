@@ -564,7 +564,6 @@ pub fn sign_in(server: &str, done: impl FnOnce(Result<(), String>, &mut App) + '
 }
 
 /// Signs out of a server: its token goes, and its connection with it.
-#[expect(dead_code, reason = "its button comes with the interface")]
 pub fn sign_out(server: &str, cx: &App) {
     let Some(assistants) = cx.try_global::<Assistants>() else { return };
     let Some(found) = servers(cx).into_iter().find(|known| known.name == server) else { return };
@@ -577,7 +576,6 @@ pub fn sign_out(server: &str, cx: &App) {
 ///
 /// # Errors
 /// Why it can't be, in words for the person.
-#[expect(dead_code, reason = "its button comes with the interface")]
 pub fn add_connection(server: &Server, client: Option<Client>, cx: &App) -> Result<String, String> {
     let assistants = cx.try_global::<Assistants>().ok_or("Assistants aren't running.")?;
     let name = connections::add(&assistants.data_dir, server.clone())?;
@@ -591,7 +589,6 @@ pub fn add_connection(server: &Server, client: Option<Client>, cx: &App) -> Resu
 }
 
 /// Removes a server connected in Akyba, and what it signed in with.
-#[expect(dead_code, reason = "its button comes with the interface")]
 pub fn remove_connection(name: &str, cx: &App) {
     let Some(assistants) = cx.try_global::<Assistants>() else { return };
     assistants.pool.close(name);

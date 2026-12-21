@@ -158,20 +158,22 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   the account are settings like the others. While one needs you, has news, works or can't read a
   source, the inbox carries that state's square, its tooltip naming who. The window lists them on
   the left, each by its persona's portrait, its name ("paused" after it when so) and its state's
-  square, and New assistant at the foot; the one picked is on the right, each change saved as it's
-  made. Conversation: what you write to it and its answers, drawn as an agent's conversation is,
-  with its digests, what couldn't wait, and the replies and calls it holds for your yes in the
-  question card (Send, Edit first or Drop a reply; Allow or Deny a call); a rule it learned from your
-  words shows there with Undo. Settings: its persona, name, what it does (in your words, told on every run), agent, models
-  and account, its digest (days, every hour to once a day, from and until when), a daily status,
-  and quiet hours, in which only urgent news comes, or none. Connections: the MCP servers set up in
-  Claude Code, Codex or Antigravity, each given or not, with Sign in for one that signs in through
-  Akyba; what it watches (a tool of a server that only reads, looked at every 5 to 60 minutes,
-  without a model); and each tool's leave: Allow, Ask first or Off. A new one starts from one of
-  twelve personas (Yin, Spool, Ping, Cache, Tab, Socket, Byte, Relay, Reel, Chip, Amp, Null),
-  whose name and words it takes until you change them. What it learned: its rules and what it
-  remembers, each on or off, reworded or deleted, and what its runs used this week. Its ⋯ pauses or
-  deletes it.
+  square, and New assistant at the foot; the one picked is on the right, each
+  change saved as it's made. Conversation: what you write to it and its answers, drawn as an
+  agent's conversation is, with its digests, what couldn't wait, and the replies and calls it holds
+  for your yes in the question card (Send, Edit first or Drop a reply; Allow or Deny a call); a
+  rule it learned from your words shows there with Undo. Settings: its persona, name, what it does
+  (in your words, told on every run), agent, models and account, its digest (days, every hour to once a day,
+  from and until when), a daily status, and quiet hours, in which only urgent news comes, or none.
+  Connections: the MCP servers set up in Claude Code, Codex or Antigravity, each given or not, with
+  Sign in for one that signs in through Akyba (and Sign out); what it watches (a tool of a server that only
+  reads, looked at every 5 to 60 minutes, without a model); and each tool's leave: Allow, Ask first
+  or Off. Add a server connects Gmail, Google Calendar or Slack by name (with the client made in
+  its developer console) or any other by its address; one added in Akyba can be removed there. A
+  new one starts from one of twelve personas (Yin, Spool, Ping, Cache, Tab, Socket, Byte, Relay,
+  Reel, Chip, Amp, Null), whose name and words it takes until you change them. What it learned: its
+  rules and what it remembers, each on or off, reworded or deleted, and what its runs used this
+  week. Its ⋯ pauses or deletes it.
 - **The assistant in the corner**: the one you picked stands at the bottom right of the panes, clear
   of the message box at a pane's foot, drawn in pixels, showing what it's doing: working, needs
   you, a brief to read, caught up, paused, or asleep outside its hours. Drag it anywhere in the

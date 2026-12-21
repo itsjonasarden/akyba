@@ -200,6 +200,23 @@ pub const PRESETS: [Preset; 3] = [
     },
 ];
 
+/// A server by its address alone: named after its host, without the `mcp.`, `api.` or `www.` in
+/// front and the domain's ending, and signed in to through Akyba, as most servers on the network
+/// are.
+#[must_use]
+pub fn by_address(url: &str) -> Server {
+    let url = url.trim();
+    let host = url.split("://").nth(1).unwrap_or(url).split(['/', ':', '?']).next().unwrap_or_default();
+    let mut labels: Vec<&str> = host.split('.').filter(|label| !label.is_empty()).collect();
+    while labels.len() > 2 && matches!(labels[0], "mcp" | "api" | "www") {
+        labels.remove(0);
+    }
+    let name = labels.first().copied().filter(|name| !name.is_empty()).unwrap_or("server");
+    let mut server = Server::new(name, Transport::Http { url: url.to_owned() }, "Akyba");
+    server.auth = Auth::Oauth;
+    server
+}
+
 impl Preset {
     /// The server it makes, to [`add`].
     #[must_use]
@@ -215,6 +232,18 @@ impl Preset {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt as _;
+
+    #[test]
+    fn a_server_by_its_address_is_named_after_its_host() {
+        let named = |url: &str| by_address(url).name;
+        assert_eq!(named("https://mcp.acme-web.com/mcp"), "acme-web");
+        assert_eq!(named("https://tracker.example.com/v1/mcp"), "tracker");
+        assert_eq!(named(" https://api.example.com:8443/sse "), "example");
+        assert_eq!(named("https://localhost:3000/mcp"), "localhost");
+        let server = by_address("https://mcp.acme-web.com/mcp");
+        assert_eq!(server.auth, Auth::Oauth);
+        assert_eq!(server.transport, Transport::Http { url: "https://mcp.acme-web.com/mcp".to_owned() });
+    }
 
     fn http(name: &str, url: &str) -> Server {
         Server::new(name, Transport::Http { url: url.into() }, "Akyba")
