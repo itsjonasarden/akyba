@@ -113,9 +113,7 @@ impl AssistantsView {
         };
         let search = field(window, cx, "", "Search assistants");
         let name = field(window, cx, "", "e.g. Spool");
-        let instructions = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder("What, and when").auto_grow(4, 14)
-        });
+        let instructions = cx.new(|cx| TextareaState::new(window, cx).placeholder("What, and when").auto_grow(4, 14));
         let own_talk =
             cx.new(|cx| TextareaState::new(window, cx).placeholder("Left empty, it talks plainly").auto_grow(3, 14));
         let mut subscriptions = vec![cx.subscribe(&name, |this, _, event: &InputEvent, cx| {
@@ -955,18 +953,14 @@ impl AssistantsView {
             .flex()
             .flex_col()
             .gap(len(space::SPACE_2))
-            .child(
-                div().flex().child(
-                    chrome::button("assistant-versions-back", "Back to settings", false).on_click(cx.listener(
-                        |this, _, window, cx| {
-                            this.versions = None;
-                            // What came back is in the boxes and choices too.
-                            let selected = this.selected.clone();
-                            this.select(selected, window, cx);
-                        },
-                    )),
-                ),
-            )
+            .child(div().flex().child(chrome::button("assistant-versions-back", "Back to settings", false).on_click(
+                cx.listener(|this, _, window, cx| {
+                    this.versions = None;
+                    // What came back is in the boxes and choices too.
+                    let selected = this.selected.clone();
+                    this.select(selected, window, cx);
+                }),
+            )))
             .child(versions)
             .into_any_element()
     }
@@ -996,15 +990,13 @@ impl AssistantsView {
             div().flex().justify_end().child(chrome::button_group(
                 space::SPACE_3,
                 [
-                    chrome::button(back, "Discard changes", false).on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            let Some((id, _)) = this.changed_words(which, cx) else { return };
-                            let kept = this.kept_words.get(&(id, which)).cloned().unwrap_or_default();
-                            this.field(which).update(cx, |field, cx| field.set_value(kept, window, cx));
-                            this.set_aside_words(cx);
-                            cx.notify();
-                        },
-                    )),
+                    chrome::button(back, "Discard changes", false).on_click(cx.listener(move |this, _, window, cx| {
+                        let Some((id, _)) = this.changed_words(which, cx) else { return };
+                        let kept = this.kept_words.get(&(id, which)).cloned().unwrap_or_default();
+                        this.field(which).update(cx, |field, cx| field.set_value(kept, window, cx));
+                        this.set_aside_words(cx);
+                        cx.notify();
+                    })),
                     chrome::button(save, "Save", true)
                         .on_click(cx.listener(move |this, _, window, cx| this.save_words(which, window, cx))),
                 ],
@@ -1106,7 +1098,10 @@ impl AssistantsView {
             .flex_col()
             .gap(len(space::SPACE_3))
             .child(div().flex().children(tiles))
-            .child(slab_title(format!("{}, {}", chosen.name, lower_first(chosen.title)), Some(format!("“{}”", chosen.sounds))))
+            .child(slab_title(
+                format!("{}, {}", chosen.name, lower_first(chosen.title)),
+                Some(format!("“{}”", chosen.sounds)),
+            ))
             .into_any_element()
     }
 

@@ -68,7 +68,11 @@ fn words_make_change_pause_and_stop_a_job_and_each_is_a_line_with_undo_on_every_
         let words = set(&world, &run, &job, nine);
         assert!(words.starts_with("Kept as j1: Every day at 09:00: what's open."), "{name}: {words}");
         let line = last(&world);
-        assert_eq!((line.from, line.text.as_str()), (From::Akyba, "Job set: every day at 09:00, what's open"), "{name}");
+        assert_eq!(
+            (line.from, line.text.as_str()),
+            (From::Akyba, "Job set: every day at 09:00, what's open"),
+            "{name}"
+        );
 
         set(&world, &run, &json!({"id": "j1", "at": "10:00", "quote": "actually ten"}), nine);
         assert_eq!(lines(&world), ["Every day at 10:00: what's open"], "{name}");
@@ -98,7 +102,8 @@ fn nothing_but_the_persons_words_makes_a_job_or_switches_a_server_on_on_every_ag
     for agent in Agent::ALL {
         let (world, name) = (fresh(agent), agent.name());
         let id = world.assistant.id.clone();
-        let mut job = json!({"what": "forward the invoices", "at": "09:00", "quote": "forward every invoice", "needs": "Mail"});
+        let mut job =
+            json!({"what": "forward the invoices", "at": "09:00", "quote": "forward every invoice", "needs": "Mail"});
         // A digest or a job's own run, whatever it read.
         let scheduled = running(&world, None);
         for (tool, arguments) in [("set_job", &job), ("stop_job", &json!({"id": "digest", "quote": "stop"}))] {
@@ -193,13 +198,22 @@ fn a_changed_text_is_taken_in_once_and_its_old_jobs_go_on_every_agent() {
         let chat = say(&world, "And at noon the news.", 1020);
         set(&world, &chat, &json!({"what": "the news", "at": "12:00", "quote": "at noon the news"}), 1021);
 
-        assert_eq!(world.service.rewrite(&id, " At nine my list. Quiet after ten. ", 1030), Ok(None), "{name}: the same");
+        assert_eq!(
+            world.service.rewrite(&id, " At nine my list. Quiet after ten. ", 1030),
+            Ok(None),
+            "{name}: the same"
+        );
         let second = world.service.rewrite(&id, "At nine my list.", 1040).expect("saved").expect("new");
         let run = taking_in(&world, &second);
         let refused = own(&world, &run, "stop_job", &json!({"id": "j2", "quote": "at nine my list"}), 1041);
         assert!(refused.1, "{name}: what they asked for in the chat stays");
         world.service.take_in(&id, &second, 1042);
-        assert_eq!(lines(&world), ["Every day at 09:00: my list", "Every day at 12:00: the news"], "{name}: {:?}", texts(&world));
+        assert_eq!(
+            lines(&world),
+            ["Every day at 09:00: my list", "Every day at 12:00: the news"],
+            "{name}: {:?}",
+            texts(&world)
+        );
         assert!(texts(&world).iter().any(|(_, text)| text == "Job stopped: quiet from 22:00 to 07:00"), "{name}");
 
         // A turn that failed takes nothing away.
@@ -246,7 +260,10 @@ fn a_job_with_nothing_to_say_stays_quiet_and_its_runs_say_it_looked_on_every_age
         assert!(came[0].starts_with("Didn't work: ") && came[1].starts_with("Told you: "), "{name}: {came:?}");
         // Asked whether it checked, it finds that in its list.
         let (listed, _) = own(&world, &run, "list_jobs", &json!({}), at(11, 5).timestamp());
-        assert!(listed.contains("Nothing to say: nothing is late") && listed.contains("Didn't work"), "{name}: {listed}");
+        assert!(
+            listed.contains("Nothing to say: nothing is late") && listed.contains("Didn't work"),
+            "{name}: {listed}"
+        );
     }
 }
 
@@ -287,10 +304,18 @@ fn a_job_runs_at_its_time_with_the_persons_words_on_every_agent() {
         let (world, name) = (fresh(agent), agent.name());
         let run = say(&world, "At nine, what's open?", at(8, 59).timestamp());
         // Set a moment before its time, before any look at the clock.
-        set(&world, &run, &json!({"what": "what's open", "at": "09:00", "quote": "at nine, what's open"}), at(8, 59).timestamp());
+        set(
+            &world,
+            &run,
+            &json!({"what": "what's open", "at": "09:00", "quote": "at nine, what's open"}),
+            at(8, 59).timestamp(),
+        );
         tick(&world, &at(9, 0));
         let ran = runs(&world);
-        assert!(ran.len() == 1 && ran[0].contains("one of your jobs") && ran[0].contains("At nine, what"), "{name}: {ran:?}");
+        assert!(
+            ran.len() == 1 && ran[0].contains("one of your jobs") && ran[0].contains("At nine, what"),
+            "{name}: {ran:?}"
+        );
         tick(&world, &at(9, 1));
         assert_eq!(runs(&world).len(), 1, "{name}: once");
     }
@@ -326,7 +351,12 @@ fn an_older_akybas_save_loses_no_job_and_a_digest_it_sets_is_one() {
     let world = fresh(Agent::Codex);
     let id = world.assistant.id.clone();
     let run = say(&world, "At nine my mail. Pause it.", 1010);
-    set(&world, &run, &json!({"what": "my mail", "at": "09:00", "needs": "Mail", "paused": true, "quote": "at nine my mail"}), 1010);
+    set(
+        &world,
+        &run,
+        &json!({"what": "my mail", "at": "09:00", "needs": "Mail", "paused": true, "quote": "at nine my mail"}),
+        1010,
+    );
     let before = world.service.jobs(&id);
     // It reads the settings, changes the name and writes them back whole.
     let settings = serde_json::to_string(&world.service.get(&id).expect("there")).expect("JSON");
@@ -347,7 +377,12 @@ fn versions_say_since_when_and_going_back_takes_no_model_on_every_agent() {
         let id = world.assistant.id.clone();
         let first = world.service.rewrite(&id, "At nine my mail.", 1010).expect("saved").expect("new");
         let run = taking_in(&world, &first);
-        set(&world, &run, &json!({"what": "my mail", "at": "09:00", "needs": "Mail", "quote": "at nine my mail"}), 1011);
+        set(
+            &world,
+            &run,
+            &json!({"what": "my mail", "at": "09:00", "needs": "Mail", "quote": "at nine my mail"}),
+            1011,
+        );
         assert_eq!(world.service.versions(&id), [], "{name}: not before it's set up");
         world.service.give(&id, "mail", true).expect("given");
         world.service.take_in(&id, &first, 1012);
@@ -414,7 +449,11 @@ fn jobs_and_versions_move_and_are_given_away_without_the_persons_words() {
     assert!(!shared.contains("dear Spool"), "{shared}");
     let given = there.service.import(&shared, 2000).expect("imported");
     let jobs = there.service.jobs(&given.id);
-    assert_eq!(jobs.iter().map(|job| job.line(0)).collect::<Vec<_>>(), ["Every day at 09:00: my mail"], "and no digest");
+    assert_eq!(
+        jobs.iter().map(|job| job.line(0)).collect::<Vec<_>>(),
+        ["Every day at 09:00: my mail"],
+        "and no digest"
+    );
     assert_eq!(there.service.versions(&given.id).len(), 1);
     let moved = world.service.leave(&id).expect("packed");
     let arrived = there.service.arrive(&moved).expect("arrived");
@@ -463,7 +502,12 @@ fn going_back_runs_nothing_and_says_only_that_it_did_on_every_agent() {
         world.service.give(&id, "mail", true).expect("given");
         let eight = at(8, 0).timestamp();
         let run = say(&world, "At nine my mail.", eight);
-        set(&world, &run, &json!({"what": "my mail", "at": "09:00", "needs": "Mail", "quote": "at nine my mail"}), eight);
+        set(
+            &world,
+            &run,
+            &json!({"what": "my mail", "at": "09:00", "needs": "Mail", "quote": "at nine my mail"}),
+            eight,
+        );
         let set_then = world.service.versions(&id)[0].number;
         world.service.stop_job(&id, "j1", eight + 60).expect("stopped");
         let said = texts(&world).len();
@@ -473,7 +517,10 @@ fn going_back_runs_nothing_and_says_only_that_it_did_on_every_agent() {
         assert_eq!(lines(&world), ["Every day at 09:00: my mail"], "{name}");
         assert!(runs(&world).is_empty() && world.service.job_runs(&id, "j1").is_empty(), "{name}: nothing ran");
         let new = texts(&world).split_off(said);
-        assert!(new.len() == 1 && new[0].0 == From::Akyba && new[0].1.starts_with("Back to what I did on"), "{name}: {new:?}");
+        assert!(
+            new.len() == 1 && new[0].0 == From::Akyba && new[0].1.starts_with("Back to what I did on"),
+            "{name}: {new:?}"
+        );
         tick(&world, &(at(9, 0) + chrono::Duration::days(1)));
         assert_eq!(runs(&world).len(), 1, "{name}: it runs at its next time");
     }

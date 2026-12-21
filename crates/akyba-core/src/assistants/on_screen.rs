@@ -245,11 +245,9 @@ fn lines(message: &Message) -> Vec<String> {
         Shape::Noticed { title, lines, .. } => {
             std::iter::once(title).chain(lines.into_iter().map(|line| line.text)).collect()
         }
-        Shape::You(_)
-        | Shape::Answered { .. }
-        | Shape::Learned { .. }
-        | Shape::Reminder { .. }
-        | Shape::Job { .. } => Vec::new(),
+        Shape::You(_) | Shape::Answered { .. } | Shape::Learned { .. } | Shape::Reminder { .. } | Shape::Job { .. } => {
+            Vec::new()
+        }
     };
     texts.iter().map(|text| plain(text)).filter(|text| !text.is_empty()).take(BUBBLE_LINES).collect()
 }

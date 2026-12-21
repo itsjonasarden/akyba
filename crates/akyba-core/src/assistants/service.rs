@@ -31,14 +31,14 @@ use super::gateway::{self, Own, Route, RunContext};
 use super::held;
 use super::home::{self, Home, append_line, read_json, read_lines, write_json};
 use super::items::{self, Item};
+use super::job_runs::Came;
+use super::jobs::Kept;
 use super::learning::{self, Change, Fact, Rule, Said};
 use super::log::{self, Record};
 use super::mcp;
 use super::personality::{self, Personality};
 use super::policy::{self, ActionKind, ActionState, Known, Leaves, Policy, ToolPolicy, ToolRow};
 use super::reach::{self, Look, Told, Upstream, Who};
-use super::job_runs::Came;
-use super::jobs::Kept;
 use super::reminders::Reminders;
 use super::runner::LoginPath;
 use super::schedule::{self, Clock, Due};
@@ -480,9 +480,9 @@ impl Service {
                     messages.iter().filter(|message| message.from != From::You && message.id > clock.read).collect();
                 let unread_card =
                     |kind: fn(&Card) -> bool| unread.iter().any(|message| message.card.as_ref().is_some_and(kind));
-                let asks = messages.iter().filter(|message| {
-                    message.state.is_none() && matches!(message.card, Some(Card::Connect { .. }))
-                });
+                let asks = messages
+                    .iter()
+                    .filter(|message| message.state.is_none() && matches!(message.card, Some(Card::Connect { .. })));
                 let waiting = policy::load_actions(&home.actions())
                     .iter()
                     .filter(|action| action.state == ActionState::Waiting)
@@ -720,9 +720,7 @@ impl Service {
     /// # Errors
     /// When it can't be written.
     pub fn set_instructions(&self, id: &str, text: &str) -> std::io::Result<()> {
-        self.with_files(id, |home| {
-            Self::noting(home, chrono::Utc::now().timestamp(), || home.save_instructions(text))
-        })
+        self.with_files(id, |home| Self::noting(home, chrono::Utc::now().timestamp(), || home.save_instructions(text)))
     }
 
     /// A page of an assistant's thread, newest last, and whether older messages remain.
@@ -1645,7 +1643,9 @@ impl Service {
                 CardState::Failed,
                 format!("{} failed: {}", held::spoken(&held.tool), first_line(&mcp::result_text(result))),
             ),
-            Err(error) => (ActionState::Failed, CardState::Failed, format!("{} failed: {error}", held::spoken(&held.tool))),
+            Err(error) => {
+                (ActionState::Failed, CardState::Failed, format!("{} failed: {error}", held::spoken(&held.tool)))
+            }
         };
         let said = self.with_files(&assistant.id, |home| {
             let mut actions = policy::load_actions(&home.actions());

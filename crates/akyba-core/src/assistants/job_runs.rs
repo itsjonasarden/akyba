@@ -82,7 +82,8 @@ impl Came {
     /// In words: "Told you: 3 issues wait on you", "Nothing to say: nothing is late".
     #[must_use]
     pub fn words(&self) -> String {
-        let with = |start: &str, rest: &str| if rest.is_empty() { start.to_owned() } else { format!("{start}: {rest}") };
+        let with =
+            |start: &str, rest: &str| if rest.is_empty() { start.to_owned() } else { format!("{start}: {rest}") };
         match self {
             Self::Told { words } => with("Told you", words),
             Self::Nothing { why } => with("Nothing to say", why),
@@ -162,7 +163,12 @@ mod tests {
         assert_eq!(nothing("NOTHING: nothing is late").as_deref(), Some("nothing is late"));
         assert_eq!(nothing(" **NOTHING** ").as_deref(), Some(""));
         assert_eq!(nothing("NOTHING.").as_deref(), Some(""));
-        for told in ["Nothing is late, but ABC-123 is close.", "NOTHINGNESS", "NOTHING: x\n\nABC-123 is late.", "ABC-123 is late.\nNOTHING"] {
+        for told in [
+            "Nothing is late, but ABC-123 is close.",
+            "NOTHINGNESS",
+            "NOTHING: x\n\nABC-123 is late.",
+            "ABC-123 is late.\nNOTHING",
+        ] {
             assert_eq!(nothing(told), None, "{told}");
         }
     }

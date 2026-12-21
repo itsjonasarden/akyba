@@ -25,11 +25,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use akyba_bridge::{Bridge, HookCall};
-use akyba_core::assistants::job_runs::Ran;
-use akyba_core::assistants::jobs::Job;
 use akyba_core::assistants::bundle::{Arriving, Part};
 use akyba_core::assistants::catalogue::{Server, Transport};
 use akyba_core::assistants::engine::Usage;
+use akyba_core::assistants::job_runs::Ran;
+use akyba_core::assistants::jobs::Job;
 use akyba_core::assistants::learning::{Change, Fact, Rule};
 use akyba_core::assistants::mcp::{self, Connection, Pool};
 use akyba_core::assistants::on_screen::{Said, quiet_now, said};
@@ -310,9 +310,8 @@ fn what_they_said(service: &Service, rows: &[Row], list: &[Assistant]) -> HashMa
     const NEWEST: usize = 500;
     rows.iter()
         .map(|row| {
-            let quiet = |assistant: &Assistant| {
-                assistant.id == row.id && quiet_now(&service.in_force(assistant).notify)
-            };
+            let quiet =
+                |assistant: &Assistant| assistant.id == row.id && quiet_now(&service.in_force(assistant).notify);
             let quiet = list.iter().any(quiet);
             let messages = if row.unread > 0 || row.waiting > 0 || row.working {
                 service.thread(&row.id, None, NEWEST.max(row.unread)).0
@@ -460,12 +459,7 @@ pub fn ask_weekly(id: &str, on: bool, cx: &mut App) {
 }
 
 /// Chooses how an assistant talks; `done` hears why when it couldn't be kept.
-pub fn talk_as(
-    id: &str,
-    chosen: Personality,
-    done: impl FnOnce(Result<(), String>, &mut App) + 'static,
-    cx: &mut App,
-) {
+pub fn talk_as(id: &str, chosen: Personality, done: impl FnOnce(Result<(), String>, &mut App) + 'static, cx: &mut App) {
     let id = id.to_owned();
     changing(move |service| service.set_personality(&id, &chosen, now()), done, cx);
 }

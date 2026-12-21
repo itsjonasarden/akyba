@@ -114,13 +114,7 @@ pub fn run(agent: Agent, invocation: &Invocation, path_env: &str, timeout: Durat
 
 /// The same, stopping it when that's asked for too.
 #[must_use]
-pub fn run_until(
-    agent: Agent,
-    invocation: &Invocation,
-    path_env: &str,
-    timeout: Duration,
-    asked: &Stop,
-) -> RunResult {
+pub fn run_until(agent: Agent, invocation: &Invocation, path_env: &str, timeout: Duration, asked: &Stop) -> RunResult {
     if let Err(why) = write_files(invocation) {
         return failed(why);
     }

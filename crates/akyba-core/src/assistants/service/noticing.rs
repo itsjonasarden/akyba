@@ -117,9 +117,12 @@ impl Service {
         answer: Answer,
         now: i64,
     ) -> Result<(), String> {
-        let answered = self.mark_noticed(&assistant.id, card, |one| {
-            (one.answer.is_none() && line.is_none_or(|line| line == one.id)).then_some(answer)
-        }, now)?;
+        let answered = self.mark_noticed(
+            &assistant.id,
+            card,
+            |one| (one.answer.is_none() && line.is_none_or(|line| line == one.id)).then_some(answer),
+            now,
+        )?;
         if answered.is_empty() {
             return Err("That was already answered.".to_owned());
         }

@@ -675,9 +675,9 @@ impl Wanted {
             what.clone_into(&mut job.what);
         }
         self.pause(&mut job, around.now)?;
-        let kind = self.when.or_else(|| {
-            before.is_none().then_some(if self.watch.is_some() { Kind::AsItComes } else { Kind::AtTimes })
-        });
+        let kind = self
+            .when
+            .or_else(|| before.is_none().then_some(if self.watch.is_some() { Kind::AsItComes } else { Kind::AtTimes }));
         let kind = kind.unwrap_or(match &job.when {
             When::Times(_) | When::Status(_) | When::Reminder(_) => Kind::AtTimes,
             When::Comes(_) => Kind::AsItComes,
@@ -696,7 +696,8 @@ impl Wanted {
                 if job.what.is_empty() {
                     return Err("Say in what, in the person's words, what you do then.".to_owned());
                 }
-                job.when = if matches!(job.when, When::Status(_)) { When::Status(schedule) } else { When::Times(schedule) };
+                job.when =
+                    if matches!(job.when, When::Status(_)) { When::Status(schedule) } else { When::Times(schedule) };
             }
             Kind::Digest => {
                 job.when = When::Digest(self.schedule(job.schedule())?);
@@ -806,7 +807,8 @@ impl Wanted {
             ));
         };
         let named = servers::of_words(around.servers, &watch.tool).or_else(|| {
-            let found = around.servers.iter().find(|found| job.needs.as_ref().is_some_and(|need| need.key == found.key))?;
+            let found =
+                around.servers.iter().find(|found| job.needs.as_ref().is_some_and(|need| need.key == found.key))?;
             Some((found, found.tools.iter().find(|tool| tool.name == watch.tool.trim())?.name.clone()))
         });
         let Some((found, tool)) = named else {
@@ -895,21 +897,24 @@ mod tests {
     fn asked(wanted: Value, before: Option<&Job>) -> Result<(Job, Option<Missing>), Refusal> {
         let mut assistant = Assistant::new("asst-1".into(), "Spool", Agent::Claude, 1);
         assistant.servers = vec!["mail".into()];
-        let servers = [
-            found("Mail", State::Ready),
-            found("ClickUp", State::Ready),
-            found("Slack", State::SignIn),
-        ];
+        let servers = [found("Mail", State::Ready), found("ClickUp", State::Ready), found("Slack", State::SignIn)];
         let mut known = Known::new();
         meet(&mut known, &assistant.servers, &servers);
         let leaves = Leaves { given: &assistant.servers, chosen: &[], known: &known };
-        let around = Around { assistant: &assistant, servers: &servers, leaves: &leaves, every: &|_| 5, now: chrono::Local::now() };
+        let around = Around {
+            assistant: &assistant,
+            servers: &servers,
+            leaves: &leaves,
+            every: &|_| 5,
+            now: chrono::Local::now(),
+        };
         serde_json::from_value::<Wanted>(wanted).expect("a wanted job").job(before, &around)
     }
 
     #[test]
     fn a_job_is_said_in_plain_words() {
-        let weekdays = json!({"what": "what's on my ClickUp list", "at": "09:00", "days": ["mon", "tue", "wed", "thu", "fri"]});
+        let weekdays =
+            json!({"what": "what's on my ClickUp list", "at": "09:00", "days": ["mon", "tue", "wed", "thu", "fri"]});
         let (job, missing) = asked(weekdays, None).expect("a job");
         assert_eq!(job.line(0), "Weekdays at 09:00: what's on my ClickUp list");
         assert_eq!(job.told(0), "weekdays at 09:00, what's on my ClickUp list");
@@ -918,7 +923,8 @@ mod tests {
         assert_eq!(monday.told(0), "Mon at 8:00, the week", "a day keeps its capital");
         let (quiet, _) = asked(json!({"when": "quiet", "at": "22:00", "until": "7:00"}), None).expect("quiet");
         assert_eq!((quiet.id.as_str(), quiet.line(0).as_str()), (QUIET, "Quiet from 22:00 to 07:00"));
-        let (hours, _) = asked(json!({"what": "the queue", "at": "08:00", "every_hours": 2, "until": "18:00"}), None).expect("a job");
+        let (hours, _) = asked(json!({"what": "the queue", "at": "08:00", "every_hours": 2, "until": "18:00"}), None)
+            .expect("a job");
         assert_eq!(hours.line(0), "Every 2 hours from 08:00 to 18:00: the queue");
     }
 
@@ -951,7 +957,8 @@ mod tests {
             };
             let before = names("has").first().map(|call| job(call, None).0);
             for expected in names("jobs") {
-                let (job, missing) = job(&expected["call"], before.as_ref().filter(|_| expected["call"]["id"].is_string()));
+                let (job, missing) =
+                    job(&expected["call"], before.as_ref().filter(|_| expected["call"]["id"].is_string()));
                 assert_eq!(Some(job.when_words(0).as_str()), expected["when"].as_str(), "{says}");
                 assert_eq!(missing.is_some(), !names("asks_for").is_empty(), "{says}");
             }
@@ -976,12 +983,13 @@ mod tests {
         assert!(why(json!({"what": "what's new"})).contains("Pick a time"));
         assert!(why(json!({"at": "09:00"})).contains("what you do then"));
         assert!(why(json!({"what": "x", "at": "noon"})).contains("hours and minutes"));
-        assert!(why(json!({"what": "x", "at": "09:00", "needs": "Jira"})).contains("/plugin"), "its agent's own way in");
+        assert!(
+            why(json!({"what": "x", "at": "09:00", "needs": "Jira"})).contains("/plugin"),
+            "its agent's own way in"
+        );
         assert!(why(json!({"when": "as_it_comes", "what": "reviews"})).contains("- Mail: on"));
         assert!(why(json!({"when": "as_it_comes", "what": "mail", "needs": "Mail"})).contains("only read: search."));
-        let watch = |tool: &str, arguments: Value| {
-            json!({"what": "mail", "watch": {"tool": tool, "arguments": arguments, "label": "Mail"}})
-        };
+        let watch = |tool: &str, arguments: Value| json!({"what": "mail", "watch": {"tool": tool, "arguments": arguments, "label": "Mail"}});
         assert!(why(watch("mail__send", json!({}))).contains("isn't a tool you may watch with"));
         assert!(why(watch("mail__search", json!({}))).contains("needs its query"));
         let (job, missing) = asked(watch("mcp__mail__search", json!({"query": "is:unread"})), None).expect("a job");
@@ -1037,7 +1045,8 @@ mod tests {
 
     #[test]
     fn only_a_jobs_last_change_is_undone() {
-        let (mut assistant, mut kept) = (Assistant::new("asst-1".into(), "Spool", Agent::Claude, 1), Kept::nothing_yet());
+        let (mut assistant, mut kept) =
+            (Assistant::new("asst-1".into(), "Spool", Agent::Claude, 1), Kept::nothing_yet());
         assistant.notify.status = None;
         let (first, _) = asked(json!({"when": "quiet", "at": "22:00", "until": "07:00"}), None).expect("quiet");
         let set = kept.note_change(QUIET, None);

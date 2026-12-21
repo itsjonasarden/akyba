@@ -310,9 +310,7 @@ fn check(one: &Answered, known: &Known, now: i64) -> Option<Noticed> {
         return None;
     }
     let (why, from_message) = match &one.habit {
-        Some(habit) if one.kind != "job" => {
-            (known.habits.iter().find(|known| known.id == *habit)?.words.clone(), 0)
-        }
+        Some(habit) if one.kind != "job" => (known.habits.iter().find(|known| known.id == *habit)?.words.clone(), 0),
         _ => {
             let messages = one.from.iter().map(|source| said_in(source, known.messages)).collect::<Option<Vec<_>>>()?;
             let weeks: BTreeSet<(i32, u32)> = messages.iter().filter_map(|message| week(message.at)).collect();
@@ -358,7 +356,10 @@ fn week(at: i64) -> Option<(i32, u32)> {
 fn alike(one: &str, other: &str) -> bool {
     let words = |text: &str| -> BTreeSet<String> {
         let text = normalised(text);
-        text.split(|letter: char| !letter.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_owned).collect()
+        text.split(|letter: char| !letter.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_owned)
+            .collect()
     };
     let (one, other) = (words(one), words(other));
     let shared = one.intersection(&other).count();
@@ -430,7 +431,8 @@ mod tests {
         ];
         let known = Known { messages: &messages, habits: &[], rules: &[], facts: &[], jobs: &[], refused: &[] };
         let job = |from: &[u64]| {
-            let from: Vec<Value> = from.iter().map(|id| json!({"message": id, "quote": "open on the acme-web board"})).collect();
+            let from: Vec<Value> =
+                from.iter().map(|id| json!({"message": id, "quote": "open on the acme-web board"})).collect();
             let given = answer(&json!([{"text": "what's open on the acme-web board", "kind": "job", "from": from,
                 "habit": null, "days": ["mon"], "at": "09:00"}]));
             noticed(Some(&given), &known, NOW)

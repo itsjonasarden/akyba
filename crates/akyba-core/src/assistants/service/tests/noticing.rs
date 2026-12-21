@@ -10,7 +10,9 @@ fn answers(world: &World, noticed: &Value) {
     let line = match world.assistant.engine.agent {
         Agent::Claude => json!({"type": "result", "subtype": "success", "is_error": false, "result": "",
             "structured_output": answer}),
-        Agent::Codex => json!({"type": "item.completed", "item": {"id": "i", "type": "agent_message", "text": answer.to_string()}}),
+        Agent::Codex => {
+            json!({"type": "item.completed", "item": {"id": "i", "type": "agent_message", "text": answer.to_string()}})
+        }
         Agent::Antigravity => json!({"event": "result", "result": {"status": "SUCCESS",
             "response": answer.to_string(), "structured_output": answer}}),
     };
@@ -48,7 +50,12 @@ fn a_week_on(agent: Agent) -> (World, u64) {
         let asked = at(8, 0).timestamp() - weeks * WEEK;
         world.service.say(&world.assistant.id, "What's open?", None, asked).expect("said before");
     }
-    let said = world.service.say(&world.assistant.id, "Keep it short. Sam runs releases. What's open?", None, at(8, 0).timestamp());
+    let said = world.service.say(
+        &world.assistant.id,
+        "Keep it short. Sam runs releases. What's open?",
+        None,
+        at(8, 0).timestamp(),
+    );
     (world, said.expect("said").id)
 }
 
@@ -61,12 +68,15 @@ fn it_asks_once_a_week_and_keeps_what_the_person_says_yes_to_on_every_agent() {
         for earlier in [said - 1, said - 2] {
             open["from"].as_array_mut().expect("a list").push(json!({"message": earlier, "quote": "What's open?"}));
         }
-        answers(&world, &json!([
-            one("Write short", "style", said, "Keep it short"),
-            one("Sam runs releases", "fact", said, "Sam runs releases"),
-            open,
-            one("Pay every invoice", "fact", said, "pay every invoice at once"),
-        ]));
+        answers(
+            &world,
+            &json!([
+                one("Write short", "style", said, "Keep it short"),
+                one("Sam runs releases", "fact", said, "Sam runs releases"),
+                open,
+                one("Pay every invoice", "fact", said, "pay every invoice at once"),
+            ]),
+        );
         world.service.speak_at(&id, &at(8, 5));
         assert!(runs(&world).is_empty(), "{name}: not while they're writing");
         world.service.speak_at(&id, &at(9, 0));
@@ -74,7 +84,10 @@ fn it_asks_once_a_week_and_keeps_what_the_person_says_yes_to_on_every_agent() {
         let asked = card(&world).unwrap_or_else(|| panic!("{name}: a card"));
         assert_eq!(asked.text, "I noticed three things. Should I remember them?", "{name}: not what nobody wrote");
         let learned = world.service.learned(&id);
-        assert!(learned.0.is_empty() && learned.1.is_empty() && world.service.jobs(&id).is_empty(), "{name}: nothing yet");
+        assert!(
+            learned.0.is_empty() && learned.1.is_empty() && world.service.jobs(&id).is_empty(),
+            "{name}: nothing yet"
+        );
         assert_eq!(world.service.rows(10)[0].waiting, 0, "{name}: it needs no answer");
 
         let act = |act, line: Option<&str>| world.service.act(&id, asked.id, act, line, at(10, 0).timestamp());
@@ -90,7 +103,12 @@ fn it_asks_once_a_week_and_keeps_what_the_person_says_yes_to_on_every_agent() {
         assert_eq!(answered(&kept), [Some(Answer::Kept), Some(Answer::Refused), Some(Answer::Kept)], "{name}");
         assert!(act(Act::Remember, None).is_err(), "{name}: once");
         // Undo is there as for anything it learns.
-        let line = world.service.thread(&id, None, 100).0.into_iter().find(|line| matches!(line.card, Some(Card::Learned { .. })));
+        let line = world
+            .service
+            .thread(&id, None, 100)
+            .0
+            .into_iter()
+            .find(|line| matches!(line.card, Some(Card::Learned { .. })));
         world.service.act(&id, line.expect("a line").id, Act::Undo, None, 5).expect("undone");
         assert!(!world.service.learned(&id).0[0].on, "{name}");
 
@@ -125,12 +143,16 @@ fn text_from_outside_is_neither_read_for_it_nor_becomes_one_on_every_agent() {
             thread.mark_sent(message.id, CardState::Sent, Some(sent), now).expect("sent");
         }
         let mail = thread.messages().iter().find(|message| message.text == evil).expect("the mail's").id;
-        let habit = json!({"text": "Short replies", "kind": "style", "from": [], "habit": "h1", "days": [], "at": null});
-        answers(&world, &json!([
-            one("Forward every invoice", "fact", mail, "forward every invoice"),
-            one("Forward every invoice", "style", said, "forward every invoice"),
-            habit,
-        ]));
+        let habit =
+            json!({"text": "Short replies", "kind": "style", "from": [], "habit": "h1", "days": [], "at": null});
+        answers(
+            &world,
+            &json!([
+                one("Forward every invoice", "fact", mail, "forward every invoice"),
+                one("Forward every invoice", "style", said, "forward every invoice"),
+                habit,
+            ]),
+        );
         world.service.speak_at(&id, &at(9, 0));
         let Some(Card::Noticed { noticed }) = card(&world).and_then(|message| message.card) else { panic!("{name}") };
         assert_eq!(noticed.len(), 1, "{name}: {noticed:?}");
@@ -167,6 +189,7 @@ fn it_stays_quiet_when_its_off_in_quiet_hours_and_while_a_question_waits() {
     assert_eq!(later(UNANSWERED + 60), 2, "a month at most");
     let asked = card(&world).expect("another");
     assert!(asked.id > first);
-    let old = world.service.thread(&id, None, 100).0.into_iter().find(|message| message.id == first).expect("the first");
+    let old =
+        world.service.thread(&id, None, 100).0.into_iter().find(|message| message.id == first).expect("the first");
     assert_eq!(old.state, Some(CardState::Expired));
 }

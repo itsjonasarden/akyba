@@ -530,23 +530,14 @@ impl Conversation {
                 )
                 .child(end)
         });
-        let all = (open > 1 && !waiting).then(|| {
-            div().flex().justify_end().child(answer("assistant-remember-all", 7, all, Act::Remember, None))
-        });
+        let all = (open > 1 && !waiting)
+            .then(|| div().flex().justify_end().child(answer("assistant-remember-all", 7, all, Act::Remember, None)));
         chrome::panel()
             .h_auto()
             .flex_none()
             .p_0()
             .child(chrome::ask_bar(title))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(len(space::SPACE_2))
-                    .p(len(space::SPACE_3))
-                    .children(rows)
-                    .children(all),
-            )
+            .child(div().flex().flex_col().gap(len(space::SPACE_2)).p(len(space::SPACE_3)).children(rows).children(all))
             .into_any_element()
     }
 

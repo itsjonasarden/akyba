@@ -341,14 +341,11 @@ impl Reach {
         let Some(service) = crate::assistants::service(cx) else { return };
         let reach = self.clone();
         let reading = cx.background_spawn(async move {
-            let kept = service
-                .list()
-                .into_iter()
-                .map(|assistant| KeptAssistant {
-                    instructions: service.instructions(&assistant.id),
-                    personality: service.personality(&assistant.id),
-                    assistant,
-                });
+            let kept = service.list().into_iter().map(|assistant| KeptAssistant {
+                instructions: service.instructions(&assistant.id),
+                personality: service.personality(&assistant.id),
+                assistant,
+            });
             (kept.collect::<Vec<_>>(), service.servers())
         });
         cx.spawn(async move |_| {

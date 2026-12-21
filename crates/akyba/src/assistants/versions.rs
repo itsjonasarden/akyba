@@ -161,12 +161,7 @@ impl Render for Versions {
 }
 
 fn part(title: &'static str, words: impl IntoElement) -> gpui_kit::Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(len(space::SPACE_1))
-        .child(quiet(title))
-        .child(words)
+    div().flex().flex_col().gap(len(space::SPACE_1)).child(quiet(title)).child(words)
 }
 
 fn quiet(words: &'static str) -> gpui_kit::Div {

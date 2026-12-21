@@ -700,15 +700,27 @@ pub enum ToPhone {
 #[serde(rename_all = "snake_case", tag = "op")]
 pub enum AssistantChange {
     /// Runs a job once, now; what comes of it is said in the thread.
-    Try { job: String },
-    Pause { job: String },
-    Resume { job: String },
+    Try {
+        job: String,
+    },
+    Pause {
+        job: String,
+    },
+    Resume {
+        job: String,
+    },
     /// Takes a job away.
-    Remove { job: String },
+    Remove {
+        job: String,
+    },
     /// Brings a version back.
-    Restore { version: u64 },
+    Restore {
+        version: u64,
+    },
     /// Whether it asks once a week what to remember.
-    AskWeekly { on: bool },
+    AskWeekly {
+        on: bool,
+    },
 }
 
 /// A job as it reads; nothing in it needs putting into words by the phone.

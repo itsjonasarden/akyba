@@ -77,7 +77,11 @@ impl Jobs {
             let jobs = reading.await;
             let _ = this.update(cx, |this, cx| {
                 (this.shown, this.read) = (jobs, true);
-                if this.editing.as_ref().is_some_and(|editing| !this.shown.iter().any(|shown| shown.job.id == editing.job.id)) {
+                if this
+                    .editing
+                    .as_ref()
+                    .is_some_and(|editing| !this.shown.iter().any(|shown| shown.job.id == editing.job.id))
+                {
                     this.editing = None;
                 }
                 cx.notify();
@@ -92,7 +96,9 @@ impl Jobs {
             cx.notify();
             return;
         }
-        let Some(job) = self.shown.iter().find(|shown| shown.job.id == id).map(|shown| shown.job.clone()) else { return };
+        let Some(job) = self.shown.iter().find(|shown| shown.job.id == id).map(|shown| shown.job.clone()) else {
+            return;
+        };
         let (at, until) = match &job.when {
             When::Quiet { from, until, .. } => (from.clone(), until.clone()),
             _ => job.schedule().map_or_else(Default::default, |schedule| {
@@ -159,11 +165,7 @@ impl Jobs {
     }
 
     /// Makes a change once the last one is made, and says why when it couldn't be.
-    fn then(
-        &mut self,
-        change: impl FnOnce(&str, &App) -> Task<Result<(), String>> + 'static,
-        cx: &mut Context<Self>,
-    ) {
+    fn then(&mut self, change: impl FnOnce(&str, &App) -> Task<Result<(), String>> + 'static, cx: &mut Context<Self>) {
         let before = self.keeping.take();
         let assistant = self.assistant.clone();
         self.keeping = Some(cx.spawn(async move |this, cx| {
@@ -242,9 +244,15 @@ impl Jobs {
             .flex()
             .flex_col()
             .gap(len(space::SPACE_4))
-            .child(div().flex().items_center().gap(len(space::SPACE_3)).child(words).children(switch_on).child(
-                div().flex().flex_none().gap(len(space::SPACE_1)).children(try_now).child(stop),
-            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(len(space::SPACE_3))
+                    .child(words)
+                    .children(switch_on)
+                    .child(div().flex().flex_none().gap(len(space::SPACE_1)).children(try_now).child(stop)),
+            )
             .children(editing.map(|editing| self.render_unfolded(editing, shown, now, cx)))
             .into_any_element()
     }
@@ -433,9 +441,7 @@ fn render_runs(shown: &ShownJob, now: i64) -> AnyElement {
                         .text_color(theme::color(color::INK_FAINT))
                         .child(ran.when(now)),
                 )
-                .child(
-                    div().flex_1().min_w_0().text_color(theme::color(color::INK_MUTED)).child(ran.came.words()),
-                ),
+                .child(div().flex_1().min_w_0().text_color(theme::color(color::INK_MUTED)).child(ran.came.words())),
         );
     }
     lines.into_any_element()
@@ -457,13 +463,11 @@ fn sentence(words: &str) -> String {
 
 /// A line of an unfolded job: what it sets, and room for its control at the end.
 fn line(words: &'static str) -> gpui_kit::Div {
-    div().flex().items_center().gap(len(space::SPACE_3)).child(
-        div()
-            .flex_1()
-            .text_scale(text::LABEL)
-            .text_color(theme::color(color::INK_BODY))
-            .child(words),
-    )
+    div()
+        .flex()
+        .items_center()
+        .gap(len(space::SPACE_3))
+        .child(div().flex_1().text_scale(text::LABEL).text_color(theme::color(color::INK_BODY)).child(words))
 }
 
 fn quiet(words: &'static str) -> gpui_kit::Div {

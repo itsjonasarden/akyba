@@ -36,10 +36,13 @@ fn turn_with_a_call(agent: Agent, failed: bool, answer: &str) -> String {
             json!({"type": "result", "subtype": "success", "is_error": false, "result": answer}),
         ],
         Agent::Antigravity => {
-            let update = |update: Value| json!({"jsonrpc": "2.0", "method": "session/update", "params": {"update": update}});
+            let update =
+                |update: Value| json!({"jsonrpc": "2.0", "method": "session/update", "params": {"update": update}});
             vec![
-                update(json!({"sessionUpdate": "tool_call_update", "status": if failed { "failed" } else { "completed" },
-                    "rawInput": {"ServerName": "mail", "ToolName": "list_messages", "Arguments": {}}, "rawOutput": words})),
+                update(
+                    json!({"sessionUpdate": "tool_call_update", "status": if failed { "failed" } else { "completed" },
+                    "rawInput": {"ServerName": "mail", "ToolName": "list_messages", "Arguments": {}}, "rawOutput": words}),
+                ),
                 update(json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": answer}})),
                 json!({"jsonrpc": "2.0", "id": "PROMPT", "result": {"stopReason": "end_turn"}}),
             ]
@@ -80,7 +83,14 @@ fn meanwhile(world: &World, work: impl FnOnce() + Send) {
         let working = scope.spawn(work);
         if world.assistant.engine.agent == Agent::Codex {
             let run = loop {
-                let run = world.service.runs.lock().expect("runs").iter().find(|(_, run)| run.kind == RunKind::Task).map(|(run, _)| run.clone());
+                let run = world
+                    .service
+                    .runs
+                    .lock()
+                    .expect("runs")
+                    .iter()
+                    .find(|(_, run)| run.kind == RunKind::Task)
+                    .map(|(run, _)| run.clone());
                 match run {
                     Some(run) => break run,
                     None if working.is_finished() => return,
@@ -105,7 +115,10 @@ fn a_job_that_couldnt_look_says_so_once_and_when_it_works_again_on_every_agent()
         tick(&world, &at(9, 0));
         let (from, words) = last(&world);
         assert_eq!((from, texts(&world).len(), runs(&world).len()), (From::Akyba, said + 1, 0), "{name}");
-        assert!(words.starts_with("\"what's late, only if something is\" didn't work: Mail isn't signed in. Sign in"), "{words}");
+        assert!(
+            words.starts_with("\"what's late, only if something is\" didn't work: Mail isn't signed in. Sign in"),
+            "{words}"
+        );
         tick(&world, &at(10, 0));
         assert_eq!(texts(&world).len(), said + 1, "{name}: once, not at every run");
         assert!(came(&world, "j1").iter().all(|words| words.starts_with("Didn't work: Mail")), "{name}");
@@ -172,7 +185,8 @@ fn what_it_watches_is_looked_at_when_tried_and_told_of_once_when_that_stays_brok
         "watch": {"tool": "list_messages", "arguments": {}}});
     let (words, refused) = own(&world, &run, "set_job", &watch, 1000);
     assert!(!refused, "{words}");
-    let job = world.service.jobs(&id).into_iter().find(|job| matches!(job.when, When::Comes(Some(_)))).expect("it watches");
+    let job =
+        world.service.jobs(&id).into_iter().find(|job| matches!(job.when, When::Comes(Some(_)))).expect("it watches");
     *world.mail.mails.lock().expect("mails") = vec![json!({"id": "m1", "subject": "Lunch"})];
     world.service.try_job(&id, &job.id, 2000).expect("tried");
     assert!(last(&world).1.starts_with("Looked in ") && last(&world).1.contains("Lunch"), "{:?}", last(&world));
@@ -221,7 +235,14 @@ fn a_turn_shows_what_it_does_and_stops_when_asked_on_every_agent() {
                 while !world.bin.join("began").exists() {
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
-                let run = world.service.runs.lock().expect("runs").iter().find(|(_, run)| run.said.as_ref().is_some_and(|said| said.message == asked.id)).map(|(run, _)| run.clone());
+                let run = world
+                    .service
+                    .runs
+                    .lock()
+                    .expect("runs")
+                    .iter()
+                    .find(|(_, run)| run.said.as_ref().is_some_and(|said| said.message == asked.id))
+                    .map(|(run, _)| run.clone());
                 let context = world.service.runs.lock().expect("runs")[&run.expect("a run")].clone();
                 let route = Route::Allow { server: "mail".into(), tool: "list_messages".into(), arguments: json!({}) };
                 let servers = world.service.look(&world.assistant, Look::Known).expect("servers");

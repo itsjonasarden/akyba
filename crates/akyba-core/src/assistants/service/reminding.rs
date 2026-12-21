@@ -120,7 +120,8 @@ impl Service {
                 let _ = reminders.save(&home.reminders());
             }
             let (mut posted, mut turns) = (Vec::new(), Vec::new());
-            for due in reminders.waiting.clone().into_iter().filter(|reminder| reminder.due <= now && !reminder.paused) {
+            for due in reminders.waiting.clone().into_iter().filter(|reminder| reminder.due <= now && !reminder.paused)
+            {
                 if due.fresh {
                     let key = (id.to_owned(), due.id.clone());
                     if self.reminding.running.lock().expect("not poisoned").insert(key) {
@@ -295,7 +296,13 @@ impl Service {
     }
 
     /// The model cancels one, as the person asked.
-    pub(super) fn cancel_asked(&self, assistant: &Assistant, context: &RunContext, (id, quote): (&str, &str), now: i64) -> Value {
+    pub(super) fn cancel_asked(
+        &self,
+        assistant: &Assistant,
+        context: &RunContext,
+        (id, quote): (&str, &str),
+        now: i64,
+    ) -> Value {
         let before = self.with_files(&assistant.id, stood);
         let cancelled = check_quote(quote, context.said.as_ref())
             .and_then(|()| self.cancel_reminder(&assistant.id, id).map_err(|error| error.to_string()));

@@ -89,20 +89,18 @@ const COMPARED: usize = 2000;
 #[must_use]
 pub fn compared(then: &str, now: &str) -> Vec<(Side, String)> {
     let words = |text: &str| text.split_inclusive(char::is_whitespace).map(str::to_owned).collect::<Vec<_>>();
-    beside(&words(then), &words(now))
-        .into_iter()
-        .fold(Vec::new(), |mut runs: Vec<(Side, String)>, (side, word)| {
-            if let Some((_, run)) = runs.last_mut().filter(|(last, _)| *last == side) {
-                run.push_str(&word);
-                return runs;
-            }
-            // The last word of either ends without a space of its own.
-            if let Some((_, run)) = runs.last_mut().filter(|(_, run)| !run.ends_with(char::is_whitespace)) {
-                run.push(' ');
-            }
-            runs.push((side, word));
-            runs
-        })
+    beside(&words(then), &words(now)).into_iter().fold(Vec::new(), |mut runs: Vec<(Side, String)>, (side, word)| {
+        if let Some((_, run)) = runs.last_mut().filter(|(last, _)| *last == side) {
+            run.push_str(&word);
+            return runs;
+        }
+        // The last word of either ends without a space of its own.
+        if let Some((_, run)) = runs.last_mut().filter(|(_, run)| !run.ends_with(char::is_whitespace)) {
+            run.push(' ');
+        }
+        runs.push((side, word));
+        runs
+    })
 }
 
 /// `then` and `now` as one list, what they share once.
@@ -533,6 +531,9 @@ mod tests {
         versions.note(&stood("text", &[]), By::Hand, 0, 1);
         versions.save(&path).expect("saved");
         assert_eq!(Versions::load(&path).kept.len(), 1);
-        assert_eq!(std::fs::read_to_string(dir.path().join("versions.unreadable.json")).ok().as_deref(), Some("{ torn"));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("versions.unreadable.json")).ok().as_deref(),
+            Some("{ torn")
+        );
     }
 }

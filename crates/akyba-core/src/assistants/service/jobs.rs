@@ -20,8 +20,8 @@ use crate::assistants::reach::Look;
 use crate::assistants::reminders::{Reminders, short};
 use crate::assistants::servers::State;
 use crate::assistants::versions::{self, By, Stood, Version, Versions};
-use crate::phone::protocol::{AssistantChange, SetupJob, SetupVersion, ToPhone};
 use crate::assistants::{Assistant, examples, frame, home, log, new_id, watch};
+use crate::phone::protocol::{AssistantChange, SetupJob, SetupVersion, ToPhone};
 
 /// An assistant's jobs, as they're changed together.
 struct Change<'a> {
@@ -40,7 +40,8 @@ impl Change<'_> {
         let When::Reminder(reminder) = &job.when else { return self.kept.put(self.assistant, job) };
         let mut reminder = reminder.clone();
         let id = reminder.id.clone();
-        if let Some(there) = self.reminders.waiting.iter().find(|there| there.id == id && there.repeat == reminder.repeat)
+        if let Some(there) =
+            self.reminders.waiting.iter().find(|there| there.id == id && there.repeat == reminder.repeat)
         {
             reminder.due = there.due;
         }
@@ -107,11 +108,7 @@ pub(super) fn note_version(home: &Home, before: &Stood, by: By, now: i64) {
 
 /// What it's told and does, as it stands now.
 pub(super) fn stood(home: &Home) -> Stood {
-    Stood {
-        text: home.load_instructions(),
-        personality: Personality::load(&home.personality()),
-        jobs: jobs_in(home),
-    }
+    Stood { text: home.load_instructions(), personality: Personality::load(&home.personality()), jobs: jobs_in(home) }
 }
 
 pub(super) fn jobs_in(home: &Home) -> Vec<Job> {
@@ -202,10 +199,8 @@ impl Service {
             let mut reminders = Reminders::load(&home.reminders());
             let before = kept.jobs(&assistant, &reminders);
             let waited = reminders.clone();
-            let done = change(
-                home,
-                &mut Change { assistant: &mut assistant, kept: &mut kept, reminders: &mut reminders },
-            )?;
+            let done =
+                change(home, &mut Change { assistant: &mut assistant, kept: &mut kept, reminders: &mut reminders })?;
             assistant.problem().map_or(Ok(()), Err)?;
             kept.save(&home.jobs()).map_err(|error| text_of(&error))?;
             if reminders != waited {
@@ -518,7 +513,10 @@ impl Service {
             listed = jobs::listed(&jobs, assistant, now);
         }
         let servers = jobs::servers_listed(&servers, assistant);
-        gateway::said(&format!("Your jobs, each with its last runs:\n{listed}\n\nServers a job can need:\n{servers}"), false)
+        gateway::said(
+            &format!("Your jobs, each with its last runs:\n{listed}\n\nServers a job can need:\n{servers}"),
+            false,
+        )
     }
 
     /// Asks the person, once, to switch on a server a job needs.
@@ -685,7 +683,13 @@ impl Service {
     }
 
     /// The model shows more or less of its character, as the person asked in the conversation.
-    pub(super) fn set_level(&self, assistant: &Assistant, context: &RunContext, (level, quote): (&str, &str), now: i64) -> Value {
+    pub(super) fn set_level(
+        &self,
+        assistant: &Assistant,
+        context: &RunContext,
+        (level, quote): (&str, &str),
+        now: i64,
+    ) -> Value {
         match self.try_set_level(&assistant.id, context, level, quote, now) {
             Ok(message) => {
                 self.changed(&assistant.id);
@@ -730,7 +734,13 @@ impl Service {
     }
 
     /// The person undoes a level the assistant set, unless it was changed since.
-    pub(super) fn undo_level(&self, id: &str, card: u64, (before, after): (Level, Level), now: i64) -> Result<(), String> {
+    pub(super) fn undo_level(
+        &self,
+        id: &str,
+        card: u64,
+        (before, after): (Level, Level),
+        now: i64,
+    ) -> Result<(), String> {
         let chosen = self.personality(id);
         if chosen.level != after {
             return Err("Its personality was changed since.".to_owned());
@@ -783,9 +793,8 @@ impl Service {
         self.note(&assistant, &format!("Back to what I did on {at}."), now);
         let servers = self.look(&assistant, Look::Known).unwrap_or_default();
         for need in self.jobs(id).iter().filter(|job| job.on).filter_map(|job| job.waits_for(&assistant)) {
-            let ready = |server: &crate::assistants::servers::Found| {
-                server.key == need.key && server.state == State::Ready
-            };
+            let ready =
+                |server: &crate::assistants::servers::Found| server.key == need.key && server.state == State::Ready;
             if servers.is_empty() || servers.iter().any(ready) {
                 self.ask_to_connect(&assistant, need, now);
             }

@@ -14,7 +14,10 @@ const KINDS: [(&[&str], [&str; 2]); 5] = [
         &["task", "issue", "ticket", "tracker"],
         ["Every weekday at 9, tell me what's on my list today", "Tell me when something is assigned to me"],
     ),
-    (&["mail", "inbox"], ["Tell me when someone waits for my answer", "At 16:00 on weekdays, the mail I haven't answered"]),
+    (
+        &["mail", "inbox"],
+        ["Tell me when someone waits for my answer", "At 16:00 on weekdays, the mail I haven't answered"],
+    ),
     (&["calendar", "meeting"], ["Every weekday at 8, tell me today's meetings", "Tell me when a meeting moves"]),
     (
         &["pull_request", "pullrequest", "merge_request", "review"],
@@ -72,10 +75,7 @@ mod tests {
             address: None,
             state,
             prefix: String::new(),
-            tools: tools
-                .iter()
-                .filter_map(|tool| Tool::from_listing(&serde_json::json!({"name": tool})))
-                .collect(),
+            tools: tools.iter().filter_map(|tool| Tool::from_listing(&serde_json::json!({"name": tool}))).collect(),
         }
     }
 
@@ -94,7 +94,8 @@ mod tests {
             ]
         );
         assert_eq!(of(&[server("Tracker", &["list_tasks"], State::SignIn)]), ALWAYS, "not one it can't use");
-        let every = [tracker, post, server("Days", &["list_calendar"], State::Ready), server("Chat", &[], State::Ready)];
+        let every =
+            [tracker, post, server("Days", &["list_calendar"], State::Ready), server("Chat", &[], State::Ready)];
         assert_eq!((of(&every).len(), of(&every)[3]), (MOST, ALWAYS[0]));
     }
 }
