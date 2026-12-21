@@ -151,7 +151,7 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
     let mut text: Vec<String> = Vec::new();
     let mut fenced = false;
     let flush = |text: &mut Vec<String>, blocks: &mut Vec<Block>| {
-        let joined = text.join("\n");
+        let joined = with_line_breaks(text);
         if !joined.trim().is_empty() {
             blocks.push(Block::Text(joined.trim_matches('\n').to_owned()));
         }
@@ -177,6 +177,29 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
     }
     flush(&mut text, &mut blocks);
     blocks
+}
+
+/// Lines joined so a line break is one when it's drawn, as it was written: Markdown takes a single one
+/// for a space, which makes a poem or an address one paragraph. Code keeps its own.
+fn with_line_breaks(lines: &[String]) -> String {
+    let mut joined = String::new();
+    let mut fenced = false;
+    for (index, line) in lines.iter().enumerate() {
+        let fence = line.trim_start().starts_with("```");
+        fenced ^= fence;
+        let goes_on = lines.get(index + 1).is_some_and(|next| !next.trim().is_empty());
+        if fenced || fence || line.trim().is_empty() || !goes_on {
+            joined.push_str(line);
+        } else {
+            // Two spaces at a line's end are Markdown's own line break.
+            joined.push_str(line.trim_end());
+            joined.push_str("  ");
+        }
+        if index + 1 < lines.len() {
+            joined.push('\n');
+        }
+    }
+    joined
 }
 
 /// The words of a heading line: `# Words` to `###### Words`, or a line that is all strong.
@@ -302,6 +325,18 @@ mod tests {
             [Block::Text("Due: today".into())],
             "strong words in a line aren't a heading"
         );
+    }
+
+    /// A poem's lines stay lines; paragraphs, code and the end of the text are left as they were.
+    #[test]
+    fn a_single_line_break_stays_one() {
+        let poem = "Snow on the sill,\nthe build is still.\n\nOne light, one key,\nand tea for me.";
+        assert_eq!(
+            blocks(poem),
+            [Block::Text("Snow on the sill,  \nthe build is still.\n\nOne light, one key,  \nand tea for me.".into())]
+        );
+        let code = "Run:\n```sh\npnpm install\npnpm dev\n```\nThen look.";
+        assert_eq!(blocks(code), [Block::Text("Run:  \n```sh\npnpm install\npnpm dev\n```\nThen look.".into())]);
     }
 
     #[test]
