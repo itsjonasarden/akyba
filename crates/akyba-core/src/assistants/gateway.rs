@@ -129,7 +129,7 @@ fn own_tools(context: &RunContext) -> Vec<Value> {
         }));
         tools.push(json!({
             "name": tool_name(OWN, "set_level"),
-            "description": "Show more or less of your character, as the person just asked (\"be less dramatic\", \"you can joke more\"). Anything else about how you write (\"be shorter\", \"write to me in Czech\") is a rule of kind style: use akyba__propose_rule.",
+            "description": "Show more or less of your character, as the person just asked (\"be less dramatic\", \"you can joke more\"). Anything else about how you write (\"be shorter\", \"write less formally\") is a rule of kind style: use akyba__propose_rule.",
             "inputSchema": {"type": "object", "properties": {
                 "level": {"type": "string", "enum": ["subtle", "balanced", "expressive"]},
                 "quote": {"type": "string", "description": "The person's words that ask for it, exactly."}
@@ -137,14 +137,15 @@ fn own_tools(context: &RunContext) -> Vec<Value> {
         }));
         tools.push(json!({
             "name": tool_name(OWN, "propose_rule"),
-            "description": "Propose a rule the person just asked for, about what to tell them or how to write. Quote their words exactly.",
+            "description": "Propose a rule the person just asked for, about what to tell them or how to write. Quote their words exactly. Hours in which they don't want to be disturbed are never a rule, in whatever language they say it: that's akyba__set_job with when quiet.",
             "inputSchema": {"type": "object", "properties": {
                 "text": {"type": "string"},
                 "kind": {"type": "string", "enum": ["mute", "always_urgent", "digest_only", "style"]},
                 "scope": {"type": "string", "description": "A source's name, when it's about one source."},
                 "quote": {"type": "string", "description": "The person's words that ask for it, exactly."},
+                "quiet_hours": {"type": "boolean", "description": "Whether it says in which hours not to disturb them."},
                 "replaces": {"type": "string", "description": "The id of a rule this one changes."}
-            }, "required": ["text", "kind", "quote"]},
+            }, "required": ["text", "kind", "quiet_hours", "quote"]},
         }));
         tools.push(json!({
             "name": tool_name(OWN, "remember"),

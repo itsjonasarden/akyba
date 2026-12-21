@@ -62,6 +62,9 @@ pub struct Proposal {
     pub kind: String,
     #[serde(default)]
     pub scope: Option<String>,
+    /// It says in which hours not to disturb the person: that's a job, which Akyba keeps, not a rule.
+    #[serde(default)]
+    pub quiet_hours: bool,
     /// The person's words that ask for it, quoted exactly.
     pub quote: String,
     /// A rule this one changes; that one is turned off.
@@ -133,6 +136,11 @@ fn next_id<'a>(prefix: &str, taken: impl Iterator<Item = &'a str>) -> String {
 pub fn propose(rules: &mut Vec<Rule>, proposal: &Proposal, said: Option<&Said>, now: i64) -> Result<Rule, Refusal> {
     check_quote(&proposal.quote, said)?;
     let Some(said) = said else { return Err("No message to learn from.".to_owned()) };
+    if proposal.quiet_hours {
+        return Err("Hours in which they don't want to be disturbed are a job, which Akyba keeps for you: call \
+                    akyba__set_job with when quiet, at and until, and those same words as the quote."
+            .to_owned());
+    }
     let Some(kind) = Kind::named(&proposal.kind) else {
         return Err("A rule's kind is mute, always_urgent, digest_only or style.".to_owned());
     };
@@ -324,6 +332,7 @@ mod tests {
             text: "Never tell me about the weekly newsletter.".into(),
             kind: "mute".into(),
             scope: Some("Mail".into()),
+            quiet_hours: false,
             quote: quote.into(),
             replaces: None,
         }

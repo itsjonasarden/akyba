@@ -98,6 +98,44 @@ fn words_make_change_pause_and_stop_a_job_and_each_is_a_line_with_undo_on_every_
 }
 
 #[test]
+fn a_job_is_set_with_no_server_on_and_says_what_it_waits_for_on_every_agent() {
+    for agent in Agent::ALL {
+        let (world, name) = (fresh(agent), agent.name());
+        let run = say(&world, "Send me a summary of the week.", 1010);
+        let job = json!({"what": "a summary of the week", "at": "16:00", "days": ["fri"],
+            "quote": "a summary of the week"});
+        let words = set(&world, &run, &job, 1011);
+        assert_eq!(lines(&world), ["Fri at 16:00: a summary of the week"], "{name}");
+        assert!(words.contains("No server is on for you") && words.contains("in Connections"), "{name}: {words}");
+        // With one on, there's nothing to wait for.
+        world.service.give(&world.assistant.id, "mail", true).expect("given");
+        let again = json!({"id": "j1", "at": "15:00", "quote": "a summary of the week"});
+        assert!(!set(&world, &run, &again, 1012).contains("No server is on"), "{name}");
+    }
+}
+
+#[test]
+fn hours_to_be_left_alone_in_are_a_job_and_never_a_rule_on_every_agent() {
+    // The second is there to show that no English word is looked for.
+    let asked = ["Don't disturb me after ten in the evening.", "Nach zehn Uhr abends nicht stören."];
+    for (agent, says) in Agent::ALL.into_iter().flat_map(|agent| asked.map(|says| (agent, says))) {
+        let (world, name) = (fresh(agent), agent.name());
+        let run = say(&world, says, 1010);
+        let rule = json!({"text": says, "kind": "mute", "quiet_hours": true, "quote": says});
+        let (words, refused) = own(&world, &run, "propose_rule", &rule, 1011);
+        assert!(refused && words.contains("akyba__set_job with when quiet"), "{name}: {words}");
+        assert_eq!(texts(&world).len(), 1, "{name}: nothing was learned");
+        set(&world, &run, &json!({"when": "quiet", "at": "22:00", "until": "07:00", "quote": says}), 1012);
+        assert_eq!(lines(&world), ["Quiet from 22:00 to 07:00"], "{name}");
+        let listed = world.service.tool_call(&world.assistant.id, &run, "tools/list", &json!({}), 1013);
+        let tools = listed["tools"].as_array().expect("tools");
+        let rule = tools.iter().find(|tool| tool["name"] == "akyba__propose_rule").expect("there");
+        let required = rule["inputSchema"]["required"].as_array().expect("a list");
+        assert!(required.contains(&json!("quiet_hours")), "{name}: it always says whether it's about hours");
+    }
+}
+
+#[test]
 fn nothing_but_the_persons_words_makes_a_job_or_switches_a_server_on_on_every_agent() {
     for agent in Agent::ALL {
         let (world, name) = (fresh(agent), agent.name());

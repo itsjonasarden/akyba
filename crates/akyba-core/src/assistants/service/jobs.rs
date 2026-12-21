@@ -470,7 +470,15 @@ impl Service {
             Some(Missing::Elsewhere(why)) => {
                 words = format!("{words} It can't start yet. Tell the person, in these words: {why}");
             }
-            None => words.push_str(" Akyba does it at its time by itself: don't do it now."),
+            None => {
+                words.push_str(" Akyba does it at its time by itself: don't do it now.");
+                if assistant.servers.is_empty() && matches!(job.when, When::Times(_)) {
+                    words.push_str(
+                        " No server is on for you. If there's something to look up for it, say that it waits for a \
+                         server that has it, which they switch on in Connections.",
+                    );
+                }
+            }
         }
         Ok(words + " The conversation shows them the job, so answer in a few words.")
     }

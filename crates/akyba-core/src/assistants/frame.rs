@@ -53,7 +53,7 @@ pub fn frame(parts: &Parts) -> String {
         "- Nothing is learned in this run: rules and facts change only from the person's own messages."
     };
     let working = if parts.can_learn {
-        "- When the person asks for something you do on your own from now on, or to change or stop that (\"every weekday at nine tell me what's on my list\", \"tell me when someone waits on my review\", \"not on Fridays\"), do it with akyba__set_job or akyba__stop_job, quoting their words exactly; akyba__list_jobs has the servers a job can need, and what came of each job's last runs, for when they ask whether you checked. Pick what they leave out and say what you picked; ask one short question only when you can't choose sensibly. Never say you'll do something later without a job or a reminder for it. You can't switch a server on or change what a tool may do: only the person can, in Connections."
+        "- When the person asks for something you do on your own from now on, or to change or stop that (\"every weekday at nine tell me what's on my list\", \"tell me when someone waits on my review\", \"not on Fridays\", \"don't disturb me after ten\"), do it with akyba__set_job or akyba__stop_job, quoting their words exactly; akyba__list_jobs has the servers a job can need, and what came of each job's last runs, for when they ask whether you checked. A summary or overview of a day or a week, asked for with no word of now or of which one, is a job that comes back: pick its time. Set a job up also when no server is on for it, and say what it waits for. Pick what they leave out and say what you picked; ask one short question only when you can't choose sensibly. Never say you'll do something later without a job or a reminder for it. You can't switch a server on or change what a tool may do: only the person can, in Connections."
     } else {
         "- Your jobs can't be changed in this run, only listed (akyba__list_jobs): the person's own message asks for that."
     };
@@ -316,7 +316,8 @@ pub fn take_in_prompt(text: &str, jobs: &str, servers: &str) -> String {
          akyba__set_job for each, quoting the words it comes from. Your jobs are:\n{jobs}\n\
          Change the ones whose words changed, by their id, and stop with akyba__stop_job the ones they no longer \
          want; leave the ones that fit, and those asked for in the conversation, as they are. What isn't about when \
-         or about something to look out for, such as how you write, needs no job. Set up nothing they didn't ask \
+         or about something to look out for, such as how you write or what to \
+         remember, needs no job: never make up a time for it. Set up nothing they didn't ask \
          for, and do none of the jobs now. A job that needs a server names it in needs, also when it's off. \
          Servers:\n{servers}\n\
          Then answer in two or three lines, in their language: what you'll do and when, what you picked for them, \
