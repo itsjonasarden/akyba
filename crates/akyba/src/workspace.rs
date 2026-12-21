@@ -3285,6 +3285,7 @@ impl Render for Workspace {
     #[expect(clippy::too_many_lines, reason = "the window's actions, one to a line")]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::shell::menu::note_window(window);
+        crate::shell::tour::workspace_drawn(window);
         // Its Mac was removed in Settings: back to this Mac's, rather than a sidebar with no name. Unsaved
         // edits stay in sight until they're dealt with: put aside, nothing would lead back to them.
         if self.remote.as_ref().is_some_and(|(machine, _)| crate::machines::get(*machine, cx).is_none())

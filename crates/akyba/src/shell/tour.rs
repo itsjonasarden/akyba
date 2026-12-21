@@ -109,7 +109,7 @@ type Drawn = (Bounds<Pixels>, Fit, u64);
 thread_local! {
     /// Where each part was last drawn, by window, how its outline meets it, and in which frame.
     static TARGETS: RefCell<HashMap<(WindowId, &'static str), Drawn>> = RefCell::new(HashMap::new());
-    /// Each window's frame, counted as the tour's layer is built.
+    /// How many times each window's workspace has been drawn: its parts are noted with it.
     static FRAMES: RefCell<HashMap<WindowId, u64>> = RefCell::new(HashMap::new());
     static TOUR: Cell<Option<Showing>> = const { Cell::new(None) };
     /// The stop the pane was last brought into view for, by when the tour came to it.
@@ -201,7 +201,7 @@ fn stop(window: &mut Window) {
 
 /// The next stop on screen (or the one before), or the end.
 fn step(showing: Showing, forward: bool, window: &mut Window) {
-    let on = available(showing.window);
+    let on = available(showing.window, frame(showing.window));
     let at = on.iter().position(|stop| *stop == showing.stop);
     let next = match (at, forward) {
         (Some(at), true) => on.get(at + 1).copied(),
@@ -215,9 +215,8 @@ fn step(showing: Showing, forward: bool, window: &mut Window) {
     window.refresh();
 }
 
-/// The stops whose part is on screen in `window`, drawn this frame or the last.
-fn available(window: WindowId) -> Vec<usize> {
-    let now = frame(window);
+/// The stops whose part is on screen in `window` in frame `now`, drawn then or in the one before.
+fn available(window: WindowId, now: u64) -> Vec<usize> {
     STOPS
         .iter()
         .enumerate()
@@ -322,21 +321,25 @@ fn noted(key: &'static str, fit: Fit) -> impl IntoElement {
     .size_full()
 }
 
+/// The workspace is being drawn again, and its parts noted again. A frame that reuses it as it was (an
+/// assistant moved) leaves them where they are.
+pub fn workspace_drawn(window: &Window) {
+    let id = window.window_handle().window_id();
+    FRAMES.with_borrow_mut(|frames| *frames.entry(id).or_default() += 1);
+}
+
 /// The tour's layer over the whole window while it shows there; else a hint, if one is due, with
 /// nothing dimmed. The tour owns the screen: a hint never shows with it.
 pub fn overlay(window: &mut Window) -> Option<AnyElement> {
     let id = window.window_handle().window_id();
-    let now = FRAMES.with_borrow_mut(|frames| {
-        let frame = frames.entry(id).or_default();
-        *frame += 1;
-        *frame
-    });
+    // The parts were noted as the workspace was last drawn, before this frame.
+    let now = frame(id) + 1;
     let view = window.viewport_size();
     let Some(showing) = showing_in(window) else {
         return hint(id, now, view);
     };
     HINT_SHOWN.set(None);
-    let on = available(id);
+    let on = available(id, now);
     // A stop whose part isn't drawn yet (the window just opened) waits up to a second; after that
     // the tour goes on to the next it can show.
     if !on.contains(&showing.stop) {
@@ -380,12 +383,13 @@ pub fn overlay(window: &mut Window) -> Option<AnyElement> {
 /// The first hint due in this window: its part on screen, not seen, hints on.
 fn hint(id: WindowId, now: u64, view: gpui_kit::Size<Pixels>) -> Option<AnyElement> {
     let forced = spike_hint();
-    if forced.is_none() && !crate::settings::load().show_hints {
-        return None;
-    }
     let (key, title, body) = *HINTS.iter().find(|(key, _, _)| {
         forced.map_or_else(|| !is_seen(key), |forced| forced == *key) && drawn(id, key, now).is_some()
     })?;
+    // Read once a hint is due, which is seldom: every frame of the window comes by here.
+    if forced.is_none() && !crate::settings::load().show_hints {
+        return None;
+    }
     let (part, _) = drawn(id, key, now)?;
     HINT_SHOWN.set(Some(key));
     Some(placed(callout(title, body, None), Some(part), view).into_any_element())
