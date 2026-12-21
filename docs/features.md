@@ -170,6 +170,15 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   (in your words, told on every run), agent, models and account, the Mac it runs on (moved to a
   linked Mac, it takes everything it knows along), its digest (days, every hour to once a day,
   from and until when), a daily status, and quiet hours, in which only urgent news comes, or none.
+  Reminders: what you ask it to say later ("message me in one minute with a poem",
+  "every weekday at nine, tell me what's on my calendar"), set, listed and cancelled in the
+  conversation. Every assistant can, with no server:
+  at a time or after a while, once, every so many minutes (5 at the least, 30 when each takes a turn)
+  or on days you name, 20 at most. The message is written when it's set and Akyba brings it to the
+  second, without a model; one that needs what's new then starts a turn at its time, whose calls ask
+  you as always. It notifies on the Mac and the phone, in quiet hours too. One missed while Akyba was
+  closed comes when it opens and says when it was due; a paused assistant's wait until it's on again.
+  Only your own message sets or cancels one, never a mail, a ticket or a scheduled run.
   Connections: the MCP servers its agent has, from its setup, its plugins and its account, signed in
   as they are for a pane; one that isn't says how to sign in to it in the agent, and Add another how
   the agent gets more: its plugins or connectors. Only that agent's are listed, those that are on

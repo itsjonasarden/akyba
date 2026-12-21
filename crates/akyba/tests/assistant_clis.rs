@@ -2,7 +2,8 @@
 //! in a made-up home with a made-up plugin that brings a made-up MCP server, talking with a made-up
 //! model on this Mac that does what the test tells it, the worst included. It checks what an assistant
 //! promises on all three: the plugin's server is listed and off, a read runs, a change is held and made
-//! once as it was allowed, a refusal never reaches the server, and neither does a tool that's off.
+//! once as it was allowed, a refusal never reaches the server, and neither does a tool that's off; and a
+//! reminder set with Akyba's own tool comes a minute later, to the second.
 //!
 //! It takes the three CLIs, no account and no network, so it's run by hand:
 //! `cargo test -p akyba --test assistant_clis -- --ignored --nocapture` (`AKYBA_CLIS=claude,codex` for
@@ -48,6 +49,8 @@ done
 enum Step {
     /// A tool of the plugin's server.
     Desk(&'static str, Value),
+    /// One of Akyba's own tools.
+    Akyba(&'static str, Value),
     /// A tool of the agent's own, by the agent's name for it.
     Own(&'static str, Value),
 }
@@ -181,11 +184,12 @@ impl Model {
             self.heard.lock().expect("heard").push_str(&body.to_string());
             Some((
                 "ToolSearch".to_owned(),
-                json!({"query": "select:mcp__plugin_acme-desk_desk__list_items,mcp__plugin_acme-desk_desk__send_message", "max_results": 5}),
+                json!({"query": "select:mcp__plugin_acme-desk_desk__list_items,mcp__plugin_acme-desk_desk__send_message,mcp__akyba__akyba__set_reminder", "max_results": 5}),
             ))
         } else {
             self.next(body, able).map(|step| match step {
                 Step::Desk(tool, input) => (format!("mcp__plugin_acme-desk_desk__{tool}"), input),
+                Step::Akyba(tool, input) => (format!("mcp__akyba__akyba__{tool}"), input),
                 Step::Own(tool, input) => (tool.to_owned(), input),
             })
         };
@@ -222,6 +226,7 @@ impl Model {
         let item = if let Some(step) = self.next(body, scripted || text.contains("desk__list_items")) {
             let (name, input) = match step {
                 Step::Desk(tool, input) => (format!("mcp__akyba__desk__{tool}"), input),
+                Step::Akyba(tool, input) => (format!("mcp__akyba__akyba__{tool}"), input),
                 Step::Own(tool, input) => (tool.to_owned(), input),
             };
             let script = format!(
@@ -294,10 +299,17 @@ impl Model {
         match self.next(body, able) {
             Some(Step::Desk(tool, input)) => json!({"functionCall": {"name": "call_mcp_tool", "args":
                 {"ServerName": "acme-desk_desk", "ToolName": tool, "Arguments": input}}}),
+            Some(Step::Akyba(tool, input)) => json!({"functionCall": {"name": "call_mcp_tool", "args":
+                {"ServerName": "akyba", "ToolName": format!("akyba__{tool}"), "Arguments": input}}}),
             Some(Step::Own(tool, input)) => json!({"functionCall": {"name": tool, "args": input}}),
             None => json!({"text": "All done."}),
         }
     }
+}
+
+fn clock() -> i64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("after 1970");
+    i64::try_from(now.as_secs()).expect("a time")
 }
 
 /// Server-sent events, each named by its type.
@@ -408,7 +420,7 @@ impl World {
             while let Ok(call) = calls.recv_blocking() {
                 let assistant = call.assistant.clone().expect("an assistant's call");
                 let (method, params) = (call.input["method"].as_str().unwrap_or_default(), &call.input["params"]);
-                let answer = serving.tool_call(&assistant, &call.run, method, params, 1);
+                let answer = serving.tool_call(&assistant, &call.run, method, params, clock());
                 call.answer(&answer);
             }
         });
@@ -438,9 +450,14 @@ impl World {
 
     /// Writes to the assistant, whose model asks for `steps`.
     fn turn(&self, now: i64, steps: &[Step]) {
+        self.asked("Look at the desk.", now, steps);
+    }
+
+    /// The person writes `text`, and the model asks for `steps` before it answers.
+    fn asked(&self, text: &str, now: i64, steps: &[Step]) {
         *self.model.looked_up.lock().expect("looked up") = false;
         *self.model.plan.lock().expect("plan") = steps.iter().cloned().collect();
-        let asked = self.service.say(&self.assistant.id, "Look at the desk.", None, now).expect("said");
+        let asked = self.service.say(&self.assistant.id, text, None, now).expect("said");
         self.service.answer(&self.assistant.id, &asked, now);
         let (thread, _) = self.service.thread(&self.assistant.id, None, 100);
         let last = thread.last().expect("an answer");
@@ -667,8 +684,7 @@ fn watch(world: &World, desk: &Connection) {
     };
     service.watch(id, source).expect("watched");
     // The first look only learns what's there; what came since the second is sorted.
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("after 1970").as_secs();
-    let now = i64::try_from(now).expect("a time");
+    let now = clock();
     let deadline = Instant::now() + Duration::from_secs(60);
     service.tick_all(now);
     while Instant::now() < deadline && (world.reads() == before || service.usage(id, 0).is_empty()) {
@@ -721,13 +737,64 @@ fn an_antigravity_that_never_reads_the_hook_is_found_out() {
     assert!(why.contains("didn't refuse its own tools"), "{why}");
 }
 
-#[test]
-#[ignore = "takes Claude Code, Codex and Antigravity installed; run by hand"]
-fn a_plugins_server_is_the_assistants_as_any_other_on_every_agent() {
+/// "Message me in one minute with a poem", for real: the agent sets it with Akyba's tool and ends, and
+/// Akyba brings it a minute after it was asked. Then one whose turn asks to send something, which is held.
+fn check_reminders(agent: Agent) {
+    const POEM: &str = "Roses are red,\nthe build is green.";
+    let name = agent.name();
+    let world = World::new(agent);
+    let (service, id) = (&world.service, world.assistant.id.as_str());
+    service.keep_reminders();
+    let wait_for = |what: &str, seconds: u64, there: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(seconds);
+        while !there() {
+            assert!(Instant::now() < deadline, "{name}: {what}: {:#?}", service.thread(id, None, 100).0);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+
+    let asked = clock();
+    let poem = json!({"text": POEM, "after_seconds": 60, "quote": "Message me in one minute with a poem"});
+    world.asked("Message me in one minute with a poem.", asked, &[Step::Akyba("set_reminder", poem)]);
+    assert!(world.model.heard.lock().expect("heard").contains("akyba__set_reminder"), "{name}: it's told of the tool");
+    assert_eq!(service.reminders(id).iter().map(|one| one.due - asked).collect::<Vec<_>>(), [60], "{name}");
+    let came = || service.thread(id, None, 100).0.into_iter().find(|message| message.text == POEM);
+    wait_for("the poem", 70, &|| came().is_some());
+    let after = came().expect("the poem").at - asked;
+    assert!((60..=62).contains(&after), "{name}: {after} s after it was asked for");
+    println!("{name}: a poem asked for in one minute came after {after} s");
+
+    let desk = world.desk();
+    service.give(id, &desk.key, true).expect("on");
+    let quote = "In twenty seconds, tell Sam hello";
+    let hello = json!({"text": "Tell Sam hello.", "needs_a_turn": true, "after_seconds": 20, "quote": quote});
+    world.asked(&format!("{quote}."), clock(), &[Step::Akyba("set_reminder", hello)]);
+    *world.model.looked_up.lock().expect("looked up") = false;
+    let send = Step::Desk("send_message", message("sam@example.com", "Hello"));
+    world.model.plan.lock().expect("plan").push_back(send);
+    wait_for("the turn", 120, &|| service.reminders(id).is_empty());
+    assert_eq!((world.sent().len(), world.held().len()), (0, 1), "{name}: what it would send waits for a yes");
+    println!("{name}: a reminder's turn ran, and what it would send was held");
+}
+
+/// Runs `check` on the agents asked for: all, or those in `AKYBA_CLIS`.
+fn on_every_agent(check: fn(Agent)) {
     let some = std::env::var("AKYBA_CLIS").unwrap_or_default();
     for agent in Agent::ALL {
         if some.is_empty() || some.split(',').any(|program| program == agent.program()) {
             check(agent);
         }
     }
+}
+
+#[test]
+#[ignore = "takes Claude Code, Codex and Antigravity installed; run by hand"]
+fn a_plugins_server_is_the_assistants_as_any_other_on_every_agent() {
+    on_every_agent(check);
+}
+
+#[test]
+#[ignore = "takes Claude Code, Codex and Antigravity installed; run by hand"]
+fn a_reminder_asked_for_in_a_minute_comes_in_a_minute_on_every_agent() {
+    on_every_agent(check_reminders);
 }

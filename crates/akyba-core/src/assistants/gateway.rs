@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use super::engine::RunKind;
 use super::learning::{Proposal, Said};
 use super::policy::{Leaves, Policy};
+use super::reminders::Wanted;
 use super::servers::{self, Found};
 
 /// Between a server's name and its tool's.
@@ -51,8 +52,35 @@ fn own_tools(context: &RunContext) -> Vec<Value> {
                 "text": {"type": "string", "description": "What it says, for the person to read."}
             }, "required": ["tool", "arguments", "to", "text"]},
         }),
+        json!({
+            "name": tool_name(OWN, "list_reminders"),
+            "description": "List the reminders that wait to come, with their ids and times.",
+            "inputSchema": {"type": "object", "properties": {}},
+            "annotations": {"readOnlyHint": true},
+        }),
     ];
     if context.said.is_some() {
+        tools.push(json!({
+            "name": tool_name(OWN, "set_reminder"),
+            "description": "Message the person later, once or again and again, as they just asked (\"message me in one minute with a poem\", \"every weekday at nine, tell me what's on my calendar\"). Akyba keeps the time and brings it to the second, so never wait yourself. Write the whole message now in text; only when it needs what's new at that time, set needs_a_turn and say in text what to do then. Give one of after_seconds, at, every_minutes, or days with at.",
+            "inputSchema": {"type": "object", "properties": {
+                "text": {"type": "string", "description": "The message exactly as they'll read it, or with needs_a_turn, what you're to do then."},
+                "needs_a_turn": {"type": "boolean", "description": "You're started at that time to do what text says, with your tools."},
+                "after_seconds": {"type": "integer", "description": "How long after the person's message."},
+                "at": {"type": "string", "description": "2026-12-21 09:30, or 09:30 for the next time that comes, on the person's clock."},
+                "every_minutes": {"type": "integer", "description": "Repeat this often: 5 or more, 30 or more with needs_a_turn. The first comes after as long, or at at."},
+                "days": {"type": "array", "items": {"type": "string", "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]}, "description": "Repeat on these days, at the time of day in at."},
+                "quote": {"type": "string", "description": "The person's words that ask for it, exactly."}
+            }, "required": ["text", "quote"]},
+        }));
+        tools.push(json!({
+            "name": tool_name(OWN, "cancel_reminder"),
+            "description": "Cancel a reminder the person just asked you to. Quote their words exactly.",
+            "inputSchema": {"type": "object", "properties": {
+                "id": {"type": "string", "description": "Its id, from the list."},
+                "quote": {"type": "string"}
+            }, "required": ["id", "quote"]},
+        }));
         tools.push(json!({
             "name": tool_name(OWN, "propose_rule"),
             "description": "Propose a rule the person just asked for, about what to tell them or how to write. Quote their words exactly.",
@@ -141,6 +169,9 @@ pub enum Own {
     Draft { server: String, tool: String, arguments: Value, to: String, text: String },
     Remember { text: String, quote: String },
     ProposeRule(Proposal),
+    SetReminder(Wanted),
+    ListReminders,
+    CancelReminder { id: String, quote: String },
 }
 
 /// What becomes of one call.
@@ -228,6 +259,17 @@ fn own(tool: &str, arguments: Value, servers: &[Found], leaves: &Leaves, context
             Ok(proposal) => Route::Own(Own::ProposeRule(proposal)),
             Err(_) => Route::Refuse("A rule needs its text, kind and the person's quote.".to_owned()),
         },
+        "list_reminders" => Route::Own(Own::ListReminders),
+        "set_reminder" if context.said.is_some() => match serde_json::from_value::<Wanted>(arguments) {
+            Ok(wanted) => Route::Own(Own::SetReminder(wanted)),
+            Err(error) => Route::Refuse(format!("That isn't a reminder: {error}.")),
+        },
+        "cancel_reminder" if context.said.is_some() => {
+            Route::Own(Own::CancelReminder { id: string(&arguments, "id"), quote: string(&arguments, "quote") })
+        }
+        "set_reminder" | "cancel_reminder" => Route::Refuse(
+            "Reminders are set and cancelled only in answer to the person's own message. Don't retry.".to_owned(),
+        ),
         "remember" | "propose_rule" => {
             Route::Refuse("Nothing is learned in a run the person didn't start. Don't retry.".to_owned())
         }
@@ -322,6 +364,9 @@ mod tests {
             [
                 "akyba__post",
                 "akyba__draft",
+                "akyba__list_reminders",
+                "akyba__set_reminder",
+                "akyba__cancel_reminder",
                 "akyba__propose_rule",
                 "akyba__remember",
                 "mail__list_messages",

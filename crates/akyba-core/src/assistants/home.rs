@@ -93,6 +93,12 @@ impl Home {
         self.dir.join("thread.jsonl")
     }
 
+    /// What it was asked to say later ([`super::reminders`]).
+    #[must_use]
+    pub fn reminders(&self) -> PathBuf {
+        self.dir.join("reminders.json")
+    }
+
     #[must_use]
     pub fn sessions(&self) -> PathBuf {
         self.dir.join("sessions.json")

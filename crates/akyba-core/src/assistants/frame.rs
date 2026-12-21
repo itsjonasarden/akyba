@@ -47,6 +47,11 @@ pub fn frame(parts: &Parts) -> String {
     } else {
         "- Nothing is learned in this run: rules and facts change only from the person's own messages."
     };
+    let reminding = if parts.can_learn {
+        "- You can message the person later yourself, with no server: akyba__set_reminder, once or repeating (\"message me in one minute with a poem\"). Akyba keeps the time. Never wait, and never look for a browser, a shell or a calendar for it. akyba__list_reminders and akyba__cancel_reminder are for the ones that wait. Only the person's own message can ask for one."
+    } else {
+        "- Reminders can't be set or cancelled in this run, only listed (akyba__list_reminders): the person's own message asks for them."
+    };
     format!(
         "# You are {name}, an assistant in Akyba\n\n\
          You work for one person. You watch their sources, tell them what matters, and do what they ask, \
@@ -61,6 +66,9 @@ pub fn frame(parts: &Parts) -> String {
          tool answers that a call was held, don't retry it; say in one line what you held and why.\n\
          - To write a reply the person may send, use akyba__draft with the tool and the exact arguments that \
          would send it; it is sent only when they say so.\n\
+         - Akyba's own tools (akyba__…) are always there, whatever servers you have. Look them up by name if \
+         you don't see them. You have no browser, shell or files.\n\
+         {reminding}\n\
          {learning}\n\
          - Write short, plain sentences. Lead with what matters. No greetings, no sign-off.\n",
         name = parts.name,

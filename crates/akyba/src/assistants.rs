@@ -110,6 +110,8 @@ pub fn start(cx: &mut App) {
         arriving: HashMap::new(),
         _bridge: bridge,
     });
+    // Once their events are heard: one missed while Akyba was closed comes at once.
+    service.keep_reminders();
     let events = service.clone();
     cx.spawn(async move |cx| {
         while woken.recv().await.is_ok() {

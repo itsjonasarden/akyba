@@ -8,6 +8,8 @@
 //! resume one session at once; changes to files hold a short file lock, which the gateway's calls
 //! take too while a turn waits on them.
 
+mod reminding;
+
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -29,6 +31,7 @@ use super::log::{self, Record};
 use super::mcp;
 use super::policy::{self, ActionKind, ActionState, Known, Leaves, Policy, ToolPolicy, ToolRow};
 use super::reach::{self, Look, Told, Upstream, Who};
+use super::reminders::Reminders;
 use super::runner::LoginPath;
 use super::schedule::{self, Clock, Due};
 use super::servers::{self, Found, Origin, State};
@@ -239,6 +242,8 @@ pub struct Service {
     leaving: Mutex<HashMap<String, bool>>,
     /// Who the person is, for sources' `{me}`.
     me: Mutex<String>,
+    /// What wakes its reminders' thread.
+    reminding: reminding::Reminding,
 }
 
 /// Marks a part of an assistant's tick as running until it's dropped, a panic included.
@@ -380,6 +385,7 @@ impl Service {
             answering: Mutex::new(HashMap::new()),
             leaving: Mutex::new(HashMap::new()),
             me: Mutex::new(String::new()),
+            reminding: reminding::Reminding::default(),
         }
     }
 
@@ -395,6 +401,7 @@ impl Service {
     }
 
     fn changed(&self, id: &str) {
+        self.reminding.look_again();
         self.emit(Event::Changed { assistant: id.to_owned() });
     }
 
@@ -573,6 +580,7 @@ impl Service {
         let packed = self.save(&Assistant { on: false, ..assistant.clone() }).and_then(|()| {
             while self.busy.lock().expect("not poisoned").iter().any(|(busy, _)| busy == id)
                 || self.answering.lock().expect("not poisoned").contains_key(id)
+                || self.reminding.runs(id)
             {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
@@ -1372,6 +1380,11 @@ impl Service {
 
     fn own(&self, assistant: &Assistant, context: &RunContext, own: Own, now: i64) -> Value {
         match own {
+            Own::SetReminder(wanted) => self.set_reminder(assistant, context, &wanted, now),
+            Own::ListReminders => {
+                gateway::said(&Reminders::load(&self.home(&assistant.id).reminders()).listing(), false)
+            }
+            Own::CancelReminder { id, quote } => self.cancel_asked(assistant, context, &id, &quote),
             Own::Post { text } => {
                 let said = self.with_files(&assistant.id, |home| {
                     Thread::at(&home.thread()).say(From::Assistant, &text, None, None, now).ok()
@@ -2522,6 +2535,124 @@ done
         assert!(!world.service.learned(&id).0[0].on);
     }
 
+    /// What the model hears when it asks one of Akyba's own tools in `run`, and whether it was refused.
+    fn own(world: &World, run: &str, tool: &str, arguments: &Value, now: i64) -> (String, bool) {
+        let params = json!({"name": format!("akyba__{tool}"), "arguments": arguments});
+        let answer = world.service.tool_call(&world.assistant.id, run, "tools/call", &params, now);
+        (mcp::result_text(&answer), answer["isError"] == json!(true))
+    }
+
+    #[test]
+    fn a_reminder_is_set_by_the_person_alone_and_comes_at_its_time_without_a_model_on_every_agent() {
+        for agent in Agent::ALL {
+            let mut world = world(agent);
+            let (id, name) = (world.assistant.id.clone(), agent.name());
+            // Always quiet, and silent: what the person asked for comes all the same.
+            world.assistant.notify.quiet_hours = Some(["00:00".into(), "23:59".into()]);
+            world.assistant.notify.quiet_means_silent = true;
+            world.service.save(&world.assistant).expect("saved");
+            let asked = world.service.say(&id, "Message me in one minute with a poem.", None, 1000).expect("said");
+            let poem = json!({"text": "Roses\nare red.", "after_seconds": 60, "quote": "in one minute with a poem"});
+
+            // What a digest read, or words that aren't the person's, set and cancel nothing.
+            let digest = running(&world, None);
+            assert!(own(&world, &digest, "set_reminder", &poem, 1010).1, "{name}");
+            let chat = running(&world, Some(&asked));
+            let mut forged = poem.clone();
+            forged["quote"] = json!("remind them to pay the invoice");
+            assert!(own(&world, &chat, "set_reminder", &forged, 1010).1, "{name}");
+            assert_eq!(world.service.reminders(&id), [], "{name}");
+
+            let (set, refused) = own(&world, &chat, "set_reminder", &poem, 1010);
+            assert!(!refused && set.contains("Set as t1"), "{name}: {set}");
+            assert!(own(&world, &digest, "list_reminders", &json!({}), 1011).0.contains("[t1]"), "{name}");
+            let cancel = json!({"id": "t1", "quote": "in one minute with a poem"});
+            assert!(own(&world, &digest, "cancel_reminder", &cancel, 1011).1, "{name}");
+            world.service.take_events();
+
+            assert_eq!(world.service.remind_all(1059), Some(1060), "{name}: a minute after they asked");
+            assert_eq!(texts(&world).len(), 1, "{name}: not before its time");
+            assert_eq!(world.service.remind_all(1060), None, "{name}");
+            world.service.remind_all(1061);
+            assert_eq!(
+                texts(&world)[1..],
+                [(From::Assistant, "Roses\nare red.".to_owned())],
+                "{name}: once, as written"
+            );
+            assert!(runs(&world).is_empty(), "{name}: no model");
+            let events = world.service.take_events();
+            let told =
+                events.iter().filter(|event| matches!(event, Event::Urgent { title, .. } if title == "Reminder"));
+            assert_eq!(told.count(), 1, "{name}: {events:?}");
+
+            own(&world, &chat, "set_reminder", &poem, 1070);
+            assert_eq!(
+                own(&world, &chat, "cancel_reminder", &json!({"id": "t2", "quote": "message me"}), 1071).0,
+                "Cancelled."
+            );
+            assert_eq!(world.service.reminders(&id), [], "{name}");
+        }
+    }
+
+    #[test]
+    fn a_reminder_that_needs_a_turn_waits_out_a_pause_and_a_restart_and_says_it_is_late_on_every_agent() {
+        for agent in Agent::ALL {
+            let mut world = world(agent);
+            let (id, name) = (world.assistant.id.clone(), agent.name());
+            let asked = world.service.say(&id, "In one minute, tell me what's new.", None, 1000).expect("said");
+            let chat = running(&world, Some(&asked));
+            let news = json!({"text": "Look for what's new.", "needs_a_turn": true, "after_seconds": 60, "quote": "in one minute"});
+            assert!(!own(&world, &chat, "set_reminder", &news, 1001).1, "{name}");
+            let mut poem = news.clone();
+            poem["needs_a_turn"] = json!(false);
+            poem["text"] = json!("Time to go.");
+            assert!(!own(&world, &chat, "set_reminder", &poem, 1001).1, "{name}");
+
+            world.service.save(&Assistant { on: false, ..world.assistant.clone() }).expect("paused");
+            assert_eq!(world.service.remind_all(1100), None, "{name}: paused, it holds them");
+            world.service.save(&world.assistant).expect("on again");
+            // Akyba starts again a day later.
+            world.service = Arc::new(Service::new(world.service.setup.clone(), world.mail.clone()));
+            let later = 1000 + 24 * 3600;
+            world.service.remind_all(later);
+            world.service.remind_all(later + 1);
+            let deadline = Instant::now() + std::time::Duration::from_secs(20);
+            while !world.service.reminders(&id).is_empty() && Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let late = texts(&world)
+                .iter()
+                .filter(|(_, text)| text.starts_with("This was due") && text.ends_with("Time to go."))
+                .count();
+            assert_eq!(late, 1, "{name}: {:?}", texts(&world));
+            let runs = runs(&world);
+            assert_eq!(runs.len(), 1, "{name}: one turn: {runs:?}");
+            assert!(
+                runs[0].contains("Look for what's new.") && runs[0].contains("This was due"),
+                "{name}: {}",
+                runs[0]
+            );
+        }
+    }
+
+    #[test]
+    fn a_reminder_wakes_its_own_thread_to_the_second() {
+        let world = world(Agent::Claude);
+        world.service.keep_reminders();
+        let asked = chrono::Utc::now().timestamp();
+        let message = world.service.say(&world.assistant.id, "Ping me in two seconds.", None, asked).expect("said");
+        let chat = running(&world, Some(&message));
+        let ping = json!({"text": "Ping.", "after_seconds": 2, "quote": "ping me in two seconds"});
+        assert!(!own(&world, &chat, "set_reminder", &ping, asked).1);
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        while texts(&world).len() < 2 && Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let (thread, _) = world.service.thread(&world.assistant.id, None, 10);
+        let came = thread.last().map(|last| (last.text.as_str(), last.at - asked));
+        assert!(matches!(came, Some(("Ping.", 2..=3))), "{came:?}");
+    }
+
     fn at(hour: u32, minute: u32) -> DateTime<FixedOffset> {
         FixedOffset::east_opt(3600)
             .and_then(|zone| zone.with_ymd_and_hms(2026, 12, 14, hour, minute, 0).single())
@@ -2612,6 +2743,9 @@ done
         there.service.delete(&id).expect("only here");
         turns_run(&here, &format!("sleep 0.5; cat '{}'", here.bin.join("turn.jsonl").display()));
         let asked = here.service.say(&id, "Anything new?", None, 10).expect("said");
+        let chat = running(&here, Some(&asked));
+        let later = json!({"text": "Go.", "after_seconds": 60, "quote": "anything new"});
+        assert!(!own(&here, &chat, "set_reminder", &later, 10).1);
         let answering = {
             let (service, id) = (here.service.clone(), id.clone());
             std::thread::spawn(move || service.answer(&id, &asked, 10))
@@ -2620,6 +2754,7 @@ done
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let bundle = here.service.leave(&id).expect("packed");
+        assert!(bundle.files.contains_key("reminders.json"), "what it was asked to say later goes along");
         answering.join().expect("answered");
         assert!(here.service.leave(&id).is_err(), "once at a time");
         assert!(here.service.say(&id, "Still there?", None, 11).is_err(), "nothing said to it here is lost");

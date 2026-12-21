@@ -662,7 +662,9 @@ A rule is `{id, text, kind, scope?, at, why, from_message, on}`: `kind` is `mute
 `digest_only` or `style`, and `why` the words of yours it came from. A fact is `{id, date, text,
 on}`. `op` is `on`, `off`, `edit` (with `text`) or `delete`, for a rule (`r…`) or a fact (`m…`).
 
-When an assistant has news, an absent phone gets a push, once until its thread is read. Its
+A reminder comes as a message of the assistant's, with no card.
+
+When an assistant has news or a reminder comes, an absent phone gets a push, once until its thread is read. Its
 `register_push` can send `assistants` (a boolean) as its own switch; a phone that doesn't follows
 its `needs_you` switch.
 
@@ -987,7 +989,7 @@ one move to it.
 servers its agents have, each by the name an assistant's `servers` gives it, so both Macs read them
 the same way.
 
-An assistant moves whole: its thread, rules, memory, held actions and logs, but not its sessions,
+An assistant moves whole: its thread, rules, memory, reminders, held actions and logs, but not its sessions,
 which stay with the agent on the Mac it leaves (the new one is told the thread so far). It goes as
 JSON in parts of at most 512 KB before base64, `data`, numbered from 0, in order. The Mac it
 leaves pauses it, lets the turn under way finish, and deletes it only on `assistant_arrived`; on
