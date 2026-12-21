@@ -103,40 +103,35 @@ impl PicturesView {
     }
 
     fn render_set_row(&self, index: usize, set: &Set, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        // Left and Right as chips, the one showing each side lit (app a track of two).
         let side = |id: &'static str, label: &'static str, chosen: bool, cx: &mut Context<Self>| {
-            chrome::track_item((id, index), chosen)
-                .px(len(space::SPACE_2))
-                .text_scale(text::META)
-                .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if id == "left" {
-                        this.left = Some(index);
-                    } else {
-                        this.right = Some(index);
-                    }
-                    cx.notify();
-                }))
+            chrome::chip((id, index), label, chosen).on_click(cx.listener(move |this, _, _, cx| {
+                if id == "left" {
+                    this.left = Some(index);
+                } else {
+                    this.right = Some(index);
+                }
+                cx.notify();
+            }))
         };
         let pages = set.files.iter().filter(|file| file.starts_with("desktop-")).count();
         let s = if pages == 1 { "" } else { "s" };
-        div()
-            .flex()
-            .items_center()
-            .gap(len(space::SPACE_2))
-            .py(len(space::SPACE_0))
-            .child(div().flex_1().min_w_0().truncate().text_scale(text::LABEL).child(set.label.clone()))
+        // A 28 row across the dialog, 16 in.
+        chrome::dialog_row(("picture-set", index))
+            .child(div().flex_1().min_w_0().truncate().child(set.label.clone()))
             .child(
                 div()
                     .text_scale(text::META)
                     .text_color(theme::color(color::INK_FAINT))
                     .child(format!("{pages} page{s}")),
             )
-            .child(chrome::track().child(side("left", "Left", self.left == Some(index), cx)).child(side(
-                "right",
-                "Right",
-                self.right == Some(index),
-                cx,
-            )))
+            .child(
+                div()
+                    .flex()
+                    .gap(len(space::SPACE_1))
+                    .child(side("left", "Left", self.left == Some(index), cx))
+                    .child(side("right", "Right", self.right == Some(index), cx)),
+            )
     }
 
     /// The chosen sets' pictures, side by side, page by page and size by size.
@@ -239,7 +234,8 @@ impl Render for PicturesView {
                 )
                 .into_any_element()
         };
-        let mut sets = div().flex().flex_col().max_h(px(150.)).id("picture-sets").overflow_y_scroll();
+        let mut sets =
+            chrome::dialog_list(div().flex().flex_col().max_h(px(150.)).id("picture-sets").overflow_y_scroll());
         for (index, set) in self.sets.iter().enumerate() {
             sets = sets.child(self.render_set_row(index, set, cx));
         }
@@ -254,16 +250,12 @@ impl Render for PicturesView {
                     .clone()
                     .map(|said| div().text_scale(text::LABEL).text_color(theme::color(color::INK_MUTED)).child(said)),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .child(div().flex_1().text_scale(text::LABEL).font_weight(theme::name_weight()).child("Sets"))
-                    .child(chrome::button("open-pictures", "Open folder", false).on_click(move |_, _, _| {
-                        let _ = std::fs::create_dir_all(&root);
-                        let _ = std::process::Command::new("open").arg(&root).spawn();
-                    })),
-            )
+            .child(div().flex().items_center().child(chrome::heading("Sets", None).p_0().flex_1()).child(
+                chrome::button("open-pictures", "Open folder", false).on_click(move |_, _, _| {
+                    let _ = std::fs::create_dir_all(&root);
+                    let _ = std::process::Command::new("open").arg(&root).spawn();
+                }),
+            ))
             .child(sets)
             .child(self.render_comparison())
     }
