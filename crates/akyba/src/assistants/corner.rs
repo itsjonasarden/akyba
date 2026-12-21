@@ -11,9 +11,10 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use akyba_core::assistants::on_screen::{self as rules, When, Words};
-use akyba_core::assistants::places::{self, Rect, Speaks, Stands};
+use akyba_core::assistants::places::{self, Rect, Room, Speaks, Stands};
 use akyba_core::assistants::service::Row;
 use akyba_design::{size, space};
+use akyba_terminal::view::TerminalView;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Global, InteractiveElement as _,
@@ -38,6 +39,8 @@ const LAND: Duration = Duration::from_millis(600);
 /// How much of a pane's foot its message box takes, in either mode: a few lines of words, and the
 /// agent's own line under them in a terminal. The assistants stand clear of it by default.
 const FOOT: f32 = 96.; // off-scale: a message box's height, not a gap
+/// How many lines over and under the cursor's no bubble covers.
+const ROUND_CURSOR: usize = 3;
 /// A click on the ⋯ that closed its menu, by being outside it, doesn't open it again.
 const SAME_CLICK: Duration = Duration::from_millis(400);
 
@@ -89,6 +92,14 @@ struct Standing {
     words: Option<Words>,
 }
 
+/// The bubbles as last placed: each one, what was in their way, and where they went.
+#[derive(Default)]
+struct Placed {
+    speaks: Vec<Speaks<rules::Kind>>,
+    taken: Vec<Rect>,
+    at: Vec<Option<Rect>>,
+}
+
 /// Each window's corner, for a click on a notification.
 #[derive(Default)]
 struct Corners(HashMap<WindowId, WeakEntity<Corner>>);
@@ -136,8 +147,11 @@ pub struct Corner {
     /// Where the panes were when they were last drawn, and the message box at each one's foot.
     area: Option<Rect>,
     feet: Vec<Rect>,
-    /// The pane with the keyboard.
+    /// The pane with the keyboard, and the lines round the cursor in it.
     typing: Option<Rect>,
+    lines: Option<Rect>,
+    /// The bubbles as last placed.
+    placed: Placed,
     /// Whose notification was clicked before the assistants were read.
     clicked: Option<String>,
     pictures: Entity<Pictures>,
@@ -168,6 +182,8 @@ impl Corner {
             area: None,
             feet: Vec::new(),
             typing: None,
+            lines: None,
+            placed: Placed::default(),
             clicked: None,
             pictures: cx.new(|cx| Pictures::new(window, cx)),
             _changed: changed,
@@ -527,8 +543,22 @@ impl Corner {
         Some(gpui_kit::deferred(layer).with_priority(1 + self.chats.len()).into_any_element())
     }
 
-    /// The bubbles, each clear of the others, of the assistants, the chats and the message boxes.
-    fn render_bubbles(&self, chats: &[(String, Rect)], window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn place_bubbles(&self, speaks: &[Speaks<rules::Kind>], taken: &[Rect]) -> Vec<Option<Rect>> {
+        let inside = self.inside();
+        let room = Room {
+            inside,
+            panes: self.area.unwrap_or(inside),
+            feet: &self.feet,
+            typing: self.typing,
+            lines: self.lines,
+            gap: space::SPACE_1,
+        };
+        places::bubbles(speaks, &room, taken)
+    }
+
+    /// The bubbles, each clear of the others, of the assistants, the chats, the message boxes and the
+    /// pane you type in.
+    fn render_bubbles(&mut self, chats: &[(String, Rect)], window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut taken: Vec<Rect> = self.standing.iter().map(|one| Rect::at(one.at, [STANDS, STANDS])).collect();
         taken.extend(chats.iter().map(|(_, at)| *at));
         let speaking: Vec<(&Standing, &Words, Vec<usize>, [f32; 2])> = self
@@ -549,13 +579,14 @@ impl Corner {
                 always: words.kind.cannot_wait(),
             })
             .collect();
-        let placed = places::bubbles(&all, self.inside(), &taken, &self.feet, self.typing, space::SPACE_1);
+        let placed = self.place_bubbles(&all, &taken);
         let mut bubbles = Vec::new();
-        for ((one, words, lines, _), at) in speaking.into_iter().zip(placed) {
+        for ((one, words, lines, _), at) in speaking.into_iter().zip(&placed) {
             // One with no place shows once another is put away.
-            let Some(at) = at else { continue };
+            let Some(at) = *at else { continue };
             bubbles.push(Self::render_bubble(&one.row, words, &lines, at, window, cx));
         }
+        self.placed = Placed { speaks: all, taken, at: placed };
         bubbles
     }
 
@@ -609,8 +640,15 @@ impl Render for Corner {
 }
 
 thread_local! {
-    /// The panes of the window being drawn, noted as each is laid out, and which has the keyboard.
-    static PANES: RefCell<Vec<(Rect, bool)>> = const { RefCell::new(Vec::new()) };
+    /// The panes of the window being drawn, noted as each is laid out.
+    static PANES: RefCell<Vec<Pane>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A pane as it's laid out: where, whether it has the keyboard, and the lines round the cursor then.
+struct Pane {
+    at: Rect,
+    typing: bool,
+    lines: Option<Rect>,
 }
 
 fn rect(bounds: Bounds<Pixels>) -> Rect {
@@ -620,25 +658,33 @@ fn rect(bounds: Bounds<Pixels>) -> Rect {
     )
 }
 
-/// Laid in a pane: notes where it is and whether you type in it, for [`watch_area`], which is laid
-/// after them all.
-pub fn watch_pane(typing: bool) -> impl IntoElement {
-    let note = move |bounds| PANES.with_borrow_mut(|panes| panes.push((rect(bounds), typing)));
-    gpui_kit::canvas(move |bounds, _, _| note(bounds), |_, (), _, _| {}).absolute().top_0().left_0().size_full()
+/// Laid in a pane, over its terminal: notes where it is, whether you type in it and where in the
+/// `terminal`, for [`watch_area`], which is laid after them all.
+pub fn watch_pane(typing: bool, terminal: Option<Entity<TerminalView>>) -> impl IntoElement {
+    let note = move |bounds, cx: &App| {
+        let lines = terminal.and_then(|terminal| terminal.read(cx).cursor_lines(ROUND_CURSOR)).map(rect);
+        PANES.with_borrow_mut(|panes| panes.push(Pane { at: rect(bounds), typing, lines }));
+    };
+    gpui_kit::canvas(move |bounds, _, cx| note(bounds, cx), |_, (), _, _| {}).absolute().top_0().left_0().size_full()
 }
 
 /// Follows where the panes are, for the assistants' places: laid over them, it tells the corner when
-/// they've moved or changed size, or the keyboard is in another.
+/// they've moved or changed size, the keyboard is in another, or the cursor came to a bubble or left it.
 pub fn watch_area(corner: Entity<Corner>) -> impl IntoElement {
     gpui_kit::canvas(
         move |bounds, window, cx| {
             let area = rect(bounds);
             let panes = PANES.with_borrow_mut(std::mem::take);
-            let typing = panes.iter().find(|(_, typing)| *typing).map(|(pane, _)| *pane);
-            let feet: Vec<Rect> =
-                panes.into_iter().map(|(pane, _)| Rect { top: pane.bottom() - FOOT, height: FOOT, ..pane }).collect();
+            let typed_in = panes.iter().find(|pane| pane.typing);
+            let (typing, lines) = (typed_in.map(|pane| pane.at), typed_in.and_then(|pane| pane.lines));
+            let foot = |pane: &Pane| Rect { top: pane.at.bottom() - FOOT, height: FOOT, ..pane.at };
+            let feet: Vec<Rect> = panes.iter().map(foot).collect();
             corner.update(cx, |corner, cx| {
-                if corner.area != Some(area) || corner.feet != feet || corner.typing != typing {
+                let cursor_moved = std::mem::replace(&mut corner.lines, lines) != lines;
+                let moved = corner.area != Some(area) || corner.feet != feet || corner.typing != typing;
+                // The cursor goes to another line all the time: only a bubble that moves for it is drawn again.
+                let Placed { speaks, taken, at } = &corner.placed;
+                if moved || (cursor_moved && corner.place_bubbles(speaks, taken) != *at) {
                     corner.area = Some(area);
                     corner.feet = feet;
                     corner.typing = typing;

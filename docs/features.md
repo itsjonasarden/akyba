@@ -207,9 +207,10 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   before there was a choice stays, always; the others come when they have something.
   What one has for you shows by itself in a bubble under its portrait, up to three lines: a digest, news
   that couldn't wait, a reminder, an answer, a reply or call held for your yes. It never takes the keyboard; a click
-  opens the chat, the ✕ dismisses it. It stands by its assistant, clear of the message boxes. Where
-  there's no such place, urgent news, a reminder and what's held for your yes go over a pane, one you aren't typing
-  in while there is one, and the rest waits. In quiet hours and while paused only what
+  opens the chat, the ✕ dismisses it. It stands by its assistant, clear of the message boxes, and over
+  another pane when its assistant stands in the one you're typing in; over that one only when there's no
+  other place, and never over the lines round the cursor. Where there's no room by its assistant,
+  urgent news, a reminder and what's held for your yes go over a pane, and the rest waits. In quiet hours and while paused only what
   would notify you then shows, and the answers you asked for. One that's there when it has something
   leaves once you've closed or dismissed it, unless something still waits for your yes or it's working
   on what you asked.

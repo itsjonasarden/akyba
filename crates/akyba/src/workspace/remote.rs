@@ -327,6 +327,7 @@ impl Workspace {
         // Its conversation, unless that Mac's Akyba sends none: then its terminal, as before.
         let conversation =
             self.remote_conversations.get(&(key, pane.id.clone())).filter(|view| !view.read(cx).unsupported()).cloned();
+        let typed_in = terminal.clone().filter(|_| keyboard && conversation.is_none());
         let which = OpenMenu::RemotePane(remote_menu_id(&pane.id));
         let permission = pane.waiting.as_ref().is_some_and(|waiting| waiting.kind == "permission");
         let id = pane.id.clone();
@@ -411,7 +412,7 @@ impl Workspace {
                 });
                 strip("linked-words", div().child(words), "Dismiss", put_away)
             }))
-            .child(crate::assistants::corner::watch_pane(keyboard))
+            .child(crate::assistants::corner::watch_pane(keyboard, typed_in))
             .into_any_element()
     }
 

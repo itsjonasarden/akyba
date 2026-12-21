@@ -245,6 +245,26 @@ impl Terminal {
         &self.term
     }
 
+    /// The row the cursor is on as the screen shows now, whether or not the program draws one (an agent
+    /// that draws its own keeps the terminal's there too); none when it's scrolled out of sight.
+    pub fn cursor_row(&self) -> Option<usize> {
+        let row = usize::try_from(self.term.grid().cursor.point.line.0).ok()? + self.term.grid().display_offset();
+        (row < self.term.screen_lines()).then_some(row)
+    }
+
+    /// How many columns the text in these `rows` of the screen, as it shows now, or the cursor in them
+    /// reaches.
+    pub fn text_width(&self, rows: std::ops::RangeInclusive<usize>) -> usize {
+        let grid = self.term.grid();
+        let cursor = self.cursor_row().filter(|row| rows.contains(row)).map(|_| grid.cursor.point.column.0 + 1);
+        let text = rows.filter_map(|row| {
+            let at = viewport_to_point(grid.display_offset(), alacritty_terminal::index::Point::new(row, Column(0)));
+            let cells = &grid[at.line];
+            (0..grid.columns()).rev().find(|column| cells[Column(*column)].c != ' ').map(|column| column + 1)
+        });
+        text.chain(cursor).max().unwrap_or(0)
+    }
+
     /// The screen's text, line by line, as it shows now (not scrolled back), trailing spaces cut.
     pub fn screen_text(&self) -> Vec<String> {
         let grid = self.term.grid();
@@ -457,6 +477,22 @@ mod tests {
         terminal.advance(b"Visit:\r\nhttps://claude.ai/oauth/authorize?code=true\r\ndone");
         let lines = terminal.whole_lines();
         assert_eq!(lines[..3], ["Visit:", "https://claude.ai/oauth/authorize?code=true", "done"]);
+    }
+
+    #[test]
+    fn the_cursors_row_follows_the_screen_scrolled_back() {
+        let size = GridSize { cols: 20, rows: 4 };
+        let (mut terminal, _output) = Terminal::spawn(Path::new("/tmp"), size, &[]).expect("a shell starts");
+        terminal.advance(b"\x1b[?25lone\r\ntwo");
+        assert_eq!(terminal.cursor_row(), Some(1), "hidden, it's still there");
+        assert_eq!((terminal.text_width(0..=1), terminal.text_width(0..=0)), (4, 3), "the cursor after the text");
+        terminal.advance(b"\r\nthree\r\nfour\r\nfive\r\nsix\x1b[2A");
+        assert_eq!(terminal.cursor_row(), Some(1));
+        terminal.scroll(2);
+        assert_eq!(terminal.cursor_row(), Some(3));
+        assert_eq!(terminal.text_width(2..=2), 5, "three, scrolled back to");
+        terminal.advance(b"\x1b[2B");
+        assert_eq!(terminal.cursor_row(), None, "scrolled out of sight");
     }
 
     #[test]

@@ -12,7 +12,7 @@ use akyba_core::machines::transfer::Handed;
 use alacritty_terminal::index::Side;
 use alacritty_terminal::term::TermMode;
 use gpui_kit::{
-    App, ClipboardItem, Context, CursorStyle, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
+    App, Bounds, ClipboardItem, Context, CursorStyle, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, KeyBinding, KeyDownEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _,
     Styled as _, Window, div,
@@ -98,6 +98,9 @@ enum Drag {
     Reporting,
 }
 
+/// How many columns past the text round the cursor are kept for what's typed next.
+const NEXT_WORDS: usize = 16;
+
 pub struct TerminalView {
     terminal: Terminal,
     focus: FocusHandle,
@@ -161,6 +164,23 @@ impl TerminalView {
     /// How tall a line of this terminal was when it was last drawn: none before it has been.
     pub fn line_height(&self) -> Option<Pixels> {
         self.geometry.get().map(|geometry| geometry.line_height)
+    }
+
+    /// Where the line the cursor is on and the `round` lines over and under it were last drawn in the
+    /// window, as wide as their text and the next few words: none before they have been, or while the
+    /// cursor is scrolled out of sight.
+    #[expect(clippy::cast_precision_loss, reason = "rows and columns of a small grid")]
+    pub fn cursor_lines(&self, round: usize) -> Option<Bounds<Pixels>> {
+        let (geometry, row) = (self.geometry.get()?, self.terminal.cursor_row()?);
+        let first = row.saturating_sub(round);
+        let last = (row + round).min(usize::from(self.terminal.size().rows).saturating_sub(1));
+        let columns = self.terminal.text_width(first..=last) + NEXT_WORDS;
+        let top = geometry.origin.y + geometry.line_height * first as f32;
+        let height = geometry.line_height * (last + 1 - first) as f32;
+        Some(Bounds::new(
+            gpui_kit::point(geometry.origin.x, top),
+            gpui_kit::size(geometry.cell_width * columns as f32, height),
+        ))
     }
 
     /// Starts a shell in `cwd` (with `extra_env` added to its environment) for a new view.
