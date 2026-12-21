@@ -522,14 +522,12 @@ pub fn part_came(sender: &str, part: &Part, done: impl FnOnce(Result<(), String>
 }
 
 /// Moves an assistant of this Mac's to a linked one, by its key.
-#[expect(dead_code, reason = "its button comes with the interface")]
 pub fn move_to(id: &str, machine: u64, failed: impl FnOnce(String, &mut App) + 'static, cx: &mut App) {
     use akyba_core::phone::protocol::FromPhone;
     send_away(id, move |part, cx| crate::machines::say(machine, &FromPhone::AssistantPart(part), cx), failed, cx);
 }
 
 /// An assistant to give to someone else, as a file's text: see [`Service::export`].
-#[expect(dead_code, reason = "its button comes with the interface")]
 pub fn export(id: &str, cx: &App) -> Task<Result<String, String>> {
     let Some(service) = service(cx) else { return Task::ready(Err("Assistants aren't running.".to_owned())) };
     let id = id.to_owned();
@@ -537,7 +535,6 @@ pub fn export(id: &str, cx: &App) -> Task<Result<String, String>> {
 }
 
 /// Makes an assistant of one someone gave: see [`Service::import`].
-#[expect(dead_code, reason = "its button comes with the interface")]
 pub fn import(text: String, cx: &App) -> Task<Result<(), String>> {
     let Some(service) = service(cx) else { return Task::ready(Err("Assistants aren't running.".to_owned())) };
     cx.background_spawn(async move { service.import(&text, now()).map(drop) })

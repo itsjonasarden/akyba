@@ -32,7 +32,7 @@ use crate::chrome;
 use crate::theme::TypeScale as _;
 use crate::theme::{self, len};
 
-actions!(assistants, [PauseAssistant, DeleteAssistant]);
+actions!(assistants, [PauseAssistant, ExportAssistant, DeleteAssistant]);
 
 /// How big a persona's portrait is on a line of the list, and in the persona picker.
 pub const LINE_PORTRAIT: f32 = 20.;
@@ -579,6 +579,8 @@ impl AssistantsView {
         let any = action.as_any();
         if any.is::<PauseAssistant>() {
             self.change(|assistant| assistant.on = !assistant.on, cx);
+        } else if any.is::<ExportAssistant>() {
+            Self::export(&assistant, window, cx);
         } else if any.is::<DeleteAssistant>() {
             let view = cx.weak_entity();
             let id = assistant.id.clone();
@@ -648,6 +650,10 @@ impl AssistantsView {
             .child(chrome::icon("plus", icon::MD, theme::color(color::INK_MUTED)))
             .child(div().flex_1().min_w_0().truncate().child("New assistant"))
             .on_click(cx.listener(|this, _, window, cx| this.select(Some(Selected::Draft), window, cx)));
+        let import = list_row("assistant-import", false)
+            .child(chrome::icon("file-plus", icon::MD, theme::color(color::INK_MUTED)))
+            .child(div().flex_1().min_w_0().truncate().child("Import from a file"))
+            .on_click(cx.listener(|_, _, window, cx| Self::import(window, cx)));
         div()
             .flex_none()
             .w(px(196.)) // off-scale: the list's width, as Automations' and Settings' are
@@ -676,7 +682,8 @@ impl AssistantsView {
                     .flex_col()
                     .gap(len(space::SPACE_1))
                     .child(div().h(px(1.)).bg(chrome::line::inside()))
-                    .child(new),
+                    .child(new)
+                    .child(import),
             )
             .into_any_element()
     }
@@ -701,6 +708,7 @@ impl AssistantsView {
                 if assistant.on { "Pause" } else { "Resume" },
                 Box::new(PauseAssistant),
             )),
+            Some(("file-archive", "Export to a file…", Box::new(ExportAssistant))),
             None,
             Some(("trash", "Delete", Box::new(DeleteAssistant))),
         ];
@@ -712,7 +720,7 @@ impl AssistantsView {
                     .flex_none()
                     .child(
                         chrome::icon_button("assistant-menu", "ellipsis", true)
-                            .tooltip(chrome::tip("Pause or delete"))
+                            .tooltip(chrome::tip("Pause, export or delete"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.menu = !this.menu;
                                 cx.notify();
@@ -876,6 +884,9 @@ impl AssistantsView {
             false,
         ));
         rows = rows.children(self.render_accounts(cx).map(|accounts| slab("Account", None, accounts, false)));
+        if let Some(assistant) = self.picked(cx).filter(|_| !draft) {
+            rows = rows.child(Self::render_runs_on(&assistant, cx));
+        }
         let now = crate::git::worktrees_view::now();
         let next = akyba_core::assistants::schedule::next(&self.digest(cx), now)
             .map_or_else(String::new, |next| format!("Next: {}", routines::local_label(next)));
@@ -1276,6 +1287,49 @@ impl AssistantsView {
         slab_owned(server.name.clone(), Some(detail), control.into_any_element())
     }
 
+    /// Where it runs: this Mac, or a linked one it moves to, with everything it knows.
+    fn render_runs_on(assistant: &Assistant, cx: &mut Context<Self>) -> AnyElement {
+        let linked = crate::machines::linked(cx);
+        if linked.is_empty() {
+            return slab(
+                "Runs on",
+                Some("Link another Mac in Settings to move it there.".to_owned()),
+                quiet_words("This Mac").into_any_element(),
+                false,
+            );
+        }
+        let values: Vec<chrome::Choice> = std::iter::once(chrome::Choice::new("This Mac"))
+            .chain(linked.iter().map(|(_, name)| chrome::Choice::new(name.clone())))
+            .collect();
+        let (view, id, name) = (cx.weak_entity(), assistant.id.clone(), assistant.name.clone());
+        let control = chrome::choice("assistant-runs-on", &values, 0, None, move |index, window, cx| {
+            let Some((machine, there)) = index.checked_sub(1).and_then(|at| linked.get(at)).cloned() else { return };
+            let (view, id) = (view.clone(), id.clone());
+            chrome::confirm(
+                format!("Move {name} to {there}?"),
+                "It moves with its conversation, what it learned and its memory, and runs there from then on.",
+                "Move",
+                move |_, cx| {
+                    let view = view.clone();
+                    super::move_to(
+                        &id,
+                        machine,
+                        move |why, cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                this.problem = Some(why);
+                                cx.notify();
+                            });
+                        },
+                        cx,
+                    );
+                },
+                window,
+                cx,
+            );
+        });
+        slab("Runs on", Some("Its runs, its sources and its memory stay on one Mac.".to_owned()), control, false)
+    }
+
     /// Adding a server in Akyba: Gmail, Google Calendar or Slack by name (with the client made in
     /// its console, which they ask for), or any other by its address.
     fn render_new_server(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1351,6 +1405,62 @@ impl AssistantsView {
             Err(why) => self.problem = Some(why),
         }
         cx.notify();
+    }
+
+    /// Saves an assistant to a file to give to someone: who it is and how it's set up, never its
+    /// conversation, memory or sign-ins.
+    fn export(assistant: &Assistant, window: &mut Window, cx: &mut Context<Self>) {
+        let folder = dirs_home().join("Downloads");
+        let path = cx.prompt_for_new_path(&folder, Some(&format!("{}.akyba-assistant.json", assistant.name)));
+        let exporting = super::export(&assistant.id, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = path.await else { return };
+            let written = match exporting.await {
+                Ok(text) => {
+                    cx.background_spawn(async move { std::fs::write(&path, text).map_err(|error| error.to_string()) })
+                        .await
+                }
+                Err(why) => Err(why),
+            };
+            if let Err(why) = written {
+                let _ = this.update(cx, |this, cx| {
+                    this.problem = Some(format!("It couldn't be exported: {why}"));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Makes an assistant of a file someone gave you.
+    fn import(window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let read = cx.background_spawn(async move { std::fs::read_to_string(path) }).await;
+            let imported = match read {
+                Ok(text) => match this.update(cx, |_, cx| super::import(text, cx)) {
+                    Ok(importing) => importing.await,
+                    Err(_) => return,
+                },
+                Err(error) => Err(error.to_string()),
+            };
+            let _ = this.update(cx, |this, cx| {
+                match imported {
+                    Ok(()) => this.problem = None,
+                    Err(why) => this.problem = Some(format!("It couldn't be imported: {why}")),
+                }
+                super::refresh(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Adding a source: a server it's given, one of its read tools, how often, and its name.
@@ -1702,6 +1812,11 @@ fn slab_title(title: String, detail: Option<String>) -> gpui_kit::Div {
 pub enum Page {
     Conversation,
     Settings,
+}
+
+/// The person's home folder, where Downloads is.
+fn dirs_home() -> std::path::PathBuf {
+    std::env::var_os("HOME").map_or_else(std::env::temp_dir, std::path::PathBuf::from)
 }
 
 /// Opens Assistants, on `picked`'s conversation when it's given.
