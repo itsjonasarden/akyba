@@ -43,7 +43,7 @@ nonisolated struct DemoAssistants: Sendable {
 
     init(now: Date = .now, failing: Bool = false) {
         made = Self.everyone(now: now)
-        if failing { made[2].problem = String(localized: "Calendar: signed out. Sign in again in Assistants on your Mac.") }
+        if failing { made[2].problem = String(localized: "Calendar is signed out. Sign in to it in \(Agent.antigravity.displayName) on your Mac.") }
     }
 
     private static var nextHour: Date {
