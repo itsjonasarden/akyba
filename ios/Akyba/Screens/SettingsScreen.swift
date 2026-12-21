@@ -8,6 +8,7 @@ struct SettingsScreen: View {
     @AppStorage("appearance") private var appearance = Appearance.system.rawValue
     @AppStorage(NotificationSwitches.needsYouKey) private var notifyNeedsYou = true
     @AppStorage(NotificationSwitches.yourTurnKey) private var notifyYourTurn = true
+    @AppStorage(NotificationSwitches.assistantsKey) private var notifyAssistants = NotificationSwitches.current.assistants
     @AppStorage(LiveActivitySwitch.key) private var liveActivity = true
     @AppStorage("tourDone") private var tourDone = false
     @Environment(\.dismiss) private var dismiss
@@ -28,6 +29,10 @@ struct SettingsScreen: View {
                     VStack(spacing: Spacing.chip) {
                         SettingRow(title: String(localized: "When an agent needs you")) { Switch(label: String(localized: "When an agent needs you"), isOn: $notifyNeedsYou) }
                         SettingRow(title: String(localized: "When it's your turn")) { Switch(label: String(localized: "When it's your turn"), isOn: $notifyYourTurn) }
+                        // Only with a Mac that has assistants.
+                        if macs.macs.contains(where: { !(macs.session(for: $0).assistants.rows ?? []).isEmpty }) {
+                            SettingRow(title: String(localized: "News from assistants")) { Switch(label: String(localized: "News from assistants"), isOn: $notifyAssistants) }
+                        }
                         SettingRow(title: String(localized: "Live Activity")) { Switch(label: String(localized: "Live Activity"), isOn: $liveActivity) }
                     }
 
@@ -85,7 +90,12 @@ struct SettingsScreen: View {
         }
         .akybaScreen(readable: true)
         // The Macs choose what to push, so each hears a switch as it changes.
-        .onChange(of: notifyNeedsYou) { AppDelegate.registrar?.notificationSwitchesChanged() }
+        .onChange(of: notifyNeedsYou) { before, _ in
+            // Untouched, the assistants' switch followed this one: from now on it stays as it was shown.
+            if UserDefaults.standard.object(forKey: NotificationSwitches.assistantsKey) == nil { notifyAssistants = before }
+            AppDelegate.registrar?.notificationSwitchesChanged()
+        }
+        .onChange(of: notifyAssistants) { AppDelegate.registrar?.notificationSwitchesChanged() }
         .onChange(of: notifyYourTurn) { AppDelegate.registrar?.notificationSwitchesChanged() }
         .onChange(of: liveActivity) { AppDelegate.registrar?.liveActivitySwitchChanged() }
     }
