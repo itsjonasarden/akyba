@@ -23,7 +23,7 @@ struct AutomationsScreen: View {
                             VStack(spacing: 0) {
                                 ForEach(Array(items.enumerated()), id: \.element.id) { index, automation in
                                     if index > 0 { Hairline() }
-                                    AutomationRow(automation: automation, repo: repoName(automation.repo))
+                                    AutomationRow(automation: automation, repo: repoName(automation.repo), run: runState(automation))
                                         .tapAndHold(tap: { menus.showSheet(actions(automation)) }, hold: { menus.showSheet(actions(automation)) })
                                 }
                             }
@@ -70,13 +70,27 @@ struct AutomationsScreen: View {
     }
 }
 
-/// An automation: its agent's mark, its name, and when and where it runs, with "missed" in orange
-/// when its last run didn't happen and "paused" faint while it's off.
+extension AutomationsScreen {
+    /// What became of the last run, as the agent state mark a pane shows, as the Mac's run mark: the
+    /// pane it ran in, while that's open, says how it's going; a missed run waits for you; a run
+    /// with nothing to tell has no mark.
+    func runState(_ automation: Automation) -> AgentState? {
+        guard let last = automation.last else { return nil }
+        if last.state == .missed { return .needsYou }
+        guard let pane = last.pane.flatMap(session.pane) else { return nil }
+        return [.shell, .idle].contains(pane.state) ? nil : pane.state
+    }
+}
+
+/// An automation: its agent's mark, its name, and when and where it runs, with "missed" when its
+/// last run didn't happen and "paused" faint while it's off; how its last run went is the agent
+/// state mark at its end.
 private struct AutomationRow: View {
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
     let automation: Automation
     let repo: String
+    let run: AgentState?
 
     /// "Mon 14 Dec 09:00", as the Mac writes when an automation runs next.
     static let when: DateFormatter = {
@@ -109,7 +123,7 @@ private struct AutomationRow: View {
                         Text("paused").foregroundStyle(theme.palette.inkFaint.color)
                     } else if automation.last?.state == .missed {
                         if !stacked { Text(verbatim: "·") }
-                        Text("missed").foregroundStyle(theme.palette.orange.color)
+                        Text("missed")
                     }
                 }
                 .textStyle(.secondary)
@@ -122,6 +136,9 @@ private struct AutomationRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if let run {
+                Mark(state: run)
+            }
         }
         .padding(.horizontal, Spacing.edge)
         .padding(.vertical, 12)

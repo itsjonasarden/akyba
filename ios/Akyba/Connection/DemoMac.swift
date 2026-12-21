@@ -177,10 +177,20 @@ actor DemoMac: MacLink {
             finishLater(pane, reply: String(localized: "Fixed, and the checks pass again. This is the demo Mac, so nothing changed."))
         case .automations:
             let tomorrow = Calendar.current.startOfDay(for: Date().addingTimeInterval(86_400)).addingTimeInterval(9 * 3_600).timeIntervalSince1970
-            emit(["type": "automations", "items": [
-                ["id": "demo-morning", "name": String(localized: "Morning dependency check"), "repo": "/demo/acme-web", "schedule": String(localized: "Weekdays at 09:00"), "agent": "claude", "on": !paused.contains("demo-morning"), "fresh_worktree": true, "next": tomorrow],
-                ["id": "demo-nightly", "name": String(localized: "Nightly test sweep"), "repo": "/demo/acme-api", "schedule": String(localized: "Every day at 02:00"), "agent": "codex", "on": !paused.contains("demo-nightly"), "fresh_worktree": false, "next": tomorrow - 7 * 3_600],
-            ]])
+            let morning: [String: Any] = [
+                "id": "demo-morning", "name": String(localized: "Morning dependency check"), "repo": "/demo/acme-web",
+                "schedule": String(localized: "Weekdays at 09:00"), "agent": "claude", "on": !paused.contains("demo-morning"),
+                "fresh_worktree": true, "next": tomorrow,
+                "last": ["due": tomorrow - 86_400, "state": "missed"] as [String: Any],
+            ]
+            // Its last run is the React upgrade, done and waiting for you to read.
+            let nightly: [String: Any] = [
+                "id": "demo-nightly", "name": String(localized: "Nightly test sweep"), "repo": "/demo/acme-api",
+                "schedule": String(localized: "Every day at 02:00"), "agent": "codex", "on": !paused.contains("demo-nightly"),
+                "fresh_worktree": false, "next": tomorrow - 7 * 3_600,
+                "last": ["due": tomorrow - 31 * 3_600, "state": "ran", "ran": tomorrow - 31 * 3_600, "pane": "demo-3"] as [String: Any],
+            ]
+            emit(["type": "automations", "items": [morning, nightly]])
         case .upload(_, let upload, _, _, _, _):
             emit(["type": "upload_ready", "upload": upload])
         case .uploadDone(let upload, _):
