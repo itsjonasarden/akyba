@@ -35,16 +35,13 @@ pub fn pill<E: gpui_kit::Styled>(element: E) -> E {
     element
 }
 
-/// The colour of an agent's state: blue working, orange needs you, green your turn, red an error,
-/// faint when idle or a plain shell.
-/// The token of a state's colour, for words that say it (`theme::word`).
-pub fn state_token(state: AgentState) -> akyba_design::Token {
-    match state {
-        AgentState::Shell | AgentState::Idle => color::STATUS_IDLE,
-        AgentState::Working => color::STATUS_WORKING,
-        AgentState::NeedsYou => color::STATUS_NEEDS_YOU,
-        AgentState::YourTurn => color::STATUS_YOUR_TURN,
-        AgentState::Error => color::STATUS_ERROR,
+/// The colour of a state's words beside its square (the title bar's counts): its own colour in
+/// dark, ink in light, where the square alone says it.
+pub fn state_word(state: AgentState) -> gpui_kit::Hsla {
+    if akyba_design::appearance() == akyba_design::Appearance::Dark {
+        state_color(state)
+    } else {
+        theme::color(color::INK)
     }
 }
 

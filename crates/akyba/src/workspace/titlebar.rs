@@ -134,7 +134,7 @@ impl Workspace {
                             item.bg(theme::color(color::BLUE_VIVID).opacity(0.14))
                         })
                         // In light the words are ink and the square says the state; in dark they're its colour.
-                        .text_color(theme::word(chrome::state_token(state)))
+                        .text_color(chrome::state_word(state))
                         .child(status_dot(state))
                         .child(match (words, label) {
                             (false, _) => n.to_string(),
