@@ -100,28 +100,63 @@ struct Sprites {
     moving_coming: HashSet<Key>,
 }
 
-/// A picture as its frames, each an image of its own with how long it shows.
+/// A picture as its frames, each with how long it shows. Frames drawn alike are the same image, and
+/// one after another they're one frame.
 struct Moving {
     frames: Vec<(Arc<RenderImage>, Duration)>,
     length: Duration,
 }
 
 impl Moving {
-    /// Which frame shows once it has played for `played`: round and round, or staying on its last.
-    fn at(&self, played: Duration, round: bool) -> usize {
-        let last = self.frames.len() - 1;
+    fn new(drawn: Vec<Frame>) -> Self {
+        let mut images: HashMap<Vec<u8>, Arc<RenderImage>> = HashMap::new();
+        let mut frames: Vec<(Arc<RenderImage>, Duration)> = Vec::new();
+        for frame in drawn {
+            let shows = Duration::from(frame.delay());
+            let pixels = frame.buffer().as_raw().clone();
+            let image = images.entry(pixels).or_insert_with(|| Arc::new(RenderImage::new(vec![frame]))).clone();
+            match frames.last_mut() {
+                Some((last, so_far)) if Arc::ptr_eq(last, &image) => *so_far += shows,
+                _ => frames.push((image, shows)),
+            }
+        }
+        let length = frames.iter().map(|(_, shows)| *shows).sum();
+        Self { frames, length }
+    }
+
+    /// The image that shows once it has played for `played`, round and round or staying on its last, and
+    /// how long until another does: `None` when none will.
+    fn at(&self, played: Duration, round: bool) -> Option<(&Arc<RenderImage>, Option<Duration>)> {
+        let (index, left) = self.frame_at(played, round);
+        let (image, _) = self.frames.get(index)?;
+        let mut after = (index + 1..self.frames.len()).chain((0..index).filter(|_| round));
+        let mut change = left;
+        let another = after.any(|next| {
+            let (other, shows) = &self.frames[next];
+            let changes = !Arc::ptr_eq(image, other);
+            if !changes {
+                change += *shows;
+            }
+            changes
+        });
+        Some((image, another.then_some(change)))
+    }
+
+    /// Which frame shows then, and how much longer.
+    fn frame_at(&self, played: Duration, round: bool) -> (usize, Duration) {
+        let last = self.frames.len().saturating_sub(1);
         if self.length.is_zero() || (!round && played >= self.length) {
-            return if round { 0 } else { last };
+            return (if round { 0 } else { last }, Duration::ZERO);
         }
         let mut left =
             u64::try_from(played.as_nanos() % self.length.as_nanos()).map_or(Duration::ZERO, Duration::from_nanos);
         for (index, (_, shows)) in self.frames.iter().enumerate() {
             if left < *shows {
-                return index;
+                return (index, shows.saturating_sub(left));
             }
             left -= *shows;
         }
-        last
+        (last, Duration::ZERO)
     }
 }
 
@@ -148,13 +183,9 @@ pub fn length(persona_key: &str, picture: Picture, points: f32, scale: f32, cx: 
     Some(known(persona_key, picture, points, scale, cx)?.length)
 }
 
-/// How long the quickest of `picture`'s frames shows, when it's been decoded at that size.
-pub fn frame_time(persona_key: &str, picture: Picture, points: f32, scale: f32, cx: &App) -> Option<Duration> {
-    known(persona_key, picture, points, scale, cx)?.frames.iter().map(|(_, shows)| *shows).min()
-}
-
 /// The frame of `persona`'s `picture` after it has played for a while (`played`, and whether it goes
-/// round or stays on its last): `None` while it's decoded; the window is drawn again once it's there.
+/// round or stays on its last), and how long until it changes, if it does: `None` while it's decoded;
+/// the window is drawn again once it's there.
 pub fn frame(
     persona_key: &str,
     picture: Picture,
@@ -162,9 +193,9 @@ pub fn frame(
     scale: f32,
     (played, round): (Duration, bool),
     cx: &mut App,
-) -> Option<Arc<RenderImage>> {
+) -> Option<(Arc<RenderImage>, Option<Duration>)> {
     let moving = read_ahead(persona_key, picture, points, scale, cx)?;
-    moving.frames.get(moving.at(played, round)).map(|(image, _)| image.clone())
+    moving.at(played, round).map(|(image, change)| (image.clone(), change))
 }
 
 /// Has a picture's frames decoded, so they're there when it's shown.
@@ -179,18 +210,8 @@ fn read_ahead(persona_key: &str, picture: Picture, points: f32, scale: f32, cx: 
         return Some(moving.clone());
     }
     if sprites.moving_coming.insert(key) {
-        let decoding = cx.background_spawn(async move {
-            let frames = decode_frames(file(key.0, key.1), key.2, false)?;
-            let frames: Vec<_> = frames
-                .into_iter()
-                .map(|frame| {
-                    let shows = Duration::from(frame.delay());
-                    (Arc::new(RenderImage::new(vec![frame])), shows)
-                })
-                .collect();
-            let length = frames.iter().map(|(_, shows)| *shows).sum();
-            Ok::<_, String>(Moving { frames, length })
-        });
+        let decoding =
+            cx.background_spawn(async move { decode_frames(file(key.0, key.1), key.2, false).map(Moving::new) });
         cx.spawn(async move |cx| {
             let decoded = decoding.await;
             cx.update(|cx| {
@@ -326,16 +347,43 @@ mod tests {
         }
     }
 
+    /// A picture of frames of one pixel, each a shade with how many milliseconds it shows.
+    fn moving(frames: &[(u8, u32)]) -> Moving {
+        let frame = |&(shade, millis): &(u8, u32)| {
+            let delay = image::Delay::from_numer_denom_ms(millis, 1);
+            Frame::from_parts(RgbaImage::from_pixel(1, 1, image::Rgba([shade; 4])), 0, 0, delay)
+        };
+        Moving::new(frames.iter().map(frame).collect())
+    }
+
+    /// The shade that shows after so many milliseconds, and how many until another does.
+    fn at(moving: &Moving, millis: u64, round: bool) -> (u8, Option<u128>) {
+        let (image, change) = moving.at(Duration::from_millis(millis), round).expect("a frame");
+        (image.as_bytes(0).expect("its pixels")[0], change.map(|change| change.as_millis()))
+    }
+
     #[test]
     fn a_picture_goes_round_or_stays_on_its_last_frame() {
-        let frame = || Arc::new(RenderImage::new(vec![Frame::new(RgbaImage::new(1, 1))]));
-        let shows = [50, 100, 50].map(Duration::from_millis);
-        let moving =
-            Moving { frames: shows.map(|shows| (frame(), shows)).to_vec(), length: Duration::from_millis(200) };
-        let at = |millis, round| moving.at(Duration::from_millis(millis), round);
-        assert_eq!([at(0, true), at(49, true), at(50, true), at(149, true), at(150, true)], [0, 0, 1, 1, 2]);
-        assert_eq!([at(200, true), at(1255, true)], [0, 1], "round again");
-        assert_eq!([at(149, false), at(200, false), at(9000, false)], [1, 2, 2], "set down, and still");
+        let moving = moving(&[(1, 50), (2, 100), (3, 50)]);
+        assert_eq!(at(&moving, 0, true), (1, Some(50)));
+        assert_eq!(at(&moving, 49, true), (1, Some(1)));
+        assert_eq!(at(&moving, 50, true), (2, Some(100)));
+        assert_eq!(at(&moving, 1255, true), (2, Some(95)), "round again");
+        assert_eq!(at(&moving, 149, false), (2, Some(1)));
+        assert_eq!(at(&moving, 160, false), (3, None), "set down, and still");
+        assert_eq!(at(&moving, 9000, false), (3, None));
+    }
+
+    #[test]
+    fn a_picture_changes_only_when_another_image_shows() {
+        // Held for three frames, blinking, then as it was at the start: one long hold across the round.
+        let blinks = moving(&[(1, 100), (1, 100), (1, 100), (2, 100), (1, 100)]);
+        assert_eq!(blinks.frames.len(), 3);
+        assert_eq!(at(&blinks, 0, true), (1, Some(300)));
+        assert_eq!(at(&blinks, 310, true), (2, Some(90)));
+        assert_eq!(at(&blinks, 400, true), (1, Some(400)));
+        assert_eq!(at(&blinks, 400, false), (1, None));
+        assert_eq!(at(&moving(&[(1, 100), (1, 100)]), 50, true), (1, None), "it never moves");
     }
 
     #[test]

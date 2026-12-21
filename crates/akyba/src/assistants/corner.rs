@@ -590,7 +590,7 @@ impl Corner {
         bubbles
     }
 
-    fn show_pictures(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_pictures(&self, cx: &mut Context<Self>) {
         let shows = self
             .standing
             .iter()
@@ -601,7 +601,7 @@ impl Corner {
                 Shows { persona: one.row.persona.clone(), picture, at: one.at, since }
             })
             .collect();
-        self.pictures.update(cx, |pictures, cx| pictures.show(shows, window, cx));
+        self.pictures.update(cx, |pictures, cx| pictures.show(shows, cx));
     }
 }
 
@@ -616,7 +616,7 @@ impl Render for Corner {
         }
         self.stand(cx);
         let chats = self.place_chats();
-        self.show_pictures(window, cx);
+        self.show_pictures(cx);
         let mut root = div().absolute().top_0().left_0().size_full();
         for (index, one) in self.standing.iter().enumerate() {
             root = root.child(self.render_standing(index, one, cx));
