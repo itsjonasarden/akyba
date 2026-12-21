@@ -43,7 +43,7 @@ fn job_tools() -> [Value; 2] {
             "description": "Set up something you do on your own from now on, or change one of your jobs, as the person just asked: \"every weekday at nine tell me what's on my list\", \"tell me when someone waits on my review\", \"quiet after ten\", \"make it eight\", \"pause that\". One call for each job. Akyba keeps the time and starts you then. When they leave something out, pick what's sensible and say what you picked; they can undo it. To change one, give its id and only what changes.",
             "inputSchema": {"type": "object", "properties": {
                 "id": {"type": "string", "description": "The job to change, from your list. Leave it out for a new one."},
-                "what": {"type": "string", "description": "What you do, in a few of the person's own words and their language, without when: what's on my ClickUp list. It's all you're told when its time comes, so keep every wish and condition of theirs in it: my issues, only if one is late. When its condition isn't met you'll say nothing."},
+                "what": {"type": "string", "description": "What you do, in a few of the person's own words and their language, without when: what's on my ClickUp list. It's all you're told when its time comes, so keep every wish and condition of theirs in it: my issues, only if one is late. Add nothing they didn't say, no topics, sections or extras: a summary of the week stays a summary of the week. When its condition isn't met you'll say nothing."},
                 "when": {"type": "string", "enum": ["at_times", "as_it_comes", "digest", "quiet"], "description": "at_times: at its days and hours you look things up and tell them. as_it_comes: tell them of something when it happens; give watch, or needs when its server is off. digest: at its days and hours, one message of what came in from what you watch and could wait. quiet: hours you say nothing in, from at until until."},
                 "days": {"type": "array", "items": {"type": "string", "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]}, "description": "Every day when left out."},
                 "at": {"type": "string", "description": "09:00, on the person's clock: its time, the first of the day with every_hours, or when quiet begins."},
@@ -460,6 +460,12 @@ mod tests {
         assert!(list(RunKind::Triage, false).is_empty(), "triage has no tools");
         assert_eq!(hidden(&servers(), &rules.leaves()), ["mcp__mail__delete_thread", "mcp__chat__*"]);
         assert_eq!(hidden_files(&servers(), &rules.leaves()), ["mail/delete_thread.json", "chat/*"]);
+    }
+
+    #[test]
+    fn a_jobs_words_are_the_persons_with_nothing_added() {
+        let listed = job_tools()[0].to_string();
+        assert!(listed.contains("Add nothing they didn't say, no topics, sections or extras"), "{listed}");
     }
 
     #[test]

@@ -480,7 +480,7 @@ impl Service {
                 }
             }
         }
-        Ok(words + " The conversation shows them the job, so answer in a few words.")
+        Ok(words + " The conversation shows them the job, so don't repeat it whole.")
     }
 
     /// The model stops one, as the person asked.
