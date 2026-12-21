@@ -7,11 +7,13 @@
 //! asking Claude Code is a request to Anthropic's usage endpoint, which refuses one asked too often
 //! (and Claude Code then doesn't ask again for some twenty minutes).
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use akyba_core::agents::Agent;
 use akyba_core::agents::limits::{self, Marks};
 use akyba_core::agents::usage::{self, Limit};
+use akyba_core::phone::protocol::AccountRow;
 use akyba_design::space;
 use gpui_kit::{
     App, AppContext as _, Global, Hsla, IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
@@ -474,6 +476,24 @@ pub fn plans(settings: &crate::settings::Settings, cx: &App) -> Vec<Plan> {
     plans
 }
 
+/// Whose plan `agent`'s item in the bar is: the focused pane's account, else the agent's default. For a
+/// linked Mac, whose accounts are `there`, that Mac's default.
+pub fn shown_account(
+    agent: Agent,
+    focused: Option<&(Agent, String)>,
+    there: Option<&BTreeMap<String, Vec<AccountRow>>>,
+    settings: &crate::settings::Settings,
+) -> String {
+    if let Some(there) = there {
+        let rows = there.get(akyba_core::phone::protocol::agent_name(agent));
+        return crate::agents::accounts::default_there(rows.map_or(&[], Vec::as_slice));
+    }
+    match focused {
+        Some((focused, account)) if *focused == agent => account.clone(),
+        _ => crate::agents::accounts::default_for(agent, settings),
+    }
+}
+
 /// A linked Mac's plans as this Mac's are kept, the agents it names that this Mac knows.
 pub fn plans_there(plans: &[akyba_core::agents::usage::Plan]) -> Vec<Plan> {
     plans
@@ -627,4 +647,29 @@ pub fn limit_rows(limits: &[Limit]) -> impl IntoElement {
         );
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A linked Mac's item is its own default's, for each agent, whatever this Mac's default or the
+    /// pane last in front here.
+    #[test]
+    fn a_linked_macs_item_is_its_default_accounts() {
+        use akyba_core::agents::accounts::MAIN;
+        let settings = crate::settings::Settings::default();
+        let row = |id: &str, default| AccountRow { id: id.to_owned(), name: id.to_owned(), default };
+        let there = BTreeMap::from([
+            ("claude".to_owned(), vec![row(MAIN, false), row("a1", true)]),
+            ("codex".to_owned(), vec![row(MAIN, false), row("b2", false), row("c3", true)]),
+        ]);
+        let shown = |agent| shown_account(agent, None, Some(&there), &settings);
+        assert_eq!(shown(Agent::Claude), "a1");
+        assert_eq!(shown(Agent::Codex), "c3");
+        assert_eq!(shown(Agent::Antigravity), MAIN, "it has the one login, so none are listed");
+        let focused = (Agent::Codex, "b2".to_owned());
+        assert_eq!(shown_account(Agent::Codex, Some(&focused), None, &settings), "b2", "this Mac's focused pane");
+        assert_eq!(shown_account(Agent::Claude, Some(&focused), None, &settings), MAIN);
+    }
 }

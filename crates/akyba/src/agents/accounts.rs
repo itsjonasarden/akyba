@@ -9,6 +9,7 @@ use akyba_core::agents::Agent;
 use akyba_core::agents::accounts::{self, Account, MAIN};
 use akyba_core::agents::routines::Routine;
 use akyba_core::machines::identity::{self, Identity, Unread};
+use akyba_core::phone::protocol::AccountRow;
 use gpui_kit::{App, AppContext as _, Global};
 
 use crate::settings::{self, Settings};
@@ -48,6 +49,12 @@ pub fn default_for(agent: Agent, settings: &Settings) -> String {
         .filter(|id| settings.accounts.iter().any(|account| account.agent == agent && &account.id == *id))
         .cloned()
         .unwrap_or_else(|| MAIN.to_owned())
+}
+
+/// The default among a linked Mac's accounts for an agent, as it listed them: the main one when it
+/// lists none, as it does for an agent with only that.
+pub fn default_there(rows: &[AccountRow]) -> String {
+    rows.iter().find(|row| row.default).map_or_else(|| MAIN.to_owned(), |row| row.id.clone())
 }
 
 /// An account's name, or `None` when `agent` has only the one, so there's nothing to tell apart.

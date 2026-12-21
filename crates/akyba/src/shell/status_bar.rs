@@ -185,12 +185,13 @@ impl StatusBar {
         // While a linked Mac's repository shows, its plans: its agents do the work there.
         let there = workspace.remote_repo().and_then(|(key, _)| {
             let machine = crate::machines::get(key, cx)?;
-            Some((machine.saved.name.clone(), crate::agents::usage::plans_there(machine.usage.as_deref()?)))
+            let plans = crate::agents::usage::plans_there(machine.usage.as_deref()?);
+            Some((machine.saved.name.clone(), plans, machine.accounts.clone()))
         });
         let focused = if there.is_some() { None } else { workspace.focused_account() };
-        let (on, plans) = match there {
-            Some((mac, plans)) => (Some(mac), plans),
-            None => (None, crate::agents::usage::plans(&settings, cx)),
+        let (on, plans, accounts_there) = match there {
+            Some((mac, plans, accounts)) => (Some(mac), plans, Some(accounts)),
+            None => (None, crate::agents::usage::plans(&settings, cx), None),
         };
         // An account past 90% of a limit, or 95%, rises from its item until it's answered.
         let nearing = if on.is_none() { crate::agents::nearing::now(&settings, cx) } else { None };
@@ -198,12 +199,8 @@ impl StatusBar {
         for agent in Agent::ALL {
             let mine: Vec<crate::agents::usage::Plan> =
                 plans.iter().filter(|plan| plan.agent == agent).cloned().collect();
-            let shown = match (&focused, &on) {
-                (Some((focused, account)), _) if *focused == agent => account.clone(),
-                // Another Mac's default is its own: its main account, else the first.
-                (_, Some(_)) => akyba_core::agents::accounts::MAIN.to_owned(),
-                _ => crate::agents::accounts::default_for(agent, &settings),
-            };
+            let shown =
+                crate::agents::usage::shown_account(agent, focused.as_ref(), accounts_there.as_ref(), &settings);
             let shown = mine
                 .iter()
                 .find(|plan| plan.covers(&shown))

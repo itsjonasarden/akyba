@@ -266,10 +266,7 @@ fn account_chip(workspace: &Entity<Workspace>, remote: bool, cx: &App) -> Option
     let (accounts, default, picked) = if remote {
         let (key, _) = workspace.read(cx).remote_repo()?;
         let rows = crate::machines::get(key, cx)?.accounts.get(akyba_core::phone::protocol::agent_name(agent))?.clone();
-        let default = rows
-            .iter()
-            .find(|row| row.default)
-            .map_or_else(|| akyba_core::agents::accounts::MAIN.to_owned(), |row| row.id.clone());
+        let default = crate::agents::accounts::default_there(&rows);
         let accounts: Vec<crate::agents::accounts::Choice> =
             rows.into_iter().map(|row| crate::agents::accounts::Choice { id: row.id, name: row.name }).collect();
         let picked = workspace.read(cx).remote_account(agent).unwrap_or_else(|| default.clone());

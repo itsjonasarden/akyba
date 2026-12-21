@@ -1416,10 +1416,7 @@ impl RoutinesView {
         let (accounts, default): (Vec<crate::agents::accounts::Choice>, String) = if let Some(key) = self.on {
             let name = akyba_core::phone::protocol::agent_name(self.form.agent);
             let rows = crate::machines::get(key, cx)?.accounts.get(name)?.clone();
-            let default = rows
-                .iter()
-                .find(|row| row.default)
-                .map_or_else(|| akyba_core::agents::accounts::MAIN.to_owned(), |row| row.id.clone());
+            let default = crate::agents::accounts::default_there(&rows);
             (
                 rows.into_iter().map(|row| crate::agents::accounts::Choice { id: row.id, name: row.name }).collect(),
                 default,
