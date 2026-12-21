@@ -144,12 +144,15 @@ pub fn folder(agent: Agent, id: &str, settings: &Settings) -> Option<PathBuf> {
 /// Whether the account `id` is the released app's, which Akyba Test only uses
 /// (`akyba_core::channel::copy`).
 pub fn is_borrowed(agent: Agent, id: &str, settings: &Settings) -> bool {
-    borrowed(agent, id, settings).is_some()
+    find(agent, id, settings).is_some_and(Account::is_borrowed)
 }
 
-/// The account `id` when it's the released app's.
-pub fn borrowed(agent: Agent, id: &str, settings: &Settings) -> Option<Account> {
-    find(agent, id, settings).filter(|account| account.is_borrowed()).cloned()
+/// The added account `agent` runs on when `chosen` was picked for it: that one while it's still
+/// there, else the agent's default. `None` for the main one.
+pub fn running_on(agent: Agent, chosen: Option<&str>, settings: &Settings) -> Option<Account> {
+    let chosen = chosen.filter(|id| *id == MAIN || find(agent, id, settings).is_some());
+    let id = chosen.map_or_else(|| default_for(agent, settings), str::to_owned);
+    find(agent, &id, settings).cloned()
 }
 
 /// `command`, as typed to start `agent`, for the account `id`: on a borrowed Codex account, with the
@@ -520,6 +523,23 @@ mod tests {
         assert_eq!(default_for(Agent::Claude, &settings), "a1");
         settings.default_accounts.insert(Agent::Codex, "a1".to_owned());
         assert_eq!(default_for(Agent::Codex, &settings), MAIN, "another agent's account isn't Codex's");
+    }
+
+    /// What a picker's "Default (Work)" means, and Main when it's picked by name.
+    #[test]
+    fn no_choice_runs_on_the_default_and_main_only_when_chosen() {
+        let mut settings = with_accounts();
+        let on = |agent, chosen, settings: &Settings| running_on(agent, chosen, settings).map(|account| account.id);
+        for agent in Agent::ALL {
+            assert_eq!(on(agent, None, &settings), None, "{}: main is the default", agent.name());
+        }
+        for (agent, id) in [(Agent::Claude, "a1"), (Agent::Codex, "b2")] {
+            settings.default_accounts.insert(agent, id.to_owned());
+            assert_eq!(on(agent, None, &settings).as_deref(), Some(id));
+            assert_eq!(on(agent, Some("removed"), &settings).as_deref(), Some(id));
+            assert_eq!(on(agent, Some(MAIN), &settings), None);
+        }
+        assert_eq!(on(Agent::Antigravity, None, &settings), None);
     }
 
     /// Starting on the released app's account makes nothing in its folder: no preparation at all.

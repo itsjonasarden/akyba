@@ -161,9 +161,9 @@ struct ReadClock {
     read: u64,
 }
 
-/// Finds an agent's account by its id when it's borrowed from another app (Akyba Test's from the
-/// released one).
-type Borrowed = Box<dyn Fn(Agent, &str) -> Option<accounts::Account> + Send>;
+/// Finds the account an agent runs on now from the one chosen for it (none: its default); `None` is
+/// its main login.
+type FindAccount = Box<dyn Fn(Agent, Option<&str>) -> Option<accounts::Account> + Send>;
 
 /// Every assistant on this Mac.
 pub struct Service {
@@ -174,8 +174,8 @@ pub struct Service {
     sessions: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     files: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     events: Mutex<Vec<Event>>,
-    /// Finds an account that's another app's, as the settings are now.
-    borrowed: Mutex<Option<Borrowed>>,
+    /// Finds an assistant's account, as the settings are now.
+    find_account: Mutex<Option<FindAccount>>,
     /// Told that there are events to take.
     listener: Mutex<Option<Box<dyn Fn() + Send>>>,
     /// What's still running from an earlier tick.
@@ -277,15 +277,8 @@ fn frame_of(home: &Home, assistant: &Assistant, can_learn: bool, now: i64) -> St
 
 /// What a turn's session doesn't know of the thread, as a note for its prompt: all of the thread's
 /// end for a new session (`resumed` false), up to the message it answers.
-fn missed(
-    home: &Home,
-    assistant: &Assistant,
-    sessions: &home::Sessions,
-    resumed: bool,
-    said: Option<&Said>,
-) -> Option<String> {
-    let key = home::Sessions::key(assistant.engine.agent, assistant.engine.account.as_deref());
-    let seen = if resumed { sessions.seen.get(&key).copied().unwrap_or(0) } else { 0 };
+fn missed(home: &Home, key: &str, sessions: &home::Sessions, resumed: bool, said: Option<&Said>) -> Option<String> {
+    let seen = if resumed { sessions.seen.get(key).copied().unwrap_or(0) } else { 0 };
     let asking = said.map_or(u64::MAX, |said| said.message);
     let mut missed = Thread::at(&home.thread()).messages();
     missed.retain(|message| message.id > seen && message.id < asking);
@@ -303,7 +296,7 @@ impl Service {
             sessions: Mutex::new(HashMap::new()),
             files: Mutex::new(HashMap::new()),
             events: Mutex::new(Vec::new()),
-            borrowed: Mutex::default(),
+            find_account: Mutex::default(),
             listener: Mutex::new(None),
             busy: Mutex::new(HashSet::new()),
             answering: Mutex::new(HashMap::new()),
@@ -333,9 +326,9 @@ impl Service {
         *self.listener.lock().expect("the listener isn't poisoned") = Some(listener);
     }
 
-    /// Has `find` say which accounts are borrowed. Asked at each turn, since the settings change.
-    pub fn borrow_accounts(&self, find: Borrowed) {
-        *self.borrowed.lock().expect("not poisoned") = Some(find);
+    /// Has `find` say which account an assistant runs on. Asked at each turn, since the settings change.
+    pub fn find_accounts(&self, find: FindAccount) {
+        *self.find_account.lock().expect("not poisoned") = Some(find);
     }
 
     /// Says who the person is: their address, for sources' `{me}`.
@@ -711,7 +704,8 @@ impl Service {
         if result.error.is_none() {
             // Its session wrote these, or was told them: the next turn's recap starts after them.
             let newest = Thread::at(&self.home(&assistant.id).thread()).messages().last().map_or(0, |last| last.id);
-            let key = home::Sessions::key(assistant.engine.agent, assistant.engine.account.as_deref());
+            let account = self.account(assistant);
+            let key = home::Sessions::key(assistant.engine.agent, account.as_ref().map(|account| account.id.as_str()));
             self.change_sessions(&assistant.id, |sessions| {
                 sessions.seen.insert(key, newest);
             });
@@ -729,21 +723,22 @@ impl Service {
         }
     }
 
-    /// The agent's home for an assistant's account, when not the main one: its variable, its folder,
-    /// and whether it's borrowed, so nothing of Akyba's may be written there.
-    fn account(&self, assistant: &Assistant) -> Option<(&'static str, PathBuf, bool)> {
+    /// The account an assistant runs on now, when not the main login: the one chosen for it, else its
+    /// agent's default.
+    fn account(&self, assistant: &Assistant) -> Option<accounts::Account> {
         let agent = assistant.engine.agent;
-        let id = assistant.engine.account.as_deref().filter(|id| *id != accounts::MAIN)?;
-        let variable = accounts::variable(agent)?;
-        let borrowed = self.borrowed.lock().expect("not poisoned").as_ref().and_then(|find| find(agent, id));
-        let account = borrowed.unwrap_or_else(|| accounts::Account {
+        accounts::variable(agent)?;
+        let chosen = assistant.engine.account.as_deref();
+        if let Some(find) = self.find_account.lock().expect("not poisoned").as_ref() {
+            return find(agent, chosen);
+        }
+        chosen.filter(|id| *id != accounts::MAIN).map(|id| accounts::Account {
             id: id.to_owned(),
             agent,
             name: String::new(),
             share_settings: true,
             borrowed_from: None,
-        });
-        Some((variable, accounts::folder(&self.setup.accounts, &account), account.is_borrowed()))
+        })
     }
 
     /// Runs one turn of `kind` for `assistant`, and keeps its session, its log line and its run's
@@ -760,8 +755,15 @@ impl Service {
         let agent = assistant.engine.agent;
         let model =
             if kind.is_turn() { assistant.engine.model.as_deref() } else { assistant.engine.triage_model.as_deref() };
-        let account = self.account(assistant);
-        let account_id = assistant.engine.account.as_deref();
+        let on = self.account(assistant);
+        let account_id = on.as_ref().map(|account| account.id.as_str());
+        // Its agent's home: the variable, the folder, and whether it's borrowed, so nothing of
+        // Akyba's may be written there.
+        let account = on.as_ref().and_then(|account| {
+            let folder = accounts::folder(&self.setup.accounts, account);
+            Some((accounts::variable(agent)?, folder, account.is_borrowed()))
+        });
+        let key = home::Sessions::key(agent, account_id);
         let schema = (!kind.is_turn()).then(frame::triage_schema);
         let mut result = RunResult::default();
         let work = if kind.is_turn() { home.work() } else { home.triage_work() };
@@ -770,7 +772,7 @@ impl Service {
         for attempt in 0..2 {
             let sessions = home.load_sessions();
             let resumed = if kind.is_turn() { sessions.get(agent, account_id).map(str::to_owned) } else { None };
-            let missed = kind.is_turn().then(|| missed(&home, assistant, &sessions, resumed.is_some(), said));
+            let missed = kind.is_turn().then(|| missed(&home, &key, &sessions, resumed.is_some(), said));
             let prompt = missed.flatten().unwrap_or_default() + prompt;
             let fresh = (kind.is_turn() && resumed.is_none() && agent == Agent::Claude).then(engine::new_session_id);
             let token = new_run_token();
@@ -1570,8 +1572,8 @@ mod tests {
             let folder = released.join(format!("{}-b0b0b0", agent.program()));
             std::fs::create_dir_all(&folder).expect("the released app's folder");
             let from = released.clone();
-            world.service.borrow_accounts(Box::new(move |agent, id| {
-                (id == "b0b0b0").then(|| accounts::Account {
+            world.service.find_accounts(Box::new(move |agent, chosen| {
+                chosen.map(|id| accounts::Account {
                     id: id.to_owned(),
                     agent,
                     name: "Work".into(),
@@ -1597,6 +1599,41 @@ mod tests {
                     assert!(!run.contains("-p akyba-assistant"), "a profile that isn't there: {run}");
                     assert!(run.contains(r#"-c mcp_servers.akyba.command="/Applications/"#), "no gateway: {run}");
                 }
+            }
+        }
+    }
+
+    /// "Default (Work)" is Work: an assistant with no account chosen runs on its agent's default, and
+    /// on the new one, with a session of its own there, once the default changes.
+    #[test]
+    fn an_assistant_with_no_account_chosen_runs_on_the_default_one_on_every_agent() {
+        for agent in Agent::ALL {
+            let mut world = world(agent);
+            world.assistant.engine.account = None;
+            world.service.save(&world.assistant).expect("saved");
+            let id = world.assistant.id.clone();
+            for (now, default) in [(100, "a1a1a1"), (200, "b2b2b2")] {
+                world.service.find_accounts(Box::new(move |agent, chosen| {
+                    Some(accounts::Account {
+                        id: chosen.unwrap_or(default).to_owned(),
+                        agent,
+                        name: "Work".into(),
+                        share_settings: true,
+                        borrowed_from: None,
+                    })
+                }));
+                let asked = world.service.say(&id, "What came in from Sam?", None, now).expect("said");
+                world.service.answer(&id, &asked, now);
+                let homes = std::fs::read_to_string(world.bin.join("homes.txt")).expect("homes");
+                let folder = format!("/accounts/{}-{default}", agent.program());
+                // Antigravity has the one login.
+                let on = accounts::can_add(agent).then_some(default);
+                let ran_on = homes.lines().last().expect("a run");
+                assert_eq!(ran_on.contains(&folder), on.is_some(), "{}: {homes}", agent.name());
+                let sessions = Home::of(&world.service.setup.root, &id).load_sessions();
+                assert!(sessions.get(agent, on).is_some(), "{}: its session is that account's", agent.name());
+                let key = home::Sessions::key(agent, on);
+                assert!(sessions.seen.contains_key(&key), "{}: and what it has seen", agent.name());
             }
         }
     }

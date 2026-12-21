@@ -84,7 +84,7 @@ fn yes() -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Engine {
     pub agent: Agent,
-    /// The agent's account (`accounts.rs`); `None` for its main login.
+    /// The agent's account (`accounts.rs`), by its id; `None` for its default when it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
     /// The model it talks and works with; `None` for the agent's default.

@@ -92,8 +92,9 @@ pub fn start(cx: &mut App) {
         antigravity_entry: installed,
     };
     let service = Arc::new(Service::new(setup, pool.clone()));
-    service
-        .borrow_accounts(Box::new(|agent, id| crate::agents::accounts::borrowed(agent, id, &crate::settings::load())));
+    service.find_accounts(Box::new(|agent, chosen| {
+        crate::agents::accounts::running_on(agent, chosen, &crate::settings::load())
+    }));
     if let Some(calls) = calls {
         let serving = service.clone();
         let _ = std::thread::Builder::new().name("akyba-assistant-tools".into()).spawn(move || serve(&calls, &serving));
