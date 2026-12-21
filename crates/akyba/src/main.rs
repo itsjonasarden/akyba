@@ -49,6 +49,24 @@ pub fn known_login_path() -> Option<String> {
     LOGIN_PATH.read().ok().and_then(|path| path.clone())
 }
 
+/// The login shell has been asked for its `PATH` once, whatever it said.
+static LOGIN_PATH_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The login shell's `PATH`, waited for while Akyba opens: what starts by itself then would otherwise
+/// look for the agents in the few folders Akyba knows. A shell that takes longer than ten seconds
+/// isn't waited for. Never on the main thread.
+pub fn awaited_login_path() -> String {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !LOGIN_PATH_ASKED.load(std::sync::atomic::Ordering::Acquire) && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    known_login_path().unwrap_or_else(|| {
+        // A shell that didn't say: what Akyba was started with, as a pane has, then the usual folders.
+        let own = std::env::var("PATH").unwrap_or_default();
+        format!("{own}:{}", editor::lsp::login_path())
+    })
+}
+
 /// Asks the login shell for its `PATH`. Off the main thread: an interactive shell's startup files
 /// can take a moment.
 pub fn read_login_path() {
@@ -57,6 +75,7 @@ pub fn read_login_path() {
     {
         *known = Some(path);
     }
+    LOGIN_PATH_ASKED.store(true, std::sync::atomic::Ordering::Release);
 }
 
 /// One static file per weight the design system uses: GPUI draws a variable font only at its

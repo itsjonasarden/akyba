@@ -20,6 +20,7 @@ use akyba_core::agents::{Agent, accounts};
 use akyba_core::assistants::mcp::{Pool, WANTS_SIGN_IN};
 use akyba_core::assistants::policy::Policy;
 use akyba_core::assistants::reach::{Look, Places, Reach};
+use akyba_core::assistants::runner::LoginPath;
 use akyba_core::assistants::servers::{Origin, State};
 use akyba_core::assistants::service::{Act, Connection, Service, Setup};
 use akyba_core::assistants::thread::Card;
@@ -379,7 +380,7 @@ impl World {
 
         let socket = std::env::temp_dir().join(format!("akyba-clis-{}-{}.sock", agent.program(), std::process::id()));
         let (bridge, calls) = Bridge::start(&socket).expect("the bridge starts");
-        let path_env = format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", bin.display());
+        let path_env = LoginPath::from(format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", bin.display()));
         let gemini = Some(home.join(".gemini"));
         let places = Places {
             root: root.join("assistants"),

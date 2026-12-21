@@ -39,7 +39,7 @@ impl Wire {
         let mut child = runner::command(invocation, path_env)
             .stdin(Stdio::piped())
             .spawn()
-            .map_err(|error| format!("{} didn't start: {error}", invocation.program))?;
+            .map_err(|error| runner::didnt_start(&invocation.program, path_env, &error))?;
         let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
             runner::stop(&mut child);

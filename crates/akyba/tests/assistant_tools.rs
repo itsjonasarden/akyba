@@ -148,7 +148,7 @@ fn every_agents_turn_reaches_akybas_tools_and_a_reply_waits_until_the_person_all
         let setup = Setup {
             root: dir.path().join("assistants"),
             accounts: dir.path().join("accounts"),
-            path_env: format!("{}:/usr/bin:/bin", bin.display()),
+            path_env: format!("{}:/usr/bin:/bin", bin.display()).into(),
             gateway: Some((env!("CARGO_BIN_EXE_akyba-mcp").into(), bridge.path().to_owned())),
             antigravity: None,
         };

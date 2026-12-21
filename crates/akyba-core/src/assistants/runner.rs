@@ -4,12 +4,59 @@
 
 use std::io::Read as _;
 use std::os::unix::process::CommandExt as _;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use super::engine::{Invocation, RunResult, parse};
 use crate::agents::Agent;
+
+/// The login `PATH`, asked for each time something is started: it isn't known yet when Akyba opens, and
+/// an install may add to it. Asking may wait for the login shell, so never on the main thread.
+#[derive(Clone)]
+pub struct LoginPath(Arc<dyn Fn() -> String + Send + Sync>);
+
+impl LoginPath {
+    pub fn asked(ask: impl Fn() -> String + Send + Sync + 'static) -> Self {
+        Self(Arc::new(ask))
+    }
+
+    #[must_use]
+    pub fn now(&self) -> String {
+        (self.0)()
+    }
+}
+
+impl From<String> for LoginPath {
+    fn from(path: String) -> Self {
+        Self::asked(move || path.clone())
+    }
+}
+
+impl std::fmt::Debug for LoginPath {
+    fn fmt(&self, to: &mut std::fmt::Formatter) -> std::fmt::Result {
+        to.write_str("LoginPath")
+    }
+}
+
+/// Where `program` is in `path_env`.
+#[must_use]
+pub fn find(program: &str, path_env: &str) -> Option<PathBuf> {
+    std::env::split_paths(path_env).map(|folder| folder.join(program)).find(|path| path.is_file())
+}
+
+/// Why `program` didn't start, for a person: the system's own words ("os error 2") say nothing of
+/// which program, nor what to do.
+pub(super) fn didnt_start(program: &str, path_env: &str, error: &std::io::Error) -> String {
+    let name = Agent::ALL.into_iter().find(|agent| agent.program() == program).map_or(program, |agent| agent.name());
+    eprintln!("Assistants: {program} didn't start: {error}");
+    if find(program, path_env).is_none() {
+        format!("{name} wasn't found on this Mac.")
+    } else {
+        format!("{name} is on this Mac but didn't start. Open it in a pane to see why.")
+    }
+}
 
 /// What a pane's agent leaves in the environment of what Akyba starts from it (a build run in one of
 /// its own panes): an assistant's agent must not take itself for that session, nor load its plugin.
@@ -67,7 +114,7 @@ pub fn run(agent: Agent, invocation: &Invocation, path_env: &str, timeout: Durat
     let spawned = command(invocation, path_env).stdin(Stdio::null()).spawn();
     let mut child = match spawned {
         Ok(child) => child,
-        Err(error) => return failed(format!("{} didn't start: {error}", agent.name())),
+        Err(error) => return failed(didnt_start(&invocation.program, path_env, &error)),
     };
     let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
         return failed("No output to read.".to_owned());
@@ -194,8 +241,13 @@ pub(crate) mod tests {
             hidden: &[],
         };
         let missing = run(Agent::Codex, &invocation(&request), "/nowhere", Duration::from_secs(5));
-        assert!(missing.error.is_some_and(|error| error.contains("didn't start")));
+        assert_eq!(missing.error.as_deref(), Some("Codex wasn't found on this Mac."));
         let program = dir.path().join("codex");
+        std::fs::write(&program, "").expect("a file that can't be run");
+        let here = dir.path().display().to_string();
+        let broken = run(Agent::Codex, &invocation(&request), &here, Duration::from_secs(5)).error;
+        let broken = broken.expect("it can't start");
+        assert!(broken.starts_with("Codex is on this Mac but didn't start.") && !broken.contains("os error"));
         // It starts something of its own, which must not outlive it.
         let left = dir.path().join("left-behind");
         std::fs::write(&program, format!("#!/bin/sh\n(sleep 2; touch '{}') &\nsleep 30\n", left.display()))

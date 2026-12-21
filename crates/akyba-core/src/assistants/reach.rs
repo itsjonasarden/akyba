@@ -19,6 +19,7 @@ use super::engine::{self, Usage};
 use super::home::{Sessions, read_json, write_json};
 use super::mcp::Pool;
 use super::policy::Tool;
+use super::runner::{self, LoginPath};
 use super::servers::{self, Found, Origin, State};
 use super::talk;
 use crate::agents::Agent;
@@ -58,6 +59,8 @@ pub enum Look {
     Known,
     /// Asked now.
     Fresh,
+    /// As last seen, and never asked.
+    Kept,
 }
 
 /// A tool's answer, and what carrying the call cost where a model had to.
@@ -115,7 +118,7 @@ pub struct Places {
     /// The assistants' folder: what's known of the servers is kept in `servers/` in it.
     pub root: PathBuf,
     /// The login `PATH`.
-    pub path_env: String,
+    pub path_env: LoginPath,
     /// The folder with Claude Code's `.claude.json` for its main login.
     pub claude: Option<PathBuf>,
     /// Antigravity's folder (`~/.gemini`).
@@ -232,8 +235,9 @@ impl Reach {
     /// Has the other agents on this Mac list their servers if they never did, for what those say of a
     /// server `who` has too.
     fn ask_the_others(&self, who: &Who) {
+        let path_env = self.places.path_env.now();
         for agent in Agent::ALL.into_iter().filter(|agent| *agent != who.agent) {
-            let there = std::env::split_paths(&self.places.path_env).any(|dir| dir.join(agent.program()).exists());
+            let there = runner::find(agent.program(), &path_env).is_some();
             if there && self.first_time(agent.program()) {
                 let _ = self.servers(&Who::main(agent), Look::Known);
             }
@@ -267,7 +271,7 @@ impl Reach {
         let mut opened = None;
         if open.is_none() {
             let invocation = self.link(who)?;
-            let path_env = &self.places.path_env;
+            let path_env = &self.places.path_env.now();
             let (link, found) = match who.agent {
                 Agent::Claude => {
                     talk::Claude::open(&invocation, path_env).map(|(claude, found)| (Link::Claude(claude), found))?
@@ -308,12 +312,13 @@ impl Reach {
 
     /// What Antigravity prints when it's asked for a list.
     fn antigravity_says(&self, args: &[&str]) -> Result<String, String> {
-        let output = std::process::Command::new(Agent::Antigravity.program())
+        let (program, path_env) = (Agent::Antigravity.program(), self.places.path_env.now());
+        let output = std::process::Command::new(program)
             .args(args)
-            .env("PATH", &self.places.path_env)
+            .env("PATH", &path_env)
             .stdin(std::process::Stdio::null())
             .output()
-            .map_err(|error| format!("Antigravity didn't start: {error}"))?;
+            .map_err(|error| runner::didnt_start(program, &path_env, &error))?;
         if !output.status.success() {
             return Err("Antigravity didn't list its servers.".to_owned());
         }
@@ -352,9 +357,10 @@ impl Reach {
             .map(|(agent_name, ..)| folder(agent_name))
             .collect();
         if !unmet.is_empty() {
-            let _ = talk::meet_servers(&self.link(&Who::main(Agent::Antigravity))?, &self.places.path_env, &|| {
-                unmet.iter().all(|folder| !written_tools(folder).is_empty())
-            });
+            let _ =
+                talk::meet_servers(&self.link(&Who::main(Agent::Antigravity))?, &self.places.path_env.now(), &|| {
+                    unmet.iter().all(|folder| !written_tools(folder).is_empty())
+                });
         }
         let mut reached = HashSet::new();
         let found = rows
@@ -454,7 +460,8 @@ impl Reach {
 impl Upstream for Reach {
     fn servers(&self, who: &Who, look: Look) -> Result<Vec<Found>, String> {
         match (look, self.known(who)) {
-            (Look::Known, Some(found)) => Ok(found),
+            (Look::Known | Look::Kept, Some(found)) => Ok(found),
+            (Look::Kept, None) => Err(format!("{}'s servers were never read.", who.agent.name())),
             _ => self.look(who),
         }
     }
@@ -489,7 +496,7 @@ impl Upstream for Reach {
         let sessions = home.join("antigravity-cli/brain");
         let (result, usage) = talk::carry(
             &self.link(who)?,
-            &self.places.path_env,
+            &self.places.path_env.now(),
             who.small_model.as_deref(),
             (&found.agent_name, tool, arguments),
             &sessions,
@@ -531,7 +538,7 @@ impl Upstream for Reach {
         let account = who.home.as_ref().map(|(variable, folder)| (*variable, folder.as_path()));
         let Ok(folder) = self.folder() else { return Told::Nothing };
         let reader = engine::reader(&folder, account, &others, &talk::read_out_schema());
-        let Ok((told, usage)) = talk::read_out(&reader, &self.places.path_env, server, &batch) else {
+        let Ok((told, usage)) = talk::read_out(&reader, &self.places.path_env.now(), server, &batch) else {
             return Told::Nothing;
         };
         for tool in server.tools.iter_mut().filter(|tool| batch.contains(&tool.name)) {
@@ -597,7 +604,7 @@ done
     fn reach(dir: &Path) -> Reach {
         let places = Places {
             root: dir.join("assistants"),
-            path_env: format!("{}:/usr/bin:/bin", dir.display()),
+            path_env: format!("{}:/usr/bin:/bin", dir.display()).into(),
             claude: None,
             antigravity: Some(dir.join("gemini")),
         };
@@ -639,6 +646,24 @@ done
             assert_eq!(log().matches("crash").count(), 1, "{name}");
             assert!(reach.call(&who, server, "send_reply", &json!({})).is_ok(), "{name}: opened again");
         }
+    }
+
+    #[test]
+    fn an_agent_found_later_is_asked_then_and_what_was_known_stays_when_it_cant_be() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        agents(dir.path());
+        // The login shell hasn't answered yet: its `PATH` names no agent.
+        let path = Arc::new(Mutex::new("/usr/bin:/bin".to_owned()));
+        let asked = path.clone();
+        let mut places = reach(dir.path()).places;
+        places.path_env = LoginPath::asked(move || asked.lock().expect("a path").clone());
+        let reach = Reach::new(places, Arc::new(Pool::new(Vec::new(), Box::new(|_| Err(String::new())))));
+        let who = who(Agent::Claude);
+        assert_eq!(reach.servers(&who, Look::Fresh), Err("Claude Code wasn't found on this Mac.".to_owned()));
+        assert!(reach.servers(&who, Look::Kept).is_err(), "nothing was ever read, and it isn't asked");
+        *path.lock().expect("a path") = format!("{}:/usr/bin:/bin", dir.path().display());
+        let found = reach.servers(&who, Look::Fresh).expect("listed");
+        assert_eq!(reach.servers(&who, Look::Kept), Ok(found));
     }
 
     #[test]

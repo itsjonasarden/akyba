@@ -8,7 +8,6 @@ use std::collections::HashSet;
 use akyba_core::agents::Agent;
 use akyba_core::assistants::held;
 use akyba_core::assistants::policy::{self, Policy, ToolRow};
-use akyba_core::assistants::reach::Look;
 use akyba_core::assistants::servers::{self, Input, Origin, State};
 use akyba_core::assistants::service::{Connection, Service};
 use akyba_core::assistants::{Assistant, Source, watch};
@@ -55,6 +54,8 @@ pub struct Connections {
     /// They're being asked for anew.
     asking: bool,
     problem: Option<String>,
+    /// Why they couldn't be read anew: what's shown is as last read.
+    unread: Option<String>,
     /// The server that's unfolded, one at a time.
     opened: Option<String>,
     /// What its tools are for is being found out.
@@ -78,13 +79,14 @@ impl Connections {
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&source_label, |_, _, _: &InputEvent, cx| cx.notify()),
             // Another agent chosen in Settings, or a change from another Mac.
-            cx.observe_global::<super::Shown>(|this: &mut Self, cx| this.load(Look::Known, cx)),
+            cx.observe_global::<super::Shown>(|this: &mut Self, cx| this.load(cx)),
         ];
         let mut this = Self {
             assistant,
             servers: None,
             asking: false,
             problem: None,
+            unread: None,
             opened: None,
             describing: false,
             groups: HashSet::new(),
@@ -116,19 +118,16 @@ impl Connections {
         super::shown(cx).1.iter().find(|assistant| assistant.id == self.assistant).cloned()
     }
 
-    /// Shows what's known at once, then what the agent says now.
+    /// Asks the agent for its servers. What was known stays when it can't be asked now, with why.
     fn ask_again(&mut self, cx: &mut Context<Self>) {
         self.asking = true;
-        let asking = super::connections(&self.assistant, Look::Fresh, cx);
+        let asking = super::connections_now(&self.assistant, cx);
         cx.spawn(async move |this, cx| {
-            let servers = asking.await;
+            let answer = asking.await;
             let _ = this.update(cx, |this, cx| {
                 this.asking = false;
-                // What was known stays when the agent can't be asked now, with why.
-                match (&this.servers, servers) {
-                    (Some(Ok(_)), Err(why)) => this.problem = Some(why),
-                    (_, servers) => this.servers = Some(servers),
-                }
+                this.unread = answer.as_ref().ok().and_then(|listed| listed.unread.clone());
+                this.servers = Some(answer.map(|listed| listed.servers));
                 cx.notify();
             });
         })
@@ -136,12 +135,12 @@ impl Connections {
         cx.notify();
     }
 
-    fn load(&mut self, look: Look, cx: &mut Context<Self>) {
+    fn load(&mut self, cx: &mut Context<Self>) {
         // The first look is the agent's own answer.
         if self.servers.is_none() {
             return;
         }
-        let reading = super::connections(&self.assistant, look, cx);
+        let reading = super::connections(&self.assistant, cx);
         self.reading = Some(cx.spawn(async move |this, cx| {
             let servers = reading.await;
             let _ = this.update(cx, |this, cx| {
@@ -163,7 +162,7 @@ impl Connections {
             let outcome = changing.await;
             let _ = this.update(cx, |this, cx| {
                 this.problem = outcome.err();
-                this.load(Look::Known, cx);
+                this.load(cx);
                 super::refresh(cx);
                 cx.notify();
             });
@@ -178,7 +177,7 @@ impl Connections {
         (self.describing, self.problem) = (true, None);
         self.listening = Some(cx.spawn(async move |this, cx| {
             while told.recv().await.is_ok() {
-                let _ = this.update(cx, |this, cx| this.load(Look::Known, cx));
+                let _ = this.update(cx, Self::load);
             }
             let _ = this.update(cx, |this, cx| {
                 this.describing = false;
@@ -216,12 +215,16 @@ impl Connections {
             .items_center()
             .justify_between()
             .child(chrome::heading("Servers", Some(self.known().len())).px_0().pt_0())
-            .child(again);
+            // Said beside why, when it couldn't.
+            .children((self.unread.is_none() && !matches!(self.servers, Some(Err(_)))).then_some(again));
         let rows = div().flex().flex_col().gap(len(space::SPACE_1)).child(heading);
         match &self.servers {
             None => rows.child(quiet_slab(format!("Asking {} which servers it has…", agent.name()))),
-            Some(Err(why)) => rows.child(chrome::slab(false).child(chrome::problem(why.clone()))),
+            Some(Err(why)) => rows.child(self.render_unread(why, None, cx)),
             Some(Ok(servers)) => rows
+                .children(
+                    self.unread.as_ref().map(|why| self.render_unread(why, Some("This is what it had last time."), cx)),
+                )
                 .children(
                     servers
                         .iter()
@@ -236,6 +239,21 @@ impl Connections {
                     div().into_any_element(),
                 )),
         }
+    }
+
+    /// Why its agent couldn't be asked, what's shown instead, and a way to ask again.
+    fn render_unread(&self, why: &str, instead: Option<&'static str>, cx: &mut Context<Self>) -> gpui_kit::Div {
+        let words = instead.map_or_else(|| why.to_owned(), |instead| format!("{why} {instead}"));
+        let again =
+            chrome::row_button("assistant-servers-retry", if self.asking { "Looking…" } else { "Look again" }, false)
+                .on_click(cx.listener(|this, _, _, cx| this.ask_again(cx)));
+        chrome::slab(false)
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(len(space::SPACE_6))
+            .child(chrome::problem(words).text_scale(text::LABEL).min_w_0())
+            .child(again)
     }
 
     fn render_server(&self, index: usize, server: &Connection, agent: Agent, cx: &mut Context<Self>) -> AnyElement {

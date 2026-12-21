@@ -27,7 +27,8 @@ use akyba_core::assistants::engine::Usage;
 use akyba_core::assistants::learning::{Change, Fact, Rule};
 use akyba_core::assistants::mcp::{self, Connection, Pool};
 use akyba_core::assistants::reach::{Look, Places, Reach};
-use akyba_core::assistants::service::{Act, Connection as Connected, Event, Row, Service, Setup};
+use akyba_core::assistants::runner::{self, LoginPath};
+use akyba_core::assistants::service::{Act, Connection as Connected, Event, Listed, Row, Service, Setup};
 use akyba_core::assistants::thread::Message;
 use gpui_kit::{App, AppContext as _, Global, Task};
 
@@ -56,7 +57,8 @@ pub fn start(cx: &mut App) {
         return;
     }
     let Some(data_dir) = crate::settings::data_dir() else { return };
-    let path_env = crate::editor::lsp::login_path();
+    // Asked each time: Akyba opens before the login shell has answered, and an agent may be installed later.
+    let path_env = LoginPath::asked(crate::awaited_login_path);
     // In the temporary folder: a Unix socket's path is short, and a test's data folder may not be.
     let socket = std::env::temp_dir().join(format!(
         "{}-assistants-{}.sock",
@@ -72,7 +74,7 @@ pub fn start(cx: &mut App) {
     };
     let program = crate::machines::simulator::mcp_path();
     let connect_path = path_env.clone();
-    let pool = Arc::new(Pool::new(Vec::new(), Box::new(move |server: &Server| connect(server, &connect_path))));
+    let pool = Arc::new(Pool::new(Vec::new(), Box::new(move |server: &Server| connect(server, &connect_path.now()))));
     let root = akyba_core::assistants::home::root(&data_dir);
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let places = Places {
@@ -139,12 +141,26 @@ pub fn start(cx: &mut App) {
     .detach();
 }
 
-/// An assistant's Connections, with `Look::Fresh` as its agent has them now: seconds, off the main
-/// thread.
-pub fn connections(id: &str, look: Look, cx: &App) -> Task<Result<Vec<Connected>, String>> {
+/// An assistant's Connections, as last read.
+pub fn connections(id: &str, cx: &App) -> Task<Result<Vec<Connected>, String>> {
     let Some(service) = service(cx) else { return Task::ready(Err("Assistants aren't running.".to_owned())) };
     let id = id.to_owned();
-    cx.background_spawn(async move { service.connections(&id, look) })
+    cx.background_spawn(async move { service.connections(&id, Look::Known) })
+}
+
+/// An assistant's Connections as its agent has them now, or as last read with why: seconds, off the
+/// main thread.
+pub fn connections_now(id: &str, cx: &App) -> Task<Result<Listed, String>> {
+    let Some(service) = service(cx) else { return Task::ready(Err("Assistants aren't running.".to_owned())) };
+    let id = id.to_owned();
+    cx.background_spawn(async move {
+        let agent = service.get(&id).map(|assistant| assistant.engine.agent);
+        if agent.is_some_and(|agent| runner::find(agent.program(), &crate::awaited_login_path()).is_none()) {
+            // Installed since, perhaps, in a folder the login shell didn't name before.
+            crate::read_login_path();
+        }
+        service.connections_now(&id)
+    })
 }
 
 /// Changes something in an assistant's Connections, off the main thread.

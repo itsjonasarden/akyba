@@ -29,6 +29,7 @@ use super::log::{self, Record};
 use super::mcp;
 use super::policy::{self, ActionKind, ActionState, Known, Leaves, Policy, ToolPolicy, ToolRow};
 use super::reach::{self, Look, Told, Upstream, Who};
+use super::runner::LoginPath;
 use super::schedule::{self, Clock, Due};
 use super::servers::{self, Found, Origin, State};
 use super::talk::{self, Answer, Ask};
@@ -44,7 +45,7 @@ pub struct Setup {
     /// Akyba's accounts folder, where an account's agent home is.
     pub accounts: PathBuf,
     /// The login `PATH`, for agents and servers.
-    pub path_env: String,
+    pub path_env: LoginPath,
     /// Akyba's MCP server and the socket its calls come back on; without them, turns have none of
     /// Akyba's own tools.
     pub gateway: Option<(PathBuf, PathBuf)>,
@@ -70,6 +71,14 @@ pub struct Connection {
     /// Each look at it takes a model, so watching it costs tokens.
     pub takes_a_model: bool,
     pub tools: Vec<ToolRow>,
+}
+
+/// An assistant's Connections, read anew.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub servers: Vec<Connection>,
+    /// Why its agent couldn't be asked: the servers are as they were last read.
+    pub unread: Option<String>,
 }
 
 /// What decides an assistant's calls, as its files say it now.
@@ -889,6 +898,21 @@ impl Service {
         Ok(connections)
     }
 
+    /// An assistant's Connections as its agent has them now; when it can't be asked, as they were last
+    /// read, with why.
+    ///
+    /// # Errors
+    /// When it can't be asked and never could, in words.
+    pub fn connections_now(&self, id: &str) -> Result<Listed, String> {
+        match self.connections(id, Look::Fresh) {
+            Ok(servers) => Ok(Listed { servers, unread: None }),
+            Err(why) => match self.connections(id, Look::Kept) {
+                Ok(servers) => Ok(Listed { servers, unread: Some(why) }),
+                Err(_) => Err(why),
+            },
+        }
+    }
+
     /// The servers every assistant's agent has, by the key its settings name it by: for another Mac
     /// that edits them.
     #[must_use]
@@ -1132,7 +1156,7 @@ impl Service {
     fn run(&self, assistant: &Assistant, request: &Request, known: &[Found], now: i64) -> RunResult {
         let failed = |why: String| RunResult { error: Some(why), ..RunResult::default() };
         let invocation = engine::invocation(request);
-        let (agent, kind, path_env) = (request.agent, request.kind, &self.setup.path_env);
+        let (agent, kind, path_env) = (request.agent, request.kind, &self.setup.path_env.now());
         let until = Instant::now() + kind.timeout();
         let run = request.gateway.map_or("", |gateway| gateway.run.as_str());
         match agent {
@@ -2010,7 +2034,7 @@ done
         let setup = Setup {
             root: dir.path().join("assistants"),
             accounts: dir.path().join("accounts"),
-            path_env: format!("{}:/usr/bin:/bin", bin.display()),
+            path_env: format!("{}:/usr/bin:/bin", bin.display()).into(),
             gateway: Some((
                 PathBuf::from("/Applications/Akyba.app/Contents/MacOS/akyba-mcp"),
                 dir.path().join("assistants.sock"),
