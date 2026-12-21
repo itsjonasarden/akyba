@@ -201,20 +201,27 @@ struct GroupNameSheet: View {
         // Beside the name on a sideways phone, where the keyboard leaves no room for it below.
         let beside = heightClass == .compact && !typeSize.isAccessibilitySize
         let line = beside ? AnyLayout(HStackLayout(spacing: Spacing.between)) : AnyLayout(VStackLayout(spacing: Spacing.between))
-        VStack(alignment: .leading, spacing: Spacing.between) {
+        // The playground's dialog: the title at 19, the field 16 under it, then Cancel beside the
+        // way on, 16 under what's above them.
+        VStack(alignment: .leading, spacing: Spacing.edge) {
             Text(renaming ? "Rename the group" : "New group")
-                .textStyle(.name)
+                .textStyle(.title)
                 .foregroundStyle(theme.palette.ink.color)
             line {
                 Field(text: $text, prompt: String(localized: "Name"))
                     .focused($focused)
                     .submitLabel(.done)
                     .onSubmit(save)
-                Button(renaming ? String(localized: "Rename") : String(localized: "Make group"), action: save)
-                    .buttonStyle(.akybaPrimary)
-                    .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
-                    .fixedSize(horizontal: beside, vertical: false)
-                    .padding(.top, beside ? 0 : Spacing.between)
+                ButtonGroup {
+                    Button(String(localized: "Cancel")) { dismiss() }
+                        .buttonStyle(.akyba)
+                    Button(renaming ? String(localized: "Rename") : String(localized: "Make group"), action: save)
+                        .buttonStyle(.akybaPrimary)
+                        .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                .fixedSize(horizontal: beside, vertical: false)
+                .frame(maxWidth: beside ? nil : .infinity, alignment: .trailing)
+                .padding(.top, beside ? 0 : Spacing.between)
             }
         }
         .padding(Spacing.edge)
