@@ -340,6 +340,25 @@ fn edited(arguments: &Value, old: &str, new: &str) -> Value {
     }
 }
 
+/// What a turn's prompt ends with: how its answer is to be written. Nothing for a run that doesn't talk to the
+/// person.
+fn how_to_write(home: &Home, assistant: &Assistant, kind: RunKind) -> String {
+    if !kind.is_turn() {
+        return String::new();
+    }
+    let chosen = Personality::load(&home.personality());
+    personality::note(persona::find(&assistant.persona), &assistant.name, &chosen)
+}
+
+/// What of a run's frame holds through its session, with how it talks for a turn.
+fn standing_of(home: &Home, assistant: &Assistant, kind: RunKind) -> String {
+    let talks = kind.is_turn().then(|| {
+        let chosen = Personality::load(&home.personality());
+        personality::words(persona::find(&assistant.persona), &assistant.name, &chosen, &[])
+    });
+    frame::standing(talks.as_deref())
+}
+
 /// What a run of `assistant` is told before its prompt: who it is, its rules, what it remembers, and in a
 /// turn how it talks. Triage hears nothing of that: its verdicts are the same whoever they're for.
 fn frame_of(home: &Home, assistant: &Assistant, kind: RunKind, can_learn: bool, now: i64) -> String {
@@ -1140,6 +1159,7 @@ impl Service {
             return RunResult { error: Some(why), ..RunResult::default() };
         }
         let frame_text = frame_of(&home, assistant, kind, said.is_some(), now);
+        let standing = standing_of(&home, assistant, kind);
         let agent = assistant.engine.agent;
         let model =
             if kind.is_turn() { assistant.engine.model.as_deref() } else { assistant.engine.triage_model.as_deref() };
@@ -1168,7 +1188,7 @@ impl Service {
             let sessions = home.load_sessions();
             let resumed = if kind.is_turn() { sessions.get(agent, account_id).map(str::to_owned) } else { None };
             let missed = kind.is_turn().then(|| missed(&home, &key, &sessions, resumed.is_some(), said));
-            let prompt = missed.flatten().unwrap_or_default() + prompt;
+            let prompt = missed.flatten().unwrap_or_default() + prompt + &how_to_write(&home, assistant, kind);
             let fresh = (kind.is_turn() && resumed.is_none() && agent == Agent::Claude).then(engine::new_session_id);
             let token = new_run_token();
             let gateway = self.setup.gateway.as_ref().filter(|_| kind.is_turn()).map(|(program, socket)| Gateway {
@@ -1187,6 +1207,7 @@ impl Service {
                 kind,
                 prompt: &prompt,
                 frame: &frame_text,
+                standing: &standing,
                 schema: schema.as_ref(),
                 session: resumed.as_deref(),
                 new_session: fresh.as_deref(),

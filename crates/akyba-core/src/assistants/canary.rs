@@ -197,6 +197,7 @@ fn run(kind: RunKind, work: &Path, home: &Path, port: u16, path_env: &str) -> Ru
         kind,
         prompt,
         frame: "",
+        standing: "",
         schema: Some(&schema),
         session: None,
         new_session: None,

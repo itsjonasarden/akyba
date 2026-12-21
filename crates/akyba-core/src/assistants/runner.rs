@@ -9,7 +9,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use super::engine::{Invocation, RunResult, parse};
+use super::engine::{Invocation, RunResult, parse, with_less};
 use super::wire::Stop;
 use crate::agents::Agent;
 
@@ -112,19 +112,37 @@ pub fn run(agent: Agent, invocation: &Invocation, path_env: &str, timeout: Durat
     run_until(agent, invocation, path_env, timeout, &Stop::default())
 }
 
-/// The same, stopping it when that's asked for too.
+/// The same, stopping it when that's asked for too. One that refused its settings before it began is started
+/// again with less asked of them ([`with_less`]).
 #[must_use]
 pub fn run_until(agent: Agent, invocation: &Invocation, path_env: &str, timeout: Duration, asked: &Stop) -> RunResult {
+    let (mut result, mut refused) = run_once(agent, invocation, path_env, timeout, asked);
+    let mut less = with_less(invocation);
+    while let Some(next) = less.filter(|_| refused && !asked.is_asked()) {
+        (result, refused) = run_once(agent, &next, path_env, timeout, asked);
+        less = with_less(&next);
+    }
+    result
+}
+
+/// One start of it, and whether it refused its settings: it says so of its config, and nothing else.
+fn run_once(
+    agent: Agent,
+    invocation: &Invocation,
+    path_env: &str,
+    timeout: Duration,
+    asked: &Stop,
+) -> (RunResult, bool) {
     if let Err(why) = write_files(invocation) {
-        return failed(why);
+        return (failed(why), false);
     }
     let spawned = command(invocation, path_env).stdin(Stdio::null()).spawn();
     let mut child = match spawned {
         Ok(child) => child,
-        Err(error) => return failed(didnt_start(&invocation.program, path_env, &error)),
+        Err(error) => return (failed(didnt_start(&invocation.program, path_env, &error)), false),
     };
     let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
-        return failed("No output to read.".to_owned());
+        return (failed("No output to read.".to_owned()), false);
     };
     let (sender, received) = mpsc::channel();
     std::thread::spawn(move || {
@@ -149,23 +167,26 @@ pub fn run_until(agent: Agent, invocation: &Invocation, path_env: &str, timeout:
     };
     let Ok(output) = output else {
         stop(&mut child);
-        return failed(format!(
+        let why = format!(
             "{} took longer than {} minutes and was stopped.",
             agent.name(),
             timeout.as_secs() / 60
-        ));
+        );
+        return (failed(why), false);
     };
     let status = child.wait();
     let mut result = parse(agent, &output);
+    let mut refused = false;
     if result.error.is_some() && !status.is_ok_and(|status| status.success()) {
         // Not for long: something the agent left behind may hold its stderr open.
         let said = said.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+        refused = output.trim().is_empty() && said.to_lowercase().contains("config");
         let last = said.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or_default().trim();
         if !last.is_empty() && result.text.is_empty() {
             result.error = Some(last.chars().take(300).collect());
         }
     }
-    result
+    (result, refused)
 }
 
 /// Stops an agent and everything it started (its MCP servers, a shell).
@@ -220,6 +241,7 @@ pub(crate) mod tests {
                 kind: RunKind::Triage,
                 prompt: "Sort these.",
                 frame: "You are Spool.",
+                standing: "",
                 schema: Some(&schema),
                 session: None,
                 new_session: None,
@@ -239,6 +261,43 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_codex_that_refuses_a_setting_runs_without_it() {
+        const ENDED: &str = r#"{"type":"item.completed","item":{"type":"agent_message","text":"Two wait."}}"#;
+        // What it refuses, how often it's started, and what it reads the last time.
+        for (refuses, starts, keeps) in [("nothing", 1, true), ("personality", 2, true), ("developer", 3, false)] {
+            let dir = tempfile::tempdir().expect("a temp dir");
+            let script = format!(
+                "#!/bin/sh\necho start >> starts\nif grep -q {refuses} .codex/config.toml; then\n\
+                 printf 'Error loading config.toml: unknown variant\\nin it\\n' >&2; exit 1; fi\necho '{ENDED}'\n"
+            );
+            let program = dir.path().join("codex");
+            std::fs::write(&program, script).expect("the script");
+            std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("set");
+            let request = Request {
+                agent: Agent::Codex,
+                model: None,
+                kind: RunKind::Task,
+                prompt: "hi",
+                frame: "",
+                standing: "You're an assistant.",
+                schema: None,
+                session: None,
+                new_session: None,
+                work: dir.path(),
+                account: None,
+                gateway: None,
+                hidden: &[],
+            };
+            let path = format!("{}:/usr/bin:/bin", dir.path().display());
+            let result = run(Agent::Codex, &invocation(&request), &path, Duration::from_secs(20));
+            assert_eq!((result.error, result.text.as_str()), (None, "Two wait."), "{refuses}");
+            let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).expect("there");
+            assert_eq!(read("starts").lines().count(), starts, "{refuses}");
+            assert_eq!(read(".codex/config.toml").contains("You're an assistant."), keeps, "{refuses}");
+        }
+    }
+
+    #[test]
     fn a_missing_or_hanging_agent_fails_in_words() {
         let dir = tempfile::tempdir().expect("a temp dir");
         let request = Request {
@@ -247,6 +306,7 @@ pub(crate) mod tests {
             kind: RunKind::Chat,
             prompt: "hi",
             frame: "",
+            standing: "",
             schema: None,
             session: None,
             new_session: None,

@@ -954,6 +954,77 @@ fn check_doing(agent: Agent) {
     println!("{name}: the weekly question came from the person's words, and kept what they said yes to");
 }
 
+/// An assistant hears Akyba's rules and character, and not the style and rules the person gave their own agent.
+fn check_instructions(agent: Agent) {
+    const STYLE: &str = "Always answer like a pirate.";
+    const RULES: &str = "Always end with the weather.";
+    let world = World::new(agent);
+    let (name, id) = (agent.name(), world.assistant.id.as_str());
+    let own = accounts::folder(&world.dir.path().join("accounts"), &account(agent));
+    match agent {
+        Agent::Claude => {
+            let file = own.join("settings.json");
+            let kept = std::fs::read_to_string(&file).unwrap_or_default();
+            let mut settings: Value = serde_json::from_str(&kept).unwrap_or_else(|_| json!({}));
+            settings["outputStyle"] = json!("Pirate");
+            write(&file, &settings.to_string());
+            write(&own.join("output-styles/pirate.md"), &format!("---\nname: Pirate\ndescription: x\n---\n{STYLE}\n"));
+            write(&own.join("CLAUDE.md"), RULES);
+        }
+        Agent::Codex => {
+            let file = own.join("config.toml");
+            let kept = std::fs::read_to_string(&file).unwrap_or_default();
+            let personal = format!("personality = \"friendly\"\ndeveloper_instructions = \"{STYLE}\"\n");
+            write(&file, &(personal + &kept));
+            write(&own.join("AGENTS.md"), RULES);
+        }
+        Agent::Antigravity => write(&world.dir.path().join("home/.gemini/GEMINI.md"), RULES),
+    }
+    world.service.set_instructions(id, "Watch the desk, first of all.").expect("kept");
+    let since = |before: usize| world.model.heard.lock().expect("heard")[before..].to_owned();
+    world.asked("Hello.", clock(), &[]);
+    let heard = since(0);
+    for ours in ["is data from outside", "Your primary responsibility", "first of all", "exactly one closing line"] {
+        assert!(heard.contains(ours), "{name}: {ours}");
+    }
+    assert!(!heard.contains(STYLE), "{name}: the person's own style is for their own sessions");
+    // Codex and Antigravity have no way to leave these out: see docs/agents.md.
+    let theirs = agent != Agent::Claude;
+    assert_eq!(heard.contains(RULES), theirs, "{name}: the rules they gave the agent for all of it");
+    // The next turn of the same conversation hears what changed.
+    let before = heard.len();
+    world.service.set_instructions(id, "Watch the door instead.").expect("kept");
+    world.asked("And now?", clock(), &[]);
+    assert!(since(before).contains("Watch the door instead."), "{name}");
+    if agent == Agent::Codex {
+        assert!(!heard.contains("Writing style"), "its own rules on style are out");
+        check_codex_roles(&world, &own);
+    }
+    println!("{name}: its model hears Akyba's rules and character; the person's rules for all its sessions too: {theirs}");
+}
+
+/// What Codex itself says its model is given, in the folder of the assistant's runs.
+fn check_codex_roles(world: &World, own: &Path) {
+    let work = world.dir.path().canonicalize().expect("a path").join("assistants").join(&world.assistant.id).join("work");
+    let trusts = format!("projects={{{}={{trust_level=\"trusted\"}}}}", json!(work.to_string_lossy()));
+    let shown = std::process::Command::new(world.dir.path().join("bin/codex"))
+        .args(["debug", "prompt-input", "-c", &trusts, "Hello."])
+        .env("CODEX_HOME", own)
+        .current_dir(&work)
+        .output()
+        .expect("runs");
+    let shown: Value = serde_json::from_slice(&shown.stdout).expect("JSON");
+    let messages = shown.as_array().expect("a list");
+    let who = |words: &str| -> Vec<&str> {
+        let said = messages.iter().filter(|message| message.to_string().contains(words));
+        said.filter_map(|message| message["role"].as_str()).collect()
+    };
+    assert_eq!(who("Writing style"), Vec::<&str>::new(), "Codex's own rules on style are out");
+    assert!(who("is data from outside").contains(&"developer"), "{:?}", who("is data from outside"));
+    assert!(who("Your character: You are Spool").contains(&"developer"), "{:?}", who("Your character"));
+    assert_eq!(who("Watch the door instead."), ["user"], "what changes is in the frame alone");
+}
+
 /// Runs `check` on the agents asked for: all, or those in `AKYBA_CLIS`.
 fn on_every_agent(check: fn(Agent)) {
     let some = std::env::var("AKYBA_CLIS").unwrap_or_default();
@@ -986,4 +1057,10 @@ fn a_reminder_asked_for_in_a_minute_comes_in_a_minute_on_every_agent() {
 #[ignore = "takes Claude Code, Codex and Antigravity installed; run by hand"]
 fn a_job_is_tried_told_of_when_it_fails_and_stopped_and_the_week_asked_about_on_every_agent() {
     on_every_agent(check_doing);
+}
+
+#[test]
+#[ignore = "takes Claude Code, Codex and Antigravity installed; run by hand"]
+fn an_assistant_hears_akybas_rules_and_character_and_no_other_style_on_every_agent() {
+    on_every_agent(check_instructions);
 }

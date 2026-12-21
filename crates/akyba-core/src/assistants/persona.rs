@@ -85,7 +85,7 @@ pub const PERSONAS: [Persona; 12] = [
             Communicate in short, precise sentences. Eliminate unnecessary information and avoid \
             exaggeration. You rarely get excited or worried. Occasionally offer surprisingly insightful \
             observations in very few words.",
-        shape: "Two or three short sentences, and nothing after them. No list.",
+        shape: "Two or three short sentences. No list.",
         sounds: "Three updates. One needs you. The rest can wait.",
     },
     Persona {

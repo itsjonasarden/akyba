@@ -128,6 +128,8 @@ pub struct Request<'a> {
     pub prompt: &'a str,
     /// The frame, also written to `work/AGENTS.md`.
     pub frame: &'a str,
+    /// What of it holds through a session ([`super::frame::standing`]), for Codex.
+    pub standing: &'a str,
     /// The answer's JSON schema, when it must be JSON.
     pub schema: Option<&'a Value>,
     /// The session to resume; `None` starts one (a turn) or none at all (triage).
@@ -195,9 +197,9 @@ pub fn invocation(request: &Request) -> Invocation {
 
 /// What Claude Code is told of permissions for every turn, over the person's own settings, which are
 /// loaded for the servers and plugins in them: any MCP call asks, whatever they allow without asking
-/// (an ask rule beats an allow rule), and none of their hooks runs.
+/// (an ask rule beats an allow rule), none of their hooks runs, and their output style isn't its own.
 fn claude_settings() -> String {
-    json!({"permissions": {"ask": ["mcp__*"]}, "disableAllHooks": true}).to_string()
+    json!({"permissions": {"ask": ["mcp__*"]}, "disableAllHooks": true, "outputStyle": "default"}).to_string()
 }
 
 fn claude(run: &mut Invocation, request: &Request, model: Option<&str>) {
@@ -310,7 +312,41 @@ const CODEX_OFF: [&str; 10] = [
     "goals",
 ];
 
+/// Codex's settings for an assistant, which it reads from the folder it runs in. A file, since any program of
+/// the person's can read a command's arguments, and since a Codex that doesn't know a key in a file only says
+/// so, where it stops at one in its command. `personality` takes out its own rules on style, which leave no
+/// room for a character.
+const CODEX_SETTINGS: &str = ".codex/config.toml";
+
+fn codex_settings(standing: &str) -> String {
+    // A JSON string is one of TOML's too, but for this one character.
+    let standing = json!(standing.replace('\u{7f}', ""));
+    format!("personality = \"none\"\napproval_policy = \"never\"\ndeveloper_instructions = {standing}\n")
+}
+
+/// The same run asking less of Codex's settings, for one that refused them before it began: first without
+/// `personality`, which it may know with other values, then with none. `None` when there's nothing to leave out.
+pub(super) fn with_less(run: &Invocation) -> Option<Invocation> {
+    let mut run = run.clone();
+    let (_, settings) = run.files.iter_mut().find(|(path, _)| path.ends_with(CODEX_SETTINGS))?;
+    if settings.is_empty() {
+        return None;
+    }
+    *settings = match settings.split_once('\n') {
+        Some((first, rest)) if first.starts_with("personality") => rest.to_owned(),
+        _ => String::new(),
+    };
+    Some(run)
+}
+
+/// Has Codex read them: it does in a folder it trusts, and it's told so for this run alone.
+fn codex_trusts(work: &Path) -> String {
+    let work = work.canonicalize().unwrap_or_else(|_| work.to_owned());
+    format!("projects={{{}={{trust_level=\"trusted\"}}}}", json!(work.to_string_lossy()))
+}
+
 fn codex(run: &mut Invocation, request: &Request, model: Option<&str>) {
+    run.files.push((request.work.join(CODEX_SETTINGS), codex_settings(request.standing)));
     run.args(["exec"]);
     let resume = request.session.filter(|_| request.kind.is_turn());
     // The person's config.toml (and its MCP servers) stays out; a turn's tools come from Akyba's
@@ -323,7 +359,7 @@ fn codex(run: &mut Invocation, request: &Request, model: Option<&str>) {
     for feature in CODEX_OFF {
         run.args(["--disable", feature]);
     }
-    run.args(["-c", r#"web_search="disabled""#]);
+    run.args(["-c", r#"web_search="disabled""#, "-c", &codex_trusts(request.work)]);
     if resume.is_none() {
         // A resumed session keeps its own sandbox and folder.
         run.args(["-s", "read-only", "-C", &request.work.to_string_lossy()]);
@@ -797,6 +833,7 @@ mod tests {
             kind,
             prompt: "--weird prompt that starts like a flag",
             frame: "You are Spool.",
+            standing: "Say \"no\"\\\n\u{7f}to nobody.",
             schema,
             session,
             new_session: Some("11111111-2222-4333-8444-555555555555"),
@@ -883,7 +920,7 @@ mod tests {
                             .unwrap_or_default()
                     };
                     let settings: Value = serde_json::from_str(after("--settings")).expect("JSON");
-                    assert_eq!(settings, json!({"permissions": {"ask": ["mcp__*"]}, "disableAllHooks": true}));
+                    assert_eq!(settings, json!({"permissions": {"ask": ["mcp__*"]}, "disableAllHooks": true, "outputStyle": "default"}));
                     assert_eq!((after("--permission-prompts"), after("--permission-prompt-tool")), ("host", "stdio"));
                     assert_eq!((after("--permission-mode"), after("--tools")), ("manual", "ToolSearch"));
                     assert!(!words.contains("--allowedTools"), "nothing is allowed without asking");
@@ -1009,6 +1046,27 @@ mod tests {
         assert!(server["env_vars"].to_string().contains(RUN_VARIABLE));
         assert_eq!(server["default_tools_approval_mode"].as_str(), Some("approve"), "Akyba holds, not Codex");
         assert!(!run.args.contains(&"-p".to_owned()), "{:?}", run.args);
+    }
+
+    #[test]
+    fn codex_reads_how_it_talks_from_a_file_and_none_of_it_from_its_command() {
+        for kind in [RunKind::Chat, RunKind::Triage] {
+            let run = invocation(&request(Agent::Codex, kind, None, None, None));
+            let (path, settings) = run.files.iter().find(|(path, _)| path.ends_with(CODEX_SETTINGS)).expect("there");
+            assert!(path.starts_with(&run.cwd), "in the folder it runs in: {path:?}");
+            let settings: toml_edit::DocumentMut = settings.parse().expect("TOML");
+            assert_eq!(settings["personality"].as_str(), Some("none"));
+            assert_eq!(settings["approval_policy"].as_str(), Some("never"), "trusted, it would ask");
+            assert_eq!(settings["developer_instructions"].as_str(), Some("Say \"no\"\\\nto nobody."));
+            let words = run.args.join(" ");
+            assert!(!words.contains("nobody") && !words.contains("You are Spool"), "{words}");
+            let trusts: toml_edit::DocumentMut = codex_trusts(&run.cwd).parse().expect("TOML");
+            assert_eq!(trusts["projects"][&*run.cwd.to_string_lossy()]["trust_level"].as_str(), Some("trusted"));
+        }
+        for agent in [Agent::Claude, Agent::Antigravity] {
+            let run = invocation(&request(agent, RunKind::Chat, None, None, None));
+            assert!(run.files.iter().all(|(path, _)| !path.ends_with(CODEX_SETTINGS)), "{}", agent.name());
+        }
     }
 
     #[test]

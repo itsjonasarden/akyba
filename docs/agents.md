@@ -126,7 +126,7 @@ Akyba keeps a job's or a reminder's time itself, so no agent waits for one, and 
 nothing to tell says so with one word all three are told, `NOTHING`, which Akyba keeps back. One that couldn't
 look says `FAILED`; when every call to a server failed, Akyba takes `NOTHING` for that too. Stop ends
 the agent's process on all three and keeps its session. How an assistant talks comes with its frame, the same
-for all three. Once a week it may ask what to remember, from a run without tools as triage is, which reads only
+for all three, and each message that starts a turn ends with how its answer is to be written. Once a week it may ask what to remember, from a run without tools as triage is, which reads only
 what the person wrote and what Akyba counted.
 
 Codex runs a tool you once approved for good without asking anyone, so in an assistant's turn it's
@@ -166,6 +166,16 @@ What an agent can't do, and what Akyba does instead:
   prompts it again with why, and it goes on, up to eight times a turn.
 - **Antigravity writes down a server's tools only once it has reached it.** For one it never did, Akyba
   opens a session and asks it nothing, which spends nothing, and waits up to 8 seconds.
+- **Codex has a style of its own** (plain and professional, no metaphors), which leaves no room for a character,
+  and takes Akyba's frame for one more message of yours. So an assistant's folder has a `.codex/config.toml`,
+  trusted for that run alone: `personality = "none"` takes that style out, and `developer_instructions` has the
+  rules that never change and how it talks. A session keeps the ones it began with, so the whole frame stays in
+  `AGENTS.md`, which Codex reads again each turn, and they say that the newest one holds. Your own
+  `~/.codex` isn't touched. 0.142.2, 0.160.0 and 0.179.0 were seen to take it; one that doesn't know a key in a file
+  leaves it, and when one refuses a value, Akyba starts it again without `personality`, then without the file.
+- **Your own style and rules.** Your output style in Claude Code, and the personality and instructions in Codex's
+  settings, aren't an assistant's; nor is `CLAUDE.md`. The rules in `~/.codex/AGENTS.md` and
+  `~/.gemini/GEMINI.md` do reach it: neither agent can leave them out for one run and keep your servers or sign-in. Of a style of its own, Claude Code's model is told nothing, and Antigravity's only to be concise.
 - **Codex keeps its patch tool**, which its read-only sandbox refuses to let write.
 - A server set up for one project (`.mcp.json`, or Claude Code's for one folder) isn't an assistant's:
   it works in no project.

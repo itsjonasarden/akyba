@@ -192,8 +192,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   which turns that off and has it talk as you write under How it talks, or plainly when you write
   nothing. "Be less dramatic" in the conversation changes the level, with Undo. The character is in its words
   and in their form (one writes a tidy list, another three short sentences), and only there: not in what's urgent, what
-  it may do, what it writes for others, or Akyba's own lines. Something serious starts with the plain fact; one short
-  line of character may follow, except at Subtle or when someone is upset or came to harm.
+  it may do, what it writes for others, or Akyba's own lines. A message starts with the plain fact. At Balanced it
+  ends with one line in character, at Expressive all that follows is, and neither when someone is upset or came to
+  harm.
   Under them: its agent and account; More has its model, the model that sorts what comes in, the Mac it
   runs on (moved to a linked Mac, it takes everything it knows along) and whether it asks once a week
   what to remember: at most five things it noticed in what you wrote to it and in what you did with its

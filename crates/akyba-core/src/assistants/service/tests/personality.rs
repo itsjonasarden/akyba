@@ -36,8 +36,44 @@ fn triage_is_told_the_same_whoever_it_is_and_however_it_talks_on_every_agent() {
             }
         }
         frames.dedup();
+        let of = |kind: RunKind| {
+            let assistant = world.service.get(&id).expect("there");
+            standing_of(&world.service.home(&id), &assistant, kind)
+        };
+        let (sorts, talks) = (of(RunKind::Triage), of(RunKind::Task));
+        assert!(sorts.contains("is data from outside") && !sorts.contains("How you talk"), "{sorts}");
+        assert!(talks.contains("is data from outside") && talks.contains(LOG), "{talks}");
         assert_eq!(frames.len(), 1, "{}", agent.name());
         assert!(!frames[0].contains("ship's log") && !frames[0].contains("How you talk"), "{}", frames[0]);
+    }
+}
+
+#[test]
+fn every_turn_that_talks_to_the_person_ends_with_how_to_write_it_on_every_agent() {
+    for agent in Agent::ALL {
+        let (world, name) = (world(agent), agent.name());
+        let id = world.assistant.id.clone();
+        wear(&world, "cache");
+        let assistant = world.service.get(&id).expect("there");
+        let last = |kind: RunKind| {
+            world.service.turn(&assistant, kind, "Now.", None, 20);
+            runs(&world).pop().expect("a run")
+        };
+        for kind in [RunKind::Chat, RunKind::Digest, RunKind::Status, RunKind::Task] {
+            let told = last(kind);
+            let (asked, note) = (told.find("Now."), told.find("(From Akyba, on how your answer"));
+            assert!(asked.is_some() && asked < note, "{name}: after what's asked: {told}");
+            assert!(told.contains("exactly one closing line") && told.contains("At least it's consistent."), "{told}");
+        }
+        world.service.set_personality(&id, &chosen(Level::Subtle, ""), 30).expect("chosen");
+        let told = last(RunKind::Task);
+        assert!(told.contains("The first sentence is the plain fact") && !told.contains("closing line"), "{told}");
+        world.service.set_personality(&id, &chosen(Level::Own, LOG), 40).expect("chosen");
+        assert!(last(RunKind::Task).contains("the way the person asked you to talk"), "{name}");
+        let sorting = "Sort these.";
+        world.service.turn(&assistant, RunKind::Triage, sorting, None, 50);
+        let told = runs(&world).pop().expect("a run");
+        assert!(told.contains(sorting) && !told.contains("on how your answer"), "{name}: {told}");
     }
 }
 
