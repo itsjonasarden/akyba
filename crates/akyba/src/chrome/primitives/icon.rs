@@ -45,6 +45,8 @@ pub fn state_word(state: AgentState) -> gpui_kit::Hsla {
     }
 }
 
+/// The colour of an agent's state: blue working, orange needs you, green your turn, red an error,
+/// faint when idle or a plain shell.
 pub fn state_color(state: AgentState) -> gpui_kit::Hsla {
     theme::color(match state {
         AgentState::Shell | AgentState::Idle => color::STATUS_IDLE,
