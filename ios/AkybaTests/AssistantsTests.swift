@@ -83,6 +83,28 @@ import Testing
         #expect(AssistantShape(try Self.message(card: card, state: "undone")) == .learned(text: "No newsletters.", memory: false, undone: true))
     }
 
+    @Test func aReminderCanBeUndoneUntilItComes() throws {
+        let words = "Reminder set: A poem, today at 11:16"
+        let card = #"{"kind":"reminder","reminder":"t1","text":"Reminder set: A poem, today at 11:16"}"#
+        #expect(AssistantShape(try Self.message(from: "akyba", text: words, card: card)) == .reminder(text: words, outcome: nil))
+        #expect(AssistantShape(try Self.message(from: "akyba", text: words, card: card, state: "undone")) == .reminder(text: words, outcome: "Undone"))
+        #expect(AssistantShape(try Self.message(from: "akyba", text: words, card: card, state: "sent")) == .reminder(text: words, outcome: "Sent"))
+    }
+
+    @Test func aCardOfANewerMacStillShowsItsWords() throws {
+        let card = #"{"kind":"hologram","text":"In the card.","beam":{"wide":true}}"#
+        #expect(AssistantShape(try Self.message(from: "akyba", text: "In the message.", card: card, state: "undone")) == .note("In the message."))
+        #expect(AssistantShape(try Self.message(text: "In the message.", card: card)) == .answer("In the message."))
+        #expect(AssistantShape(try Self.message(from: "akyba", card: card)) == .note("In the card."), "words only the card has")
+    }
+
+    @Test func theDemosReminderIsUndone() throws {
+        var demo = DemoAssistants()
+        let said = demo.answer(.act(assistant: "asst-3", card: 2, act: .undo, text: nil))
+        let message = try JSONDecoder().decode(AssistantMessage.self, from: JSONEncoder().encode(try #require(said.first?["message"])))
+        #expect(AssistantShape(message) == .reminder(text: "Reminder set: A poem, tomorrow at 09:00", outcome: "Undone"))
+    }
+
     @Test func strongLinesAreHeadingsAndTheRestIsPlain() {
         #expect(AssistantShape.plain("**Mail**\n- **Sam** asks\n__Chat__:\nuse `**kwargs**`") == "# Mail\n- Sam asks\n# Chat\nuse `**kwargs**`")
         #expect(AssistantShape.plain("**One** and **two**") == "One and two", "two strong words aren't a heading")

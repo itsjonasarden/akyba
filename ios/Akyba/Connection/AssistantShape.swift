@@ -18,6 +18,8 @@ nonisolated enum AssistantShape: Equatable, Sendable {
     case answered(Question, outcome: String)
     /// A rule or a fact it learned, and whether that was undone.
     case learned(text: String, memory: Bool, undone: Bool)
+    /// A reminder that was set, and what became of it; nil while it waits and can be undone.
+    case reminder(text: String, outcome: String?)
 
     /// What a held reply or call asks, and what it would send.
     struct Question: Equatable, Sendable {
@@ -56,6 +58,8 @@ nonisolated enum AssistantShape: Equatable, Sendable {
             self = Self.asked(Question(words: call.question, body: .call(call)), answers: [.allow, .deny], state: state)
         case .learned(_, let text, let memory):
             self = .learned(text: text, memory: memory, undone: state == "undone")
+        case .reminder(_, let text):
+            self = .reminder(text: text, outcome: state.map(Self.outcome))
         }
     }
 
@@ -73,6 +77,7 @@ nonisolated enum AssistantShape: Equatable, Sendable {
         case "denied": String(localized: "Denied")
         case "expired": String(localized: "Expired")
         case "failed": String(localized: "Failed")
+        case "undone": String(localized: "Undone")
         // One a newer Mac has: it was answered, whatever it's called there.
         default: String(localized: "Answered")
         }

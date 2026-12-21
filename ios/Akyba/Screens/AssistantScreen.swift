@@ -206,9 +206,16 @@ private struct MessageView: View {
             }
             .panel()
         case .learned(let text, let memory, let undone):
-            Learned(text: text, memory: memory, undone: undone, pressed: session.assistants.isPressed(message.id, in: assistant)) {
-                session.whenConnected { session.assistants.act(.undo, on: message.id, in: assistant) }
-            }
+            undoable(icon: "sprout", words: memory ? String(localized: "Remembered: \(text)") : String(localized: "Learned: \(text)"),
+                     outcome: undone ? String(localized: "Undone") : nil)
+        case .reminder(let text, let outcome):
+            undoable(icon: "calendar-clock", words: text, outcome: outcome)
+        }
+    }
+
+    private func undoable(icon: String, words: String, outcome: String?) -> some View {
+        Undoable(icon: icon, words: words, outcome: outcome, pressed: session.assistants.isPressed(message.id, in: assistant)) {
+            session.whenConnected { session.assistants.act(.undo, on: message.id, in: assistant) }
         }
     }
 }
@@ -378,28 +385,28 @@ extension AssistantAct {
     }
 }
 
-/// A rule or a fact it took from your words, with Undo.
-private struct Learned: View {
+/// What was done at your word (a rule it learned, a reminder it set), with Undo, or what became of it.
+private struct Undoable: View {
     @Environment(\.theme) private var theme
-    let text: String
-    let memory: Bool
-    let undone: Bool
+    let icon: String
+    let words: String
+    let outcome: String?
     let pressed: Bool
     let undo: () -> Void
 
     var body: some View {
         HStack(spacing: Spacing.row) {
             HStack(alignment: .firstTextBaseline, spacing: Spacing.iconGap) {
-                AkybaIcon(name: "sprout", size: IconSize.inline)
+                AkybaIcon(name: icon, size: IconSize.inline)
                     .foregroundStyle(theme.palette.inkFaint.color)
                     .alignmentGuide(.firstTextBaseline) { $0.height / 2 + 4.5 }
-                Text(memory ? "Remembered: \(text)" : "Learned: \(text)")
+                Text(words)
                     .textStyle(.secondary)
                     .foregroundStyle(theme.palette.inkMuted.color)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if undone {
-                Text("Undone").textStyle(.secondary).foregroundStyle(theme.palette.inkFaint.color)
+            if let outcome {
+                Text(outcome).textStyle(.secondary).foregroundStyle(theme.palette.inkFaint.color)
             } else {
                 Button(String(localized: "Undo"), action: undo)
                     .buttonStyle(.akyba)

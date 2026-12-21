@@ -216,8 +216,11 @@ nonisolated struct AssistantMessage: Decodable, Equatable, Sendable, Identifiabl
         id = try container.decode(Int.self, forKey: .id)
         at = Date(timeIntervalSince1970: try container.decode(Double.self, forKey: .at))
         from = (try? container.decode(Sender.self, forKey: .from)) ?? .akyba
-        text = try container.decode(String.self, forKey: .text)
         card = try? container.decodeIfPresent(AssistantCard.self, forKey: .card)
+        let said = try container.decode(String.self, forKey: .text)
+        // A card a newer Mac has can't be drawn, but what it says is never lost with it.
+        let words = said.isEmpty && card == nil ? (try? container.decodeIfPresent(JSONValue.self, forKey: .card))?["text"]?.string : nil
+        text = words ?? said
         state = try? container.decodeIfPresent(String.self, forKey: .state)
         replyTo = try? container.decodeIfPresent(Int.self, forKey: .replyTo)
     }
@@ -234,6 +237,8 @@ nonisolated enum AssistantCard: Decodable, Equatable, Sendable {
     case approval(action: Int, server: String, tool: String, arguments: JSONValue, readOnly: Bool)
     /// A rule or fact it learned; Undo turns it off.
     case learned(rule: String, text: String, memory: Bool)
+    /// A reminder was set, in Akyba's words; Undo cancels it.
+    case reminder(reminder: String, text: String)
 
     struct BriefSection: Decodable, Equatable, Sendable {
         let source: String
@@ -241,7 +246,7 @@ nonisolated enum AssistantCard: Decodable, Equatable, Sendable {
     }
 
     private enum Keys: String, CodingKey {
-        case kind, sections, muted, source, title, why, action, to, text, server, tool, arguments, rule, memory
+        case kind, sections, muted, source, title, why, action, to, text, server, tool, arguments, rule, memory, reminder
         case readOnly = "read_only"
     }
 
@@ -262,6 +267,8 @@ nonisolated enum AssistantCard: Decodable, Equatable, Sendable {
         case "learned":
             self = .learned(rule: try container.decode(String.self, forKey: .rule), text: try container.decode(String.self, forKey: .text),
                             memory: (try? container.decode(Bool.self, forKey: .memory)) ?? false)
+        case "reminder":
+            self = .reminder(reminder: try container.decode(String.self, forKey: .reminder), text: try container.decode(String.self, forKey: .text))
         default:
             throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "A card this app doesn't know")
         }

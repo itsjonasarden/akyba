@@ -203,7 +203,9 @@ nonisolated struct DemoAssistants: Sendable {
             ], settings: settings("asst-2", "Relay", "relay", agent: "claude", servers: ["mail"], sources: [("Mail", "mail", "search_messages", 10)], tools: []),
                  instructions: "You read my mail. Draft short replies when one is obvious, for me to send."),
             Made(id: "asst-3", name: "Reel", persona: "reel", agent: "antigravity", unread: 1, thread: [
-                message(1, 40, "assistant", "**Today**\n- 11:00 Design review, 30 minutes\n- 14:00 Planning with acme-api; the agenda is in ABC-140", card: brief(0)),
+                message(1, 50, "you", "Tomorrow at nine, message me with a poem."),
+                message(2, 50, "akyba", "Reminder set: A poem, tomorrow at 09:00", card: ["kind": .string("reminder"), "reminder": .string("t1"), "text": .string("Reminder set: A poem, tomorrow at 09:00")]),
+                message(3, 40, "assistant", "**Today**\n- 11:00 Design review, 30 minutes\n- 14:00 Planning with acme-api; the agenda is in ABC-140", card: brief(0)),
             ], settings: settings("asst-3", "Reel", "reel", agent: "antigravity", servers: ["calendar"], sources: [("Calendar", "calendar", "list_events", 15)], tools: []),
                  instructions: "You keep my calendar. Each morning, tell me the day's meetings and what to read before each."),
             Made(id: "asst-4", name: "Null", persona: "null", agent: "claude", on: false, thread: [], settings: settings("asst-4", "Null", "null", agent: "claude", on: false, servers: [], sources: [], tools: []),
