@@ -1,0 +1,64 @@
+<!doctype html>
+<!-- Akyba Test's icon: the app icon (app-icon.html) with its ground and mark the other way round, dark
+     slabs on paper, so the two are told apart in the Dock at a glance and still are one family.
+     Rendered and turned into crates/akyba/assets/app/AkybaTest.icns the same way. -->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        width: 1024px;
+        height: 1024px;
+        background: transparent;
+      }
+      svg {
+        position: absolute;
+        left: 0;
+        top: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="1024" height="1024" viewBox="0 0 1024 1024">
+      <defs>
+        <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#fbfbfc" />
+          <stop offset="1" stop-color="#dcdee2" />
+        </linearGradient>
+        <!-- A soft light from above, fading out by the middle, the way macOS tiles catch it. -->
+        <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#fff" stop-opacity="0.60" />
+          <stop offset="0.5" stop-color="#fff" stop-opacity="0" />
+        </linearGradient>
+        <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+          <feDropShadow dx="0" dy="24" stdDeviation="24" flood-color="#000" flood-opacity="0.35" />
+        </filter>
+      </defs>
+      <rect
+        x="100"
+        y="100"
+        width="824"
+        height="824"
+        rx="185"
+        fill="url(#ground)"
+        filter="url(#shadow)"
+      />
+      <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#sheen)" />
+      <path d="M262 760 L452 264 H572 L382 760 Z" fill="#17191c" />
+      <path d="M527 460 H647 L762 760 H642 Z" fill="#8d939c" />
+      <rect
+        x="101.5"
+        y="101.5"
+        width="821"
+        height="821"
+        rx="183.5"
+        fill="none"
+        stroke="#000"
+        stroke-opacity="0.10"
+        stroke-width="3"
+      />
+    </svg>
+  </body>
+</html>

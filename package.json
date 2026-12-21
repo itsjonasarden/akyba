@@ -19,6 +19,7 @@
     "prepare": "husky",
     "dist": "sh scripts/bundle.sh",
     "install-app": "sh scripts/bundle.sh --install",
+    "test-app": "sh scripts/bundle.sh --test",
     "dist:dmg": "sh scripts/bundle.sh --dmg",
     "release": "sh scripts/release.sh",
     "demo": "sh scripts/demo.sh",
