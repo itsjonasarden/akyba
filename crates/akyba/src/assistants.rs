@@ -226,7 +226,9 @@ fn tell(events: &[Event], cx: &mut App) {
         };
         let assistant = event.assistant();
         if wanted {
-            crate::shell::notify::post(&akyba_core::phone::push::assistant_key(assistant), &title, body, true);
+            let opens = akyba_core::notification::Opens::Assistant(assistant.to_owned());
+            let key = akyba_core::phone::push::assistant_key(assistant);
+            crate::shell::notify::post_opening(&key, &title, body, true, Some(&opens));
         }
         crate::phone::push_assistant(&akyba_core::phone::push::assistant_alert(assistant, &title, body), cx);
     }

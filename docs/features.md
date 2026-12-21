@@ -162,7 +162,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   change saved as it's made. Conversation: what you write to it and its answers, drawn as an
   agent's conversation is, with its digests, what couldn't wait, and the replies and calls it holds
   for your yes in the question card (Send, Edit first or Drop a reply; Allow or Deny a call); a
-  rule it learned from your words shows there with Undo. Settings: its persona, name, what it does
+  rule it learned from your words shows there with Undo. What couldn't wait, and a reply or call
+  held for your yes, also come as a Mac notification; clicking one opens this conversation.
+  Settings: its persona, name, what it does
   (in your words, told on every run), agent, models and account, the Mac it runs on (moved to a
   linked Mac, it takes everything it knows along), its digest (days, every hour to once a day,
   from and until when), a daily status, and quiet hours, in which only urgent news comes, or none.
