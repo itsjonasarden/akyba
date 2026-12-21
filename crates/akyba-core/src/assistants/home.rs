@@ -99,6 +99,24 @@ impl Home {
         self.dir.join("reminders.json")
     }
 
+    /// What its jobs are in words, beside what runs them ([`super::jobs`]).
+    #[must_use]
+    pub fn jobs(&self) -> PathBuf {
+        self.dir.join("jobs.json")
+    }
+
+    /// What came of its jobs' last runs ([`super::job_runs`]).
+    #[must_use]
+    pub fn job_runs(&self) -> PathBuf {
+        self.dir.join("job-runs.json")
+    }
+
+    /// What it was told it does, and its jobs, as they were ([`super::versions`]).
+    #[must_use]
+    pub fn versions(&self) -> PathBuf {
+        self.dir.join("versions.json")
+    }
+
     #[must_use]
     pub fn sessions(&self) -> PathBuf {
         self.dir.join("sessions.json")

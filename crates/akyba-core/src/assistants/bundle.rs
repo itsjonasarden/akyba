@@ -11,7 +11,9 @@ use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 
 use super::home::{Home, read_json, write_atomic};
+use super::jobs::Kept;
 use super::learning::Rule;
+use super::versions::Versions;
 use super::{Assistant, is_id, new_id};
 
 /// The bundle's shape; a newer one isn't read.
@@ -26,10 +28,12 @@ const PART: usize = 512 * 1024;
 
 /// The files of a home that a move takes, by their path in it. Not its sessions: they're in the
 /// agent's own folder on the Mac it leaves, and a new one is told the thread so far.
-const FILES: [&str; 15] = [
+const FILES: [&str; 18] = [
     "assistant.json",
     "instructions.md",
     "rules.json",
+    "jobs.json",
+    "versions.json",
     "memory.md",
     "cursors.json",
     "pending.jsonl",
@@ -40,6 +44,7 @@ const FILES: [&str; 15] = [
     "other-agents.json",
     "clock.json",
     "reminders.json",
+    "job-runs.json",
     "log/runs.jsonl",
     "log/calls.jsonl",
 ];
@@ -91,6 +96,8 @@ impl Bundle {
             (FILES[0], serde_json::to_string(&assistant)?),
             (FILES[1], home.load_instructions()),
             (FILES[2], serde_json::to_string(&rules)?),
+            (FILES[3], serde_json::to_string(&Kept::load(&home.jobs()).shared())?),
+            (FILES[4], serde_json::to_string(&Versions::load(&home.versions()).shared().kept)?),
         ];
         let files = files.into_iter().map(|(name, text)| (name.to_owned(), text)).collect();
         Ok(Self { akyba_assistant: VERSION, files })
@@ -159,7 +166,7 @@ impl Bundle {
         assistant.tools = Vec::new();
         let shared = Self {
             akyba_assistant: VERSION,
-            files: FILES[1..3]
+            files: FILES[1..5]
                 .iter()
                 .filter_map(|name| Some(((*name).to_owned(), self.files.get(*name)?.clone())))
                 .collect(),

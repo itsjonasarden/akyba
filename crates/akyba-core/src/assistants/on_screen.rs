@@ -212,12 +212,12 @@ fn kind(message: &Message, thread: &[Message], read: bool) -> Option<Kind> {
     };
     match &message.card {
         // Put off for later still waits, as its card has it.
-        Some(Card::Draft { .. } | Card::Approval { .. }) => {
+        Some(Card::Draft { .. } | Card::Approval { .. } | Card::Connect { .. }) => {
             message.state.is_none_or(|state| state == CardState::Later).then_some(Kind::Held)
         }
         _ if read => None,
         // They come with the answer to the words they're from, which says more.
-        Some(Card::Learned { .. } | Card::Reminder { .. }) => None,
+        Some(Card::Learned { .. } | Card::Reminder { .. } | Card::Job { .. }) => None,
         Some(Card::Urgent { .. }) => Some(Kind::Urgent),
         _ if reminds() => Some(Kind::Urgent),
         _ if message.reply_to.is_some() => Some(Kind::Answer),
@@ -242,7 +242,11 @@ fn lines(message: &Message) -> Vec<String> {
             let said: Vec<String> = said.flat_map(|text| text.lines()).map(str::to_owned).collect();
             if said.is_empty() { text.lines().map(str::to_owned).collect() } else { said }
         }
-        Shape::You(_) | Shape::Answered { .. } | Shape::Learned { .. } | Shape::Reminder { .. } => Vec::new(),
+        Shape::You(_)
+        | Shape::Answered { .. }
+        | Shape::Learned { .. }
+        | Shape::Reminder { .. }
+        | Shape::Job { .. } => Vec::new(),
     };
     texts.iter().map(|text| plain(text)).filter(|text| !text.is_empty()).take(BUBBLE_LINES).collect()
 }

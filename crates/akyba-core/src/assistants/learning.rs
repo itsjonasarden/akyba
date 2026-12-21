@@ -74,13 +74,15 @@ pub struct Proposal {
 pub struct Said {
     pub message: u64,
     pub text: String,
+    /// It's what they wrote that the assistant does, not something said in the conversation.
+    pub what_it_does: bool,
 }
 
 /// Why a proposal was refused, in words the model is answered with.
 pub type Refusal = String;
 
 /// Whitespace collapsed and letters in one case, so a quote matches however it was wrapped.
-fn normalised(text: &str) -> String {
+pub(super) fn normalised(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase().replace(['\u{2019}', '\u{2018}'], "'")
 }
 
@@ -305,7 +307,7 @@ mod tests {
     use super::*;
 
     fn said(text: &str) -> Said {
-        Said { message: 12, text: text.to_owned() }
+        Said { message: 12, text: text.to_owned(), what_it_does: false }
     }
 
     fn proposal(quote: &str) -> Proposal {

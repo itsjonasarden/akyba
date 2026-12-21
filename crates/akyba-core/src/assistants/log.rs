@@ -29,6 +29,12 @@ pub fn note(path: &Path, record: &Record) -> std::io::Result<()> {
     append_line(path, record)
 }
 
+/// When a run last began, Unix seconds; 0 when none did.
+#[must_use]
+pub fn last(path: &Path) -> i64 {
+    read_lines::<Record>(path).last().map_or(0, |record| record.started)
+}
+
 /// Tokens by kind of run, for the runs that started at or after `since`.
 #[must_use]
 pub fn totals(path: &Path, since: i64) -> BTreeMap<String, Usage> {

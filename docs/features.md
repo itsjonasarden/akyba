@@ -152,10 +152,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   an issue's is; when its pane closes it's removed, unless the run left commits or uncommitted work
   there, and then a notification says it stays. Kept in `routines.json` beside the settings.
 - **Assistants** (the inbox beside Automations; also Agents → Assistants… in the menu bar, and the
-  arrow beside New agent): helpers that watch your mail, chat, tracker or calendar through MCP
-  servers, tell you at once only what can't wait, and gather the rest into a digest. The same on
-  Claude Code, Codex and Antigravity: the agent, its model, the model that sorts what comes in, and
-  the account are settings like the others. While one needs you, has news, works or can't read a
+  arrow beside New agent): helpers that do what you ask in your own words, when you want it: watch your mail, chat, tracker
+  or calendar through MCP servers, tell you what can't wait, look something up every morning. The
+  same on Claude Code, Codex and Antigravity. While one needs you, has news, works or can't read a
   source, the inbox carries that state's square, its tooltip naming who. The window lists them on
   the left, each by its persona's portrait, its name ("paused" after it when so) and its state's
   square, and New assistant at the foot (Import from a file under it); the one picked is on the right, each
@@ -164,23 +163,33 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   for your yes in the question card (Send, Edit first or Drop a reply; Allow or Deny a call). A call
   is asked in words ("Update issue on Tracker?") over everything it would send, a row for each
   input, with characters that can't be seen written out; its tool's exact name opens it as it's
-  sent. A rule it learned from your words shows there with Undo. What couldn't wait, and a reply or call
+  sent. A rule it learned from your words, and each job it set, changed or stopped, show there with Undo. What couldn't wait, and a reply or call
   held for your yes, also come as a Mac notification; clicking one opens its small chat (below), also
   for an assistant that's never on screen, which leaves again once you close it.
-  Settings: its persona, name, what it does
-  (in your words, told on every run), agent, models and account, the Mac it runs on (moved to a
-  linked Mac, it takes everything it knows along), its digest (days, every hour to once a day,
-  from and until when), a daily status, and quiet hours, in which only urgent news comes, or none.
-  Reminders, under them: what you asked it to say later ("message me in one minute with a poem",
-  "every weekday at nine, tell me what's on my calendar"), each by its name with when it comes
-  ("Today at 16:00") and a way to cancel it; a click unfolds what it will say. Every assistant can set, list and cancel them when you ask in the conversation, with no server:
+  Settings: its persona and name, and What it does, in your words: what, and when ("Every weekday at
+  9, tell me what's on my list. Quiet from ten at night to seven."). When you save it, the assistant
+  reads it once, sets itself up, and says in the conversation what it will do. What it does on its
+  own, under it, lists the jobs that came of it, each in plain words with when: at set times, as it
+  comes, a digest of what came in, or quiet hours. It picks what you leave out and says so. A job may have
+  a condition ("only if something is late"): with nothing to say, the conversation stays quiet. A
+  click unfolds a job to change its words, days and hours by hand, to pause it, and to see its last five
+  runs: what it told you, that it had nothing to say, or what went wrong. The trash stops it. In the
+  conversation the same works in words: "move my report to 10", "pause it until Monday", "did you check
+  this morning?". Other words in What it does take away the jobs that came from the old ones; what you
+  asked for in the conversation stays. Only your own words set, change or stop a job, never a mail, a
+  ticket, a tool's answer or a scheduled run, and none switches a server on or lets a tool do more: when a job
+  needs a server that's off, a card asks you to switch it on, and the job starts then. One that needs
+  signing in, or that the agent doesn't have, it says how to get there. An assistant from before jobs
+  keeps its digest, daily status and quiet hours, as jobs. Under them: its agent and account, and
+  when it's on screen; More has its model, the model that sorts what comes in, and the Mac it runs on
+  (moved to a linked Mac, it takes everything it knows along).
+  Reminders are jobs too: "message me in one minute with a poem", "remind me to stretch every hour".
+  Every assistant can set, list and cancel them, with no server:
   at a time or after a while, once, every so many minutes (5 at the least, 30 when each takes a turn)
   or on days you name, 20 at most. The message is written when it's set and Akyba brings it to the
   second, without a model; one that needs what's new then starts a turn at its time, whose calls ask
   you as always. It notifies on the Mac and the phone, in quiet hours too. One missed while Akyba was
   closed comes when it opens and says when it was due; a paused assistant's wait until it's on again.
-  Only your own message sets or cancels one, never a mail, a ticket or a scheduled run, and Akyba
-  itself says so in the conversation whenever one is set, with Undo.
   Connections: the MCP servers its agent has, from its setup, its plugins and its account, signed in
   as they are for a pane; one that isn't says how to sign in to it in the agent, and Add another how
   the agent gets more: its plugins or connectors. Only that agent's are listed, those that are on
@@ -194,8 +203,9 @@ Each pane shows whether its agent is working, waiting for you, done or failed.
   ten have a search, and Reset to defaults puts them all back. What it watches: a tool that only reads, looked
   at every 5 to 60 minutes without a model, or every 15 minutes to 2 hours where each look takes a
   small one, which says about how many tokens that is a day. A
-  new one starts from one of twelve personas (Yin, Spool, Ping, Cache, Tab, Socket, Byte, Relay,
-  Reel, Chip, Amp, Null), whose name and words it takes until you change them. What it learned: its
+  new one is one of twelve personas (Yin, Spool, Ping, Cache, Tab, Socket, Byte, Relay, Reel, Chip,
+  Amp, Null) and what you want from it, in words: press Create and it answers with what it set up. It
+  does that and nothing else. What it learned: its
   rules and what it remembers, each on or off, reworded or deleted, and what its runs used this
   week. Its ⋯ pauses, exports to a file (who it is and how it's set up, never its conversation,
   memory or sign-ins), or deletes it.

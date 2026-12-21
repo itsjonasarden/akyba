@@ -9,7 +9,8 @@
 //! is [`engine`]; what it watches is fetched and split without a model ([`items`], [`watch`]);
 //! which servers its agent has is [`servers`], asked of the agent through [`reach`]; what it may do
 //! is [`policy`] and [`gateway`]; what it learns from you is [`learning`]; what it says later is
-//! [`reminders`]; when it stands on screen, and where, is [`on_screen`] and [`places`]; and [`service`]
+//! [`reminders`]; everything it does on its own, as
+//! one list, is [`jobs`], and what you said it does, as it was before, [`versions`]; when it stands on screen, and where, is [`on_screen`] and [`places`]; and [`service`]
 //! ties them together for the app, which only adds a timer, a socket and the network.
 
 pub mod bundle;
@@ -21,6 +22,8 @@ pub mod gateway;
 pub mod held;
 pub mod home;
 pub mod items;
+pub mod job_runs;
+pub mod jobs;
 pub mod learning;
 pub mod log;
 pub mod mcp;
@@ -37,6 +40,7 @@ pub mod service;
 pub mod shape;
 pub mod talk;
 pub mod thread;
+pub mod versions;
 pub mod watch;
 pub mod wire;
 

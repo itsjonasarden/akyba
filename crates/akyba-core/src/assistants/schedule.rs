@@ -29,6 +29,9 @@ pub struct Clock {
     /// How many items rules kept out since the last digest.
     #[serde(default)]
     pub muted: usize,
+    /// When it last brought what had to wait, for an assistant without a digest.
+    #[serde(default)]
+    pub caught_up: i64,
 }
 
 /// What a schedule's look at `now` came to.

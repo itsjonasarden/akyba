@@ -65,6 +65,12 @@ pub struct Reminder {
     pub repeat: Option<Repeat>,
     /// The person's words that asked for it.
     pub why: String,
+    /// It doesn't come until it goes on again.
+    #[serde(default)]
+    pub paused: bool,
+    /// When it goes on again by itself, Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_until: Option<i64>,
 }
 
 /// The reminders of one assistant.
@@ -94,7 +100,7 @@ pub struct Wanted {
 
 /// A name from `text`: its first line, cut between words when it's long, with an ellipsis for what's
 /// left out and no comma before it.
-fn short(text: &str) -> String {
+pub(super) fn short(text: &str) -> String {
     let text = text.trim();
     let line = text.lines().next().unwrap_or_default().trim_end();
     let mut name: String = line.chars().take(LONGEST_NAME).collect();
@@ -113,14 +119,14 @@ fn short(text: &str) -> String {
 
 /// A moment as people say it: "today at 11:16", "tomorrow at 09:00", "Mon 28 Dec at 09:00", with the
 /// year when it's another.
-fn said<Tz: TimeZone>(at: &DateTime<Tz>, now: &DateTime<Tz>) -> String
+pub(super) fn said<Tz: TimeZone>(at: &DateTime<Tz>, now: &DateTime<Tz>) -> String
 where
     Tz::Offset: std::fmt::Display,
 {
     format!("{} at {}", day(at, now), at.format("%H:%M"))
 }
 
-fn day<Tz: TimeZone>(at: &DateTime<Tz>, now: &DateTime<Tz>) -> String
+pub(super) fn day<Tz: TimeZone>(at: &DateTime<Tz>, now: &DateTime<Tz>) -> String
 where
     Tz::Offset: std::fmt::Display,
 {
@@ -134,7 +140,7 @@ where
 }
 
 /// When "09:30" or "2026-12-21 09:30" is: the next time that comes, or that very one.
-fn read_time<Tz: TimeZone>(at: &str, now: &DateTime<Tz>) -> Result<i64, Refusal> {
+pub(super) fn read_time<Tz: TimeZone>(at: &str, now: &DateTime<Tz>) -> Result<i64, Refusal> {
     let at = at.trim().replace('T', " ");
     let on_the_clock = |time: NaiveDateTime| now.timezone().from_local_datetime(&time).earliest();
     if let Ok(time) = NaiveTime::parse_from_str(&at, "%H:%M") {
@@ -233,6 +239,8 @@ impl Reminders {
             due,
             repeat,
             why: wanted.quote.trim().to_owned(),
+            paused: false,
+            paused_until: None,
         };
         self.waiting.push(reminder.clone());
         Ok(reminder)
@@ -261,6 +269,31 @@ impl Reminders {
             Some(next) => reminder.due = next,
             None => drop(self.cancel(id)),
         }
+    }
+
+    /// Pauses a repeating one, or has it go on from its next time after `now`; whether it was there.
+    pub fn pause<Tz: TimeZone>(&mut self, id: &str, paused: bool, now: &DateTime<Tz>) -> bool {
+        let Some(reminder) = self.waiting.iter_mut().find(|reminder| reminder.id == id) else { return false };
+        reminder.paused = paused;
+        if !paused {
+            reminder.paused_until = None;
+        }
+        if !paused && reminder.repeat.is_some() && reminder.due <= now.timestamp() {
+            self.came(id, now);
+        }
+        true
+    }
+
+    /// Has those go on whose pause ended by `now`; whether there were any.
+    pub fn resume<Tz: TimeZone>(&mut self, now: &DateTime<Tz>) -> bool {
+        let ended = |reminder: &&Reminder| {
+            reminder.paused && reminder.paused_until.is_some_and(|until| until <= now.timestamp())
+        };
+        let ended: Vec<String> = self.waiting.iter().filter(ended).map(|reminder| reminder.id.clone()).collect();
+        for id in &ended {
+            self.pause(id, false, now);
+        }
+        !ended.is_empty()
     }
 
     /// Those waiting, as the model is told them.
@@ -343,8 +376,10 @@ impl Reminder {
         let late = self.late(now).map(|late| format!(" {late} Say so first.")).unwrap_or_default();
         format!(
             "A reminder the person set is due.{late} They asked for it with: \"{}\"\n\nDo this now, and answer with \
-             the message for them:\n\n{}",
-            self.why, self.text
+             the message for them:\n\n{}\n\n{}",
+            self.why,
+            self.text,
+            super::frame::nothing_to_say()
         )
     }
 }
@@ -382,7 +417,7 @@ mod tests {
     }
 
     fn said_message() -> Said {
-        Said { message: 3, text: "Message me in one minute with a poem.".into() }
+        Said { message: 3, text: "Message me in one minute with a poem.".into(), what_it_does: false }
     }
 
     fn wanted() -> Wanted {

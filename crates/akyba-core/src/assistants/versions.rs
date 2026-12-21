@@ -1,0 +1,325 @@
+//! What an assistant was told it does, and the jobs that came of it, as they were each time they changed
+//! (`versions.json`): so there's an answer to "since when does it do this?", and a way back that takes no
+//! model. A version is the text and every job as it stood, when, and what made it. It says nothing of
+//! servers or tools' permissions: going back to one never brings those back.
+//!
+//! The history is only ever an extra. One that can't be read is put aside and a new one begun; the
+//! assistant works on.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::home::{read_json, write_json};
+use super::jobs::{DIGEST, Job, QUIET, STATUS, When, mid_sentence};
+use super::reminders::short;
+
+/// How many are kept.
+pub const MOST: usize = 100;
+
+/// How long after one change by hand another is still the same edit, in seconds.
+const ONE_EDIT: i64 = 5 * 60;
+
+/// What made a version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum By {
+    /// It was so when the history began.
+    Start,
+    /// The person, in Settings.
+    Hand,
+    /// Words of theirs in the conversation.
+    Chat { quote: String, message: u64 },
+    /// Going back to version `to`, of `at`.
+    Restore { to: u64, at: i64 },
+}
+
+/// One version.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Version {
+    /// Counts up from 1.
+    pub number: u64,
+    /// Unix seconds.
+    pub at: i64,
+    pub text: String,
+    /// Every job but one-time reminders, which come and go by themselves.
+    pub jobs: Vec<Job>,
+    pub by: By,
+    /// What changed from the one before, on a line.
+    pub changed: String,
+}
+
+/// An assistant's versions, oldest first.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Versions {
+    pub kept: Vec<Version>,
+}
+
+/// The jobs a version keeps.
+fn lasting(jobs: &[Job]) -> Vec<Job> {
+    let once = |job: &&Job| !matches!(&job.when, When::Reminder(reminder) if reminder.repeat.is_none());
+    let mut jobs: Vec<Job> = jobs.iter().filter(once).cloned().collect();
+    // When a repeating one comes next isn't a change.
+    for job in &mut jobs {
+        if let When::Reminder(reminder) = &mut job.when {
+            reminder.due = 0;
+        }
+    }
+    jobs.sort_by(|a, b| a.id.cmp(&b.id));
+    jobs
+}
+
+impl Versions {
+    /// Those in the file; each that can't be read is left out.
+    #[must_use]
+    pub fn load(path: &Path) -> Self {
+        let read: Vec<Value> = read_json(path).unwrap_or_default();
+        Self { kept: read.into_iter().filter_map(|version| serde_json::from_value(version).ok()).collect() }
+    }
+
+    /// # Errors
+    /// When the file can't be written.
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if path.exists() && read_json::<Vec<Value>>(path).is_none() {
+            let _ = std::fs::rename(path, path.with_extension("unreadable.json"));
+        }
+        write_json(path, &self.kept)
+    }
+
+    #[must_use]
+    pub fn get(&self, number: u64) -> Option<&Version> {
+        self.kept.iter().find(|version| version.number == number)
+    }
+
+    /// Keeps the text and jobs as they are at `now`; whether anything had changed. `ran` is when the
+    /// assistant last ran: a change by hand soon after another, with no run between them, is the same
+    /// edit, as are two that one message asked for.
+    pub fn note(&mut self, text: &str, jobs: &[Job], by: By, ran: i64, now: i64) -> bool {
+        let jobs = lasting(jobs);
+        let text = text.trim();
+        if self.kept.last().is_some_and(|last| last.text == text && last.jobs == jobs) {
+            return false;
+        }
+        let same = self.kept.last().is_some_and(|last| match (&last.by, &by) {
+            (By::Hand, By::Hand) => now - last.at <= ONE_EDIT && ran <= last.at,
+            (By::Chat { message: before, .. }, By::Chat { message, .. }) => before == message,
+            _ => false,
+        });
+        let number = self.kept.last().map_or(1, |last| last.number + 1);
+        let replaced = if same { self.kept.pop() } else { None };
+        let (number, by) = replaced.map_or((number, by), |last| (last.number, last.by));
+        let before = self.kept.last();
+        if before.is_some_and(|before| before.text == text && before.jobs == jobs) {
+            // The edit was taken back before anything ran.
+            return true;
+        }
+        let changed = before.map_or_else(|| "The first one".to_owned(), |before| what_changed(before, text, &jobs));
+        self.kept.push(Version { number, at: now, text: text.to_owned(), jobs, by, changed });
+        let past = self.kept.len().saturating_sub(MOST);
+        self.kept.drain(..past);
+        true
+    }
+
+    /// These for someone else: without the person's words.
+    #[must_use]
+    pub fn shared(mut self) -> Self {
+        for version in &mut self.kept {
+            for job in &mut version.jobs {
+                job.why = String::new();
+                if let When::Reminder(reminder) = &mut job.when {
+                    reminder.why = String::new();
+                }
+            }
+            version.jobs.retain(|job| !matches!(job.when, When::Reminder(_)));
+            if matches!(version.by, By::Chat { .. }) {
+                version.by = By::Hand;
+            }
+        }
+        self
+    }
+}
+
+/// A job's name at the start of a sentence: "Digest", "What's on my ClickUp list".
+fn name(job: &Job) -> String {
+    match job.id.as_str() {
+        DIGEST => "Digest".to_owned(),
+        STATUS => "Daily status".to_owned(),
+        QUIET => "Quiet hours".to_owned(),
+        _ => {
+            let words = short(&job.what);
+            let mut letters = words.chars();
+            letters.next().map(char::to_uppercase).into_iter().flatten().chain(letters).collect()
+        }
+    }
+}
+
+/// Where a job's time went: the time alone when only that changed.
+fn moved(before: &Job, after: &Job) -> String {
+    let once = |job: &Job| job.schedule().filter(|schedule| schedule.every.is_none()).cloned();
+    if let (Some(was), Some(is)) = (once(before), once(after))
+        && was.days == is.days
+    {
+        return format!("{} moved to {}", name(after), is.at);
+    }
+    let when = after.when_words(0);
+    let mut when = when.split(", next ").next().unwrap_or_default().to_owned();
+    if let When::Quiet { from, until, urgent } = &after.when {
+        let still = matches!(&before.when, When::Quiet { from: was, until: had, .. } if was == from && had == until);
+        when = match (still, urgent) {
+            (true, true) => return "Quiet hours let what's urgent through".to_owned(),
+            (true, false) => return "Quiet hours let nothing through".to_owned(),
+            _ => format!("{from} to {until}"),
+        };
+    } else {
+        when = mid_sentence(&when);
+    }
+    format!("{} moved to {when}", name(after))
+}
+
+/// What changed from `before`, on a line, without a model: the first change, and how many more.
+fn what_changed(before: &Version, text: &str, jobs: &[Job]) -> String {
+    let mut changes = Vec::new();
+    for job in jobs {
+        let Some(was) = before.jobs.iter().find(|was| was.id == job.id) else {
+            changes.push(match job.id.as_str() {
+                DIGEST | STATUS | QUIET => format!("{} added", name(job)),
+                _ => format!("New: {}", job.lasting_line()),
+            });
+            continue;
+        };
+        if was.on != job.on {
+            changes.push(format!("{} {}", name(job), if job.on { "goes on" } else { "paused" }));
+        } else if was.what != job.what {
+            changes.push(format!("{} is now: {}", name(was), short(&job.what)));
+        } else if was.when_words(0) != job.when_words(0) && job.schedule().is_some() == was.schedule().is_some() {
+            changes.push(moved(was, job));
+        } else if matches!(was.when, When::Comes(None)) && was.when != job.when {
+            changes.push(format!("{} began", name(job)));
+        } else if was.when != job.when {
+            changes.push(format!("{} looks somewhere else", name(job)));
+        }
+    }
+    for was in before.jobs.iter().filter(|was| !jobs.iter().any(|job| job.id == was.id)) {
+        changes.push(format!("{} stopped", name(was)));
+    }
+    if changes.is_empty() && before.text != text {
+        return "Other words, the same jobs".to_owned();
+    }
+    match changes.len() {
+        // Only whose words a job came from.
+        0 => "Asked for anew".to_owned(),
+        1 => changes.remove(0),
+        2 => format!("{}, and 1 more change", changes[0]),
+        more => format!("{}, and {} more changes", changes[0], more - 1),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::routines::{Day, Schedule};
+    use crate::assistants::jobs::Origin;
+
+    fn job(id: &str, what: &str, at: &str) -> Job {
+        Job {
+            id: id.into(),
+            what: what.into(),
+            when: When::Times(Schedule { days: Day::ALL[..5].to_vec(), ..Schedule::daily(at) }),
+            on: true,
+            until: None,
+            from: Origin::Text,
+            why: "every weekday".into(),
+            needs: None,
+        }
+    }
+
+    fn lines(versions: &Versions) -> Vec<&str> {
+        versions.kept.iter().map(|version| version.changed.as_str()).collect()
+    }
+
+    #[test]
+    fn each_version_says_what_changed_in_words() {
+        let mut versions = Versions::default();
+        let mut now = 0;
+        let mut note = |jobs: &[Job], text: &str| {
+            now += 1000;
+            versions.note(text, jobs, By::Hand, now, now)
+        };
+        let digest = |at: &str| Job { when: When::Digest(Schedule::daily(at)), ..job(DIGEST, "what came in", at) };
+        let quiet = |from: &str| Job {
+            when: When::Quiet { from: from.into(), until: "07:00".into(), urgent: false },
+            ..job(QUIET, "", "")
+        };
+        assert!(note(&[digest("08:00")], "a"));
+        assert!(!note(&[digest("08:00")], " a "), "the same text and jobs make none");
+        note(&[digest("09:00")], "a");
+        note(&[digest("09:00"), job("j1", "what's on my list", "09:00")], "b");
+        note(&[digest("09:00"), Job { on: false, ..job("j1", "what's on my list", "09:00") }], "b");
+        note(&[digest("09:00"), Job { on: false, ..job("j1", "what's on my list", "09:00") }], "c");
+        note(&[quiet("22:00")], "c");
+        note(&[quiet("21:00")], "c");
+        assert_eq!(
+            lines(&versions),
+            [
+                "The first one",
+                "Digest moved to 09:00",
+                "New: Weekdays at 09:00: what's on my list",
+                "What's on my list paused",
+                "Other words, the same jobs",
+                "Quiet hours added, and 2 more changes",
+                "Quiet hours moved to 21:00 to 07:00",
+            ]
+        );
+    }
+
+    #[test]
+    fn edits_by_hand_close_together_are_one_unless_something_ran_between() {
+        let mut versions = Versions::default();
+        let list = |at: &str| [job("j1", "my list", at)];
+        versions.note("", &list("08:00"), By::Hand, 0, 1000);
+        versions.note("", &list("08:30"), By::Hand, 900, 1060);
+        versions.note("", &list("09:00"), By::Hand, 900, 1120);
+        assert_eq!((versions.kept.len(), versions.kept[0].at), (1, 1120));
+        versions.note("", &list("09:30"), By::Hand, 1130, 1140);
+        assert_eq!(versions.kept.len(), 2, "it ran between");
+        versions.note("", &list("10:00"), By::Hand, 1130, 1140 + ONE_EDIT + 1);
+        assert_eq!(versions.kept.len(), 3, "too long after");
+        let chat = |message| By::Chat { quote: "make it eleven".into(), message };
+        versions.note("", &list("11:00"), chat(5), 1130, 1141 + ONE_EDIT);
+        versions.note("", &list("12:00"), chat(5), 1130, 1142 + ONE_EDIT);
+        versions.note("", &list("13:00"), chat(7), 1130, 1143 + ONE_EDIT);
+        assert_eq!(versions.kept.len(), 5, "one for each message");
+        // Taken back before anything ran, an edit leaves nothing.
+        versions.note("", &list("14:00"), By::Hand, 1130, 2000);
+        versions.note("", &list("13:00"), By::Hand, 1130, 2010);
+        assert_eq!(versions.kept.len(), 5);
+    }
+
+    #[test]
+    fn a_hundred_are_kept_and_a_file_that_cant_be_read_stops_nothing() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let path = dir.path().join("versions.json");
+        let mut versions = Versions::default();
+        for number in 0..105 {
+            versions.note(&format!("text {number}"), &[], By::Hand, i64::MAX, number);
+        }
+        assert_eq!((versions.kept.len(), versions.kept[0].number), (MOST, 6), "the oldest go first");
+        versions.save(&path).expect("saved");
+        assert_eq!(Versions::load(&path), versions);
+
+        // One a newer Akyba wrote that this one can't read is left out, not the rest.
+        let mut newer: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("JSON");
+        newer[0]["by"] = serde_json::json!({"kind": "sync"});
+        write_json(&path, &newer).expect("written");
+        assert_eq!(Versions::load(&path).kept.len(), MOST - 1);
+
+        std::fs::write(&path, "{ torn").expect("written");
+        let mut versions = Versions::load(&path);
+        assert_eq!(versions.kept, []);
+        versions.note("text", &[], By::Hand, 0, 1);
+        versions.save(&path).expect("saved");
+        assert_eq!(Versions::load(&path).kept.len(), 1);
+        assert_eq!(std::fs::read_to_string(dir.path().join("versions.unreadable.json")).ok().as_deref(), Some("{ torn"));
+    }
+}

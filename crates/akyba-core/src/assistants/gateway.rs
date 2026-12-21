@@ -8,6 +8,7 @@
 use serde_json::{Value, json};
 
 use super::engine::RunKind;
+use super::jobs;
 use super::learning::{Proposal, Said};
 use super::policy::{Leaves, Policy};
 use super::reminders::Wanted;
@@ -34,6 +35,43 @@ pub fn tool_name(server: &str, tool: &str) -> String {
     format!("{server}{SEPARATOR}{tool}")
 }
 
+/// What sets and stops the assistant's jobs.
+fn job_tools() -> [Value; 2] {
+    [
+        json!({
+            "name": tool_name(OWN, "set_job"),
+            "description": "Set up something you do on your own from now on, or change one of your jobs, as the person just asked: \"every weekday at nine tell me what's on my list\", \"tell me when someone waits on my review\", \"quiet after ten\", \"make it eight\", \"pause that\". One call for each job. Akyba keeps the time and starts you then. When they leave something out, pick what's sensible and say what you picked; they can undo it. To change one, give its id and only what changes.",
+            "inputSchema": {"type": "object", "properties": {
+                "id": {"type": "string", "description": "The job to change, from your list. Leave it out for a new one."},
+                "what": {"type": "string", "description": "What you do, in a few of the person's own words and their language, without when: what's on my ClickUp list. It's all you're told when its time comes, so keep every wish and condition of theirs in it: my issues, only if one is late. When its condition isn't met you'll say nothing."},
+                "when": {"type": "string", "enum": ["at_times", "as_it_comes", "digest", "quiet"], "description": "at_times: at its days and hours you look things up and tell them. as_it_comes: tell them of something when it happens; give watch, or needs when its server is off. digest: at its days and hours, one message of what came in from what you watch and could wait. quiet: hours you say nothing in, from at until until."},
+                "days": {"type": "array", "items": {"type": "string", "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]}, "description": "Every day when left out."},
+                "at": {"type": "string", "description": "09:00, on the person's clock: its time, the first of the day with every_hours, or when quiet begins."},
+                "every_hours": {"type": "integer", "description": "Again every this many hours from at."},
+                "until": {"type": "string", "description": "17:00: the last of the day with every_hours, or when quiet ends."},
+                "urgent_comes_through": {"type": "boolean", "description": "For quiet: what can't wait still comes."},
+                "needs": {"type": "string", "description": "The server it can't do without, as list_jobs names it, also when it's off: ClickUp. Only the person can switch one on; Akyba asks them."},
+                "watch": {"type": "object", "description": "For as_it_comes: the read tool that lists what's new, which Akyba calls every few minutes, comparing what comes back.", "properties": {
+                    "tool": {"type": "string", "description": "Its full name, as you see it."},
+                    "arguments": {"type": "object", "description": "Its arguments. {since}, {since_iso} and {me} are filled in each time: since the last look, and the person's address."},
+                    "label": {"type": "string", "description": "What it's called where its news shows: Reviews."}
+                }, "required": ["tool", "arguments"]},
+                "paused": {"type": "boolean", "description": "true pauses the job, false has it go on."},
+                "pause_until": {"type": "string", "description": "Pause it until then, when it goes on by itself: 2026-12-28 for the start of that day, or 2026-12-28 09:00."},
+                "quote": {"type": "string", "description": "The person's words that ask for it, exactly."}
+            }, "required": ["quote"]},
+        }),
+        json!({
+            "name": tool_name(OWN, "stop_job"),
+            "description": "Stop one of your jobs for good, as the person just asked. Quote their words exactly.",
+            "inputSchema": {"type": "object", "properties": {
+                "id": {"type": "string", "description": "Its id, from the list."},
+                "quote": {"type": "string"}
+            }, "required": ["id", "quote"]},
+        }),
+    ]
+}
+
 fn own_tools(context: &RunContext) -> Vec<Value> {
     let mut tools = vec![
         json!({
@@ -58,11 +96,18 @@ fn own_tools(context: &RunContext) -> Vec<Value> {
             "inputSchema": {"type": "object", "properties": {}},
             "annotations": {"readOnlyHint": true},
         }),
+        json!({
+            "name": tool_name(OWN, "list_jobs"),
+            "description": "List your jobs, everything you do on your own, with their ids and what came of the last runs of each (told them, had nothing to say, didn't work), and the servers a job can need: on, off, or not signed in. Look here before you say whether you checked something.",
+            "inputSchema": {"type": "object", "properties": {}},
+            "annotations": {"readOnlyHint": true},
+        }),
     ];
     if context.said.is_some() {
+        tools.extend(job_tools());
         tools.push(json!({
             "name": tool_name(OWN, "set_reminder"),
-            "description": "Message the person later, once or again and again, as they just asked (\"message me in one minute with a poem\", \"every weekday at nine, tell me what's on my calendar\"). Akyba keeps the time and brings it to the second, so never wait yourself. Write the whole message now in text; only when it needs what's new at that time, set needs_a_turn and say in text what to do then. Give one of after_seconds, at, every_minutes, or days with at.",
+            "description": "Message the person later, once, or with the same words again and again, as they just asked (\"message me in one minute with a poem\", \"remind me to stretch every hour\"). What you look up or do at set times is a job (akyba__set_job). Akyba keeps the time and brings it to the second, so never wait yourself. Write the whole message now in text; only when it needs what's new at that time, set needs_a_turn and say in text what to do then. Give one of after_seconds, at, every_minutes, or days with at.",
             "inputSchema": {"type": "object", "properties": {
                 "name": {"type": "string", "description": "What it's called in the person's list, 60 characters at most: A poem, Stand up and stretch. It never gives the message away."},
                 "text": {"type": "string", "description": "The message exactly as they'll read it, or with needs_a_turn, what you're to do then."},
@@ -173,6 +218,9 @@ pub enum Own {
     SetReminder(Wanted),
     ListReminders,
     CancelReminder { id: String, quote: String },
+    SetJob(Box<jobs::Wanted>),
+    ListJobs,
+    StopJob { id: String, quote: String },
 }
 
 /// What becomes of one call.
@@ -268,6 +316,17 @@ fn own(tool: &str, arguments: Value, servers: &[Found], leaves: &Leaves, context
         "cancel_reminder" if context.said.is_some() => {
             Route::Own(Own::CancelReminder { id: string(&arguments, "id"), quote: string(&arguments, "quote") })
         }
+        "list_jobs" => Route::Own(Own::ListJobs),
+        "set_job" if context.said.is_some() => match serde_json::from_value::<jobs::Wanted>(arguments) {
+            Ok(wanted) => Route::Own(Own::SetJob(Box::new(wanted))),
+            Err(error) => Route::Refuse(format!("That isn't a job: {error}.")),
+        },
+        "stop_job" if context.said.is_some() => {
+            Route::Own(Own::StopJob { id: string(&arguments, "id"), quote: string(&arguments, "quote") })
+        }
+        "set_job" | "stop_job" => Route::Refuse(
+            "Jobs are set, changed and stopped only in answer to the person's own message. Don't retry.".to_owned(),
+        ),
         "set_reminder" | "cancel_reminder" => Route::Refuse(
             "Reminders are set and cancelled only in answer to the person's own message. Don't retry.".to_owned(),
         ),
@@ -347,7 +406,11 @@ mod tests {
         RunContext {
             assistant: "asst-1".into(),
             kind,
-            said: said.then(|| Said { message: 3, text: "stop telling me about the newsletter".into() }),
+            said: said.then(|| Said {
+                message: 3,
+                text: "stop telling me about the newsletter".into(),
+                what_it_does: false,
+            }),
         }
     }
 
@@ -366,6 +429,9 @@ mod tests {
                 "akyba__post",
                 "akyba__draft",
                 "akyba__list_reminders",
+                "akyba__list_jobs",
+                "akyba__set_job",
+                "akyba__stop_job",
                 "akyba__set_reminder",
                 "akyba__cancel_reminder",
                 "akyba__propose_rule",

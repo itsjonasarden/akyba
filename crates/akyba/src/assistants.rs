@@ -11,10 +11,10 @@ pub mod connections;
 pub mod conversation;
 pub mod corner;
 pub mod http;
+pub mod jobs;
 pub mod learned;
 pub mod on_screen;
 pub mod pictures;
-pub mod reminders;
 pub mod sprites;
 pub mod window;
 
@@ -24,7 +24,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use akyba_bridge::{Bridge, HookCall};
-use akyba_core::assistants::Assistant;
+use akyba_core::assistants::job_runs::Ran;
+use akyba_core::assistants::jobs::Job;
 use akyba_core::assistants::bundle::{Arriving, Part};
 use akyba_core::assistants::catalogue::{Server, Transport};
 use akyba_core::assistants::engine::Usage;
@@ -32,10 +33,10 @@ use akyba_core::assistants::learning::{Change, Fact, Rule};
 use akyba_core::assistants::mcp::{self, Connection, Pool};
 use akyba_core::assistants::on_screen::{Said, quiet_now, said};
 use akyba_core::assistants::reach::{Look, Places, Reach};
-use akyba_core::assistants::reminders::Reminder;
 use akyba_core::assistants::runner::{self, LoginPath};
 use akyba_core::assistants::service::{Act, Connection as Connected, Event, Listed, Row, Service, Setup};
 use akyba_core::assistants::thread::Message;
+use akyba_core::assistants::{Assistant, Engine};
 use gpui_kit::{App, AppContext as _, Global, Task};
 
 /// How often each assistant's due work runs.
@@ -307,7 +308,10 @@ fn what_they_said(service: &Service, rows: &[Row], list: &[Assistant]) -> HashMa
     const NEWEST: usize = 500;
     rows.iter()
         .map(|row| {
-            let quiet = list.iter().any(|assistant| assistant.id == row.id && quiet_now(&assistant.notify));
+            let quiet = |assistant: &Assistant| {
+                assistant.id == row.id && quiet_now(&service.in_force(assistant).notify)
+            };
+            let quiet = list.iter().any(quiet);
             let messages = if row.unread > 0 || row.waiting > 0 || row.working {
                 service.thread(&row.id, None, NEWEST.max(row.unread)).0
             } else {
@@ -343,21 +347,82 @@ pub fn shown(cx: &App) -> (&[Row], &[Assistant]) {
     cx.try_global::<Shown>().map_or((&[], &[]), |shown| (shown.rows.as_slice(), shown.list.as_slice()))
 }
 
-/// Saves an assistant, or makes it when it has no id yet, with its instructions when given; `done`
-/// hears the assistant as saved, or why it couldn't be.
-pub fn save(
-    assistant: Assistant,
-    instructions: Option<String>,
-    done: impl FnOnce(Result<Assistant, String>, &mut App) + 'static,
+/// Runs `change` off the main thread, reads the assistants again, and has `done` hear how it went.
+pub fn changing<T: Send + 'static>(
+    change: impl FnOnce(&Service) -> Result<T, String> + Send + 'static,
+    done: impl FnOnce(Result<T, String>, &mut App) + 'static,
     cx: &mut App,
 ) {
     let Some(service) = service(cx) else { return done(Err("Assistants aren't running.".to_owned()), cx) };
-    let saving = cx.background_spawn(async move { service.put(assistant, instructions.as_deref(), now()) });
+    let changing = cx.background_spawn(async move { change(&service) });
     cx.spawn(async move |cx| {
-        let saved = saving.await;
+        let outcome = changing.await;
         cx.update(|cx| {
             refresh(cx);
-            done(saved, cx);
+            done(outcome, cx);
+        });
+    })
+    .detach();
+}
+
+/// Changes who an assistant is and what runs it; `done` hears why when it couldn't.
+pub fn dress(
+    id: &str,
+    (name, persona): (String, String),
+    engine: Engine,
+    done: impl FnOnce(Result<(), String>, &mut App) + 'static,
+    cx: &mut App,
+) {
+    let id = id.to_owned();
+    changing(move |service| service.dress(&id, &name, &persona, &engine), done, cx);
+}
+
+/// Pauses an assistant, or has it go on.
+pub fn pause(id: &str, on: bool, done: impl FnOnce(Result<(), String>, &mut App) + 'static, cx: &mut App) {
+    let id = id.to_owned();
+    changing(move |service| service.pause(&id, on), done, cx);
+}
+
+/// Makes a new assistant that does what `words` ask, and nothing else: it's there at once, and answers with
+/// what it set up. `done` hears the assistant, or why it couldn't be made.
+pub fn begin(
+    assistant: Assistant,
+    words: String,
+    done: impl FnOnce(Result<Assistant, String>, &mut App) + 'static,
+    cx: &mut App,
+) {
+    changing(
+        move |service| service.begin(assistant, now()),
+        move |made, cx| {
+            if let Ok(made) = &made {
+                rewrite(&made.id, &words, |_, _| {}, cx);
+            }
+            done(made, cx);
+        },
+        cx,
+    );
+}
+
+/// The person says anew what an assistant does: it's kept, and the assistant takes it in with one turn,
+/// off the main thread. `kept` hears that it was kept, or why it couldn't be.
+pub fn rewrite(id: &str, words: &str, kept: impl FnOnce(Result<(), String>, &mut App) + 'static, cx: &mut App) {
+    let Some(service) = service(cx) else { return };
+    crate::phone::assistant_seen(id, cx);
+    let (id, words) = (id.to_owned(), words.to_owned());
+    let (tell, told) = async_channel::bounded(1);
+    // A thread of its own, as an answer to a message has.
+    let _ = std::thread::Builder::new().name("akyba-assistant".into()).spawn(move || {
+        let message = service.rewrite(&id, &words, now());
+        let _ = tell.send_blocking(message.as_ref().map(|_| ()).map_err(Clone::clone));
+        if let Ok(Some(message)) = message {
+            service.take_in(&id, &message, now());
+        }
+    });
+    cx.spawn(async move |cx| {
+        let outcome = told.recv().await.unwrap_or_else(|_| Err("That didn't finish.".to_owned()));
+        cx.update(|cx| {
+            refresh(cx);
+            kept(outcome, cx);
         });
     })
     .detach();
@@ -478,23 +543,43 @@ pub fn change_learned(id: &str, rule: &str, change: Change, cx: &App) -> Task<(V
     })
 }
 
-/// An assistant's reminders, the next one first, read off the main thread.
-pub fn reminders(id: &str, cx: &App) -> Task<Vec<Reminder>> {
-    let Some(service) = service(cx) else { return Task::ready(Vec::new()) };
-    let id = id.to_owned();
-    cx.background_spawn(async move { service.reminders(&id) })
+/// A job as Settings shows it.
+#[derive(Clone)]
+pub struct ShownJob {
+    pub job: Job,
+    /// What came of its last runs, the newest first.
+    pub runs: Vec<Ran>,
+    /// What it's called of the server it waits for, and its key.
+    pub waits_for: Option<(String, String)>,
 }
 
-/// Cancels a reminder, and answers those that still wait.
-pub fn cancel_reminder(id: &str, reminder: &str, cx: &App) -> Task<Vec<Reminder>> {
+/// Everything an assistant does on its own, read off the main thread.
+pub fn jobs(id: &str, cx: &App) -> Task<Vec<ShownJob>> {
     let Some(service) = service(cx) else { return Task::ready(Vec::new()) };
-    let (id, reminder) = (id.to_owned(), reminder.to_owned());
+    let id = id.to_owned();
     cx.background_spawn(async move {
-        if let Err(error) = service.cancel_reminder(&id, &reminder) {
-            eprintln!("Assistants: couldn't cancel a reminder: {error}");
-        }
-        service.reminders(&id)
+        let Some(assistant) = service.get(&id) else { return Vec::new() };
+        let shown = service.jobs(&id).into_iter().map(|job| ShownJob {
+            runs: service.job_runs(&id, &job.id),
+            waits_for: job.waits_for(&assistant).map(|need| (need.name.clone(), need.key.clone())),
+            job,
+        });
+        shown.collect()
     })
+}
+
+/// Changes a job by hand; the task ends once it's kept, with why when it couldn't be.
+pub fn change_job(id: &str, job: Job, cx: &App) -> Task<Result<(), String>> {
+    let Some(service) = service(cx) else { return Task::ready(Ok(())) };
+    let id = id.to_owned();
+    cx.background_spawn(async move { service.change_job(&id, &job, now()) })
+}
+
+/// Stops a job by hand.
+pub fn stop_job(id: &str, job: &str, cx: &App) -> Task<Result<(), String>> {
+    let Some(service) = service(cx) else { return Task::ready(Ok(())) };
+    let (id, job) = (id.to_owned(), job.to_owned());
+    cx.background_spawn(async move { service.stop_job(&id, &job, now()).map(drop) })
 }
 
 /// What an assistant's runs used since `since` (Unix seconds), by kind of run.

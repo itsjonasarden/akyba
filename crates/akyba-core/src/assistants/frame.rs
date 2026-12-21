@@ -9,6 +9,7 @@
 use serde_json::{Value, json};
 
 use super::items::Item;
+use super::job_runs::NOTHING;
 use super::learning::{Fact, Rule, facts_in_force, in_force};
 use super::thread::{Card, From, Message};
 
@@ -26,6 +27,8 @@ pub struct Parts<'a> {
     pub instructions: &'a str,
     pub rules: &'a [Rule],
     pub facts: &'a [Fact],
+    /// Its jobs, a line each.
+    pub jobs: &'a str,
     /// Now, in the Mac's words ("Sun 20 Dec 09:41").
     pub now: &'a str,
     /// Whether the run can learn (a turn the person's message started).
@@ -47,6 +50,11 @@ pub fn frame(parts: &Parts) -> String {
     } else {
         "- Nothing is learned in this run: rules and facts change only from the person's own messages."
     };
+    let working = if parts.can_learn {
+        "- When the person asks for something you do on your own from now on, or to change or stop that (\"every weekday at nine tell me what's on my list\", \"tell me when someone waits on my review\", \"not on Fridays\"), do it with akyba__set_job or akyba__stop_job, quoting their words exactly; akyba__list_jobs has the servers a job can need, and what came of each job's last runs, for when they ask whether you checked. Pick what they leave out and say what you picked; ask one short question only when you can't choose sensibly. Never say you'll do something later without a job or a reminder for it. You can't switch a server on or change what a tool may do: only the person can, in Connections."
+    } else {
+        "- Your jobs can't be changed in this run, only listed (akyba__list_jobs): the person's own message asks for that."
+    };
     let reminding = if parts.can_learn {
         "- You can message the person later yourself, with no server: akyba__set_reminder, once or repeating (\"message me in one minute with a poem\"). Akyba keeps the time. Never wait, and never look for a browser, a shell or a calendar for it. akyba__list_reminders and akyba__cancel_reminder are for the ones that wait. Only the person's own message can ask for one."
     } else {
@@ -57,6 +65,7 @@ pub fn frame(parts: &Parts) -> String {
          You work for one person. You watch their sources, tell them what matters, and do what they ask, \
          in one continuous conversation. It is {now}.\n\n\
          ## Your instructions, in the person's words\n\n{instructions}\n\n\
+         ## Your jobs, what you do on your own\n\n{jobs}\n\n\
          ## Rules you learned from the person, in force\n\n{rules}\n\n\
          ## What the person told you\n\n{facts}\n\n\
          ## How you work\n\n\
@@ -68,11 +77,13 @@ pub fn frame(parts: &Parts) -> String {
          would send it; it is sent only when they say so.\n\
          - Akyba's own tools (akyba__…) are always there, whatever servers you have. Look them up by name if \
          you don't see them. You have no browser, shell or files.\n\
+         {working}\n\
          {reminding}\n\
          {learning}\n\
          - Write short, plain sentences. Lead with what matters. No greetings, no sign-off.\n",
         name = parts.name,
         now = parts.now,
+        jobs = parts.jobs,
         rules = if rules.is_empty() { "None yet.".to_owned() } else { rules },
         facts = if facts.is_empty() { "Nothing yet.".to_owned() } else { facts },
     )
@@ -118,7 +129,7 @@ pub fn recap(messages: &[Message]) -> Option<String> {
                 From::Akyba => "Akyba",
             };
             let card = match &message.card {
-                None => String::new(),
+                None | Some(Card::Job { .. } | Card::Connect { .. }) => String::new(),
                 Some(Card::Urgent { source, title, .. }) => format!(" (urgent, from {source}: {title})"),
                 Some(Card::Brief { .. }) => " (the digest)".to_owned(),
                 Some(Card::Draft { action, to, text }) => format!(" (action {action}, a draft to {to}: {text})"),
@@ -169,12 +180,17 @@ pub fn triage_schema() -> Value {
 
 /// The message triage starts with.
 #[must_use]
-pub fn triage_prompt(items: &[Item]) -> String {
+pub fn triage_prompt(items: &[Item], digest: bool) -> String {
+    let later = if digest {
+        "worth knowing, can wait for the next digest"
+    } else {
+        "worth knowing, but none of your jobs asks for it: they get no digest"
+    };
     let wrapped: Vec<String> = items.iter().enumerate().map(|(index, item)| untrusted(item, index + 1)).collect();
     format!(
         "Sort these {count} new items from the person's sources. For each, by its number: urgent (they \
-         should know now: someone waits on them, something broke, a deadline today), digest (worth \
-         knowing, can wait for the next digest) or drop (nothing for them). Follow your rules; when one \
+         should know now: one of your jobs that comes as it comes asks for it, someone waits on them, \
+         something broke, a deadline today), digest ({later}) or drop (nothing for them). Follow your rules; when one \
          decides an item, give its id. Answer only with the JSON.\n\n{items}",
         count = items.len(),
         items = wrapped.join("\n\n"),
@@ -263,10 +279,53 @@ pub fn status_prompt() -> &'static str {
      yesterday that they should know."
 }
 
-/// The message a scheduled task starts with.
+/// The message a job's turn starts with at its time: what it does, and the person's words it came from.
 #[must_use]
-pub fn task_prompt(name: &str, prompt: &str) -> String {
-    format!("Scheduled task \"{name}\":\n\n{prompt}")
+pub fn job_prompt(what: &str, why: &str) -> String {
+    let why = if why.is_empty() { String::new() } else { format!(" They asked for it with: \"{why}\"") };
+    format!(
+        "It's time for one of your jobs. Do it now and answer with the message for the person.{why}\n\n{what}\n\n{}",
+        nothing_to_say()
+    )
+}
+
+/// How a run on the assistant's own says that there's nothing to tell.
+#[must_use]
+pub fn nothing_to_say() -> String {
+    format!(
+        "(When it's only to be told on a condition that isn't met now, answer only with {NOTHING}: and why, in a few \
+         words. Then the person isn't told anything.)"
+    )
+}
+
+/// The message with which an assistant takes in what the person wrote that it does: the text is theirs,
+/// so its jobs may be quoted from it.
+#[must_use]
+pub fn take_in_prompt(text: &str, jobs: &str, servers: &str) -> String {
+    format!(
+        "The person wrote anew what you do:\n\n{text}\n\n\
+         (From Akyba: set up from these words everything they ask you to do on your own, now, with a call of \
+         akyba__set_job for each, quoting the words it comes from. Your jobs are:\n{jobs}\n\
+         Change the ones whose words changed, by their id, and stop with akyba__stop_job the ones they no longer \
+         want; leave the ones that fit, and those asked for in the conversation, as they are. What isn't about when \
+         or about something to look out for, such as how you write, needs no job. Set up nothing they didn't ask \
+         for, and do none of the jobs now. A job that needs a server names it in needs, also when it's off. \
+         Servers:\n{servers}\n\
+         Then answer in two or three lines, in their language: what you'll do and when, what you picked for them, \
+         and what still waits.)"
+    )
+}
+
+/// The message with which an assistant finishes a job whose server the person switched on.
+#[must_use]
+pub fn finish_prompt(job: &str, why: &str, servers: &str) -> String {
+    format!(
+        "(From Akyba: the server this job of yours waited for is on now:\n{job}\n\
+         The person asked for it with: \"{why}\"\n\
+         Find the tool that lists what's new, and finish the job with akyba__set_job: its id, watch with the tool \
+         and its arguments, and those same words as the quote. Change nothing else. Servers:\n{servers}\n\
+         Then say in one line that it started.)"
+    )
 }
 
 /// The message a chat turn starts with: what happened since the last turn (actions the person
@@ -383,6 +442,7 @@ mod tests {
             instructions: "Watch acme-web.",
             rules: &rules,
             facts: &facts,
+            jobs: "- [j1] Weekdays at 09:00: what's on my list",
             now: "Sun 20 Dec 09:41",
             can_learn: false,
         };

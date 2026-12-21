@@ -8,11 +8,13 @@ use std::time::Duration;
 use chrono::{Local, TimeZone as _};
 use serde_json::Value;
 
+use super::jobs::{jobs_in, note_run, note_version};
 use super::{Card, CardState, Event, From, Message, Service, Thread};
 use crate::assistants::Assistant;
 use crate::assistants::engine::RunKind;
 use crate::assistants::gateway::{self, RunContext};
 use crate::assistants::home::Home;
+use crate::assistants::job_runs::Came;
 use crate::assistants::learning::check_quote;
 use crate::assistants::reminders::{Reminder, Reminders, Wanted};
 
@@ -66,7 +68,7 @@ impl Reminding {
 
 /// The conversation's line that says reminder `id` was set: what comes of it answers that one, so it's
 /// known from anything else the assistant says.
-fn set_line(home: &Home, id: &str) -> Option<Message> {
+pub(super) fn set_line(home: &Home, id: &str) -> Option<Message> {
     let messages = Thread::at(&home.thread()).messages();
     messages
         .into_iter()
@@ -100,7 +102,11 @@ impl Service {
     /// Brings what's due at `now`, and answers when the next one is. A paused assistant's wait until
     /// it's on again. Quiet hours don't count: the person asked for each at its time.
     pub fn remind_all(self: &Arc<Self>, now: i64) -> Option<i64> {
-        self.list().iter().filter_map(|assistant| self.remind(&assistant.id, now)).min()
+        let list = self.list();
+        for assistant in &list {
+            self.start_waiting(&assistant.id, now);
+        }
+        list.iter().filter_map(|assistant| self.remind(&assistant.id, now)).min()
     }
 
     fn remind(self: &Arc<Self>, id: &str, now: i64) -> Option<i64> {
@@ -109,8 +115,11 @@ impl Service {
             // As it is now: it may have been paused, or have left for another Mac.
             let assistant = home.load().filter(|assistant| assistant.on)?;
             let mut reminders = Reminders::load(&home.reminders());
+            if reminders.resume(&at) {
+                let _ = reminders.save(&home.reminders());
+            }
             let (mut posted, mut turns) = (Vec::new(), Vec::new());
-            for due in reminders.waiting.clone().into_iter().filter(|reminder| reminder.due <= now) {
+            for due in reminders.waiting.clone().into_iter().filter(|reminder| reminder.due <= now && !reminder.paused) {
                 if due.fresh {
                     let key = (id.to_owned(), due.id.clone());
                     if self.reminding.running.lock().expect("not poisoned").insert(key) {
@@ -129,6 +138,7 @@ impl Service {
                 let line = set_line(home, &due.id).map(|line| line.id);
                 if let Ok(message) = Thread::at(&home.thread()).say(From::Assistant, &text, None, line, now) {
                     answer_line(home, &reminders, &due.id, CardState::Sent, now);
+                    note_run(home, &due.id, Came::told(&text), now);
                     posted.push((message.id, text));
                 } else {
                     reminders = before;
@@ -136,7 +146,9 @@ impl Service {
                 }
             }
             // One that's still due couldn't be kept or runs now: it isn't waited for.
-            let next = reminders.waiting.iter().map(|reminder| reminder.due).filter(|due| *due > now).min();
+            let waiting = reminders.waiting.iter().filter(|reminder| !reminder.paused);
+            let wakes = reminders.waiting.iter().filter_map(|reminder| reminder.paused_until);
+            let next = waiting.map(|reminder| reminder.due).chain(wakes).filter(|due| *due > now).min();
             Some((assistant, posted, turns, next))
         })?;
         for (message, text) in posted {
@@ -183,7 +195,16 @@ impl Service {
         if let Some(error) = &mut result.error {
             *error = format!("{error}\n\nThe reminder was: {}", reminder.text);
         }
-        let line = self.with_files(&assistant.id, |home| set_line(home, &reminder.id)).map(|line| line.id);
+        let came = Came::of(&result);
+        let nothing = matches!(came, Came::Nothing { .. });
+        let line = self.with_files(&assistant.id, |home| {
+            note_run(home, &reminder.id, came, now);
+            set_line(home, &reminder.id)
+        });
+        if nothing {
+            return;
+        }
+        let line = line.map(|line| line.id);
         if let Some(message) = self.post_answer(assistant, &result, None, line, ended) {
             self.tell_reminder(assistant, message.id, &message.text);
         }
@@ -233,7 +254,7 @@ impl Service {
             let asked = context.said.as_ref().and_then(|said| {
                 Thread::at(&home.thread()).messages().into_iter().find(|message| message.id == said.message)
             });
-            let mut reminders = Reminders::load(&home.reminders());
+            let (before, mut reminders) = (jobs_in(home), Reminders::load(&home.reminders()));
             let set = reminders.set(wanted, context.said.as_ref(), asked.map_or(now, |asked| asked.at), &at)?;
             // The line first: none is set without it.
             let card = Card::Reminder { reminder: set.id.clone(), text: set.line(now) };
@@ -243,6 +264,9 @@ impl Service {
             if let Err(error) = reminders.save(&home.reminders()) {
                 let _ = thread.mark(line.id, CardState::Failed, now);
                 return Err(error.to_string());
+            }
+            if let Some(by) = Self::made_by(context, &wanted.quote) {
+                note_version(home, (&home.load_instructions(), &before), by, now);
             }
             Ok::<_, String>((set, line.id))
         });
@@ -257,9 +281,13 @@ impl Service {
     }
 
     /// The model cancels one, as the person asked.
-    pub(super) fn cancel_asked(&self, assistant: &Assistant, context: &RunContext, id: &str, quote: &str) -> Value {
+    pub(super) fn cancel_asked(&self, assistant: &Assistant, context: &RunContext, (id, quote): (&str, &str), now: i64) -> Value {
+        let before = (self.instructions(&assistant.id), self.jobs(&assistant.id));
         let cancelled = check_quote(quote, context.said.as_ref())
             .and_then(|()| self.cancel_reminder(&assistant.id, id).map_err(|error| error.to_string()));
+        if let (Ok(true), Some(by)) = (&cancelled, Self::made_by(context, quote)) {
+            self.with_files(&assistant.id, |home| note_version(home, (&before.0, &before.1), by, now));
+        }
         match cancelled {
             Ok(true) => gateway::said("Cancelled.", false),
             Ok(false) => gateway::said(&format!("There's no reminder {id}. List them first."), true),

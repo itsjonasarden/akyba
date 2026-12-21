@@ -78,6 +78,10 @@ pub enum Card {
     Learned { rule: String, text: String, memory: bool },
     /// A reminder that was set, in Akyba's words; Undo cancels it.
     Reminder { reminder: String, text: String },
+    /// A job that was set, changed or stopped, in Akyba's words; Undo puts it back as it was.
+    Job { change: u64, text: String },
+    /// A job needs a server that's off: only the person switches it on, here or in Connections.
+    Connect { server: String, name: String },
 }
 
 /// One source's part of a digest.

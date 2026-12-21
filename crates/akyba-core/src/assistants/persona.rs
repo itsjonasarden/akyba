@@ -1,5 +1,5 @@
 //! The twelve personas an assistant can wear, and how it looks at any moment. Each persona is a
-//! small pixel-art creature with its own default name, instructions and the sources it suggests;
+//! small pixel-art creature with its own default name and an example of what it could do;
 //! the art itself lives with the app. What an assistant shows (its mood) comes from what it's doing
 //! and what waits for you, the same for every agent that runs it.
 
@@ -18,8 +18,8 @@ pub struct Persona {
     pub name: &'static str,
     /// What it is, in a few words, under its name where personas are picked.
     pub what: &'static str,
-    /// What it's told it does, to start with.
-    pub instructions: &'static str,
+    /// What a person could tell it that it does, as an example of a real day, a line for each thing.
+    pub example: &'static str,
 }
 
 /// The twelve, in the order they're offered.
@@ -28,94 +28,92 @@ pub const PERSONAS: [Persona; 12] = [
         key: "yin",
         name: "Yin",
         what: "Keeps an eye on everything",
-        instructions: "You look after my day across everything you can read. Tell me at once only when \
-            something can't wait: a person waiting on me, a deadline today, something broken. Put the \
-            rest in the digest, shortest first.",
+        example: "Every weekday at nine, tell me what needs me today, shortest first.\n\
+            Tell me at once when someone waits on me or something breaks.\n\
+            Quiet from ten at night to seven.",
     },
     Persona {
         key: "spool",
         name: "Spool",
         what: "Prints the day's brief",
-        instructions: "You write my briefs. Each digest is a short list per source: who, what, and \
-            what they need from me. Leave out what needs nothing. Interrupt me only for what can't wait \
-            until the next brief.",
+        example: "Every weekday at eight, a short brief: what came in and what it needs from me.\n\
+            One more at five with what's still open.\n\
+            Leave out what needs nothing.",
     },
     Persona {
         key: "ping",
         name: "Ping",
         what: "Flies to what's urgent",
-        instructions: "You watch for what's urgent and nothing else: messages that name me, requests \
-            with a deadline today, anything marked urgent by someone I work with. Everything else can \
-            wait for the digest.",
+        example: "Tell me when a message names me or asks for something today.\n\
+            Nothing else, and nothing from ten at night to seven.",
     },
     Persona {
         key: "cache",
         name: "Cache",
         what: "Remembers what was promised",
-        instructions: "You keep track of what I promised and what was promised to me. When a message \
-            asks me for something, note it; when a reply I'm waiting on arrives, tell me in the digest. \
-            Remind me of anything I said I'd do today.",
+        example: "Note what I promise and what's promised to me.\n\
+            At four on weekdays, remind me of what I said I'd do today.\n\
+            Tell me when a reply I wait for arrives.",
     },
     Persona {
         key: "tab",
         name: "Tab",
         what: "Watches the tracker",
-        instructions: "You watch the tracker. Tell me when an issue is assigned to me, when one I \
-            follow changes status or gets a comment, and when something is blocked on me. Group the rest \
-            by project in the digest.",
+        example: "Tell me when an issue is assigned to me or blocked on me.\n\
+            Every weekday at nine, what's on my list, by project.",
     },
     Persona {
         key: "socket",
         name: "Socket",
         what: "Connects many sources",
-        instructions: "You read all my sources together and join what belongs together: a chat about \
-            an issue, a mail about a meeting. Tell me about one thing once, with everything about it \
-            side by side.",
+        example: "Every weekday at nine, one brief of my mail, chat and issues.\n\
+            Put what belongs together side by side, and tell me each thing once.",
     },
     Persona {
         key: "byte",
         name: "Byte",
         what: "Snaps at reviews",
-        instructions: "You watch code reviews and builds. Tell me when a review is requested from me, \
-            when my pull request gets comments or a failing check, and when a release goes out. The rest \
-            goes in the digest.",
+        example: "Tell me when a review is requested from me.\n\
+            Tell me when a check fails on my pull request.\n\
+            Every weekday at ten, the reviews that still wait.",
     },
     Persona {
         key: "relay",
         name: "Relay",
         what: "Carries the mail",
-        instructions: "You read my mail. Sort it into what needs a reply from me, what's only for me to \
-            know, and what can go. Draft short replies when one is obvious, for me to send. Tell me at \
-            once only about mail that can't wait.",
+        example: "Tell me about mail that can't wait.\n\
+            At noon on weekdays, what needs a reply.\n\
+            Draft the short replies that are obvious, for me to send.",
     },
     Persona {
         key: "reel",
         name: "Reel",
         what: "Keeps the calendar",
-        instructions: "You keep my calendar. Each morning, tell me the day's meetings and what to read \
-            before each. Tell me at once when a meeting moves or is added today, and when two overlap.",
+        example: "Every weekday at eight, the day's meetings and what to read before each.\n\
+            Tell me when one moves, is added today, or two overlap.",
     },
     Persona {
         key: "chip",
         name: "Chip",
         what: "Stores links for later",
-        instructions: "You keep the links, files and notes people send me, and the decisions made in \
-            threads, so I can ask for them later. Mention in the digest what was shared, one line each.",
+        example: "Keep the links and decisions people send me, so I can ask for them later.\n\
+            On Fridays at four, list what was shared this week, a line each.",
     },
     Persona {
         key: "amp",
         name: "Amp",
         what: "Listens to the channels",
-        instructions: "You listen to my chat channels. Tell me at once when I'm mentioned or asked \
-            something directly. In the digest, sum each busy channel up in a line or two: what was \
-            decided and what's still open.",
+        example: "Tell me when I'm mentioned or asked something directly.\n\
+            Every weekday at five, each busy channel in a line or two.\n\
+            Say what was decided and what's still open.",
     },
     Persona {
         key: "null",
         name: "Null",
         what: "Stays quiet",
-        instructions: "You stay quiet. Say nothing unless something truly can't wait, and keep every \
-            digest to the few things I'd regret missing. When in doubt, leave it out.",
+        example: "Tell me only what truly can't wait.\n\
+            On Friday at four, the few things I'd regret missing.\n\
+            When in doubt, leave it out.",
     },
 ];
 
@@ -213,6 +211,10 @@ pub fn asleep<Tz: TimeZone>(notify: &NotifyPolicy, now: &chrono::DateTime<Tz>) -
         }
     }
     let digest = &notify.digest;
+    if digest.days.is_empty() {
+        // Without a digest there are no hours it keeps.
+        return false;
+    }
     let today = Day::ALL[now.weekday().num_days_from_monday() as usize];
     if !digest.days.contains(&today) {
         return true;
@@ -243,6 +245,16 @@ mod tests {
         ];
         for (signs, expected) in cases {
             assert_eq!(mood(signs), expected, "{signs:?}");
+        }
+    }
+
+    /// An empty field shows the example, and cuts a line that doesn't fit it.
+    #[test]
+    fn every_example_fits_its_field() {
+        for persona in PERSONAS {
+            let lines: Vec<&str> = persona.example.lines().collect();
+            assert!((2..=3).contains(&lines.len()), "{}", persona.key);
+            assert!(lines.iter().all(|line| line.len() <= 80 && line.ends_with('.')), "{}: {lines:?}", persona.key);
         }
     }
 

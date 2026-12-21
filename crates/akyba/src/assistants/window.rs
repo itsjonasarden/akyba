@@ -1,24 +1,25 @@
 //! Assistants: the window where they're made and changed, built as Automations is. The list on the
 //! left, under a search, each by its persona's portrait, its name and its state's square; the one
 //! picked on the right, its settings saved as they're changed, in two tabs: Settings (who it is,
-//! what runs it, when it speaks) and Connections (the MCP servers it may use, what it watches, and
-//! what each tool may do). A new one starts from a persona, whose name and instructions it takes
-//! until they're changed. It's the same for Claude Code, Codex and Antigravity: the agent is one
+//! what it does in your words and the jobs that came of them, what runs it) and Connections (the MCP
+//! servers it may use, what it watches, and what each tool may do). A new one is a persona and what you
+//! want from it. It's the same for Claude Code, Codex and Antigravity: the agent is one
 //! setting among the others.
+
+use std::collections::HashMap;
 
 use akyba_core::agents::Agent;
 use akyba_core::agents::models;
-use akyba_core::agents::routines::{self, Day, Schedule};
 use akyba_core::agents::state::AgentState;
 use akyba_core::assistants::persona::{self, Mood};
 use akyba_core::assistants::service::Row;
-use akyba_core::assistants::{Assistant, Engine, NotifyPolicy};
+use akyba_core::assistants::{Assistant, Engine};
 use akyba_design::{color, icon, space, text};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::{
     Action, AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    actions, div, img, prelude::FluentBuilder as _, px,
+    actions, div, img, px,
 };
 
 use super::sprites;
@@ -33,17 +34,6 @@ pub const LINE_PORTRAIT: f32 = 20.;
 const PICKER_PORTRAIT: f32 = 56.;
 /// How many personas stand side by side in the picker.
 const PICKER_COLUMNS: u16 = 6;
-
-/// How often a digest comes: once at its time, or every few hours from it.
-const OFTEN: [Option<u32>; 4] = [Some(1), Some(2), Some(3), None];
-
-fn often_words(every: Option<u32>) -> String {
-    match every {
-        None => "Once a day".to_owned(),
-        Some(1) => "Every hour".to_owned(),
-        Some(hours) => format!("Every {hours} hours"),
-    }
-}
 
 /// What the right side shows.
 #[derive(Clone, PartialEq, Eq)]
@@ -67,25 +57,11 @@ enum Tab {
 struct Form {
     persona: String,
     engine: Engine,
-    days: Vec<Day>,
-    every: Option<u32>,
-    status: bool,
-    quiet: bool,
-    quiet_silent: bool,
 }
 
 impl Form {
     fn new(agent: Agent) -> Self {
-        let notify = NotifyPolicy::default();
-        Self {
-            persona: persona::PERSONAS[0].key.to_owned(),
-            engine: Engine { agent, ..Engine::default() },
-            days: notify.digest.days,
-            every: notify.digest.every,
-            status: notify.status.is_some(),
-            quiet: false,
-            quiet_silent: false,
-        }
+        Self { persona: persona::PERSONAS[0].key.to_owned(), engine: Engine { agent, ..Engine::default() } }
     }
 }
 
@@ -95,12 +71,13 @@ pub struct AssistantsView {
     search: Entity<InputState>,
     name: Entity<InputState>,
     instructions: Entity<TextareaState>,
-    digest_at: Entity<InputState>,
-    digest_until: Entity<InputState>,
-    status_at: Entity<InputState>,
-    quiet_from: Entity<InputState>,
-    quiet_to: Entity<InputState>,
     form: Form,
+    /// What it does as it's kept, for each one read: other words in the field wait for Save.
+    kept_words: HashMap<String, String>,
+    /// Words typed and not saved, of those that aren't picked now.
+    unsaved: HashMap<String, String>,
+    /// More is unfolded: the models and where it runs.
+    more: bool,
     /// Set while the fields are filled from a pick, so filling them isn't saved as an edit.
     filling: bool,
     problem: Option<String>,
@@ -113,8 +90,8 @@ pub struct AssistantsView {
     conversation: Option<Entity<super::conversation::Conversation>>,
     learned: Option<Entity<super::learned::Learned>>,
     connections: Option<Entity<super::connections::Connections>>,
-    /// Its reminders, at the foot of its settings.
-    reminding: Option<Entity<super::reminders::Reminding>>,
+    /// What it does on its own, in its settings.
+    jobs: Option<Entity<super::jobs::Jobs>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -127,29 +104,15 @@ impl AssistantsView {
         let search = field(window, cx, "", "Search assistants");
         let name = field(window, cx, "", "e.g. Spool");
         let instructions = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder("e.g. Tell me at once when someone waits on me").auto_grow(4, 10)
+            TextareaState::new(window, cx).placeholder(persona::PERSONAS[0].example).auto_grow(5, 14)
         });
-        let digest_at = field(window, cx, "08:00", "08:00");
-        let digest_until = field(window, cx, "18:00", "24:00");
-        let status_at = field(window, cx, "09:00", "09:00");
-        let quiet_from = field(window, cx, "22:00", "22:00");
-        let quiet_to = field(window, cx, "07:00", "07:00");
-        let mut subscriptions: Vec<Subscription> =
-            [&name, &digest_at, &digest_until, &status_at, &quiet_from, &quiet_to]
-                .into_iter()
-                .map(|state| {
-                    cx.subscribe(state, |this, _, event: &InputEvent, cx| {
-                        if matches!(event, InputEvent::Change) {
-                            this.edited(cx);
-                        }
-                    })
-                })
-                .collect();
-        subscriptions.push(cx.subscribe(&instructions, |this, _, event: &InputEvent, cx| {
+        let mut subscriptions = vec![cx.subscribe(&name, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.edited(cx);
             }
-        }));
+        })];
+        // What it does waits for Save: each saved change is read by a model.
+        subscriptions.push(cx.subscribe(&instructions, |_, _, _: &InputEvent, cx| cx.notify()));
         subscriptions.push(cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()));
         // Once the assistants are read (or read again), the pick stays or moves to the first.
         subscriptions.push(cx.observe_global_in::<super::Shown>(window, Self::keep_pick));
@@ -167,11 +130,9 @@ impl AssistantsView {
             search,
             name,
             instructions,
-            digest_at,
-            digest_until,
-            status_at,
-            quiet_from,
-            quiet_to,
+            kept_words: HashMap::new(),
+            unsaved: HashMap::new(),
+            more: false,
             form: Form::new(crate::agents::agent_choice::current(cx)),
             filling: false,
             problem: None,
@@ -182,7 +143,7 @@ impl AssistantsView {
             conversation: None,
             learned: None,
             connections: None,
-            reminding: None,
+            jobs: None,
             _subscriptions: subscriptions,
         };
         Self::load_models(cx);
@@ -274,49 +235,33 @@ impl AssistantsView {
             Some(Selected::Assistant(id)) => Self::assistant(id, cx),
             _ => None,
         };
+        self.set_aside_words(cx);
+        self.more = false;
+        self.detail_scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
         self.filling = true;
-        let defaults = NotifyPolicy::default();
-        let notify = assistant.as_ref().map_or(&defaults, |assistant| &assistant.notify);
-        let status_at = notify.status.as_ref().map_or_else(|| "09:00".to_owned(), |status| status.at.clone());
-        let [quiet_from, quiet_to] =
-            notify.quiet_hours.clone().unwrap_or_else(|| ["22:00".to_owned(), "07:00".to_owned()]);
-        let fields = [
-            (&self.digest_at, notify.digest.at.clone()),
-            (&self.digest_until, notify.digest.until.clone().unwrap_or_default()),
-            (&self.status_at, status_at),
-            (&self.quiet_from, quiet_from),
-            (&self.quiet_to, quiet_to),
-        ];
-        for (field, value) in fields {
-            field.update(cx, |field, cx| field.set_value(value, window, cx));
-        }
         self.form = match &assistant {
             Some(assistant) => Form {
                 persona: persona::find(&assistant.persona).key.to_owned(),
                 engine: assistant.engine.clone(),
-                days: notify.digest.days.clone(),
-                every: notify.digest.every,
-                status: notify.status.is_some(),
-                quiet: notify.quiet_hours.is_some(),
-                quiet_silent: notify.quiet_means_silent,
             },
             None => Form::new(crate::agents::agent_choice::current(cx)),
         };
+        let example = persona::find(&self.form.persona).example;
+        self.instructions.update(cx, |field, cx| field.set_placeholder(example, window, cx));
         let name = assistant.as_ref().map_or_else(|| persona::PERSONAS[0].name.to_owned(), |a| a.name.clone());
         self.name.update(cx, |field, cx| field.set_value(name, window, cx));
-        let fresh = persona::PERSONAS[0].instructions.to_owned();
-        let words = if assistant.is_some() { String::new() } else { fresh };
-        self.instructions.update(cx, |field, cx| field.set_value(words, window, cx));
+        self.instructions.update(cx, |field, cx| field.set_value("", window, cx));
         if let Some(assistant) = &assistant {
             let reading = super::instructions(&assistant.id, cx);
             let id = assistant.id.clone();
             cx.spawn_in(window, async move |this, cx| {
                 let words = reading.await;
                 let _ = this.update_in(cx, |this, window, cx| {
-                    if this.selected == Some(Selected::Assistant(id)) {
-                        this.filling = true;
+                    let words = words.trim().to_owned();
+                    this.kept_words.insert(id.clone(), words.clone());
+                    if this.selected == Some(Selected::Assistant(id.clone())) {
+                        let words = this.unsaved.remove(&id).unwrap_or(words);
                         this.instructions.update(cx, |field, cx| field.set_value(words, window, cx));
-                        this.filling = false;
                     }
                 });
             })
@@ -351,141 +296,138 @@ impl AssistantsView {
                 let id = assistant.id.clone();
                 self.connections = Some(cx.new(|cx| super::connections::Connections::new(id, window, cx)));
             }
-            Tab::Settings if self.reminding.as_ref().is_none_or(|view| view.read(cx).assistant() != assistant.id) => {
+            Tab::Settings if self.jobs.as_ref().is_none_or(|view| view.read(cx).assistant() != assistant.id) => {
                 let id = assistant.id.clone();
-                self.reminding = Some(cx.new(|cx| super::reminders::Reminding::new(id, cx)));
+                self.jobs = Some(cx.new(|cx| super::jobs::Jobs::new(id, cx)));
             }
             _ => {}
         }
     }
 
-    /// The digest's schedule as the fields have it.
-    fn digest(&self, cx: &App) -> Schedule {
-        let days = Day::ALL.into_iter().filter(|day| self.form.days.contains(day)).collect();
-        let until = self.digest_until.read(cx).value().trim().to_owned();
-        let until = (self.form.every.is_some() && !until.is_empty() && until != "24:00").then_some(until);
-        Schedule { days, at: self.digest_at.read(cx).value().trim().to_owned(), every: self.form.every, until }
+    /// What the field has of what the picked one does, when that isn't what's kept.
+    fn changed_words(&self, cx: &App) -> Option<(String, String)> {
+        let Some(Selected::Assistant(id)) = &self.selected else { return None };
+        let words = self.instructions.read(cx).value().trim().to_owned();
+        self.kept_words.get(id).filter(|kept| **kept != words).map(|_| (id.clone(), words))
     }
 
-    /// `assistant` with what the fields say.
-    fn with_fields(&self, mut assistant: Assistant, cx: &App) -> Assistant {
-        self.name.read(cx).value().trim().clone_into(&mut assistant.name);
-        assistant.persona.clone_from(&self.form.persona);
-        assistant.engine = self.form.engine.clone();
-        let digest = self.digest(cx);
-        let status = self.form.status.then(|| Schedule {
-            at: self.status_at.read(cx).value().trim().to_owned(),
-            every: None,
-            until: None,
-            ..digest.clone()
-        });
-        let quiet = self.form.quiet.then(|| {
-            [self.quiet_from.read(cx).value().trim().to_owned(), self.quiet_to.read(cx).value().trim().to_owned()]
-        });
-        assistant.notify =
-            NotifyPolicy { digest, status, quiet_hours: quiet, quiet_means_silent: self.form.quiet_silent };
-        assistant
-    }
-
-    /// A field changed: an assistant saves it at once, when it reads; a new one waits for Add.
-    fn edited(&mut self, cx: &mut Context<Self>) {
-        if self.filling {
-            return;
+    /// Keeps typed words that aren't saved for when their assistant is picked again.
+    fn set_aside_words(&mut self, cx: &App) {
+        if let Some((id, words)) = self.changed_words(cx) {
+            self.unsaved.insert(id, words);
         }
-        let Some(assistant) = self.picked(cx) else {
-            cx.notify();
-            return;
-        };
-        let assistant = self.with_fields(assistant, cx);
-        self.problem = assistant.problem();
-        if self.problem.is_none() {
-            self.save(assistant, cx);
+    }
+
+    /// Saves what the picked one does: it takes that in, and says in the conversation what it will do.
+    fn save_words(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((id, words)) = self.changed_words(cx) else { return };
+        let view = cx.weak_entity();
+        let (saved, kept) = (id.clone(), words.clone());
+        super::rewrite(
+            &id,
+            &words,
+            move |outcome, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    match outcome {
+                        Ok(()) => drop(this.kept_words.insert(saved, kept)),
+                        Err(why) => this.problem = Some(why),
+                    }
+                    cx.notify();
+                });
+            },
+            cx,
+        );
+        if !words.is_empty() {
+            self.tab = Tab::Conversation;
+            self.show_tab(window, cx);
         }
         cx.notify();
     }
 
-    /// Saves an assistant as it now is, with its instructions.
-    fn save(&self, assistant: Assistant, cx: &mut Context<Self>) {
-        let words = self.instructions.read(cx).value().trim().to_owned();
+    /// Hears how a change went.
+    fn told<T: 'static>(cx: &mut Context<Self>) -> impl FnOnce(Result<T, String>, &mut App) + 'static {
         let view = cx.weak_entity();
-        super::save(
-            assistant,
-            Some(words),
-            move |saved, cx| {
-                if let Err(why) = saved {
-                    let _ = view.update(cx, |this, cx| {
-                        this.problem = Some(why);
-                        cx.notify();
-                    });
-                }
-            },
-            cx,
-        );
+        move |outcome, cx| {
+            if let Err(why) = outcome {
+                let _ = view.update(cx, |this, cx| {
+                    this.problem = Some(why);
+                    cx.notify();
+                });
+            }
+        }
     }
 
-    /// Changes what isn't typed, then saves it as an edit.
+    /// Who it is or what runs it changed: it's saved at once; a new one waits for Create.
+    fn edited(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        if self.filling {
+            return;
+        }
+        let Some(assistant) = self.picked(cx) else { return };
+        let name = self.name.read(cx).value().trim().to_owned();
+        self.problem = name.is_empty().then(|| "An assistant needs a name.".to_owned());
+        if self.problem.is_none() {
+            let told = Self::told(cx);
+            super::dress(&assistant.id, (name, self.form.persona.clone()), self.form.engine.clone(), told, cx);
+        }
+    }
+
     fn set(&mut self, change: impl FnOnce(&mut Form), cx: &mut Context<Self>) {
         change(&mut self.form);
         self.edited(cx);
     }
 
-    /// Changes the picked assistant, and saves it.
-    fn change(&mut self, change: impl FnOnce(&mut Assistant), cx: &mut Context<Self>) {
-        let Some(mut assistant) = self.picked(cx) else { return };
-        change(&mut assistant);
-        let assistant = self.with_fields(assistant, cx);
-        self.problem = assistant.problem();
-        if self.problem.is_none() {
-            self.save(assistant, cx);
-        }
-        cx.notify();
-    }
-
-    /// A new one's persona: its name and instructions follow while they're still the last persona's.
+    /// A persona was picked: a new one's name follows while it's still the last persona's, and the example
+    /// with it.
     fn pick_persona(&mut self, key: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         let (before, after) = (persona::find(&self.form.persona), persona::find(key));
+        self.instructions.update(cx, |field, cx| field.set_placeholder(after.example, window, cx));
         if self.selected == Some(Selected::Draft) {
             self.filling = true;
             let name = self.name.read(cx).value().trim().to_owned();
             if name.is_empty() || name == before.name {
                 self.name.update(cx, |field, cx| field.set_value(after.name, window, cx));
             }
-            let words = self.instructions.read(cx).value().trim().to_owned();
-            if words.is_empty() || words == before.instructions {
-                self.instructions.update(cx, |field, cx| field.set_value(after.instructions, window, cx));
-            }
             self.filling = false;
         }
         self.set(|form| key.clone_into(&mut form.persona), cx);
     }
 
-    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let now = crate::git::worktrees_view::now();
-        let fresh = Assistant::new(String::new(), "", self.form.engine.agent, now);
-        let assistant = self.with_fields(fresh, cx);
-        if let Some(problem) = assistant.problem() {
-            self.problem = Some(problem);
-            cx.notify();
+    /// Makes the new one: its conversation opens, where it answers with what it set up.
+    fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let words = self.instructions.read(cx).value().trim().to_owned();
+        let name = self.name.read(cx).value().trim().to_owned();
+        self.problem = if words.is_empty() {
+            Some("Say in your words what you want from it.".to_owned())
+        } else {
+            name.is_empty().then(|| "An assistant needs a name.".to_owned())
+        };
+        cx.notify();
+        if self.problem.is_some() {
             return;
         }
-        let words = self.instructions.read(cx).value().trim().to_owned();
+        let mut assistant =
+            Assistant::new(String::new(), &name, self.form.engine.agent, crate::git::worktrees_view::now());
+        assistant.persona.clone_from(&self.form.persona);
+        assistant.engine = self.form.engine.clone();
         let view = cx.weak_entity();
         let window_handle = window.window_handle();
-        super::save(
+        super::begin(
             assistant,
-            Some(words),
-            move |saved, cx| {
+            words,
+            move |made, cx| {
                 let _ = window_handle.update(cx, |_, window, cx| {
-                    let _ = view.update(cx, |this, cx| match saved {
-                        Ok(made) => {
-                            this.selected = Some(Selected::Assistant(made.id));
-                            this.name.update(cx, |field, cx| field.set_value("", window, cx));
-                            cx.notify();
+                    let _ = view.update(cx, |this, cx| {
+                        match made {
+                            Ok(made) => {
+                                this.selected = Some(Selected::Assistant(made.id));
+                                this.tab = Tab::Conversation;
+                                // Its fields fill once it's read.
+                                this.name.update(cx, |field, cx| field.set_value("", window, cx));
+                            }
+                            Err(why) => this.problem = Some(why),
                         }
-                        Err(why) => {
-                            this.problem = Some(why);
-                            cx.notify();
-                        }
+                        cx.notify();
                     });
                 });
             },
@@ -498,7 +440,8 @@ impl AssistantsView {
         let Some(assistant) = self.picked(cx) else { return };
         let any = action.as_any();
         if any.is::<PauseAssistant>() {
-            self.change(|assistant| assistant.on = !assistant.on, cx);
+            let told = Self::told(cx);
+            super::pause(&assistant.id, !assistant.on, told, cx);
         } else if any.is::<ExportAssistant>() {
             Self::export(&assistant, window, cx);
         } else if any.is::<DeleteAssistant>() {
@@ -779,53 +722,49 @@ impl AssistantsView {
                         this.selected = None;
                         this.keep_pick(window, cx);
                     })),
-                    chrome::button("assistant-add", "Add assistant", true)
-                        .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
+                    chrome::button("assistant-create", "Create", true)
+                        .on_click(cx.listener(|this, _, window, cx| this.create(window, cx))),
                 ],
             )),
         )
         .into_any_element()
     }
 
-    /// Who it is, what runs it, and when it speaks.
+    /// Who it is, what it does in the person's words and the jobs that came of them, and what runs it. A
+    /// new one asks only who it is and what it's for; the rest is under More.
     fn render_settings(&self, draft: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let mut rows = div().flex().flex_col().gap(len(space::SPACE_1));
         let chosen = persona::find(&self.form.persona);
-        rows = if draft {
-            rows.child(slab("Persona", Some(chosen.what.to_owned()), self.render_personas(window, cx), true))
-        } else {
-            rows.child(slab("Persona", Some(chosen.what.to_owned()), self.render_persona_choice(cx), false))
-        };
-        let name = chrome::input(&self.name).px(len(space::SPACE_2));
-        rows = rows.child(slab(
-            "Name",
-            None,
-            // off-scale: a name of a few words fits without scrolling, as an automation's.
-            div().flex_none().w(px(240.)).child(name).into_any_element(),
-            false,
-        ));
-        rows = rows.child(slab(
-            "What it does",
-            Some("In your words. It's told this on every run.".to_owned()),
-            chrome::text_area(&self.instructions, None).into_any_element(),
-            true,
-        ));
-        rows = rows.child(slab("Agent", None, self.render_agents(cx), false));
-        rows = rows.child(slab(
-            "Model",
-            Some("For talking and tasks.".to_owned()),
-            self.render_models("assistant-model", false, cx),
-            false,
-        ));
-        rows = rows.child(slab(
-            "Model for sorting",
-            Some("Sorts what its sources bring: a small one is enough.".to_owned()),
-            self.render_models("assistant-triage-model", true, cx),
-            false,
-        ));
-        rows = rows.children(self.render_accounts(cx).map(|accounts| slab("Account", None, accounts, false)));
-        if let Some(assistant) = self.picked(cx).filter(|_| !draft) {
-            rows = rows.child(Self::render_runs_on(&assistant, cx));
+        // off-scale: a name of a few words fits without scrolling, as an automation's.
+        let name = div().flex_none().w(px(240.)).child(chrome::input(&self.name).px(len(space::SPACE_2)));
+        let name = slab("Name", None, name.into_any_element(), false);
+        if draft {
+            rows = rows
+                .child(slab("Persona", Some(chosen.what.to_owned()), self.render_personas(window, cx), true))
+                .child(slab(
+                    "What do you want from it?",
+                    Some("In your words: what, and when. It sets itself up, and does nothing else.".to_owned()),
+                    chrome::text_area(&self.instructions, None).into_any_element(),
+                    true,
+                ))
+                .child(self.render_more("Its name and what runs it", cx));
+            if self.more {
+                rows = rows.child(name).child(slab("Agent", None, self.render_agents(cx), false));
+                rows = rows.children(self.render_accounts(cx).map(|accounts| slab("Account", None, accounts, false)));
+                rows = rows.children(self.render_engine(cx));
+            }
+            return rows.into_any_element();
+        }
+        rows = rows
+            .child(slab("Persona", Some(chosen.what.to_owned()), self.render_persona_choice(cx), false))
+            .child(name)
+            .child(self.render_words(cx))
+            .children(self.jobs.clone())
+            .child(chrome::heading("What runs it", None).px_0())
+            .child(slab("Agent", None, self.render_agents(cx), false))
+            .children(self.render_accounts(cx).map(|accounts| slab("Account", None, accounts, false)));
+        let assistant = self.picked(cx);
+        if let Some(assistant) = &assistant {
             rows = rows.child(slab(
                 "On screen",
                 Some("Beside your panes, to write to and answer there.".to_owned()),
@@ -833,60 +772,81 @@ impl AssistantsView {
                 false,
             ));
         }
-        let now = crate::git::worktrees_view::now();
-        let next = akyba_core::assistants::schedule::next(&self.digest(cx), now)
-            .map_or_else(String::new, |next| format!("Next: {}", routines::local_label(next)));
-        rows = rows.child(wrapping_slab("Digest", Some(next), self.render_digest(cx)));
-        let view = cx.weak_entity();
-        rows = rows.child(slab(
-            "Daily status",
-            Some("What's open and what's coming, once a day.".to_owned()),
-            div()
-                .flex()
-                .items_center()
-                .gap(len(space::SPACE_3))
-                .when(self.form.status, |line| line.child(time_field(&self.status_at, cx)))
-                .child(chrome::switch("assistant-status", self.form.status, move |on, _, cx| {
-                    let on = *on;
-                    let _ = view.update(cx, |this, cx| this.set(|form| form.status = on, cx));
-                }))
-                .into_any_element(),
-            false,
-        ));
-        let view = cx.weak_entity();
-        rows = rows.child(slab(
-            "Quiet hours",
-            Some("Only urgent news, or none at all.".to_owned()),
-            div()
-                .flex()
-                .items_center()
-                .gap(len(space::SPACE_3))
-                .when(self.form.quiet, |line| {
-                    line.child(time_field(&self.quiet_from, cx)).child(to_word()).child(time_field(&self.quiet_to, cx))
-                })
-                .child(chrome::switch("assistant-quiet", self.form.quiet, move |on, _, cx| {
-                    let on = *on;
-                    let _ = view.update(cx, |this, cx| this.set(|form| form.quiet = on, cx));
-                }))
-                .into_any_element(),
-            false,
-        ));
-        if self.form.quiet {
-            let view = cx.weak_entity();
-            rows = rows.child(slab(
-                "Urgent news waits too",
-                None,
-                chrome::switch("assistant-quiet-silent", self.form.quiet_silent, move |on, _, cx| {
-                    let on = *on;
-                    let _ = view.update(cx, |this, cx| this.set(|form| form.quiet_silent = on, cx));
-                }),
-                false,
-            ));
-        }
-        if !draft {
-            rows = rows.children(self.reminding.clone());
+        rows = rows.child(self.render_more("Models, and the Mac it runs on", cx));
+        if self.more {
+            rows = rows
+                .children(self.render_engine(cx))
+                .children(assistant.map(|assistant| Self::render_runs_on(&assistant, cx)));
         }
         rows.into_any_element()
+    }
+
+    /// What it does, in the person's words. Changed, it's saved with Save: the assistant reads it then.
+    fn render_words(&self, cx: &mut Context<Self>) -> AnyElement {
+        let detail = "In your words: what, and when. When you save, it sets itself up and tells you what it will do.";
+        let buttons = self.changed_words(cx).is_some().then(|| {
+            div().flex().justify_end().child(chrome::button_group(
+                space::SPACE_3,
+                [
+                    chrome::button("assistant-words-back", "Discard changes", false).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            let Some((id, _)) = this.changed_words(cx) else { return };
+                            let kept = this.kept_words.get(&id).cloned().unwrap_or_default();
+                            this.instructions.update(cx, |field, cx| field.set_value(kept, window, cx));
+                            cx.notify();
+                        },
+                    )),
+                    chrome::button("assistant-words-save", "Save", true)
+                        .on_click(cx.listener(|this, _, window, cx| this.save_words(window, cx))),
+                ],
+            ))
+        });
+        chrome::slab(false)
+            .flex()
+            .flex_col()
+            .gap(len(space::SPACE_3))
+            .child(slab_title("What it does".to_owned(), Some(detail.to_owned())))
+            .child(chrome::text_area(&self.instructions, None))
+            .children(buttons)
+            .into_any_element()
+    }
+
+    /// The fold over what few change.
+    fn render_more(&self, holds: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("assistant-more")
+            .cursor_pointer()
+            .child(
+                chrome::slab(false)
+                    .flex()
+                    .items_center()
+                    .gap(len(space::SPACE_3))
+                    .child(chrome::fold_chevron(self.more))
+                    .child(slab_title("More".to_owned(), Some(holds.to_owned()))),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.more = !this.more;
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    /// The models it talks and sorts with.
+    fn render_engine(&self, cx: &mut Context<Self>) -> [AnyElement; 2] {
+        [
+            slab(
+                "Model",
+                Some("For talking and its jobs.".to_owned()),
+                self.render_models("assistant-model", false, cx),
+                false,
+            ),
+            slab(
+                "Model for sorting",
+                Some("Sorts what comes in: a small one is enough.".to_owned()),
+                self.render_models("assistant-triage-model", true, cx),
+                false,
+            ),
+        ]
     }
 
     /// The twelve personas side by side, the picked one moving and outlined.
@@ -1032,68 +992,6 @@ impl AssistantsView {
         }))
     }
 
-    /// The digest's days, how often, and its hours, as an automation's schedule is laid out.
-    fn render_digest(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut days = chrome::chip_row();
-        for day in Day::ALL {
-            let on = self.form.days.contains(&day);
-            days = days.child(
-                chrome::toggle_chip(("assistant-day", day as usize), day.short(), on)
-                    .tooltip(chrome::tip(day.name()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set(
-                            |form| {
-                                if on {
-                                    form.days.retain(|picked| *picked != day);
-                                } else {
-                                    form.days.push(day);
-                                }
-                            },
-                            cx,
-                        );
-                    })),
-            );
-        }
-        let mut often = OFTEN.to_vec();
-        if !often.contains(&self.form.every) {
-            often.push(self.form.every);
-        }
-        let words: Vec<chrome::Choice> = often.iter().map(|every| chrome::Choice::new(often_words(*every))).collect();
-        let chosen = often.iter().position(|every| *every == self.form.every).unwrap_or(0);
-        let weight = theme::weight(text::LABEL);
-        let longest = words
-            .iter()
-            .map(|word| chrome::text_width(&word.label, text::LABEL, weight, cx))
-            .fold(px(0.), gpui_kit::Pixels::max);
-        let width = longest + len(space::SPACE_3 * 2. + space::SPACE_2 + icon::SM + space::SPACE_1);
-        let view = cx.weak_entity();
-        let how = chrome::choice("assistant-often", &words, chosen, Some(width), move |index, _, cx| {
-            let every = often[index];
-            let _ = view.update(cx, |this, cx| this.set(|form| form.every = every, cx));
-        });
-        div()
-            .flex()
-            .flex_grow(1.)
-            .flex_wrap()
-            .items_center()
-            .gap(len(space::SPACE_3))
-            .child(days)
-            .child(
-                div().flex().flex_none().ml_auto().items_center().gap(len(space::SPACE_3)).child(how).child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(len(space::SPACE_2))
-                        .child(time_field(&self.digest_at, cx))
-                        .when(self.form.every.is_some(), |times| {
-                            times.child(to_word()).child(time_field(&self.digest_until, cx))
-                        }),
-                ),
-            )
-            .into_any_element()
-    }
-
     /// Where it runs: this Mac, or a linked one it moves to, with everything it knows.
     fn render_runs_on(assistant: &Assistant, cx: &mut Context<Self>) -> AnyElement {
         let linked = crate::machines::linked(cx);
@@ -1208,7 +1106,7 @@ impl AssistantsView {
                     .text_center()
                     .text_scale(text::BODY)
                     .text_color(theme::color(color::INK_MUTED))
-                    .child("An assistant watches your mail, chat and tracker, tells you at once only what can't wait, and gathers the rest into a digest."),
+                    .child("An assistant watches your mail, chat and tracker, and does what you ask in your own words, when you want it."),
             )
             .child(
                 chrome::button("assistant-first", "New assistant", true)
@@ -1274,17 +1172,6 @@ fn line_name(name: String, tag: Option<&'static str>) -> gpui_kit::Div {
     chrome::row_words(chrome::name_with_tag(name, tag.map(SharedString::from))).flex_1().text_color(chrome::row_name())
 }
 
-/// A time field, just wide enough for "00:00", as an automation's are.
-fn time_field(state: &Entity<InputState>, cx: &App) -> gpui_kit::Div {
-    let width = chrome::text_width("00:00", text::LABEL, theme::weight(text::LABEL), cx)
-        + len(space::SPACE_3 * 2. + space::SPACE_0);
-    div().flex_none().w(width).child(chrome::input(state).px(len(space::SPACE_2)))
-}
-
-fn to_word() -> gpui_kit::Div {
-    div().text_scale(text::LABEL).text_color(theme::color(color::INK_MUTED)).child("to")
-}
-
 fn quiet_words(words: &'static str) -> gpui_kit::Div {
     div().text_scale(text::LABEL).text_color(theme::color(color::INK_MUTED)).child(words)
 }
@@ -1325,20 +1212,6 @@ pub fn slab_owned(title: String, detail: Option<String>, control: AnyElement) ->
         .justify_between()
         .gap(len(space::SPACE_6))
         .child(slab_title(title, detail))
-        .child(control)
-        .into_any_element()
-}
-
-/// A slab whose controls wrap under its words when the window is too narrow for both.
-fn wrapping_slab(title: &'static str, detail: Option<String>, control: AnyElement) -> AnyElement {
-    chrome::slab(false)
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap_x(len(space::SPACE_6))
-        .gap_y(len(space::SPACE_3))
-        .child(slab_title(title.to_owned(), detail).flex_none().flex_grow(1.))
         .child(control)
         .into_any_element()
 }

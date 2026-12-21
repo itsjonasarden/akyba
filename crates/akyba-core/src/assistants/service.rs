@@ -8,6 +8,7 @@
 //! resume one session at once; changes to files hold a short file lock, which the gateway's calls
 //! take too while a turn waits on them.
 
+mod jobs;
 mod reminding;
 
 use std::collections::{HashMap, HashSet};
@@ -31,6 +32,8 @@ use super::log::{self, Record};
 use super::mcp;
 use super::policy::{self, ActionKind, ActionState, Known, Leaves, Policy, ToolPolicy, ToolRow};
 use super::reach::{self, Look, Told, Upstream, Who};
+use super::job_runs::Came;
+use super::jobs::Kept;
 use super::reminders::Reminders;
 use super::runner::LoginPath;
 use super::schedule::{self, Clock, Due};
@@ -295,6 +298,11 @@ fn new_run_token() -> String {
     format!("run-{}", engine::new_session_id())
 }
 
+/// What came of a job whose time passed while the Mac slept.
+fn asleep() -> Came {
+    Came::Failed { why: "the Mac wasn't awake then".to_owned() }
+}
+
 fn first_line(text: &str) -> String {
     text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default().chars().take(200).collect()
 }
@@ -347,13 +355,14 @@ fn watchable(
 
 /// What a run of `assistant` is told before its prompt: who it is, its rules and what it remembers.
 fn frame_of(home: &Home, assistant: &Assistant, can_learn: bool, now: i64) -> String {
-    let now = Local.timestamp_opt(now, 0).single();
+    let local = Local.timestamp_opt(now, 0).single();
     frame::frame(&Parts {
         name: &assistant.name,
         instructions: &home.load_instructions(),
         rules: &learning::load_rules(&home.rules()),
         facts: &learning::load_memory(&home.memory()),
-        now: &now.map(|at| at.format("%a %-d %b %Y %H:%M").to_string()).unwrap_or_default(),
+        jobs: &super::jobs::listed(&jobs::jobs_in(home), assistant, now),
+        now: &local.map(|at| at.format("%a %-d %b %Y %H:%M").to_string()).unwrap_or_default(),
         can_learn,
     })
 }
@@ -467,13 +476,18 @@ impl Service {
                     messages.iter().filter(|message| message.from != From::You && message.id > clock.read).collect();
                 let unread_card =
                     |kind: fn(&Card) -> bool| unread.iter().any(|message| message.card.as_ref().is_some_and(kind));
+                let asks = messages.iter().filter(|message| {
+                    message.state.is_none() && matches!(message.card, Some(Card::Connect { .. }))
+                });
                 let waiting = policy::load_actions(&home.actions())
                     .iter()
                     .filter(|action| action.state == ActionState::Waiting)
-                    .count();
+                    .count()
+                    + asks.count();
                 let cursors = items::load_cursors(&home.cursors());
                 let local = Local.timestamp_opt(now, 0).single();
-                let next_digest = local.and_then(|now| assistant.notify.digest.next(&now)).map(|at| at.timestamp());
+                let notify = self.in_force(&assistant).notify;
+                let next_digest = local.and_then(|now| notify.digest.next(&now)).map(|at| at.timestamp());
                 let problem = cursors.values().find_map(|cursor| cursor.error.clone());
                 let mood = persona::mood(persona::Signs {
                     on: assistant.on,
@@ -482,7 +496,7 @@ impl Service {
                     urgent_unread: unread_card(|card| matches!(card, Card::Urgent { .. })),
                     brief_unread: unread_card(|card| matches!(card, Card::Brief { .. })),
                     problem: problem.is_some(),
-                    asleep: local.is_some_and(|now| persona::asleep(&assistant.notify, &now)),
+                    asleep: local.is_some_and(|now| persona::asleep(&notify, &now)),
                 });
                 Row {
                     working: working.contains(&assistant.id),
@@ -644,9 +658,44 @@ impl Service {
             if let Some(problem) = assistant.problem() {
                 return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, problem));
             }
-            home.save(&home.settled(assistant)?)
+            Self::noting(home, chrono::Utc::now().timestamp(), || {
+                // Set where jobs aren't known yet, a digest is one there is.
+                if home.load().is_some_and(|before| before.notify.digest != assistant.notify.digest) {
+                    let mut kept = Kept::load(&home.jobs());
+                    kept.digest_was_set();
+                    kept.save(&home.jobs())?;
+                }
+                home.save(&home.settled(assistant)?)
+            })
         })?;
         self.changed(&assistant.id);
+        Ok(())
+    }
+
+    /// Pauses an assistant, or has it go on.
+    ///
+    /// # Errors
+    /// When there's no such assistant or it can't be written, in words.
+    pub fn pause(&self, id: &str, on: bool) -> Result<(), String> {
+        self.change_settings(id, |assistant| assistant.on = on)
+    }
+
+    /// Changes who an assistant is and what runs it, and nothing it does: its jobs may have changed
+    /// since these were read.
+    ///
+    /// # Errors
+    /// Why it can't be, in words.
+    pub fn dress(&self, id: &str, name: &str, persona: &str, engine: &super::Engine) -> Result<(), String> {
+        self.with_files(id, |home| {
+            let mut assistant = home.load().ok_or("There's no such assistant.")?;
+            name.trim().clone_into(&mut assistant.name);
+            persona.clone_into(&mut assistant.persona);
+            assistant.engine = engine.clone();
+            assistant.problem().map_or(Ok(()), Err)?;
+            let saved = home.settled(&assistant).and_then(|assistant| home.save(&assistant));
+            saved.map_err(|error| error.to_string())
+        })?;
+        self.changed(id);
         Ok(())
     }
 
@@ -666,7 +715,9 @@ impl Service {
     /// # Errors
     /// When it can't be written.
     pub fn set_instructions(&self, id: &str, text: &str) -> std::io::Result<()> {
-        self.with_files(id, |home| home.save_instructions(text))
+        self.with_files(id, |home| {
+            Self::noting(home, chrono::Utc::now().timestamp(), || home.save_instructions(text))
+        })
     }
 
     /// A page of an assistant's thread, newest last, and whether older messages remain.
@@ -756,7 +807,7 @@ impl Service {
             let _ = policy::save_actions(&home.actions(), &actions);
             since
         });
-        let said = Said { message: message.id, text: message.text.clone() };
+        let said = Said { message: message.id, text: message.text.clone(), what_it_does: false };
         let answering = message.reply_to.and_then(|id| {
             let thread = Thread::at(&self.home(&assistant.id).thread());
             thread.messages().into_iter().find(|known| known.id == id).map(|known| known.text)
@@ -1006,7 +1057,8 @@ impl Service {
             let mut assistant = home.load().ok_or("There's no such assistant.")?;
             change(&mut assistant);
             assistant.problem().map_or(Ok(()), Err)?;
-            home.save(&assistant).map_err(|error| error.to_string())
+            Self::noting(home, chrono::Utc::now().timestamp(), || home.save(&assistant))
+                .map_err(|error| error.to_string())
         })?;
         self.changed(id);
         Ok(())
@@ -1022,7 +1074,11 @@ impl Service {
             if on {
                 assistant.servers.push(server.to_owned());
             }
-        })
+        })?;
+        if on {
+            self.connected(id, server);
+        }
+        Ok(())
     }
 
     /// Has an assistant watch something more.
@@ -1384,7 +1440,10 @@ impl Service {
             Own::ListReminders => {
                 gateway::said(&Reminders::load(&self.home(&assistant.id).reminders()).listing(now), false)
             }
-            Own::CancelReminder { id, quote } => self.cancel_asked(assistant, context, &id, &quote),
+            Own::CancelReminder { id, quote } => self.cancel_asked(assistant, context, (&id, &quote), now),
+            Own::SetJob(wanted) => self.set_job(assistant, context, &wanted, now),
+            Own::ListJobs => self.list_jobs(assistant, now),
+            Own::StopJob { id, quote } => self.stop_asked(assistant, context, (&id, &quote), now),
             Own::Post { text } => {
                 let said = self.with_files(&assistant.id, |home| {
                     Thread::at(&home.thread()).say(From::Assistant, &text, None, None, now).ok()
@@ -1482,6 +1541,10 @@ impl Service {
                 Ok(false) => Err("That reminder doesn't wait any more.".to_owned()),
                 Err(error) => Err(error.to_string()),
             },
+            (Card::Job { change, .. }, Act::Undo) => self.undo_job(id, card, change, now),
+            (Card::Connect { server, .. }, Act::Allow | Act::Deny) => {
+                self.connect(id, card, &server, act == Act::Allow, now)
+            }
             (Card::Draft { action, .. } | Card::Approval { action, .. }, Act::Send | Act::Allow | Act::Edit) => {
                 self.make(&assistant, card, action, if act == Act::Edit { text } else { None }, now)
             }
@@ -1614,6 +1677,7 @@ impl Service {
         let Some(assistant) = self.get(id) else { return };
         self.expire(&assistant, now);
         if assistant.on {
+            let assistant = self.in_force(&assistant);
             self.fetch(&assistant, now);
             self.triage(&assistant, at);
         }
@@ -1623,24 +1687,23 @@ impl Service {
     /// their times pass, so turning it on again doesn't bring them all at once.
     pub fn speak_at<Tz: TimeZone>(&self, id: &str, at: &DateTime<Tz>) {
         let now = at.timestamp();
-        let Some(assistant) = self.get(id) else { return };
+        self.resume(id, now);
+        let Some(assistant) = self.get(id).map(|assistant| self.in_force(&assistant)) else { return };
         let (digest, status, tasks) = self.with_files(id, |home| {
             let mut clock: ReadClock = read_json(&home.clock()).unwrap_or_default();
             let digest = schedule::digest(&assistant.notify.digest, &mut clock.schedules.digest, at);
-            let status = assistant
-                .notify
-                .status
-                .as_ref()
-                .map_or(Due::Nothing, |status| schedule::once(status, &mut clock.schedules.status, at));
-            let tasks: Vec<(super::Task, Due)> = assistant
-                .tasks
-                .iter()
-                .filter(|task| task.on)
-                .map(|task| {
-                    let last = clock.schedules.tasks.entry(task.id.clone()).or_insert(0);
-                    (task.clone(), schedule::once(&task.schedule, last, at))
-                })
-                .collect();
+            // The times of what's paused pass too.
+            let status = assistant.notify.status.as_ref();
+            let status = status.map(|status| schedule::once(status, &mut clock.schedules.status, at));
+            let status = status.unwrap_or_else(|| {
+                clock.schedules.status = now;
+                Due::Nothing
+            });
+            let looked = assistant.tasks.iter().map(|task| {
+                let last = clock.schedules.tasks.entry(task.id.clone()).or_insert(0);
+                (task.clone(), schedule::once(&task.schedule, last, at))
+            });
+            let tasks: Vec<(super::Task, Due)> = looked.filter(|(task, _)| task.on).collect();
             let _ = write_json(&home.clock(), &clock);
             (digest, status, tasks)
         });
@@ -1649,28 +1712,37 @@ impl Service {
         }
         let quiet = schedule::is_quiet(assistant.notify.quiet_hours.as_ref(), at);
         if matches!(digest, Due::Run(_)) && !quiet {
-            self.digest(&assistant, now);
+            let came = if self.digest(&assistant, now) {
+                Came::told("what came in")
+            } else {
+                Came::Nothing { why: "nothing came in".to_owned() }
+            };
+            self.with_files(id, |home| jobs::note_run(home, super::jobs::DIGEST, came, now));
         }
+        self.catch_up(&assistant, quiet, now);
         match status {
             Due::Run(_) if !quiet => {
                 let result = self.turn(&assistant, RunKind::Status, frame::status_prompt(), None, now);
-                self.post_answer(&assistant, &result, None, None, now);
+                self.post_job(&assistant, super::jobs::STATUS, &result, now);
             }
-            Due::Skipped(time) => self.note(
-                &assistant,
-                &format!("I skipped the status due at {}: the Mac wasn't awake then.", clock_label(time)),
-                now,
-            ),
+            Due::Skipped(time) => {
+                self.with_files(id, |home| jobs::note_run(home, super::jobs::STATUS, asleep(), time));
+                let words = format!("I skipped the status due at {}: the Mac wasn't awake then.", clock_label(time));
+                self.note(&assistant, &words, now);
+            }
             _ => {}
         }
+        let jobs = if tasks.is_empty() { Vec::new() } else { self.jobs(id) };
         for (task, due) in tasks {
             match due {
                 Due::Run(_) => {
-                    let result =
-                        self.turn(&assistant, RunKind::Task, &frame::task_prompt(&task.name, &task.prompt), None, now);
-                    self.post_answer(&assistant, &result, None, None, now);
+                    let why = jobs.iter().find(|job| job.id == task.id).map_or("", |job| job.why.as_str());
+                    let prompt = frame::job_prompt(&task.prompt, why);
+                    let result = self.turn(&assistant, RunKind::Task, &prompt, None, now);
+                    self.post_job(&assistant, &task.id, &result, now);
                 }
                 Due::Skipped(time) => {
+                    self.with_files(id, |home| jobs::note_run(home, &task.id, asleep(), time));
                     let words = format!(
                         "I skipped \"{}\", due at {}: the Mac wasn't awake then.",
                         task.name,
@@ -1680,6 +1752,40 @@ impl Service {
                 }
                 Due::Nothing => {}
             }
+        }
+    }
+
+    /// Writes a job's answer in the thread, unless it says there's nothing to tell; either way what
+    /// came of the run is kept.
+    fn post_job(&self, assistant: &Assistant, job: &str, result: &RunResult, now: i64) {
+        let came = Came::of(result);
+        let nothing = matches!(came, Came::Nothing { .. });
+        self.with_files(&assistant.id, |home| jobs::note_run(home, job, came, now));
+        if nothing {
+            // Its row and its runs show it; the thread and the screen stay quiet.
+            self.changed(&assistant.id);
+        } else {
+            self.post_answer(assistant, result, None, None, now);
+        }
+    }
+
+    /// Without a digest, what couldn't be told at once (it came in quiet hours, or too much came in an
+    /// hour, or it couldn't be sorted) comes in one message as soon as it may, at most once an hour.
+    fn catch_up(&self, assistant: &Assistant, quiet: bool, now: i64) {
+        const EVERY: i64 = 3600;
+        if quiet || !assistant.notify.digest.days.is_empty() {
+            return;
+        }
+        let due = self.with_files(&assistant.id, |home| {
+            let mut clock: ReadClock = read_json(&home.clock()).unwrap_or_default();
+            if now - clock.schedules.caught_up < EVERY || read_lines::<Waiting>(&home.inbox()).is_empty() {
+                return false;
+            }
+            clock.schedules.caught_up = now;
+            write_json(&home.clock(), &clock).is_ok()
+        });
+        if due {
+            self.digest(assistant, now);
         }
     }
 
@@ -1788,7 +1894,9 @@ impl Service {
         }
         let home = self.home(&assistant.id);
         let rules = learning::load_rules(&home.rules());
-        let result = self.turn(assistant, RunKind::Triage, &frame::triage_prompt(&batch), None, now);
+        let digest = !assistant.notify.digest.days.is_empty();
+        let result = self.turn(assistant, RunKind::Triage, &frame::triage_prompt(&batch, digest), None, now);
+        let unsorted = result.error.is_some() || result.json.is_none();
         let sorted = frame::sorted(result.json.as_ref().filter(|_| result.error.is_none()), &batch, &rules);
         let quiet = schedule::is_quiet(assistant.notify.quiet_hours.as_ref(), at);
         let urgent = self.with_files(&assistant.id, |home| {
@@ -1805,9 +1913,14 @@ impl Service {
                             why: sorted.why.clone(),
                         };
                         if let Ok(message) = thread.say(From::Assistant, &sorted.why, Some(card), None, now) {
+                            for job in assistant.sources.iter().filter(|source| source.label == sorted.item.source) {
+                                jobs::note_run(home, &job.id, Came::told(&sorted.item.title), now);
+                            }
                             urgent.push((sorted.item.title, sorted.why, message.id));
                         }
                     }
+                    // With no digest it isn't asked for; but what couldn't be sorted isn't lost.
+                    Verdict::Digest if !digest && !unsorted => {}
                     Verdict::Urgent | Verdict::Digest => {
                         let was_urgent = sorted.verdict == Verdict::Urgent;
                         let _ = append_line(&home.inbox(), &Waiting { item: sorted.item, why: sorted.why, was_urgent });
@@ -1830,14 +1943,15 @@ impl Service {
         }
     }
 
-    /// The digest: one turn over what waited, with its Brief card; nothing when nothing waited.
-    fn digest(&self, assistant: &Assistant, now: i64) {
+    /// The digest: one turn over what waited, with its Brief card; nothing when nothing waited. Whether
+    /// it told anything.
+    fn digest(&self, assistant: &Assistant, now: i64) -> bool {
         let (waiting, muted) = self.with_files(&assistant.id, |home| {
             let clock: ReadClock = read_json(&home.clock()).unwrap_or_default();
             (read_lines::<Waiting>(&home.inbox()), clock.schedules.muted)
         });
         if waiting.is_empty() {
-            return;
+            return false;
         }
         let items: Vec<Item> = waiting.iter().map(|waiting| waiting.item.clone()).collect();
         let mut sections: Vec<BriefSection> = Vec::new();
@@ -1861,7 +1975,7 @@ impl Service {
         };
         let Some(message) = self.post_answer(assistant, &result, Some(Card::Brief { sections, muted }), None, now)
         else {
-            return;
+            return false;
         };
         self.with_files(&assistant.id, |home| {
             // Only what this digest held goes; what was triaged while it ran waits for the next.
@@ -1883,6 +1997,7 @@ impl Service {
             items: waiting.len(),
             message: message.id,
         });
+        true
     }
 }
 
@@ -2154,6 +2269,8 @@ done
 
     /// In Akyba Test an assistant runs on the released app's own account folder, and Akyba leaves
     /// nothing in it: Codex is told of the gateway in its command, first turn and resumed.
+    mod jobs;
+
     #[test]
     fn a_borrowed_account_is_run_on_where_it_is_and_nothing_is_written_in_it_on_every_agent() {
         for agent in Agent::ALL {
@@ -2292,7 +2409,7 @@ done
         let context = RunContext {
             assistant: world.assistant.id.clone(),
             kind: RunKind::Chat,
-            said: said.map(|message| Said { message: message.id, text: message.text.clone() }),
+            said: said.map(|message| Said { message: message.id, text: message.text.clone(), what_it_does: false }),
         };
         world.service.runs.lock().expect("runs").insert(token.clone(), context);
         token

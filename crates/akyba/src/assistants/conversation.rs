@@ -301,7 +301,7 @@ impl Conversation {
                 .text_scale(text::LABEL)
                 .text_color(theme::color(color::INK_FAINT))
                 .child(if self.read {
-                    format!("Nothing said yet. Write to {} below, or wait for its first digest.", self.name)
+                    format!("Nothing said yet. Write to {} below.", self.name)
                 } else {
                     "Reading the conversation…".to_owned()
                 })
@@ -388,6 +388,7 @@ impl Conversation {
                 Self::undoable(id, "sprout", format!("{what}: {text}"), undone.then_some("Undone"), cx)
             }
             Shape::Reminder { text, outcome } => Self::undoable(id, "calendar-clock", text, outcome, cx),
+            Shape::Job { text, outcome } => Self::undoable(id, "list-checks", text, outcome, cx),
         }
     }
 
@@ -487,7 +488,7 @@ impl Conversation {
             .text_color(theme::color(color::INK_BODY));
         match body {
             Body::Reply(words) if words.is_empty() => div().into_any_element(),
-            Body::Reply(words) => wash.text_scale(text::BODY).child(words).into_any_element(),
+            Body::Reply(words) | Body::Words(words) => wash.text_scale(text::BODY).child(words).into_any_element(),
             Body::Call(call) => {
                 let exact = self.exact_call(id, &call, cx);
                 wash.flex()

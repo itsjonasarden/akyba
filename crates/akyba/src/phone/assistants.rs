@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use akyba_core::assistants::Assistant;
 use akyba_core::assistants::service::{Event, Service};
 use akyba_core::assistants::thread::{self, Message};
 use akyba_core::phone::protocol::{FromPhone, KeptAssistant, ToPhone};
@@ -189,7 +190,26 @@ impl Reach {
                 cx,
             ),
             FromPhone::AssistantBook => self.send_book(client, cx),
-            FromPhone::SaveAssistant { assistant, instructions } => {
+            FromPhone::SaveAssistant { assistant, instructions: Some(words), by_words: true } => {
+                let (reach, id) = (self.clone(), assistant.id.clone());
+                let told = move |outcome: Result<(), String>, cx: &mut App| {
+                    if let Err(message) = outcome {
+                        reach.send(client, &ToPhone::Failed { message });
+                    }
+                    reach.send_book(client, cx);
+                };
+                if id.is_empty() {
+                    crate::assistants::begin(*assistant, words, move |made, cx| told(made.map(drop), cx), cx);
+                    return;
+                }
+                let reach = self.clone();
+                let saved = move |saved: Result<Assistant, String>, cx: &mut App| match saved {
+                    Ok(_) => crate::assistants::rewrite(&id, &words, told, cx),
+                    Err(message) => reach.send(client, &ToPhone::Failed { message }),
+                };
+                crate::assistants::changing(move |service| service.put(*assistant, None, now()), saved, cx);
+            }
+            FromPhone::SaveAssistant { assistant, instructions, .. } => {
                 self.change(
                     client,
                     move |service| service.put(*assistant, instructions.as_deref(), now()).map(drop),

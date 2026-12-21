@@ -368,6 +368,10 @@ const WRITTEN: [(&str, &str); 14] = [
 /// for people keeps its own.
 #[must_use]
 pub fn title(name: &str) -> String {
+    // Before its capitals are taken for words: "ClickUp" is one.
+    if let Some((_, written)) = WRITTEN.iter().find(|(plain, _)| *plain == name.trim().to_lowercase()) {
+        return (*written).to_owned();
+    }
     let shown = spoken(name);
     if super::held::visible(name).contains(' ') {
         return shown;

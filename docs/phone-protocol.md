@@ -646,8 +646,12 @@ presses the buttons, and the Mac does the rest.
   `akyba` (Akyba itself: a run that failed, a call that expired). Ids only grow.
 - A `card` is what can be done about it, by its `kind`: `brief` `{sections: [{source, items}],
 muted}`, `urgent` `{source, title, why}`, `draft` `{action, to, text}`, `approval` `{action,
-server, tool, arguments, read_only}`, `learned` `{rule, text, memory}` and `reminder` `{reminder,
-text}`: a reminder was set, in `akyba`'s words, with `undo` until it's `sent` or `undone`. A card of a kind the
+server, tool, arguments, read_only}`, `learned` `{rule, text, memory}`, `reminder` `{reminder,
+text}`, `job` `{change, text}` and `connect` `{server, name}`. A `reminder` was set, in `akyba`'s
+  words, with `undo` until it's `sent` or `undone`. A `job` was set, changed or stopped, in `akyba`'s
+  words, with `undo` until it's `undone`, or `dropped` once the job changed again. `connect` asks to
+  switch on the server `name` a job needs: `allow` switches it on, with reading allowed and changes asking first,
+  and `deny` leaves it off. A card of a kind the
   phone doesn't know is left out, and its message shown without it.
 - `state` is where its buttons left it: `sent`, `dropped`, `allowed`, `denied`, `expired`,
   `undone`, `later` or `failed`. None means they still wait.
@@ -978,19 +982,25 @@ A linked Mac reads this Mac's assistants as the phone does, and gets `assistant_
 `action` for a call or a draft held for you), to notify with. It also edits them, and can have
 one move to it.
 
-| Sends                                            | Akyba answers                                                                                        |
-| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| `assistant_book`                                 | `assistant_book` `{items: [{assistant, instructions}], servers}`                                     |
-| `save_assistant` `{assistant, instructions?}`    | saves it, or makes it when it has no `id`; then `assistant_book`                                     |
-| `delete_assistant` `{id}`                        | deletes it and everything it has; then `assistant_book`                                              |
-| `fetch_assistant` `{id}`                         | the assistant, in `assistant_part`s                                                                  |
-| `assistant_part` `{transfer, part, parts, data}` | once the last is here, `assistant_arrived` `{transfer}` or `assistant_refused` `{transfer, message}` |
+| Sends                                                    | Akyba answers                                                                                        |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `assistant_book`                                         | `assistant_book` `{items: [{assistant, instructions}], servers}`                                     |
+| `save_assistant` `{assistant, instructions?, by_words?}` | saves it, or makes it when it has no `id`; then `assistant_book`                                     |
+| `delete_assistant` `{id}`                                | deletes it and everything it has; then `assistant_book`                                              |
+| `fetch_assistant` `{id}`                                 | the assistant, in `assistant_part`s                                                                  |
+| `assistant_part` `{transfer, part, parts, data}`         | once the last is here, `assistant_arrived` `{transfer}` or `assistant_refused` `{transfer, message}` |
+
+`by_words` says that `instructions` are the person's words for the assistant to take in now, once, when they
+press Save or Create, never as they type: it sets its jobs up from them and answers in its thread, and
+a new one does nothing else. Without it they're only kept, and a new one has the digest and status in
+`assistant`, as from a phone or Mac before jobs. What such a device doesn't know of a job (its words, the
+server it waits for, a pause) is kept beside the settings, so what it saves loses none of it.
 
 `assistant` is the Mac's own JSON, as it keeps it in `assistant.json`, and `servers` the MCP
 servers its agents have, each by the name an assistant's `servers` gives it, so both Macs read them
 the same way.
 
-An assistant moves whole: its thread, rules, memory, reminders, held actions and logs, but not its sessions,
+An assistant moves whole: its thread, rules, memory, jobs, reminders, held actions and logs, but not its sessions,
 which stay with the agent on the Mac it leaves (the new one is told the thread so far). It goes as
 JSON in parts of at most 512 KB before base64, `data`, numbered from 0, in order. The Mac it
 leaves pauses it, lets the turn under way finish, and deletes it only on `assistant_arrived`; on

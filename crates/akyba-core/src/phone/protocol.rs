@@ -369,6 +369,11 @@ pub enum FromPhone {
         assistant: Box<crate::assistants::Assistant>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         instructions: Option<String>,
+        /// The instructions are the person's words for it to take in now: it sets its jobs up from them
+        /// and answers, and a new one does nothing else. Without it they're only kept, as from a device
+        /// that saves as you type.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        by_words: bool,
     },
     /// Deletes an assistant and everything it has, by its id.
     DeleteAssistant { id: String },

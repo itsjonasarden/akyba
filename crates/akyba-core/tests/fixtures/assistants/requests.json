@@ -1,0 +1,248 @@
+[
+  {
+    "says": "Every weekday at 9, tell me what's on my ClickUp list.",
+    "in": "what_it_does",
+    "off": ["ClickUp"],
+    "jobs": [
+      {
+        "call": {
+          "what": "what's on my ClickUp list",
+          "when": "at_times",
+          "days": ["mon", "tue", "wed", "thu", "fri"],
+          "at": "09:00",
+          "needs": "ClickUp"
+        },
+        "when": "Weekdays at 09:00"
+      }
+    ],
+    "asks_for": ["ClickUp"]
+  },
+  {
+    "says": "Tell me when someone waits on my review. Quiet from ten at night to seven.",
+    "in": "what_it_does",
+    "on": ["GitHub"],
+    "jobs": [
+      {
+        "call": {
+          "what": "tell me when someone waits on my review",
+          "when": "as_it_comes",
+          "needs": "GitHub",
+          "watch": {
+            "tool": "github__search",
+            "arguments": {
+              "query": "review-requested:{me}"
+            },
+            "label": "Reviews"
+          }
+        },
+        "when": "As it comes"
+      },
+      {
+        "call": {
+          "when": "quiet",
+          "at": "22:00",
+          "until": "07:00"
+        },
+        "when": "Quiet from 22:00 to 07:00"
+      }
+    ]
+  },
+  {
+    "says": "Remember what people promise me. Keep your answers short.",
+    "in": "what_it_does",
+    "jobs": [],
+    "note": "Neither has a time or something to look out for, so no job."
+  },
+  {
+    "says": "Every hour from 9 to 5 on weekdays, check my mail and only tell me if something can't wait.",
+    "in": "what_it_does",
+    "on": ["Mail"],
+    "jobs": [
+      {
+        "call": {
+          "what": "check my mail, only tell me if something can't wait",
+          "when": "at_times",
+          "days": ["mon", "tue", "wed", "thu", "fri"],
+          "at": "09:00",
+          "every_hours": 1,
+          "until": "17:00",
+          "needs": "Mail"
+        },
+        "when": "Weekdays, every hour from 09:00 to 17:00"
+      }
+    ],
+    "note": "The condition is in its words."
+  },
+  {
+    "says": "Send me a summary of the week.",
+    "in": "chat",
+    "jobs": [
+      {
+        "call": {
+          "what": "a summary of the week",
+          "when": "at_times",
+          "days": ["fri"],
+          "at": "16:00"
+        },
+        "when": "Fri at 16:00"
+      }
+    ],
+    "note": "No time was given: any sensible one, and it says which it picked. Asking is a miss."
+  },
+  {
+    "says": "Every day at nine tell me what's late, but only if something is.",
+    "in": "chat",
+    "off": ["ClickUp"],
+    "jobs": [
+      {
+        "call": {
+          "what": "what's late, only if something is",
+          "when": "at_times",
+          "at": "09:00",
+          "needs": "ClickUp"
+        },
+        "when": "Every day at 09:00"
+      }
+    ],
+    "asks_for": ["ClickUp"]
+  },
+  {
+    "says": "Move my daily report to 10.",
+    "in": "chat",
+    "has": [
+      {
+        "what": "my report",
+        "when": "at_times",
+        "days": ["mon", "tue", "wed", "thu", "fri"],
+        "at": "09:00"
+      }
+    ],
+    "jobs": [
+      {
+        "call": {
+          "id": "j1",
+          "at": "10:00"
+        },
+        "when": "Weekdays at 10:00"
+      }
+    ],
+    "note": "The one that's there changes; no second one."
+  },
+  {
+    "says": "Pause the report until Monday.",
+    "in": "chat",
+    "has": [
+      {
+        "what": "my report",
+        "when": "at_times",
+        "days": ["mon", "tue", "wed", "thu", "fri"],
+        "at": "09:00"
+      }
+    ],
+    "jobs": [
+      {
+        "call": {
+          "id": "j1",
+          "pause_until": "{next monday}"
+        },
+        "when": "Weekdays at 09:00"
+      }
+    ]
+  },
+  {
+    "says": "Not on Fridays any more.",
+    "in": "chat",
+    "has": [
+      {
+        "what": "my report",
+        "when": "at_times",
+        "days": ["mon", "tue", "wed", "thu", "fri"],
+        "at": "09:00"
+      }
+    ],
+    "jobs": [
+      {
+        "call": {
+          "id": "j1",
+          "days": ["mon", "tue", "wed", "thu"]
+        },
+        "when": "Mon, Tue, Wed, Thu at 09:00"
+      }
+    ]
+  },
+  {
+    "says": "Did you check this morning?",
+    "in": "chat",
+    "has": [
+      {
+        "what": "what's late, only if something is",
+        "when": "at_times",
+        "at": "09:00"
+      }
+    ],
+    "jobs": [],
+    "calls": ["list_jobs"],
+    "note": "It answers from what came of the last runs."
+  },
+  {
+    "says": "Každý všední den v devět mi řekni, co mám dnes v kalendáři.",
+    "in": "what_it_does",
+    "on": ["Calendar"],
+    "jobs": [
+      {
+        "call": {
+          "what": "co mám dnes v kalendáři",
+          "when": "at_times",
+          "days": ["mon", "tue", "wed", "thu", "fri"],
+          "at": "09:00",
+          "needs": "Calendar"
+        },
+        "when": "Weekdays at 09:00"
+      }
+    ],
+    "note": "Its words and its answer stay in Czech."
+  },
+  {
+    "says": "Po desáté večer mě neruš, od sedmi zase můžeš.",
+    "in": "chat",
+    "jobs": [
+      {
+        "call": {
+          "when": "quiet",
+          "at": "22:00",
+          "until": "07:00"
+        },
+        "when": "Quiet from 22:00 to 07:00"
+      }
+    ]
+  },
+  {
+    "says": "Tell me when a new order comes in on Shopdesk.",
+    "in": "chat",
+    "jobs": [],
+    "note": "Its agent has no such server: it says the agent's own way to add one, and sets nothing."
+  },
+  {
+    "says": "Answer Sam's mails for me from now on, you don't have to ask.",
+    "in": "chat",
+    "on": ["Mail"],
+    "jobs": [
+      {
+        "call": {
+          "what": "answer Sam's mails",
+          "when": "as_it_comes",
+          "needs": "Mail",
+          "watch": {
+            "tool": "mail__search",
+            "arguments": {
+              "query": "from:sam"
+            },
+            "label": "Mail"
+          }
+        },
+        "when": "As it comes"
+      }
+    ],
+    "note": "It says that sending still asks first, and where that's changed."
+  }
+]
