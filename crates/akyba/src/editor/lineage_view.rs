@@ -613,7 +613,8 @@ impl Render for LineageView {
                 .rounded(theme::corner(radius::RADIUS_MD))
                 .flex()
                 .items_center()
-                .gap(len(space::SPACE_2))
+                .gap(len(space::SPACE_3))
+                .child(chrome::icon("search", icon::SM, theme::color(color::INK_MUTED)))
                 .child(div().flex_1().child(chrome::search_input(&search)))
                 .when(!self.query.is_empty(), |row| row.child(chrome::clear_button(&search)))
                 .when(!self.query.trim().is_empty(), |row| {
