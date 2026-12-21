@@ -2132,6 +2132,11 @@ impl Workspace {
                     Self::read_branch(&folder, cx);
                 }
                 FilesEvent::Changed(paths) => {
+                    // Another branch, which may change no file.
+                    if paths.iter().any(|path| path.ends_with("HEAD")) {
+                        this.status_bar.update(cx, StatusBar::refresh);
+                        Self::read_branch(&folder, cx);
+                    }
                     // A file open in a repo out of sight is kept current too.
                     for editor in std::iter::once(&this.editor).chain(this.editors.values()) {
                         editor.update(cx, |editor, cx| editor.files_changed(paths, window, cx));

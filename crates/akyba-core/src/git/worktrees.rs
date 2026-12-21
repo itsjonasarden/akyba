@@ -183,6 +183,13 @@ pub fn remove(main: &Path, worktree: &Worktree, cleanup: Option<&str>) -> Result
     Ok(removed)
 }
 
+/// Git's own folder for a linked worktree, which its `.git` file names (`gitdir:
+/// <repo>/.git/worktrees/<name>`): its index and `HEAD`. None for a main checkout.
+pub fn record(folder: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(folder.join(".git")).ok()?;
+    Some(folder.join(text.strip_prefix("gitdir:")?.trim()))
+}
+
 /// Moves a worktree's folder into the trash and drops git's record of it, as `git worktree remove`
 /// would, then empties the trash in the background. `Ok(false)` when it can't be done this way
 /// (a locked worktree, a folder git's status can't read, another disk), so git should do it.
@@ -191,13 +198,7 @@ fn move_to_trash(main: &Path, folder: &Path) -> Result<bool, String> {
     if !status.trim().is_empty() {
         return Err("It has uncommitted work.".to_owned());
     }
-    // The folder's `.git` file names git's record of it: `gitdir: <repo>/.git/worktrees/<name>`.
-    let Some(record) = std::fs::read_to_string(folder.join(".git"))
-        .ok()
-        .and_then(|text| text.strip_prefix("gitdir:").map(|path| PathBuf::from(path.trim())))
-    else {
-        return Ok(false);
-    };
+    let Some(record) = record(folder) else { return Ok(false) };
     if record.join("locked").exists() {
         return Ok(false);
     }

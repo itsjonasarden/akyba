@@ -150,7 +150,15 @@ impl FilesView {
                 }
             }
         })
-        .and_then(|mut watcher| watcher.watch(root, notify::RecursiveMode::Recursive).map(|()| watcher))
+        .and_then(|mut watcher| {
+            watcher.watch(root, notify::RecursiveMode::Recursive)?;
+            // A worktree's index and HEAD are in the main checkout's `.git`: a commit there changes
+            // nothing under its own folder.
+            if let Some(own) = git::worktrees::record(root) {
+                let _ = watcher.watch(&own, notify::RecursiveMode::NonRecursive);
+            }
+            Ok(watcher)
+        })
         .ok();
         cx.spawn(async move |this, cx| {
             while let Ok(first) = events.recv().await {
